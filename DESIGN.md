@@ -304,6 +304,14 @@ writes them all.
 | Maps | `maps/NNNNN.emf` | the same | the same |
 | Client data | `data/dat0NN.edf`, `help/*.ehf`, `config/setup.ini`, `gfx/*.egf` | client unchanged | client unchanged |
 
+**Drop rates.** The project stores drops as the original server uses them: rates out of 64000,
+rolled once and walked in list order (eo-verity `Npcvalues.cpp:256-285`). A list can add up to
+more than 64000. The drop that crosses 64000 gets only the remainder, and any drop after it
+never drops. Validation reports these as `unreachable-drop` (Info), not as errors. Exporting
+to a format with other semantics (EOSERV `drops.ini` percentages) first converts every drop to
+its effective rate (`effective_drop_rates`), so the odds players see do not change. Every drop
+whose rate changes is listed in the loss report.
+
 Exact field mappings are taken from `../eo-verity/docs/server/EOSERV_IMPORT.md` §4–6 (drop rate
 = percent × 640, the shop id rules, and so on) and from the reoserv `load_*_file.rs` loaders for
 `serv_*.epf`. Each importer cites its sources in a comment, eo-verity style.
@@ -468,7 +476,7 @@ and acceptance criteria. A task is accepted only after review of its diff and a 
 | M6 | Graphics editor | browse, add, remove, replace, preview sets |
 | M7 | Map editor I | viewer, warp following, entity editing, coordinate picker |
 | M8 | Quest editor | lexer/parser for both dialects, catalogue, highlighting, completion, diagnostics |
-| M9 | EOSERV and Deep | importers/exporters, loss reports, quest dialect translation |
+| M9 | EOSERV and Deep | importers/exporters (drop rates normalised to effective rates), loss reports, quest dialect translation |
 | M10 | Git | git panel, semantic diffs, history |
 | M11 | Map editor II | painting, palette, tools, minimap |
 | M12 | Build and polish | export targets, Build All, id policies and player-data SQL migrations, performance pass, packaging |

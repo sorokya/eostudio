@@ -9,6 +9,7 @@ use std::fmt;
 
 use serde::Serialize;
 
+use crate::drops::effective_drop_rates;
 use crate::index::{FieldPath, RefIndex};
 use crate::keys::Key;
 use crate::map::{LAYER_NAMES, ProjectMap};
@@ -43,8 +44,8 @@ pub const CHEST_OFF_MAP: &str = "chest-off-map";
 pub const TILE_OFF_MAP: &str = "tile-off-map";
 /// The stable code for an NPC behaviour type without a behaviour reference.
 pub const BEHAVIOR_TARGET_MISSING: &str = "behavior-target-missing";
-/// The stable code for drop rates summing above 64000.
-pub const DROP_RATE_SUM: &str = "drop-rate-sum";
+/// The stable code for a drop whose effective rate is lower than its stored rate.
+pub const UNREACHABLE_DROP: &str = "unreachable-drop";
 /// The stable code for an attached record whose owner does not exist.
 pub const ORPHAN_ATTACHED: &str = "orphan-attached";
 /// The stable code for duplicate display names within one table.
@@ -64,7 +65,7 @@ pub const CODE_NAMES: &[&str] = &[
     CHEST_OFF_MAP,
     TILE_OFF_MAP,
     BEHAVIOR_TARGET_MISSING,
-    DROP_RATE_SUM,
+    UNREACHABLE_DROP,
     ORPHAN_ATTACHED,
     DUPLICATE_NAME,
 ];
@@ -218,7 +219,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     }
 
     validate_maps(project, &mut problems);
-    validate_drop_rate_sums(project, &mut problems);
+    validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
     validate_duplicate_names(project, &mut problems);
 
@@ -731,7 +732,13 @@ fn validate_map_ref(
     }
 }
 
-fn validate_drop_rate_sums(project: &Project, problems: &mut Vec<Problem>) {
+struct DropEntry {
+    rate: i64,
+    path: FieldPath,
+    item: Option<String>,
+}
+
+fn validate_unreachable_drops(project: &Project, problems: &mut Vec<Problem>) {
     for (table, by_owner) in &project.attached {
         let Some(schema) = project.schemas.get(table) else {
             continue;
@@ -739,86 +746,109 @@ fn validate_drop_rate_sums(project: &Project, problems: &mut Vec<Problem>) {
         let Some(attachment) = &schema.attach_to else {
             continue;
         };
-        let Some(rate_path) = drop_rate_field_path(&schema.fields, &FieldPath::default()) else {
-            continue;
-        };
         for (owner_key, records) in by_owner {
-            let sum: i64 = records
+            let mut entries: Vec<(usize, DropEntry)> = Vec::new();
+            for (record_index, record) in records.iter().enumerate() {
+                collect_drops(
+                    &schema.fields,
+                    record,
+                    &FieldPath::default(),
+                    record_index,
+                    &mut entries,
+                );
+            }
+            if entries.is_empty() {
+                continue;
+            }
+            let stored: Vec<u32> = entries
                 .iter()
-                .map(|record| sum_drop_rates(record, &schema.fields))
-                .sum();
-            // eo-verity server/src/game/Npcvalues.cpp:254-280: the original
-            // rolls once in 64000 against the summed drop rates.
-            if sum > 64_000 {
+                .map(|(_, entry)| entry.rate.clamp(0, i64::from(u32::MAX)) as u32)
+                .collect();
+            let effective = effective_drop_rates(&stored);
+            for (drop_index, ((record_index, entry), (&stored_rate, &effective_rate))) in entries
+                .iter()
+                .zip(stored.iter().zip(effective.iter()))
+                .enumerate()
+            {
+                if effective_rate >= stored_rate {
+                    continue;
+                }
+                let number = drop_index + 1;
+                let item = entry
+                    .item
+                    .as_ref()
+                    .map(|item| format!(" (item {item})"))
+                    .unwrap_or_default();
+                let message = if effective_rate == 0 {
+                    format!("drop {number}{item} never drops: earlier drops already cover 100%")
+                } else {
+                    let covered: u64 = stored[..drop_index]
+                        .iter()
+                        .map(|&rate| u64::from(rate))
+                        .sum();
+                    format!(
+                        "drop {number}{item} drops at {effective_rate}/64000, not {stored_rate}/64000: earlier drops cover {covered}/64000"
+                    )
+                };
                 let location = Origin::Attached {
                     owner_table: attachment.table.clone(),
                     owner_key: owner_key.clone(),
                     table: table.clone(),
-                    index: 0,
+                    index: *record_index,
                 }
-                .location(&rate_path);
+                .location(&entry.path);
                 push(
                     problems,
-                    Severity::Warning,
-                    DROP_RATE_SUM,
+                    Severity::Info,
+                    UNREACHABLE_DROP,
                     location,
-                    format!("drop rates sum to {sum}, above the 64000 roll"),
+                    message,
                 );
             }
         }
     }
 }
 
-fn drop_rate_field_path(fields: &[Field], prefix: &FieldPath) -> Option<FieldPath> {
-    for field in fields {
-        let path = prefix.field(&field.name);
-        if field.role(&Role::DropRate) {
-            return Some(path);
-        }
-        match &field.ty {
-            FieldType::Struct(subfields) => {
-                if let Some(found) = drop_rate_field_path(subfields, &path) {
-                    return Some(found);
-                }
-            }
-            FieldType::List { item, .. } => {
-                if let FieldType::Struct(subfields) = item.as_ref()
-                    && let Some(found) = drop_rate_field_path(subfields, &path)
-                {
-                    return Some(found);
-                }
-            }
-            _ => {}
-        }
+fn collect_drops(
+    fields: &[Field],
+    record: &Record,
+    prefix: &FieldPath,
+    record_index: usize,
+    out: &mut Vec<(usize, DropEntry)>,
+) {
+    if let Some(rate_field) = fields.iter().find(|field| field.role(&Role::DropRate))
+        && let Some(Value::Int(rate)) = record.get(&rate_field.name)
+    {
+        out.push((
+            record_index,
+            DropEntry {
+                rate: *rate,
+                path: prefix.field(&rate_field.name),
+                item: drop_item_label(fields, record),
+            },
+        ));
     }
-    None
-}
-
-fn sum_drop_rates(record: &Record, fields: &[Field]) -> i64 {
-    let mut sum = 0;
     for field in fields {
+        if field.role(&Role::DropRate) {
+            continue;
+        }
         let Some(value) = record.get(&field.name) else {
             continue;
         };
-        if field.role(&Role::DropRate)
-            && let Value::Int(number) = value
-        {
-            sum += number;
-            continue;
-        }
+        let path = prefix.field(&field.name);
         match &field.ty {
             FieldType::Struct(subfields) => {
                 if let Value::Struct(inner) = value {
-                    sum += sum_drop_rates(inner, subfields);
+                    collect_drops(subfields, inner, &path, record_index, out);
                 }
             }
             FieldType::List { item, .. } => {
                 if let Value::List(values) = value
                     && let FieldType::Struct(subfields) = item.as_ref()
                 {
-                    for element in values {
+                    for (index, element) in values.iter().enumerate() {
                         if let Value::Struct(inner) = element {
-                            sum += sum_drop_rates(inner, subfields);
+                            collect_drops(subfields, inner, &path.index(index), record_index, out);
                         }
                     }
                 }
@@ -826,7 +856,22 @@ fn sum_drop_rates(record: &Record, fields: &[Field]) -> i64 {
             _ => {}
         }
     }
-    sum
+}
+
+fn drop_item_label(fields: &[Field], record: &Record) -> Option<String> {
+    let field = fields
+        .iter()
+        .find(|field| field.role(&Role::Ref))
+        .or_else(|| fields.iter().find(|field| field.reference.is_some()))?;
+    let value = record.get(&field.name)?;
+    match value {
+        Value::Ref(RefValue::Key(key)) => Some(format!("`{key}`")),
+        Value::Ref(RefValue::Dangling(id)) => Some(format!("id {id}")),
+        Value::Ref(RefValue::None) => None,
+        Value::Int(0) => None,
+        Value::Int(id) => Some(id.to_string()),
+        _ => None,
+    }
 }
 
 fn validate_orphan_attached(project: &Project, problems: &mut Vec<Problem>) {
@@ -1289,8 +1334,11 @@ mod tests {
     }
 
     #[test]
-    fn drop_rate_sum_above_64000_is_a_warning() {
+    fn unreachable_drops_are_info() {
         let mut project = project();
+        insert_item(&mut project, "gold", "Gold");
+        insert_item(&mut project, "coin", "Coin");
+        insert_item(&mut project, "bone", "Bone");
         let npc_schema = project.schema("npcs").unwrap().clone();
         let drops_schema = project.schema("drops").unwrap().clone();
         project.insert_record("npcs", key("goblin"), {
@@ -1303,9 +1351,9 @@ mod tests {
             "npc_id".to_owned(),
             Value::Ref(RefValue::Key(key("goblin"))),
         );
-        let drop_row = |rate: i64| {
+        let drop_row = |item: &str, rate: i64| {
             let mut row = Record::new();
-            row.insert("item_id".to_owned(), Value::Ref(RefValue::None));
+            row.insert("item_id".to_owned(), Value::Ref(RefValue::Key(key(item))));
             row.insert("min_amount".to_owned(), Value::Int(1));
             row.insert("max_amount".to_owned(), Value::Int(1));
             row.insert("rate".to_owned(), Value::Int(rate));
@@ -1313,16 +1361,48 @@ mod tests {
         };
         drops.insert(
             "drops".to_owned(),
-            Value::List(vec![drop_row(40_000), drop_row(30_000)]),
+            Value::List(vec![
+                drop_row("gold", 54_400),
+                drop_row("coin", 20_000),
+                drop_row("bone", 5_000),
+            ]),
         );
         project.set_attached("drops", &key("goblin"), vec![drops]);
         let found = problems(&project);
-        let problem = found
+        let unreachable: Vec<&Problem> = found
             .iter()
-            .find(|p| p.code == DROP_RATE_SUM)
-            .expect("drop-rate-sum problem");
-        assert_eq!(problem.severity, Severity::Warning);
-        assert!(problem.message.contains("70000"));
+            .filter(|p| p.code == UNREACHABLE_DROP)
+            .collect();
+        assert_eq!(unreachable.len(), 2);
+        assert!(unreachable.iter().all(|p| p.severity == Severity::Info));
+        assert_eq!(
+            unreachable[0].message,
+            "drop 2 (item `coin`) drops at 9600/64000, not 20000/64000: earlier drops cover 54400/64000"
+        );
+        assert_eq!(
+            unreachable[0].location,
+            Location::Attached {
+                owner_table: "npcs".into(),
+                owner_key: key("goblin"),
+                table: "drops".into(),
+                index: 0,
+                path: FieldPath::new("drops[1].rate"),
+            }
+        );
+        assert_eq!(
+            unreachable[1].message,
+            "drop 3 (item `bone`) never drops: earlier drops already cover 100%"
+        );
+        assert_eq!(
+            unreachable[1].location,
+            Location::Attached {
+                owner_table: "npcs".into(),
+                owner_key: key("goblin"),
+                table: "drops".into(),
+                index: 0,
+                path: FieldPath::new("drops[2].rate"),
+            }
+        );
     }
 
     #[test]
