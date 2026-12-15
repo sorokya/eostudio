@@ -149,7 +149,7 @@ pub struct Project {
     /// Files kept verbatim, keyed by `server/<path>` or `client/<path>`.
     pub passthrough: IndexMap<String, Vec<u8>>,
     /// Canonical project files under `client/`, keyed relative to that folder
-    /// (for example `strings/dat001.toml`, `help/FAQ.txt`, `config/setup.ini`).
+    /// (for example `strings/dat001.toml`, `help/FAQ.txt`).
     pub client_files: IndexMap<String, Vec<u8>>,
     /// Lazy graphics store: metadata loaded at project load, PNG bytes on demand.
     pub graphics: GraphicsStore,

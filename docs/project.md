@@ -28,8 +28,6 @@ gfx/gfxNNN/_meta.toml      the file's most common BitmapFormat as `default` and
 client/strings/datNNN.toml EDF string tables (encoding, lines, trailing_newline)
 client/help/<name>.txt     EHF help pages as UTF-8 text with LF, tags kept as written
 client/help/_meta.toml     per-page encoding / line ending / trailing newline details
-client/config/setup.ini    client setup.ini as UTF-8 text with LF
-client/config/_meta.toml   encoding / line ending / trailing newline details
 passthrough/server/<path>  server files kept verbatim under their original path
 passthrough/client/<path>  client files kept verbatim under their original path
 .gitignore
@@ -136,9 +134,9 @@ minimal PE files via `write_egf`.
   and tags kept verbatim. `client/help/_meta.toml` records each page's source
   encoding, line ending, trailing newline and any odd (untagged/multi-tag) line
   numbers so export is byte-exact.
-- `client/config/setup.ini` is stored as UTF-8 text with LF line endings;
-  `client/config/_meta.toml` records its encoding, line ending and trailing
-  newline.
+- `config/setup.ini` is per-user client configuration and is not tracked; client
+  import skips it and reports it with that reason. Other files under `config/`
+  are stored under `passthrough/client/`.
 
 `new --lfs` adds `gfx/**/*.png filter=lfs diff=lfs merge=lfs -text` to
 `.gitattributes` (on top of the id-lock merge driver line).

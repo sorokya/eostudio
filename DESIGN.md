@@ -117,7 +117,6 @@ maps/<key>.toml            header, warps, spawns, chests, signs, items, doors; l
 gfx/gfxNNN/<resource>.png  one bitmap per resource id; <resource>.meta.toml sidecar when needed
 client/strings/<file>.toml EDF resource string tables
 client/help/<page>.txt     EHF help pages
-client/config/...          setup.ini and other client text files
 passthrough/...            files we keep but do not model (boards dbb001.ebf, dvf001.evf, sfx/mfx/jbox
                            audio, map variants such as 00005christmas.emf until modelled), copied as they are
 ```
@@ -302,7 +301,7 @@ writes them all.
 | Talk | `pub/ttd001.etf` | `speech.ini` (etheos) | `serv_chats.epf` |
 | Quests | `quests/NNNNN.txt` (original grammar) | `quests/NNNNN.eqf` (EO+) | as EOSERV |
 | Maps | `maps/NNNNN.emf` | the same | the same |
-| Client data | `data/dat0NN.edf`, `help/*.ehf`, `config/setup.ini`, `gfx/*.egf` | client unchanged | client unchanged |
+| Client data | `data/dat0NN.edf`, `help/*.ehf`, `gfx/*.egf` (`config/setup.ini` is per-user and not tracked) | client unchanged | client unchanged |
 
 **Drop rates.** The project stores drops as the original server uses them: rates out of 64000,
 rolled once and walked in list order (eo-verity `Npcvalues.cpp:256-285`). A list can add up to

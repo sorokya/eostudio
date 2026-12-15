@@ -3,9 +3,9 @@
 //! Handles the 0.0.28 client layout: `gfx/*.egf` graphics libraries stored as
 //! one PNG per resource id (with a format-only `_meta.toml`), `data/datNNN.edf`
 //! string tables stored as TOML, `help/*.ehf` pages stored as UTF-8 LF text
-//! plus `help/_meta.toml`, `config/setup.ini` as UTF-8 LF text plus
-//! `config/_meta.toml`, client pubs exported through the Vanilla pub code path,
-//! and everything else under `passthrough/client/`.
+//! plus `help/_meta.toml`, client pubs exported through the Vanilla pub code
+//! path, and everything else under `passthrough/client/`. `config/setup.ini`
+//! is per-user client configuration and is skipped.
 //!
 //! Format references: `edf.rs`, `ehf.rs`, `docs/milestones/M2.md` (M2.1/M2.4).
 
@@ -15,7 +15,7 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, Project};
 use eostudio_core::record::{Record, Value, refs_to_ids};
 use eostudio_core::schema::Schema;
-use eostudio_core::text::{decode_cp1252, encode_cp1252, split_crlf};
+use eostudio_core::text::encode_cp1252;
 use eostudio_egf::bitmap::{BitmapError, BitmapFormat, decode_dib, encode_dib};
 use eostudio_egf::png::encode_png;
 use eostudio_egf::{EgfWriteOptions, read_egf, write_egf};
@@ -114,12 +114,21 @@ impl ClientPubComparison {
     }
 }
 
+/// A client file deliberately left out of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientSkippedFile {
+    pub path: String,
+    pub reason: String,
+}
+
 /// What a client import did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientImportReport {
     pub counts: BTreeMap<String, usize>,
     /// Original client relative paths stored under `passthrough/client/`.
     pub passthrough: Vec<String>,
+    /// Client files deliberately not stored in the project.
+    pub skipped: Vec<ClientSkippedFile>,
     pub gfx: Vec<GfxImportSummary>,
     pub pub_comparisons: Vec<ClientPubComparison>,
     pub warnings: Vec<String>,
@@ -314,9 +323,11 @@ struct ParsedClientFiles {
     gfx: Vec<(String, String, Vec<u8>)>,
     edfs: Vec<(String, String, Vec<u8>)>,
     ehfs: Vec<(String, String, Vec<u8>)>,
-    setup: Option<(String, Vec<u8>)>,
+    skipped: Vec<ClientSkippedFile>,
     passthrough: Vec<(String, Vec<u8>)>,
 }
+
+const SETUP_INI_SKIP_REASON: &str = "per-user client configuration, not tracked";
 
 fn client_pub_table(path: &str) -> Option<&'static str> {
     let rest = path.strip_prefix("pub/")?;
@@ -339,7 +350,7 @@ fn parse_client_files(files: &[ClientFile]) -> ParsedClientFiles {
         gfx: Vec::new(),
         edfs: Vec::new(),
         ehfs: Vec::new(),
-        setup: None,
+        skipped: Vec::new(),
         passthrough: Vec::new(),
     };
     for (path, bytes) in normalized {
@@ -375,7 +386,10 @@ fn parse_client_files(files: &[ClientFile]) -> ParsedClientFiles {
                 parsed.passthrough.push((path, bytes.to_vec()));
             }
         } else if path == "config/setup.ini" {
-            parsed.setup = Some((path, bytes.to_vec()));
+            parsed.skipped.push(ClientSkippedFile {
+                path,
+                reason: SETUP_INI_SKIP_REASON.to_owned(),
+            });
         } else {
             parsed.passthrough.push((path, bytes.to_vec()));
         }
@@ -666,42 +680,7 @@ pub fn import(
     }
     report.counts.insert("ehf".to_owned(), ehf_count);
 
-    // 4. setup.ini -> client/config/setup.ini plus client/config/_meta.toml.
-    let mut setup_count = 0usize;
-    if let Some((path, bytes)) = &parsed.setup {
-        let (lines, trailing_newline, line_ending) = match split_crlf(bytes) {
-            Ok((raw_lines, trailing)) => (
-                raw_lines.iter().map(|line| decode_cp1252(line)).collect(),
-                trailing,
-                "crlf",
-            ),
-            Err(_) => {
-                let text = decode_cp1252(bytes);
-                let (lines, trailing) = lines_from_text(&text);
-                (lines, trailing, "lf")
-            }
-        };
-        let text = text_from_lines(&lines, trailing_newline);
-        let mut meta = FileMeta::default();
-        meta.files.insert(
-            "setup.ini".to_owned(),
-            TextMeta {
-                encoding: "cp1252".to_owned(),
-                line_ending: line_ending.to_owned(),
-                trailing_newline,
-                odd_lines: Vec::new(),
-            },
-        );
-        project.insert_client_file("config/setup.ini".to_owned(), text.into_bytes());
-        project.insert_client_file(
-            "config/_meta.toml".to_owned(),
-            text_meta_to_bytes(path, &meta)?,
-        );
-        setup_count = 1;
-    }
-    report.counts.insert("setup.ini".to_owned(), setup_count);
-
-    // 5. EGF graphics: decode all DIBs and encode PNGs in parallel on native.
+    // 4. EGF graphics: decode all DIBs and encode PNGs in parallel on native.
     type EncodedBitmap = Result<(Vec<u8>, BitmapFormat), ClientError>;
     struct GfxSource {
         file: String,
@@ -766,7 +745,7 @@ pub fn import(
         .counts
         .insert("gfx_bitmaps".to_owned(), total_bitmaps);
 
-    // 6. Everything else is kept verbatim under passthrough/client/.
+    // 5. Everything else is kept verbatim under passthrough/client/.
     let mut passthrough_count = 0usize;
     for (path, bytes) in parsed.passthrough {
         report.passthrough.push(path.clone());
@@ -776,6 +755,7 @@ pub fn import(
     report
         .counts
         .insert("passthrough".to_owned(), passthrough_count);
+    report.skipped = parsed.skipped;
 
     Ok(report)
 }
@@ -885,34 +865,7 @@ pub fn export(
         });
     }
 
-    // 4. setup.ini.
-    if let Some(bytes) = project.client_files.get("config/setup.ini") {
-        let text = String::from_utf8(bytes.clone())
-            .map_err(|error| invalid("config/setup.ini", format!("invalid UTF-8: {error}")))?;
-        let meta = match project.client_files.get("config/_meta.toml") {
-            Some(meta_bytes) => {
-                let parsed = parse_text_meta("config/_meta.toml", meta_bytes)?;
-                parsed.files.get("setup.ini").cloned()
-            }
-            None => None,
-        }
-        .unwrap_or_else(|| {
-            let (_, trailing) = lines_from_text(&text);
-            TextMeta {
-                encoding: "cp1252".to_owned(),
-                line_ending: "crlf".to_owned(),
-                trailing_newline: trailing,
-                odd_lines: Vec::new(),
-            }
-        });
-        let encoded = encode_project_text("config/setup.ini", &text, &meta)?;
-        out.push(ClientFile {
-            path: "config/setup.ini".to_owned(),
-            bytes: encoded,
-        });
-    }
-
-    // 5. EGF graphics: load PNGs lazily and encode DIBs in parallel on native.
+    // 4. EGF graphics: load PNGs lazily and encode DIBs in parallel on native.
     let mut gfx_files: Vec<String> = project
         .gfx_file_names()
         .into_iter()
@@ -957,9 +910,12 @@ pub fn export(
         });
     }
 
-    // 6. Passthrough client files.
+    // 5. Passthrough client files. `config/setup.ini` is per-user configuration
+    // and is never written, even if an older project still has it.
     for (path, bytes) in &project.passthrough {
-        if let Some(relative) = path.strip_prefix("client/") {
+        if let Some(relative) = path.strip_prefix("client/")
+            && relative != "config/setup.ini"
+        {
             out.push(ClientFile {
                 path: relative.to_owned(),
                 bytes: bytes.clone(),

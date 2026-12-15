@@ -461,6 +461,10 @@ fn print_client_import_report(report: &ClientImportReport) {
         .join(", ");
     println!("counts: {counts}");
     println!("passthrough files: {}", report.passthrough.len());
+    println!("skipped files: {}", report.skipped.len());
+    for skipped in &report.skipped {
+        println!("  skipped {} ({})", skipped.path, skipped.reason);
+    }
     println!(
         "gfx files: {} ({} bitmaps)",
         report.gfx.len(),
@@ -698,6 +702,10 @@ fn roundtrip_client(src_dir: &Path) -> Result<()> {
     let mut egf_identical = 0usize;
     let mut egf_bitmaps = 0usize;
     for path in &paths {
+        if path == "config/setup.ini" {
+            println!("| {path} | skipped (not tracked) |");
+            continue;
+        }
         let is_egf = path.starts_with("gfx/") && path.ends_with(".egf");
         let status = match (source_map.get(path), exported_map.get(path)) {
             (Some(source), Some(exported)) if is_egf => match compare_egf(source, exported) {

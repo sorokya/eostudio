@@ -302,6 +302,10 @@ fn roundtrip_client_reports_every_file_identical() {
         "client roundtrip summary did not report all files identical:\n{stdout}"
     );
     assert!(
+        stdout.contains("| config/setup.ini | skipped (not tracked) |"),
+        "client roundtrip did not mark setup.ini as skipped:\n{stdout}"
+    );
+    assert!(
         stdout.contains("15580 bitmaps identical"),
         "client roundtrip did not verify all EGF bitmaps:\n{stdout}"
     );
@@ -357,6 +361,10 @@ fn import_client_into_server_project_reports_pub_differences_without_changing_re
         "items difference was not reported:\n{stdout}"
     );
     assert!(stdout.contains("project unchanged"), "{stdout}");
+    assert!(
+        stdout.contains("skipped config/setup.ini (per-user client configuration, not tracked)"),
+        "setup.ini skip was not reported:\n{stdout}"
+    );
 
     // Records, manifest and id lock are unchanged by the non-empty pub comparisons.
     let after = read_tree(&project);
@@ -391,5 +399,17 @@ fn import_client_into_server_project_reports_pub_differences_without_changing_re
     assert!(
         after.contains_key("passthrough/client/sfx/sfx001.wav"),
         "client passthrough should be under passthrough/client/"
+    );
+    assert!(
+        !after.contains_key("client/config/setup.ini")
+            && !after.contains_key("client/config/_meta.toml")
+            && !after.contains_key("passthrough/client/config/setup.ini"),
+        "setup.ini must not be stored in the project"
+    );
+    assert!(
+        !after
+            .keys()
+            .any(|path| path.starts_with("passthrough/client/config/")),
+        "config/ setup.ini must not be stored in passthrough"
     );
 }
