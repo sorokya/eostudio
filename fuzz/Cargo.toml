@@ -1,0 +1,19 @@
+[package]
+name = "eostudio-egf-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+eostudio-egf = { path = ".." }
+
+[[bin]]
+name = "read_egf"
+path = "fuzz_targets/read_egf.rs"
+test = false
+doc = false
+bench = false
