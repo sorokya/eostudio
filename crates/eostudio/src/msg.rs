@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use bevel::{DockPanelState, ModalResult};
+use bevel::{DockPanelState, ModalResult, NodeId, Point};
+use eostudio::thumbs::ThumbReady;
 
 use crate::app::OpenProject;
 use crate::documents::DocKey;
@@ -15,6 +16,7 @@ pub enum Msg {
     Document(DocumentMsg),
     View(ViewMsg),
     Help(HelpMsg),
+    Tree(TreeMsg),
 }
 
 /// Commands from the menus and toolbar.
@@ -87,4 +89,32 @@ pub enum ViewMsg {
 pub enum HelpMsg {
     About,
     MessageBoxClosed,
+}
+
+/// Project tree events: filter edits, lazy expansion, opening and thumbnails.
+#[derive(Debug, Clone)]
+pub enum TreeMsg {
+    FilterChanged(String),
+    Expand(NodeId),
+    Collapse(NodeId),
+    Activate(NodeId),
+    Escape,
+    ContextMenu(Point),
+    ContextAction {
+        action: TreeAction,
+        node_key: String,
+    },
+    ThumbReady(ThumbReady),
+    ThumbBatch,
+}
+
+/// Commands in a record row's context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeAction {
+    Open,
+    New,
+    Duplicate,
+    Delete,
+    RenameKey,
+    CopyKey,
 }

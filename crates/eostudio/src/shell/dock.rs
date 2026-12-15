@@ -2,12 +2,13 @@
 //! document area.
 
 use bevel::{
-    Column, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, FormBuilder, Handle,
-    ListItem, ListView, Memo, ScrollBars, TreeNode, TreeView, Ui,
+    Align, Button, Column, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit,
+    FormBuilder, Handle, ListItem, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
 };
 use eostudio_core::validate::{Problem, Severity};
 
-use crate::msg::{DockMsg, Msg};
+use crate::msg::{DockMsg, Msg, TreeMsg};
+use crate::shell::project_tree;
 
 pub const PROJECT_ID: &str = "project";
 pub const PROBLEMS_ID: &str = "problems";
@@ -19,6 +20,8 @@ pub struct DockChrome {
     pub project_panel: Handle<DockPanel>,
     pub problems_panel: Handle<DockPanel>,
     pub output_panel: Handle<DockPanel>,
+    pub project_body: Handle<Panel>,
+    pub project_filter: Handle<Edit<Msg>>,
     pub project_tree: Handle<TreeView<Msg>>,
     pub problems_list: Handle<ListView<Msg>>,
     pub output: Handle<Memo<Msg>>,
@@ -50,14 +53,32 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
             }),
     );
 
-    let tree = TreeView::new().show_lines(true).show_buttons(true);
-    let (project_panel, project_tree) = form.ui().dock_tool(
+    let project_body = Panel::new().bevel_outer(bevel::Bevel::None);
+    let (project_panel, project_body) = form.ui().dock_tool(
         host,
         DockPanel::new("Project").id(PROJECT_ID),
         DockSide::Left,
-        tree,
+        project_body,
     );
-    set_project_root(form.ui(), project_tree, None);
+    let project_filter = form.add_to(
+        project_body,
+        Edit::new("")
+            .align(Align::Top)
+            .on_change(|text| Msg::Tree(TreeMsg::FilterChanged(text))),
+    );
+    // bevel's keyboard handling swallows plain Esc before widgets or the form handler
+    // (keyboard.rs:161-167). A zero-sized, non-tab-stop cancel button is the only public
+    // hook that receives Esc; it clears the filter (`docs/bevel-gaps.md`).
+    form.add_to(
+        project_body,
+        Button::<Msg>::new("")
+            .cancel(true)
+            .tab_stop(false)
+            .bounds(0, 0, 0, 0)
+            .on_click(Msg::Tree(TreeMsg::Escape)),
+    );
+    let project_tree = form.add_to(project_body, project_tree::initial_tree());
+    project_tree::show_no_project(form.ui(), project_tree);
 
     let problems = ListView::new()
         .style(bevel::ListViewStyle::Report)
@@ -94,24 +115,12 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         project_panel,
         problems_panel,
         output_panel,
+        project_body,
+        project_filter,
         project_tree,
         problems_list,
         output,
         default_layout,
-    }
-}
-
-/// Updates the placeholder Project tree root.
-pub fn set_project_root(ui: &mut Ui<Msg>, tree: Handle<TreeView<Msg>>, name: Option<&str>) {
-    let tree = &mut ui[tree];
-    tree.clear();
-    match name {
-        Some(name) => {
-            tree.add_root(TreeNode::new(name).key("project"));
-        }
-        None => {
-            tree.add_root(TreeNode::new("No project open").dimmed(true));
-        }
     }
 }
 
