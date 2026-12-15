@@ -1,0 +1,1146 @@
+//! Lazy thumbnail service and record-icon resolution (M3 A2).
+//!
+//! [`ThumbService`] decodes EGF bitmaps stored as PNGs in a project's `gfx/`
+//! tree on a small worker pool, scales them to the requested thumbnail size
+//! with nearest-neighbour sampling, applies the EO pure-black colour key, and
+//! keeps decoded [`bevel::Image`]s in a pixel-budgeted LRU cache.
+//!
+//! Workers deliver [`ThumbReady`] messages through a [`bevel::Sender`] from
+//! `Ui::sender()` (bevel background work, docs/bevel-notes.md §14). Requests
+//! for the same [`ThumbKey`] while it is pending are deduplicated; a finished
+//! image is inserted into the cache before the message is sent, so the
+//! receiver can call [`ThumbService::get`] immediately.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+
+use bevel::{Image, Sender};
+use eostudio_core::gfx_ids;
+use eostudio_core::project::{Fs, GFX_DIR, Project};
+use eostudio_core::record::{Record, Value};
+use eostudio_core::schema::Role;
+use eostudio_egf::bitmap::Rgba8Image;
+use eostudio_egf::png::decode_png;
+use thiserror::Error;
+
+use crate::table_icons;
+
+pub use crate::table_icons::table_icon;
+
+/// Default thumbnail cache size: 64 MiB of RGBA pixels.
+pub const DEFAULT_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Default number of decode worker threads.
+pub const DEFAULT_WORKERS: usize = 4;
+
+/// The requested thumbnail size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ThumbSize {
+    /// A 16x16 image (project tree and report-list icons).
+    Small16,
+    /// A 32x32 image (large-icon lists and pickers).
+    Large32,
+    /// The resource's own dimensions, with the colour key applied.
+    Native,
+}
+
+impl ThumbSize {
+    /// The square box edge for the fixed sizes, or `None` for [`ThumbSize::Native`].
+    pub fn box_size(self) -> Option<u32> {
+        match self {
+            Self::Small16 => Some(16),
+            Self::Large32 => Some(32),
+            Self::Native => None,
+        }
+    }
+}
+
+/// Identifies one thumbnail in a project graphics store.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ThumbKey {
+    pub gfx_file: String,
+    pub resource_id: u32,
+    pub size: ThumbSize,
+}
+
+impl ThumbKey {
+    pub fn new(gfx_file: impl Into<String>, resource_id: u32, size: ThumbSize) -> Self {
+        Self {
+            gfx_file: gfx_file.into(),
+            resource_id,
+            size,
+        }
+    }
+}
+
+/// The message sent to the UI when a scheduled thumbnail has been decoded.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ThumbReady(pub ThumbKey);
+
+impl ThumbReady {
+    /// Consumes the message and returns the key.
+    pub fn into_key(self) -> ThumbKey {
+        self.0
+    }
+}
+
+/// Thumbnail cache and worker-pool configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThumbConfig {
+    /// Maximum total pixels kept in the LRU cache (an RGBA pixel is 4 bytes).
+    pub cache_budget_pixels: usize,
+    /// Number of decode worker threads (at least one).
+    pub worker_threads: usize,
+}
+
+impl Default for ThumbConfig {
+    fn default() -> Self {
+        Self {
+            cache_budget_pixels: DEFAULT_CACHE_BYTES / 4,
+            worker_threads: DEFAULT_WORKERS,
+        }
+    }
+}
+
+impl ThumbConfig {
+    /// Builds a config from a byte budget (rounded down to whole RGBA pixels).
+    pub fn with_cache_bytes(cache_bytes: usize) -> Self {
+        Self {
+            cache_budget_pixels: cache_bytes / 4,
+            ..Self::default()
+        }
+    }
+}
+
+/// Errors from reading, decoding or starting thumbnail workers.
+#[derive(Debug, Error)]
+pub enum ThumbError {
+    #[error("reading {gfx_file}/{resource_id}.png: {message}")]
+    Read {
+        gfx_file: String,
+        resource_id: u32,
+        message: String,
+    },
+    #[error("decoding {gfx_file}/{resource_id}: {message}")]
+    Decode {
+        gfx_file: String,
+        resource_id: u32,
+        message: String,
+    },
+    #[error("could not spawn thumbnail worker: {0}")]
+    Spawn(#[from] std::io::Error),
+}
+
+/// A source of PNG bytes for a graphics resource, usable from worker threads.
+pub trait ThumbSource: Send + Sync {
+    fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError>;
+}
+
+impl<F> ThumbSource for F
+where
+    F: Fn(&str, u32) -> Result<Vec<u8>, ThumbError> + Send + Sync,
+{
+    fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError> {
+        self(gfx_file, resource_id)
+    }
+}
+
+/// Reads project graphics PNGs through the project's [`Fs`] and `gfx/` layout.
+pub struct GfxFsSource {
+    fs: Arc<dyn Fs>,
+    root: String,
+}
+
+impl GfxFsSource {
+    /// Creates a source rooted at `root` (the project directory, or `""`).
+    pub fn new(fs: Arc<dyn Fs>, root: impl Into<String>) -> Self {
+        let root = root.into();
+        let root = root.trim_end_matches('/').to_owned();
+        Self { fs, root }
+    }
+
+    /// The project-relative path of one graphics PNG.
+    pub fn png_path(&self, gfx_file: &str, resource_id: u32) -> String {
+        let relative = format!("{GFX_DIR}/{gfx_file}/{resource_id}.png");
+        if self.root.is_empty() {
+            relative
+        } else {
+            format!("{}/{relative}", self.root)
+        }
+    }
+}
+
+impl ThumbSource for GfxFsSource {
+    fn png_bytes(&self, gfx_file: &str, resource_id: u32) -> Result<Vec<u8>, ThumbError> {
+        let path = self.png_path(gfx_file, resource_id);
+        self.fs.read(&path).map_err(|error| ThumbError::Read {
+            gfx_file: gfx_file.to_owned(),
+            resource_id,
+            message: error.to_string(),
+        })
+    }
+}
+
+/// Decodes a project PNG, applies the EO black colour key and scales it.
+///
+/// EO graphics use pure black `(0, 0, 0)` as their transparency colour. The
+/// 0.3.29K client initialises its `TDDColorKey` with `ColorSpaceLowValue = 0`
+/// and `ColorSpaceHighValue = 0` (`eo-verity/client/game-0.3.29k/Gfx_bank.cpp:14-16`,
+/// and likewise `Gfx_item.cpp:15-17`, `Gfx_subitem.cpp:15-17`,
+/// `Gfx_effect.cpp:17-19`) and applies it when drawing surfaces
+/// (`Tmainform.h:276-298`, `DEFINE_LOAD_SURFACE`); NPC frame drawing also
+/// explicitly sets `clBlack` transparent (`Gfx_npc.cpp:103-108`).
+///
+/// For [`ThumbSize::Small16`] and [`ThumbSize::Large32`] the result is a
+/// square transparent canvas of that size with the source scaled to fit
+/// (preserving aspect ratio, nearest-neighbour) and centred.
+fn decode_png_to_thumbnail(bytes: &[u8], size: ThumbSize) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut decoded = decode_png(bytes).map_err(|error| error.to_string())?;
+    apply_black_color_key(&mut decoded);
+    match size {
+        ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels)),
+        ThumbSize::Small16 => Ok(scale_to_fit(&decoded, 16)),
+        ThumbSize::Large32 => Ok(scale_to_fit(&decoded, 32)),
+    }
+}
+
+fn apply_black_color_key(image: &mut Rgba8Image) {
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        }
+    }
+}
+
+fn scaled_dimensions(source_width: u32, source_height: u32, target: u32) -> (u32, u32) {
+    let sw = u64::from(source_width);
+    let sh = u64::from(source_height);
+    let target = u64::from(target);
+    let (width, height) = if sw >= sh {
+        let height = (sh * target + sw / 2) / sw;
+        (target, height.clamp(1, target))
+    } else {
+        let width = (sw * target + sh / 2) / sh;
+        (width.clamp(1, target), target)
+    };
+    (width as u32, height as u32)
+}
+
+fn scale_to_fit(image: &Rgba8Image, target: u32) -> (u32, u32, Vec<u8>) {
+    let (dest_width, dest_height) = scaled_dimensions(image.width, image.height, target);
+    let side = target as usize;
+    let mut pixels = vec![0u8; side * side * 4];
+    let offset_x = (target - dest_width) / 2;
+    let offset_y = (target - dest_height) / 2;
+
+    let sw = u64::from(image.width);
+    let sh = u64::from(image.height);
+    let dw = u64::from(dest_width);
+    let dh = u64::from(dest_height);
+    for y in 0..dest_height {
+        let source_y = ((u64::from(y) * 2 + 1) * sh / (dh * 2)) as u32;
+        for x in 0..dest_width {
+            let source_x = ((u64::from(x) * 2 + 1) * sw / (dw * 2)) as u32;
+            let source_at = ((source_y * image.width + source_x) * 4) as usize;
+            let dest_at = (((y + offset_y) * target + x + offset_x) * 4) as usize;
+            pixels[dest_at..dest_at + 4].copy_from_slice(&image.pixels[source_at..source_at + 4]);
+        }
+    }
+    (target, target, pixels)
+}
+
+fn make_image(width: u32, height: u32, pixels: Vec<u8>) -> Result<Image, String> {
+    Image::from_rgba(width, height, pixels).map_err(|error| error.to_string())
+}
+
+struct CacheEntry {
+    image: Image,
+    pixels: usize,
+    seq: u64,
+}
+
+struct LruCache {
+    entries: HashMap<ThumbKey, CacheEntry>,
+    order: BTreeMap<u64, ThumbKey>,
+    next_seq: u64,
+    total_pixels: usize,
+    budget_pixels: usize,
+}
+
+impl LruCache {
+    fn new(budget_pixels: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: BTreeMap::new(),
+            next_seq: 0,
+            total_pixels: 0,
+            budget_pixels,
+        }
+    }
+
+    fn get(&mut self, key: &ThumbKey) -> Option<Image> {
+        let entry = self.entries.get_mut(key)?;
+        let image = entry.image.clone();
+        let old_seq = entry.seq;
+        self.order.remove(&old_seq);
+        self.next_seq = self.next_seq.wrapping_add(1);
+        entry.seq = self.next_seq;
+        self.order.insert(entry.seq, key.clone());
+        Some(image)
+    }
+
+    fn insert(&mut self, key: ThumbKey, image: Image, pixels: usize) {
+        if let Some(old) = self.entries.remove(&key) {
+            self.order.remove(&old.seq);
+            self.total_pixels -= old.pixels;
+        }
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let seq = self.next_seq;
+        self.entries
+            .insert(key.clone(), CacheEntry { image, pixels, seq });
+        self.order.insert(seq, key);
+        self.total_pixels += pixels;
+
+        // The most recently inserted entry is always kept, even if it alone
+        // exceeds the budget, so the caller's follow-up `get` succeeds.
+        while self.total_pixels > self.budget_pixels && self.entries.len() > 1 {
+            let Some((&oldest_seq, oldest_key)) = self.order.iter().next() else {
+                break;
+            };
+            let oldest_key = oldest_key.clone();
+            self.order.remove(&oldest_seq);
+            if let Some(old) = self.entries.remove(&oldest_key) {
+                self.total_pixels -= old.pixels;
+            }
+        }
+    }
+
+    fn remove_matching(&mut self, gfx_file: &str, resource_id: u32) {
+        let keys: Vec<ThumbKey> = self
+            .entries
+            .keys()
+            .filter(|key| key.gfx_file == gfx_file && key.resource_id == resource_id)
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(old) = self.entries.remove(&key) {
+                self.order.remove(&old.seq);
+                self.total_pixels -= old.pixels;
+            }
+        }
+    }
+}
+
+struct State {
+    cache: LruCache,
+    pending: HashMap<ThumbKey, u64>,
+    queue: VecDeque<(ThumbKey, u64)>,
+    next_generation: u64,
+    shutdown: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    ready: Condvar,
+    source: Arc<dyn ThumbSource>,
+    deliver: Mutex<Box<dyn Fn(ThumbReady) + Send>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbError> {
+    let bytes = shared.source.png_bytes(&key.gfx_file, key.resource_id)?;
+    let (width, height, pixels) =
+        decode_png_to_thumbnail(&bytes, key.size).map_err(|message| ThumbError::Decode {
+            gfx_file: key.gfx_file.clone(),
+            resource_id: key.resource_id,
+            message,
+        })?;
+    let image = make_image(width, height, pixels).map_err(|message| ThumbError::Decode {
+        gfx_file: key.gfx_file.clone(),
+        resource_id: key.resource_id,
+        message,
+    })?;
+    Ok((image, (width as usize) * (height as usize)))
+}
+
+fn worker_loop(shared: Arc<Shared>) {
+    loop {
+        let (key, generation) = {
+            let mut state = lock(&shared.state);
+            loop {
+                if state.shutdown {
+                    return;
+                }
+                if let Some((key, generation)) = state.queue.pop_front() {
+                    if state.pending.get(&key) == Some(&generation) {
+                        break (key, generation);
+                    }
+                    continue;
+                }
+                state = shared
+                    .ready
+                    .wait(state)
+                    .unwrap_or_else(|error| error.into_inner());
+            }
+        };
+
+        let decoded = decode_key(&shared, &key);
+
+        let inserted = {
+            let mut state = lock(&shared.state);
+            if state.shutdown || state.pending.get(&key) != Some(&generation) {
+                false
+            } else if let Ok((image, pixels)) = decoded {
+                state.pending.remove(&key);
+                state.cache.insert(key.clone(), image, pixels);
+                true
+            } else {
+                state.pending.remove(&key);
+                false
+            }
+        };
+        if inserted {
+            let deliver = lock(&shared.deliver);
+            deliver(ThumbReady(key));
+        }
+    }
+}
+
+/// Decodes PNGs in the background and caches the resulting bevel images.
+pub struct ThumbService {
+    shared: Arc<Shared>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl ThumbService {
+    /// Creates a service that sends [`ThumbReady`] messages through a bevel
+    /// [`Sender`] (from `Ui::sender()`), mapping each ready key to the app's
+    /// message type with `make_message`.
+    pub fn new<M, F>(
+        source: Arc<dyn ThumbSource>,
+        sender: Sender<M>,
+        make_message: F,
+        config: ThumbConfig,
+    ) -> Result<Self, ThumbError>
+    where
+        M: Send + 'static,
+        F: Fn(ThumbReady) -> M + Send + 'static,
+    {
+        Self::with_delivery(
+            source,
+            move |ready| sender.send(make_message(ready)),
+            config,
+        )
+    }
+
+    /// Creates a service with an arbitrary delivery closure (used by tests and
+    /// by callers that route messages themselves).
+    pub fn with_delivery<F>(
+        source: Arc<dyn ThumbSource>,
+        delivery: F,
+        config: ThumbConfig,
+    ) -> Result<Self, ThumbError>
+    where
+        F: Fn(ThumbReady) + Send + 'static,
+    {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                cache: LruCache::new(config.cache_budget_pixels),
+                pending: HashMap::new(),
+                queue: VecDeque::new(),
+                next_generation: 0,
+                shutdown: false,
+            }),
+            ready: Condvar::new(),
+            source,
+            deliver: Mutex::new(Box::new(delivery)),
+        });
+        let worker_count = config.worker_threads.max(1);
+        let mut workers = Vec::with_capacity(worker_count);
+        for index in 0..worker_count {
+            let worker_shared = shared.clone();
+            match thread::Builder::new()
+                .name(format!("eo-thumb-{index}"))
+                .spawn(move || worker_loop(worker_shared))
+            {
+                Ok(handle) => workers.push(handle),
+                Err(error) => {
+                    {
+                        let mut state = lock(&shared.state);
+                        state.shutdown = true;
+                    }
+                    shared.ready.notify_all();
+                    for worker in workers.drain(..) {
+                        let _ = worker.join();
+                    }
+                    return Err(ThumbError::Spawn(error));
+                }
+            }
+        }
+        Ok(Self { shared, workers })
+    }
+
+    /// Returns the cached image and marks it recently used, or schedules a
+    /// background decode and returns `None`.
+    ///
+    /// A key already pending is not scheduled twice; its single
+    /// [`ThumbReady`] message covers every caller.
+    pub fn request(&self, key: ThumbKey) -> Option<Image> {
+        let mut state = lock(&self.shared.state);
+        if let Some(image) = state.cache.get(&key) {
+            return Some(image);
+        }
+        let scheduled = if !state.pending.contains_key(&key) {
+            state.next_generation = state.next_generation.wrapping_add(1);
+            let generation = state.next_generation;
+            state.pending.insert(key.clone(), generation);
+            state.queue.push_back((key, generation));
+            true
+        } else {
+            false
+        };
+        drop(state);
+        if scheduled {
+            self.shared.ready.notify_one();
+        }
+        None
+    }
+
+    /// Returns the cached image without scheduling work, marking it used.
+    pub fn get(&self, key: &ThumbKey) -> Option<Image> {
+        let mut state = lock(&self.shared.state);
+        state.cache.get(key)
+    }
+
+    /// Drops cached and pending thumbnails for one graphics resource (all
+    /// sizes), for graphics edits. A decode in progress is discarded when it
+    /// finishes.
+    pub fn invalidate(&self, gfx_file: &str, resource_id: u32) {
+        let mut state = lock(&self.shared.state);
+        state.cache.remove_matching(gfx_file, resource_id);
+        state
+            .pending
+            .retain(|key, _| !(key.gfx_file == gfx_file && key.resource_id == resource_id));
+        state
+            .queue
+            .retain(|(key, _)| !(key.gfx_file == gfx_file && key.resource_id == resource_id));
+    }
+
+    /// Total pixels currently held in the cache.
+    pub fn cached_pixels(&self) -> usize {
+        lock(&self.shared.state).cache.total_pixels
+    }
+
+    /// Number of cached thumbnails.
+    pub fn cached_len(&self) -> usize {
+        lock(&self.shared.state).cache.entries.len()
+    }
+}
+
+impl Drop for ThumbService {
+    fn drop(&mut self) {
+        {
+            let mut state = lock(&self.shared.state);
+            state.shutdown = true;
+        }
+        self.shared.ready.notify_all();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Finds the record's `graphic:<file>` role through the project schema (never
+/// a field name) and resolves its thumbnail resource.
+///
+/// Tables with no graphic role, records with graphic value 0, or graphic
+/// libraries with no known formula return `None`; callers draw
+/// [`table_icon`] instead. The key uses [`ThumbSize::Small16`].
+pub fn record_icon(project: &Project, table: &str, record: &Record) -> Option<ThumbKey> {
+    let schema = project.schema(table)?;
+    for field in &schema.fields {
+        let Some(gfx_file) = field.roles.iter().find_map(|role| match role {
+            Role::Graphic(Some(file)) => Some(file.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(Value::Int(raw)) = record.get(&field.name) else {
+            continue;
+        };
+        if let Some(resource_id) = gfx_ids::icon_resource(gfx_file, *raw) {
+            return Some(ThumbKey {
+                gfx_file: gfx_file.to_owned(),
+                resource_id,
+                size: ThumbSize::Small16,
+            });
+        }
+    }
+    None
+}
+
+/// Returns the original 16x16 generic icon for a table.
+pub fn generic_table_icon(table: &str) -> Image {
+    table_icons::table_icon(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use eostudio_core::keys::Key;
+    use eostudio_core::project::MemoryFs;
+    use eostudio_core::record::{RefValue, default_record};
+    use eostudio_egf::png::encode_png;
+    use eostudio_formats::client::{self, ClientFile};
+    use eostudio_formats::vanilla::{self, VanillaFile};
+
+    fn tiny_png() -> Vec<u8> {
+        let image = Rgba8Image::new(
+            4,
+            2,
+            vec![
+                255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 1, 255, 0, 255, 0, 255, 1, 2, 3, 255, 0, 0, 0,
+                255, 9, 9, 9, 255, 255, 255, 255, 255,
+            ],
+        )
+        .expect("4x2 test image");
+        encode_png(&image).expect("encode test PNG")
+    }
+
+    fn test_key(resource_id: u32, size: ThumbSize) -> ThumbKey {
+        ThumbKey::new("gfx023", resource_id, size)
+    }
+
+    #[test]
+    fn decode_applies_black_colour_key_and_fits_aspect() {
+        let png = tiny_png();
+
+        let (width, height, pixels) =
+            decode_png_to_thumbnail(&png, ThumbSize::Native).expect("native decode");
+        assert_eq!((width, height), (4, 2));
+        // Pure black is transparent; near black (0, 0, 1) is opaque.
+        assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
+        assert_eq!(&pixels[8..12], &[0, 0, 1, 255]);
+        assert_eq!(&pixels[20..24], &[0, 0, 0, 0]);
+
+        let (width, height, pixels) =
+            decode_png_to_thumbnail(&png, ThumbSize::Small16).expect("small decode");
+        assert_eq!((width, height), (16, 16));
+        let at = |x: usize, y: usize| {
+            let start = (y * 16 + x) * 4;
+            &pixels[start..start + 4]
+        };
+        // 4x2 fits 16x8, centred at y=4..12, with transparent padding.
+        assert_eq!(at(0, 0), &[0, 0, 0, 0]);
+        assert_eq!(at(0, 4), &[255, 0, 0, 255]);
+        assert_eq!(at(4, 4), &[0, 0, 0, 0]);
+        assert_eq!(at(8, 4), &[0, 0, 1, 255]);
+        assert_eq!(at(12, 4), &[0, 255, 0, 255]);
+        assert_eq!(at(0, 11), &[1, 2, 3, 255]);
+
+        let (width, height, _) =
+            decode_png_to_thumbnail(&png, ThumbSize::Large32).expect("large decode");
+        assert_eq!((width, height), (32, 32));
+    }
+
+    #[test]
+    fn lru_cache_evicts_least_recently_used() {
+        let mut cache = LruCache::new(100);
+        let image = Image::from_rgba(4, 4, vec![0; 4 * 4 * 4]).expect("image");
+        let a = test_key(1, ThumbSize::Small16);
+        let b = test_key(2, ThumbSize::Small16);
+        let c = test_key(3, ThumbSize::Small16);
+
+        cache.insert(a.clone(), image.clone(), 40);
+        cache.insert(b.clone(), image.clone(), 40);
+        assert_eq!(cache.total_pixels, 80);
+
+        // Touching A makes B the oldest entry.
+        assert!(cache.get(&a).is_some());
+        cache.insert(c.clone(), image.clone(), 40);
+        assert_eq!(cache.total_pixels, 80);
+        assert!(cache.get(&b).is_none(), "B should have been evicted");
+        assert!(cache.get(&a).is_some());
+        assert!(cache.get(&c).is_some());
+
+        // Replacing an existing key replaces its pixel accounting.
+        cache.insert(c.clone(), image.clone(), 60);
+        assert_eq!(cache.total_pixels, 100);
+        // A new entry now evicts A (oldest).
+        let d = test_key(4, ThumbSize::Small16);
+        cache.insert(d.clone(), image.clone(), 30);
+        assert!(cache.get(&a).is_none());
+        assert!(cache.get(&c).is_some());
+        assert!(cache.get(&d).is_some());
+        assert!(cache.total_pixels <= 100);
+    }
+
+    #[test]
+    fn lru_cache_keeps_a_single_oversized_image() {
+        let mut cache = LruCache::new(10);
+        let image = Image::from_rgba(4, 4, vec![0; 4 * 4 * 4]).expect("image");
+        let key = test_key(1, ThumbSize::Small16);
+        cache.insert(key.clone(), image, 16);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.total_pixels, 16);
+        assert!(cache.get(&key).is_some());
+    }
+
+    #[test]
+    fn service_deduplicates_and_invalidates() {
+        let png = tiny_png();
+        let reads = Arc::new(Mutex::new(0usize));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let source_reads = reads.clone();
+        let source_gate = gate.clone();
+        let source: Arc<dyn ThumbSource> = Arc::new(move |_file: &str, _id: u32| {
+            *lock(&source_reads) += 1;
+            let (released, cv) = &*source_gate;
+            let mut released = lock(released);
+            while !*released {
+                released = cv.wait(released).unwrap_or_else(|e| e.into_inner());
+            }
+            Ok(png.clone())
+        });
+        let (tx, rx) = mpsc::channel();
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("service");
+        let key = test_key(42, ThumbSize::Small16);
+        assert!(service.request(key.clone()).is_none());
+        assert!(service.request(key.clone()).is_none());
+        {
+            let (released, cv) = &*gate;
+            *lock(released) = true;
+            cv.notify_all();
+        }
+        let ready = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ready message");
+        assert_eq!(ready, ThumbReady(key.clone()));
+        assert_eq!(*lock(&reads), 1, "pending request must be deduplicated");
+        let image = service.get(&key).expect("cached after ready");
+        assert_eq!((image.width(), image.height()), (16, 16));
+        assert_eq!(service.cached_len(), 1);
+
+        // A cached request returns immediately and does not reschedule.
+        assert!(service.request(key.clone()).is_some());
+        assert_eq!(*lock(&reads), 1);
+
+        service.invalidate(&key.gfx_file, key.resource_id);
+        assert!(service.get(&key).is_none());
+        assert!(service.request(key.clone()).is_none());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("ready again"),
+            ThumbReady(key)
+        );
+        assert_eq!(*lock(&reads), 2);
+    }
+
+    #[test]
+    fn service_evicts_by_pixel_budget() {
+        let png = tiny_png();
+        let source: Arc<dyn ThumbSource> = Arc::new(move |_file: &str, _id: u32| Ok(png.clone()));
+        let (tx, rx) = mpsc::channel();
+        let config = ThumbConfig {
+            cache_budget_pixels: 16 * 16,
+            worker_threads: 2,
+        };
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            config,
+        )
+        .expect("service");
+        let a = test_key(1, ThumbSize::Small16);
+        let b = test_key(2, ThumbSize::Small16);
+        assert!(service.request(a.clone()).is_none());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("ready").0, a);
+        assert!(service.get(&a).is_some());
+        assert!(service.request(b.clone()).is_none());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("ready").0, b);
+        assert!(service.get(&a).is_none(), "only one 16x16 icon fits");
+        assert!(service.get(&b).is_some());
+        assert_eq!(service.cached_pixels(), 256);
+    }
+
+    fn set_graphic_field(project: &Project, table: &str, record: &mut Record, value: i64) {
+        let schema = project.schema(table).expect("schema");
+        let field = schema
+            .fields
+            .iter()
+            .find(|field| {
+                field
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::Graphic(_)))
+            })
+            .expect("graphic role");
+        record.insert(field.name.clone(), Value::Int(value));
+    }
+
+    #[test]
+    fn record_icon_uses_schema_role_for_each_table() {
+        let project = Project::from_preset("0.3.x", "Icons", "0.3.x").expect("project");
+
+        let item_schema = project.schema("items").expect("items schema").clone();
+        let mut item = default_record(&item_schema);
+        set_graphic_field(&project, "items", &mut item, 35);
+        assert_eq!(
+            record_icon(&project, "items", &item),
+            Some(ThumbKey::new("gfx023", 170, ThumbSize::Small16))
+        );
+        set_graphic_field(&project, "items", &mut item, 0);
+        assert_eq!(record_icon(&project, "items", &item), None);
+
+        let npc_schema = project.schema("npcs").expect("npcs schema").clone();
+        let mut npc = default_record(&npc_schema);
+        set_graphic_field(&project, "npcs", &mut npc, 34);
+        assert_eq!(
+            record_icon(&project, "npcs", &npc),
+            Some(ThumbKey::new("gfx021", 1421, ThumbSize::Small16))
+        );
+
+        let spell_schema = project.schema("spells").expect("spells schema").clone();
+        let mut spell = default_record(&spell_schema);
+        // The spell icon is the preferred thumbnail even when the effect
+        // graphic is also set.
+        for field in &spell_schema.fields {
+            if field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx025"))
+            {
+                spell.insert(field.name.clone(), Value::Int(1));
+            }
+            if field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx024"))
+            {
+                spell.insert(field.name.clone(), Value::Int(10));
+            }
+        }
+        assert_eq!(
+            record_icon(&project, "spells", &spell),
+            Some(ThumbKey::new("gfx025", 101, ThumbSize::Small16))
+        );
+        // With icon 0 it falls back to the effect graphic formula.
+        for field in &spell_schema.fields {
+            if field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx025"))
+            {
+                spell.insert(field.name.clone(), Value::Int(0));
+            }
+        }
+        assert_eq!(
+            record_icon(&project, "spells", &spell),
+            Some(ThumbKey::new("gfx024", 128, ThumbSize::Small16))
+        );
+
+        let class_schema = project.schema("classes").expect("classes schema").clone();
+        let class = default_record(&class_schema);
+        assert_eq!(record_icon(&project, "classes", &class), None);
+        assert_eq!(record_icon(&project, "no_such_table", &item), None);
+    }
+
+    #[test]
+    fn record_icon_finds_a_renamed_graphic_field_by_role() {
+        let mut project = Project::from_preset("0.3.x", "Renamed", "0.3.x").expect("project");
+        let schema = project.schemas.get_mut("items").expect("items schema");
+        let field = schema
+            .fields
+            .iter_mut()
+            .find(|field| field.role(&Role::Graphic(Some("gfx023".to_owned()))))
+            .expect("item graphic field");
+        field.name = "renamed_art".to_owned();
+
+        let mut record = Record::new();
+        record.insert("renamed_art".to_owned(), Value::Int(35));
+        assert_eq!(
+            record_icon(&project, "items", &record),
+            Some(ThumbKey::new("gfx023", 170, ThumbSize::Small16))
+        );
+        let mut empty = default_record(project.schema("items").expect("items"));
+        assert_eq!(record_icon(&project, "items", &empty), None);
+        empty.insert("renamed_art".to_owned(), Value::Ref(RefValue::None));
+        assert_eq!(record_icon(&project, "items", &empty), None);
+    }
+
+    #[test]
+    fn defaults_are_sensible() {
+        let config = ThumbConfig::default();
+        assert_eq!(config.worker_threads, 4);
+        assert_eq!(config.cache_budget_pixels, DEFAULT_CACHE_BYTES / 4);
+        assert_eq!(ThumbConfig::with_cache_bytes(400).cache_budget_pixels, 100);
+        assert_eq!(ThumbSize::Small16.box_size(), Some(16));
+        assert_eq!(ThumbSize::Large32.box_size(), Some(32));
+        assert_eq!(ThumbSize::Native.box_size(), None);
+    }
+
+    struct Fixture {
+        project: Project,
+        source: Arc<dyn ThumbSource>,
+    }
+
+    fn build_test_project(gfx_names: &[&str]) -> Option<Fixture> {
+        let root = eostudio_testdata::path()?;
+        let server = root.join("server");
+        let client_dir = root.join("client");
+        let mut project =
+            Project::from_preset("0.3.x", "A2 test", "0.3.x").expect("preset project");
+
+        let mut vanilla_files = Vec::new();
+        for relative in [
+            "pub/dat001.eif",
+            "pub/dtn001.enf",
+            "pub/dsl001.esf",
+            "pub/dat001.ecf",
+        ] {
+            let path = server.join(relative);
+            if !path.exists() {
+                eprintln!("skipping thumbnail test: missing {}", path.display());
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            vanilla_files.push(VanillaFile {
+                path: relative.to_owned(),
+                bytes,
+            });
+        }
+        vanilla::import(&vanilla_files, &mut project).expect("import vanilla");
+
+        let mut client_files = Vec::new();
+        for name in gfx_names {
+            let relative = format!("gfx/{name}.egf");
+            let path = client_dir.join(&relative);
+            if !path.exists() {
+                eprintln!("skipping thumbnail test: missing {}", path.display());
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            client_files.push(ClientFile {
+                path: relative,
+                bytes,
+            });
+        }
+        client::import(&client_files, &mut project).expect("import client gfx");
+
+        let memory = Arc::new(MemoryFs::new());
+        let fs: Arc<dyn Fs> = memory;
+        project.save(fs.as_ref(), "proj").expect("save project");
+        let source: Arc<dyn ThumbSource> = Arc::new(GfxFsSource::new(fs, "proj"));
+        Some(Fixture { project, source })
+    }
+
+    #[test]
+    fn decodes_1000_item_icons_at_small16() {
+        let Some(fixture) = build_test_project(&["gfx023"]) else {
+            return;
+        };
+        let mut keys: Vec<ThumbKey> = fixture
+            .project
+            .tables
+            .get("items")
+            .into_iter()
+            .flat_map(|records| records.values())
+            .filter_map(|record| record_icon(&fixture.project, "items", record))
+            .collect();
+        keys.sort_by_key(|key| key.resource_id);
+        keys.dedup();
+        if keys.is_empty() {
+            eprintln!("skipping thumbnail test: no item icons");
+            return;
+        }
+
+        let (tx, rx) = mpsc::channel::<ThumbReady>();
+        let service = ThumbService::with_delivery(
+            fixture.source.clone(),
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("thumbnail service");
+
+        let start = Instant::now();
+        let mut decoded = 0usize;
+        while decoded < 1000 {
+            let count = (1000 - decoded).min(keys.len());
+            let chunk: Vec<ThumbKey> = keys.iter().take(count).cloned().collect();
+            for key in &chunk {
+                service.invalidate(&key.gfx_file, key.resource_id);
+            }
+            for key in chunk.iter().cloned() {
+                assert!(
+                    service.request(key).is_none(),
+                    "invalidated key should schedule"
+                );
+            }
+            for _ in 0..chunk.len() {
+                let ready = rx
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("thumbnail ready message");
+                let image = service
+                    .get(&ready.0)
+                    .expect("decoded thumbnail should be cached");
+                assert_eq!((image.width(), image.height()), (16, 16));
+            }
+            decoded += chunk.len();
+        }
+        let elapsed = start.elapsed();
+        eprintln!(
+            "decoded 1000 item icons at Small16 in {:.3} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "decoding 1000 icons took {:.3} s (budget 2 s)",
+            elapsed.as_secs_f64()
+        );
+    }
+
+    #[test]
+    #[ignore = "writes the visual contact sheet PNG"]
+    fn write_contact_sheet() {
+        let Some(fixture) = build_test_project(&["gfx021", "gfx023", "gfx025"]) else {
+            return;
+        };
+        let project = &fixture.project;
+
+        fn collect(project: &Project, table: &str, limit: usize, size: ThumbSize) -> Vec<ThumbKey> {
+            let mut records: Vec<(&Key, &Record)> = project
+                .tables
+                .get(table)
+                .into_iter()
+                .flat_map(|table| table.iter())
+                .collect();
+            records.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+            let mut keys = Vec::new();
+            for (_, record) in records {
+                if let Some(mut key) = record_icon(project, table, record) {
+                    key.size = size;
+                    keys.push(key);
+                    if keys.len() == limit {
+                        break;
+                    }
+                }
+            }
+            keys
+        }
+
+        let items = collect(project, "items", 64, ThumbSize::Large32);
+        let npcs = collect(project, "npcs", 32, ThumbSize::Large32);
+        let spells = collect(project, "spells", 16, ThumbSize::Large32);
+        assert_eq!(items.len(), 64, "not enough item icons");
+        assert_eq!(npcs.len(), 32, "not enough NPC icons");
+        assert_eq!(spells.len(), 16, "not enough spell icons");
+
+        let (tx, rx) = mpsc::channel::<ThumbReady>();
+        let service = ThumbService::with_delivery(
+            fixture.source.clone(),
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("thumbnail service");
+        let mut unique = HashSet::new();
+        for key in items.iter().chain(npcs.iter()).chain(spells.iter()) {
+            unique.insert(key.clone());
+        }
+        for key in &unique {
+            service.request(key.clone());
+        }
+        for _ in 0..unique.len() {
+            rx.recv_timeout(Duration::from_secs(30))
+                .expect("contact sheet thumbnail ready");
+        }
+
+        const COLS: usize = 8;
+        const CELL: usize = 36;
+        let rows = 8 + 1 + 4 + 1 + 2;
+        let width = (COLS * CELL) as u32;
+        let height = (rows * CELL) as u32;
+        let mut canvas = vec![0u8; (width * height * 4) as usize];
+        for pixel in canvas.as_chunks_mut::<4>().0 {
+            pixel.copy_from_slice(&[0x24, 0x24, 0x2e, 0xff]);
+        }
+
+        let mut place = |keys: &[ThumbKey], start_row: usize| {
+            for (index, key) in keys.iter().enumerate() {
+                let Some(image) = service.get(key) else {
+                    continue;
+                };
+                let cell_x = (index % COLS) * CELL;
+                let cell_y = (start_row + index / COLS) * CELL;
+                for y in 0..CELL {
+                    for x in 0..CELL {
+                        let px = cell_x + x;
+                        let py = cell_y + y;
+                        let at = (py * width as usize + px) * 4;
+                        let border = x == 0 || y == 0 || x + 1 == CELL || y + 1 == CELL;
+                        if border {
+                            canvas[at..at + 4].copy_from_slice(&[0x60, 0x60, 0x70, 0xff]);
+                        }
+                    }
+                }
+                let offset_x = cell_x + (CELL - image.width() as usize) / 2;
+                let offset_y = cell_y + (CELL - image.height() as usize) / 2;
+                for y in 0..image.height() as usize {
+                    for x in 0..image.width() as usize {
+                        let source_at = (y * image.width() as usize + x) * 4;
+                        let src = &image.rgba()[source_at..source_at + 4];
+                        let dest_x = offset_x + x;
+                        let dest_y = offset_y + y;
+                        if dest_x >= width as usize || dest_y >= height as usize {
+                            continue;
+                        }
+                        let dest_at = (dest_y * width as usize + dest_x) * 4;
+                        let alpha = u32::from(src[3]);
+                        for channel in 0..3 {
+                            let dst = u32::from(canvas[dest_at + channel]);
+                            let value =
+                                (u32::from(src[channel]) * alpha + dst * (255 - alpha) + 127) / 255;
+                            canvas[dest_at + channel] = value as u8;
+                        }
+                        canvas[dest_at + 3] = 255;
+                    }
+                }
+            }
+        };
+        place(&items, 0);
+        place(&npcs, 9);
+        place(&spells, 14);
+
+        let sheet = Rgba8Image::new(width, height, canvas).expect("contact sheet image");
+        let png = encode_png(&sheet).expect("encode contact sheet");
+        let path = std::path::Path::new("/tmp/claude-1000/s/063824200243/scratchpad/contact.png");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create scratchpad");
+        }
+        std::fs::write(path, png).expect("write contact sheet");
+        eprintln!(
+            "wrote contact sheet {} ({width}x{height}: 64 items, 32 NPCs, 16 spells)",
+            path.display()
+        );
+    }
+}

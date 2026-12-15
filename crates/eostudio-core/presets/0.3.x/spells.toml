@@ -82,7 +82,7 @@ default = 0
 roles = ["graphic:gfx024"]
 label = "Effect graphic"
 group = "Graphics"
-help = "Spell effect from gfx024 (GfxLibrary_Effects = 24, resources 3*graphic_id+101..; Fileprotection.h:49; Gfx_mapeffects.cpp:41,60; used through StartEffect in Packetproces.cpp:1702-1774)."
+help = "Spell effect from gfx024 (GfxLibrary_Effects = 24, three layer resources 3*(graphic_id-1)+101 = 3*graphic_id+98..; Fileprotection.h:49; Gfx_mapeffects.cpp:41,60; Gfx_effect.cpp:72; used through StartEffect in Packetproces.cpp:1702-1774)."
 order = 4
 
 [[fields]]

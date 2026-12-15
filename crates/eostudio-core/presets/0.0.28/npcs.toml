@@ -53,7 +53,7 @@ default = 0
 roles = ["graphic:gfx021"]
 label = "Graphic"
 group = "General"
-help = "gfx021 NPC sprite; GfxLibrary_Npcs is 21 and resource id is 40*graphic_id+61 (Fileprotection.h:46; Gfx_mapnpcs.cpp:68,243)."
+help = "gfx021 NPC sprite; GfxLibrary_Npcs is 21 and resource id is 40*graphic_id+61, the first standing frame (Fileprotection.h:46; Gfx_mapnpcs.cpp:68,243,253; Gfx_global_npcs.cpp:167-180)."
 order = 2
 
 [[fields]]

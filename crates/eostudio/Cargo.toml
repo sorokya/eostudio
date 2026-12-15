@@ -15,3 +15,10 @@ workspace = true
 
 [dependencies]
 bevel = { workspace = true, features = ["theme-xp", "theme-vista"] }
+eostudio-core = { path = "../eostudio-core" }
+eostudio-egf = { path = "../eostudio-egf" }
+thiserror.workspace = true
+
+[dev-dependencies]
+eostudio-formats = { path = "../eostudio-formats" }
+eostudio-testdata = { path = "../eostudio-testdata" }
