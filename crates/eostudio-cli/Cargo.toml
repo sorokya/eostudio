@@ -15,5 +15,6 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf" }
 eostudio-formats = { path = "../eostudio-formats" }

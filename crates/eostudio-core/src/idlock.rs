@@ -34,6 +34,45 @@ use crate::keys::Key;
 /// The reserved entry holding a table's high water mark in the lock file.
 pub const HIGH_WATER_KEY: &str = "_high_water";
 
+/// The `.gitattributes` line that routes `ids.lock.toml` through the merge driver.
+pub const GITATTRIBUTES_LINE: &str = "ids.lock.toml merge=eostudio-ids";
+
+/// The name of the git merge driver registered in `.gitattributes` and git config.
+pub const MERGE_DRIVER_NAME: &str = "eostudio-ids";
+
+/// The git config key holding the driver's display name.
+pub const GIT_CONFIG_NAME_KEY: &str = "merge.eostudio-ids.name";
+
+/// The value for [`GIT_CONFIG_NAME_KEY`].
+pub const GIT_CONFIG_NAME_VALUE: &str = "EO Studio id lock merge driver";
+
+/// The git config key holding the merge driver command.
+pub const GIT_CONFIG_DRIVER_KEY: &str = "merge.eostudio-ids.driver";
+
+/// The value for [`GIT_CONFIG_DRIVER_KEY`]. Git substitutes `%O`, `%A`, `%B`, `%L` and `%P`
+/// (base, ours, theirs, marker size and path) before running the command.
+pub const GIT_CONFIG_DRIVER_VALUE: &str = "eostudio-cli merge-ids %O %A %B %L %P";
+
+/// The `.gitattributes` line to write into a project (D12).
+pub fn gitattributes_line() -> &'static str {
+    GITATTRIBUTES_LINE
+}
+
+/// The `(key, value)` pairs to set in git config for the merge driver.
+pub fn git_config_entries() -> [(&'static str, &'static str); 2] {
+    [
+        (GIT_CONFIG_NAME_KEY, GIT_CONFIG_NAME_VALUE),
+        (GIT_CONFIG_DRIVER_KEY, GIT_CONFIG_DRIVER_VALUE),
+    ]
+}
+
+/// A git config snippet that registers the merge driver, for docs and `include`-style files.
+pub fn git_config_snippet() -> String {
+    format!(
+        "[merge \"{MERGE_DRIVER_NAME}\"]\n\tname = {GIT_CONFIG_NAME_VALUE}\n\tdriver = {GIT_CONFIG_DRIVER_VALUE}\n"
+    )
+}
+
 /// Errors from loading, validating or building the id lock.
 #[derive(Debug, Error)]
 pub enum IdLockError {
@@ -603,6 +642,25 @@ mod tests {
 
     fn key(s: &str) -> Key {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn git_helpers_describe_the_driver() {
+        assert_eq!(gitattributes_line(), "ids.lock.toml merge=eostudio-ids");
+        assert_eq!(
+            git_config_entries(),
+            [
+                ("merge.eostudio-ids.name", "EO Studio id lock merge driver"),
+                (
+                    "merge.eostudio-ids.driver",
+                    "eostudio-cli merge-ids %O %A %B %L %P"
+                ),
+            ]
+        );
+        let snippet = git_config_snippet();
+        assert!(snippet.contains("[merge \"eostudio-ids\"]"));
+        assert!(snippet.contains("name = EO Studio id lock merge driver"));
+        assert!(snippet.contains("driver = eostudio-cli merge-ids %O %A %B %L %P"));
     }
 
     fn lock(text: &str) -> IdLock {
