@@ -15,7 +15,7 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::{Record, RefValue, Value, record_to_toml};
 use eostudio_core::schema::{Role, Schema};
-use eostudio_core::validate;
+use eostudio_core::validate::{self, Location, Problem, Severity};
 use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
 
@@ -23,7 +23,10 @@ use crate::app::{App, set_startup_path_for_test};
 use crate::documents::{DocKey, document_title};
 use crate::editor::record::FieldBinding;
 use crate::editor::ref_field::RefField;
-use crate::msg::{DocumentMsg, EditorMsg, MenuMsg, Msg, TreeAction, TreeMsg};
+use crate::msg::{
+    CommandMsg, DocumentMsg, EditorMsg, MenuMsg, Msg, ProblemAction, ProblemsMsg, TreeAction,
+    TreeMsg,
+};
 use crate::settings::{self, RECENT_LIMIT, Settings};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -1545,4 +1548,389 @@ fn ref_field_polymorphic_switches_tables_with_discriminator() {
         "disabled reason names the discriminator: {reason}"
     );
     assert!(!h.ui()[field.drop].is_enabled());
+}
+
+#[test]
+fn problems_incremental_edits_focus_and_goto_picker() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping problems_incremental_edits_focus_and_goto_picker: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping problems_incremental_edits_focus_and_goto_picker: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("a6-problems-goto");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_tree_test_project(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(10)),
+            "project load did not deliver a message"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "project load timed out"
+        );
+    }
+
+    // The Problems count equals validate() after load: 41 errors and 4 info.
+    let (expected, validate_us, full_validate_us, names_by_key) = {
+        let open = h.app().open.as_ref().expect("project open");
+        let refs = RefIndex::build(&open.project);
+        let start = Instant::now();
+        let expected = validate::validate(&open.project, &refs);
+        let full_validate_us = start.elapsed().as_micros();
+        let items = open.project.tables.get("items").expect("items table");
+        let mut names_by_key: Vec<(Key, String)> = Vec::new();
+        if let Some(schema) = open.project.schema("items") {
+            let name_field = schema
+                .fields
+                .iter()
+                .find(|field| field.role(&Role::Name))
+                .expect("name role");
+            for (key, record) in items {
+                if let Some(Value::Str(name)) = record.get(&name_field.name) {
+                    names_by_key.push((key.clone(), name.clone()));
+                }
+            }
+        }
+        (expected, open.validate_ms, full_validate_us, names_by_key)
+    };
+    eprintln!(
+        "full validate on test project ({} build): {} us (load measured {} ms)",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        full_validate_us,
+        validate_us
+    );
+    {
+        let app = h.app();
+        assert_eq!(
+            app.problem_state.all, expected,
+            "loaded problems match validate()"
+        );
+        assert_eq!(app.problems_list, app.problem_state.list);
+    }
+    let list = h.app().problems_list;
+    assert_eq!(h.ui()[list].len(), expected.len());
+    let columns: Vec<String> = h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    assert_eq!(columns, ["Severity", "Code", "Location", "Message"]);
+    let counts_with =
+        |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
+    assert_eq!(counts_with(Severity::Error), 41);
+    assert_eq!(counts_with(Severity::Warning), 0);
+    assert_eq!(counts_with(Severity::Info), 4);
+    eprintln!(
+        "loaded problems: {} total ({} errors, {} warnings, {} info)",
+        expected.len(),
+        counts_with(Severity::Error),
+        counts_with(Severity::Warning),
+        counts_with(Severity::Info)
+    );
+
+    // Snapshot the Problems panel with severity icons and filter toggle buttons.
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a6-problems.png"))
+        .expect("save Problems snapshot");
+
+    // A map problem shows the placeholder status message rather than opening a document.
+    let map_row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| matches!(entry.problem.location, Location::Map { .. }))
+        .expect("a map problem in the imported test project");
+    let map_message = h.app().problem_state.view[map_row].problem.message.clone();
+    h.send(Msg::Problems(ProblemsMsg::Activate(map_row)));
+    let status = h.app().status;
+    assert_eq!(h.ui()[status].text(0), Some("maps open in M7"));
+    h.send(Msg::Problems(ProblemsMsg::ContextAction {
+        row: map_row,
+        action: ProblemAction::CopyMessage,
+    }));
+    assert_eq!(h.clipboard(), map_message);
+
+    // Find a reference field whose current key resolves to an existing record (so its
+    // "Go to" button is enabled and focusable), then set it to a dangling id through the
+    // app's normal edit Command path.
+    let (target_table, target_key, class_path, old_ref_value) = {
+        let open = h.app().open.as_ref().expect("project open");
+        let exists = |table: &str, key: &Key| match table {
+            "maps" => open.project.maps.contains_key(key),
+            "quests" => open.project.quests.contains_key(key),
+            _ => open
+                .project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(key)),
+        };
+        let mut chosen = None;
+        for (table, field_name) in [
+            ("items", "class_requirement"),
+            ("npcs", "behavior_id"),
+            ("shops", "class_requirement"),
+        ] {
+            let Some(records) = open.project.tables.get(table) else {
+                continue;
+            };
+            let path = FieldPath::new(field_name);
+            let mut keys: Vec<Key> = records.keys().cloned().collect();
+            keys.sort();
+            for key in keys {
+                let target = RecordRef::new(table, key.clone());
+                let Ok(old) = edit::value_at(&open.project, &target, &path) else {
+                    continue;
+                };
+                let Ok(Some(info)) = edit::reference_info(&open.project, &target, &path) else {
+                    continue;
+                };
+                if let (Value::Ref(RefValue::Key(ref_value)), Some(target_table)) =
+                    (&info.value, info.table.as_deref())
+                    && exists(target_table, ref_value)
+                {
+                    chosen = Some((table.to_owned(), key, path, old));
+                    break;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        chosen.expect("a record with a live reference field")
+    };
+    let target_doc = DocKey::Record {
+        table: target_table.clone(),
+        key: target_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(target_doc.clone())));
+    let (ref_focus, panel_id) = {
+        let app = h.app();
+        let document = app
+            .documents
+            .iter()
+            .find(|document| document.key == target_doc)
+            .expect("target item document");
+        let editor = document.editor.as_ref().expect("item editor");
+        let focus = match editor.fields.get(&class_path) {
+            Some(FieldBinding::Ref { field }) => field.focus,
+            other => panic!("class reference binding: {other:?}"),
+        };
+        (focus, target_doc.panel_id())
+    };
+    let before_count = h.app().problem_state.all.len();
+
+    let command = Command::SetValue {
+        target: RecordRef::new(&target_table, target_key.clone()),
+        path: class_path.clone(),
+        old: old_ref_value.clone(),
+        new: Value::Ref(RefValue::Dangling(12345)),
+    };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: target_doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    assert_eq!(
+        h.app().problem_state.all.len(),
+        before_count,
+        "validation waits for the debounce timer"
+    );
+    h.run_timers_after(Duration::from_millis(300));
+    let after_edit_count = h.app().problem_state.all.len();
+    let incremental_us = h.app().problem_state.last_incremental_us;
+    eprintln!(
+        "incremental validate per edit ({} build): {} us (problems {} -> {})",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        incremental_us,
+        before_count,
+        after_edit_count
+    );
+    let dangling_problem = Problem {
+        severity: Severity::Error,
+        code: validate::DANGLING_REF,
+        location: Location::Record {
+            table: target_table.clone(),
+            key: target_key.clone(),
+            path: class_path.clone(),
+        },
+        message: String::new(),
+    };
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let refs = RefIndex::build(&open.project);
+        let full = validate::validate(&open.project, &refs);
+        assert_eq!(
+            h.app().problem_state.all,
+            full,
+            "incremental result equals full validate()"
+        );
+        let found = full
+            .iter()
+            .find(|problem| {
+                problem.code == validate::DANGLING_REF
+                    && problem.location == dangling_problem.location
+            })
+            .expect("setting a dangling id adds dangling-ref");
+        assert!(found.message.contains("12345"));
+        assert!(h.app().problem_state.all.iter().any(|problem| {
+            problem.code == validate::DANGLING_REF && problem.location == dangling_problem.location
+        }));
+    }
+    // Status bar counts follow the updated panel.
+    let expected_summary = crate::shell::status::problem_summary(&h.app().problem_state.all);
+    let status = h.app().status;
+    assert_eq!(h.ui()[status].text(1), Some(expected_summary.as_str()));
+
+    // Double-click the dangling-ref problem row: it opens the target record document and
+    // focuses its Class requirement reference field.
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| {
+            entry.problem.code == validate::DANGLING_REF
+                && entry.problem.location == dangling_problem.location
+        })
+        .expect("dangling-ref row in the view");
+    h.render();
+    h.ui()[list].select(Some(row));
+    h.focus_widget(list);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    h.render();
+    let rect = h.widget_rect(list).expect("Problems list is visible");
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    let mut click_y = None;
+    for dy in 0..rect.height {
+        if h.ui()[list].hit_test(Point::new(40, dy), font.as_ref(), &metrics) == Some(row) {
+            click_y = Some(dy);
+            break;
+        }
+    }
+    let click_y = click_y.expect("dangling-ref row is visible after select");
+    h.double_click(Point::new(rect.x + 40, rect.y + click_y));
+    let dock = h.app().dock;
+    assert_eq!(h.ui()[dock].active_document_id(), Some(panel_id.as_str()));
+    assert!(
+        h.has_focus(ref_focus),
+        "double-clicking the problem focuses the broken reference field"
+    );
+
+    // Undo restores the reference; after the debounce the dangling-ref problem disappears.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.run_timers_after(Duration::from_millis(300));
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let refs = RefIndex::build(&open.project);
+        let full = validate::validate(&open.project, &refs);
+        assert_eq!(h.app().problem_state.all, full);
+        assert!(
+            !h.app().problem_state.all.iter().any(|problem| {
+                problem.code == validate::DANGLING_REF
+                    && problem.location == dangling_problem.location
+            }),
+            "undo removes the dangling-ref problem"
+        );
+        let target = RecordRef::new(&target_table, target_key.clone());
+        assert_eq!(
+            edit::value_at(&open.project, &target, &class_path).unwrap(),
+            old_ref_value
+        );
+    }
+
+    // Go to anything (Ctrl+,): type a known unique item name and press Enter.
+    let name_counts: BTreeMap<String, usize> = {
+        let mut counts = BTreeMap::new();
+        for (_, name) in &names_by_key {
+            *counts.entry(name.clone()).or_insert(0) += 1;
+        }
+        counts
+    };
+    let unique_item = names_by_key
+        .iter()
+        .find(|(_, name)| !name.is_empty() && name_counts.get(name) == Some(&1))
+        .cloned()
+        .expect("a unique item name");
+    let (unique_key, unique_name) = unique_item;
+    let goto_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: unique_key.clone(),
+    };
+    let entry_count = h.app().goto_state.entries.len();
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    assert!(h.app().goto_state.open, "Ctrl+, opens Go to anything");
+    let pick = h.app().goto_state.pick;
+    assert!(h.ui()[pick].is_open());
+    let mut filter_timings = Vec::new();
+    for ch in unique_name.chars() {
+        h.type_text(&ch.to_string());
+        filter_timings.push(h.app().goto_state.last_filter_us);
+    }
+    eprintln!(
+        "go-to filter per keystroke over {entry_count} entries ({} build), query {:?}: {:?} us",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        unique_name,
+        filter_timings
+    );
+    assert_eq!(h.ui()[pick].filter(), unique_name);
+    let selected_index = h.ui()[pick].selected().expect("a selected match");
+    let selected_entry = h.app().goto_state.shown[selected_index];
+    assert_eq!(h.app().goto_state.entries[selected_entry].doc, goto_doc);
+    // Wait briefly for the matched row's thumbnail so the snapshot shows the icon.
+    let thumb_deadline = Instant::now() + Duration::from_secs(10);
+    while !h.app().goto_state.pending_thumbs.is_empty() && Instant::now() < thumb_deadline {
+        if !h.wait_for_message(Duration::from_millis(200)) {
+            break;
+        }
+    }
+    h.render()
+        .save_png(&scratch.join("a6-goto.png"))
+        .expect("save Go to snapshot");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open(), "picking closes the picker");
+    assert!(!h.app().goto_state.open);
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == goto_doc)
+        .expect("picked item document opens");
+    assert!(document.open);
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(goto_doc.panel_id().as_str())
+    );
 }

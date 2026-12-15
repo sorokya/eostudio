@@ -28,6 +28,7 @@ pub mod file {
 pub mod edit {
     pub const UNDO: usize = 0;
     pub const REDO: usize = 1;
+    pub const GOTO: usize = 9;
 }
 
 /// View submenu item indices.
@@ -151,7 +152,14 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(disabled_item("&Copy", MenuMsg::Copy).shortcut(Shortcut::command('c')))
                 .item(disabled_item("&Paste", MenuMsg::Paste).shortcut(Shortcut::command('v')))
                 .separator()
-                .item(disabled_item("&Find...", MenuMsg::Find).shortcut(Shortcut::command('f'))),
+                .item(disabled_item("&Find...", MenuMsg::Find).shortcut(Shortcut::command('f')))
+                .separator()
+                .item(
+                    MenuItem::new("&Go to\u{2026}")
+                        .shortcut(Shortcut::ctrl(','))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GoTo)),
+                ),
         )
         .submenu(
             "&View",
@@ -276,6 +284,14 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         .and_then(|menu| menu.items_mut().get_mut(bar::PROJECT))
         .and_then(MenuItem::submenu_mut)
         && let Some(item) = items.items_mut().get_mut(project::VALIDATE)
+    {
+        item.set_enabled(enabled);
+    }
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().get_mut(edit::GOTO)
     {
         item.set_enabled(enabled);
     }

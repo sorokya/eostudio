@@ -209,6 +209,18 @@ impl ProjectTreeState {
         }
     }
 
+    /// Returns a cached thumbnail without scheduling a decode.
+    pub(crate) fn cached_thumbnail(&self, key: &ThumbKey) -> Option<Image> {
+        self.service.as_ref().and_then(|service| service.get(key))
+    }
+
+    /// Returns a cached thumbnail, or schedules a background decode and returns `None`.
+    pub(crate) fn request_thumbnail(&self, key: ThumbKey) -> Option<Image> {
+        self.service
+            .as_ref()
+            .and_then(|service| service.request(key))
+    }
+
     #[cfg(test)]
     pub(crate) fn filter_edit(&self) -> Handle<Edit<Msg>> {
         self.filter_edit
@@ -752,21 +764,21 @@ impl App {
             }
             TreeMsg::ThumbReady(ready) => {
                 let key = ready.into_key();
-                if !self.tree.pending.remove(&key) {
-                    return;
+                if self.tree.pending.remove(&key) {
+                    let image = self
+                        .tree
+                        .service
+                        .as_ref()
+                        .and_then(|service| service.get(&key));
+                    if let Some(image) = image {
+                        self.tree.add_thumbnail(key.clone(), image);
+                    }
+                    if self.tree.icon_timer.is_none() {
+                        let timer = ui.set_timer(ICON_BATCH_DELAY, Msg::Tree(TreeMsg::ThumbBatch));
+                        self.tree.icon_timer = Some(timer);
+                    }
                 }
-                let image = self
-                    .tree
-                    .service
-                    .as_ref()
-                    .and_then(|service| service.get(&key));
-                if let Some(image) = image {
-                    self.tree.add_thumbnail(key, image);
-                }
-                if self.tree.icon_timer.is_none() {
-                    let timer = ui.set_timer(ICON_BATCH_DELAY, Msg::Tree(TreeMsg::ThumbBatch));
-                    self.tree.icon_timer = Some(timer);
-                }
+                self.goto_thumb_ready(ui, &key);
             }
             TreeMsg::ThumbBatch => {
                 if let Some(timer) = self.tree.icon_timer.take() {

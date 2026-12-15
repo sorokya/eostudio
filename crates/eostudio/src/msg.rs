@@ -4,8 +4,9 @@ use std::path::PathBuf;
 
 use bevel::{DockPanelState, ModalResult, NodeId, Point};
 use eostudio::thumbs::ThumbReady;
-use eostudio_core::edit::FieldPath;
+use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
+use eostudio_core::validate::{Problem, Severity};
 
 use crate::app::OpenProject;
 use crate::documents::DocKey;
@@ -20,6 +21,10 @@ pub enum Msg {
     Help(HelpMsg),
     Editor(EditorMsg),
     Tree(TreeMsg),
+    Problems(ProblemsMsg),
+    Goto(GotoMsg),
+    #[allow(dead_code)] // exercised by Harness tests and available for scripted edits
+    Command(CommandMsg),
     Ref(RefMsg),
 }
 
@@ -57,6 +62,7 @@ pub enum MenuMsg {
     Copy,
     Paste,
     Find,
+    GoTo,
     Validate,
     Unavailable(&'static str),
 }
@@ -112,6 +118,17 @@ pub enum ViewMsg {
 pub enum HelpMsg {
     About,
     MessageBoxClosed,
+}
+
+/// Core edit commands dispatched through the app's normal per-document edit path.
+#[allow(dead_code)] // exercised by Harness tests and available for scripted edits
+#[derive(Debug, Clone)]
+pub enum CommandMsg {
+    Apply {
+        doc: DocKey,
+        command: Command,
+        coalesce: bool,
+    },
 }
 
 /// Events from the generated record form.
@@ -187,6 +204,48 @@ pub enum TreeMsg {
     },
     ThumbReady(ThumbReady),
     ThumbBatch,
+}
+
+/// Events from the Problems panel and its debounced validation.
+#[derive(Debug, Clone)]
+pub enum ProblemsMsg {
+    /// The debounce timer fired: run the pending incremental or full validation.
+    Validate,
+    /// A background full validation finished.
+    FullReady {
+        token: u64,
+        problems: Vec<Problem>,
+        validate_ms: u64,
+        announce: bool,
+    },
+    /// Toggle one severity's visibility in the list.
+    ToggleSeverity(Severity),
+    /// Sort by a column index (clicking the same column toggles direction).
+    SortBy(usize),
+    /// Open the record/document for a problem row (double-click or Enter).
+    Activate(usize),
+    /// A problem row was right-clicked at a list-relative point.
+    ContextMenu { row: usize, point: Point },
+    /// A problem row's context menu item was clicked.
+    ContextAction { row: usize, action: ProblemAction },
+}
+
+/// Commands in a problem row's context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProblemAction {
+    GoTo,
+    CopyMessage,
+}
+
+/// Events from the "Go to anything" picker.
+#[derive(Debug, Clone)]
+pub enum GotoMsg {
+    /// The user typed in the picker's filter edit.
+    Filter(String),
+    /// The user picked the row at this index in the currently shown rows.
+    Pick(usize),
+    /// The picker was dismissed with Esc, an outside click or focus loss.
+    Cancel,
 }
 
 /// Commands in a record row's context menu.

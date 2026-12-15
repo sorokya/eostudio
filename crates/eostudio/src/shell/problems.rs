@@ -1,0 +1,772 @@
+//! The Problems panel and debounced live validation (M3 A6).
+//!
+//! Problems are stored keyed by record in the app model. After an edit the debounce timer
+//! runs `validate_incremental` for the edited record and its affected referrers, and replaces
+//! just those entries; very large full passes run on a bevel background task.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bevel::{
+    Align, Bevel, Button, Column, Handle, Image, ImageList, ListItem, ListView, Menu, MenuItem,
+    Panel, Point, TimerId, Ui,
+};
+use eostudio_core::edit::{FieldPath, RecordRef};
+use eostudio_core::keys::Key;
+use eostudio_core::project::Project;
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
+use eostudio_core::validate::{self, Location, Problem, Severity};
+
+use crate::app::App;
+use crate::documents::DocKey;
+use crate::editor::record as record_editor;
+use crate::msg::{Msg, ProblemAction, ProblemsMsg};
+use crate::shell::status;
+
+/// Debounce before re-validating after an edit, undo/redo or save.
+pub const VALIDATE_DEBOUNCE: Duration = Duration::from_millis(250);
+/// Full validation takes longer than this and runs on a background task.
+pub const SLOW_FULL_VALIDATION_MS: u64 = 50;
+
+/// Handles to the Problems panel's widgets.
+pub struct ProblemsWidgets {
+    pub list: Handle<ListView<Msg>>,
+    pub error_button: Handle<Button<Msg>>,
+    pub warning_button: Handle<Button<Msg>>,
+    pub info_button: Handle<Button<Msg>>,
+}
+
+/// One displayed problem row with its formatted location.
+#[derive(Debug, Clone)]
+pub struct ProblemRow {
+    pub problem: Problem,
+    pub location: String,
+}
+
+/// App-side state of the Problems panel.
+pub struct ProblemsState {
+    pub list: Handle<ListView<Msg>>,
+    pub error_button: Handle<Button<Msg>>,
+    pub warning_button: Handle<Button<Msg>>,
+    pub info_button: Handle<Button<Msg>>,
+    /// Every current problem before severity filtering or column sorting.
+    pub all: Vec<Problem>,
+    /// The filtered, sorted rows currently shown in the virtual list.
+    pub view: Arc<Vec<ProblemRow>>,
+    pub show_error: bool,
+    pub show_warning: bool,
+    pub show_info: bool,
+    pub sort_column: usize,
+    pub sort_ascending: bool,
+    pub timer: Option<TimerId>,
+    pub pending_records: Vec<RecordRef>,
+    pub pending_full: bool,
+    pub generation: u64,
+    pub last_full_ms: u64,
+    pub last_incremental_us: u128,
+    pub last_validate_us: u128,
+}
+
+impl ProblemsState {
+    pub fn new(widgets: ProblemsWidgets) -> Self {
+        Self {
+            list: widgets.list,
+            error_button: widgets.error_button,
+            warning_button: widgets.warning_button,
+            info_button: widgets.info_button,
+            all: Vec::new(),
+            view: Arc::new(Vec::new()),
+            show_error: true,
+            show_warning: true,
+            show_info: true,
+            sort_column: 0,
+            sort_ascending: true,
+            timer: None,
+            pending_records: Vec::new(),
+            pending_full: false,
+            generation: 0,
+            last_full_ms: 0,
+            last_incremental_us: 0,
+            last_validate_us: 0,
+        }
+    }
+
+    fn severity_enabled(&self, severity: Severity) -> bool {
+        match severity {
+            Severity::Error => self.show_error,
+            Severity::Warning => self.show_warning,
+            Severity::Info => self.show_info,
+        }
+    }
+
+    fn set_severity_enabled(&mut self, severity: Severity, enabled: bool) {
+        match severity {
+            Severity::Error => self.show_error = enabled,
+            Severity::Warning => self.show_warning = enabled,
+            Severity::Info => self.show_info = enabled,
+        }
+    }
+}
+
+fn put(pixels: &mut [u8], x: i32, y: i32, color: [u8; 4]) {
+    if !(0..16).contains(&x) || !(0..16).contains(&y) {
+        return;
+    }
+    let at = ((y * 16 + x) * 4) as usize;
+    pixels[at..at + 4].copy_from_slice(&color);
+}
+
+/// Draws the original 16x16 severity icon in code: a red error disc with an X, a yellow
+/// warning triangle with an exclamation mark, or a blue information disc with an i.
+pub fn severity_image(severity: Severity) -> Image {
+    let mut pixels = vec![0u8; 16 * 16 * 4];
+    match severity {
+        Severity::Error => {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let dx: i32 = x - 7;
+                    let dy: i32 = y - 7;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > 52 {
+                        continue;
+                    }
+                    let color = if d2 > 36 {
+                        [0x80, 0x18, 0x18, 0xff]
+                    } else if (dx - dy).abs() <= 1 || (dx + dy).abs() <= 1 {
+                        [0xff, 0xff, 0xff, 0xff]
+                    } else {
+                        [0xc0, 0x30, 0x30, 0xff]
+                    };
+                    put(&mut pixels, x, y, color);
+                }
+            }
+        }
+        Severity::Warning => {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let dy = (y - 2) as f32;
+                    if !(2..=14).contains(&y) {
+                        continue;
+                    }
+                    let half = dy * 7.0 / 12.0;
+                    let offset = (x - 7) as f32;
+                    if offset.abs() > half {
+                        continue;
+                    }
+                    let border = y <= 3 || y >= 13 || (half - offset.abs()) < 1.4;
+                    let mark =
+                        (x == 7 || x == 8) && ((5..=9).contains(&y) || (11..=12).contains(&y));
+                    let color = if mark {
+                        [0x30, 0x28, 0x10, 0xff]
+                    } else if border {
+                        [0x8a, 0x62, 0x10, 0xff]
+                    } else {
+                        [0xf0, 0xc8, 0x28, 0xff]
+                    };
+                    put(&mut pixels, x, y, color);
+                }
+            }
+        }
+        Severity::Info => {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let dx: i32 = x - 7;
+                    let dy: i32 = y - 7;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > 52 {
+                        continue;
+                    }
+                    let mark =
+                        (x == 7 || x == 8) && ((7..=11).contains(&y) || (3..=4).contains(&y));
+                    let color = if mark {
+                        [0xff, 0xff, 0xff, 0xff]
+                    } else if d2 > 36 {
+                        [0x18, 0x44, 0x78, 0xff]
+                    } else {
+                        [0x30, 0x70, 0xc0, 0xff]
+                    };
+                    put(&mut pixels, x, y, color);
+                }
+            }
+        }
+    }
+    Image::from_rgba(16, 16, pixels).expect("a 16x16 RGBA icon always has 1024 bytes")
+}
+
+fn severity_images() -> ImageList {
+    let mut images = ImageList::new(16, 16);
+    images.add(&severity_image(Severity::Error));
+    images.add(&severity_image(Severity::Warning));
+    images.add(&severity_image(Severity::Info));
+    images
+}
+
+fn severity_index(severity: Severity) -> usize {
+    match severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Info => 2,
+    }
+}
+
+fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "Error",
+        Severity::Warning => "Warning",
+        Severity::Info => "Info",
+    }
+}
+
+fn severity_rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Info => 2,
+    }
+}
+
+/// Builds the Problems panel controls inside `body`: a top toggle-button row and the
+/// virtual report list.
+pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
+    let row = ui.add(
+        body,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 30),
+    );
+    let error_button = ui.add(
+        row,
+        Button::new("Errors (0)")
+            .image(severity_image(Severity::Error))
+            .bounds(4, 3, 140, 23)
+            .on_click(Msg::Problems(ProblemsMsg::ToggleSeverity(Severity::Error))),
+    );
+    let warning_button = ui.add(
+        row,
+        Button::new("Warnings (0)")
+            .image(severity_image(Severity::Warning))
+            .bounds(148, 3, 140, 23)
+            .on_click(Msg::Problems(ProblemsMsg::ToggleSeverity(
+                Severity::Warning,
+            ))),
+    );
+    let info_button = ui.add(
+        row,
+        Button::new("Info (0)")
+            .image(severity_image(Severity::Info))
+            .bounds(292, 3, 120, 23)
+            .on_click(Msg::Problems(ProblemsMsg::ToggleSeverity(Severity::Info))),
+    );
+    let list = ui.add(
+        body,
+        ListView::new()
+            .style(bevel::ListViewStyle::Report)
+            .row_select(true)
+            .show_header(true)
+            .align(Align::Client)
+            .small_images(severity_images())
+            .column(Column::new("Severity").width(104))
+            .column(Column::new("Code").width(160))
+            .column(Column::new("Location").width(280))
+            .column(Column::new("Message").width(520))
+            .virtual_rows(0, |_| ListItem::new(""))
+            .on_activate(|row| Msg::Problems(ProblemsMsg::Activate(row)))
+            .on_column_click(|column| Msg::Problems(ProblemsMsg::SortBy(column)))
+            .on_context_menu(|row, point| Msg::Problems(ProblemsMsg::ContextMenu { row, point })),
+    );
+    ProblemsWidgets {
+        list,
+        error_button,
+        warning_button,
+        info_button,
+    }
+}
+
+fn record_display_name(project: Option<&Project>, table: &str, key: &Key) -> Option<String> {
+    let project = project?;
+    match table {
+        "maps" => Some(
+            project
+                .maps
+                .get(key)
+                .map(|map| {
+                    let name = map.header.name.trim();
+                    if name.is_empty() {
+                        key.to_string()
+                    } else {
+                        name.to_owned()
+                    }
+                })
+                .unwrap_or_else(|| key.to_string()),
+        ),
+        "quests" => Some(key.to_string()),
+        _ => {
+            let schema = project.schema(table)?;
+            let record = project.tables.get(table)?.get(key)?;
+            if let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
+                && let Some(Value::Str(name)) = record.get(&field.name)
+                && !name.is_empty()
+            {
+                return Some(name.clone());
+            }
+            Some(key.to_string())
+        }
+    }
+}
+
+fn location_text(project: Option<&Project>, problem: &Problem) -> String {
+    let base = problem.location.to_string();
+    let (name, key_text) = match &problem.location {
+        Location::Record { table, key, .. } => (
+            record_display_name(project, table, key),
+            Some(key.to_string()),
+        ),
+        Location::Attached {
+            owner_table,
+            owner_key,
+            ..
+        } => (
+            record_display_name(project, owner_table, owner_key),
+            Some(owner_key.to_string()),
+        ),
+        Location::Map { key, .. } => (
+            record_display_name(project, "maps", key),
+            Some(key.to_string()),
+        ),
+        Location::File { .. } => (None, None),
+    };
+    match name {
+        Some(name) if !name.is_empty() && Some(name.as_str()) != key_text.as_deref() => {
+            format!("{base} ({name})")
+        }
+        _ => base,
+    }
+}
+
+fn counts(problems: &[Problem]) -> (usize, usize, usize) {
+    let mut errors = 0;
+    let mut warnings = 0;
+    let mut infos = 0;
+    for problem in problems {
+        match problem.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+            Severity::Info => infos += 1,
+        }
+    }
+    (errors, warnings, infos)
+}
+
+fn sort_rows(rows: &mut [ProblemRow], column: usize, ascending: bool) {
+    rows.sort_by(|left, right| {
+        let primary = match column {
+            0 => severity_rank(left.problem.severity).cmp(&severity_rank(right.problem.severity)),
+            1 => left.problem.code.cmp(right.problem.code),
+            2 => left.location.cmp(&right.location),
+            _ => left.problem.message.cmp(&right.problem.message),
+        };
+        let tie = left
+            .location
+            .cmp(&right.location)
+            .then_with(|| {
+                severity_rank(left.problem.severity).cmp(&severity_rank(right.problem.severity))
+            })
+            .then_with(|| left.problem.code.cmp(right.problem.code))
+            .then_with(|| left.problem.message.cmp(&right.problem.message));
+        let order = primary.then(tie);
+        if ascending { order } else { order.reverse() }
+    });
+}
+
+impl App {
+    /// Initializes the Problems panel's empty state and sort indicator.
+    pub(crate) fn refresh_problems_ui(&mut self, ui: &mut Ui<Msg>) {
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+    }
+
+    /// Replaces the whole problem set after a full validation pass (for example on load).
+    pub(crate) fn load_problems(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        problems: Vec<Problem>,
+        validate_ms: u64,
+    ) {
+        if let Some(timer) = self.problem_state.timer.take() {
+            ui.kill_timer(timer);
+        }
+        self.problem_state.pending_records.clear();
+        self.problem_state.pending_full = false;
+        self.problem_state.generation = self.problem_state.generation.wrapping_add(1);
+        self.problem_state.last_full_ms = validate_ms;
+        self.problem_state.all = problems;
+        if let Some(open) = self.open.as_mut() {
+            open.problems = self.problem_state.all.clone();
+        }
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+    }
+
+    pub(crate) fn clear_problems(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.problem_state.timer.take() {
+            ui.kill_timer(timer);
+        }
+        self.problem_state.pending_records.clear();
+        self.problem_state.pending_full = false;
+        self.problem_state.generation = self.problem_state.generation.wrapping_add(1);
+        self.problem_state.all.clear();
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+    }
+
+    /// Schedules a debounced validation pass. A record edit is incremental; `full` requests a
+    /// complete pass (used after save and from Project > Validate).
+    pub(crate) fn schedule_validation(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        changed: Option<RecordRef>,
+        full: bool,
+    ) {
+        if self.open.is_none() {
+            return;
+        }
+        if full {
+            self.problem_state.pending_full = true;
+            self.problem_state.pending_records.clear();
+        } else if let Some(changed) = changed {
+            if self.problem_state.pending_full {
+                self.problem_state.pending_records.clear();
+            } else if !self.problem_state.pending_records.contains(&changed) {
+                self.problem_state.pending_records.push(changed);
+            }
+        } else {
+            self.problem_state.pending_full = true;
+        }
+        self.problem_state.generation = self.problem_state.generation.wrapping_add(1);
+        if let Some(timer) = self.problem_state.timer.take() {
+            ui.kill_timer(timer);
+        }
+        self.problem_state.timer =
+            Some(ui.set_timer(VALIDATE_DEBOUNCE, Msg::Problems(ProblemsMsg::Validate)));
+    }
+
+    pub(crate) fn handle_problems(&mut self, ui: &mut Ui<Msg>, message: ProblemsMsg) {
+        match message {
+            ProblemsMsg::Validate => self.run_pending_validation(ui),
+            ProblemsMsg::FullReady {
+                token,
+                problems,
+                validate_ms,
+                announce,
+            } => {
+                if token != self.problem_state.generation || self.open.is_none() {
+                    return;
+                }
+                self.problem_state.last_full_ms = validate_ms;
+                self.problem_state.all = problems;
+                if let Some(open) = self.open.as_mut() {
+                    open.problems = self.problem_state.all.clone();
+                }
+                self.refresh_problems_view(ui);
+                self.sync_problem_status(ui);
+                if announce {
+                    let message = format!(
+                        "Validated project: {} problem(s)",
+                        self.problem_state.all.len()
+                    );
+                    status::set_message(ui, self.status, message.clone());
+                    self.log_output(ui, message);
+                }
+            }
+            ProblemsMsg::ToggleSeverity(severity) => {
+                let enabled = self.problem_state.severity_enabled(severity);
+                self.problem_state.set_severity_enabled(severity, !enabled);
+                self.refresh_problems_view(ui);
+            }
+            ProblemsMsg::SortBy(column) => {
+                if column == self.problem_state.sort_column {
+                    self.problem_state.sort_ascending = !self.problem_state.sort_ascending;
+                } else {
+                    self.problem_state.sort_column = column;
+                    self.problem_state.sort_ascending = true;
+                }
+                self.refresh_problems_view(ui);
+            }
+            ProblemsMsg::Activate(row) => self.activate_problem_row(ui, row),
+            ProblemsMsg::ContextMenu { row, point } => {
+                self.problems_context_menu(ui, row, point);
+            }
+            ProblemsMsg::ContextAction { row, action } => {
+                let Some(entry) = self.problem_state.view.get(row).cloned() else {
+                    return;
+                };
+                match action {
+                    ProblemAction::GoTo => self.activate_problem(ui, &entry.problem),
+                    ProblemAction::CopyMessage => {
+                        ui.set_clipboard_text(entry.problem.message.clone());
+                        status::set_message(ui, self.status, "Copied problem message");
+                    }
+                }
+            }
+        }
+    }
+
+    fn run_pending_validation(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.problem_state.timer.take() {
+            ui.kill_timer(timer);
+        }
+        if self.open.is_none() {
+            self.problem_state.pending_records.clear();
+            self.problem_state.pending_full = false;
+            return;
+        }
+        if self.problem_state.pending_full {
+            self.problem_state.pending_full = false;
+            self.start_full_validation(ui, false);
+        } else if !self.problem_state.pending_records.is_empty() {
+            let changed = std::mem::take(&mut self.problem_state.pending_records);
+            self.run_incremental_validation(ui, &changed);
+        }
+    }
+
+    fn run_incremental_validation(&mut self, ui: &mut Ui<Msg>, changed: &[RecordRef]) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let start = Instant::now();
+        let update = validate::validate_incremental(&open.project, &open.refs, changed);
+        let elapsed = start.elapsed();
+        self.problem_state.last_incremental_us = elapsed.as_micros();
+        self.problem_state.last_validate_us = elapsed.as_micros();
+        let mut all = std::mem::take(&mut self.problem_state.all);
+        validate::apply_incremental(&mut all, &update);
+        self.problem_state.all = all;
+        if let Some(open) = self.open.as_mut() {
+            open.problems = self.problem_state.all.clone();
+        }
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+    }
+
+    /// Runs a full validation immediately, or on a background task if the last full pass was
+    /// slower than 50 ms.
+    pub(crate) fn validate_project_full(&mut self, ui: &mut Ui<Msg>, announce: bool) {
+        if self.open.is_none() {
+            return;
+        }
+        if announce {
+            status::set_message(ui, self.status, "Validating project...");
+        }
+        self.start_full_validation(ui, announce);
+    }
+
+    fn start_full_validation(&mut self, ui: &mut Ui<Msg>, announce: bool) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let token = self.problem_state.generation;
+        if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
+            let project = open.project.clone();
+            let refs = open.refs.clone();
+            ui.spawn(async move {
+                let start = Instant::now();
+                let problems = validate::validate(&project, &refs);
+                let elapsed = start.elapsed().as_millis();
+                let validate_ms = elapsed.min(u128::from(u64::MAX)) as u64;
+                Msg::Problems(ProblemsMsg::FullReady {
+                    token,
+                    problems,
+                    validate_ms,
+                    announce,
+                })
+            });
+            return;
+        }
+        let start = Instant::now();
+        let problems = validate::validate(&open.project, &open.refs);
+        let elapsed = start.elapsed();
+        let validate_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
+        self.problem_state.last_full_ms = validate_ms;
+        self.problem_state.last_validate_us = elapsed.as_micros();
+        self.problem_state.all = problems;
+        if let Some(open) = self.open.as_mut() {
+            open.problems = self.problem_state.all.clone();
+        }
+        self.refresh_problems_view(ui);
+        self.sync_problem_status(ui);
+        if announce {
+            let message = format!(
+                "Validated project: {} problem(s)",
+                self.problem_state.all.len()
+            );
+            status::set_message(ui, self.status, message.clone());
+            self.log_output(ui, message);
+        }
+    }
+
+    fn refresh_problems_view(&mut self, ui: &mut Ui<Msg>) {
+        let project = self.open.as_ref().map(|open| &open.project);
+        let mut rows: Vec<ProblemRow> = self
+            .problem_state
+            .all
+            .iter()
+            .filter(|problem| self.problem_state.severity_enabled(problem.severity))
+            .map(|problem| ProblemRow {
+                problem: problem.clone(),
+                location: location_text(project, problem),
+            })
+            .collect();
+        sort_rows(
+            &mut rows,
+            self.problem_state.sort_column,
+            self.problem_state.sort_ascending,
+        );
+        let view = Arc::new(rows);
+        let list = self.problem_state.list;
+        let closure_view = view.clone();
+        ui[list].set_virtual_rows(view.len(), move |row| {
+            let Some(entry) = closure_view.get(row) else {
+                return ListItem::new("");
+            };
+            ListItem::new(severity_label(entry.problem.severity))
+                .image(severity_index(entry.problem.severity))
+                .subitem(entry.problem.code)
+                .subitem(entry.location.clone())
+                .subitem(entry.problem.message.clone())
+        });
+        ui[list].set_sort_indicator(Some((
+            self.problem_state.sort_column,
+            self.problem_state.sort_ascending,
+        )));
+        self.problem_state.view = view;
+        self.refresh_problem_buttons(ui);
+    }
+
+    fn refresh_problem_buttons(&mut self, ui: &mut Ui<Msg>) {
+        let (errors, warnings, infos) = counts(&self.problem_state.all);
+        let marker = |enabled: bool| if enabled { "[x]" } else { "[ ]" };
+        let error_caption = format!(
+            "{} Errors ({errors})",
+            marker(self.problem_state.show_error)
+        );
+        let warning_caption = format!(
+            "{} Warnings ({warnings})",
+            marker(self.problem_state.show_warning)
+        );
+        let info_caption = format!("{} Info ({infos})", marker(self.problem_state.show_info));
+        ui[self.problem_state.error_button].set_caption(error_caption);
+        ui[self.problem_state.warning_button].set_caption(warning_caption);
+        ui[self.problem_state.info_button].set_caption(info_caption);
+    }
+
+    fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {
+        status::set_problems(ui, self.status, &self.problem_state.all);
+    }
+
+    fn problems_context_menu(&mut self, ui: &mut Ui<Msg>, row: usize, point: Point) {
+        if row >= self.problem_state.view.len() {
+            return;
+        }
+        let list = self.problem_state.list;
+        let Some(rect) = ui.widget_rect(list) else {
+            return;
+        };
+        let Some(origin) = ui.form_client_origin(self.form) else {
+            return;
+        };
+        let client = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
+        ui[list].select(Some(row));
+        let menu = Menu::new()
+            .item(
+                MenuItem::new("&Go to").on_click(Msg::Problems(ProblemsMsg::ContextAction {
+                    row,
+                    action: ProblemAction::GoTo,
+                })),
+            )
+            .item(MenuItem::new("&Copy message").on_click(Msg::Problems(
+                ProblemsMsg::ContextAction {
+                    row,
+                    action: ProblemAction::CopyMessage,
+                },
+            )));
+        ui.popup_menu(self.form, menu, client);
+    }
+
+    fn activate_problem_row(&mut self, ui: &mut Ui<Msg>, row: usize) {
+        let Some(entry) = self.problem_state.view.get(row).cloned() else {
+            return;
+        };
+        self.activate_problem(ui, &entry.problem);
+    }
+
+    fn activate_problem(&mut self, ui: &mut Ui<Msg>, problem: &Problem) {
+        match &problem.location {
+            Location::Map { .. } => {
+                status::set_message(ui, self.status, "maps open in M7");
+            }
+            Location::File { path } => {
+                status::set_message(ui, self.status, path.clone());
+            }
+            Location::Record { table, key, path } => {
+                if table == "maps" {
+                    status::set_message(ui, self.status, "maps open in M7");
+                    return;
+                }
+                let doc = DocKey::Record {
+                    table: table.clone(),
+                    key: key.clone(),
+                };
+                self.open_document(doc.clone(), ui);
+                self.focus_problem_field(ui, &doc, path);
+            }
+            Location::Attached {
+                owner_table,
+                owner_key,
+                table,
+                index,
+                path,
+            } => {
+                let doc = DocKey::Record {
+                    table: owner_table.clone(),
+                    key: owner_key.clone(),
+                };
+                self.open_document(doc.clone(), ui);
+                let full = if path.as_str().is_empty() {
+                    format!("{table}[{index}]")
+                } else {
+                    format!("{table}[{index}].{}", path.as_str())
+                };
+                self.focus_problem_field(ui, &doc, &FieldPath::new(full));
+            }
+        }
+    }
+
+    fn focus_problem_field(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+        let Some(document) = self.documents.iter().find(|document| &document.key == doc) else {
+            return;
+        };
+        let Some(editor) = document.editor.as_ref() else {
+            return;
+        };
+        record_editor::focus_field(ui, editor, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn severity_icons_are_distinct_opaque_16x16_originals() {
+        let mut seen = Vec::new();
+        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+            let image = severity_image(severity);
+            assert_eq!((image.width(), image.height()), (16, 16));
+            assert!(image.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+            assert!(!seen.contains(&image.rgba().to_vec()));
+            seen.push(image.rgba().to_vec());
+        }
+    }
+}
