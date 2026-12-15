@@ -4,13 +4,14 @@
 //! their schema roles and references, never by hard-coded field names. The
 //! stable problem codes are documented in `docs/validation.md`.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::Serialize;
 
 use crate::drops::effective_drop_rates;
-use crate::index::{FieldPath, RefIndex};
+use crate::edit::RecordRef;
+use crate::index::{FieldPath, RefIndex, Source};
 use crate::keys::Key;
 use crate::map::{LAYER_NAMES, ProjectMap};
 use crate::project::Project;
@@ -48,8 +49,6 @@ pub const BEHAVIOR_TARGET_MISSING: &str = "behavior-target-missing";
 pub const UNREACHABLE_DROP: &str = "unreachable-drop";
 /// The stable code for an attached record whose owner does not exist.
 pub const ORPHAN_ATTACHED: &str = "orphan-attached";
-/// The stable code for duplicate display names within one table.
-pub const DUPLICATE_NAME: &str = "duplicate-name";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -67,7 +66,6 @@ pub const CODE_NAMES: &[&str] = &[
     BEHAVIOR_TARGET_MISSING,
     UNREACHABLE_DROP,
     ORPHAN_ATTACHED,
-    DUPLICATE_NAME,
 ];
 
 /// The severity of a validation problem.
@@ -221,8 +219,12 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_maps(project, &mut problems);
     validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
-    validate_duplicate_names(project, &mut problems);
 
+    sort_problems(&mut problems);
+    problems
+}
+
+fn sort_problems(problems: &mut [Problem]) {
     problems.sort_by(|left, right| {
         left.location
             .cmp(&right.location)
@@ -230,7 +232,252 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
             .then_with(|| left.code.cmp(right.code))
             .then_with(|| left.message.cmp(&right.message))
     });
-    problems
+}
+
+/// The result of an incremental validation pass after one or more record or map edits.
+///
+/// `records` lists every record/map whose record-local, reference, attached and map entries
+/// may have changed. Feed this to [`apply_incremental`] to update a stored problem list
+/// without re-validating the whole project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncrementalValidation {
+    /// Records (and `maps` entries) whose scoped problems must be replaced.
+    pub records: Vec<RecordRef>,
+    /// Current problems for the affected records, in canonical order.
+    pub problems: Vec<Problem>,
+}
+
+/// The record/map a problem belongs to, used to replace per-record entries in a panel.
+pub fn problem_record(problem: &Problem) -> Option<RecordRef> {
+    match &problem.location {
+        Location::Record { table, key, .. } => Some(RecordRef::new(table.clone(), key.clone())),
+        Location::Attached {
+            owner_table,
+            owner_key,
+            ..
+        } => Some(RecordRef::new(owner_table.clone(), owner_key.clone())),
+        Location::Map { key, .. } => Some(RecordRef::new("maps".to_owned(), key.clone())),
+        Location::File { .. } => None,
+    }
+}
+
+/// Replaces the stored entries covered by `update` with the freshly validated ones.
+pub fn apply_incremental(problems: &mut Vec<Problem>, update: &IncrementalValidation) {
+    let records: BTreeSet<RecordRef> = update.records.iter().cloned().collect();
+    problems.retain(|problem| {
+        if let Some(record) = problem_record(problem)
+            && records.contains(&record)
+        {
+            return false;
+        }
+        true
+    });
+    problems.extend(update.problems.iter().cloned());
+    sort_problems(problems);
+    problems.dedup();
+}
+
+/// Re-validates only the rules affected by edits to `changed` records/maps.
+///
+/// Record-local rules run for the edited records and for records whose references point at
+/// an edited or renamed key (found through `refs`); attached records owned by an edited
+/// record and map entries referencing an edited map are included, and problems are keyed by
+/// record so a panel can replace just those entries.
+pub fn validate_incremental(
+    project: &Project,
+    refs: &RefIndex,
+    changed: &[RecordRef],
+) -> IncrementalValidation {
+    let initial: Vec<RecordRef> = changed.to_vec();
+    let mut affected: BTreeSet<RecordRef> = initial.iter().cloned().collect();
+
+    for change in &initial {
+        // Anything that references the edited key may have gained or lost a missing/dangling
+        // reference problem.
+        let inbound: Vec<Source> = refs
+            .refs_to(&change.table, &change.key)
+            .iter()
+            .map(|site| site.source.clone())
+            .collect();
+        for source in inbound {
+            match source {
+                Source::Record { table, key } => {
+                    affected.insert(RecordRef::new(table, key));
+                }
+                Source::Attached {
+                    owner_table,
+                    owner_key,
+                    ..
+                } => {
+                    affected.insert(RecordRef::new(owner_table, owner_key));
+                }
+                Source::Map { key, .. } => {
+                    affected.insert(RecordRef::new("maps".to_owned(), key));
+                }
+                Source::Quest { key } => {
+                    affected.insert(RecordRef::new("quests".to_owned(), key));
+                }
+            }
+        }
+
+        // A changed owner key can change whether attached records stored with it, or
+        // standalone records of an attached table owned by it, are orphans.
+        for schema in project.schemas.values() {
+            let Some(attachment) = &schema.attach_to else {
+                continue;
+            };
+            if attachment.table != change.table {
+                continue;
+            }
+            if let Some(standalone) = project.tables.get(&schema.table) {
+                let owner_field = owner_field_name(schema);
+                for (record_key, record) in standalone {
+                    let owner_key = owner_field
+                        .and_then(|name| match record.get(name) {
+                            Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| record_key.clone());
+                    if owner_key == change.key {
+                        affected.insert(RecordRef::new(schema.table.clone(), record_key.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    let affected_records: Vec<RecordRef> = affected.iter().cloned().collect();
+    let mut problems = Vec::new();
+    for target in &affected_records {
+        validate_record_target(project, target, &mut problems);
+    }
+    sort_problems(&mut problems);
+    problems.dedup();
+    IncrementalValidation {
+        records: affected_records,
+        problems,
+    }
+}
+
+/// Convenience wrapper around [`validate_incremental`] returning only the fresh problems.
+pub fn validate_records(project: &Project, refs: &RefIndex, changed: &[RecordRef]) -> Vec<Problem> {
+    validate_incremental(project, refs, changed).problems
+}
+
+fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut Vec<Problem>) {
+    if target.table == "maps" {
+        if let Some(map) = project.maps.get(&target.key) {
+            validate_map(project, &target.key, map, problems);
+        }
+        return;
+    }
+    if target.table == "quests" {
+        return;
+    }
+    if let Some(record) = project
+        .tables
+        .get(&target.table)
+        .and_then(|records| records.get(&target.key))
+        && let Some(schema) = project.schema(&target.table)
+    {
+        let origin = Origin::Record {
+            table: target.table.clone(),
+            key: target.key.clone(),
+        };
+        validate_fields(
+            project,
+            schema,
+            &origin,
+            &schema.fields,
+            record,
+            &FieldPath::default(),
+            problems,
+        );
+        if schema.attach_to.is_some() {
+            validate_orphan_standalone_record(
+                project,
+                schema,
+                &target.table,
+                &target.key,
+                record,
+                problems,
+            );
+        }
+    }
+
+    let attachments: Vec<Schema> = project
+        .schemas
+        .values()
+        .filter(|schema| {
+            schema
+                .attach_to
+                .as_ref()
+                .is_some_and(|attachment| attachment.table == target.table)
+        })
+        .cloned()
+        .collect();
+    for schema in attachments {
+        let Some(attachment) = &schema.attach_to else {
+            continue;
+        };
+        let records = project
+            .attached
+            .get(&schema.table)
+            .and_then(|by_owner| by_owner.get(&target.key));
+        let Some(records) = records else {
+            continue;
+        };
+        for (record_index, record) in records.iter().enumerate() {
+            let origin = Origin::Attached {
+                owner_table: attachment.table.clone(),
+                owner_key: target.key.clone(),
+                table: schema.table.clone(),
+                index: record_index,
+            };
+            validate_fields(
+                project,
+                &schema,
+                &origin,
+                &schema.fields,
+                record,
+                &FieldPath::default(),
+                problems,
+            );
+        }
+        validate_unreachable_drops_for_owner(
+            project,
+            &schema,
+            attachment,
+            &target.key,
+            records,
+            problems,
+        );
+        let owner_exists = project
+            .tables
+            .get(&attachment.table)
+            .is_some_and(|owners| owners.contains_key(&target.key));
+        if !owner_exists {
+            for index in 0..records.len() {
+                let location = Origin::Attached {
+                    owner_table: attachment.table.clone(),
+                    owner_key: target.key.clone(),
+                    table: schema.table.clone(),
+                    index,
+                }
+                .location(&FieldPath::default());
+                push(
+                    problems,
+                    Severity::Warning,
+                    ORPHAN_ATTACHED,
+                    location,
+                    format!(
+                        "attached record has no owner `{}` in `{}` table",
+                        target.key, attachment.table
+                    ),
+                );
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -520,169 +767,172 @@ fn map_in_bounds(map: &ProjectMap, x: i32, y: i32) -> bool {
 
 fn validate_maps(project: &Project, problems: &mut Vec<Problem>) {
     for (map_key, map) in &project.maps {
-        let width = map.header.width;
-        let height = map.header.height;
+        validate_map(project, map_key, map, problems);
+    }
+}
 
-        for (index, spawn) in map.npcs.iter().enumerate() {
-            let path = FieldPath::new(format!("spawns[{index}]"));
-            let location = map_location(map_key, Some(spawn.x), Some(spawn.y), &path);
-            if !map_in_bounds(map, spawn.x, spawn.y) {
+fn validate_map(project: &Project, map_key: &Key, map: &ProjectMap, problems: &mut Vec<Problem>) {
+    let width = map.header.width;
+    let height = map.header.height;
+
+    for (index, spawn) in map.npcs.iter().enumerate() {
+        let path = FieldPath::new(format!("spawns[{index}]"));
+        let location = map_location(map_key, Some(spawn.x), Some(spawn.y), &path);
+        if !map_in_bounds(map, spawn.x, spawn.y) {
+            push(
+                problems,
+                Severity::Error,
+                SPAWN_OFF_MAP,
+                location,
+                format!(
+                    "spawn ({},{}) is outside map bounds 0..={width}, 0..={height}",
+                    spawn.x, spawn.y
+                ),
+            );
+        }
+        validate_map_ref(
+            project,
+            map_key,
+            spawn.x,
+            spawn.y,
+            &path.field("npc"),
+            "npcs",
+            &spawn.npc,
+            problems,
+        );
+    }
+
+    for (index, chest) in map.items.iter().enumerate() {
+        let path = FieldPath::new(format!("chests[{index}]"));
+        let location = map_location(map_key, Some(chest.x), Some(chest.y), &path);
+        if !map_in_bounds(map, chest.x, chest.y) {
+            push(
+                problems,
+                Severity::Error,
+                CHEST_OFF_MAP,
+                location,
+                format!(
+                    "chest ({},{}) is outside map bounds 0..={width}, 0..={height}",
+                    chest.x, chest.y
+                ),
+            );
+        }
+        validate_map_ref(
+            project,
+            map_key,
+            chest.x,
+            chest.y,
+            &path.field("item"),
+            "items",
+            &chest.item,
+            problems,
+        );
+    }
+
+    for row in &map.warp_rows {
+        for tile in &row.tiles {
+            let path = FieldPath::new(format!("warps[{},{}]", tile.x, row.y));
+            let location = map_location(map_key, Some(tile.x), Some(row.y), &path);
+            if !map_in_bounds(map, tile.x, row.y) {
                 push(
                     problems,
                     Severity::Error,
-                    SPAWN_OFF_MAP,
-                    location,
+                    WARP_OFF_MAP,
+                    location.clone(),
                     format!(
-                        "spawn ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                        spawn.x, spawn.y
+                        "warp ({},{}) is outside map bounds 0..={width}, 0..={height}",
+                        tile.x, row.y
                     ),
                 );
             }
-            validate_map_ref(
-                project,
-                map_key,
-                spawn.x,
-                spawn.y,
-                &path.field("npc"),
-                "npcs",
-                &spawn.npc,
-                problems,
-            );
-        }
-
-        for (index, chest) in map.items.iter().enumerate() {
-            let path = FieldPath::new(format!("chests[{index}]"));
-            let location = map_location(map_key, Some(chest.x), Some(chest.y), &path);
-            if !map_in_bounds(map, chest.x, chest.y) {
-                push(
+            match &tile.warp.destination_map {
+                RefValue::Dangling(id) => push(
                     problems,
                     Severity::Error,
-                    CHEST_OFF_MAP,
-                    location,
-                    format!(
-                        "chest ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                        chest.x, chest.y
-                    ),
-                );
-            }
-            validate_map_ref(
-                project,
-                map_key,
-                chest.x,
-                chest.y,
-                &path.field("item"),
-                "items",
-                &chest.item,
-                problems,
-            );
-        }
-
-        for row in &map.warp_rows {
-            for tile in &row.tiles {
-                let path = FieldPath::new(format!("warps[{},{}]", tile.x, row.y));
-                let location = map_location(map_key, Some(tile.x), Some(row.y), &path);
-                if !map_in_bounds(map, tile.x, row.y) {
-                    push(
+                    DANGLING_REF,
+                    map_location(map_key, Some(tile.x), Some(row.y), &path.field("to")),
+                    format!("dangling reference id {id} in `maps`"),
+                ),
+                RefValue::Key(destination_key) => match project.maps.get(destination_key) {
+                    None => push(
                         problems,
                         Severity::Error,
-                        WARP_OFF_MAP,
-                        location.clone(),
-                        format!(
-                            "warp ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                            tile.x, row.y
-                        ),
-                    );
-                }
-                match &tile.warp.destination_map {
-                    RefValue::Dangling(id) => push(
-                        problems,
-                        Severity::Error,
-                        DANGLING_REF,
+                        MISSING_REF,
                         map_location(map_key, Some(tile.x), Some(row.y), &path.field("to")),
-                        format!("dangling reference id {id} in `maps`"),
+                        format!("`maps` record `{destination_key}` does not exist"),
                     ),
-                    RefValue::Key(destination_key) => match project.maps.get(destination_key) {
-                        None => push(
-                            problems,
-                            Severity::Error,
-                            MISSING_REF,
-                            map_location(map_key, Some(tile.x), Some(row.y), &path.field("to")),
-                            format!("`maps` record `{destination_key}` does not exist"),
-                        ),
-                        Some(destination) => {
-                            let destination_x = tile.warp.destination_x;
-                            let destination_y = tile.warp.destination_y;
-                            if !map_in_bounds(destination, destination_x, destination_y) {
-                                push(
-                                    problems,
-                                    Severity::Error,
-                                    WARP_TARGET_OFF_MAP,
-                                    location,
-                                    format!(
-                                        "warp destination ({destination_x},{destination_y}) is outside `{destination_key}` bounds 0..={}, 0..={}",
-                                        destination.header.width, destination.header.height
-                                    ),
-                                );
-                            }
+                    Some(destination) => {
+                        let destination_x = tile.warp.destination_x;
+                        let destination_y = tile.warp.destination_y;
+                        if !map_in_bounds(destination, destination_x, destination_y) {
+                            push(
+                                problems,
+                                Severity::Error,
+                                WARP_TARGET_OFF_MAP,
+                                location,
+                                format!(
+                                    "warp destination ({destination_x},{destination_y}) is outside `{destination_key}` bounds 0..={}, 0..={}",
+                                    destination.header.width, destination.header.height
+                                ),
+                            );
                         }
-                    },
-                    RefValue::None => {}
-                }
+                    }
+                },
+                RefValue::None => {}
             }
         }
+    }
 
-        for (index, sign) in map.signs.iter().enumerate() {
-            if !map_in_bounds(map, sign.x, sign.y) {
-                let path = FieldPath::new(format!("signs[{index}]"));
+    for (index, sign) in map.signs.iter().enumerate() {
+        if !map_in_bounds(map, sign.x, sign.y) {
+            let path = FieldPath::new(format!("signs[{index}]"));
+            push(
+                problems,
+                Severity::Error,
+                SIGN_OFF_MAP,
+                map_location(map_key, Some(sign.x), Some(sign.y), &path),
+                format!(
+                    "sign ({},{}) is outside map bounds 0..={width}, 0..={height}",
+                    sign.x, sign.y
+                ),
+            );
+        }
+    }
+
+    for row in &map.tile_spec_rows {
+        for tile in &row.tiles {
+            if !map_in_bounds(map, tile.x, row.y) {
+                let path = FieldPath::new(format!("specs[{},{}]", row.y, tile.x));
                 push(
                     problems,
                     Severity::Error,
-                    SIGN_OFF_MAP,
-                    map_location(map_key, Some(sign.x), Some(sign.y), &path),
+                    TILE_OFF_MAP,
+                    map_location(map_key, Some(tile.x), Some(row.y), &path),
                     format!(
-                        "sign ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                        sign.x, sign.y
+                        "spec tile ({},{}) is outside map bounds 0..={width}, 0..={height}",
+                        tile.x, row.y
                     ),
                 );
             }
         }
+    }
 
-        for row in &map.tile_spec_rows {
+    for (layer_index, layer) in map.graphic_layers.iter().enumerate() {
+        let layer_name = LAYER_NAMES[layer_index];
+        for row in &layer.rows {
             for tile in &row.tiles {
                 if !map_in_bounds(map, tile.x, row.y) {
-                    let path = FieldPath::new(format!("specs[{},{}]", row.y, tile.x));
+                    let path = FieldPath::new(format!("layers.{layer_name}[{},{}]", row.y, tile.x));
                     push(
                         problems,
                         Severity::Error,
                         TILE_OFF_MAP,
                         map_location(map_key, Some(tile.x), Some(row.y), &path),
                         format!(
-                            "spec tile ({},{}) is outside map bounds 0..={width}, 0..={height}",
+                            "tile ({},{}) on layer `{layer_name}` is outside map bounds 0..={width}, 0..={height}",
                             tile.x, row.y
                         ),
                     );
-                }
-            }
-        }
-
-        for (layer_index, layer) in map.graphic_layers.iter().enumerate() {
-            let layer_name = LAYER_NAMES[layer_index];
-            for row in &layer.rows {
-                for tile in &row.tiles {
-                    if !map_in_bounds(map, tile.x, row.y) {
-                        let path =
-                            FieldPath::new(format!("layers.{layer_name}[{},{}]", row.y, tile.x));
-                        push(
-                            problems,
-                            Severity::Error,
-                            TILE_OFF_MAP,
-                            map_location(map_key, Some(tile.x), Some(row.y), &path),
-                            format!(
-                                "tile ({},{}) on layer `{layer_name}` is outside map bounds 0..={width}, 0..={height}",
-                                tile.x, row.y
-                            ),
-                        );
-                    }
                 }
             }
         }
@@ -747,65 +997,79 @@ fn validate_unreachable_drops(project: &Project, problems: &mut Vec<Problem>) {
             continue;
         };
         for (owner_key, records) in by_owner {
-            let mut entries: Vec<(usize, DropEntry)> = Vec::new();
-            for (record_index, record) in records.iter().enumerate() {
-                collect_drops(
-                    &schema.fields,
-                    record,
-                    &FieldPath::default(),
-                    record_index,
-                    &mut entries,
-                );
-            }
-            if entries.is_empty() {
-                continue;
-            }
-            let stored: Vec<u32> = entries
-                .iter()
-                .map(|(_, entry)| entry.rate.clamp(0, i64::from(u32::MAX)) as u32)
-                .collect();
-            let effective = effective_drop_rates(&stored);
-            for (drop_index, ((record_index, entry), (&stored_rate, &effective_rate))) in entries
-                .iter()
-                .zip(stored.iter().zip(effective.iter()))
-                .enumerate()
-            {
-                if effective_rate >= stored_rate {
-                    continue;
-                }
-                let number = drop_index + 1;
-                let item = entry
-                    .item
-                    .as_ref()
-                    .map(|item| format!(" (item {item})"))
-                    .unwrap_or_default();
-                let message = if effective_rate == 0 {
-                    format!("drop {number}{item} never drops: earlier drops already cover 100%")
-                } else {
-                    let covered: u64 = stored[..drop_index]
-                        .iter()
-                        .map(|&rate| u64::from(rate))
-                        .sum();
-                    format!(
-                        "drop {number}{item} drops at {effective_rate}/64000, not {stored_rate}/64000: earlier drops cover {covered}/64000"
-                    )
-                };
-                let location = Origin::Attached {
-                    owner_table: attachment.table.clone(),
-                    owner_key: owner_key.clone(),
-                    table: table.clone(),
-                    index: *record_index,
-                }
-                .location(&entry.path);
-                push(
-                    problems,
-                    Severity::Info,
-                    UNREACHABLE_DROP,
-                    location,
-                    message,
-                );
-            }
+            validate_unreachable_drops_for_owner(
+                project, schema, attachment, owner_key, records, problems,
+            );
         }
+    }
+}
+
+fn validate_unreachable_drops_for_owner(
+    project: &Project,
+    schema: &Schema,
+    attachment: &crate::schema::Attachment,
+    owner_key: &Key,
+    records: &[Record],
+    problems: &mut Vec<Problem>,
+) {
+    let _ = project;
+    let mut entries: Vec<(usize, DropEntry)> = Vec::new();
+    for (record_index, record) in records.iter().enumerate() {
+        collect_drops(
+            &schema.fields,
+            record,
+            &FieldPath::default(),
+            record_index,
+            &mut entries,
+        );
+    }
+    if entries.is_empty() {
+        return;
+    }
+    let stored: Vec<u32> = entries
+        .iter()
+        .map(|(_, entry)| entry.rate.clamp(0, i64::from(u32::MAX)) as u32)
+        .collect();
+    let effective = effective_drop_rates(&stored);
+    for (drop_index, ((record_index, entry), (&stored_rate, &effective_rate))) in entries
+        .iter()
+        .zip(stored.iter().zip(effective.iter()))
+        .enumerate()
+    {
+        if effective_rate >= stored_rate {
+            continue;
+        }
+        let number = drop_index + 1;
+        let item = entry
+            .item
+            .as_ref()
+            .map(|item| format!(" (item {item})"))
+            .unwrap_or_default();
+        let message = if effective_rate == 0 {
+            format!("drop {number}{item} never drops: earlier drops already cover 100%")
+        } else {
+            let covered: u64 = stored[..drop_index]
+                .iter()
+                .map(|&rate| u64::from(rate))
+                .sum();
+            format!(
+                "drop {number}{item} drops at {effective_rate}/64000, not {stored_rate}/64000: earlier drops cover {covered}/64000"
+            )
+        };
+        let location = Origin::Attached {
+            owner_table: attachment.table.clone(),
+            owner_key: owner_key.clone(),
+            table: schema.table.clone(),
+            index: *record_index,
+        }
+        .location(&entry.path);
+        push(
+            problems,
+            Severity::Info,
+            UNREACHABLE_DROP,
+            location,
+            message,
+        );
     }
 }
 
@@ -881,39 +1145,11 @@ fn validate_orphan_attached(project: &Project, problems: &mut Vec<Problem>) {
         let Some(schema) = project.schemas.get(table) else {
             continue;
         };
-        let Some(attachment) = &schema.attach_to else {
+        if schema.attach_to.is_none() {
             continue;
-        };
-        let owner_field = owner_field_name(schema);
+        }
         for (record_key, record) in records {
-            let owner_key = owner_field
-                .and_then(|name| match record.get(name) {
-                    Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| record_key.clone());
-            let owner_exists = project
-                .tables
-                .get(&attachment.table)
-                .is_some_and(|owners| owners.contains_key(&owner_key));
-            if !owner_exists {
-                let path = owner_field.map(FieldPath::new).unwrap_or_default();
-                let location = Origin::Record {
-                    table: table.clone(),
-                    key: record_key.clone(),
-                }
-                .location(&path);
-                push(
-                    problems,
-                    Severity::Warning,
-                    ORPHAN_ATTACHED,
-                    location,
-                    format!(
-                        "attached record has no owner `{owner_key}` in `{}` table",
-                        attachment.table
-                    ),
-                );
-            }
+            validate_orphan_standalone_record(project, schema, table, record_key, record, problems);
         }
     }
 
@@ -958,42 +1194,45 @@ fn validate_orphan_attached(project: &Project, problems: &mut Vec<Problem>) {
     }
 }
 
-fn validate_duplicate_names(project: &Project, problems: &mut Vec<Problem>) {
-    for (table, records) in &project.tables {
-        let Some(schema) = project.schemas.get(table) else {
-            continue;
-        };
-        let Some(name_field) = schema.fields.iter().find(|field| field.role(&Role::Name)) else {
-            continue;
-        };
-        let mut keys: Vec<&Key> = records.keys().collect();
-        keys.sort();
-        let mut seen: BTreeMap<String, Key> = BTreeMap::new();
-        for key in keys {
-            let Some(Value::Str(name)) = records[key].get(&name_field.name) else {
-                continue;
-            };
-            if name.is_empty() {
-                continue;
-            }
-            if let Some(first) = seen.get(name) {
-                let path = FieldPath::new(name_field.name.clone());
-                let location = Origin::Record {
-                    table: table.clone(),
-                    key: key.clone(),
-                }
-                .location(&path);
-                push(
-                    problems,
-                    Severity::Info,
-                    DUPLICATE_NAME,
-                    location,
-                    format!("name `{name}` is also used by `{first}`"),
-                );
-            } else {
-                seen.insert(name.clone(), key.clone());
-            }
+fn validate_orphan_standalone_record(
+    project: &Project,
+    schema: &Schema,
+    table: &str,
+    record_key: &Key,
+    record: &Record,
+    problems: &mut Vec<Problem>,
+) {
+    let Some(attachment) = &schema.attach_to else {
+        return;
+    };
+    let owner_field = owner_field_name(schema);
+    let owner_key = owner_field
+        .and_then(|name| match record.get(name) {
+            Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| record_key.clone());
+    let owner_exists = project
+        .tables
+        .get(&attachment.table)
+        .is_some_and(|owners| owners.contains_key(&owner_key));
+    if !owner_exists {
+        let path = owner_field.map(FieldPath::new).unwrap_or_default();
+        let location = Origin::Record {
+            table: table.to_owned(),
+            key: record_key.clone(),
         }
+        .location(&path);
+        push(
+            problems,
+            Severity::Warning,
+            ORPHAN_ATTACHED,
+            location,
+            format!(
+                "attached record has no owner `{owner_key}` in `{}` table",
+                attachment.table
+            ),
+        );
     }
 }
 
@@ -1419,17 +1658,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_name_is_info() {
-        let mut project = project();
-        insert_item(&mut project, "first", "Same Name");
-        insert_item(&mut project, "second", "Same Name");
-        let found = problems(&project);
-        let duplicates: Vec<&Problem> = found.iter().filter(|p| p.code == DUPLICATE_NAME).collect();
-        assert_eq!(duplicates.len(), 1);
-        assert_eq!(duplicates[0].severity, Severity::Info);
-    }
-
-    #[test]
     fn problems_are_sorted_by_location() {
         let mut project = project();
         insert_item(&mut project, "z_item", "Z");
@@ -1449,6 +1677,409 @@ mod tests {
         sorted.sort();
         assert_eq!(locations, sorted);
         assert_eq!(codes(&project).len(), 2);
+    }
+
+    fn setup_incremental_project() -> Project {
+        let mut project = Project::from_preset("0.3.x", "Incremental", "0.3.x").unwrap();
+        let item_schema = project.schema("items").unwrap().clone();
+        let class_schema = project.schema("classes").unwrap().clone();
+        let shop_schema = project.schema("shops").unwrap().clone();
+        let npc_schema = project.schema("npcs").unwrap().clone();
+        let drops_schema = project.schema("drops").unwrap().clone();
+
+        for index in 0..3 {
+            let mut class = blank_record(&class_schema);
+            class.insert("name".to_owned(), Value::Str(format!("Class {index}")));
+            project.insert_record("classes", key(&format!("class_{index}")), class);
+
+            let mut item = blank_record(&item_schema);
+            item.insert("name".to_owned(), Value::Str(format!("Item {index}")));
+            item.insert(
+                "class_requirement".to_owned(),
+                Value::Ref(RefValue::Key(key(&format!("class_{index}")))),
+            );
+            project.insert_record("items", key(&format!("item_{index}")), item);
+        }
+        for index in 0..2 {
+            let mut shop = blank_record(&shop_schema);
+            shop.insert("name".to_owned(), Value::Str(format!("Shop {index}")));
+            shop.insert(
+                "trades".to_owned(),
+                Value::List(vec![Value::Struct({
+                    let mut row = Record::new();
+                    row.insert(
+                        "item_id".to_owned(),
+                        Value::Ref(RefValue::Key(key(&format!("item_{index}")))),
+                    );
+                    row.insert("buy_price".to_owned(), Value::Int(10));
+                    row.insert("sell_price".to_owned(), Value::Int(5));
+                    row.insert("max_amount".to_owned(), Value::Int(1));
+                    row
+                })]),
+            );
+            project.insert_record("shops", key(&format!("shop_{index}")), shop);
+
+            let mut npc = blank_record(&npc_schema);
+            npc.insert("name".to_owned(), Value::Str(format!("NPC {index}")));
+            npc.insert("type".to_owned(), Value::Enum("Shop".to_owned()));
+            npc.insert(
+                "behavior_id".to_owned(),
+                Value::Ref(RefValue::Key(key(&format!("shop_{index}")))),
+            );
+            project.insert_record("npcs", key(&format!("npc_{index}")), npc);
+        }
+
+        let mut drop = blank_record(&drops_schema);
+        drop.insert("npc_id".to_owned(), Value::Ref(RefValue::Key(key("npc_0"))));
+        let drop_row = |item: &str, rate: i64| {
+            let mut row = Record::new();
+            row.insert("item_id".to_owned(), Value::Ref(RefValue::Key(key(item))));
+            row.insert("min_amount".to_owned(), Value::Int(1));
+            row.insert("max_amount".to_owned(), Value::Int(1));
+            row.insert("rate".to_owned(), Value::Int(rate));
+            Value::Struct(row)
+        };
+        drop.insert(
+            "drops".to_owned(),
+            Value::List(vec![drop_row("item_0", 40_000), drop_row("item_1", 40_000)]),
+        );
+        project.set_attached("drops", &key("npc_0"), vec![drop]);
+
+        for index in 0..3 {
+            let mut map = empty_map(10, 10);
+            if index == 0 {
+                map.npcs.push(MapSpawn {
+                    x: 11,
+                    y: 1,
+                    npc: RefValue::Key(key("npc_0")),
+                    spawn_type: 0,
+                    spawn_time: 0,
+                    amount: 1,
+                });
+            }
+            if index == 1 {
+                map.items.push(MapItem {
+                    x: 3,
+                    y: 3,
+                    key: 0,
+                    chest_slot: 0,
+                    item: RefValue::Key(key("item_0")),
+                    spawn_time: 0,
+                    amount: 1,
+                });
+            }
+            if index == 2 {
+                map.warp_rows.push(MapWarpRow {
+                    y: 2,
+                    tiles: vec![MapWarpRowTile {
+                        x: 2,
+                        warp: MapWarp {
+                            destination_map: RefValue::Key(key("map_0")),
+                            destination_x: 12,
+                            destination_y: 2,
+                            level_required: 0,
+                            door: 0,
+                        },
+                    }],
+                });
+            }
+            project.insert_map(key(&format!("map_{index}")), map);
+        }
+        project
+    }
+
+    fn record_blank(project: &Project, table: &str) -> Record {
+        blank_record(project.schema(table).unwrap())
+    }
+
+    #[test]
+    fn incremental_validation_matches_full_validate_after_random_edits() {
+        use crate::edit::{Command, RecordRef};
+
+        let mut project = setup_incremental_project();
+        let mut refs = RefIndex::build(&project);
+        let mut incremental = validate(&project, &refs);
+        assert_eq!(incremental, validate(&project, &refs));
+        let item_keys: Vec<Key> = (0..3).map(|i| key(&format!("item_{i}"))).collect();
+        let class_keys: Vec<Key> = (0..3).map(|i| key(&format!("class_{i}"))).collect();
+        let shop_keys: Vec<Key> = (0..2).map(|i| key(&format!("shop_{i}"))).collect();
+        let npc_keys: Vec<Key> = (0..2).map(|i| key(&format!("npc_{i}"))).collect();
+        let map_keys: Vec<Key> = (0..3).map(|i| key(&format!("map_{i}"))).collect();
+        let names = ["", "A", "B", "NPC 0", "Item 0", "Same"];
+
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |bound: usize| -> usize {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            ((state >> 33) as usize) % bound
+        };
+
+        for step in 0..180 {
+            let changed: RecordRef = match next(8) {
+                0 => {
+                    // Rename an item; names are free-form and not validated.
+                    let item_key = item_keys[next(item_keys.len())].clone();
+                    let target = RecordRef::new("items", item_key);
+                    let old =
+                        crate::edit::value_at(&project, &target, &FieldPath::new("name")).unwrap();
+                    let new = Value::Str(names[next(names.len())].to_owned());
+                    let command = Command::SetValue {
+                        target: target.clone(),
+                        path: FieldPath::new("name"),
+                        old,
+                        new,
+                    };
+                    command.validate(&project).unwrap();
+                    command.apply(&mut project, &mut refs).unwrap();
+                    target
+                }
+                1 => {
+                    // Change an item's class reference to another, missing, or dangling id.
+                    let item_key = item_keys[next(item_keys.len())].clone();
+                    let target = RecordRef::new("items", item_key);
+                    let path = FieldPath::new("class_requirement");
+                    let old = crate::edit::value_at(&project, &target, &path).unwrap();
+                    let new = match next(4) {
+                        0 => Value::Ref(RefValue::Key(class_keys[next(class_keys.len())].clone())),
+                        1 => Value::Ref(RefValue::Key(key("ghost_class"))),
+                        2 => Value::Ref(RefValue::Dangling(7)),
+                        _ => Value::Ref(RefValue::None),
+                    };
+                    let command = Command::SetValue {
+                        target: target.clone(),
+                        path,
+                        old,
+                        new,
+                    };
+                    command.validate(&project).unwrap();
+                    command.apply(&mut project, &mut refs).unwrap();
+                    target
+                }
+                2 => {
+                    // Change an NPC's polymorphic behaviour reference.
+                    let npc_key = npc_keys[next(npc_keys.len())].clone();
+                    let target = RecordRef::new("npcs", npc_key);
+                    let path = FieldPath::new("behavior_id");
+                    let old = crate::edit::value_at(&project, &target, &path).unwrap();
+                    let new = match next(4) {
+                        0 => Value::Ref(RefValue::Key(shop_keys[next(shop_keys.len())].clone())),
+                        1 => Value::Ref(RefValue::Key(key("ghost_shop"))),
+                        2 => Value::Ref(RefValue::Dangling(9)),
+                        _ => Value::Ref(RefValue::None),
+                    };
+                    let command = Command::SetValue {
+                        target: target.clone(),
+                        path,
+                        old,
+                        new,
+                    };
+                    command.validate(&project).unwrap();
+                    command.apply(&mut project, &mut refs).unwrap();
+                    target
+                }
+                3 => {
+                    // Toggle a class record's existence (affects items referencing it).
+                    let class_key = class_keys[next(class_keys.len())].clone();
+                    let target = RecordRef::new("classes", class_key.clone());
+                    if project
+                        .tables
+                        .get("classes")
+                        .is_some_and(|records| records.contains_key(&class_key))
+                    {
+                        let old = project
+                            .tables
+                            .get("classes")
+                            .and_then(|records| records.get(&class_key))
+                            .cloned();
+                        project.remove_record("classes", &class_key);
+                        refs.update_record("classes", &class_key, old.as_ref(), None);
+                    } else {
+                        let mut record = record_blank(&project, "classes");
+                        record.insert(
+                            "name".to_owned(),
+                            Value::Str(format!("Class {}", next(100))),
+                        );
+                        project.insert_record("classes", class_key.clone(), record.clone());
+                        refs.update_record("classes", &class_key, None, Some(&record));
+                    }
+                    target
+                }
+                4 => {
+                    // Edit an attached drop row's rate/item through a command.
+                    let npc_key = key("npc_0");
+                    let target = RecordRef::new("npcs", npc_key);
+                    let has_drops = project
+                        .attached
+                        .get("drops")
+                        .and_then(|owners| owners.get(&target.key))
+                        .is_some_and(|records| !records.is_empty());
+                    if has_drops {
+                        let path = FieldPath::new("drops[0].drops[0].rate");
+                        if crate::edit::value_at(&project, &target, &path).is_ok() {
+                            let old = crate::edit::value_at(&project, &target, &path).unwrap();
+                            let new = Value::Int([10_000, 40_000, 64_008, 64_000][next(4)]);
+                            let command = Command::SetValue {
+                                target: target.clone(),
+                                path,
+                                old,
+                                new,
+                            };
+                            command.validate(&project).unwrap();
+                            command.apply(&mut project, &mut refs).unwrap();
+                        }
+                    }
+                    target
+                }
+                5 => {
+                    // Insert or remove a standalone attached-table record.
+                    let table = "drops";
+                    let standalone_key = key(&format!("stray_{}", next(3)));
+                    let target = RecordRef::new(table, standalone_key.clone());
+                    if project
+                        .tables
+                        .get(table)
+                        .is_some_and(|records| records.contains_key(&standalone_key))
+                    {
+                        let old = project
+                            .tables
+                            .get(table)
+                            .and_then(|records| records.get(&standalone_key))
+                            .cloned();
+                        project.remove_record(table, &standalone_key);
+                        refs.update_record(table, &standalone_key, old.as_ref(), None);
+                    } else {
+                        let mut record = record_blank(&project, table);
+                        let owner = if next(2) == 0 {
+                            key("npc_0")
+                        } else {
+                            key("missing_npc")
+                        };
+                        record.insert("npc_id".to_owned(), Value::Ref(RefValue::Key(owner)));
+                        project.insert_record(table, standalone_key.clone(), record.clone());
+                        refs.update_record(table, &standalone_key, None, Some(&record));
+                    }
+                    target
+                }
+                6 => {
+                    // Edit a map: bounds, spawns, chests or warps.
+                    let map_key = map_keys[next(map_keys.len())].clone();
+                    let target = RecordRef::new("maps", map_key.clone());
+                    let old = project.maps.get(&map_key).cloned();
+                    if let Some(mut map) = old.clone() {
+                        match next(4) {
+                            0 => {
+                                map.header.width = 2 + next(10) as i32;
+                                map.header.height = 2 + next(10) as i32;
+                            }
+                            1 => {
+                                if map.npcs.len() > 1 {
+                                    map.npcs.remove(next(map.npcs.len()));
+                                } else {
+                                    map.npcs.push(MapSpawn {
+                                        x: next(20) as i32 - 2,
+                                        y: next(20) as i32 - 2,
+                                        npc: match next(3) {
+                                            0 => RefValue::Key(
+                                                npc_keys[next(npc_keys.len())].clone(),
+                                            ),
+                                            1 => RefValue::Dangling(5),
+                                            _ => RefValue::None,
+                                        },
+                                        spawn_type: 0,
+                                        spawn_time: 0,
+                                        amount: 1,
+                                    });
+                                }
+                            }
+                            2 => {
+                                if map.items.is_empty() {
+                                    map.items.push(MapItem {
+                                        x: next(15) as i32,
+                                        y: next(15) as i32,
+                                        key: 0,
+                                        chest_slot: 0,
+                                        item: RefValue::Key(key("ghost_item")),
+                                        spawn_time: 0,
+                                        amount: 1,
+                                    });
+                                } else {
+                                    map.items.clear();
+                                }
+                            }
+                            _ => {
+                                if map.warp_rows.is_empty() {
+                                    map.warp_rows.push(MapWarpRow {
+                                        y: next(15) as i32 - 2,
+                                        tiles: vec![MapWarpRowTile {
+                                            x: next(15) as i32 - 2,
+                                            warp: MapWarp {
+                                                destination_map: RefValue::Key(
+                                                    map_keys[next(map_keys.len())].clone(),
+                                                ),
+                                                destination_x: next(15) as i32 - 2,
+                                                destination_y: next(15) as i32,
+                                                level_required: 0,
+                                                door: 0,
+                                            },
+                                        }],
+                                    });
+                                } else {
+                                    let row = next(map.warp_rows.len());
+                                    let tile_count = map.warp_rows[row].tiles.len();
+                                    if tile_count > 0 {
+                                        let tile = next(tile_count);
+                                        map.warp_rows[row].tiles[tile].warp.destination_map =
+                                            match next(3) {
+                                                0 => RefValue::Key(
+                                                    map_keys[next(map_keys.len())].clone(),
+                                                ),
+                                                1 => RefValue::Dangling(3),
+                                                _ => RefValue::None,
+                                            };
+                                    }
+                                }
+                            }
+                        }
+                        project.insert_map(map_key.clone(), map.clone());
+                        refs.update_map(&map_key, old.as_ref(), Some(&map));
+                    }
+                    target
+                }
+                _ => {
+                    // Toggle a map's existence; warps pointing at it become missing.
+                    let map_key = map_keys[next(map_keys.len())].clone();
+                    let target = RecordRef::new("maps", map_key.clone());
+                    let old = project.maps.get(&map_key).cloned();
+                    if let Some(old) = old {
+                        project.remove_map(&map_key);
+                        refs.update_map(&map_key, Some(&old), None);
+                    } else {
+                        let map = empty_map(10, 10);
+                        project.insert_map(map_key.clone(), map.clone());
+                        refs.update_map(&map_key, None, Some(&map));
+                    }
+                    target
+                }
+            };
+
+            let update = validate_incremental(&project, &refs, std::slice::from_ref(&changed));
+            apply_incremental(&mut incremental, &update);
+            let full = validate(&project, &refs);
+            assert_eq!(
+                incremental, full,
+                "incremental mismatch after step {step} on {changed}"
+            );
+            assert_eq!(
+                refs,
+                RefIndex::build(&project),
+                "ref index after step {step}"
+            );
+            assert_eq!(
+                update.problems,
+                validate_records(&project, &refs, std::slice::from_ref(&changed))
+            );
+        }
     }
 
     #[test]

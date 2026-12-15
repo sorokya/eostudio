@@ -23,7 +23,7 @@ use crate::schema::{Field, FieldType, Schema};
 /// For an attached table edit (for example `drops` owned by an NPC) `table` and
 /// `key` identify the owning normal record; the path starts with the attached
 /// table name and record index, such as `drops[0].drops[2].item_id`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RecordRef {
     pub table: String,
     pub key: Key,

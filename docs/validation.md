@@ -29,10 +29,23 @@ schema roles and references, never by hard-coded field names.
 | `behavior-target-missing` | warning | An NPC's type selects a behaviour table (shop, inn, skill master or quest through the schema's polymorphic reference), but its behaviour reference is empty. | Choose the shop/inn/skill master/quest for the NPC, or change its type if it does not need a behaviour record. |
 | `unreachable-drop` | info | An NPC drop's effective rate is lower than its stored rate. The original server rolls once in 64000 and walks the drop list in order, accumulating rates until the sum reaches the roll (`eo-verity server/src/game/Npcvalues.cpp:256-285`); the drop that crosses 64000 keeps only the remainder, and any drop after the threshold never drops. List order matters: moving a drop earlier can restore its chance. | Lower this drop's rate to its effective rate, or lower earlier drops (or move this drop earlier) if it should keep its full chance. |
 | `orphan-attached` | warning | An attached-table record (for example drops or talk) has no owning record, either stored standalone or left attached to a deleted owner. | Re-attach it to an existing owner or delete it. |
-| `duplicate-name` | info | Two or more records in the same table share the same display name. | Give the records distinct names if they should be distinguishable in pickers; numbered key variants imported from the source are normal. |
 
 Map bounds follow the EMF header: the project map stores the EO char values
 (`width`, `height`), and the original server adds one when loading
 (`eo-verity/server/src/game/Mapcontrol.cpp:879-880`), so valid coordinates are
 `0..=width` and `0..=height` (the 0.3.29K client checks `x <= width` and
 `y <= height`, `Mapprotection.cpp:534`).
+
+Duplicate display names are not a problem: the game deliberately reuses one name for
+several items that differ by colour, gender and so on.
+
+## Incremental validation
+
+`eostudio_core::validate::validate_incremental(&project, &refs, &changed)` re-validates only
+the rules affected by edits to `changed` records or maps. It runs record-local, reference,
+attached-record and map rules for the edited records plus the records whose references point
+at an edited or renamed key (found through the `RefIndex`). Its `IncrementalValidation`
+result lists the affected records and carries the fresh problems; `apply_incremental`
+replaces just those entries in a stored problem list. `validate_records` is a convenience
+wrapper returning only the problems. A property test checks that incremental updates equal a
+full `validate` after random edits.

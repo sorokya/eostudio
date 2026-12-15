@@ -273,6 +273,7 @@ fn add_group(
                 let canvas = ui.add(
                     group,
                     Canvas::new()
+                        .focusable(true)
                         .bounds(INPUT_X, offset, INPUT_WIDTH - 72, 21)
                         .hint(help.clone()),
                 );
@@ -742,6 +743,55 @@ pub fn refresh_grid_field(
     if let Some(grid) = editor.grids.get(path) {
         refresh_grid(ui, &editor.target, project, grid);
     }
+}
+
+/// Focuses the form widget for `path`, for "Go to" navigation from the Problems panel.
+///
+/// A path inside a list grid (`drops[0].drops[2].rate`) focuses the grid and selects the
+/// list row named in the path. Returns whether a widget was focused.
+pub fn focus_field(ui: &mut Ui<Msg>, editor: &RecordEditor, path: &FieldPath) -> bool {
+    if let Some(binding) = editor.fields.get(path) {
+        match binding {
+            FieldBinding::IntSpin { widget } => ui.focus(*widget),
+            FieldBinding::IntEdit { widget } => ui.focus(*widget),
+            FieldBinding::Str { widget } => ui.focus(*widget),
+            FieldBinding::Bool { widget } => ui.focus(*widget),
+            FieldBinding::Enum { widget, .. } => ui.focus(*widget),
+            FieldBinding::Ref { canvas, button } => {
+                if ui[*button].is_enabled() {
+                    ui.focus(*button);
+                } else {
+                    ui.focus(*canvas);
+                }
+            }
+        }
+        return true;
+    }
+    let text = path.as_str();
+    let mut best: Option<(&FieldPath, &GridBinding)> = None;
+    for (grid_path, grid) in &editor.grids {
+        let matches = text == grid_path.as_str()
+            || text
+                .strip_prefix(grid_path.as_str())
+                .is_some_and(|rest| rest.starts_with('[') || rest.starts_with('.'));
+        if matches
+            && best.is_none_or(|(best_path, _)| grid_path.as_str().len() > best_path.as_str().len())
+        {
+            best = Some((grid_path, grid));
+        }
+    }
+    let Some((grid_path, grid)) = best else {
+        return false;
+    };
+    ui.focus(grid.grid);
+    let rest = &text[grid_path.as_str().len()..];
+    if let Some(rest) = rest.strip_prefix('[')
+        && let Some((index, _)) = rest.split_once(']')
+        && let Ok(row) = index.parse::<usize>()
+    {
+        ui[grid.grid].select(Some((row, 0)));
+    }
+    true
 }
 
 fn refresh_binding(

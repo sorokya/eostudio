@@ -21,11 +21,12 @@ use crate::dialogs;
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
 use crate::msg::{
-    DockMsg, DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg, ViewMsg,
+    CommandMsg, DockMsg, DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg,
+    ViewMsg,
 };
 use crate::settings::Settings;
 use crate::shell::project_tree::{self, ProjectTreeState};
-use crate::shell::{dock, menus, status, toolbar};
+use crate::shell::{dock, goto, menus, problems, status, toolbar};
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
 
@@ -40,6 +41,7 @@ pub struct OpenProject {
     pub refs: RefIndex,
     pub problems: Vec<Problem>,
     pub load_ms: u64,
+    pub validate_ms: u64,
 }
 
 /// The application shell state.
@@ -51,7 +53,11 @@ pub struct App {
     pub(crate) output_panel: Handle<DockPanel>,
     pub(crate) project_tree: Handle<TreeView<Msg>>,
     pub(crate) tree: ProjectTreeState,
+    #[allow(dead_code)]
+    // kept as the public list handle for shell/tests; state owns the same handle
     pub(crate) problems_list: Handle<ListView<Msg>>,
+    pub(crate) problem_state: problems::ProblemsState,
+    pub(crate) goto_state: goto::GotoState,
     pub(crate) output: Handle<Memo<Msg>>,
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
     pub(crate) status: Handle<StatusBar>,
@@ -93,6 +99,10 @@ impl Application for App {
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
         let tree = ProjectTreeState::new(chrome.project_body, chrome.project_filter);
+        let problems_list = chrome.problems_list;
+        let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
+        let goto_pick = form.add(goto::build_pick_list());
+        let goto_state = goto::GotoState::new(goto_pick);
 
         let mut app = App {
             form: form_id,
@@ -102,7 +112,9 @@ impl Application for App {
             output_panel: chrome.output_panel,
             project_tree: chrome.project_tree,
             tree,
-            problems_list: chrome.problems_list,
+            problems_list,
+            problem_state,
+            goto_state,
             output: chrome.output,
             toolbar,
             status,
@@ -125,6 +137,7 @@ impl Application for App {
             ui.apply_dock_layout(app.dock, &layout);
         }
 
+        app.refresh_problems_ui(ui);
         app.refresh_view_checks(ui);
         app.refresh_commands(ui);
         app.refresh_window_menu(ui);
@@ -153,6 +166,9 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(message) => self.handle_tree_message(ui, message),
+            Msg::Problems(message) => self.handle_problems(ui, message),
+            Msg::Goto(message) => self.handle_goto_message(ui, message),
+            Msg::Command(message) => self.handle_command_message(ui, message),
         }
     }
 
@@ -172,6 +188,7 @@ impl App {
             MenuMsg::Copy => status::set_message(ui, self.status, "Copy is not available yet"),
             MenuMsg::Paste => status::set_message(ui, self.status, "Paste is not available yet"),
             MenuMsg::Find => status::set_message(ui, self.status, "Find is not available yet"),
+            MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
             MenuMsg::Unavailable(label) => {
                 status::set_message(ui, self.status, format!("{label} is not available yet"));
@@ -325,7 +342,12 @@ impl App {
             let result = match Project::load(&NativeFs, &root) {
                 Ok(project) => {
                     let refs = RefIndex::build(&project);
+                    let validate_start = std::time::Instant::now();
                     let problems = validate::validate(&project, &refs);
+                    let validate_ms = validate_start
+                        .elapsed()
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64;
                     let elapsed = start.elapsed().as_millis();
                     let load_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                     Ok(Box::new(OpenProject {
@@ -334,6 +356,7 @@ impl App {
                         refs,
                         problems,
                         load_ms,
+                        validate_ms,
                     }))
                 }
                 Err(error) => Err(error.to_string()),
@@ -352,13 +375,14 @@ impl App {
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
         let load_ms = open.load_ms;
+        let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
         self.open = Some(open);
 
         self.tree_project_loaded(ui);
-        dock::set_problems_rows(ui, self.problems_list, &problems);
+        self.goto_project_loaded(ui);
         status::set_project(ui, self.status, name);
-        status::set_problems(ui, self.status, &problems);
+        self.load_problems(ui, problems, validate_ms);
         let loaded = format!("Loaded project in {load_ms} ms");
         status::set_message(ui, self.status, loaded.clone());
         self.log_output(ui, loaded);
@@ -408,6 +432,7 @@ impl App {
                 self.log_output(ui, "Saved project".to_owned());
                 self.refresh_commands(ui);
                 self.sync_caption(ui);
+                self.schedule_validation(ui, None, true);
             }
             Err(error) => {
                 status::set_message(ui, self.status, "Save failed");
@@ -433,9 +458,9 @@ impl App {
         self.discard_documents(ui);
         self.open = None;
         self.tree_project_closed(ui);
-        dock::set_problems_rows(ui, self.problems_list, &[]);
+        self.clear_goto_project(ui);
+        self.clear_problems(ui);
         status::set_project(ui, self.status, "No project");
-        status::set_problems(ui, self.status, &[]);
         status::set_message(ui, self.status, "Closed project");
         self.log_output(ui, "Closed project".to_owned());
         self.refresh_commands(ui);
@@ -444,19 +469,7 @@ impl App {
     }
 
     fn validate_project(&mut self, ui: &mut Ui<Msg>) {
-        let Some(open) = self.open.as_mut() else {
-            return;
-        };
-        let refs = RefIndex::build(&open.project);
-        let problems = validate::validate(&open.project, &refs);
-        open.refs = refs;
-        open.problems = problems;
-        let problems = open.problems.clone();
-        dock::set_problems_rows(ui, self.problems_list, &problems);
-        status::set_problems(ui, self.status, &problems);
-        let message = format!("Validated project: {} problem(s)", problems.len());
-        status::set_message(ui, self.status, message.clone());
-        self.log_output(ui, message);
+        self.validate_project_full(ui, true);
     }
 
     /// Opens (or reactivates) a record editor or a placeholder document tab.
@@ -565,6 +578,10 @@ impl App {
             status::set_message(ui, self.status, "No active document");
             return;
         };
+        let changed = match &self.documents[index].key {
+            DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
+            _ => None,
+        };
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -590,6 +607,9 @@ impl App {
                 );
                 self.refresh_commands(ui);
                 self.sync_caption(ui);
+                if let Some(changed) = changed {
+                    self.schedule_validation(ui, Some(changed), false);
+                }
             }
             Ok(false) => {
                 status::set_message(
@@ -663,6 +683,7 @@ impl App {
         let Some(open) = self.open.as_mut() else {
             return Err("No project open".to_owned());
         };
+        let changed = command.target().cloned();
         command
             .validate(&open.project)
             .map_err(|error| format!("Invalid value: {error}"))?;
@@ -677,6 +698,9 @@ impl App {
         ui.set_panel_dirty(panel, dirty);
         self.refresh_commands(ui);
         self.sync_caption(ui);
+        if let Some(changed) = changed {
+            self.schedule_validation(ui, Some(changed), false);
+        }
         Ok(())
     }
 
@@ -757,6 +781,19 @@ impl App {
                 },
                 ui,
             ),
+        }
+    }
+
+    fn handle_command_message(&mut self, ui: &mut Ui<Msg>, message: CommandMsg) {
+        match message {
+            CommandMsg::Apply {
+                doc,
+                command,
+                coalesce,
+            } => match self.execute_command(ui, &doc, command, coalesce) {
+                Ok(()) => self.refresh_fields_for_doc(ui, &doc),
+                Err(error) => status::set_message(ui, self.status, error),
+            },
         }
     }
 
@@ -1135,7 +1172,7 @@ impl App {
         ui.close(self.form);
     }
 
-    fn log_output(&mut self, ui: &mut Ui<Msg>, line: String) {
+    pub(crate) fn log_output(&mut self, ui: &mut Ui<Msg>, line: String) {
         self.output_lines.push(line);
         dock::set_output_lines(ui, self.output, &self.output_lines);
     }

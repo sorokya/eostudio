@@ -2,12 +2,12 @@
 //! document area.
 
 use bevel::{
-    Align, Button, Column, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit,
-    FormBuilder, Handle, ListItem, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
+    Align, Button, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit,
+    FormBuilder, Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
 };
-use eostudio_core::validate::{Problem, Severity};
 
 use crate::msg::{DockMsg, Msg, TreeMsg};
+use crate::shell::problems::{self, ProblemsWidgets};
 use crate::shell::project_tree;
 
 pub const PROJECT_ID: &str = "project";
@@ -24,6 +24,7 @@ pub struct DockChrome {
     pub project_filter: Handle<Edit<Msg>>,
     pub project_tree: Handle<TreeView<Msg>>,
     pub problems_list: Handle<ListView<Msg>>,
+    pub problems_widgets: ProblemsWidgets,
     pub output: Handle<Memo<Msg>>,
     pub default_layout: Option<DockLayout>,
 }
@@ -80,20 +81,15 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let project_tree = form.add_to(project_body, project_tree::initial_tree());
     project_tree::show_no_project(form.ui(), project_tree);
 
-    let problems = ListView::new()
-        .style(bevel::ListViewStyle::Report)
-        .row_select(true)
-        .show_header(true)
-        .column(Column::new("Severity").width(86))
-        .column(Column::new("Code").width(160))
-        .column(Column::new("Location").width(260))
-        .column(Column::new("Message").width(520));
-    let (problems_panel, problems_list) = form.ui().dock_tool(
+    let problems_body = Panel::new().bevel_outer(bevel::Bevel::None);
+    let (problems_panel, problems_body) = form.ui().dock_tool(
         host,
         DockPanel::new("Problems").id(PROBLEMS_ID),
         DockSide::Bottom,
-        problems,
+        problems_body,
     );
+    let problems_widgets = problems::build_panel(form.ui(), problems_body);
+    let problems_list = problems_widgets.list;
 
     let output = Memo::new("")
         .read_only(true)
@@ -119,28 +115,10 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         project_filter,
         project_tree,
         problems_list,
+        problems_widgets,
         output,
         default_layout,
     }
-}
-
-/// Fills the Problems list from validation findings.
-pub fn set_problems_rows(ui: &mut Ui<Msg>, list: Handle<ListView<Msg>>, problems: &[Problem]) {
-    let items: Vec<ListItem> = problems
-        .iter()
-        .map(|problem| {
-            let severity = match problem.severity {
-                Severity::Error => "Error",
-                Severity::Warning => "Warning",
-                Severity::Info => "Info",
-            };
-            ListItem::new(severity)
-                .subitem(problem.code)
-                .subitem(problem.location.to_string())
-                .subitem(problem.message.clone())
-        })
-        .collect();
-    ui[list].set_items(items);
 }
 
 /// Shows `lines` in the read-only Output pane.
