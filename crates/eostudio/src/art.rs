@@ -148,6 +148,16 @@ pub fn images() -> ImageList {
     list
 }
 
+/// A 12×12 down-pointing arrow for drop buttons.
+pub fn drop_arrow() -> Image {
+    let mut b = Bitmap::new(12, 12);
+    for (row, width) in [(3, 8), (4, 8), (5, 6), (6, 6), (7, 4), (8, 2)] {
+        let x = (12 - width) / 2;
+        b.fill(x, row, width, 1, INK);
+    }
+    b.image()
+}
+
 /// A small application icon: a window with a blue caption and four data cells.
 pub fn app_icon() -> Image {
     let mut b = Bitmap::new(16, 16);

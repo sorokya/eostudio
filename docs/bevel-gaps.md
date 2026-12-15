@@ -21,3 +21,4 @@ Each entry: the gap, the change, the bevel files and commit.
 | No searchable picker popup | `PickList` + `PickRow`, `Ui::open_pick_list*` | `widgets/pick_list.rs`, `app.rs` | bevel `975338a` |
 | No images on Label/Button | `Label::image`, `Button::image`, `set_image` | `widgets/label.rs`, `widgets/button.rs` | bevel `975338a` |
 | No image cells / app-driven editors in Grid | `GridEdit::App`, `GridColumn::app_edit`, `Grid::set_cell_image`, `on_app_edit`, `on_app_edit_text` | `widgets/grid.rs`, `widget.rs`, `app.rs` | bevel `b8a001c` |
+| **`LinkLabel` has no image and no key hook** (`RefField` name link + "Used by" row icons, §6.2–6.3) | **Open.** `LinkLabel` cannot carry a 16×16 image and handles only Enter/Space. A5 pairs an `ImageView` beside each link, and focuses a transparent `Canvas` behind the `RefField` for Alt+Down and typed characters (`LinkLabel::tab_stop(false)`; Enter on the focused link still follows it). | `widgets/label.rs` | open |
