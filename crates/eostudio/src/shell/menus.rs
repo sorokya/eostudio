@@ -1,0 +1,292 @@
+//! Main menu construction, dynamic submenus and command enabling.
+
+use std::path::PathBuf;
+
+use bevel::{FormId, Menu, MenuItem, Modifiers, Shortcut, Ui};
+
+use crate::art::icon;
+use crate::documents::DocKey;
+use crate::msg::{DocumentMsg, HelpMsg, MenuMsg, Msg, PanelKind, ViewMsg};
+
+/// Top-level menu bar indices.
+pub mod bar {
+    pub const FILE: usize = 0;
+    pub const VIEW: usize = 2;
+    pub const PROJECT: usize = 3;
+    pub const WINDOW: usize = 7;
+}
+
+/// File submenu item indices (separators count).
+pub mod file {
+    pub const RECENT: usize = 2;
+    pub const SAVE: usize = 4;
+    pub const CLOSE_PROJECT: usize = 5;
+}
+
+/// View submenu item indices.
+pub mod view {
+    pub const PROJECT: usize = 0;
+    pub const PROBLEMS: usize = 1;
+    pub const OUTPUT: usize = 2;
+}
+
+/// Project submenu item indices.
+pub mod project {
+    pub const VALIDATE: usize = 0;
+}
+
+fn disabled_item(caption: &str, message: MenuMsg) -> MenuItem<Msg> {
+    MenuItem::new(caption)
+        .enabled(false)
+        .on_click(Msg::Menu(message))
+}
+
+fn disabled_submenu(caption: &str, menu: Menu<Msg>) -> MenuItem<Msg> {
+    let mut item = MenuItem::new(caption).enabled(false);
+    item.set_submenu(menu);
+    item
+}
+
+fn item(caption: &str, message: Msg) -> MenuItem<Msg> {
+    MenuItem::new(caption).on_click(message)
+}
+
+/// Escapes `&` so a path or record name is not taken as a menu mnemonic.
+pub fn escape_mnemonic(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
+/// The Recent Projects submenu for `entries`.
+pub fn recent_menu(entries: &[String]) -> Menu<Msg> {
+    let mut menu = Menu::new();
+    if entries.is_empty() {
+        menu = menu.item(MenuItem::new("(No recent projects)").enabled(false));
+    } else {
+        for entry in entries {
+            menu = menu.item(
+                MenuItem::new(escape_mnemonic(entry))
+                    .on_click(Msg::Menu(MenuMsg::OpenRecent(PathBuf::from(entry)))),
+            );
+        }
+    }
+    menu
+}
+
+/// The Window submenu with the open document list.
+pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
+    let mut menu = Menu::new().item(item(
+        "&Close All Documents",
+        Msg::Document(DocumentMsg::CloseAll),
+    ));
+    menu = menu.separator();
+    if documents.is_empty() {
+        return menu.item(MenuItem::new("(No open documents)").enabled(false));
+    }
+    for (key, title) in documents {
+        menu = menu.item(
+            MenuItem::new(escape_mnemonic(title))
+                .on_click(Msg::Document(DocumentMsg::Activate(key.clone()))),
+        );
+    }
+    menu
+}
+
+/// Builds the main menu bar.
+pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> Menu<Msg> {
+    let unavailable = |label: &'static str, message: MenuMsg| disabled_item(label, message);
+    Menu::new()
+        .submenu(
+            "&File",
+            Menu::new()
+                .item(unavailable("&New Project...", MenuMsg::NewProject))
+                .item(
+                    MenuItem::new("&Open Project...")
+                        .image(icon::OPEN)
+                        .shortcut(Shortcut::command('o'))
+                        .on_click(Msg::Menu(MenuMsg::OpenProject)),
+                )
+                .submenu("Recent &Projects", recent_menu(recent_projects))
+                .separator()
+                .item(
+                    MenuItem::new("&Save")
+                        .image(icon::SAVE)
+                        .shortcut(Shortcut::command('s'))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::Save)),
+                )
+                .item(
+                    MenuItem::new("&Close Project")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::CloseProject)),
+                )
+                .separator()
+                .item(item("E&xit", Msg::Menu(MenuMsg::Exit))),
+        )
+        .submenu(
+            "&Edit",
+            Menu::new()
+                .item(
+                    MenuItem::new("&Undo")
+                        .image(icon::UNDO)
+                        .shortcut(Shortcut::command('z'))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::Undo)),
+                )
+                .item(
+                    MenuItem::new("&Redo")
+                        .image(icon::REDO)
+                        .shortcut(Shortcut::new(bevel::Key::Char('y'), Modifiers::CTRL))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::Redo)),
+                )
+                .separator()
+                .item(disabled_item("Cu&t", MenuMsg::Cut).shortcut(Shortcut::command('x')))
+                .item(disabled_item("&Copy", MenuMsg::Copy).shortcut(Shortcut::command('c')))
+                .item(disabled_item("&Paste", MenuMsg::Paste).shortcut(Shortcut::command('v')))
+                .separator()
+                .item(disabled_item("&Find...", MenuMsg::Find).shortcut(Shortcut::command('f'))),
+        )
+        .submenu(
+            "&View",
+            Menu::new()
+                .item(
+                    MenuItem::new("&Project")
+                        .checked(true)
+                        .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Project))),
+                )
+                .item(
+                    MenuItem::new("Pro&blems")
+                        .checked(true)
+                        .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems))),
+                )
+                .item(
+                    MenuItem::new("&Output")
+                        .checked(true)
+                        .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Output))),
+                )
+                .separator()
+                .item(item("Reset &Layout", Msg::View(ViewMsg::ResetLayout))),
+        )
+        .submenu(
+            "&Project",
+            Menu::new()
+                .item(
+                    MenuItem::new("&Validate")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::Validate)),
+                )
+                .separator()
+                .submenu(
+                    "&Import",
+                    Menu::new()
+                        .item(disabled_item(
+                            "&Vanilla Server...",
+                            MenuMsg::Unavailable("Import Vanilla Server"),
+                        ))
+                        .item(disabled_item(
+                            "&Vanilla Client...",
+                            MenuMsg::Unavailable("Import Vanilla Client"),
+                        )),
+                )
+                .item(disabled_submenu(
+                    "&Export",
+                    Menu::new()
+                        .item(disabled_item(
+                            "&Vanilla Server...",
+                            MenuMsg::Unavailable("Export Vanilla Server"),
+                        ))
+                        .item(disabled_item(
+                            "&Vanilla Client...",
+                            MenuMsg::Unavailable("Export Vanilla Client"),
+                        )),
+                )),
+        )
+        .submenu(
+            "&Build",
+            Menu::new()
+                .item(unavailable("&Build Project", MenuMsg::Unavailable("Build")))
+                .item(unavailable("Build &All", MenuMsg::Unavailable("Build All"))),
+        )
+        .submenu(
+            "&Git",
+            Menu::new()
+                .item(unavailable("&Status", MenuMsg::Unavailable("Git Status")))
+                .item(unavailable(
+                    "&Commit...",
+                    MenuMsg::Unavailable("Git Commit"),
+                ))
+                .item(unavailable("&History", MenuMsg::Unavailable("Git History"))),
+        )
+        .submenu(
+            "&Tools",
+            Menu::new().item(unavailable("&Options...", MenuMsg::Unavailable("Options"))),
+        )
+        .submenu("&Window", window_menu(documents))
+        .submenu(
+            "&Help",
+            Menu::new().item(item("&About EO Studio", Msg::Help(HelpMsg::About))),
+        )
+}
+
+/// Replaces the Recent Projects submenu.
+pub fn update_recent_menu(ui: &mut Ui<Msg>, form: FormId, entries: &[String]) {
+    if let Some(file) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::FILE))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = file.items_mut().get_mut(file::RECENT)
+    {
+        item.set_submenu(recent_menu(entries));
+    }
+}
+
+/// Replaces the Window submenu's document list.
+pub fn update_window_menu(ui: &mut Ui<Msg>, form: FormId, documents: &[(DocKey, String)]) {
+    if let Some(window) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::WINDOW))
+    {
+        window.set_submenu(window_menu(documents));
+    }
+}
+
+/// Enables or disables the commands that need an open project.
+pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
+    if let Some(file) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::FILE))
+        .and_then(MenuItem::submenu_mut)
+    {
+        if let Some(item) = file.items_mut().get_mut(file::SAVE) {
+            item.set_enabled(enabled);
+        }
+        if let Some(item) = file.items_mut().get_mut(file::CLOSE_PROJECT) {
+            item.set_enabled(enabled);
+        }
+    }
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::PROJECT))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().get_mut(project::VALIDATE)
+    {
+        item.set_enabled(enabled);
+    }
+}
+
+/// Updates a View menu check mark.
+pub fn set_view_check(ui: &mut Ui<Msg>, form: FormId, kind: PanelKind, checked: bool) {
+    let index = match kind {
+        PanelKind::Project => view::PROJECT,
+        PanelKind::Problems => view::PROBLEMS,
+        PanelKind::Output => view::OUTPUT,
+    };
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().get_mut(index)
+    {
+        item.set_checked(checked);
+    }
+}

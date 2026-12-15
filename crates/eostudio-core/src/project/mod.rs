@@ -135,6 +135,28 @@ struct Dirty {
     manifest: bool,
 }
 
+impl Dirty {
+    fn is_empty(&self) -> bool {
+        self.schemas.is_empty()
+            && self.records.is_empty()
+            && self.deleted_records.is_empty()
+            && self.maps.is_empty()
+            && self.deleted_maps.is_empty()
+            && self.quests.is_empty()
+            && self.deleted_quests.is_empty()
+            && self.passthrough.is_empty()
+            && self.deleted_passthrough.is_empty()
+            && self.client_files.is_empty()
+            && self.deleted_client_files.is_empty()
+            && self.gfx_meta.is_empty()
+            && self.deleted_gfx_meta.is_empty()
+            && self.gfx_pngs.is_empty()
+            && self.deleted_gfx_pngs.is_empty()
+            && !self.lock
+            && !self.manifest
+    }
+}
+
 /// The in-memory project model.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -221,6 +243,11 @@ impl Project {
 
     pub fn schema(&self, table: &str) -> Option<&Schema> {
         self.schemas.get(table)
+    }
+
+    /// Whether the project has unsaved additions, changes or deletions.
+    pub fn is_dirty(&self) -> bool {
+        !self.dirty.is_empty()
     }
 
     /// The schemas attached to `owner_table`, in schema order.

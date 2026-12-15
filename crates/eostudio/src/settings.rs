@@ -1,0 +1,109 @@
+//! Per-user settings (recent projects and the saved dock layout), stored in the OS config
+//! directory and never inside a project (DESIGN.md §6.1, M3 A1).
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// Maximum number of recent projects remembered.
+pub const RECENT_LIMIT: usize = 8;
+
+const SETTINGS_FILE: &str = "settings.toml";
+const APP_DIR: &str = "eostudio";
+
+/// The user's settings file contents.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Project directory paths, most recent first.
+    #[serde(default)]
+    pub recent_projects: Vec<String>,
+    /// The dock host's saved layout as RON text (`DockLayout::save`).
+    #[serde(default)]
+    pub dock_layout: Option<String>,
+}
+
+impl Settings {
+    /// Loads the user's settings, or defaults if the file is absent or unreadable.
+    pub fn load() -> Self {
+        let Some(path) = settings_path() else {
+            return Self::default();
+        };
+        let Ok(text) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        toml::from_str(&text).unwrap_or_default()
+    }
+
+    /// Writes the settings as canonical TOML.
+    pub fn save(&self) -> Result<(), String> {
+        let Some(path) = settings_path() else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let text = toml::to_string(self).map_err(|error| error.to_string())?;
+        fs::write(&path, text).map_err(|error| error.to_string())
+    }
+
+    /// Records `path` as the most recent project, deduplicated and capped at 8 entries.
+    pub fn add_recent(&mut self, path: &str) {
+        if path.is_empty() {
+            return;
+        }
+        self.recent_projects.retain(|entry| entry != path);
+        self.recent_projects.insert(0, path.to_owned());
+        self.recent_projects.truncate(RECENT_LIMIT);
+    }
+}
+
+fn settings_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join(SETTINGS_FILE))
+}
+
+fn config_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Ok(guard) = TEST_CONFIG_DIR.lock()
+        && let Some(dir) = guard.as_ref()
+    {
+        return Some(dir.clone());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .filter(|value| !value.is_empty())
+            .map(|base| PathBuf::from(base).join(APP_DIR))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join(APP_DIR)
+            })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+            return Some(PathBuf::from(xdg).join(APP_DIR));
+        }
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|home| PathBuf::from(home).join(".config").join(APP_DIR))
+    }
+}
+
+#[cfg(test)]
+static TEST_CONFIG_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Redirects [`Settings::load`]/[`Settings::save`] to a temporary directory in tests.
+#[cfg(test)]
+pub(crate) fn set_config_dir_for_test(dir: Option<PathBuf>) {
+    if let Ok(mut guard) = TEST_CONFIG_DIR.lock() {
+        *guard = dir;
+    }
+}

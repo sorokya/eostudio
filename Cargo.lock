@@ -511,6 +511,11 @@ name = "eostudio"
 version = "0.1.0"
 dependencies = [
  "bevel",
+ "eostudio-core",
+ "eostudio-formats",
+ "eostudio-testdata",
+ "serde",
+ "toml",
 ]
 
 [[package]]

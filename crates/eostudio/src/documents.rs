@@ -1,0 +1,87 @@
+//! Document registry types (A1 placeholders; A4 fills in the record editor).
+
+use bevel::DockPanel;
+use bevel::Handle;
+use eostudio_core::keys::Key;
+use eostudio_core::project::Project;
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
+
+/// What a document tab is for.
+#[allow(dead_code)] // placeholders for later milestones and tests
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum DocKey {
+    Record { table: String, key: Key },
+    Map(Key),
+    Quest(Key),
+    Gfx(String),
+}
+
+impl DocKey {
+    /// The stable dock panel id for the document.
+    pub fn panel_id(&self) -> String {
+        match self {
+            Self::Record { table, key } => format!("record:{table}:{key}"),
+            Self::Map(key) => format!("map:{key}"),
+            Self::Quest(key) => format!("quest:{key}"),
+            Self::Gfx(file) => format!("gfx:{file}"),
+        }
+    }
+}
+
+/// One open (or closed-but-cached) document tab.
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub key: DocKey,
+    pub panel: Handle<DockPanel>,
+    pub open: bool,
+    pub dirty: bool,
+}
+
+/// Resolves the tab title for a document from the open project, falling back to its key.
+pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
+    match key {
+        DocKey::Record { table, key } => project
+            .and_then(|project| record_name(project, table, key))
+            .unwrap_or_else(|| key.to_string()),
+        DocKey::Map(key) => project
+            .and_then(|project| project.maps.get(key))
+            .map(|map| map.header.name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| key.to_string()),
+        DocKey::Quest(key) => key.to_string(),
+        DocKey::Gfx(file) => file.clone(),
+    }
+}
+
+fn record_name(project: &Project, table: &str, key: &Key) -> Option<String> {
+    let schema = project.schema(table)?;
+    let record = project.tables.get(table)?.get(key)?;
+    let field = schema.fields.iter().find(|field| field.role(&Role::Name))?;
+    match record.get(&field.name) {
+        Some(Value::Str(name)) if !name.is_empty() => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// The text shown by an A1 placeholder document.
+pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) -> String {
+    match key {
+        DocKey::Record { table, key } => {
+            format!("{table}/{key}\n{title}\n\nThe record editor arrives in a later milestone.")
+        }
+        DocKey::Map(key) => {
+            let map_name = project
+                .and_then(|project| project.maps.get(key))
+                .map(|map| map.header.name.as_str())
+                .unwrap_or("");
+            format!("maps/{key}\n{map_name}\n\nThe map view arrives in a later milestone.")
+        }
+        DocKey::Quest(key) => {
+            format!("quests/{key}\n\nQuest editing arrives in a later milestone.")
+        }
+        DocKey::Gfx(file) => {
+            format!("gfx/{file}\n\nGraphics browsing arrives in a later milestone.")
+        }
+    }
+}
