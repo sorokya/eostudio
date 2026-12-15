@@ -1,0 +1,1009 @@
+//! The id lock: stable numeric ids for record keys, per table (DESIGN.md §4.3).
+//!
+//! # Canonical file format
+//!
+//! `ids.lock.toml` has one `[<table>]` section per table, sorted by table name. Inside each
+//! section, every `key = id` entry is sorted by ascending id, and the final entry is
+//! `_high_water = N` — the highest id ever assigned in that table. Keys match
+//! `[a-z0-9][a-z0-9_-]*`, so `_high_water` (starting with `_`) can never collide with a key.
+//! Tables are separated by one blank line and every line ends with `\n`.
+//!
+//! ```toml
+//! [items]
+//! wooden_sword = 1
+//! iron_sword = 2
+//! _high_water = 4
+//!
+//! [npcs]
+//! aeven_guard = 1
+//! _high_water = 1
+//! ```
+//!
+//! A table with no currently assigned keys keeps its section when its high water mark is
+//! non-zero, so deleted ids stay reserved across loads and saves. The output is byte-stable:
+//! the same lock always produces the same bytes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::str::FromStr;
+
+use thiserror::Error;
+
+use crate::keys::Key;
+
+/// The reserved entry holding a table's high water mark in the lock file.
+pub const HIGH_WATER_KEY: &str = "_high_water";
+
+/// Errors from loading, validating or building the id lock.
+#[derive(Debug, Error)]
+pub enum IdLockError {
+    #[error("invalid ids.lock.toml: {0}")]
+    Toml(#[from] toml::de::Error),
+    #[error("ids.lock.toml entry `{name}` is not a table")]
+    NotATable { name: String },
+    #[error("table `{table}` has an invalid key `{key}`: {source}")]
+    InvalidKey {
+        table: String,
+        key: String,
+        #[source]
+        source: crate::keys::KeyError,
+    },
+    #[error("table `{table}` entry `{key}` is not an integer id")]
+    ExpectedInteger { table: String, key: String },
+    #[error("table `{table}` assigns id 0 to key `{key}`; ids start at 1")]
+    ZeroId { table: String, key: Key },
+    #[error("table `{table}` assigns invalid id {value} to key `{key}`")]
+    InvalidId { table: String, key: Key, value: i64 },
+    #[error("table `{table}` uses id {id} for both `{first}` and `{second}`")]
+    DuplicateId {
+        table: String,
+        id: u32,
+        first: Key,
+        second: Key,
+    },
+    #[error("table `{table}` is missing `_high_water`")]
+    MissingHighWater { table: String },
+    #[error("table `{table}` has invalid `_high_water` value {value}")]
+    InvalidHighWater { table: String, value: i64 },
+    #[error(
+        "table `{table}` has high water {high_water}, lower than its highest assigned id {max_id}"
+    )]
+    HighWaterTooLow {
+        table: String,
+        high_water: u32,
+        max_id: u32,
+    },
+}
+
+/// One table's key/id mapping and high water mark.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableLock {
+    by_key: BTreeMap<Key, u32>,
+    by_id: BTreeMap<u32, Key>,
+    high_water: u32,
+}
+
+impl TableLock {
+    /// The highest id ever assigned in this table.
+    pub fn high_water(&self) -> u32 {
+        self.high_water
+    }
+
+    /// Number of keys currently mapped.
+    pub fn len(&self) -> usize {
+        self.by_key.len()
+    }
+
+    /// Whether the table currently maps no keys.
+    pub fn is_empty(&self) -> bool {
+        self.by_key.is_empty()
+    }
+
+    /// The id locked to `key`, if any.
+    pub fn id_of(&self, key: &Key) -> Option<u32> {
+        self.by_key.get(key).copied()
+    }
+
+    /// The key locked to `id`, if any.
+    pub fn key_of(&self, id: u32) -> Option<&Key> {
+        self.by_id.get(&id)
+    }
+
+    /// Iterate `(key, id)` pairs sorted by key.
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, u32)> {
+        self.by_key.iter().map(|(key, &id)| (key, id))
+    }
+
+    /// Iterate `(id, key)` pairs sorted by id.
+    pub fn iter_by_id(&self) -> impl Iterator<Item = (u32, &Key)> {
+        self.by_id.iter().map(|(&id, key)| (id, key))
+    }
+
+    fn insert_checked(&mut self, table: &str, key: Key, id: u32) -> Result<(), IdLockError> {
+        if id == 0 {
+            return Err(IdLockError::ZeroId {
+                table: table.to_owned(),
+                key,
+            });
+        }
+        if let Some(first) = self.by_id.get(&id) {
+            return Err(IdLockError::DuplicateId {
+                table: table.to_owned(),
+                id,
+                first: first.clone(),
+                second: key,
+            });
+        }
+        self.by_key.insert(key.clone(), id);
+        self.by_id.insert(id, key);
+        Ok(())
+    }
+}
+
+/// The result of [`IdLock::assign`] for one table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Assignment {
+    ids: BTreeMap<Key, u32>,
+    /// Dense export slots: `export[id - 1]` is the key for id `id`, or `None` for a gap.
+    /// Its length is the highest id currently mapped in the table (not the high water mark).
+    export: Vec<Option<Key>>,
+}
+
+impl Assignment {
+    /// The final key → id mapping in the table.
+    pub fn ids(&self) -> &BTreeMap<Key, u32> {
+        &self.ids
+    }
+
+    /// The id assigned to `key`, if it is in this assignment.
+    pub fn id_of(&self, key: &Key) -> Option<u32> {
+        self.ids.get(key).copied()
+    }
+
+    /// Dense export slots: index `id - 1` holds the key for `id`, or `None` for a blank
+    /// placeholder record.
+    pub fn export(&self) -> &[Option<Key>] {
+        &self.export
+    }
+
+    /// Consume the assignment and return the dense export slots.
+    pub fn into_export(self) -> Vec<Option<Key>> {
+        self.export
+    }
+
+    /// Highest id currently mapped (0 when the table is empty).
+    pub fn max_id(&self) -> u32 {
+        self.export.len() as u32
+    }
+}
+
+/// The committed key → id lock for every table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdLock {
+    tables: BTreeMap<String, TableLock>,
+}
+
+impl IdLock {
+    /// Create an empty lock.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the lock has no tables.
+    pub fn is_empty(&self) -> bool {
+        self.tables.is_empty()
+    }
+
+    /// The table names in sorted order.
+    pub fn table_names(&self) -> impl Iterator<Item = &str> {
+        self.tables.keys().map(String::as_str)
+    }
+
+    /// All tables sorted by name.
+    pub fn tables(&self) -> impl Iterator<Item = (&str, &TableLock)> {
+        self.tables
+            .iter()
+            .map(|(name, table)| (name.as_str(), table))
+    }
+
+    /// Look up a table by name.
+    pub fn table(&self, name: &str) -> Option<&TableLock> {
+        self.tables.get(name)
+    }
+
+    /// Assign ids for `table` under the `stable` policy.
+    ///
+    /// Keys already in the lock keep their id. New keys receive `high_water + 1`,
+    /// `high_water + 2`, ... in the order given. Keys no longer present are removed from the
+    /// mapping, but `high_water` is preserved so their ids are never reused.
+    pub fn assign(&mut self, table: &str, keys_in_order: &[Key]) -> Assignment {
+        if keys_in_order.is_empty() && !self.tables.contains_key(table) {
+            return Assignment::default();
+        }
+
+        let existing = self.tables.remove(table).unwrap_or_default();
+        let old_high_water = existing.high_water;
+        let mut high_water = old_high_water;
+        let mut by_key = BTreeMap::new();
+        let mut by_id = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+
+        for key in keys_in_order {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let id = match existing.by_key.get(key) {
+                Some(&id) => id,
+                None => {
+                    let Some(next) = high_water.checked_add(1) else {
+                        panic!("id space exhausted for table `{table}`");
+                    };
+                    high_water = next;
+                    next
+                }
+            };
+            by_key.insert(key.clone(), id);
+            by_id.insert(id, key.clone());
+        }
+
+        let locked = TableLock {
+            by_key,
+            by_id,
+            high_water,
+        };
+        let mut export = Vec::with_capacity(locked.by_id.len());
+        if let Some(&max_id) = locked.by_id.keys().next_back() {
+            export.resize(max_id as usize, None);
+            for (&id, key) in &locked.by_id {
+                export[(id - 1) as usize] = Some(key.clone());
+            }
+        }
+        let ids = locked.by_key.clone();
+        self.tables.insert(table.to_owned(), locked);
+
+        Assignment { ids, export }
+    }
+
+    /// Serialise the lock in the canonical TOML format documented at the module level.
+    pub fn to_toml(&self) -> String {
+        let mut out = String::new();
+        for (index, (name, table)) in self.tables.iter().enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            out.push('[');
+            out.push_str(&toml_key(name));
+            out.push_str("]\n");
+            for (id, key) in table.iter_by_id() {
+                out.push_str(key.as_str());
+                out.push_str(" = ");
+                out.push_str(&id.to_string());
+                out.push('\n');
+            }
+            out.push_str(HIGH_WATER_KEY);
+            out.push_str(" = ");
+            out.push_str(&table.high_water.to_string());
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Parse and validate a lock in the canonical TOML format.
+    pub fn from_toml(text: &str) -> Result<Self, IdLockError> {
+        let document: toml::Table = toml::from_str(text)?;
+        let mut lock = Self::new();
+
+        for (table_name, value) in document {
+            let toml::Value::Table(entries) = value else {
+                return Err(IdLockError::NotATable { name: table_name });
+            };
+
+            let mut table = TableLock::default();
+            let mut high_water: Option<u32> = None;
+
+            for (entry_name, entry_value) in entries {
+                if entry_name == HIGH_WATER_KEY {
+                    let Some(value) = entry_value.as_integer() else {
+                        return Err(IdLockError::ExpectedInteger {
+                            table: table_name,
+                            key: entry_name,
+                        });
+                    };
+                    let value =
+                        u32::try_from(value).map_err(|_| IdLockError::InvalidHighWater {
+                            table: table_name.clone(),
+                            value,
+                        })?;
+                    high_water = Some(value);
+                    continue;
+                }
+
+                let key = Key::from_str(&entry_name).map_err(|source| IdLockError::InvalidKey {
+                    table: table_name.clone(),
+                    key: entry_name.clone(),
+                    source,
+                })?;
+                let Some(raw) = entry_value.as_integer() else {
+                    return Err(IdLockError::ExpectedInteger {
+                        table: table_name,
+                        key: entry_name,
+                    });
+                };
+                if raw == 0 {
+                    return Err(IdLockError::ZeroId {
+                        table: table_name,
+                        key,
+                    });
+                }
+                if raw < 0 {
+                    return Err(IdLockError::InvalidId {
+                        table: table_name,
+                        key,
+                        value: raw,
+                    });
+                }
+                let id = u32::try_from(raw).map_err(|_| IdLockError::InvalidId {
+                    table: table_name.clone(),
+                    key: key.clone(),
+                    value: raw,
+                })?;
+                table.insert_checked(&table_name, key, id)?;
+            }
+
+            let Some(high_water) = high_water else {
+                return Err(IdLockError::MissingHighWater { table: table_name });
+            };
+            let max_id = table.by_id.keys().next_back().copied().unwrap_or(0);
+            if high_water < max_id {
+                return Err(IdLockError::HighWaterTooLow {
+                    table: table_name,
+                    high_water,
+                    max_id,
+                });
+            }
+            table.high_water = high_water;
+            lock.tables.insert(table_name, table);
+        }
+
+        Ok(lock)
+    }
+}
+
+impl fmt::Display for IdLock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_toml())
+    }
+}
+
+impl FromStr for IdLock {
+    type Err = IdLockError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_toml(s)
+    }
+}
+
+/// Format a TOML table name, quoting it if it is not a bare key.
+fn toml_key(name: &str) -> String {
+    let bare = !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    if bare {
+        return name.to_owned();
+    }
+    let mut quoted = String::with_capacity(name.len() + 2);
+    quoted.push('"');
+    for ch in name.chars() {
+        match ch {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            ch if ch.is_control() => {
+                quoted.push_str(&format!("\\u{:04X}", ch as u32));
+            }
+            ch => quoted.push(ch),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// What one merge changed or had to choose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeNote {
+    /// A key existed on both sides with different ids.
+    KeyIdConflict {
+        table: String,
+        key: Key,
+        base: Option<u32>,
+        ours: u32,
+        theirs: u32,
+        kept: u32,
+    },
+    /// Two different keys claimed the same id; the loser got a fresh id.
+    IdCollision {
+        table: String,
+        id: u32,
+        winner: Key,
+        loser: Key,
+        fresh: u32,
+    },
+}
+
+impl fmt::Display for MergeNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MergeNote::KeyIdConflict {
+                table,
+                key,
+                base,
+                ours,
+                theirs,
+                kept,
+            } => {
+                write!(
+                    f,
+                    "{table}: key `{key}` has ours={ours}, theirs={theirs}, base={base:?}; kept {kept}"
+                )
+            }
+            MergeNote::IdCollision {
+                table,
+                id,
+                winner,
+                loser,
+                fresh,
+            } => write!(
+                f,
+                "{table}: id {id} claimed by `{winner}` and `{loser}`; `{winner}` kept it, `{loser}` gets {fresh}"
+            ),
+        }
+    }
+}
+
+/// Three-way merge of id locks for the git merge driver (DESIGN.md §4.3).
+///
+/// The result takes the union of ours and theirs per table. Same key with the same id on both
+/// sides stays; a key with different ids keeps the base id when base has the key, otherwise
+/// ours. When different keys claim the same id, a key present in base keeps it, otherwise a key
+/// present in ours keeps it; every other claimant gets a fresh id above the maximum high water
+/// mark of all three locks, in sorted table/key order. High water is the maximum of all three,
+/// bumped by fresh assignments.
+pub fn merge(base: &IdLock, ours: &IdLock, theirs: &IdLock) -> (IdLock, Vec<MergeNote>) {
+    let empty = TableLock::default();
+    let mut table_names = BTreeSet::new();
+    table_names.extend(base.tables.keys().cloned());
+    table_names.extend(ours.tables.keys().cloned());
+    table_names.extend(theirs.tables.keys().cloned());
+
+    let mut merged = IdLock::new();
+    let mut notes = Vec::new();
+
+    for table_name in table_names {
+        let base_table = base.tables.get(&table_name).unwrap_or(&empty);
+        let ours_table = ours.tables.get(&table_name).unwrap_or(&empty);
+        let theirs_table = theirs.tables.get(&table_name).unwrap_or(&empty);
+
+        let mut keys = BTreeSet::new();
+        keys.extend(ours_table.by_key.keys().cloned());
+        keys.extend(theirs_table.by_key.keys().cloned());
+
+        let mut proposed = BTreeMap::new();
+        for key in keys {
+            let ours_id = ours_table.by_key.get(&key).copied();
+            let theirs_id = theirs_table.by_key.get(&key).copied();
+            let base_id = base_table.by_key.get(&key).copied();
+
+            let id = match (ours_id, theirs_id) {
+                (Some(ours_id), Some(theirs_id)) if ours_id == theirs_id => ours_id,
+                (Some(ours_id), Some(theirs_id)) => {
+                    let kept = base_id.unwrap_or(ours_id);
+                    notes.push(MergeNote::KeyIdConflict {
+                        table: table_name.clone(),
+                        key: key.clone(),
+                        base: base_id,
+                        ours: ours_id,
+                        theirs: theirs_id,
+                        kept,
+                    });
+                    kept
+                }
+                (Some(ours_id), None) => ours_id,
+                (None, Some(theirs_id)) => theirs_id,
+                (None, None) => continue,
+            };
+            proposed.insert(key, id);
+        }
+
+        let mut claims: BTreeMap<u32, Vec<Key>> = BTreeMap::new();
+        for (key, id) in &proposed {
+            claims.entry(*id).or_default().push(key.clone());
+        }
+
+        let mut high_water = base_table
+            .high_water
+            .max(ours_table.high_water)
+            .max(theirs_table.high_water);
+        if let Some(&max_proposed) = proposed.values().max() {
+            high_water = high_water.max(max_proposed);
+        }
+
+        let mut final_by_key = BTreeMap::new();
+        for (id, claimants) in claims {
+            if claimants.len() == 1 {
+                final_by_key.insert(claimants[0].clone(), id);
+                continue;
+            }
+
+            let mut winner_index = 0;
+            for index in 1..claimants.len() {
+                let rank = |key: &Key| {
+                    if base_table.by_key.contains_key(key) {
+                        0u8
+                    } else if ours_table.by_key.contains_key(key) {
+                        1u8
+                    } else {
+                        2u8
+                    }
+                };
+                let candidate = &claimants[index];
+                let current = &claimants[winner_index];
+                let candidate_rank = rank(candidate);
+                let current_rank = rank(current);
+                if candidate_rank < current_rank
+                    || (candidate_rank == current_rank && candidate < current)
+                {
+                    winner_index = index;
+                }
+            }
+
+            let winner = claimants[winner_index].clone();
+            for (index, key) in claimants.into_iter().enumerate() {
+                if index == winner_index {
+                    final_by_key.insert(key, id);
+                } else {
+                    let Some(next) = high_water.checked_add(1) else {
+                        panic!("id space exhausted for table `{table_name}`");
+                    };
+                    high_water = next;
+                    notes.push(MergeNote::IdCollision {
+                        table: table_name.clone(),
+                        id,
+                        winner: winner.clone(),
+                        loser: key.clone(),
+                        fresh: next,
+                    });
+                    final_by_key.insert(key, next);
+                }
+            }
+        }
+
+        let mut by_id = BTreeMap::new();
+        for (key, id) in &final_by_key {
+            by_id.insert(*id, key.clone());
+        }
+        merged.tables.insert(
+            table_name,
+            TableLock {
+                by_key: final_by_key,
+                by_id,
+                high_water,
+            },
+        );
+    }
+
+    (merged, notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(s: &str) -> Key {
+        s.parse().unwrap()
+    }
+
+    fn lock(text: &str) -> IdLock {
+        IdLock::from_toml(text).unwrap()
+    }
+
+    #[test]
+    fn toml_canonical_format_and_roundtrip() {
+        let mut lock = IdLock::new();
+        let sword = key("wooden_sword");
+        let iron = key("iron_sword");
+        lock.assign("items", &[sword.clone(), iron.clone()]);
+        let guard = key("aeven_guard");
+        lock.assign("npcs", std::slice::from_ref(&guard));
+
+        let expected = "\
+[items]
+wooden_sword = 1
+iron_sword = 2
+_high_water = 2
+
+[npcs]
+aeven_guard = 1
+_high_water = 1
+";
+        let text = lock.to_toml();
+        assert_eq!(text, expected);
+        assert_eq!(lock.to_string(), expected);
+
+        let parsed = IdLock::from_toml(&text).unwrap();
+        assert_eq!(parsed, lock);
+        assert_eq!(parsed.to_toml(), text);
+        assert_eq!(parsed.to_toml(), parsed.to_toml());
+        assert_eq!(text.parse::<IdLock>().unwrap(), lock);
+    }
+
+    #[test]
+    fn toml_sorted_by_table_and_id_not_key() {
+        let text = "\
+[zebras]
+zebra = 2
+antelope = 1
+_high_water = 2
+
+[animals]
+lion = 10
+_high_water = 10
+";
+        let parsed = lock(text);
+        assert_eq!(
+            parsed.to_toml(),
+            "\
+[animals]
+lion = 10
+_high_water = 10
+
+[zebras]
+antelope = 1
+zebra = 2
+_high_water = 2
+"
+        );
+    }
+
+    #[test]
+    fn assign_new_and_kept() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        let b = key("b");
+        let c = key("c");
+
+        let first = lock.assign("items", &[a.clone(), b.clone()]);
+        assert_eq!(first.id_of(&a), Some(1));
+        assert_eq!(first.id_of(&b), Some(2));
+        assert_eq!(first.export(), &[Some(a.clone()), Some(b.clone())]);
+
+        let second = lock.assign("items", &[b.clone(), c.clone()]);
+        assert_eq!(second.id_of(&a), None);
+        assert_eq!(second.id_of(&b), Some(2));
+        assert_eq!(second.id_of(&c), Some(3));
+        assert_eq!(second.export(), &[None, Some(b.clone()), Some(c.clone())]);
+        assert_eq!(lock.table("items").unwrap().high_water(), 3);
+    }
+
+    #[test]
+    fn deleted_ids_are_not_reused() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        let b = key("b");
+        let c = key("c");
+
+        lock.assign("items", &[a.clone(), b.clone()]);
+        let after_delete = lock.assign("items", std::slice::from_ref(&a));
+        assert_eq!(after_delete.export(), &[Some(a.clone())]);
+        assert_eq!(lock.table("items").unwrap().high_water(), 2);
+
+        let after_add = lock.assign("items", &[a.clone(), c.clone()]);
+        assert_eq!(after_add.id_of(&c), Some(3));
+        assert_eq!(after_add.export(), &[Some(a), None, Some(c)]);
+        assert_eq!(lock.table("items").unwrap().high_water(), 3);
+    }
+
+    #[test]
+    fn deleting_all_keys_keeps_high_water_in_file() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        lock.assign("items", &[a]);
+        let empty = lock.assign("items", &[]);
+        assert!(empty.export().is_empty());
+        assert_eq!(lock.table("items").unwrap().len(), 0);
+        assert_eq!(lock.table("items").unwrap().high_water(), 1);
+
+        let text = lock.to_toml();
+        assert_eq!(text, "[items]\n_high_water = 1\n");
+        let reloaded = IdLock::from_toml(&text).unwrap();
+        assert_eq!(reloaded, lock);
+
+        let mut reloaded = reloaded;
+        let b = key("b");
+        let assigned = reloaded.assign("items", std::slice::from_ref(&b));
+        assert_eq!(assigned.id_of(&b), Some(2));
+    }
+
+    #[test]
+    fn assign_duplicate_input_keeps_one_id() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        let b = key("b");
+        let result = lock.assign("items", &[a.clone(), b.clone(), a.clone()]);
+        assert_eq!(result.id_of(&a), Some(1));
+        assert_eq!(result.id_of(&b), Some(2));
+        assert_eq!(result.export().len(), 2);
+        assert_eq!(lock.table("items").unwrap().high_water(), 2);
+    }
+
+    #[test]
+    fn assign_does_not_create_empty_table() {
+        let mut lock = IdLock::new();
+        let assignment = lock.assign("items", &[]);
+        assert!(assignment.export().is_empty());
+        assert!(lock.table("items").is_none());
+        assert!(lock.is_empty());
+    }
+
+    #[test]
+    fn validation_rejects_zero_id() {
+        let error = IdLock::from_toml("[items]\nfoo = 0\n_high_water = 1\n").unwrap_err();
+        assert!(matches!(error, IdLockError::ZeroId { .. }));
+    }
+
+    #[test]
+    fn validation_rejects_duplicate_id() {
+        let error = IdLock::from_toml("[items]\na = 1\nb = 1\n_high_water = 1\n").unwrap_err();
+        match error {
+            IdLockError::DuplicateId {
+                table,
+                id,
+                first,
+                second,
+            } => {
+                assert_eq!(table, "items");
+                assert_eq!(id, 1);
+                assert_eq!(first.as_str(), "a");
+                assert_eq!(second.as_str(), "b");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn validation_rejects_high_water_too_low() {
+        let error = IdLock::from_toml("[items]\na = 3\n_high_water = 2\n").unwrap_err();
+        match error {
+            IdLockError::HighWaterTooLow {
+                table,
+                high_water,
+                max_id,
+            } => {
+                assert_eq!(table, "items");
+                assert_eq!(high_water, 2);
+                assert_eq!(max_id, 3);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn validation_rejects_missing_high_water_and_bad_values() {
+        assert!(matches!(
+            IdLock::from_toml("[items]\na = 1\n").unwrap_err(),
+            IdLockError::MissingHighWater { .. }
+        ));
+        assert!(matches!(
+            IdLock::from_toml("[items]\nBad = 1\n_high_water = 1\n").unwrap_err(),
+            IdLockError::InvalidKey { .. }
+        ));
+        assert!(matches!(
+            IdLock::from_toml("[items]\na = \"one\"\n_high_water = 1\n").unwrap_err(),
+            IdLockError::ExpectedInteger { .. }
+        ));
+        assert!(matches!(
+            IdLock::from_toml("[items]\na = -1\n_high_water = 1\n").unwrap_err(),
+            IdLockError::InvalidId { .. }
+        ));
+        assert!(matches!(
+            IdLock::from_toml("[items]\na = 1\n_high_water = -1\n").unwrap_err(),
+            IdLockError::InvalidHighWater { .. }
+        ));
+        assert!(matches!(
+            IdLock::from_toml("[items\n").unwrap_err(),
+            IdLockError::Toml(_)
+        ));
+        assert!(matches!(
+            IdLock::from_toml("value = 1\n").unwrap_err(),
+            IdLockError::NotATable { .. }
+        ));
+    }
+
+    #[test]
+    fn merge_unions_and_keeps_same_ids() {
+        let base = lock("[items]\na = 1\n_high_water = 1\n");
+        let ours = lock("[items]\na = 1\nb = 2\n_high_water = 2\n");
+        let theirs = lock("[items]\na = 1\nc = 3\n_high_water = 3\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        assert!(notes.is_empty());
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(1));
+        assert_eq!(table.id_of(&key("b")), Some(2));
+        assert_eq!(table.id_of(&key("c")), Some(3));
+        assert_eq!(table.high_water(), 3);
+    }
+
+    #[test]
+    fn merge_key_with_different_ids_uses_base() {
+        let base = lock("[items]\na = 1\n_high_water = 1\n");
+        let ours = lock("[items]\na = 2\n_high_water = 2\n");
+        let theirs = lock("[items]\na = 3\n_high_water = 3\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(1));
+        assert_eq!(table.high_water(), 3);
+        assert_eq!(notes.len(), 1);
+        assert!(matches!(
+            &notes[0],
+            MergeNote::KeyIdConflict {
+                base: Some(1),
+                ours: 2,
+                theirs: 3,
+                kept: 1,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn merge_key_with_different_ids_without_base_uses_ours() {
+        let base = IdLock::new();
+        let ours = lock("[items]\na = 2\n_high_water = 2\n");
+        let theirs = lock("[items]\na = 3\n_high_water = 3\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(2));
+        assert_eq!(table.high_water(), 3);
+        assert_eq!(notes.len(), 1);
+        assert!(matches!(
+            &notes[0],
+            MergeNote::KeyIdConflict {
+                base: None,
+                ours: 2,
+                theirs: 3,
+                kept: 2,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn merge_same_id_collision_base_key_wins() {
+        let base = lock("[items]\na = 1\n_high_water = 1\n");
+        let ours = lock("[items]\na = 1\n_high_water = 1\n");
+        let theirs = lock("[items]\nb = 1\n_high_water = 1\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(1));
+        assert_eq!(table.id_of(&key("b")), Some(2));
+        assert_eq!(table.high_water(), 2);
+        assert_eq!(notes.len(), 1);
+        assert!(matches!(
+            &notes[0],
+            MergeNote::IdCollision {
+                id: 1,
+                winner,
+                loser,
+                fresh: 2,
+                ..
+            } if winner == &key("a") && loser == &key("b")
+        ));
+    }
+
+    #[test]
+    fn merge_same_id_collision_without_base_ours_wins() {
+        let base = IdLock::new();
+        let ours = lock("[items]\na = 1\n_high_water = 1\n");
+        let theirs = lock("[items]\nb = 1\n_high_water = 1\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(1));
+        assert_eq!(table.id_of(&key("b")), Some(2));
+        assert_eq!(table.high_water(), 2);
+        assert!(matches!(
+            &notes[0],
+            MergeNote::IdCollision {
+                id: 1,
+                winner,
+                loser,
+                fresh: 2,
+                ..
+            } if winner == &key("a") && loser == &key("b")
+        ));
+    }
+
+    #[test]
+    fn merge_fresh_ids_start_above_max_high_water() {
+        let base = lock("[items]\na = 1\n_high_water = 1\n");
+        let ours = lock("[items]\na = 1\n_high_water = 5\n");
+        let theirs = lock("[items]\nb = 1\n_high_water = 7\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(1));
+        assert_eq!(table.id_of(&key("b")), Some(8));
+        assert_eq!(table.high_water(), 8);
+        assert!(matches!(&notes[0], MergeNote::IdCollision { fresh: 8, .. }));
+    }
+
+    #[test]
+    fn merge_multiple_collisions_are_deterministic() {
+        let base = lock("[items]\na = 1\nb = 2\n_high_water = 2\n");
+        let ours = lock("[items]\na = 1\nb = 2\n_high_water = 2\n");
+        let theirs = lock("[items]\nc = 1\nd = 2\n_high_water = 2\n");
+        let (first, first_notes) = merge(&base, &ours, &theirs);
+        let (second, second_notes) = merge(&base, &ours, &theirs);
+        assert_eq!(first, second);
+        assert_eq!(first_notes, second_notes);
+
+        let table = first.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), Some(1));
+        assert_eq!(table.id_of(&key("b")), Some(2));
+        assert_eq!(table.id_of(&key("c")), Some(3));
+        assert_eq!(table.id_of(&key("d")), Some(4));
+        assert_eq!(table.high_water(), 4);
+        assert_eq!(first_notes.len(), 2);
+        assert!(matches!(
+            &first_notes[0],
+            MergeNote::IdCollision {
+                id: 1,
+                winner,
+                loser,
+                fresh: 3,
+                ..
+            } if winner == &key("a") && loser == &key("c")
+        ));
+        assert!(matches!(
+            &first_notes[1],
+            MergeNote::IdCollision {
+                id: 2,
+                winner,
+                loser,
+                fresh: 4,
+                ..
+            } if winner == &key("b") && loser == &key("d")
+        ));
+    }
+
+    #[test]
+    fn merge_ignores_keys_deleted_on_both_sides() {
+        let base = lock("[items]\na = 1\nb = 2\n_high_water = 2\n");
+        let ours = lock("[items]\nb = 2\n_high_water = 2\n");
+        let theirs = lock("[items]\nb = 2\n_high_water = 2\n");
+        let (merged, notes) = merge(&base, &ours, &theirs);
+        assert!(notes.is_empty());
+        let table = merged.table("items").unwrap();
+        assert_eq!(table.id_of(&key("a")), None);
+        assert_eq!(table.id_of(&key("b")), Some(2));
+        assert_eq!(table.high_water(), 2);
+    }
+
+    #[test]
+    fn merge_is_byte_stable() {
+        let base = lock("[items]\na = 1\n_high_water = 1\n");
+        let ours = lock("[items]\na = 1\nb = 2\n_high_water = 2\n");
+        let theirs = lock("[items]\na = 1\nc = 2\n_high_water = 2\n");
+        let (merged, _) = merge(&base, &ours, &theirs);
+        let expected = "\
+[items]
+a = 1
+b = 2
+c = 3
+_high_water = 3
+";
+        assert_eq!(merged.to_toml(), expected);
+        let reloaded = IdLock::from_toml(&merged.to_toml()).unwrap();
+        assert_eq!(reloaded, merged);
+    }
+}
