@@ -1,0 +1,429 @@
+# EO Studio – Design
+
+An all-in-one, source-controlled data studio for Endless Online, built on
+[bevel](../bevel) (our retro Win32 UI toolkit) as its first real dogfooding app.
+
+## 1. Goals
+
+- **One studio for every data file** a server and client need: graphics (EGF), items, classes,
+  spells, NPCs (with talk lines and drops), inns, skill masters, shops, quests, maps, and the
+  client's own data (EDF resource strings, EHF help pages, and the rest).
+- **Seamless navigation.** Every reference is a link. Follow a warp and the destination map
+  opens, centred on the destination tile. Open an NPC and see its shop, inn, skill master and
+  quests, each one click away.
+- **No bare numbers.** Every id field (item, NPC, spell, class, map, graphic) is shown as its
+  graphic and name and edited with a searchable picker.
+- **Client-faithful rendering**, following eo-verity's 0.3.29K client (`../eo-verity/client/game-0.3.29k`),
+  optimised for a GPU.
+- **Built around git.** A project is a plain-text folder that diffs, blames and merges well.
+- **Import and export**: Vanilla (eo-verity / original 0.0.28 server), EOSERV (pubs plus INI
+  files, `../etheos`), and Deep (PubStudio `serv_*.epf`, `../reoserv/src/utils/load_*_file.rs`).
+- **Fast**: it opens instantly, decodes graphics lazily and redraws only when something changes,
+  following bevel's own performance rules.
+
+### Non-goals (v1)
+
+- Server-only data with no pub equivalent: arenas, formulas, EOSERV `level.N` home tiers,
+  etheos `race.N` spawns, speech frequency, global drops. Importers report these as losses.
+- Running a game server, or acting as a client.
+- A browser build. The core crates stay wasm-clean so one stays possible.
+- Day/night and weather rendering.
+
+## 2. Summary of decisions
+
+| # | Decision |
+|---|---|
+| D1 | Desktop first; `eostudio-core`, `-formats`, `-quest` and `-egf` compile for `wasm32-unknown-unknown`. |
+| D2 | Rendering follows the 0.3.29K client. A project names its export target version (0.0.28 or 0.3.29K). |
+| D3 | bevel is a path dependency (`../bevel`). Gaps found are fixed in bevel itself and logged in `docs/bevel-gaps.md`. |
+| D4 | `eolib` for pubs, maps and server pubs. The `eoplus` crate is **not** used: we write our own error-tolerant quest lexer and parser. |
+| D5 | One canonical superset model. Exporting to a narrower format writes a loss report. |
+| D6 | **Records are identified by stable string keys.** Numeric ids exist only in exported files and are assigned at export from a committed lock file (§4.3). |
+| D7 | TOML, one file per record. |
+| D8 | A map is one TOML file; each layer is stored as sparse sorted rows of non-zero tiles. |
+| D9 | Graphics are one PNG per bitmap under `gfx/gfxNNN/`. EGFs are written as **minimal, clean** resource-only PE files, never copied (§4.7). Git LFS is optional. |
+| D10 | Importing and exporting the same format is byte-identical (pub checksums carried through, unknown fields kept). EGFs are the exception: bitmap-identical, not byte-identical (§4.7). |
+| D11 | Git: status, stage, commit, per-record history, semantic diffs and branches inside the app (`gix`); push, pull and auth through the system `git` binary. |
+| D12 | New projects get `git init`, `.gitattributes` (including the id-lock merge driver), `.gitignore` and `eostudio.toml`. |
+| D13 | Both quest dialects are supported natively: **original** (`.oqf`, the 0.0.28 grammar) and **EO+** (`.eqf`). |
+| D14 | Named export targets in `eostudio.toml`, with Build and Build All. |
+| D15 | Docked shell: project tree on the left, document tabs in the centre, property grid on the right, and Problems / Output / Git at the bottom. |
+| D16 | Live validation, with a Problems panel. |
+| D17 | Deleting a referenced record warns, lists the references and links to each one. Nothing cascades. |
+| D18 | Undo/redo is per document. Project-wide refactors (key renames) are single undoable steps. |
+| D19 | Any coordinate field opens a map picker. |
+| D20 | A quest NPC is an NPC whose type is Quest. Its behaviour id is the value quest rules use. |
+| D21 | MIT licence. |
+| D22 | A headless CLI (`eostudio-cli`) does everything except editing: import, export, validate, build and round-trip checks. It is the test harness and the CI entry point. |
+
+## 3. Architecture
+
+### 3.1 Crates
+
+```
+crates/
+  eostudio-core     model, keys, references, project load/save (TOML), id lock, reference index,
+                    validation, edit commands (undo). No I/O beyond std::fs behind a trait. wasm-clean.
+  eostudio-egf      hardened PE resource reader, minimal PE writer, BMP decode/encode, PNG store. wasm-clean.
+  eostudio-formats  importers/exporters: vanilla, eoserv, deep; client data (EDF, EHF, ...);
+                    loss reports. Built on eolib. wasm-clean.
+  eostudio-quest    lexer, error-tolerant parser for both dialects, signature catalogue,
+                    symbolic-reference resolution, diagnostics, completion, dialect translation.
+  eostudio-render   client-faithful renderer: texture atlases, sprite batches, map renderer,
+                    character/NPC/item/spell compositors, animation clocks. wgpu; offscreen-testable.
+  eostudio-git      gix-based status/history/diff, shelling out to `git` for network operations;
+                    the id-lock merge driver.
+  eostudio-cli      headless binary (D22).
+  eostudio          the bevel application.
+```
+
+Dependencies flow downwards: `eostudio` → (`render`, `git`, `quest`, `formats`) → (`egf`, `core`).
+Only `eostudio` depends on bevel. `render` takes a `wgpu::Device` and a target, so it works
+inside a bevel `Viewport` and in headless tests alike.
+
+### 3.2 Runtime model
+
+- **`Project`** holds every table in memory as `IndexMap<Key, Record>`. Loading parses every
+  TOML file in parallel. Graphics load metadata only; bitmaps are decoded on demand.
+- **`RefIndex`** is a reverse index (target key → list of `(table, key, field path)`). It is
+  rebuilt incrementally on each edit and drives "used by" panels, delete warnings, renames and
+  validation.
+- **Edits** are `Command` values (apply/revert) on a per-document stack. A refactor is one
+  composite command that spans files.
+- **Saving** writes only dirty records, through a canonical serializer (stable field order, stable
+  formatting), so an unchanged record never changes on disk.
+- **File watching**: changes made outside the app (a `git checkout`, an external editor) reload
+  the affected records and mark open documents.
+
+## 4. The project format
+
+### 4.1 Layout
+
+```
+eostudio.toml              manifest: name, target game version, export targets, settings
+ids.lock.toml              key → numeric id, per table (§4.3)
+items/<key>.toml
+classes/<key>.toml
+spells/<key>.toml
+npcs/<key>.toml            includes drops and talk lines
+shops/<key>.toml
+inns/<key>.toml
+skill_masters/<key>.toml
+quests/<key>.eqf | <key>.oqf   source, with symbolic references (§4.4)
+quests/<key>.toml          quest metadata (key, dialect, notes) – optional
+maps/<key>.toml            header, warps, spawns, chests, signs, items, doors; layers as sparse rows
+gfx/gfxNNN/<resource>.png  one bitmap per resource id; <resource>.meta.toml sidecar when needed
+client/strings/<file>.toml EDF resource string tables
+client/help/<page>.txt     EHF help pages
+client/config/...          setup.ini and other client text files
+passthrough/...            files we keep but do not model (boards dbb001.ebf, dvf001.evf, sfx/mfx/jbox
+                           audio, map variants such as 00005christmas.emf until modelled), copied as they are
+```
+
+### 4.2 Keys
+
+- A key is a lowercase slug (`[a-z0-9][a-z0-9_-]*`) and is unique within its table. It is the
+  file stem.
+- On import, the key comes from the record's name (`wooden_sword`), with a numeric suffix on a
+  collision (`wooden_sword_2`). An empty name becomes `item_0123`.
+- References in TOML are keys: `drops = [{ item = "wooden_sword", min = 1, max = 1, rate = 12.5 }]`.
+- Renaming a key is a refactor: one command rewrites every referencing file, quest sources included.
+- The UI shows names and graphics, never keys, except in an "Advanced" field and in diffs.
+- **Graphics are not keyed.** Resource ids are part of the client's EGF format and are not
+  renumbered on export, so graphics are referenced by `(file, resource id)` and shown as thumbnails.
+
+### 4.3 The id lock
+
+Exported files need numeric ids, and live servers store those ids in player data. They must
+not shift from one export to the next.
+
+- `ids.lock.toml` maps each key to its numeric id, per table, and is committed.
+- At export, a key already in the lock keeps its id. A new key takes the lowest id never used
+  before (deleted ids are **not** reused by default). Gaps are exported as blank placeholder records.
+- Each export target picks an **id policy**: `stable` (the default, as above) or `compact`
+  (ids renumbered densely in key order, with no gaps).
+- **Player-data migrations.** Whenever an export changes the numeric id of a key that the
+  previous export used (compact policy, or an explicit renumber), it also writes SQL migration
+  scripts that rewrite player data from the old ids to the new ones: inventories, banks and
+  lockers, equipment and paperdolls, spells, quest progress, and spawn/home references. One
+  dialect is written per target server schema: eo-verity (`../eo-verity/server/sql`), EOSERV/etheos
+  (`../etheos/install.sql`) and REOSERV (`../reoserv/data/migrations`), each for SQLite and
+  MySQL/MariaDB where the server supports them. The previous export's mapping comes from the
+  committed lock, so a migration is always old lock → new lock. Each script is idempotent
+  (guarded by a migration id table) and runs in one transaction. Columns that pack ids into
+  strings (EOSERV's `inventory`/`paperdoll` text fields, for example) are rewritten by generated
+  SQL where possible, with a small `eostudio-cli migrate-db` fallback for engines where it is not.
+- **Merging:** `.gitattributes` registers `ids.lock.toml merge=eostudio-ids`. The driver
+  (`eostudio-cli merge-ids`) takes the union of both sides. A key that is the same on both sides
+  stays. Two keys claiming the same id: the one from the base branch keeps it and the other gets
+  a fresh id. The result is reported. Without the driver, a conflicted lock is repaired on open.
+- NPC behaviour ids (shop, inn, skill master and quest ids) are tables in the lock too. An NPC
+  references `behavior = { shop = "aeven_general_store" }`, and the number is resolved at export.
+
+### 4.4 Quest sources and symbolic references
+
+Quest sources keep their dialect's grammar but may not contain raw ids that have keys. Typed
+arguments are written as symbolic references: `@item:wooden_sword`, `@npc:aeven_guard`,
+`@map:aeven`, `@class:priest`, `@spell:heal`.
+
+- The editor shows each reference as an inline chip with its icon and name (§6.9). A raw number
+  in a typed argument is still accepted, and a quick fix converts it.
+- Import converts numeric arguments to references wherever the signature catalogue (§6.9)
+  knows the type. Export substitutes the locked numbers back.
+- Coordinates, amounts and state names stay literal.
+
+### 4.5 Maps
+
+```toml
+[map]
+name = "Aeven"
+width = 50
+height = 40
+type = "normal"   # pk/normal
+music = { id = 4, control = "..." }
+...
+
+[[warps]]
+x = 12; y = 3
+to = { map = "aeven_inn", x = 5, y = 9 }
+door = { key = "none" }
+
+[[spawns]]
+npc = "aeven_guard"; x = 20; y = 20; spawn_type = 7; time = 60; amount = 2
+
+[layers.ground]   # one table per layer: ground, objects, overlay, down_wall, right_wall, roof, top, shadow, overlay2
+rows = [
+  { y = 0, tiles = [[0, 101], [1, 101], [2, 104]] },   # [x, gfx]; zero tiles omitted
+]
+[specs]
+rows = [ { y = 4, tiles = [[7, "wall"], [8, "chair_down"]] } ]
+```
+
+Tile ids in layers are numeric graphic ids (graphics are not keyed, §4.2). A row stays on one
+line, so painting a tile changes one line of the diff.
+
+### 4.6 Round trips (D10)
+
+- Vanilla → project → Vanilla, EOSERV → project → EOSERV, Deep → project → Deep: byte-identical.
+  This is enforced by `eostudio-cli roundtrip` in CI against the test data (§9).
+- Unknown and unused fields are kept as `extra` fields in TOML (named by byte offset when
+  unnamed) so they survive.
+- Pub "checksums" (the random signature in each header) are carried in `eostudio.toml` and
+  regenerated only when the table's content changes.
+- **EGFs are the exception** (§4.7): an EGF round trip keeps every bitmap and resource id, not
+  the original file's bytes.
+- **Cross-format** exports write a loss report (JSON and readable text, modelled on eo-verity's
+  `import-report.schema.json`).
+
+### 4.7 Graphics files are rebuilt, never copied
+
+Malicious EGF files have circulated in the community. An EGF is a Windows PE DLL, so a copied
+file can carry code, extra sections, overlays or crafted resource trees. EO Studio therefore
+treats EGFs as **untrusted input and clean output**:
+
+- **Reading** is a hardened, bounds-checked parser. It reads only the resource directory and
+  `RT_BITMAP` entries, never executes or maps anything, rejects cycles, overlaps, out-of-range
+  offsets and absurd sizes with a clear error, and has a size cap per bitmap. It is fuzz-tested
+  (`cargo fuzz`). Anything other than bitmaps (code, imports, exports, TLS, overlays, other
+  resource types) is dropped, and the import report says so, so the user learns that a file
+  carried unexpected content.
+- **Writing** produces a **minimal** PE: the headers plus one `.rsrc` section holding only the
+  bitmap resources. There is no code, no entry point, and no imports, relocations or overlay.
+  Timestamps are fixed and layout is deterministic, so the same project always builds the
+  same bytes. M2 confirms what the 0.0.28 and 0.3.29K clients need from the file (machine type,
+  DLL flags, alignment, the resource language id) by loading the result through eo-verity's
+  `client/tools/assets/Egf.cpp` path and the client itself.
+- Bitmaps are normalised to the formats the client handles, as found in the M0/M2 survey.
+
+## 5. Formats
+
+| Data | Vanilla (0.0.28 server/client) | EOSERV / etheos | Deep (PubStudio) |
+|---|---|---|---|
+| Items, NPCs, spells, classes | `pub/dat001.eif`, `dtn001.enf`, `dsl001.esf`, `dat001.ecf`, split into 900-record parts (250 for classes) | single-file pubs | single-file pubs |
+| Shops | `pub/dts001.esf` | `shops.ini` | `serv_shops.epf` |
+| Skill masters | `pub/dsm001.emf` | `skills.ini` | `serv_skillmasters.epf` (name per reoserv) |
+| Drops | `pub/dtd001.edf` | `drops.ini` | `serv_drops.epf` |
+| Inns | `pub/din001.eid` | `home.ini` | `serv_inns.epf` |
+| Talk | `pub/ttd001.etf` | `speech.ini` (etheos) | `serv_chats.epf` (name per reoserv) |
+| Quests | `quests/NNNNN.txt` (original grammar) | `quests/NNNNN.eqf` (EO+) | as EOSERV |
+| Maps | `maps/NNNNN.emf` | the same | the same |
+| Client data | `data/dat0NN.edf`, `help/*.ehf`, `config/setup.ini`, `gfx/*.egf` | client unchanged | client unchanged |
+
+Exact field mappings are taken from `../eo-verity/docs/server/EOSERV_IMPORT.md` §4–6 (drop rate
+= percent × 640, the shop id rules, and so on) and from the reoserv `load_*_file.rs` loaders for
+`serv_*.epf`. Each importer cites its sources in a comment, eo-verity style.
+
+## 6. The application
+
+### 6.1 Shell
+
+A bevel `DockHost`: **Project** tree (tables, then records, with icon and name, filterable) on
+the left; document tabs in the centre; **Properties** (`PropertyGrid`) on the right; **Problems**,
+**Output**, **Git**, **Find results** as bottom tabs. The layout is saved per user (not in the
+project). Menus are File, Edit, View, Project, Build, Git, Tools, Window, Help. A Ctrl+, "Go to
+anything" box searches every record by name, key or id.
+
+### 6.2 Reference fields
+
+The `RefField` widget is reused everywhere. It shows a graphic, the name and a ▸ link button.
+Clicking it opens a searchable drop-down list with icon, name and id columns. Ctrl+click or the
+link button opens the record. A broken reference is shown in red, with a quick fix. This is
+built once, in M3, and every editor uses it.
+
+### 6.3 Record editors
+
+Each table has a schema descriptor (field, type, reference target, help text, group). One
+generic form engine builds a two-column form from it, with grouped panels and the property
+grid. Hand-built panels add previews and association lists. Items, classes and spells are
+mostly generated; NPCs and shops get custom panels.
+
+- **Item**: icon and ground graphic, and an equipped preview on a character (gender, skin, hair,
+  walk/attack/sit) for armor, weapons, shields, hats and boots.
+- **NPC**: an animated sprite preview, a drops grid (item picker, min, max, rate, with the odds
+  shown), talk lines and rate, and an **Associations** panel listing the shop, inn, skill master
+  and quests that use its behaviour id, plus the maps that spawn it, each with a link.
+- **Spell**: an animated effect preview on a dummy target, and its icon.
+- **Shop**: trade and craft grids with item pickers, and the NPCs that host it.
+- **Inn**: spawn and alternate coordinates (map pickers), questions and answers, innkeeper NPCs.
+- **Skill master**: spells taught, with requirements and NPCs.
+- **Class**: stats and its derived stat curve (read-only preview).
+
+### 6.4 Graphics editor
+
+- Pick an EGF file. A virtualised thumbnail grid (`ListView` icon mode) shows each resource,
+  with a details pane (id, size, depth, usage: "used by 3 items").
+- Add (next free id, or choose one), Remove (warns when referenced), Replace (from PNG/BMP,
+  with checks on size and colour key), Export bitmap, and drag and drop from the file manager.
+- **Preview sets** chosen from the file being viewed: NPCs (`gfx021`) in every frame and direction;
+  character parts (`gfx008`–`gfx017` as the deep dive finds them) on a paperdoll; items
+  (`gfx023`) as icon and ground graphic; spells (`gfx024`); map tiles (`gfx003`–`gfx007`)
+  including animated tiles. The full list comes from the M4 rendering spec.
+
+### 6.5 Map editor
+
+- A `Viewport` hosting `eostudio-render`'s map renderer: pan, zoom, a grid toggle, layer
+  visibility, and entities (NPC spawns drawn as their animated sprites, chests, signs, warps,
+  doors) toggled on and off.
+- **Following a warp** (double-click or context menu) opens or reuses the destination map's tab
+  and centres it on the destination tile. Back and Forward history, like a browser.
+- Entity editing: warps (the destination picked on a map), spawns (NPC picker), chests, signs,
+  item spawns, doors and keys.
+- Painting (phase 2): a tile palette by layer, pencil, rectangle, fill, eyedropper, specs
+  painting, and selection with copy/paste between maps. A minimap. Each stroke is one command.
+- The coordinate picker (D19) is this view in modal mode.
+
+### 6.6 Quest editor
+
+A bevel `Memo` with:
+
+- **Highlighting** for both dialects: keywords, states, actions and rules (separate colours),
+  strings, numbers, comments, and symbolic references drawn as chips.
+- **Completion** (Ctrl+Space and automatic in argument position): keywords, action and rule
+  names valid for the dialect, state names, and typed arguments. `InputNpc(` opens a searchable
+  list of quest NPCs (D20); an item argument opens the item list with icons; coordinate
+  arguments offer "Pick on map…".
+- **Signature hints** from the catalogue (parameter names and types, dialect notes).
+- **Diagnostics**: squiggles and Problems entries for unknown states, wrong argument counts or
+  types, features the file's dialect does not support (for example `if` in `.oqf`, or more than
+  4 arguments), and unreachable states.
+- Go to state (F12), find references, rename state.
+- v2: a read-only state-flow graph.
+
+The signature catalogue (`eostudio-quest/catalog.toml`) lists every action and rule: dialects,
+parameters, types (`npc_behavior`, `item`, `map`, `class`, `spell`, `coord_x`, `coord_y`,
+`int`, `string`, `state`) and a short doc. It is built from eo-verity `Questengine.cpp` (original)
+and etheos `src/quest.cpp` / `src/eoplus` (EO+).
+
+### 6.7 Client data editors
+
+EDF string tables as a grid (id, text, with a filter) and EHF help pages in a `Memo` with a
+preview. Other client text files are edited as text.
+
+### 6.8 Git panel
+
+Changed records grouped by table, with readable names rather than paths. Stage and unstage,
+a commit box, branch switch and create, pull and push (via `git`). Per-record history from the
+record's context menu. **Semantic diff**: field-level for records, and a visual before/after
+overlay for maps.
+
+### 6.9 Build
+
+Build runs one export target and Build All runs every target, in the background with progress
+in Output. Validation errors block a build unless overridden. Loss reports open in a tab.
+
+## 7. Rendering
+
+`eostudio-render` reproduces the 0.3.29K client's drawing. **M4 begins with a written spec**
+(`docs/rendering.md`) taken from `../eo-verity/client/game-0.3.29k`, covering:
+
+- the EGF resource id scheme for each file and the colour key / transparency rules;
+- map draw order: layer order, per-tile offsets for walls and objects, the diagonal draw order
+  and depth sorting against characters and NPCs, shadows and their blending, overlay and roof rules;
+- animated tiles (frame counts, timing);
+- NPC frames: standing, walking and attacking per direction, the frame offsets in the ENF;
+- the character paperdoll: layer order per direction and action, per-item offsets, hair and hat
+  rules, weapon and shield ordering;
+- spell effects: frame layout, timing and anchoring;
+- whether the 0.3.29K files (`Gfxprotection.cpp`, `Gfxvault.cpp`) differ from 0.0.28 EGFs.
+
+Implementation: bitmaps are decoded on demand into shelf-packed texture atlases (LRU eviction),
+and each frame is drawn as one instanced sprite batch per pass, sorted the way the client
+sorts. Only visible tiles are submitted, and nothing is redrawn while idle. Animation runs on
+the client's tick clock. Each feature has a test that renders it headlessly and compares a
+golden PNG against output from the real client (eo-verity screenshots where available).
+
+## 8. Performance targets
+
+| Measure | Target |
+|---|---|
+| Open the test project (≈300 maps, all tables) | < 1 s to an interactive shell |
+| Open a map tab | < 100 ms |
+| Map panning | 60 fps on integrated graphics at 1080p |
+| Idle CPU | ≈0 % |
+| Save after one edit | writes one file |
+
+## 9. Testing
+
+- **Test data** is never committed. `cargo xtask testdata` unpacks `~/Downloads/eodata.zip`
+  (the 2013 server dump) and `~/Downloads/EOzipped028.zip` (the 0.0.28 client) into
+  `target/testdata/` (paths overridable by environment variable). Tests that need it skip with
+  a message when it is missing.
+- Unit tests in every crate. Round-trip tests per format (§4.6). Golden-image render tests.
+- UI tests through bevel's test harness (see `../bevel/docs/testing.md`), plus
+  `BEVEL_SCREENSHOT` captures reviewed at milestone end.
+- `cargo xtask check` runs fmt, clippy (deny warnings), the tests and a wasm build of the
+  wasm-clean crates.
+
+## 10. Process
+
+Implementation is done by opencode agents (`opencode-go/deepseek-v4.1-flash`), with tasks
+written and reviewed by Claude. Each milestone file lists numbered tasks with scope, files
+and acceptance criteria. A task is accepted only after review of its diff and a passing
+`cargo xtask check`. See `AGENTS.md`.
+
+## 11. Roadmap
+
+| M | Name | Outcome |
+|---|---|---|
+| M0 | Foundations | workspace, crates, xtask, test data, CLI skeleton, AGENTS.md |
+| M1 | Model and Vanilla round trip | keys, TOML schema, id lock, Vanilla import/export byte-identical, validation, merge driver |
+| M2 | EGF | hardened EGF reader (fuzzed), minimal EGF writer, PNG store, bitmap-level round trip; client data files (EDF/EHF) round trip |
+| M3 | Shell | bevel app: docking, project tree, generic record editor, `RefField`, property grid, Problems, undo, save |
+| M4 | Rendering | rendering spec, then the renderer: atlases, map, NPC, character/paperdoll, items, spells |
+| M5 | Record editors | every table's editor with previews and associations; client data editors |
+| M6 | Graphics editor | browse, add, remove, replace, preview sets |
+| M7 | Map editor I | viewer, warp following, entity editing, coordinate picker |
+| M8 | Quest editor | lexer/parser for both dialects, catalogue, highlighting, completion, diagnostics |
+| M9 | EOSERV and Deep | importers/exporters, loss reports, quest dialect translation |
+| M10 | Git | git panel, semantic diffs, history |
+| M11 | Map editor II | painting, palette, tools, minimap |
+| M12 | Build and polish | export targets, Build All, id policies and player-data SQL migrations, performance pass, packaging |
+
+## 12. Open questions
+
+- The minimal PE fields each client version needs (§4.7). Settled in M2.
+- Whether the `compact` id policy should become the default once migrations are proven (§4.3).
+- Map variants (`00005christmas.emf` and similar in the test data): model them as variants of a
+  map, or keep them as passthrough files? Passthrough until M7.
+- Where the 0.0.28 and 0.3.29K rendering differ in ways that matter to a 0.0.28 target. Recorded
+  in the M4 spec.
