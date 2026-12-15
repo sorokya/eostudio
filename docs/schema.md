@@ -67,6 +67,8 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
 - `ref` — marks a reference field (the target table is in `ref`).
 - `npc_type`, `behavior_id`, `item_type`, `equip_slot`.
 - `owner` — the field holding an attached record's owning id.
+- `drop_rate` — a drop chance in 1/64000 units, used by validation to sum an
+  NPC's drop rates against the 64000 roll.
 - `id` — the field holds the record's own numeric id (shop, skill master and inn
   behaviour ids). At most one per table, must be an `int`, and is not allowed in
   attached tables. Such a field is omitted from record TOML; the id lock supplies

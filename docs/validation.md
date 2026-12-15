@@ -1,0 +1,38 @@
+# Validation
+
+`eostudio_core::validate::validate(&project, &refs)` returns a deterministically
+ordered `Vec<Problem>`. The CLI command `eostudio-cli validate <project_dir>`
+prints the same problems grouped by severity then code (or as a JSON array with
+`--json`) and exits 1 when any problem has severity `error`.
+
+A `Problem` has a `severity` (`error`, `warning` or `info`), a stable kebab-case
+`code`, a `location` (record field path, attached record field path, map key
+with coordinates, or file path) and a human-readable `message`. Codes are
+stable; change the meaning only by adding a new code. Rules find fields through
+schema roles and references, never by hard-coded field names.
+
+## Codes
+
+| Code | Severity | Meaning | How to fix |
+|---|---|---|---|
+| `dangling-ref` | error | A reference retains a numeric id from an import because no record had that id (`Value::Ref(Dangling(id))`). | Re-link the field to an existing record with a key, or clear it if the target is optional; check the import report for the missing source id. |
+| `missing-ref` | error | A reference names a key that does not exist in the target table (or map/quest). | Pick an existing key, create the missing record, or clear the reference. |
+| `value-out-of-bounds` | error | An integer is outside its schema `min..=max`, or a string exceeds its `max_length`. | Correct the value to the schema range, or update the project's schema if the data legitimately needs a wider field. |
+| `unknown-enum-value` | error | An integer is stored where the schema expects an enum variant name, or an enum name is not in the enum definition. | Write one of the enum names, or add the variant to the schema's `[enums.<Name>]` table. |
+| `list-size` | error | A list has fewer or more items than the field's `min_items..=max_items`. | Add/remove items to fit the schema bounds, or update the schema bounds (and layout count encoding) if the format allows it. |
+| `warp-off-map` | error | A warp's source tile lies outside its own map. | Move the warp onto a valid tile (`0..=width`, `0..=height` in the stored map header's coordinates) or remove it. |
+| `warp-target-off-map` | error | A warp's destination coordinate lies outside the destination map. | Pick a destination tile inside the target map's bounds; follow the warp in the map editor to verify it. |
+| `spawn-off-map` | error | An NPC spawn lies outside its map. | Move the spawn inside the map bounds or remove it. |
+| `sign-off-map` | error | A sign lies outside its map. | Move the sign inside the map bounds or remove it. |
+| `chest-off-map` | error | A chest item spawn lies outside its map. | Move the chest inside the map bounds or remove it. |
+| `tile-off-map` | error | A graphic-layer tile or tile-spec tile lies outside its map. | Move or delete the tile; the map editor's map-size check uses the same inclusive stored bounds. |
+| `behavior-target-missing` | warning | An NPC's type selects a behaviour table (shop, inn, skill master or quest through the schema's polymorphic reference), but its behaviour reference is empty. | Choose the shop/inn/skill master/quest for the NPC, or change its type if it does not need a behaviour record. |
+| `drop-rate-sum` | warning | An NPC's drop rates add up to more than 64000 (the original rolls once in 64000, so later drops and part of the range can never occur). | Lower the drop rates to sum to at most 64000. |
+| `orphan-attached` | warning | An attached-table record (for example drops or talk) has no owning record, either stored standalone or left attached to a deleted owner. | Re-attach it to an existing owner or delete it. |
+| `duplicate-name` | info | Two or more records in the same table share the same display name. | Give the records distinct names if they should be distinguishable in pickers; numbered key variants imported from the source are normal. |
+
+Map bounds follow the EMF header: the project map stores the EO char values
+(`width`, `height`), and the original server adds one when loading
+(`eo-verity/server/src/game/Mapcontrol.cpp:879-880`), so valid coordinates are
+`0..=width` and `0..=height` (the 0.3.29K client checks `x <= width` and
+`y <= height`, `Mapprotection.cpp:534`).

@@ -1,0 +1,888 @@
+//! Reverse reference index (DESIGN.md §3.2, D17).
+//!
+//! The index maps every referenced target `(table, key)` to the sites that
+//! point at it. A site is a normal record field, an attached record field, a
+//! map site (spawn, warp or chest), or — later — a quest source. It also keeps
+//! the forward edges of each record so editors can answer "what does this
+//! record reference?" without rebuilding the index.
+//!
+//! The index is maintained incrementally with [`RefIndex::update_record`],
+//! [`RefIndex::update_attached`] and [`RefIndex::update_map`]. Incremental
+//! updates produce the same index as a full [`RefIndex::build`].
+
+use std::fmt;
+
+use indexmap::IndexMap;
+use serde::Serialize;
+
+use crate::keys::Key;
+use crate::map::ProjectMap;
+use crate::project::Project;
+use crate::record::refs::target_table;
+use crate::record::{Record, RefValue, Value};
+use crate::schema::{Field, FieldType, Schema};
+
+/// A field path within a record, for example `trades[0].item_id`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct FieldPath(String);
+
+impl FieldPath {
+    /// Creates a path from its textual form.
+    pub fn new(path: impl Into<String>) -> Self {
+        Self(path.into())
+    }
+
+    /// The path as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Appends a field name.
+    pub fn field(&self, name: &str) -> Self {
+        if self.0.is_empty() {
+            Self(name.to_owned())
+        } else {
+            Self(format!("{}.{name}", self.0))
+        }
+    }
+
+    /// Appends a list index.
+    pub fn index(&self, index: usize) -> Self {
+        Self(format!("{}[{index}]", self.0))
+    }
+}
+
+impl fmt::Display for FieldPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for FieldPath {
+    fn from(path: &str) -> Self {
+        Self::new(path)
+    }
+}
+
+impl From<String> for FieldPath {
+    fn from(path: String) -> Self {
+        Self(path)
+    }
+}
+
+/// A map entity kind that can hold a reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MapSite {
+    /// An NPC spawn at `spawns[index]`.
+    Spawn { index: usize },
+    /// A warp tile at `(x, y)`.
+    Warp { x: i32, y: i32 },
+    /// A chest item spawn at `chests[index]`.
+    Chest { index: usize },
+}
+
+/// Where a reference originates.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    /// A normal record field.
+    Record { table: String, key: Key },
+    /// A record attached to an owning record (for example drops on an NPC).
+    Attached {
+        owner_table: String,
+        owner_key: Key,
+        table: String,
+        index: usize,
+    },
+    /// A map entity.
+    Map { key: Key, site: MapSite },
+    /// A quest source (quest symbolic references arrive with M8).
+    Quest { key: Key },
+}
+
+/// A target table and key.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RefTarget {
+    pub table: String,
+    pub key: Key,
+}
+
+/// One reference pointing from a source to a target.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RefSite {
+    pub source: Source,
+    pub path: FieldPath,
+}
+
+/// One outgoing reference from a record.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RefEdge {
+    pub table: String,
+    pub key: Key,
+    pub path: FieldPath,
+}
+
+/// The project-wide reference index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefIndex {
+    targets: std::collections::BTreeMap<RefTarget, Vec<RefSite>>,
+    outgoing: std::collections::BTreeMap<Source, Vec<RefEdge>>,
+    schemas: IndexMap<String, Schema>,
+}
+
+impl Default for RefIndex {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RefIndex {
+    /// Creates an empty index with no schemas.
+    pub fn new() -> Self {
+        Self {
+            targets: std::collections::BTreeMap::new(),
+            outgoing: std::collections::BTreeMap::new(),
+            schemas: IndexMap::new(),
+        }
+    }
+
+    /// Builds the complete index by walking every record, attached record and
+    /// map in `project`.
+    pub fn build(project: &Project) -> Self {
+        let mut index = Self {
+            targets: std::collections::BTreeMap::new(),
+            outgoing: std::collections::BTreeMap::new(),
+            schemas: project.schemas.clone(),
+        };
+
+        for (table, records) in &project.tables {
+            let Some(schema) = project.schemas.get(table) else {
+                continue;
+            };
+            for (key, record) in records {
+                let source = Source::Record {
+                    table: table.clone(),
+                    key: key.clone(),
+                };
+                let edges = collect_record_edges(record, schema);
+                index.insert_source(source, edges);
+            }
+        }
+
+        for (table, by_owner) in &project.attached {
+            let Some(schema) = project.schemas.get(table) else {
+                continue;
+            };
+            let Some(attachment) = &schema.attach_to else {
+                continue;
+            };
+            for (owner_key, records) in by_owner {
+                for (record_index, record) in records.iter().enumerate() {
+                    let source = Source::Attached {
+                        owner_table: attachment.table.clone(),
+                        owner_key: owner_key.clone(),
+                        table: table.clone(),
+                        index: record_index,
+                    };
+                    let edges = collect_record_edges(record, schema);
+                    index.insert_source(source, edges);
+                }
+            }
+        }
+
+        for (key, map) in &project.maps {
+            for (site, edge) in collect_map_edges(map) {
+                let source = Source::Map {
+                    key: key.clone(),
+                    site,
+                };
+                index.insert_source(source, vec![edge]);
+            }
+        }
+
+        index
+    }
+
+    /// The references pointing at `(table, key)`, sorted deterministically.
+    pub fn refs_to(&self, table: &str, key: &Key) -> &[RefSite] {
+        let target = RefTarget {
+            table: table.to_owned(),
+            key: key.clone(),
+        };
+        self.targets.get(&target).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The number of references pointing at `(table, key)`.
+    pub fn count_refs_to(&self, table: &str, key: &Key) -> usize {
+        self.refs_to(table, key).len()
+    }
+
+    /// The outgoing references of a normal record.
+    pub fn refs_from_record(&self, table: &str, key: &Key) -> &[RefEdge] {
+        let source = Source::Record {
+            table: table.to_owned(),
+            key: key.clone(),
+        };
+        self.outgoing.get(&source).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The outgoing references of one source.
+    pub fn refs_from_source(&self, source: &Source) -> &[RefEdge] {
+        self.outgoing.get(source).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Applies an incremental record edit. `old` is accepted so callers can
+    /// pass the previous value symmetrically; the index removes every edge of
+    /// the source identity `(table, key)` before adding the new record's edges.
+    pub fn update_record(
+        &mut self,
+        table: &str,
+        key: &Key,
+        old: Option<&Record>,
+        new: Option<&Record>,
+    ) {
+        let _ = old;
+        let source = Source::Record {
+            table: table.to_owned(),
+            key: key.clone(),
+        };
+        self.remove_source(&source);
+        let edges = match new {
+            Some(record) => self
+                .schemas
+                .get(table)
+                .map(|schema| collect_record_edges(record, schema))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        self.insert_source(source, edges);
+    }
+
+    /// Replaces the attached records of one owner in `table`.
+    pub fn update_attached(
+        &mut self,
+        table: &str,
+        owner_key: &Key,
+        old: &[Record],
+        new: &[Record],
+    ) {
+        let _ = old;
+        let owner_table = self
+            .schemas
+            .get(table)
+            .and_then(|schema| schema.attach_to.as_ref())
+            .map(|attachment| attachment.table.clone());
+        let Some(owner_table) = owner_table else {
+            return;
+        };
+        let stale: Vec<Source> = self
+            .outgoing
+            .keys()
+            .filter(|source| {
+                matches!(
+                    source,
+                    Source::Attached {
+                        owner_table: source_owner_table,
+                        owner_key: source_owner_key,
+                        table: source_table,
+                        ..
+                    } if source_owner_table == &owner_table
+                        && source_owner_key == owner_key
+                        && source_table == table
+                )
+            })
+            .cloned()
+            .collect();
+        for source in stale {
+            self.remove_source(&source);
+        }
+        let Some(schema) = self.schemas.get(table) else {
+            return;
+        };
+        let new_edges: Vec<(Source, Vec<RefEdge>)> = new
+            .iter()
+            .enumerate()
+            .map(|(index, record)| {
+                let source = Source::Attached {
+                    owner_table: owner_table.clone(),
+                    owner_key: owner_key.clone(),
+                    table: table.to_owned(),
+                    index,
+                };
+                (source, collect_record_edges(record, schema))
+            })
+            .collect();
+        for (source, edges) in new_edges {
+            self.insert_source(source, edges);
+        }
+    }
+
+    /// Applies an incremental map edit.
+    pub fn update_map(&mut self, key: &Key, old: Option<&ProjectMap>, new: Option<&ProjectMap>) {
+        let _ = old;
+        let stale: Vec<Source> = self
+            .outgoing
+            .keys()
+            .filter(
+                |source| matches!(source, Source::Map { key: source_key, .. } if source_key == key),
+            )
+            .cloned()
+            .collect();
+        for source in stale {
+            self.remove_source(&source);
+        }
+        let Some(map) = new else {
+            return;
+        };
+        for (site, edge) in collect_map_edges(map) {
+            let source = Source::Map {
+                key: key.clone(),
+                site,
+            };
+            self.insert_source(source, vec![edge]);
+        }
+    }
+
+    fn insert_source(&mut self, source: Source, mut edges: Vec<RefEdge>) {
+        edges.sort();
+        edges.dedup();
+        if edges.is_empty() {
+            self.outgoing.remove(&source);
+            return;
+        }
+        for edge in &edges {
+            let target = RefTarget {
+                table: edge.table.clone(),
+                key: edge.key.clone(),
+            };
+            let sites = self.targets.entry(target).or_default();
+            sites.push(RefSite {
+                source: source.clone(),
+                path: edge.path.clone(),
+            });
+            sites.sort();
+            sites.dedup();
+        }
+        self.outgoing.insert(source, edges);
+    }
+
+    fn remove_source(&mut self, source: &Source) {
+        let Some(edges) = self.outgoing.remove(source) else {
+            return;
+        };
+        for edge in edges {
+            let target = RefTarget {
+                table: edge.table,
+                key: edge.key,
+            };
+            let remove_target = match self.targets.get_mut(&target) {
+                Some(sites) => {
+                    sites.retain(|site| !(site.source == *source && site.path == edge.path));
+                    sites.is_empty()
+                }
+                None => false,
+            };
+            if remove_target {
+                self.targets.remove(&target);
+            }
+        }
+    }
+}
+
+fn collect_record_edges(record: &Record, schema: &Schema) -> Vec<RefEdge> {
+    let mut out = Vec::new();
+    collect_record_edges_in(
+        record,
+        &schema.fields,
+        schema,
+        &FieldPath::default(),
+        &mut out,
+    );
+    out
+}
+
+fn collect_record_edges_in(
+    record: &Record,
+    fields: &[Field],
+    schema: &Schema,
+    prefix: &FieldPath,
+    out: &mut Vec<RefEdge>,
+) {
+    for field in fields {
+        let Some(value) = record.get(&field.name) else {
+            continue;
+        };
+        let path = prefix.field(&field.name);
+        if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
+            if let Value::Ref(RefValue::Key(key)) = value
+                && let Some(table) = target_table(field, fields, schema, record)
+            {
+                out.push(RefEdge {
+                    table: table.to_owned(),
+                    key: key.clone(),
+                    path,
+                });
+            }
+            continue;
+        }
+        collect_type_edges(value, &field.ty, schema, &path, out);
+    }
+}
+
+fn collect_type_edges(
+    value: &Value,
+    ty: &FieldType,
+    schema: &Schema,
+    path: &FieldPath,
+    out: &mut Vec<RefEdge>,
+) {
+    match ty {
+        FieldType::Struct(subfields) => {
+            if let Value::Struct(record) = value {
+                collect_record_edges_in(record, subfields, schema, path, out);
+            }
+        }
+        FieldType::List { item, .. } => {
+            if let Value::List(values) = value {
+                for (index, element) in values.iter().enumerate() {
+                    let element_path = path.index(index);
+                    collect_type_edges(element, item, schema, &element_path, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_map_edges(map: &ProjectMap) -> Vec<(MapSite, RefEdge)> {
+    let mut out = Vec::new();
+    for (index, spawn) in map.npcs.iter().enumerate() {
+        if let RefValue::Key(key) = &spawn.npc {
+            out.push((
+                MapSite::Spawn { index },
+                RefEdge {
+                    table: "npcs".to_owned(),
+                    key: key.clone(),
+                    path: FieldPath::new(format!("spawns[{index}].npc")),
+                },
+            ));
+        }
+    }
+    for (index, chest) in map.items.iter().enumerate() {
+        if let RefValue::Key(key) = &chest.item {
+            out.push((
+                MapSite::Chest { index },
+                RefEdge {
+                    table: "items".to_owned(),
+                    key: key.clone(),
+                    path: FieldPath::new(format!("chests[{index}].item")),
+                },
+            ));
+        }
+    }
+    for row in &map.warp_rows {
+        for tile in &row.tiles {
+            if let RefValue::Key(key) = &tile.warp.destination_map {
+                out.push((
+                    MapSite::Warp {
+                        x: tile.x,
+                        y: row.y,
+                    },
+                    RefEdge {
+                        table: "maps".to_owned(),
+                        key: key.clone(),
+                        path: FieldPath::new(format!("warps[{},{}].to.map", tile.x, row.y)),
+                    },
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::map::{
+        MapGraphicLayer, MapHeader, MapItem, MapSpawn, MapWarp, MapWarpRow, MapWarpRowTile,
+    };
+    use crate::project::blank_record;
+
+    fn key(name: &str) -> Key {
+        Key::new(name).unwrap()
+    }
+
+    fn empty_map(width: i32, height: i32) -> ProjectMap {
+        ProjectMap {
+            header: MapHeader {
+                rid: [0, 0],
+                name: "Test".to_owned(),
+                map_type: 0,
+                timed_effect: 0,
+                music_id: 0,
+                music_control: 0,
+                ambient_sound_id: 0,
+                width,
+                height,
+                fill_tile: 0,
+                map_available: true,
+                can_scroll: true,
+                relog_x: 0,
+                relog_y: 0,
+                reserved_header_byte: 0,
+            },
+            npcs: Vec::new(),
+            legacy_door_keys: Vec::new(),
+            items: Vec::new(),
+            tile_spec_rows: Vec::new(),
+            warp_rows: Vec::new(),
+            graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
+            signs: Vec::new(),
+        }
+    }
+
+    fn record_with(schema: &Schema, fields: &[(&str, Value)]) -> Record {
+        let mut record = blank_record(schema);
+        for (name, value) in fields {
+            record.insert((*name).to_owned(), value.clone());
+        }
+        record
+    }
+
+    #[test]
+    fn indexes_records_polymorphic_attached_and_maps() {
+        let mut project = Project::from_preset("0.3.x", "Index", "0.3.x").unwrap();
+        let items_schema = project.schema("items").unwrap().clone();
+        let npcs_schema = project.schema("npcs").unwrap().clone();
+        let shops_schema = project.schema("shops").unwrap().clone();
+        let drops_schema = project.schema("drops").unwrap().clone();
+
+        project.insert_record(
+            "items",
+            key("sword"),
+            record_with(&items_schema, &[("name", Value::Str("Sword".into()))]),
+        );
+        project.insert_record(
+            "shops",
+            key("smith"),
+            record_with(&shops_schema, &[("name", Value::Str("Smith".into()))]),
+        );
+        let npc = record_with(
+            &npcs_schema,
+            &[
+                ("name", Value::Str("Smithy".into())),
+                ("type", Value::Enum("Shop".into())),
+                ("behavior_id", Value::Ref(RefValue::Key(key("smith")))),
+            ],
+        );
+        project.insert_record("npcs", key("smithy"), npc);
+
+        let mut drop = blank_record(&drops_schema);
+        drop.insert(
+            "npc_id".to_owned(),
+            Value::Ref(RefValue::Key(key("smithy"))),
+        );
+        drop.insert(
+            "drops".to_owned(),
+            Value::List(vec![Value::Struct({
+                let mut row = Record::new();
+                row.insert(
+                    "item_id".to_owned(),
+                    Value::Ref(RefValue::Key(key("sword"))),
+                );
+                row.insert("min_amount".to_owned(), Value::Int(1));
+                row.insert("max_amount".to_owned(), Value::Int(1));
+                row.insert("rate".to_owned(), Value::Int(64000));
+                row
+            })]),
+        );
+        project.set_attached("drops", &key("smithy"), vec![drop]);
+
+        let mut map = empty_map(10, 10);
+        map.npcs.push(MapSpawn {
+            x: 1,
+            y: 2,
+            npc: RefValue::Key(key("smithy")),
+            spawn_type: 0,
+            spawn_time: 0,
+            amount: 1,
+        });
+        map.items.push(MapItem {
+            x: 3,
+            y: 4,
+            key: 0,
+            chest_slot: 0,
+            item: RefValue::Key(key("sword")),
+            spawn_time: 0,
+            amount: 1,
+        });
+        map.warp_rows.push(MapWarpRow {
+            y: 5,
+            tiles: vec![MapWarpRowTile {
+                x: 6,
+                warp: MapWarp {
+                    destination_map: RefValue::Key(key("other_map")),
+                    destination_x: 1,
+                    destination_y: 1,
+                    level_required: 0,
+                    door: 0,
+                },
+            }],
+        });
+        project.insert_map(key("home"), map);
+
+        let index = RefIndex::build(&project);
+
+        let sword_refs = index.refs_to("items", &key("sword"));
+        assert_eq!(sword_refs.len(), 2);
+        assert!(sword_refs.iter().any(|site| {
+            site.source
+                == Source::Attached {
+                    owner_table: "npcs".into(),
+                    owner_key: key("smithy"),
+                    table: "drops".into(),
+                    index: 0,
+                }
+                && site.path == FieldPath::new("drops[0].item_id")
+        }));
+        assert!(sword_refs.iter().any(|site| {
+            site.source
+                == Source::Map {
+                    key: key("home"),
+                    site: MapSite::Chest { index: 0 },
+                }
+                && site.path == FieldPath::new("chests[0].item")
+        }));
+
+        let shop_refs = index.refs_to("shops", &key("smith"));
+        assert_eq!(shop_refs.len(), 1);
+        assert_eq!(
+            shop_refs[0].source,
+            Source::Record {
+                table: "npcs".into(),
+                key: key("smithy")
+            }
+        );
+        assert_eq!(shop_refs[0].path, FieldPath::new("behavior_id"));
+
+        assert_eq!(index.refs_to("npcs", &key("smithy")).len(), 2);
+        assert_eq!(index.count_refs_to("npcs", &key("smithy")), 2);
+
+        let outgoing = index.refs_from_record("npcs", &key("smithy"));
+        assert_eq!(outgoing.len(), 1);
+        assert_eq!(outgoing[0].table, "shops");
+        assert_eq!(outgoing[0].key, key("smith"));
+        assert_eq!(outgoing[0].path, FieldPath::new("behavior_id"));
+
+        let map_refs = index.refs_to("maps", &key("other_map"));
+        assert_eq!(map_refs.len(), 1);
+        assert_eq!(
+            map_refs[0].source,
+            Source::Map {
+                key: key("home"),
+                site: MapSite::Warp { x: 6, y: 5 },
+            }
+        );
+    }
+
+    #[test]
+    fn incremental_updates_equal_full_rebuild_after_random_edits() {
+        let mut project = Project::from_preset("0.3.x", "Random", "0.3.x").unwrap();
+        let items_schema = project.schema("items").unwrap().clone();
+        let npcs_schema = project.schema("npcs").unwrap().clone();
+        let shops_schema = project.schema("shops").unwrap().clone();
+
+        for index in 0..3 {
+            project.insert_record(
+                "items",
+                key(&format!("item_{index}")),
+                record_with(
+                    &items_schema,
+                    &[("name", Value::Str(format!("Item {index}")))],
+                ),
+            );
+            project.insert_record(
+                "shops",
+                key(&format!("shop_{index}")),
+                record_with(&shops_schema, &[]),
+            );
+            project.insert_record(
+                "npcs",
+                key(&format!("npc_{index}")),
+                record_with(
+                    &npcs_schema,
+                    &[
+                        ("type", Value::Enum("Shop".into())),
+                        ("behavior_id", Value::Ref(RefValue::None)),
+                    ],
+                ),
+            );
+        }
+        for index in 0..2 {
+            project.insert_map(key(&format!("map_{index}")), empty_map(20, 20));
+        }
+
+        let mut ref_index = RefIndex::build(&project);
+        let mut state = 0x1234_5678u64;
+        let mut next = |bound: usize| -> usize {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            ((state >> 33) as usize) % bound
+        };
+        let item_keys: Vec<Key> = (0..3).map(|i| key(&format!("item_{i}"))).collect();
+        let shop_keys: Vec<Key> = (0..3).map(|i| key(&format!("shop_{i}"))).collect();
+        let npc_keys: Vec<Key> = (0..3).map(|i| key(&format!("npc_{i}"))).collect();
+        let map_keys: Vec<Key> = (0..2).map(|i| key(&format!("map_{i}"))).collect();
+
+        for _ in 0..160 {
+            match next(3) {
+                0 => {
+                    let npc_key = npc_keys[next(npc_keys.len())].clone();
+                    let old = project.tables["npcs"].get(&npc_key).cloned();
+                    let Some(old) = old else {
+                        let new = record_with(
+                            &npcs_schema,
+                            &[
+                                ("type", Value::Enum("Shop".into())),
+                                (
+                                    "behavior_id",
+                                    Value::Ref(RefValue::Key(
+                                        shop_keys[next(shop_keys.len())].clone(),
+                                    )),
+                                ),
+                            ],
+                        );
+                        project.insert_record("npcs", npc_key.clone(), new.clone());
+                        ref_index.update_record("npcs", &npc_key, None, Some(&new));
+                        assert_eq!(ref_index, RefIndex::build(&project));
+                        continue;
+                    };
+                    let old = Some(old);
+                    let mut new = old.clone().unwrap();
+                    match next(4) {
+                        0 => {
+                            new.insert(
+                                "behavior_id".to_owned(),
+                                Value::Ref(RefValue::Key(shop_keys[next(shop_keys.len())].clone())),
+                            );
+                        }
+                        1 => {
+                            new.insert("behavior_id".to_owned(), Value::Ref(RefValue::None));
+                        }
+                        2 => {
+                            new.insert("type".to_owned(), Value::Enum("Friendly".into()));
+                            new.insert("behavior_id".to_owned(), Value::Int(0));
+                        }
+                        _ => {
+                            // Toggle whether this record exists at all.
+                            if old.is_some() && next(2) == 0 {
+                                project.remove_record("npcs", &npc_key);
+                                ref_index.update_record("npcs", &npc_key, old.as_ref(), None);
+                                assert_eq!(ref_index, RefIndex::build(&project));
+                                continue;
+                            }
+                            new = record_with(
+                                &npcs_schema,
+                                &[
+                                    ("type", Value::Enum("Shop".into())),
+                                    (
+                                        "behavior_id",
+                                        Value::Ref(RefValue::Key(
+                                            shop_keys[next(shop_keys.len())].clone(),
+                                        )),
+                                    ),
+                                ],
+                            );
+                        }
+                    }
+                    project.insert_record("npcs", npc_key.clone(), new.clone());
+                    ref_index.update_record("npcs", &npc_key, old.as_ref(), Some(&new));
+                }
+                1 => {
+                    let map_key = map_keys[next(map_keys.len())].clone();
+                    let old = project.maps.get(&map_key).cloned();
+                    let mut new = old.clone().unwrap();
+                    match next(3) {
+                        0 => {
+                            new.npcs.push(MapSpawn {
+                                x: next(10) as i32,
+                                y: next(10) as i32,
+                                npc: RefValue::Key(npc_keys[next(npc_keys.len())].clone()),
+                                spawn_type: 0,
+                                spawn_time: 0,
+                                amount: 1,
+                            });
+                        }
+                        1 => {
+                            new.items.push(MapItem {
+                                x: next(10) as i32,
+                                y: next(10) as i32,
+                                key: 0,
+                                chest_slot: 0,
+                                item: RefValue::Key(item_keys[next(item_keys.len())].clone()),
+                                spawn_time: 0,
+                                amount: 1,
+                            });
+                        }
+                        _ => {
+                            new.warp_rows.push(MapWarpRow {
+                                y: next(10) as i32,
+                                tiles: vec![MapWarpRowTile {
+                                    x: next(10) as i32,
+                                    warp: MapWarp {
+                                        destination_map: RefValue::Key(
+                                            map_keys[next(map_keys.len())].clone(),
+                                        ),
+                                        destination_x: 0,
+                                        destination_y: 0,
+                                        level_required: 0,
+                                        door: 0,
+                                    },
+                                }],
+                            });
+                        }
+                    }
+                    if old.is_some() && next(5) == 0 {
+                        new.npcs.clear();
+                    }
+                    project.insert_map(map_key.clone(), new.clone());
+                    ref_index.update_map(&map_key, old.as_ref(), Some(&new));
+                }
+                _ => {
+                    // Edit an item record's non-reference fields; references
+                    // must stay untouched and the index must stay equal.
+                    let item_key = item_keys[next(item_keys.len())].clone();
+                    let old = project.tables["items"].get(&item_key).cloned();
+                    let mut new = old.clone().unwrap();
+                    new.insert(
+                        "name".to_owned(),
+                        Value::Str(format!("Renamed {}", next(100))),
+                    );
+                    project.insert_record("items", item_key.clone(), new.clone());
+                    ref_index.update_record("items", &item_key, old.as_ref(), Some(&new));
+                }
+            }
+            assert_eq!(ref_index, RefIndex::build(&project));
+        }
+
+        // Sanity check that the index is not unexpectedly empty.
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for (table, keys) in [
+            ("items", &item_keys),
+            ("shops", &shop_keys),
+            ("npcs", &npc_keys),
+            ("maps", &map_keys),
+        ] {
+            for key in keys {
+                counts.insert(
+                    format!("{table}/{key}"),
+                    ref_index.count_refs_to(table, key),
+                );
+            }
+        }
+        assert!(counts.values().any(|count| *count > 0));
+    }
+}

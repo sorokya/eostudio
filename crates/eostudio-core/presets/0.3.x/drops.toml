@@ -33,7 +33,7 @@ of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", order = 1 },
   { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", order = 2 },
   { name = "max_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Maximum amount", order = 3 },
-  { name = "rate", type = "int", min = 0, max = 64008, default = 0, label = "Rate", unit = "1/64000", help = "Chance in 64000 (protocol.xml:8-10; Npcvalues.cpp:266-280). Deep serv_drops.epf stores 1/10000 and scales it in the layout (load_drop_file.rs:82-89).", order = 4 },
+  { name = "rate", type = "int", min = 0, max = 64008, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance in 64000 (protocol.xml:8-10; Npcvalues.cpp:266-280). Deep serv_drops.epf stores 1/10000 and scales it in the layout (load_drop_file.rs:82-89).", order = 4 },
 ] }
 
 [layouts.vanilla.header]

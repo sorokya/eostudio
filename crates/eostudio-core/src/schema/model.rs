@@ -183,6 +183,8 @@ pub enum Role {
     /// behaviour id). Such a field is omitted from record TOML; the id lock
     /// supplies it on export.
     Id,
+    /// A drop chance in 1/64000 units (`Npcvalues.cpp:254-280`).
+    DropRate,
     Stat(Stat),
 }
 
@@ -236,6 +238,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "equip_slot",
     "owner",
     "id",
+    "drop_rate",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -257,6 +260,7 @@ impl Role {
             "equip_slot" => Some(Self::EquipSlot),
             "owner" => Some(Self::Owner),
             "id" => Some(Self::Id),
+            "drop_rate" => Some(Self::DropRate),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -286,6 +290,7 @@ impl fmt::Display for Role {
             Self::EquipSlot => f.write_str("equip_slot"),
             Self::Owner => f.write_str("owner"),
             Self::Id => f.write_str("id"),
+            Self::DropRate => f.write_str("drop_rate"),
             Self::Stat(stat) => write!(f, "stats.{}", stat.as_str()),
         }
     }

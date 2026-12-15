@@ -7,8 +7,10 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock};
+use eostudio_core::index::RefIndex;
 use eostudio_core::project::{Manifest, NativeFs, Project, create_project_files};
 use eostudio_core::schema::presets;
+use eostudio_core::validate::{self, Problem, Severity};
 use eostudio_egf::{EgfInfo, ResourceKey};
 use eostudio_formats::edf::EdfEncoding;
 use eostudio_formats::emf::normalize_name_padding;
@@ -31,6 +33,7 @@ commands:
   export vanilla <project_dir> <out_dir>
                                     export a project as a Vanilla server folder
   roundtrip vanilla <src_dir>       import, save, load, export and compare byte for byte
+  validate <project_dir> [--json]   validate a project and report problems
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]
                                     git merge driver for ids.lock.toml
@@ -130,6 +133,17 @@ fn run() -> Result<()> {
                 bail!("roundtrip vanilla takes <src_dir>");
             }
             roundtrip_vanilla(Path::new(&src))
+        }
+        Some("validate") => {
+            let project = args.next().context("validate needs <project_dir>")?;
+            let mut json = false;
+            for arg in args.by_ref() {
+                match arg.as_str() {
+                    "--json" => json = true,
+                    other => bail!("unknown validate option `{other}`"),
+                }
+            }
+            validate_project(Path::new(&project), json)
         }
         Some("survey") => {
             let server = args.next().context("survey needs <server_dir>")?;
@@ -595,6 +609,70 @@ fn roundtrip_vanilla(src_dir: &Path) -> Result<()> {
     );
     if bad > 0 {
         bail!("roundtrip failed: {bad} file(s) differ, are missing or are extra");
+    }
+    Ok(())
+}
+
+fn validate_project(project_dir: &Path, json: bool) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let refs = RefIndex::build(&project);
+    let problems = validate::validate(&project, &refs);
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&problems).context("serialising validation problems")?
+        );
+    } else {
+        for (severity, heading) in [
+            (Severity::Error, "Errors"),
+            (Severity::Warning, "Warnings"),
+            (Severity::Info, "Info"),
+        ] {
+            let mut grouped: BTreeMap<&'static str, Vec<&Problem>> = BTreeMap::new();
+            for problem in problems
+                .iter()
+                .filter(|problem| problem.severity == severity)
+            {
+                grouped.entry(problem.code).or_default().push(problem);
+            }
+            if grouped.is_empty() {
+                continue;
+            }
+            println!("{heading}:");
+            for (code, list) in grouped {
+                println!("  {code} ({}):", list.len());
+                for problem in list {
+                    println!("    {}: {}", problem.location, problem.message);
+                }
+            }
+        }
+        let errors = problems
+            .iter()
+            .filter(|problem| problem.severity == Severity::Error)
+            .count();
+        let warnings = problems
+            .iter()
+            .filter(|problem| problem.severity == Severity::Warning)
+            .count();
+        let info = problems
+            .iter()
+            .filter(|problem| problem.severity == Severity::Info)
+            .count();
+        println!(
+            "summary: {errors} error{}, {warnings} warning{}, {info} info",
+            if errors == 1 { "" } else { "s" },
+            if warnings == 1 { "" } else { "s" },
+        );
+    }
+
+    if problems
+        .iter()
+        .any(|problem| problem.severity == Severity::Error)
+    {
+        std::process::exit(1);
     }
     Ok(())
 }
