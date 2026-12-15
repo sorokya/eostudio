@@ -654,7 +654,7 @@ impl App {
         }
     }
 
-    fn refresh_grid_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
+    pub(crate) fn refresh_grid_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -662,7 +662,13 @@ impl App {
             return;
         };
         if let Some(editor) = document.editor.as_ref() {
-            record_editor::refresh_grid_field(ui, editor, &open.project, path);
+            record_editor::refresh_grid_field(
+                ui,
+                editor,
+                &open.project,
+                path,
+                self.ref_ui.service(),
+            );
         }
     }
 
@@ -749,7 +755,7 @@ impl App {
         ok
     }
 
-    fn open_record_ref(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
+    pub(crate) fn open_record_ref(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
         let exists = self.open.as_ref().is_some_and(|open| match table {
             "maps" => open.project.maps.contains_key(key),
             "quests" => open.project.quests.contains_key(key),

@@ -29,7 +29,7 @@ use eostudio_core::schema::{FieldRef, Role};
 
 use crate::app::App;
 use crate::documents::{DocKey, Document};
-use crate::editor::record::FieldBinding;
+use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::shell::status;
 
@@ -765,6 +765,7 @@ pub fn apply_thumb_ready(
                 ui[field.icon].set_image(Some(image.clone()));
             }
         }
+        record::apply_grid_thumb_ready(ui, editor, key, image);
     }
     picker.apply_thumb_ready(ui, key, image);
 }
@@ -798,6 +799,17 @@ impl App {
             RefMsg::OpenPicker { doc, path, filter } => {
                 self.open_ref_picker(ui, doc, path, filter);
             }
+            RefMsg::OpenGridPicker {
+                doc,
+                path,
+                row,
+                col,
+                anchor,
+                filter,
+            } => {
+                self.open_grid_picker(ui, doc, path, row, col, anchor, filter);
+            }
+            RefMsg::FollowFocused => self.follow_focused_grid_ref(ui),
             RefMsg::Picked(index) => {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
@@ -809,8 +821,14 @@ impl App {
                     Some(key) => Value::Ref(RefValue::Key(key.clone())),
                     None => Value::Ref(RefValue::None),
                 };
+                let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
-                self.focus_ref_field(ui, &session.doc, &session.path);
+                if let Some(grid_path) = grid_path {
+                    self.refresh_grid_for_doc(ui, &session.doc, &grid_path);
+                    self.focus_grid_for_doc(ui, &session.doc, &grid_path);
+                } else {
+                    self.focus_ref_field(ui, &session.doc, &session.path);
+                }
             }
             RefMsg::Cancelled => {
                 let _ = self.ref_ui.picker.take_session();
@@ -836,6 +854,203 @@ impl App {
                     );
                 }
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_grid_picker(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+        anchor: Rect,
+        filter: Option<String>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some((target, cell_path)) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| {
+                let grid = editor.grids.get(&path)?;
+                let column = grid.columns.get(col)?;
+                if !column.reference {
+                    return None;
+                }
+                let field = column.field.as_ref()?;
+                Some((
+                    editor.target.clone(),
+                    path.clone().index(row).field(&field.name),
+                ))
+            })
+        else {
+            return;
+        };
+        let info = match edit::reference_info(&open.project, &target, &cell_path) {
+            Ok(Some(info)) => info,
+            Ok(None) => return,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                return;
+            }
+        };
+        let Some(table) = info.table.clone() else {
+            status::set_message(
+                ui,
+                self.status,
+                "Reference has no target table for this record type",
+            );
+            return;
+        };
+        let current = info.value;
+        let picker = &mut self.ref_ui.picker;
+        let service = self.ref_ui.service.as_ref();
+        picker.open(
+            ui,
+            &open.project,
+            service,
+            doc,
+            cell_path,
+            &table,
+            &current,
+            anchor,
+            filter,
+        );
+    }
+
+    fn grid_path_for_cell(&self, doc: &DocKey, cell_path: &FieldPath) -> Option<FieldPath> {
+        let document = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)?;
+        let editor = document.editor.as_ref()?;
+        let cell = cell_path.as_str();
+        editor
+            .grids
+            .keys()
+            .filter(|path| {
+                let prefix = path.as_str();
+                cell.strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('['))
+            })
+            .max_by_key(|path| path.as_str().len())
+            .cloned()
+    }
+
+    fn focus_grid_for_doc(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+        let Some(grid) = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(path))
+            .map(|grid| grid.grid)
+        else {
+            return;
+        };
+        ui.focus(grid);
+    }
+
+    fn follow_focused_grid_ref(&mut self, ui: &mut Ui<Msg>) {
+        let found = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let mut found = None;
+            'search: for document in &self.documents {
+                if !document.open {
+                    continue;
+                }
+                let Some(editor) = document.editor.as_ref() else {
+                    continue;
+                };
+                for grid in editor.grids.values() {
+                    if !ui.has_focus(grid.grid) {
+                        continue;
+                    }
+                    let cell = ui[grid.grid]
+                        .caret()
+                        .or_else(|| ui[grid.grid].selection().map(|(start, _)| start));
+                    let Some((row, col)) = cell else {
+                        break 'search;
+                    };
+                    let Some(column) = grid.columns.get(col) else {
+                        break 'search;
+                    };
+                    if !column.reference {
+                        break 'search;
+                    }
+                    let Some(field) = column.field.as_ref() else {
+                        break 'search;
+                    };
+                    let cell_path = grid.path.clone().index(row).field(&field.name);
+                    let target = editor.target.clone();
+                    let info = edit::reference_info(&open.project, &target, &cell_path);
+                    found = Some(info);
+                    break 'search;
+                }
+            }
+            found
+        };
+        match found {
+            Some(Ok(Some(info))) => match info.value {
+                Value::Ref(RefValue::Key(key)) => match info.table {
+                    Some(table) => {
+                        self.open_record_ref(ui, &table, &key);
+                        self.focus_record_document(ui, &table, &key);
+                    }
+                    None => status::set_message(
+                        ui,
+                        self.status,
+                        "Reference has no target table for this record type",
+                    ),
+                },
+                Value::Ref(RefValue::None) => {
+                    status::set_message(ui, self.status, "No reference set");
+                }
+                Value::Ref(RefValue::Dangling(id)) => {
+                    status::set_message(ui, self.status, format!("Dangling id {id}"));
+                }
+                _ => status::set_message(ui, self.status, "No reference set"),
+            },
+            Some(Ok(None)) => status::set_message(ui, self.status, "Not a reference field"),
+            Some(Err(error)) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+            }
+            None => {}
+        }
+    }
+
+    /// Moves keyboard focus to the first control of a just-opened record
+    /// document, so Ctrl+Tab and other form shortcuts keep working.
+    fn focus_record_document(&self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
+        let doc = DocKey::Record {
+            table: table.to_owned(),
+            key: key.clone(),
+        };
+        let Some(editor) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+        else {
+            return;
+        };
+        let Some(binding) = editor.fields.values().next() else {
+            return;
+        };
+        match binding {
+            FieldBinding::IntSpin { widget } => ui.focus(*widget),
+            FieldBinding::IntEdit { widget } => ui.focus(*widget),
+            FieldBinding::Str { widget } => ui.focus(*widget),
+            FieldBinding::Bool { widget } => ui.focus(*widget),
+            FieldBinding::Enum { widget, .. } => ui.focus(*widget),
+            FieldBinding::Ref { field } => ui.focus(field.focus),
         }
     }
 
