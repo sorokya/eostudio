@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use eostudio_core::idlock::{self, IdLock};
 use eostudio_egf::{EgfInfo, ResourceKey};
 use eostudio_formats::edf::EdfEncoding;
 use eostudio_formats::survey::{
@@ -18,6 +19,8 @@ usage: eostudio-cli <command> [options]
 
 commands:
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
+  merge-ids <base> <ours> <theirs> [<marker-size> <path>]
+                                    git merge driver for ids.lock.toml
 
 options:
   -V, --version  print the version
@@ -49,11 +52,57 @@ fn run() -> Result<()> {
             }
             survey(Path::new(&server), Path::new(&client))
         }
+        Some("merge-ids") => {
+            let base = args
+                .next()
+                .context("merge-ids needs <base> <ours> <theirs>")?;
+            let ours = args
+                .next()
+                .context("merge-ids needs <base> <ours> <theirs>")?;
+            let theirs = args
+                .next()
+                .context("merge-ids needs <base> <ours> <theirs>")?;
+            match (args.next(), args.next()) {
+                (None, None) | (Some(_), Some(_)) => {}
+                _ => bail!(
+                    "merge-ids takes optional <marker-size> <path> as a pair: \
+                     merge-ids <base> <ours> <theirs> [<marker-size> <path>]"
+                ),
+            }
+            if args.next().is_some() {
+                bail!("merge-ids takes <base> <ours> <theirs> and optional <marker-size> <path>");
+            }
+            merge_ids(Path::new(&base), Path::new(&ours), Path::new(&theirs))
+        }
         Some(other) => {
             eprintln!("error: unknown argument `{other}`\n\n{USAGE}");
             std::process::exit(2);
         }
     }
+}
+
+fn merge_ids(base_path: &Path, ours_path: &Path, theirs_path: &Path) -> Result<()> {
+    // Read and parse every input before touching <ours>, so a parse failure leaves it untouched
+    // and git reports a conflict.
+    let base = read_lock(base_path, "base")?;
+    let ours = read_lock(ours_path, "ours")?;
+    let theirs = read_lock(theirs_path, "theirs")?;
+
+    let (merged, notes) = idlock::merge(&base, &ours, &theirs);
+    for note in &notes {
+        eprintln!("{note}");
+    }
+
+    let text = merged.to_toml();
+    std::fs::write(ours_path, text)
+        .with_context(|| format!("writing merged lock {}", ours_path.display()))?;
+    Ok(())
+}
+
+fn read_lock(path: &Path, side: &str) -> Result<IdLock> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading {side} lock {}", path.display()))?;
+    IdLock::from_toml(&text).with_context(|| format!("parsing {side} lock {}", path.display()))
 }
 
 fn survey(server_dir: &Path, client_dir: &Path) -> Result<()> {

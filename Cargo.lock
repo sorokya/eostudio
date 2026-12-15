@@ -518,6 +518,7 @@ name = "eostudio-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "eostudio-core",
  "eostudio-egf",
  "eostudio-formats",
 ]
