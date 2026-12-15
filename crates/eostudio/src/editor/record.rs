@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use bevel::{
     Alignment, Anchors, Button, CheckBox, ComboBox, ComboStyle, Edit, Grid, GridColumn, GridEdit,
-    GroupBox, Handle, ImageView, Label, LinkLabel, ScrollBox, SpinEdit, Ui,
+    GroupBox, Handle, ImageView, Label, LinkLabel, Point, Rect, ScrollBox, SpinEdit, Ui, Widget,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
@@ -96,9 +96,10 @@ pub struct GridBinding {
 #[derive(Debug, Clone)]
 pub struct RecordEditor {
     pub target: RecordRef,
-    #[allow(dead_code)] // tests scroll to the top before taking a snapshot
     pub scroll: Handle<ScrollBox>,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
+    /// Field paths in the order their widgets were created (the schema's order).
+    pub field_order: Vec<FieldPath>,
     pub grids: BTreeMap<FieldPath, GridBinding>,
 }
 
@@ -166,6 +167,7 @@ pub fn build_record_editor(
         target: target.clone(),
         scroll,
         fields: BTreeMap::new(),
+        field_order: Vec::new(),
         grids: BTreeMap::new(),
     };
     let mut y = 8i32;
@@ -244,6 +246,13 @@ pub fn build_record_editor(
     editor
 }
 
+fn bind_field(editor: &mut RecordEditor, path: FieldPath, binding: FieldBinding) {
+    if !editor.fields.contains_key(&path) {
+        editor.field_order.push(path.clone());
+    }
+    editor.fields.insert(path, binding);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_group(
     ui: &mut Ui<Msg>,
@@ -297,7 +306,7 @@ fn add_group(
                         Label::new(unit).bounds(INPUT_X + INPUT_WIDTH + 8, offset + 3, 90, 14),
                     );
                 }
-                editor.fields.insert(path, FieldBinding::Ref { field });
+                bind_field(editor, path, FieldBinding::Ref { field });
                 offset += ROW_HEIGHT;
             }
             (FieldType::Int { min, max }, false) => {
@@ -324,9 +333,7 @@ fn add_group(
                         })
                         .bounds(INPUT_X, offset, INPUT_WIDTH, 21);
                     let widget = ui.add(group, widget);
-                    editor
-                        .fields
-                        .insert(path.clone(), FieldBinding::IntSpin { widget });
+                    bind_field(editor, path.clone(), FieldBinding::IntSpin { widget });
                 } else {
                     let widget = Edit::new(number.to_string())
                         .hint(help.clone())
@@ -343,9 +350,7 @@ fn add_group(
                         })
                         .bounds(INPUT_X, offset, INPUT_WIDTH, 21);
                     let widget = ui.add(group, widget);
-                    editor
-                        .fields
-                        .insert(path.clone(), FieldBinding::IntEdit { widget });
+                    bind_field(editor, path.clone(), FieldBinding::IntEdit { widget });
                 }
                 add_unit(ui, group, unit.as_deref(), offset);
                 offset += ROW_HEIGHT;
@@ -372,9 +377,7 @@ fn add_group(
                     })
                     .bounds(INPUT_X, offset, INPUT_WIDTH, 21);
                 let widget = ui.add(group, widget);
-                editor
-                    .fields
-                    .insert(path.clone(), FieldBinding::Str { widget });
+                bind_field(editor, path.clone(), FieldBinding::Str { widget });
                 add_unit(ui, group, unit.as_deref(), offset);
                 offset += ROW_HEIGHT;
             }
@@ -396,9 +399,7 @@ fn add_group(
                     })
                     .bounds(INPUT_X, offset + 2, INPUT_WIDTH, 17);
                 let widget = ui.add(group, widget);
-                editor
-                    .fields
-                    .insert(path.clone(), FieldBinding::Bool { widget });
+                bind_field(editor, path.clone(), FieldBinding::Bool { widget });
                 offset += ROW_HEIGHT;
             }
             (FieldType::Enum { name }, _) => {
@@ -427,7 +428,8 @@ fn add_group(
                     combo = combo.selected(row);
                 }
                 let widget = ui.add(group, combo);
-                editor.fields.insert(
+                bind_field(
+                    editor,
                     path.clone(),
                     FieldBinding::Enum {
                         widget,
@@ -951,14 +953,7 @@ pub fn apply_grid_thumb_ready(
 /// list row named in the path. Returns whether a widget was focused.
 pub fn focus_field(ui: &mut Ui<Msg>, editor: &RecordEditor, path: &FieldPath) -> bool {
     if let Some(binding) = editor.fields.get(path) {
-        match binding {
-            FieldBinding::IntSpin { widget } => ui.focus(*widget),
-            FieldBinding::IntEdit { widget } => ui.focus(*widget),
-            FieldBinding::Str { widget } => ui.focus(*widget),
-            FieldBinding::Bool { widget } => ui.focus(*widget),
-            FieldBinding::Enum { widget, .. } => ui.focus(*widget),
-            FieldBinding::Ref { field } => ui.focus(field.focus),
-        }
+        focus_binding(ui, editor.scroll, binding);
         return true;
     }
     let text = path.as_str();
@@ -986,6 +981,87 @@ pub fn focus_field(ui: &mut Ui<Msg>, editor: &RecordEditor, path: &FieldPath) ->
         ui[grid.grid].select(Some((row, 0)));
     }
     true
+}
+
+/// Focuses the first field of the record form and scrolls it into view.
+pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &RecordEditor) -> bool {
+    for path in &editor.field_order {
+        if let Some(binding) = editor.fields.get(path) {
+            focus_binding(ui, editor.scroll, binding);
+            return true;
+        }
+    }
+    false
+}
+
+fn focus_binding(ui: &mut Ui<Msg>, scroll: Handle<ScrollBox>, binding: &FieldBinding) {
+    match binding {
+        FieldBinding::IntSpin { widget } => focus_and_reveal(ui, scroll, *widget),
+        FieldBinding::IntEdit { widget } => focus_and_reveal(ui, scroll, *widget),
+        FieldBinding::Str { widget } => focus_and_reveal(ui, scroll, *widget),
+        FieldBinding::Bool { widget } => focus_and_reveal(ui, scroll, *widget),
+        FieldBinding::Enum { widget, .. } => focus_and_reveal(ui, scroll, *widget),
+        FieldBinding::Ref { field } => focus_and_reveal(ui, scroll, field.focus),
+    }
+}
+
+/// Focuses a widget inside the record form's scroll box and scrolls it into view.
+pub fn focus_and_reveal<W: Widget<Msg>>(
+    ui: &mut Ui<Msg>,
+    scroll: Handle<ScrollBox>,
+    widget: Handle<W>,
+) {
+    let before = ui[scroll].position();
+    ui.focus(widget);
+    // bevel scrolls a focused child into view itself when its layout is current; only
+    // apply the app-side fallback when it did not move the scroll box.
+    if ui[scroll].position() == before {
+        ensure_widget_visible(ui, scroll, widget);
+    }
+}
+
+const FOCUS_MARGIN: i32 = 8;
+
+/// How far a viewport must scroll to reveal `target` with `margin` pixels of room.
+/// Returns `None` when the target is already fully visible.
+fn reveal_delta(viewport: Rect, target: Rect, margin: i32) -> Option<Point> {
+    let left = viewport.x + margin;
+    let right = viewport.right() - margin;
+    let top = viewport.y + margin;
+    let bottom = viewport.bottom() - margin;
+    let mut dx = 0;
+    let mut dy = 0;
+    if target.x < left {
+        dx = target.x - left;
+    } else if target.right() > right {
+        dx = target.right() - right;
+    }
+    if target.y < top {
+        dy = target.y - top;
+    } else if target.bottom() > bottom {
+        dy = target.bottom() - bottom;
+    }
+    (dx != 0 || dy != 0).then_some(Point::new(dx, dy))
+}
+
+/// Scrolls the record form's `scroll` box just enough to show `widget` (with a small margin),
+/// as VCL's `AutoScrollInView` does for programmatic focus changes.
+pub fn ensure_widget_visible<W: Widget<Msg>>(
+    ui: &mut Ui<Msg>,
+    scroll: Handle<ScrollBox>,
+    widget: Handle<W>,
+) {
+    let (Some(viewport), Some(target)) = (ui.widget_rect(scroll), ui.widget_rect(widget)) else {
+        return;
+    };
+    let Some(delta) = reveal_delta(viewport, target, FOCUS_MARGIN) else {
+        return;
+    };
+    let position = ui[scroll].position();
+    ui[scroll].scroll_to(Point::new(
+        (position.x + delta.x).max(0),
+        (position.y + delta.y).max(0),
+    ));
 }
 
 fn refresh_binding(
@@ -1460,6 +1536,21 @@ mod tests {
             format_source_site(&project, &path),
             "tutorial \u{2014} Reward Item"
         );
+    }
+
+    #[test]
+    fn reveal_delta_scrolls_minimally_to_show_a_widget() {
+        let viewport = Rect::new(10, 20, 300, 200);
+        let visible = Rect::new(30, 40, 100, 20);
+        assert_eq!(reveal_delta(viewport, visible, 8), None);
+        let below = Rect::new(30, 230, 100, 20);
+        assert_eq!(reveal_delta(viewport, below, 8), Some(Point::new(0, 38)));
+        let above = Rect::new(30, 2, 100, 10);
+        assert_eq!(reveal_delta(viewport, above, 8), Some(Point::new(0, -26)));
+        let right = Rect::new(290, 40, 60, 20);
+        assert_eq!(reveal_delta(viewport, right, 8), Some(Point::new(48, 0)));
+        let left = Rect::new(0, 40, 20, 20);
+        assert_eq!(reveal_delta(viewport, left, 8), Some(Point::new(-18, 0)));
     }
 
     #[test]

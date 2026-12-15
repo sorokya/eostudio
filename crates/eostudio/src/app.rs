@@ -215,7 +215,14 @@ impl App {
                 self.refresh_view_checks(ui);
             }
             DockMsg::Activate(id) => {
-                let _ = id;
+                if let Some(key) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.open && document.key.panel_id() == id)
+                    .map(|document| document.key.clone())
+                {
+                    self.focus_document(ui, &key);
+                }
                 self.refresh_commands(ui);
             }
             DockMsg::StateChanged(id, state) => {
@@ -491,6 +498,7 @@ impl App {
                 self.documents[index].open = true;
                 self.refresh_window_menu(ui);
             }
+            self.focus_document(ui, &key);
             self.refresh_commands(ui);
             return;
         }
@@ -529,8 +537,10 @@ impl App {
                 ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), body);
             (panel, None)
         };
-        self.documents.push(Document::new(key, panel, editor));
+        self.documents
+            .push(Document::new(key.clone(), panel, editor));
         ui.activate_panel(panel);
+        self.focus_document(ui, &key);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -550,7 +560,22 @@ impl App {
             self.refresh_window_menu(ui);
         }
         ui.activate_panel(panel);
+        self.focus_document(ui, key);
         self.refresh_commands(ui);
+    }
+
+    /// Focuses the first field of an open record document, so Tab and document shortcuts
+    /// continue from inside the active document.
+    pub(crate) fn focus_document(&self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(editor) = self
+            .documents
+            .iter()
+            .find(|document| document.open && &document.key == key)
+            .and_then(|document| document.editor.as_ref())
+        else {
+            return;
+        };
+        record_editor::focus_first_field(ui, editor);
     }
 
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {

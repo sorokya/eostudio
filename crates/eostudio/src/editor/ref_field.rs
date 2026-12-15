@@ -831,7 +831,15 @@ impl App {
                 }
             }
             RefMsg::Cancelled => {
-                let _ = self.ref_ui.picker.take_session();
+                let Some(session) = self.ref_ui.picker.take_session() else {
+                    return;
+                };
+                let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
+                if let Some(grid_path) = grid_path {
+                    self.focus_grid_for_doc(ui, &session.doc, &grid_path);
+                } else {
+                    self.focus_ref_field(ui, &session.doc, &session.path);
+                }
             }
             RefMsg::Clear { doc, path } => {
                 self.apply_new_value(ui, &doc, path.clone(), Value::Ref(RefValue::None), false);
@@ -1002,7 +1010,11 @@ impl App {
                 Value::Ref(RefValue::Key(key)) => match info.table {
                     Some(table) => {
                         self.open_record_ref(ui, &table, &key);
-                        self.focus_record_document(ui, &table, &key);
+                        let doc = DocKey::Record {
+                            table,
+                            key: key.clone(),
+                        };
+                        self.focus_document(ui, &doc);
                     }
                     None => status::set_message(
                         ui,
@@ -1023,34 +1035,6 @@ impl App {
                 status::set_message(ui, self.status, format!("Edit failed: {error}"));
             }
             None => {}
-        }
-    }
-
-    /// Moves keyboard focus to the first control of a just-opened record
-    /// document, so Ctrl+Tab and other form shortcuts keep working.
-    fn focus_record_document(&self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
-        let doc = DocKey::Record {
-            table: table.to_owned(),
-            key: key.clone(),
-        };
-        let Some(editor) = self
-            .documents
-            .iter()
-            .find(|document| document.key == doc)
-            .and_then(|document| document.editor.as_ref())
-        else {
-            return;
-        };
-        let Some(binding) = editor.fields.values().next() else {
-            return;
-        };
-        match binding {
-            FieldBinding::IntSpin { widget } => ui.focus(*widget),
-            FieldBinding::IntEdit { widget } => ui.focus(*widget),
-            FieldBinding::Str { widget } => ui.focus(*widget),
-            FieldBinding::Bool { widget } => ui.focus(*widget),
-            FieldBinding::Enum { widget, .. } => ui.focus(*widget),
-            FieldBinding::Ref { field } => ui.focus(field.focus),
         }
     }
 

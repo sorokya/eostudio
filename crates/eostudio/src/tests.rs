@@ -679,6 +679,92 @@ fn npc_with_drops(project: &Project) -> Option<Key> {
     None
 }
 
+fn goto_haystacks(project: &Project) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    for (table, records) in &project.tables {
+        let schema = project.schema(table);
+        let name_field = schema
+            .and_then(|schema| schema.fields.iter().find(|field| field.role(&Role::Name)))
+            .map(|field| field.name.clone());
+        let lock = project.lock.table(table);
+        for (key, record) in records {
+            let name = name_field
+                .as_ref()
+                .and_then(|field| record.get(field))
+                .and_then(|value| match value {
+                    Value::Str(name) if !name.trim().is_empty() => Some(name.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| key.as_str().to_owned());
+            let mut haystacks = vec![name.to_lowercase(), key.as_str().to_lowercase()];
+            if let Some(id) = lock.as_ref().and_then(|lock| lock.id_of(key)) {
+                haystacks.push(id.to_string());
+                haystacks.push(format!("#{id}"));
+            }
+            out.push(haystacks);
+        }
+    }
+    let lock = project.lock.table("maps");
+    for (key, map) in &project.maps {
+        let trimmed = map.header.name.trim();
+        let name = if trimmed.is_empty() {
+            key.as_str().to_owned()
+        } else {
+            trimmed.to_owned()
+        };
+        let mut haystacks = vec![name.to_lowercase(), key.as_str().to_lowercase()];
+        if let Some(id) = lock.as_ref().and_then(|lock| lock.id_of(key)) {
+            haystacks.push(id.to_string());
+            haystacks.push(format!("#{id}"));
+        }
+        out.push(haystacks);
+    }
+    out
+}
+
+fn unique_name_filter(name: &str, haystacks: &[Vec<String>]) -> Option<String> {
+    let chars: Vec<char> = name.trim().chars().collect();
+    for length in 1..=chars.len() {
+        let candidate: String = chars[..length].iter().collect::<String>().to_lowercase();
+        let matches = haystacks
+            .iter()
+            .filter(|entry| entry.iter().any(|text| text.contains(&candidate)))
+            .count();
+        if matches == 1 {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn npc_with_drops_and_goto_filter(project: &Project) -> Option<(Key, String, String)> {
+    let npcs = project.tables.get("npcs")?;
+    let drop_records = project.attached.get("drops")?;
+    let schema = project.schema("npcs")?;
+    let name_field = schema.fields.iter().find(|field| field.role(&Role::Name))?;
+    let haystacks = goto_haystacks(project);
+    for (key, record) in npcs {
+        let has_drops = drop_records
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("drops"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        if !has_drops {
+            continue;
+        }
+        let Some(Value::Str(name)) = record.get(&name_field.name) else {
+            continue;
+        };
+        if name.trim().is_empty() {
+            continue;
+        }
+        if let Some(filter) = unique_name_filter(name, &haystacks) {
+            return Some((key.clone(), name.clone(), filter));
+        }
+    }
+    None
+}
+
 #[test]
 fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     let _guard = lock();
@@ -1957,7 +2043,8 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     fs::create_dir_all(&config).expect("create test config directory");
     let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
     let before = tree_contents(&project_dir);
-    let npc_key = npc_with_drops(&initial_project).expect("a test NPC with drops");
+    let (npc_key, npc_name, npc_filter) = npc_with_drops_and_goto_filter(&initial_project)
+        .expect("a test NPC with drops and a unique Go to name filter");
     let npc_target = RecordRef::new("npcs", npc_key.clone());
     let drops_path = FieldPath::new("drops[0].drops");
     let drop_path = FieldPath::new("drops[0].drops[0].item_id");
@@ -1992,16 +2079,34 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         table: "npcs".to_owned(),
         key: npc_key.clone(),
     };
-    // App::open_document through the public document message path (Ctrl+, does
-    // not exist on master when this test runs).
-    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+
+    // Keyboard only from here on: Ctrl+, opens Go to anything; typing part of the NPC's
+    // name filters it and Enter opens the NPC document.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    assert!(h.app().goto_state.open, "Ctrl+, opens Go to anything");
+    let goto_pick = h.app().goto_state.pick;
+    assert!(h.ui()[goto_pick].is_open());
+    h.type_text(&npc_filter);
+    assert_eq!(h.ui()[goto_pick].filter(), npc_filter);
+    let selected = h.ui()[goto_pick]
+        .selected()
+        .expect("the unique NPC name has a selected match");
+    let selected_entry = h.app().goto_state.shown[selected];
+    assert_eq!(
+        h.app().goto_state.entries[selected_entry].doc,
+        npc_doc,
+        "Go to filter {npc_filter:?} selects {npc_name}"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[goto_pick].is_open(), "picking closes the picker");
+    assert!(!h.app().goto_state.open);
     let (npc_panel_id, drops_grid, scroll, name_edit) = {
         let app = h.app();
         let document = app
             .documents
             .iter()
-            .find(|document| document.key == npc_doc)
-            .expect("NPC document");
+            .find(|document| document.open && document.key == npc_doc)
+            .expect("the picked NPC document opens");
         let editor = document.editor.as_ref().expect("record editor");
         let name_edit = match editor.fields.get(&FieldPath::new("name")) {
             Some(FieldBinding::Str { widget }) => *widget,
@@ -2014,11 +2119,19 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
             name_edit,
         )
     };
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(npc_panel_id.as_str())
+    );
+    assert!(
+        h.has_focus(name_edit),
+        "opening the NPC focuses its first field"
+    );
 
-    // Tab from the first form field into the drops grid (keyboard only).
-    h.focus_widget(name_edit);
+    // Tab from the first form field into the drops grid (keyboard only). Tabbing scrolls
+    // the form so the grid is visible.
     let mut tabs = 0;
-    while !h.has_focus(drops_grid) && tabs < 500 {
+    while !h.has_focus(drops_grid) && tabs < 100 {
         h.press_key(InputKey::Tab, Modifiers::NONE);
         tabs += 1;
     }
@@ -2026,6 +2139,18 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         h.has_focus(drops_grid),
         "Tab should reach the drops grid (stopped after {tabs} tabs)"
     );
+    {
+        let scroll_rect = h.widget_rect(scroll).expect("form scroll box is visible");
+        let grid_rect = h.widget_rect(drops_grid).expect("drops grid is visible");
+        assert!(
+            h.ui()[scroll].position().y > 0,
+            "tabbing scrolled the form down to the drops grid"
+        );
+        assert!(
+            grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
+            "the focused drops grid is inside the scroll viewport: {grid_rect:?} in {scroll_rect:?}"
+        );
+    }
 
     // Move to the first drop's item cell with the keyboard.
     h.press_key(InputKey::Home, Modifiers::CTRL);
@@ -2036,18 +2161,8 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     );
     assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
 
-    // Wait for the item icons, scroll the form to the drops grid, then open the
-    // picker on the item cell with Alt+Down and snapshot the result.
+    // Wait for the item icons, then open the picker on the item cell with Alt+Down.
     wait_for_grid_icons(&mut h, drops_grid, &icon_keys);
-    {
-        let scroll_rect = h.widget_rect(scroll).expect("scroll rect");
-        let grid_rect = h.widget_rect(drops_grid).expect("drops grid rect");
-        let current = h.ui()[scroll].position().y;
-        let new_y = current + (grid_rect.y - scroll_rect.y) - 100;
-        h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
-        let _ = h.render();
-    }
-    h.focus_widget(drops_grid);
     h.press_key(InputKey::Down, Modifiers::ALT);
     let pick = h.app().ref_ui.picker.pick_list();
     assert!(h.ui()[pick].is_open(), "Alt+Down opens the picker");
@@ -2064,6 +2179,10 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     assert_eq!(h.ui()[pick].filter(), picker_target.filter);
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open(), "picking closes the picker");
+    assert!(
+        h.has_focus(drops_grid),
+        "picking returns focus to the drops grid"
+    );
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -2078,8 +2197,8 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "changing a drop marks the NPC document dirty"
     );
 
-    // F2 opens the picker on the cell; typing a character opens it pre-filtered.
-    h.focus_widget(drops_grid);
+    // F2 opens the picker on the cell; cancelling returns focus to the grid; typing a
+    // character opens it pre-filtered; Esc returns focus to the grid again.
     h.press_key(InputKey::F(2), Modifiers::NONE);
     assert!(
         h.ui()[pick].is_open(),
@@ -2088,8 +2207,8 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     assert_eq!(h.ui()[pick].filter(), "");
     h.press_key(InputKey::Escape, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
+    assert!(h.has_focus(drops_grid), "Esc returns focus to the grid");
     let first_char = picker_target.filter.chars().next().expect("filter char");
-    h.focus_widget(drops_grid);
     h.press_key(InputKey::Char(first_char), Modifiers::NONE);
     assert!(
         h.ui()[pick].is_open(),
@@ -2098,9 +2217,9 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     assert_eq!(h.ui()[pick].filter(), first_char.to_string());
     h.press_key(InputKey::Escape, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
+    assert!(h.has_focus(drops_grid), "Esc returns focus to the grid");
 
     // F12 on the reference cell follows it and opens the item document.
-    h.focus_widget(drops_grid);
     h.press_key(InputKey::F(12), Modifiers::NONE);
     let item_doc = DocKey::Record {
         table: "items".to_owned(),
@@ -2128,9 +2247,12 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "Ctrl+Tab returns to the NPC document"
     );
 
-    // Edit > Undo (Ctrl+Z), Edit > Redo (Ctrl+Y), then Ctrl+S.
-    h.focus_widget(drops_grid);
-    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    // Undo through Edit > Undo (Alt+E, U) because a focused Edit consumes Ctrl+Z
+    // (docs/bevel-gaps.md); redo with Ctrl+Y. Check the grid after each.
+    h.press_key(InputKey::Char('e'), Modifiers::ALT);
+    assert!(!h.menu_items().is_empty(), "Alt+E opens the Edit menu");
+    h.press_key(InputKey::Char('u'), Modifiers::NONE);
+    assert!(h.menu_items().is_empty(), "choosing Undo closes the menu");
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -2174,6 +2296,112 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         text.contains(&format!("item_id = \"{}\"", picker_target.key)),
         "the saved NPC drop points at {}:\n{text}",
         picker_target.key
+    );
+}
+
+#[test]
+fn record_editor_tab_scrolls_focused_field_into_view() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping record_editor_tab_scrolls_focused_field_into_view: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping record_editor_tab_scrolls_focused_field_into_view: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("scroll-focus");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let (npc_key, _npc_name, npc_filter) = npc_with_drops_and_goto_filter(&project)
+        .expect("a test NPC with drops and a unique Go to name filter");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    // Open the NPC using only the keyboard.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.type_text(&npc_filter);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key,
+    };
+    let (scroll, drops_grid, last_field) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.open && document.key == npc_doc)
+            .expect("NPC document open");
+        let editor = document.editor.as_ref().expect("record editor");
+        let drops = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid")
+            .grid;
+        let last_field = editor
+            .field_order
+            .last()
+            .expect("the NPC form has fields")
+            .clone();
+        let FieldBinding::IntSpin { widget } =
+            editor.fields.get(&last_field).expect("last field binding")
+        else {
+            panic!("the last NPC field is a spin edit");
+        };
+        (editor.scroll, drops, *widget)
+    };
+    assert_eq!(h.ui()[scroll].position().y, 0, "the form starts at the top");
+
+    // Tab past the NPC fields to the off-screen drops grid; the form scrolls the focused
+    // widget into view.
+    let mut tabs = 0;
+    while !h.has_focus(drops_grid) && tabs < 100 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(
+        h.has_focus(drops_grid),
+        "Tab should reach the drops grid (stopped after {tabs} tabs)"
+    );
+    let scroll_y = h.ui()[scroll].position().y;
+    assert!(
+        scroll_y > 0,
+        "tabbing to the off-screen drops grid scrolled the form down"
+    );
+    {
+        let scroll_rect = h.widget_rect(scroll).expect("scroll box visible");
+        let grid_rect = h.widget_rect(drops_grid).expect("drops grid visible");
+        assert!(
+            grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
+            "the focused grid is inside the viewport: {grid_rect:?} in {scroll_rect:?}"
+        );
+    }
+    // Tabbing on to the last (talk) field keeps that field visible too.
+    let mut more_tabs = 0;
+    while !h.has_focus(last_field) && more_tabs < 100 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        more_tabs += 1;
+    }
+    assert!(
+        h.has_focus(last_field),
+        "Tab reaches the last field of the form"
+    );
+    let field_rect = h.widget_rect(last_field).expect("last field visible");
+    let scroll_rect = h.widget_rect(scroll).expect("scroll box visible");
+    assert!(
+        field_rect.y >= scroll_rect.y && field_rect.bottom() <= scroll_rect.bottom(),
+        "the focused field is inside the viewport: {field_rect:?} in {scroll_rect:?}"
     );
 }
 
