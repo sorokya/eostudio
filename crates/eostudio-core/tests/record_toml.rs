@@ -288,7 +288,13 @@ fn golden_shop_record() {
     toml::from_str::<toml::Value>(&text).expect("golden shop is valid TOML");
     let (loaded, attached) = record_from_toml(&schema, golden, &[]).expect("load shop");
     assert!(attached.is_empty());
-    assert_eq!(loaded, record);
+    assert!(
+        !golden.contains("behavior_id"),
+        "own-id field is not stored"
+    );
+    let mut expected = record.clone();
+    expected.insert("behavior_id".into(), Value::Int(0));
+    assert_eq!(loaded, expected);
     assert_eq!(record_to_toml(&schema, &loaded, &[]), golden);
     assert!(golden.contains("class_requirement = \"\""));
 }

@@ -4,6 +4,7 @@
 pub mod idlock;
 pub mod keys;
 pub mod map;
+pub mod project;
 pub mod record;
 pub mod schema;
 pub mod text;

@@ -34,49 +34,52 @@ pub fn preset_names() -> &'static [&'static str] {
     PRESET_NAMES
 }
 
+/// The embedded schema source files of a built-in preset, in canonical table
+/// order, as `(table, source)` pairs.
+///
+/// Used when creating a project (copying the preset into `schema/`).
+pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
+    match preset {
+        "0.3.x" => vec![
+            ("items", include_str!("../../presets/0.3.x/items.toml")),
+            ("npcs", include_str!("../../presets/0.3.x/npcs.toml")),
+            ("spells", include_str!("../../presets/0.3.x/spells.toml")),
+            ("classes", include_str!("../../presets/0.3.x/classes.toml")),
+            ("shops", include_str!("../../presets/0.3.x/shops.toml")),
+            (
+                "skill_masters",
+                include_str!("../../presets/0.3.x/skill_masters.toml"),
+            ),
+            ("drops", include_str!("../../presets/0.3.x/drops.toml")),
+            ("inns", include_str!("../../presets/0.3.x/inns.toml")),
+            ("talk", include_str!("../../presets/0.3.x/talk.toml")),
+        ],
+        "0.0.28" => vec![
+            ("items", include_str!("../../presets/0.0.28/items.toml")),
+            ("npcs", include_str!("../../presets/0.0.28/npcs.toml")),
+            ("spells", include_str!("../../presets/0.0.28/spells.toml")),
+            ("classes", include_str!("../../presets/0.0.28/classes.toml")),
+            ("shops", include_str!("../../presets/0.0.28/shops.toml")),
+            (
+                "skill_masters",
+                include_str!("../../presets/0.0.28/skill_masters.toml"),
+            ),
+            ("drops", include_str!("../../presets/0.0.28/drops.toml")),
+            ("inns", include_str!("../../presets/0.0.28/inns.toml")),
+            ("talk", include_str!("../../presets/0.0.28/talk.toml")),
+        ],
+        other => panic!("unknown schema preset `{other}`"),
+    }
+}
+
 /// Loads every schema of a built-in preset in canonical table order.
 ///
 /// The embedded files are checked by the crate's tests. An unknown preset name
 /// or an invalid embedded schema panics with the schema error, since the
 /// preset files are compile-time constants.
 pub fn load(preset: &str) -> Vec<Schema> {
-    match preset {
-        "0.3.x" => load_sources(
-            "0.3.x",
-            &[
-                ("items", include_str!("../../presets/0.3.x/items.toml")),
-                ("npcs", include_str!("../../presets/0.3.x/npcs.toml")),
-                ("spells", include_str!("../../presets/0.3.x/spells.toml")),
-                ("classes", include_str!("../../presets/0.3.x/classes.toml")),
-                ("shops", include_str!("../../presets/0.3.x/shops.toml")),
-                (
-                    "skill_masters",
-                    include_str!("../../presets/0.3.x/skill_masters.toml"),
-                ),
-                ("drops", include_str!("../../presets/0.3.x/drops.toml")),
-                ("inns", include_str!("../../presets/0.3.x/inns.toml")),
-                ("talk", include_str!("../../presets/0.3.x/talk.toml")),
-            ],
-        ),
-        "0.0.28" => load_sources(
-            "0.0.28",
-            &[
-                ("items", include_str!("../../presets/0.0.28/items.toml")),
-                ("npcs", include_str!("../../presets/0.0.28/npcs.toml")),
-                ("spells", include_str!("../../presets/0.0.28/spells.toml")),
-                ("classes", include_str!("../../presets/0.0.28/classes.toml")),
-                ("shops", include_str!("../../presets/0.0.28/shops.toml")),
-                (
-                    "skill_masters",
-                    include_str!("../../presets/0.0.28/skill_masters.toml"),
-                ),
-                ("drops", include_str!("../../presets/0.0.28/drops.toml")),
-                ("inns", include_str!("../../presets/0.0.28/inns.toml")),
-                ("talk", include_str!("../../presets/0.0.28/talk.toml")),
-            ],
-        ),
-        other => panic!("unknown schema preset `{other}`"),
-    }
+    let sources = preset_sources(preset);
+    load_sources(preset, &sources)
 }
 
 /// Loads all presets as `(preset, schemas)` pairs, in [`preset_names`] order.

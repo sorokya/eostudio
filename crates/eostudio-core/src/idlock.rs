@@ -303,6 +303,39 @@ impl IdLock {
         Assignment { ids, export }
     }
 
+    /// Inserts an explicit `key -> id` pair for `table` if the key is not
+    /// already present, keeping the table's high water mark at least `id`.
+    ///
+    /// Used when importing a source format whose numeric ids must be kept.
+    /// An existing key keeps its locked id; an id already claimed by a
+    /// different key is rejected as [`IdLockError::DuplicateId`].
+    pub fn insert_if_missing(&mut self, table: &str, key: Key, id: u32) -> Result<(), IdLockError> {
+        if id == 0 {
+            return Err(IdLockError::ZeroId {
+                table: table.to_owned(),
+                key,
+            });
+        }
+        let entry = self.tables.entry(table.to_owned()).or_default();
+        if entry.by_key.contains_key(&key) {
+            return Ok(());
+        }
+        if let Some(first) = entry.by_id.get(&id) {
+            return Err(IdLockError::DuplicateId {
+                table: table.to_owned(),
+                id,
+                first: first.clone(),
+                second: key,
+            });
+        }
+        entry.by_key.insert(key.clone(), id);
+        entry.by_id.insert(id, key);
+        if id > entry.high_water {
+            entry.high_water = id;
+        }
+        Ok(())
+    }
+
     /// Serialise the lock in the canonical TOML format documented at the module level.
     pub fn to_toml(&self) -> String {
         let mut out = String::new();
@@ -803,6 +836,38 @@ _high_water = 2
         assert!(assignment.export().is_empty());
         assert!(lock.table("items").is_none());
         assert!(lock.is_empty());
+    }
+
+    #[test]
+    fn insert_if_missing_keeps_ids_and_high_water() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        let b = key("b");
+        lock.insert_if_missing("items", a.clone(), 5).unwrap();
+        assert_eq!(lock.table("items").unwrap().id_of(&a), Some(5));
+        assert_eq!(lock.table("items").unwrap().high_water(), 5);
+
+        // Same key again is a no-op and keeps its id.
+        lock.insert_if_missing("items", a.clone(), 9).unwrap();
+        assert_eq!(lock.table("items").unwrap().id_of(&a), Some(5));
+        assert_eq!(lock.table("items").unwrap().high_water(), 5);
+
+        // Lower explicit id does not lower the high water mark.
+        lock.insert_if_missing("items", b.clone(), 2).unwrap();
+        assert_eq!(lock.table("items").unwrap().id_of(&b), Some(2));
+        assert_eq!(lock.table("items").unwrap().high_water(), 5);
+
+        // Duplicate id for a different key is an error.
+        let c = key("c");
+        assert!(matches!(
+            lock.insert_if_missing("items", c, 5).unwrap_err(),
+            IdLockError::DuplicateId { id: 5, .. }
+        ));
+        // Id 0 is rejected.
+        assert!(matches!(
+            lock.insert_if_missing("items", key("d"), 0).unwrap_err(),
+            IdLockError::ZeroId { .. }
+        ));
     }
 
     #[test]

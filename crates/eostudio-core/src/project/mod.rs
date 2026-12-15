@@ -1,0 +1,1049 @@
+//! Project load and save (M1.7, DESIGN.md §4).
+//!
+//! A project is a plain-text folder laid out per DESIGN.md §4.1:
+//!
+//! ```text
+//! eostudio.toml              manifest (metadata, binary headers, content hashes)
+//! schema/<table>.toml        record schemas copied from a preset
+//! ids.lock.toml              key -> numeric id lock
+//! <table>/<key>.toml         records, with attached tables inside their owner
+//! maps/<key>.toml            project maps
+//! quests/<key>.oqf|.eqf      quest sources
+//! passthrough/<relative>     files kept verbatim
+//! ```
+//!
+//! Loading is parallel on native targets with `std::thread::scope` (no rayon)
+//! and sequential on wasm; the core crate stays wasm-clean. Saving writes only
+//! items marked dirty, compares bytes before writing, and deletes files of
+//! removed items.
+
+pub mod fs;
+pub mod manifest;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_fs;
+
+use std::collections::BTreeSet;
+
+use indexmap::IndexMap;
+use thiserror::Error;
+
+use crate::idlock::{self, IdLock};
+use crate::keys::Key;
+use crate::map::ProjectMap;
+use crate::record::toml::{
+    record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
+};
+use crate::record::{Record, default_record};
+use crate::schema::{Schema, presets};
+use crate::text::decode_cp1252;
+
+pub use fs::{DirEntry, Fs, FsError, MemoryFs};
+pub use manifest::{
+    BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, TARGET_GAME_VERSIONS,
+    content_hash, derive_checksum, hash_bytes,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_fs::NativeFs;
+
+pub const MANIFEST_FILE: &str = "eostudio.toml";
+pub const LOCK_FILE: &str = "ids.lock.toml";
+pub const SCHEMA_DIR: &str = "schema";
+pub const MAPS_DIR: &str = "maps";
+pub const QUESTS_DIR: &str = "quests";
+pub const PASSTHROUGH_DIR: &str = "passthrough";
+pub const GITIGNORE_FILE: &str = ".gitignore";
+pub const GITATTRIBUTES_FILE: &str = ".gitattributes";
+
+/// The two quest source dialects (DESIGN.md D13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QuestDialect {
+    /// The 0.0.28 original grammar, `.oqf`.
+    Original,
+    /// The EO+ grammar, `.eqf`.
+    EoPlus,
+}
+
+impl QuestDialect {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Original => "oqf",
+            Self::EoPlus => "eqf",
+        }
+    }
+
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        match extension {
+            "oqf" => Some(Self::Original),
+            "eqf" => Some(Self::EoPlus),
+            _ => None,
+        }
+    }
+}
+
+/// A quest source file kept verbatim in the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestSource {
+    pub dialect: QuestDialect,
+    pub text: String,
+}
+
+#[derive(Debug, Error)]
+pub enum ProjectError {
+    #[error("{0}")]
+    Fs(#[from] FsError),
+    #[error("invalid eostudio.toml: {0}")]
+    Manifest(#[from] ManifestError),
+    #[error("invalid ids.lock.toml: {0}")]
+    IdLock(#[from] idlock::IdLockError),
+    #[error("invalid UTF-8 in {path}: {message}")]
+    Utf8 { path: String, message: String },
+    #[error("schema error in {path}:\n{message}")]
+    Schema { path: String, message: String },
+    #[error("{path}: {message}")]
+    Parse { path: String, message: String },
+    #[error("unknown schema preset `{preset}`")]
+    UnknownPreset { preset: String },
+    #[error("invalid target game version `{value}`")]
+    InvalidTargetGameVersion { value: String },
+}
+
+#[derive(Debug, Clone, Default)]
+struct Dirty {
+    schemas: BTreeSet<String>,
+    records: BTreeSet<(String, Key)>,
+    deleted_records: BTreeSet<(String, Key)>,
+    maps: BTreeSet<Key>,
+    deleted_maps: BTreeSet<Key>,
+    quests: BTreeSet<Key>,
+    deleted_quests: BTreeSet<String>,
+    passthrough: BTreeSet<String>,
+    deleted_passthrough: BTreeSet<String>,
+    lock: bool,
+    manifest: bool,
+}
+
+/// The in-memory project model.
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub manifest: Manifest,
+    pub schemas: IndexMap<String, Schema>,
+    pub tables: IndexMap<String, IndexMap<Key, Record>>,
+    /// Attached tables stored with their owner records:
+    /// `attached[attached_table][owner_key]` is that owner's list of records.
+    pub attached: IndexMap<String, IndexMap<Key, Vec<Record>>>,
+    pub maps: IndexMap<Key, ProjectMap>,
+    pub quests: IndexMap<Key, QuestSource>,
+    /// Files kept verbatim, keyed by their original relative path.
+    pub passthrough: IndexMap<String, Vec<u8>>,
+    pub lock: IdLock,
+    /// Raw schema source bytes, keyed by table name.
+    pub schema_files: IndexMap<String, Vec<u8>>,
+    dirty: Dirty,
+}
+
+impl Project {
+    /// Creates an in-memory project from a built-in schema preset.
+    ///
+    /// Every schema/manifest/lock file is marked dirty so a first save writes
+    /// them; records are added through the mutating helpers below.
+    pub fn from_preset(
+        preset: &str,
+        name: &str,
+        target_game_version: &str,
+    ) -> Result<Self, ProjectError> {
+        if !presets::preset_names().contains(&preset) {
+            return Err(ProjectError::UnknownPreset {
+                preset: preset.to_owned(),
+            });
+        }
+        if !TARGET_GAME_VERSIONS.contains(&target_game_version) {
+            return Err(ProjectError::InvalidTargetGameVersion {
+                value: target_game_version.to_owned(),
+            });
+        }
+        let schemas = presets::load(preset)
+            .into_iter()
+            .map(|schema| (schema.table.clone(), schema))
+            .collect::<IndexMap<_, _>>();
+        let schema_files = presets::preset_sources(preset)
+            .into_iter()
+            .map(|(table, source)| (table.to_owned(), source.as_bytes().to_vec()))
+            .collect::<IndexMap<_, _>>();
+        let mut tables = IndexMap::new();
+        let mut attached = IndexMap::new();
+        for schema in schemas.values() {
+            if schema.attach_to.is_some() {
+                attached.insert(schema.table.clone(), IndexMap::<Key, Vec<Record>>::new());
+            } else {
+                tables.insert(schema.table.clone(), IndexMap::new());
+            }
+        }
+        let schemas_dirty: BTreeSet<String> = schema_files.keys().cloned().collect();
+        let dirty = Dirty {
+            manifest: true,
+            lock: true,
+            schemas: schemas_dirty,
+            ..Dirty::default()
+        };
+        Ok(Self {
+            manifest: Manifest::new(name, preset, target_game_version),
+            schemas,
+            tables,
+            attached,
+            maps: IndexMap::new(),
+            quests: IndexMap::new(),
+            passthrough: IndexMap::new(),
+            lock: IdLock::new(),
+            schema_files,
+            dirty,
+        })
+    }
+
+    pub fn schema(&self, table: &str) -> Option<&Schema> {
+        self.schemas.get(table)
+    }
+
+    /// The schemas attached to `owner_table`, in schema order.
+    pub fn attached_schemas(&self, owner_table: &str) -> Vec<&Schema> {
+        self.schemas
+            .values()
+            .filter(|schema| {
+                schema
+                    .attach_to
+                    .as_ref()
+                    .is_some_and(|attachment| attachment.table == owner_table)
+            })
+            .collect()
+    }
+
+    pub fn mark_manifest_dirty(&mut self) {
+        self.dirty.manifest = true;
+    }
+
+    pub fn mark_lock_dirty(&mut self) {
+        self.dirty.lock = true;
+    }
+
+    pub fn mark_schema_dirty(&mut self, table: &str) {
+        self.dirty.schemas.insert(table.to_owned());
+    }
+
+    pub fn mark_record_dirty(&mut self, table: &str, key: &Key) {
+        let item = (table.to_owned(), key.clone());
+        self.dirty.deleted_records.remove(&item);
+        self.dirty.records.insert(item);
+    }
+
+    pub fn mark_map_dirty(&mut self, key: &Key) {
+        self.dirty.deleted_maps.remove(key);
+        self.dirty.maps.insert(key.clone());
+    }
+
+    pub fn mark_quest_dirty(&mut self, key: &Key) {
+        // Remove any stale deletion for this key's current dialect.
+        self.dirty
+            .deleted_quests
+            .retain(|path| !path.starts_with(&format!("{QUESTS_DIR}/{key}.")));
+        self.dirty.quests.insert(key.clone());
+    }
+
+    pub fn mark_passthrough_dirty(&mut self, relative: &str) {
+        self.dirty.deleted_passthrough.remove(relative);
+        self.dirty.passthrough.insert(relative.to_owned());
+    }
+
+    /// Marks every item in the project dirty (useful after direct field edits).
+    pub fn mark_all_dirty(&mut self) {
+        self.dirty.manifest = true;
+        self.dirty.lock = true;
+        for table in self.schema_files.keys() {
+            self.dirty.schemas.insert(table.clone());
+        }
+        for (table, records) in &self.tables {
+            for key in records.keys() {
+                self.dirty.records.insert((table.clone(), key.clone()));
+            }
+        }
+        for key in self.maps.keys() {
+            self.dirty.maps.insert(key.clone());
+        }
+        for key in self.quests.keys() {
+            self.dirty.quests.insert(key.clone());
+        }
+        for path in self.passthrough.keys() {
+            self.dirty.passthrough.insert(path.clone());
+        }
+    }
+
+    /// Inserts or replaces a record and marks its file dirty.
+    pub fn insert_record(&mut self, table: &str, key: Key, record: Record) {
+        self.tables
+            .entry(table.to_owned())
+            .or_default()
+            .insert(key.clone(), record);
+        self.mark_record_dirty(table, &key);
+    }
+
+    /// Mutable access to a record; marks its file dirty.
+    pub fn record_mut(&mut self, table: &str, key: &Key) -> Option<&mut Record> {
+        let exists = self
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key));
+        if !exists {
+            return None;
+        }
+        self.mark_record_dirty(table, key);
+        self.tables.get_mut(table)?.get_mut(key)
+    }
+
+    /// Removes a record and schedules its file for deletion.
+    pub fn remove_record(&mut self, table: &str, key: &Key) -> Option<Record> {
+        let removed = self
+            .tables
+            .get_mut(table)
+            .and_then(|records| records.shift_remove(key));
+        if removed.is_some() {
+            let item = (table.to_owned(), key.clone());
+            self.dirty.records.remove(&item);
+            self.dirty.deleted_records.insert(item);
+            let attached_tables: Vec<String> = self
+                .attached_schemas(table)
+                .into_iter()
+                .map(|schema| schema.table.clone())
+                .collect();
+            for attached_table in attached_tables {
+                if let Some(table_map) = self.attached.get_mut(&attached_table) {
+                    table_map.shift_remove(key);
+                }
+            }
+        }
+        removed
+    }
+
+    /// Appends an attached record to an owner and marks the owner's file dirty.
+    pub fn push_attached(&mut self, attached_table: &str, owner_key: &Key, record: Record) {
+        self.attached
+            .entry(attached_table.to_owned())
+            .or_default()
+            .entry(owner_key.clone())
+            .or_default()
+            .push(record);
+        if let Some(owner_table) = self
+            .schemas
+            .get(attached_table)
+            .and_then(|schema| schema.attach_to.as_ref())
+            .map(|attachment| attachment.table.clone())
+        {
+            self.mark_record_dirty(&owner_table, owner_key);
+        }
+    }
+
+    /// Replaces the attached records of one owner and marks the owner's file dirty.
+    pub fn set_attached(&mut self, attached_table: &str, owner_key: &Key, records: Vec<Record>) {
+        self.attached
+            .entry(attached_table.to_owned())
+            .or_default()
+            .insert(owner_key.clone(), records);
+        if let Some(owner_table) = self
+            .schemas
+            .get(attached_table)
+            .and_then(|schema| schema.attach_to.as_ref())
+            .map(|attachment| attachment.table.clone())
+        {
+            self.mark_record_dirty(&owner_table, owner_key);
+        }
+    }
+
+    pub fn insert_map(&mut self, key: Key, map: ProjectMap) {
+        self.maps.insert(key.clone(), map);
+        self.mark_map_dirty(&key);
+    }
+
+    pub fn map_mut(&mut self, key: &Key) -> Option<&mut ProjectMap> {
+        if !self.maps.contains_key(key) {
+            return None;
+        }
+        self.mark_map_dirty(key);
+        self.maps.get_mut(key)
+    }
+
+    pub fn remove_map(&mut self, key: &Key) -> Option<ProjectMap> {
+        let removed = self.maps.shift_remove(key);
+        if removed.is_some() {
+            self.dirty.maps.remove(key);
+            self.dirty.deleted_maps.insert(key.clone());
+        }
+        removed
+    }
+
+    pub fn insert_quest(&mut self, key: Key, source: QuestSource) {
+        self.quests.insert(key.clone(), source);
+        self.mark_quest_dirty(&key);
+    }
+
+    pub fn remove_quest(&mut self, key: &Key) -> Option<QuestSource> {
+        let removed = self.quests.shift_remove(key);
+        if let Some(source) = &removed {
+            self.dirty.quests.remove(key);
+            let path = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
+            self.dirty.deleted_quests.insert(path);
+        }
+        removed
+    }
+
+    pub fn insert_passthrough(&mut self, relative: String, bytes: Vec<u8>) {
+        self.passthrough.insert(relative.clone(), bytes);
+        self.mark_passthrough_dirty(&relative);
+    }
+
+    pub fn remove_passthrough(&mut self, relative: &str) -> Option<Vec<u8>> {
+        let removed = self.passthrough.shift_remove(relative);
+        if removed.is_some() {
+            self.dirty.passthrough.remove(relative);
+            self.dirty.deleted_passthrough.insert(relative.to_owned());
+        }
+        removed
+    }
+
+    /// Loads a project from `root` through `fs`.
+    pub fn load(fs: &dyn Fs, root: &str) -> Result<Self, ProjectError> {
+        let manifest_path = join(root, MANIFEST_FILE);
+        let manifest_bytes = fs.read(&manifest_path)?;
+        let manifest_text = utf8(&manifest_path, &manifest_bytes)?;
+        let manifest = Manifest::from_toml(&manifest_text)?;
+
+        let schema_dir = join(root, SCHEMA_DIR);
+        let mut schema_entries: Vec<(String, String)> = Vec::new();
+        if fs.exists(&schema_dir)? {
+            for entry in fs.list_dir(&schema_dir)? {
+                if entry.is_dir || !entry.name.ends_with(".toml") {
+                    continue;
+                }
+                let table = entry.name.trim_end_matches(".toml").to_owned();
+                schema_entries.push((table, join(&schema_dir, &entry.name)));
+            }
+        }
+        schema_entries.sort_by(|left, right| {
+            let rank = |name: &str| {
+                presets::TABLE_NAMES
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .unwrap_or(usize::MAX)
+            };
+            rank(&left.0)
+                .cmp(&rank(&right.0))
+                .then_with(|| left.0.cmp(&right.0))
+        });
+        let known_tables: Vec<String> = schema_entries
+            .iter()
+            .map(|(table, _)| table.clone())
+            .chain(std::iter::once("maps".to_owned()))
+            .chain(std::iter::once("quests".to_owned()))
+            .collect();
+        let known_refs: Vec<&str> = known_tables.iter().map(String::as_str).collect();
+
+        let mut schemas = IndexMap::new();
+        let mut schema_files = IndexMap::new();
+        for (table, path) in schema_entries {
+            let bytes = fs.read(&path)?;
+            let source = utf8(&path, &bytes)?;
+            let schema = Schema::parse(&path, &source, &known_refs).map_err(|errors| {
+                ProjectError::Schema {
+                    path: path.clone(),
+                    message: errors.to_string(),
+                }
+            })?;
+            let schema_table = schema.table.clone();
+            schemas.insert(table, schema);
+            schema_files.insert(schema_table, bytes);
+        }
+
+        let lock_path = join(root, LOCK_FILE);
+        let lock = if fs.exists(&lock_path)? {
+            let bytes = fs.read(&lock_path)?;
+            let text = utf8(&lock_path, &bytes)?;
+            IdLock::from_toml(&text)?
+        } else {
+            IdLock::new()
+        };
+
+        let mut tables = IndexMap::new();
+        let mut attached = IndexMap::new();
+        for schema in schemas.values() {
+            if schema.attach_to.is_some() {
+                attached.insert(schema.table.clone(), IndexMap::<Key, Vec<Record>>::new());
+            } else {
+                tables.insert(schema.table.clone(), IndexMap::new());
+            }
+        }
+
+        let mut jobs = Vec::new();
+        // Records of normal tables.
+        for schema in schemas.values() {
+            if schema.attach_to.is_some() {
+                continue;
+            }
+            let dir = join(root, &schema.table);
+            if !fs.exists(&dir)? {
+                continue;
+            }
+            for entry in fs.list_dir(&dir)? {
+                if entry.is_dir || !entry.name.ends_with(".toml") {
+                    continue;
+                }
+                let stem = entry.name.trim_end_matches(".toml");
+                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
+                    path: join(&dir, &entry.name),
+                    message: format!("invalid record key: {error}"),
+                })?;
+                let path = join(&dir, &entry.name);
+                jobs.push(Job {
+                    kind: JobKind::Record {
+                        table: schema.table.clone(),
+                        key,
+                    },
+                    path,
+                });
+            }
+        }
+        // Standalone/orphan records of attached tables (normally absent).
+        for schema in schemas.values() {
+            if schema.attach_to.is_none() {
+                continue;
+            }
+            let dir = join(root, &schema.table);
+            if !fs.exists(&dir)? {
+                continue;
+            }
+            for entry in fs.list_dir(&dir)? {
+                if entry.is_dir || !entry.name.ends_with(".toml") {
+                    continue;
+                }
+                let stem = entry.name.trim_end_matches(".toml");
+                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
+                    path: join(&dir, &entry.name),
+                    message: format!("invalid record key: {error}"),
+                })?;
+                let path = join(&dir, &entry.name);
+                jobs.push(Job {
+                    kind: JobKind::OrphanRecord {
+                        table: schema.table.clone(),
+                        key,
+                    },
+                    path,
+                });
+            }
+        }
+        // Maps.
+        let maps_dir = join(root, MAPS_DIR);
+        if fs.exists(&maps_dir)? {
+            for entry in fs.list_dir(&maps_dir)? {
+                if entry.is_dir || !entry.name.ends_with(".toml") {
+                    continue;
+                }
+                let stem = entry.name.trim_end_matches(".toml");
+                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
+                    path: join(&maps_dir, &entry.name),
+                    message: format!("invalid map key: {error}"),
+                })?;
+                jobs.push(Job {
+                    kind: JobKind::Map { key },
+                    path: join(&maps_dir, &entry.name),
+                });
+            }
+        }
+        // Quests.
+        let quests_dir = join(root, QUESTS_DIR);
+        if fs.exists(&quests_dir)? {
+            for entry in fs.list_dir(&quests_dir)? {
+                if entry.is_dir {
+                    continue;
+                }
+                let path = join(&quests_dir, &entry.name);
+                let Some((stem, extension)) = entry.name.rsplit_once('.') else {
+                    continue;
+                };
+                let Some(dialect) = QuestDialect::from_extension(extension) else {
+                    continue;
+                };
+                let key = Key::new(stem).map_err(|error| ProjectError::Parse {
+                    path: path.clone(),
+                    message: format!("invalid quest key: {error}"),
+                })?;
+                jobs.push(Job {
+                    kind: JobKind::Quest { key, dialect },
+                    path,
+                });
+            }
+        }
+        // Passthrough tree.
+        let passthrough_dir = join(root, PASSTHROUGH_DIR);
+        let mut passthrough_jobs = Vec::new();
+        collect_passthrough(fs, &passthrough_dir, "", &mut passthrough_jobs)?;
+        for (relative, path) in passthrough_jobs {
+            jobs.push(Job {
+                kind: JobKind::Passthrough { relative },
+                path,
+            });
+        }
+        jobs.sort_by(|left, right| left.path.cmp(&right.path));
+
+        let results = run_jobs(fs, &schemas, &jobs);
+        let mut maps = IndexMap::new();
+        let mut quests = IndexMap::new();
+        let mut passthrough = IndexMap::new();
+        for (job, result) in jobs.iter().zip(results) {
+            let parsed = result.map_err(|message| ProjectError::Parse {
+                path: job.path.clone(),
+                message,
+            })?;
+            match parsed {
+                ParsedJob::Record {
+                    table,
+                    key,
+                    record,
+                    attached_records,
+                } => {
+                    tables.entry(table).or_default().insert(key.clone(), record);
+                    for (attached_table, records) in attached_records {
+                        if records.is_empty() {
+                            continue;
+                        }
+                        attached
+                            .entry(attached_table)
+                            .or_default()
+                            .entry(key.clone())
+                            .or_default()
+                            .extend(records);
+                    }
+                }
+                ParsedJob::OrphanRecord { table, key, record } => {
+                    tables.entry(table).or_default().insert(key, record);
+                }
+                ParsedJob::Map { key, map } => {
+                    maps.insert(key, *map);
+                }
+                ParsedJob::Quest { key, source } => {
+                    quests.insert(key, source);
+                }
+                ParsedJob::Passthrough { relative, bytes } => {
+                    passthrough.insert(relative, bytes);
+                }
+            }
+        }
+
+        Ok(Self {
+            manifest,
+            schemas,
+            tables,
+            attached,
+            maps,
+            quests,
+            passthrough,
+            lock,
+            schema_files,
+            dirty: Dirty::default(),
+        })
+    }
+
+    /// Saves only dirty items to `root` through `fs`, comparing bytes before
+    /// writing and deleting files of removed records/maps/quests/files.
+    pub fn save(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
+        let dirty = self.dirty.clone();
+        if !root.is_empty() {
+            fs.create_dir_all(root)?;
+        }
+
+        for table in &dirty.schemas {
+            if let Some(bytes) = self.schema_files.get(table) {
+                let path = join(root, &format!("{SCHEMA_DIR}/{table}.toml"));
+                write_if_changed(fs, &path, bytes)?;
+            }
+        }
+        if dirty.manifest {
+            let text = self.manifest.to_toml();
+            write_if_changed(fs, &join(root, MANIFEST_FILE), text.as_bytes())?;
+        }
+        if dirty.lock {
+            let text = self.lock.to_toml();
+            write_if_changed(fs, &join(root, LOCK_FILE), text.as_bytes())?;
+        }
+
+        for (table, key) in &dirty.records {
+            if dirty
+                .deleted_records
+                .contains(&(table.clone(), key.clone()))
+            {
+                continue;
+            }
+            let Some(schema) = self.schemas.get(table) else {
+                continue;
+            };
+            let Some(record) = self.tables.get(table).and_then(|records| records.get(key)) else {
+                continue;
+            };
+            let bytes = if schema.attach_to.is_none() {
+                let attached_schemas = self.attached_schemas(table);
+                let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
+                    .iter()
+                    .map(|attached_schema| {
+                        let records = self
+                            .attached
+                            .get(&attached_schema.table)
+                            .and_then(|owners| owners.get(key))
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        (*attached_schema, records)
+                    })
+                    .collect();
+                record_to_toml(schema, record, &attached_lists).into_bytes()
+            } else {
+                record_to_toml(schema, record, &[]).into_bytes()
+            };
+            let path = join(root, &format!("{table}/{key}.toml"));
+            write_if_changed(fs, &path, &bytes)?;
+        }
+        for (table, key) in &dirty.deleted_records {
+            let path = join(root, &format!("{table}/{key}.toml"));
+            delete_if_exists(fs, &path)?;
+        }
+
+        for key in &dirty.maps {
+            if let Some(map) = self.maps.get(key) {
+                let text = map.to_toml();
+                let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
+                write_if_changed(fs, &path, text.as_bytes())?;
+            }
+        }
+        for key in &dirty.deleted_maps {
+            let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
+            delete_if_exists(fs, &path)?;
+        }
+
+        for key in &dirty.quests {
+            if let Some(source) = self.quests.get(key) {
+                let text = crate::text::encode_cp1252(&source.text).map_err(|error| {
+                    ProjectError::Parse {
+                        path: format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                        message: error.to_string(),
+                    }
+                })?;
+                let path = join(
+                    root,
+                    &format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
+                );
+                write_if_changed(fs, &path, &text)?;
+            }
+        }
+        for relative in &dirty.deleted_quests {
+            delete_if_exists(fs, &join(root, relative))?;
+        }
+
+        for relative in &dirty.passthrough {
+            if let Some(bytes) = self.passthrough.get(relative) {
+                let path = join(root, &format!("{PASSTHROUGH_DIR}/{relative}"));
+                write_if_changed(fs, &path, bytes)?;
+            }
+        }
+        for relative in &dirty.deleted_passthrough {
+            let path = join(root, &format!("{PASSTHROUGH_DIR}/{relative}"));
+            delete_if_exists(fs, &path)?;
+        }
+
+        self.dirty = Dirty::default();
+        Ok(())
+    }
+}
+
+fn join(root: &str, relative: &str) -> String {
+    if root.is_empty() {
+        relative.to_owned()
+    } else {
+        format!("{root}/{relative}")
+    }
+}
+
+fn utf8(path: &str, bytes: &[u8]) -> Result<String, ProjectError> {
+    String::from_utf8(bytes.to_vec()).map_err(|error| ProjectError::Utf8 {
+        path: path.to_owned(),
+        message: error.to_string(),
+    })
+}
+
+fn write_if_changed(fs: &dyn Fs, path: &str, bytes: &[u8]) -> Result<(), ProjectError> {
+    if fs.exists(path)? && fs.read(path)? == bytes {
+        return Ok(());
+    }
+    if let Some(parent) = fs::parent_dir(path) {
+        fs.create_dir_all(parent)?;
+    }
+    fs.write(path, bytes)?;
+    Ok(())
+}
+
+fn delete_if_exists(fs: &dyn Fs, path: &str) -> Result<(), ProjectError> {
+    if fs.exists(path)? {
+        fs.remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn collect_passthrough(
+    fs: &dyn Fs,
+    dir: &str,
+    relative: &str,
+    out: &mut Vec<(String, String)>,
+) -> Result<(), ProjectError> {
+    if !fs.exists(dir)? {
+        return Ok(());
+    }
+    for entry in fs.list_dir(dir)? {
+        let child_path = join(dir, &entry.name);
+        let child_relative = if relative.is_empty() {
+            entry.name.clone()
+        } else {
+            format!("{relative}/{}", entry.name)
+        };
+        if entry.is_dir {
+            collect_passthrough(fs, &child_path, &child_relative, out)?;
+        } else {
+            out.push((child_relative, child_path));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct Job {
+    kind: JobKind,
+    path: String,
+}
+
+#[derive(Debug)]
+enum JobKind {
+    Record { table: String, key: Key },
+    OrphanRecord { table: String, key: Key },
+    Map { key: Key },
+    Quest { key: Key, dialect: QuestDialect },
+    Passthrough { relative: String },
+}
+
+#[derive(Debug)]
+enum ParsedJob {
+    Record {
+        table: String,
+        key: Key,
+        record: Record,
+        attached_records: Vec<(String, Vec<Record>)>,
+    },
+    OrphanRecord {
+        table: String,
+        key: Key,
+        record: Record,
+    },
+    Map {
+        key: Key,
+        map: Box<ProjectMap>,
+    },
+    Quest {
+        key: Key,
+        source: QuestSource,
+    },
+    Passthrough {
+        relative: String,
+        bytes: Vec<u8>,
+    },
+}
+
+fn parse_job(
+    fs: &dyn Fs,
+    schemas: &IndexMap<String, Schema>,
+    job: &Job,
+) -> Result<ParsedJob, String> {
+    match &job.kind {
+        JobKind::Record { table, key } => {
+            let schema = schemas
+                .get(table)
+                .ok_or_else(|| format!("unknown schema table `{table}`"))?;
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
+            let attached_schemas: Vec<&Schema> = schemas
+                .values()
+                .filter(|candidate| {
+                    candidate
+                        .attach_to
+                        .as_ref()
+                        .is_some_and(|attachment| attachment.table == *table)
+                })
+                .collect();
+            let (record, attached, _warnings) =
+                record_from_toml_with_owner_and_warnings(schema, key, &text, &attached_schemas)
+                    .map_err(|error| error.to_string())?;
+            Ok(ParsedJob::Record {
+                table: table.clone(),
+                key: key.clone(),
+                record,
+                attached_records: attached,
+            })
+        }
+        JobKind::OrphanRecord { table, key } => {
+            let schema = schemas
+                .get(table)
+                .ok_or_else(|| format!("unknown schema table `{table}`"))?;
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
+            let (record, _attached, _warnings) = record_from_toml_with_warnings(schema, &text, &[])
+                .map_err(|error| error.to_string())?;
+            Ok(ParsedJob::OrphanRecord {
+                table: table.clone(),
+                key: key.clone(),
+                record,
+            })
+        }
+        JobKind::Map { key } => {
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
+            let map = ProjectMap::from_toml(&text).map_err(|error| error.to_string())?;
+            Ok(ParsedJob::Map {
+                key: key.clone(),
+                map: Box::new(map),
+            })
+        }
+        JobKind::Quest { key, dialect } => {
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            Ok(ParsedJob::Quest {
+                key: key.clone(),
+                source: QuestSource {
+                    dialect: *dialect,
+                    text: decode_cp1252(&bytes),
+                },
+            })
+        }
+        JobKind::Passthrough { relative } => {
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            Ok(ParsedJob::Passthrough {
+                relative: relative.clone(),
+                bytes,
+            })
+        }
+    }
+}
+
+fn run_jobs(
+    fs: &dyn Fs,
+    schemas: &IndexMap<String, Schema>,
+    jobs: &[Job],
+) -> Vec<Result<ParsedJob, String>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        jobs.iter().map(|job| parse_job(fs, schemas, job)).collect()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        if jobs.is_empty() {
+            return Vec::new();
+        }
+        let threads = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .min(jobs.len());
+        let next = AtomicUsize::new(0);
+        let slots: Vec<Mutex<Option<Result<ParsedJob, String>>>> =
+            jobs.iter().map(|_| Mutex::new(None)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= jobs.len() {
+                            break;
+                        }
+                        let result = parse_job(fs, schemas, &jobs[index]);
+                        let mut slot = slots[index]
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        *slot = Some(result);
+                    }
+                });
+            }
+        });
+        slots
+            .into_iter()
+            .map(|slot| {
+                slot.into_inner()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .unwrap_or_else(|| Err("load worker produced no result".to_owned()))
+            })
+            .collect()
+    }
+}
+
+/// The `.gitignore` written into a new project.
+pub fn project_gitignore() -> &'static str {
+    ".DS_Store\nThumbs.db\n*.swp\n*~\n"
+}
+
+/// The `.gitattributes` written into a new project (D12).
+pub fn project_gitattributes() -> String {
+    format!("{}\n", idlock::gitattributes_line())
+}
+
+/// Writes a new project's manifest, schema copy, lock placeholder and git
+/// metadata files into `root` through `fs`.
+pub fn create_project_files(
+    fs: &dyn Fs,
+    root: &str,
+    manifest: &Manifest,
+) -> Result<(), ProjectError> {
+    if !presets::preset_names().contains(&manifest.preset.as_str()) {
+        return Err(ProjectError::UnknownPreset {
+            preset: manifest.preset.clone(),
+        });
+    }
+    if !TARGET_GAME_VERSIONS.contains(&manifest.target_game_version.as_str()) {
+        return Err(ProjectError::InvalidTargetGameVersion {
+            value: manifest.target_game_version.clone(),
+        });
+    }
+    if !root.is_empty() {
+        fs.create_dir_all(root)?;
+    }
+    let schema_dir = join(root, SCHEMA_DIR);
+    fs.create_dir_all(&schema_dir)?;
+    for (table, source) in presets::preset_sources(&manifest.preset) {
+        let path = join(&schema_dir, &format!("{table}.toml"));
+        write_if_changed(fs, &path, source.as_bytes())?;
+    }
+    write_if_changed(
+        fs,
+        &join(root, MANIFEST_FILE),
+        manifest.to_toml().as_bytes(),
+    )?;
+    write_if_changed(
+        fs,
+        &join(root, GITIGNORE_FILE),
+        project_gitignore().as_bytes(),
+    )?;
+    write_if_changed(
+        fs,
+        &join(root, GITATTRIBUTES_FILE),
+        project_gitattributes().as_bytes(),
+    )?;
+    let lock_path = join(root, LOCK_FILE);
+    if !fs.exists(&lock_path)? {
+        write_if_changed(fs, &lock_path, IdLock::new().to_toml().as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Builds a blank record for a schema (useful for placeholder exports).
+pub fn blank_record(schema: &Schema) -> Record {
+    default_record(schema)
+}
+
+#[cfg(test)]
+mod tests;

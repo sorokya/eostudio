@@ -425,6 +425,44 @@ impl<'a> Validator<'a> {
 
         let fields = self.build_fields(&raw.fields, "fields", &enums);
 
+        let id_fields: Vec<&Field> = fields
+            .iter()
+            .filter(|field| field.role(&Role::Id))
+            .collect();
+        if id_fields.len() > 1 {
+            let names = id_fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let span = id_fields[1].span.clone().unwrap_or(0..0);
+            self.error(
+                span,
+                format!("fields.{}", id_fields[1].name),
+                SchemaErrorKind::MultipleIdFields { fields: names },
+            );
+        }
+        if let Some(field) = id_fields.first() {
+            if !matches!(field.ty, FieldType::Int { .. }) {
+                self.error(
+                    field.span.clone().unwrap_or(0..0),
+                    format!("fields.{}", field.name),
+                    SchemaErrorKind::IdFieldNotInt {
+                        field: field.name.clone(),
+                    },
+                );
+            }
+            if raw.attach_to.is_some() {
+                self.error(
+                    field.span.clone().unwrap_or(0..0),
+                    format!("fields.{}", field.name),
+                    SchemaErrorKind::IdFieldAttached {
+                        field: field.name.clone(),
+                    },
+                );
+            }
+        }
+
         let mut attach_to = None;
         if let Some(target) = &raw.attach_to {
             let table = target.get_ref().clone();

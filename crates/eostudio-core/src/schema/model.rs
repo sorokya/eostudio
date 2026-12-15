@@ -67,6 +67,12 @@ impl Schema {
     pub fn enum_def(&self, name: &str) -> Option<&EnumDef> {
         self.enums.get(name)
     }
+
+    /// The top-level field holding the record's own numeric id, if the schema
+    /// declares one with the `id` role.
+    pub fn id_field(&self) -> Option<&Field> {
+        self.fields.iter().find(|field| field.role(&Role::Id))
+    }
 }
 
 /// An attached table stored inside records of the owning table.
@@ -173,6 +179,10 @@ pub enum Role {
     ItemType,
     EquipSlot,
     Owner,
+    /// The field holds the record's own numeric id (for example a shop's
+    /// behaviour id). Such a field is omitted from record TOML; the id lock
+    /// supplies it on export.
+    Id,
     Stat(Stat),
 }
 
@@ -225,6 +235,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "item_type",
     "equip_slot",
     "owner",
+    "id",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -245,6 +256,7 @@ impl Role {
             "item_type" => Some(Self::ItemType),
             "equip_slot" => Some(Self::EquipSlot),
             "owner" => Some(Self::Owner),
+            "id" => Some(Self::Id),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -273,6 +285,7 @@ impl fmt::Display for Role {
             Self::ItemType => f.write_str("item_type"),
             Self::EquipSlot => f.write_str("equip_slot"),
             Self::Owner => f.write_str("owner"),
+            Self::Id => f.write_str("id"),
             Self::Stat(stat) => write!(f, "stats.{}", stat.as_str()),
         }
     }

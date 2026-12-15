@@ -554,6 +554,14 @@ fn parse_record(
             Some(raw) => parse_field_value(
                 field, fields, raw, table, schema, source, section, &path, warnings,
             )?,
+            None if field.role(&Role::Id) => {
+                // Own-id fields are not stored in record TOML; the id lock
+                // supplies them on export.
+                defaults
+                    .get(&field.name)
+                    .cloned()
+                    .unwrap_or_else(|| base_default_for_field(field, schema))
+            }
             None => {
                 warnings.push(RecordTomlWarning {
                     path: path.clone(),
@@ -949,6 +957,12 @@ fn base_default_for_field(field: &Field, schema: &Schema) -> Value {
     default_for_type(&field.ty, schema)
 }
 
+/// Builds the blank/default record for a schema, including default reference
+/// values (`Value::Ref(RefValue::None)` for reference fields).
+pub fn default_record(schema: &Schema) -> Record {
+    default_record_for_fields(&schema.fields, schema)
+}
+
 fn default_record_for_fields(fields: &[Field], schema: &Schema) -> Record {
     let mut record = Record::new();
     for field in fields {
@@ -1112,7 +1126,7 @@ fn emit_record_lines(
 ) {
     let defaults = default_record_for_fields(fields, schema);
     for field in fields {
-        if skip == Some(field.name.as_str()) {
+        if skip == Some(field.name.as_str()) || field.role(&Role::Id) {
             continue;
         }
         let owned;

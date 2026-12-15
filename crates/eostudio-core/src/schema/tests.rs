@@ -58,7 +58,7 @@ fn parses_and_validates_the_docs_example() {
     );
     assert_eq!(
         schema.field("behavior_id").expect("field").roles,
-        vec![Role::BehaviorId]
+        vec![Role::BehaviorId, Role::Id]
     );
     assert_eq!(
         schema.field("class_requirement").expect("field").reference,
@@ -1113,4 +1113,83 @@ items = [{ encoding = "short" }]
 
     let bad = errors(&source.replace("count = 3", "count = 4"), &["test"]);
     assert!(has_kind(&bad, "fixed_array_count_mismatch"), "{bad:?}");
+}
+
+#[test]
+fn id_role_validation() {
+    let base = r#"
+table = "shops"
+
+[[fields]]
+name = "id"
+type = "int"
+min = 0
+max = 64008
+roles = ["id"]
+"#;
+    let schema = parse(base, &["shops"]).expect("single id field validates");
+    assert_eq!(
+        schema.id_field().map(|field| field.name.as_str()),
+        Some("id")
+    );
+
+    let two = format!(
+        "{base}\n[[fields]]\nname = \"other\"\ntype = \"int\"\nmin = 0\nmax = 10\nroles = [\"id\"]\n"
+    );
+    let errors_two = errors(&two, &["shops"]);
+    assert!(
+        has_kind(&errors_two, "multiple_id_fields"),
+        "{errors_two:?}"
+    );
+
+    let not_int = r#"
+table = "shops"
+
+[[fields]]
+name = "id"
+type = "string"
+max_length = 10
+roles = ["id"]
+"#;
+    let errors_type = errors(not_int, &["shops"]);
+    assert!(
+        has_kind(&errors_type, "id_field_not_int"),
+        "{errors_type:?}"
+    );
+
+    let attached = r#"
+table = "drops"
+attach_to = "npcs"
+owner_field = "npc_id"
+
+[[fields]]
+name = "npc_id"
+type = "int"
+min = 0
+max = 64008
+roles = ["owner"]
+
+[[fields]]
+name = "id"
+type = "int"
+min = 0
+max = 64008
+roles = ["id"]
+"#;
+    let errors_attached = errors(attached, &["npcs", "drops"]);
+    assert!(
+        has_kind(&errors_attached, "id_field_attached"),
+        "{errors_attached:?}"
+    );
+
+    for preset in super::presets::preset_names() {
+        for table in ["shops", "skill_masters", "inns"] {
+            let schema = super::presets::load_table(preset, table).expect("preset table");
+            assert_eq!(
+                schema.id_field().map(|field| field.name.as_str()),
+                Some("behavior_id"),
+                "{preset} {table} should mark behavior_id with the id role"
+            );
+        }
+    }
 }

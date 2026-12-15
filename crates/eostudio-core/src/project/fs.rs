@@ -1,0 +1,289 @@
+//! The filesystem abstraction used by project load/save (M1.7).
+//!
+//! Paths are slash-separated strings rooted at the project directory (or any
+//! prefix the caller passes). The trait itself is wasm-clean: the native
+//! implementation lives in [`super::native_fs`], and [`MemoryFs`] is an
+//! in-memory implementation for tests.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+use thiserror::Error;
+
+/// One immediate child of a directory returned by [`Fs::list_dir`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub is_dir: bool,
+}
+
+/// An error from an [`Fs`] operation.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum FsError {
+    #[error("file not found: {path}")]
+    NotFound { path: String },
+    #[error("I/O error on {path}: {message}")]
+    Other { path: String, message: String },
+}
+
+impl FsError {
+    pub fn other(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::Other {
+            path: path.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn not_found(path: impl Into<String>) -> Self {
+        Self::NotFound { path: path.into() }
+    }
+
+    pub fn path(&self) -> &str {
+        match self {
+            Self::NotFound { path } | Self::Other { path, .. } => path,
+        }
+    }
+}
+
+/// File operations needed to load and save a project.
+pub trait Fs: Send + Sync {
+    fn read(&self, path: &str) -> Result<Vec<u8>, FsError>;
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError>;
+    fn create_dir_all(&self, path: &str) -> Result<(), FsError>;
+    fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError>;
+    fn exists(&self, path: &str) -> Result<bool, FsError>;
+    fn remove_file(&self, path: &str) -> Result<(), FsError>;
+}
+
+fn normalize(path: &str) -> String {
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+fn parent(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some((head, _)) => head,
+        None => "",
+    }
+}
+
+#[derive(Default)]
+struct MemoryState {
+    files: BTreeMap<String, Vec<u8>>,
+    dirs: BTreeSet<String>,
+    writes: u64,
+}
+
+/// An in-memory [`Fs`] with a write counter, used by tests.
+///
+/// Later writes to the same path overwrite earlier bytes and each call to
+/// [`Fs::write`] increments the counter, even if the bytes are unchanged; the
+/// project saver avoids calling `write` unless the bytes differ.
+pub struct MemoryFs {
+    state: Mutex<MemoryState>,
+}
+
+impl Default for MemoryFs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MemoryFs {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(MemoryState::default()),
+        }
+    }
+
+    /// Total number of [`Fs::write`] calls made on this filesystem.
+    pub fn write_count(&self) -> u64 {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.writes
+    }
+
+    /// Returns a snapshot of all stored files, keyed by normalised path.
+    pub fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.files.clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+fn is_dir_in(state: &MemoryState, path: &str) -> bool {
+    if path.is_empty() {
+        return true;
+    }
+    if state.dirs.contains(path) {
+        return true;
+    }
+    if state.files.contains_key(path) {
+        return false;
+    }
+    let prefix = format!("{path}/");
+    state.files.keys().any(|key| key.starts_with(&prefix))
+        || state.dirs.iter().any(|key| key.starts_with(&prefix))
+}
+
+impl Fs for MemoryFs {
+    fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
+        let key = normalize(path);
+        let state = self.lock();
+        state
+            .files
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| FsError::not_found(path))
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FsError> {
+        let key = normalize(path);
+        if key.is_empty() {
+            return Err(FsError::other(path, "cannot write to the root path"));
+        }
+        let mut state = self.lock();
+        if is_dir_in(&state, &key) && !state.files.contains_key(&key) {
+            return Err(FsError::other(path, "path is a directory"));
+        }
+        state.files.insert(key, bytes.to_vec());
+        state.writes += 1;
+        Ok(())
+    }
+
+    fn create_dir_all(&self, path: &str) -> Result<(), FsError> {
+        let key = normalize(path);
+        let mut state = self.lock();
+        if !key.is_empty() {
+            state.dirs.insert(key);
+        }
+        Ok(())
+    }
+
+    fn list_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+        let dir = normalize(path);
+        let state = self.lock();
+        if !is_dir_in(&state, &dir) {
+            return Err(FsError::not_found(path));
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        let mut children: BTreeMap<String, bool> = BTreeMap::new();
+        for key in state.files.keys() {
+            let Some(rest) = key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if rest.is_empty() {
+                continue;
+            }
+            match rest.split_once('/') {
+                Some((name, _)) => {
+                    children.insert(name.to_owned(), true);
+                }
+                None => {
+                    children.insert(rest.to_owned(), false);
+                }
+            }
+        }
+        for key in &state.dirs {
+            let Some(rest) = key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if rest.is_empty() {
+                continue;
+            }
+            let name = rest.split('/').next().unwrap_or(rest);
+            children.insert(name.to_owned(), true);
+        }
+        Ok(children
+            .into_iter()
+            .map(|(name, is_dir)| DirEntry { name, is_dir })
+            .collect())
+    }
+
+    fn exists(&self, path: &str) -> Result<bool, FsError> {
+        let key = normalize(path);
+        let state = self.lock();
+        Ok(state.files.contains_key(&key) || is_dir_in(&state, &key))
+    }
+
+    fn remove_file(&self, path: &str) -> Result<(), FsError> {
+        let key = normalize(path);
+        let mut state = self.lock();
+        if state.files.remove(&key).is_some() {
+            Ok(())
+        } else {
+            Err(FsError::not_found(path))
+        }
+    }
+}
+
+pub(crate) fn parent_dir(path: &str) -> Option<&str> {
+    let parent = parent(path);
+    (!parent.is_empty()).then_some(parent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_fs_read_write_dirs_and_listing() {
+        let fs = MemoryFs::new();
+        assert!(!fs.exists("a").unwrap());
+        fs.create_dir_all("a/b").unwrap();
+        fs.write("a/b/file.txt", b"one").unwrap();
+        fs.write("a/top.txt", b"two").unwrap();
+        assert!(fs.exists("a").unwrap());
+        assert!(fs.exists("a/b").unwrap());
+        assert_eq!(fs.read("a/b/file.txt").unwrap(), b"one");
+        assert_eq!(fs.write_count(), 2);
+
+        let entries = fs.list_dir("a").unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                DirEntry {
+                    name: "b".to_owned(),
+                    is_dir: true
+                },
+                DirEntry {
+                    name: "top.txt".to_owned(),
+                    is_dir: false
+                },
+            ]
+        );
+        assert_eq!(
+            fs.list_dir("a/b").unwrap(),
+            vec![DirEntry {
+                name: "file.txt".to_owned(),
+                is_dir: false
+            }]
+        );
+
+        fs.write("a/b/file.txt", b"changed").unwrap();
+        assert_eq!(fs.read("a/b/file.txt").unwrap(), b"changed");
+        assert_eq!(fs.write_count(), 3);
+        fs.remove_file("a/b/file.txt").unwrap();
+        assert!(!fs.exists("a/b/file.txt").unwrap());
+        assert!(matches!(
+            fs.remove_file("a/b/file.txt"),
+            Err(FsError::NotFound { .. })
+        ));
+        assert!(matches!(fs.read("missing"), Err(FsError::NotFound { .. })));
+    }
+}

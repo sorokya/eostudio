@@ -67,6 +67,10 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
 - `ref` — marks a reference field (the target table is in `ref`).
 - `npc_type`, `behavior_id`, `item_type`, `equip_slot`.
 - `owner` — the field holding an attached record's owning id.
+- `id` — the field holds the record's own numeric id (shop, skill master and inn
+  behaviour ids). At most one per table, must be an `int`, and is not allowed in
+  attached tables. Such a field is omitted from record TOML; the id lock supplies
+  it on export and the importer seeds the lock from it.
 - `stats.str`, `stats.intl`, `stats.wis`, `stats.agi`, `stats.con`,
   `stats.cha`.
 
@@ -195,7 +199,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-roles = ["behavior_id"]
+roles = ["behavior_id", "id"]
 label = "Behaviour id"
 group = "General"
 help = "Numeric id shared with the shop NPC's behaviour id."

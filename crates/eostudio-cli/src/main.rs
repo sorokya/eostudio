@@ -1,16 +1,22 @@
 //! Headless binary (DESIGN.md D22): import, export, validate, build and round-trip checks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock};
+use eostudio_core::project::{Manifest, NativeFs, Project, create_project_files};
+use eostudio_core::schema::presets;
 use eostudio_egf::{EgfInfo, ResourceKey};
 use eostudio_formats::edf::EdfEncoding;
+use eostudio_formats::emf::normalize_name_padding;
 use eostudio_formats::survey::{
     AudioDirSurvey, ClientSurvey, EhfSurvey, FileSurvey, FirstDiff, InputFile, ServerSurvey,
     TextFileSummary, survey_client, survey_server,
 };
+use eostudio_formats::vanilla::{self, VanillaFile};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -18,6 +24,13 @@ const USAGE: &str = "\
 usage: eostudio-cli <command> [options]
 
 commands:
+  new <dir> [--preset 0.3.x|0.0.28] [--name N]
+                                    create a new project
+  import vanilla <src_dir> <project_dir> [--preset P|--detect]
+                                    import a Vanilla server folder
+  export vanilla <project_dir> <out_dir>
+                                    export a project as a Vanilla server folder
+  roundtrip vanilla <src_dir>       import, save, load, export and compare byte for byte
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]
                                     git merge driver for ids.lock.toml
@@ -43,6 +56,80 @@ fn run() -> Result<()> {
         Some("-h" | "--help") | None => {
             println!("{USAGE}");
             Ok(())
+        }
+        Some("new") => {
+            let dir = args.next().context("new needs <dir>")?;
+            let mut preset = None;
+            let mut name = None;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--preset" => {
+                        preset = Some(args.next().context("--preset needs a value")?);
+                    }
+                    "--name" => {
+                        name = Some(args.next().context("--name needs a value")?);
+                    }
+                    other => bail!("unknown new option `{other}`"),
+                }
+            }
+            let preset = preset.unwrap_or_else(|| presets::DEFAULT_PRESET.to_owned());
+            new_project(Path::new(&dir), &preset, name.as_deref())
+        }
+        Some("import") => {
+            let format = args.next().context("import needs a format")?;
+            if format != "vanilla" {
+                bail!("unknown import format `{format}`");
+            }
+            let src = args.next().context("import vanilla needs <src_dir>")?;
+            let project = args.next().context("import vanilla needs <project_dir>")?;
+            let mut preset = None;
+            let mut detect = false;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--preset" => {
+                        preset = Some(args.next().context("--preset needs a value")?);
+                    }
+                    "--detect" => detect = true,
+                    other => bail!("unknown import option `{other}`"),
+                }
+            }
+            if preset.is_some() && detect {
+                bail!("--preset and --detect cannot be combined");
+            }
+            if let Some(preset) = &preset
+                && !presets::preset_names().contains(&preset.as_str())
+            {
+                bail!("unknown preset `{preset}`");
+            }
+            import_vanilla(
+                Path::new(&src),
+                Path::new(&project),
+                preset.as_deref(),
+                detect,
+            )
+        }
+        Some("export") => {
+            let format = args.next().context("export needs a format")?;
+            if format != "vanilla" {
+                bail!("unknown export format `{format}`");
+            }
+            let project = args.next().context("export vanilla needs <project_dir>")?;
+            let out = args.next().context("export vanilla needs <out_dir>")?;
+            if args.next().is_some() {
+                bail!("export vanilla takes <project_dir> <out_dir>");
+            }
+            export_vanilla(Path::new(&project), Path::new(&out))
+        }
+        Some("roundtrip") => {
+            let format = args.next().context("roundtrip needs a format")?;
+            if format != "vanilla" {
+                bail!("unknown roundtrip format `{format}`");
+            }
+            let src = args.next().context("roundtrip vanilla needs <src_dir>")?;
+            if args.next().is_some() {
+                bail!("roundtrip vanilla takes <src_dir>");
+            }
+            roundtrip_vanilla(Path::new(&src))
         }
         Some("survey") => {
             let server = args.next().context("survey needs <server_dir>")?;
@@ -103,6 +190,413 @@ fn read_lock(path: &Path, side: &str) -> Result<IdLock> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading {side} lock {}", path.display()))?;
     IdLock::from_toml(&text).with_context(|| format!("parsing {side} lock {}", path.display()))
+}
+
+fn git_available() -> bool {
+    Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> Result<()> {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .with_context(|| format!("running `git {}`", args.join(" ")))?;
+    if !status.success() {
+        bail!("`git {}` failed with {status}", args.join(" "));
+    }
+    Ok(())
+}
+
+fn init_git(dir: &Path) -> Result<()> {
+    if !git_available() {
+        eprintln!("warning: git is not on PATH; skipping git init and merge-driver configuration");
+        return Ok(());
+    }
+    run_git(dir, &["init", "-q"])?;
+    for (key, value) in idlock::git_config_entries() {
+        run_git(dir, &["config", "--local", key, value])?;
+    }
+    Ok(())
+}
+
+fn directory_is_empty(path: &Path) -> Result<bool> {
+    let mut entries =
+        std::fs::read_dir(path).with_context(|| format!("reading directory {}", path.display()))?;
+    Ok(entries.next().is_none())
+}
+
+fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
+    if !presets::preset_names().contains(&preset) {
+        bail!("unknown preset `{preset}`");
+    }
+    if dir.exists() {
+        if !dir.is_dir() {
+            bail!("{} is not a directory", dir.display());
+        }
+        if !directory_is_empty(dir)? {
+            bail!("{} is not empty", dir.display());
+        }
+    }
+    let name = name.map(str::to_owned).unwrap_or_else(|| {
+        dir.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "project".to_owned())
+    });
+    let manifest = Manifest::new(name, preset, preset);
+    let root = dir.to_string_lossy().into_owned();
+    create_project_files(&NativeFs, &root, &manifest)
+        .with_context(|| format!("writing new project in {}", dir.display()))?;
+    init_git(dir)?;
+    println!(
+        "created project `{}` in {} (preset {preset})",
+        manifest.name,
+        dir.display()
+    );
+    Ok(())
+}
+
+fn ensure_project(project_dir: &Path, preset: &str) -> Result<Project> {
+    if !project_dir.exists() {
+        new_project(project_dir, preset, None)?;
+    } else {
+        if !project_dir.is_dir() {
+            bail!("{} is not a directory", project_dir.display());
+        }
+        if directory_is_empty(project_dir)? {
+            new_project(project_dir, preset, None)?;
+        } else if !project_dir.join("eostudio.toml").exists() {
+            bail!(
+                "{} is not empty and is not an EO Studio project",
+                project_dir.display()
+            );
+        }
+    }
+    let root = project_dir.to_string_lossy().into_owned();
+    Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))
+}
+
+fn detect_vanilla_preset(files: &[InputFile]) -> Result<String> {
+    let all = presets::load_all();
+    let mut common: Option<BTreeSet<String>> = None;
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+    for file in files {
+        let path = file.path.replace('\\', "/");
+        let Some(rest) = path.strip_prefix("pub/") else {
+            continue;
+        };
+        if rest.contains('/') {
+            continue;
+        }
+        let Some(table) = vanilla::table_for_path(rest) else {
+            continue;
+        };
+        checked += 1;
+        let matched: BTreeSet<String> = eostudio_formats::codec::detect(&all, &file.bytes, table)
+            .into_iter()
+            .filter(|(_, layout)| layout == vanilla::VANILLA_LAYOUT)
+            .map(|(preset, _)| preset)
+            .collect();
+        if matched.is_empty() {
+            failures.push(path);
+        }
+        common = Some(match common {
+            None => matched,
+            Some(previous) => previous.intersection(&matched).cloned().collect(),
+        });
+    }
+    if checked == 0 {
+        bail!("no Vanilla pub files found to detect a preset");
+    }
+    let candidates = common.unwrap_or_default();
+    if candidates.is_empty() {
+        let detail = if failures.is_empty() {
+            String::new()
+        } else {
+            format!(" (failed to parse: {})", failures.join(", "))
+        };
+        bail!("no schema preset parses the Vanilla pub files cleanly{detail}");
+    }
+    if candidates.len() > 1 && candidates.contains(presets::DEFAULT_PRESET) {
+        eprintln!(
+            "note: presets {} all parse the pub files; using {}",
+            candidates.iter().cloned().collect::<Vec<_>>().join(", "),
+            presets::DEFAULT_PRESET
+        );
+        return Ok(presets::DEFAULT_PRESET.to_owned());
+    }
+    Ok(candidates
+        .into_iter()
+        .next()
+        .expect("candidates is non-empty"))
+}
+
+fn print_import_report(report: &vanilla::ImportReport) {
+    let counts = report
+        .counts
+        .iter()
+        .map(|(table, count)| format!("{table}={count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("counts: {counts}");
+    println!("passthrough files: {}", report.passthrough.len());
+    for path in &report.passthrough {
+        println!("  passthrough {path}");
+    }
+    println!("dangling refs: {}", report.dangling_refs.len());
+    for dangling in &report.dangling_refs {
+        println!(
+            "  dangling {}[{}].{} -> id {}",
+            dangling.table, dangling.key, dangling.path, dangling.id
+        );
+    }
+    println!("warnings: {}", report.warnings.len());
+    for warning in &report.warnings {
+        println!("  warning: {warning}");
+    }
+}
+
+fn import_vanilla(
+    src_dir: &Path,
+    project_dir: &Path,
+    preset_option: Option<&str>,
+    detect: bool,
+) -> Result<()> {
+    let files = read_directory(src_dir)
+        .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    let preset = if detect {
+        detect_vanilla_preset(&files)?
+    } else {
+        preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned()
+    };
+    let mut project = ensure_project(project_dir, &preset)?;
+    let vanilla_files: Vec<VanillaFile> = files
+        .iter()
+        .map(|file| VanillaFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+    let start = Instant::now();
+    let report = vanilla::import(&vanilla_files, &mut project)
+        .with_context(|| format!("importing {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+    let root = project_dir.to_string_lossy().into_owned();
+    let save_start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    let save_time = save_start.elapsed();
+    println!(
+        "imported {} files from {} into {} (preset {preset})",
+        files.len(),
+        src_dir.display(),
+        project_dir.display()
+    );
+    print_import_report(&report);
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn write_file_tree(root: &Path, files: &[VanillaFile]) -> Result<()> {
+    std::fs::create_dir_all(root)
+        .with_context(|| format!("creating directory {}", root.display()))?;
+    for file in files {
+        let path = root.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating directory {}", parent.display()))?;
+        }
+        std::fs::write(&path, &file.bytes)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn export_vanilla(project_dir: &Path, out_dir: &Path) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let load_start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let load_time = load_start.elapsed();
+    let export_start = Instant::now();
+    let files = vanilla::export(&mut project)
+        .with_context(|| format!("exporting project {}", project_dir.display()))?;
+    write_file_tree(out_dir, &files)?;
+    let export_time = export_start.elapsed();
+    println!(
+        "exported {} files from {} into {}",
+        files.len(),
+        project_dir.display(),
+        out_dir.display()
+    );
+    println!(
+        "timings: load {:.1} ms, export {:.1} ms",
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+struct TempRoot {
+    path: PathBuf,
+}
+
+impl TempRoot {
+    fn new(label: &str) -> Result<Self> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let counter = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "eostudio-cli-{label}-{}-{nanos}-{counter}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .with_context(|| format!("creating temp directory {}", path.display()))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn normalized_for_compare(path: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    if path.starts_with("maps/") && path.ends_with(".emf") {
+        normalize_name_padding(&mut out);
+    }
+    out
+}
+
+fn first_diff_offset(left: &[u8], right: &[u8]) -> Option<usize> {
+    let common = left.len().min(right.len());
+    for index in 0..common {
+        if left[index] != right[index] {
+            return Some(index);
+        }
+    }
+    (left.len() != right.len()).then_some(common)
+}
+
+fn roundtrip_vanilla(src_dir: &Path) -> Result<()> {
+    let source_files = read_directory(src_dir)
+        .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    let temp = TempRoot::new("roundtrip")?;
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out");
+    let root = project_dir.to_string_lossy().into_owned();
+    let preset = vanilla::DEFAULT_PRESET;
+    let mut project =
+        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let vanilla_files: Vec<VanillaFile> = source_files
+        .iter()
+        .map(|file| VanillaFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+
+    let start = Instant::now();
+    let report = vanilla::import(&vanilla_files, &mut project)
+        .with_context(|| format!("importing {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+
+    let start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .context("saving temp project")?;
+    let save_time = start.elapsed();
+
+    let start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root).context("loading temp project")?;
+    let load_time = start.elapsed();
+
+    let start = Instant::now();
+    let exported = vanilla::export(&mut project).context("exporting temp project")?;
+    write_file_tree(&out_dir, &exported)?;
+    let export_time = start.elapsed();
+
+    let exported_files = read_directory(&out_dir)?;
+    let source_map: BTreeMap<String, Vec<u8>> = source_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    let exported_map: BTreeMap<String, Vec<u8>> = exported_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    let mut paths: BTreeSet<String> = source_map.keys().cloned().collect();
+    paths.extend(exported_map.keys().cloned());
+
+    println!("| File | Status |");
+    println!("|---|---|");
+    let mut identical = 0usize;
+    let mut bad = 0usize;
+    for path in &paths {
+        let status = match (source_map.get(path), exported_map.get(path)) {
+            (Some(source), Some(exported)) => {
+                let left = normalized_for_compare(path, source);
+                let right = normalized_for_compare(path, exported);
+                match first_diff_offset(&left, &right) {
+                    None => {
+                        identical += 1;
+                        "identical".to_owned()
+                    }
+                    Some(offset) => {
+                        bad += 1;
+                        format!("differs at 0x{offset:x}")
+                    }
+                }
+            }
+            (Some(_), None) => {
+                bad += 1;
+                "missing".to_owned()
+            }
+            (None, Some(_)) => {
+                bad += 1;
+                "extra".to_owned()
+            }
+            (None, None) => continue,
+        };
+        println!("| {path} | {status} |");
+    }
+    println!();
+    println!(
+        "files: {} total, {identical} identical, {bad} differing/missing/extra; imported counts: {}",
+        paths.len(),
+        report
+            .counts
+            .iter()
+            .map(|(table, count)| format!("{table}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms, load {:.1} ms, export {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0,
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    if bad > 0 {
+        bail!("roundtrip failed: {bad} file(s) differ, are missing or are extra");
+    }
+    Ok(())
 }
 
 fn survey(server_dir: &Path, client_dir: &Path) -> Result<()> {

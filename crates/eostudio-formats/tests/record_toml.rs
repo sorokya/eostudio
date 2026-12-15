@@ -5,7 +5,7 @@ use eostudio_core::record::{
     Record, RefValue, Value, ids_to_refs, record_from_toml, record_from_toml_with_owner,
     record_to_toml, refs_to_ids,
 };
-use eostudio_core::schema::{Schema, presets};
+use eostudio_core::schema::{Role, Schema, presets};
 use eostudio_formats::codec::{decode, encode};
 use eostudio_formats::emf::Emf;
 
@@ -141,6 +141,7 @@ fn every_0028_pub_record_toml_round_trips() {
             continue;
         };
         let mut converted_records = Vec::with_capacity(records.len());
+        let defaults = eostudio_core::record::default_record(schema);
         for (index, record) in records.iter().enumerate() {
             let with_refs = ids_to_refs(record, schema, &lookup_to_key);
             converted_records.push(with_refs.clone());
@@ -149,8 +150,18 @@ fn every_0028_pub_record_toml_round_trips() {
             let (loaded, attached) = record_from_toml(schema, &text, &[])
                 .unwrap_or_else(|error| panic!("{} record {index}: {error}\n{text}", schema.table));
             assert!(attached.is_empty());
+            // Own-id fields are omitted from record TOML; the id lock supplies
+            // them on export, so a loaded record carries the schema default.
+            let mut expected = with_refs.clone();
+            for field in &schema.fields {
+                if field.role(&Role::Id)
+                    && let Some(value) = defaults.get(&field.name)
+                {
+                    expected.insert(field.name.clone(), value.clone());
+                }
+            }
             assert_eq!(
-                loaded, with_refs,
+                loaded, expected,
                 "{} record {index} differs after load\n{text}",
                 schema.table
             );

@@ -180,6 +180,12 @@ pub enum SchemaErrorKind {
     OwnerFieldNotInt { field: String },
     #[error("attach_to requires an owner field (set owner_field or an `owner` role)")]
     MissingOwnerField,
+    #[error("table declares more than one `id` field: {fields}")]
+    MultipleIdFields { fields: String },
+    #[error("field `{field}` has the `id` role but is not an int field")]
+    IdFieldNotInt { field: String },
+    #[error("field `{field}` cannot have the `id` role in an attached table")]
+    IdFieldAttached { field: String },
 }
 
 impl SchemaErrorKind {
@@ -213,6 +219,9 @@ impl SchemaErrorKind {
             Self::InvalidLayout { .. } => "invalid_layout",
             Self::OwnerFieldNotInt { .. } => "owner_field_not_int",
             Self::MissingOwnerField => "missing_owner_field",
+            Self::MultipleIdFields { .. } => "multiple_id_fields",
+            Self::IdFieldNotInt { .. } => "id_field_not_int",
+            Self::IdFieldAttached { .. } => "id_field_attached",
         }
     }
 }
