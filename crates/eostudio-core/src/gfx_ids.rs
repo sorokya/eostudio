@@ -1,0 +1,219 @@
+//! Graphic resource-id formulas for schema `graphic:<file>` roles (M3 A2).
+//!
+//! EO Studio stores a record's graphic field as the value read from the pub
+//! file, and the client derives one or more resource ids in an EGF from that
+//! value. The formulas differ per graphics library; every one below is derived
+//! from the 0.3.29K client source in `eo-verity/client/game-0.3.29k/`, with the
+//! relevant lines cited on each function.
+//!
+//! A graphic value of `0` means "no graphic" and always yields `None` (no
+//! resource ids). Arithmetic is checked, so out-of-range values also yield
+//! `None` instead of wrapping.
+//!
+//! The schema presets declare exactly four `graphic:<file>` roles:
+//! `items` -> `gfx023`, `npcs` -> `gfx021`, and `spells` -> `gfx025` (icon) and
+//! `gfx024` (effect). The `0.0.28` and `0.3.x` presets agree on all four.
+
+/// The items graphics library (`GfxLibrary_MapItems = 23`;
+/// `Fileprotection.h:48`).
+pub const GFX_ITEMS: &str = "gfx023";
+/// The NPC sprites graphics library (`GfxLibrary_Npcs = 21`;
+/// `Fileprotection.h:46`).
+pub const GFX_NPCS: &str = "gfx021";
+/// The spell-effect graphics library (`GfxLibrary_Effects = 24`;
+/// `Fileprotection.h:49`).
+pub const GFX_EFFECTS: &str = "gfx024";
+/// The spell-icon graphics library (`GfxLibrary_MapIcons = 25`;
+/// `Fileprotection.h:50`).
+pub const GFX_ICONS: &str = "gfx025";
+
+fn checked_resource(value: i64, scale: i64, offset: i64) -> Option<u32> {
+    if value <= 0 {
+        return None;
+    }
+    let resource = value.checked_mul(scale)?.checked_add(offset)?;
+    u32::try_from(resource).ok()
+}
+
+/// Resource id of an item's ground (map) graphic in `gfx023`.
+///
+/// The client's `ItemValues::GetGraphic` returns the raw EIF `graphic` value
+/// (`Itemvalues.cpp:352-357`); map-item drawing subtracts one
+/// (`TMainForm.cpp:1660`: `item_graphic = GetGraphic(item_id) - 1`) and
+/// `ItemGraphics` loads `2 * graphic_id + 101` (`Gfx_mapitems.cpp:83`), where
+/// `graphic_id` is that zero-based wrapper id. Therefore, for the raw record
+/// value `g`: `2 * (g - 1) + 101 = 2 * g + 99`.
+pub fn item_ground_graphic(graphic: i64) -> Option<u32> {
+    checked_resource(graphic, 2, 99)
+}
+
+/// Resource id of an item's inventory icon in `gfx023`.
+///
+/// Inventory/sub-item drawing also subtracts one from the raw EIF graphic
+/// (`Ctrl_inventory.cpp:2074`; `Gfx_interface.cpp:2474`) and
+/// `ItemGraphics` loads `2 * graphic_id + 102` for sub-items
+/// (`Gfx_mapitems.cpp:123,220`). For the raw record value `g`:
+/// `2 * (g - 1) + 102 = 2 * g + 100`.
+pub fn item_inventory_icon(graphic: i64) -> Option<u32> {
+    checked_resource(graphic, 2, 100)
+}
+
+/// Resource id of an NPC's first standing frame in `gfx021`.
+///
+/// `Gfx_mapnpcs.cpp:243` computes `resource_id = 40 * graphic_id + 61` from
+/// the raw ENF `graphic` value (`Npcs::AddNpc` accepts 1-based graphics,
+/// `Sys_npcs.cpp:839-842`). The first front frame (frame 0) is loaded from
+/// that exact resource id (`Gfx_mapnpcs.cpp:78,253`), and standing NPCs facing
+/// down or right draw the front sheet's frame 0 (`Gfx_global_npcs.cpp:167-180`;
+/// right is mirrored from the same frame). There is no subtract-one here.
+pub fn npc_standing_frame(graphic: i64) -> Option<u32> {
+    checked_resource(graphic, 40, 61)
+}
+
+/// Resource id of a spell's icon in `gfx025`.
+///
+/// `SkillValues` reads the raw ESF `icon` field (`Skillvalues.cpp:164`), and
+/// the interface requests it directly with `GetGraphic(skill->icon)`
+/// (`Gfx_interface.cpp:2309,2391`; `Gfx_game.cpp:2291,2296`). `IconGraphics`
+/// loads resource `graphic_id + 100` (`Gfx_mapicons.cpp:60`), so the formula is
+/// `icon + 100`. (The resource is a two-frame 34x32 sheet; `Gfx_icon.cpp:33-43`
+/// picks the frames.)
+pub fn spell_icon(graphic: i64) -> Option<u32> {
+    checked_resource(graphic, 1, 100)
+}
+
+/// Base resource id (layer 0) of a spell effect's first frame in `gfx024`.
+///
+/// `SkillValues` reads the raw ESF `graphic` field (`Skillvalues.cpp:165`);
+/// spell casts pass `graphic - 1` as the effect id (`Packetproces.cpp:1722`,
+/// `1749`, `1774`). `EffectGraphics` loads the three layers starting at
+/// `3 * graphic_id + 101` (`Gfx_mapeffects.cpp:60`), where `graphic_id` is that
+/// zero-based effect id (`Gfx_effect.cpp:72` confirms
+/// `effect_index = (base_resource_id - 101) / 3`). For the raw record value
+/// `g`: `3 * (g - 1) + 101 = 3 * g + 98`. The first frame of the layer is at
+/// the sheet's left edge (`Gfx_effect.cpp:39-59`).
+pub fn spell_effect_first_frame(graphic: i64) -> Option<u32> {
+    checked_resource(graphic, 3, 98)
+}
+
+/// The three consecutive layer resources of a spell effect in `gfx024`:
+/// base, blended and solid (`Gfx_effect.cpp:71-107`).
+///
+/// Not every effect enables all three layers; the magic mapper's
+/// `base_layer`/`blend_layer`/`solid_layer` flags decide which are loaded
+/// (`Gfx_effect.cpp:79-81`). A caller that needs the first present layer can
+/// probe these ids in order.
+pub fn spell_effect_layers(graphic: i64) -> Option<[u32; 3]> {
+    let base = spell_effect_first_frame(graphic)?;
+    Some([base, base.checked_add(1)?, base.checked_add(2)?])
+}
+
+/// All resource ids a `graphic:<file>` role value resolves to in its library.
+///
+/// - `gfx023` (items): inventory icon, then ground graphic.
+/// - `gfx021` (NPCs): the standing down/right frame.
+/// - `gfx025` (spell icons): the icon resource.
+/// - `gfx024` (spell effects): the three layer resources (base, blend, solid).
+///
+/// Graphic value `0` (or a negative/overflowing value) returns an empty vector.
+/// An unknown `graphic:<file>` has no known EO formula and also returns empty;
+/// callers should show the table's generic icon instead of guessing.
+pub fn resource_ids(gfx_file: &str, graphic: i64) -> Vec<u32> {
+    match gfx_file {
+        GFX_ITEMS => [item_inventory_icon(graphic), item_ground_graphic(graphic)]
+            .into_iter()
+            .flatten()
+            .collect(),
+        GFX_NPCS => npc_standing_frame(graphic).into_iter().collect(),
+        GFX_ICONS => spell_icon(graphic).into_iter().collect(),
+        GFX_EFFECTS => spell_effect_layers(graphic)
+            .map(|layers| layers.to_vec())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// The single resource id to use as a record's thumbnail for a
+/// `graphic:<file>` role value, or `None` when there is no graphic or no
+/// formula for the library.
+///
+/// Items use their inventory icon, NPCs their standing frame, spell icons
+/// their icon, and spell effects their base layer.
+pub fn icon_resource(gfx_file: &str, graphic: i64) -> Option<u32> {
+    match gfx_file {
+        GFX_ITEMS => item_inventory_icon(graphic),
+        GFX_NPCS => npc_standing_frame(graphic),
+        GFX_ICONS => spell_icon(graphic),
+        GFX_EFFECTS => spell_effect_first_frame(graphic),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_formulas_match_the_client_pair() {
+        assert_eq!(item_inventory_icon(0), None);
+        assert_eq!(item_ground_graphic(0), None);
+        assert_eq!(item_inventory_icon(-1), None);
+
+        // Dagger (raw EIF graphic 38) owns resources 175 (map) and 176
+        // (inventory); Gold (35) owns 169 and 170 in the 0.0.28 test data.
+        assert_eq!(item_ground_graphic(35), Some(169));
+        assert_eq!(item_inventory_icon(35), Some(170));
+        assert_eq!(item_ground_graphic(38), Some(175));
+        assert_eq!(item_inventory_icon(38), Some(176));
+        assert_eq!(item_inventory_icon(474), Some(1048));
+    }
+
+    #[test]
+    fn npc_standing_frame_formula() {
+        assert_eq!(npc_standing_frame(0), None);
+        assert_eq!(npc_standing_frame(-1), None);
+        assert_eq!(npc_standing_frame(1), Some(101));
+        assert_eq!(npc_standing_frame(34), Some(1421));
+        assert_eq!(npc_standing_frame(240), Some(9661));
+    }
+
+    #[test]
+    fn spell_icon_and_effect_formulas() {
+        assert_eq!(spell_icon(0), None);
+        assert_eq!(spell_icon(1), Some(101));
+        assert_eq!(spell_icon(14), Some(114));
+
+        assert_eq!(spell_effect_first_frame(0), None);
+        assert_eq!(spell_effect_first_frame(1), Some(101));
+        assert_eq!(spell_effect_first_frame(10), Some(128));
+        assert_eq!(spell_effect_first_frame(34), Some(200));
+        assert_eq!(spell_effect_layers(1), Some([101, 102, 103]));
+        assert_eq!(spell_effect_layers(10), Some([128, 129, 130]));
+    }
+
+    #[test]
+    fn overflow_is_none() {
+        assert_eq!(item_inventory_icon(i64::MAX), None);
+        assert_eq!(npc_standing_frame(i64::MAX), None);
+    }
+
+    #[test]
+    fn resource_ids_dispatch_by_library() {
+        assert_eq!(resource_ids(GFX_ITEMS, 35), vec![170, 169]);
+        assert_eq!(resource_ids(GFX_NPCS, 1), vec![101]);
+        assert_eq!(resource_ids(GFX_ICONS, 1), vec![101]);
+        assert_eq!(resource_ids(GFX_EFFECTS, 1), vec![101, 102, 103]);
+        assert!(resource_ids(GFX_ITEMS, 0).is_empty());
+        assert!(resource_ids("gfx999", 10).is_empty());
+    }
+
+    #[test]
+    fn icon_resource_prefers_the_record_thumbnail() {
+        assert_eq!(icon_resource(GFX_ITEMS, 35), Some(170));
+        assert_eq!(icon_resource(GFX_NPCS, 34), Some(1421));
+        assert_eq!(icon_resource(GFX_ICONS, 1), Some(101));
+        assert_eq!(icon_resource(GFX_EFFECTS, 1), Some(101));
+        assert_eq!(icon_resource(GFX_ITEMS, 0), None);
+        assert_eq!(icon_resource("gfx001", 5), None);
+    }
+}

@@ -490,11 +490,14 @@ The graphic roles were checked against the 0.3.29K client's graphics libraries
 (`client/game-0.3.29k/Fileprotection.h:23-52`):
 
 - Items: `graphic_id` is `graphic:gfx023` (GfxLibrary_MapItems = 23, resource
-  `2*graphic_id+101` map / `+102` inventory; `Gfx_mapitems.cpp:83,123`).
-- NPCs: `graphic_id` is `graphic:gfx021` (GfxLibrary_Npcs = 21, resource
-  `40*graphic_id+61`; `Gfx_mapnpcs.cpp:68,243`).
+  `2*graphic_id+99` map / `+100` inventory for the raw EIF value, because the
+  client subtracts one before loading `2*id+101`/`+102`;
+  `Itemvalues.cpp:352-357`, `Gfx_mapitems.cpp:83,123`).
+- NPCs: `graphic_id` is `graphic:gfx021` (GfxLibrary_Npcs = 21, standing
+  frame resource `40*graphic_id+61`; `Gfx_mapnpcs.cpp:68,243,253`).
 - Spells: `icon_id` is `graphic:gfx025` (GfxLibrary_MapIcons = 25, resource
   `icon+100`; `Gfx_mapicons.cpp:41,60`; requested by
-  `Gfx_interface.cpp:2298,2391`) and `graphic_id` is `graphic:gfx024`
-  (GfxLibrary_Effects = 24, effect resources; `Gfx_mapeffects.cpp:41,60`;
-  `StartEffect` in `Packetproces.cpp:1702-1774`).
+  `Gfx_interface.cpp:2309,2391`) and `graphic_id` is `graphic:gfx024`
+  (GfxLibrary_Effects = 24, layers starting at
+  `3*(graphic_id-1)+101 = 3*graphic_id+98`; `Gfx_mapeffects.cpp:41,60`,
+  `Gfx_effect.cpp:72`; `StartEffect` in `Packetproces.cpp:1702-1774`).

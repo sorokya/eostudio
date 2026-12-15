@@ -95,7 +95,7 @@ default = 0
 roles = ["graphic:gfx023"]
 label = "Graphic"
 group = "General"
-help = "gfx023 item graphic; the client loads 2*graphic_id+101 (map) and +102 (inventory icon) (Fileprotection.h:48; Gfx_mapitems.cpp:83,123)."
+help = "gfx023 item graphic; the client uses 2*graphic_id+99 (ground) and 2*graphic_id+100 (inventory icon) from the raw EIF value (Fileprotection.h:48; Itemvalues.cpp:352-357; Gfx_mapitems.cpp:83,123)."
 order = 2
 
 [[fields]]
