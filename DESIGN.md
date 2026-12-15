@@ -36,7 +36,7 @@ An all-in-one, source-controlled data studio for Endless Online, built on
 | D1 | Desktop first; `eostudio-core`, `-formats`, `-quest` and `-egf` compile for `wasm32-unknown-unknown`. |
 | D2 | Rendering follows the 0.3.29K client. A project names its export target version (0.0.28 or 0.3.29K). |
 | D3 | bevel is a path dependency (`../bevel`). Gaps found are fixed in bevel itself and logged in `docs/bevel-gaps.md`. |
-| D4 | `eolib` for pubs, maps and server pubs. The `eoplus` crate is **not** used: we write our own error-tolerant quest lexer and parser. |
+| D4 | From `eolib` we use only the encoding primitives (`EoReader`/`EoWriter`: EO numbers and strings). Every data file is serialised by our own code. Record files are driven by the project's record schemas (D23). The `eoplus` crate is **not** used: we write our own error-tolerant quest lexer and parser. |
 | D5 | One canonical superset model. Exporting to a narrower format writes a loss report. |
 | D6 | **Records are identified by stable string keys.** Numeric ids exist only in exported files and are assigned at export from a committed lock file (§4.3). |
 | D7 | TOML, one file per record. |
@@ -54,6 +54,7 @@ An all-in-one, source-controlled data studio for Endless Online, built on
 | D19 | Any coordinate field opens a map picker. |
 | D20 | A quest NPC is an NPC whose type is Quest. Its behaviour id is the value quest rules use. |
 | D21 | MIT licence. |
+| D23 | **Each project defines the binary layout of every record type** in editable schema files (§4.8). New projects start from the built-in 0.3.x (PubStudio-era) schema. Fields such as `aoe_area`, added for one private server, are not built in. A project can add them to its own schema. |
 | D22 | A headless CLI (`eostudio-cli`) does everything except editing: import, export, validate, build and round-trip checks. It is the test harness and the CI entry point. |
 
 ## 3. Architecture
@@ -66,7 +67,7 @@ crates/
                     validation, edit commands (undo). No I/O beyond std::fs behind a trait. wasm-clean.
   eostudio-egf      hardened PE resource reader, minimal PE writer, BMP decode/encode, PNG store. wasm-clean.
   eostudio-formats  importers/exporters: vanilla, eoserv, deep; client data (EDF, EHF, ...);
-                    loss reports. Built on eolib. wasm-clean.
+                    loss reports; the schema-driven record codec (§4.8). Uses eolib's EoReader/EoWriter only. wasm-clean.
   eostudio-quest    lexer, error-tolerant parser for both dialects, signature catalogue,
                     symbolic-reference resolution, diagnostics, completion, dialect translation.
   eostudio-render   client-faithful renderer: texture atlases, sprite batches, map renderer,
@@ -101,6 +102,7 @@ inside a bevel `Viewport` and in headless tests alike.
 
 ```
 eostudio.toml              manifest: name, target game version, export targets, settings
+schema/<table>.toml        record schemas: binary layout, enums, roles, editor hints (§4.8)
 ids.lock.toml              key → numeric id, per table (§4.3)
 items/<key>.toml
 classes/<key>.toml
@@ -208,8 +210,8 @@ line, so painting a tile changes one line of the diff.
   This is enforced by `eostudio-cli roundtrip` in CI against the test data (§9).
 - The one allowed difference: bytes after a map name's 0xFF terminator (legacy map-editor
   password bytes, unused) are written as 0xFF padding, and the round-trip check ignores them.
-- Unknown and unused fields are kept as `extra` fields in TOML (named by byte offset when
-  unnamed) so they survive.
+- Bytes no known program uses are still fields in the schema (`reserved_NN`, hidden in the
+  editor), so they survive the round trip.
 - Pub "checksums" (the random signature in each header) are carried in `eostudio.toml` and
   regenerated only when the table's content changes.
 - **EGFs are the exception** (§4.7): an EGF round trip keeps every bitmap and resource id, not
@@ -236,6 +238,57 @@ treats EGFs as **untrusted input and clean output**:
   DLL flags, alignment, the resource language id) by loading the result through eo-verity's
   `client/tools/assets/Egf.cpp` path and the client itself.
 - Bitmaps are normalised to the formats the client handles, as found in the M0/M2 survey.
+
+### 4.8 Record schemas (D23)
+
+Pub layouts vary between servers. Fields have been added, renamed or reused for individual
+servers: the 0.3.x "aoe area" bytes, for example, were added to PubStudio and the 0.3.x client
+for one private server. EO Studio therefore hard-codes no record layout. Each project carries
+`schema/<table>.toml` for every record-based file, and **one schema-driven codec** reads and
+writes them all.
+
+- **Attached tables**: drops and talk are separate files keyed by NPC id, but a schema can
+  declare `attach_to = "npcs"`, and its records are then stored inside the owning NPC's TOML.
+  Polymorphic references are declared in the schema too: an NPC's behaviour id points at a shop,
+  inn, skill master or quest depending on the NPC's type (`ref = { by = "type", ... }`).
+- **Which files** have schemas: items (EIF), NPCs (ENF), spells (ESF), classes (ECF), the Vanilla
+  server pubs (shops, skill masters, drops, inns, talk), and the Deep `serv_*.epf` files. Maps
+  (EMF), EDF, EHF and EGF have fixed layouts and are serialised in code.
+- **Presets**: `0.3.x` (the default, matching what PubStudio and the 0.3.x clients write, with no
+  private-server additions) and `0.0.28` (the original). Both ship built in. A new project copies
+  a preset into `schema/`, and from then on the project's copy is authoritative and versioned in git.
+- **A schema has two parts.** **Fields** say what a record holds: value type (integer with
+  bounds, string, bool, enum, list, nested struct), roles and editor hints. The fields are the
+  canonical model, and record TOML files store them by name. **Layouts**, one per file format
+  (`vanilla`, `deep`; client pubs share one), say how the fields are encoded in that file: their
+  order, encodings, reserved bytes, and the file header. Vanilla `dts001.esf` and Deep
+  `serv_shops.epf` are two layouts of one `shops` schema. A field that a layout lacks is a loss
+  when exporting to that format.
+- **Layout language** (small, modelled on eo-protocol's XML):
+  - file header: magic, checksum/signature fields, count field, version byte;
+  - encodings: `char`, `short`, `three`, `int` (EO-encoded via EoReader/EoWriter), `byte` (raw),
+    `string` with a length prefix (`char` or `short`), `fixed_string(n)` with its padding byte,
+    `array` with a count taken from a field or fixed, and nested `struct`;
+  - `reserved = true` for bytes with no known use: hidden in the editor and kept as they are;
+  - `enum` tables (item type, NPC type, …) and the bounds of each value.
+- **Roles** connect schema fields to app features. A role says what a field *means* to EO
+  Studio, whatever it is called: `name`, `graphic` (with its gfx file), `ref = "item"` / `"npc"` /
+  `"spell"` / `"class"` / `"map"`, `npc_type`, `behavior_id`, `item_type`, `equip_slot`, `stats.*`,
+  and so on. Previews, `RefField`s, association panels, validation and the EOSERV/Deep mappings
+  find fields by role, never by name. A missing role switches off only the feature that needs it,
+  and the app shows which feature and why.
+- **Editor hints**: label, group, help text, display order and units. These are what the form
+  engine reads (§6.3).
+- **Changing a schema** is a project-wide command shown as one diff: renaming a field rewrites
+  every record's TOML; adding one fills a default; removing one asks first and keeps a backup
+  until the next commit; changing a type validates every value first. The Schema editor (M5)
+  is a grid of fields with live re-encoding of a sample record, so the effect on the binary
+  layout is visible.
+- **Import picks a schema.** Each importer is given the project schema, and the "detect" option
+  tries the presets and reports which one parses the files cleanly (exact record sizes, no
+  trailing bytes). A file that fits no preset is reported with the offset where parsing failed.
+- **Formats with a fixed external meaning** (the EOSERV INI keys, the SQL migrations) map
+  through roles. A role they need that the schema lacks is a loss in the report.
 
 ## 5. Formats
 
@@ -274,8 +327,7 @@ built once, in M3, and every editor uses it.
 
 ### 6.3 Record editors
 
-Each table has a schema descriptor (field, type, reference target, help text, group). One
-generic form engine builds a two-column form from it, with grouped panels and the property
+The project's record schema (§4.8) drives a generic form engine. It builds a two-column form, with grouped panels and the property
 grid. Hand-built panels add previews and association lists. Items, classes and spells are
 mostly generated; NPCs and shops get custom panels.
 
@@ -408,11 +460,11 @@ and acceptance criteria. A task is accepted only after review of its diff and a 
 | M | Name | Outcome |
 |---|---|---|
 | M0 | Foundations | workspace, crates, xtask, test data, CLI skeleton, AGENTS.md |
-| M1 | Model and Vanilla round trip | keys, TOML schema, id lock, Vanilla import/export byte-identical, validation, merge driver |
+| M1 | Model and Vanilla round trip | schema language and codec, 0.3.x/0.0.28 presets, keys, TOML records, id lock, Vanilla import/export byte-identical, validation, merge driver |
 | M2 | EGF | hardened EGF reader (fuzzed), minimal EGF writer, PNG store, bitmap-level round trip; client data files (EDF/EHF) round trip |
 | M3 | Shell | bevel app: docking, project tree, generic record editor, `RefField`, property grid, Problems, undo, save |
 | M4 | Rendering | rendering spec, then the renderer: atlases, map, NPC, character/paperdoll, items, spells |
-| M5 | Record editors | every table's editor with previews and associations; client data editors |
+| M5 | Record editors | every table's editor with previews and associations; schema editor; client data editors |
 | M6 | Graphics editor | browse, add, remove, replace, preview sets |
 | M7 | Map editor I | viewer, warp following, entity editing, coordinate picker |
 | M8 | Quest editor | lexer/parser for both dialects, catalogue, highlighting, completion, diagnostics |
