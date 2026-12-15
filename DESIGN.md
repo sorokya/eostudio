@@ -206,6 +206,8 @@ line, so painting a tile changes one line of the diff.
 
 - Vanilla → project → Vanilla, EOSERV → project → EOSERV, Deep → project → Deep: byte-identical.
   This is enforced by `eostudio-cli roundtrip` in CI against the test data (§9).
+- The one allowed difference: bytes after a map name's 0xFF terminator (legacy map-editor
+  password bytes, unused) are written as 0xFF padding, and the round-trip check ignores them.
 - Unknown and unused fields are kept as `extra` fields in TOML (named by byte offset when
   unnamed) so they survive.
 - Pub "checksums" (the random signature in each header) are carried in `eostudio.toml` and
