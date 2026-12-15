@@ -3,6 +3,12 @@
 //! EO numbers are read and written only through `eolib::data::{EoReader,
 //! EoWriter}`. Strings are decoded/encoded with the lossless Windows-1252
 //! mapping in `eostudio_core::text` so every byte string round-trips.
+//!
+//! Fields with a schema `ref` are decoded and encoded as numeric
+//! `Value::Int` ids. In a project they hold keys (`Value::Ref`): convert them
+//! with `eostudio_core::record::ids_to_refs` after decoding and
+//! `eostudio_core::record::refs_to_ids` before encoding. `encode` accepts only
+//! `Value::Int` for reference fields and rejects `Value::Ref`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -1055,6 +1061,15 @@ fn encode_record_items(
                     .get(field_name)
                     .cloned()
                     .unwrap_or_else(|| default_for_field(field, schema));
+                if field.reference.is_some() && !matches!(value, Value::Int(_)) {
+                    return Err(type_error(
+                        &value,
+                        "int (convert references to ids before encoding)",
+                        encoder.offset,
+                        record_index,
+                        &path,
+                    ));
+                }
                 encode_encoding(
                     schema,
                     &item.encoding,
@@ -1646,6 +1661,7 @@ fn type_error(
         Value::Enum(_) => "enum",
         Value::List(_) => "list",
         Value::Struct(_) => "struct",
+        Value::Ref(_) => "reference",
     };
     CodecError::new(
         offset,
