@@ -158,9 +158,21 @@ pub(crate) fn show_no_project(ui: &mut Ui<Msg>, tree: Handle<TreeView<Msg>>) {
     tree.add_root(TreeNode::new("No project open").dimmed(true));
 }
 
-/// Form-level key handler: Esc clears the filter box.
+/// Form-level key handler: Esc clears the filter box, F12 follows the
+/// reference in the focused grid cell ("Go to definition").
 pub(crate) fn form_key(event: &KeyEvent) -> Option<Msg> {
-    (event.pressed && event.key == bevel::Key::Escape).then_some(Msg::Tree(TreeMsg::Escape))
+    if !event.pressed {
+        return None;
+    }
+    match event.key {
+        bevel::Key::Escape => Some(Msg::Tree(TreeMsg::Escape)),
+        bevel::Key::F(12)
+            if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo =>
+        {
+            Some(Msg::Ref(crate::msg::RefMsg::FollowFocused))
+        }
+        _ => None,
+    }
 }
 
 /// Form context-menu hook.

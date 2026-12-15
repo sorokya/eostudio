@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use bevel::{DockPanelState, ModalResult, NodeId, Point};
+use bevel::{DockPanelState, ModalResult, NodeId, Point, Rect};
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
@@ -37,6 +37,18 @@ pub enum RefMsg {
         path: FieldPath,
         filter: Option<String>,
     },
+    /// Open the picker for a reference cell in a list grid, anchored at the cell's
+    /// rectangle in form-client coordinates.
+    OpenGridPicker {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+        anchor: Rect,
+        filter: Option<String>,
+    },
+    /// Follow the reference in the focused grid cell (F12).
+    FollowFocused,
     /// The picker picked a row from the active table's entry list.
     Picked(usize),
     /// The picker was dismissed without a pick.

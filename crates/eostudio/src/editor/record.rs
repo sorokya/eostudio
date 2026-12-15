@@ -6,14 +6,21 @@
 //! with a "Go to" button for refs, and a grid with row buttons for list of
 //! structs. Reserved fields are hidden. Attached tables (drops, talk) follow as
 //! their own groups, and a "Used by" group lists reverse references.
+//!
+//! Reference cells in list grids are app-driven (`GridEdit::App`): F2, Enter,
+//! a double-click, the drop button or Alt+Down opens the shared `RecordPicker`
+//! at the cell rectangle, and typing opens it pre-filtered. F12 on a focused
+//! reference cell is "Go to definition": it opens the referenced record.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use bevel::{
     Alignment, Anchors, Button, CheckBox, ComboBox, ComboStyle, Edit, Grid, GridColumn, GridEdit,
     GroupBox, Handle, ImageView, Label, LinkLabel, ScrollBox, SpinEdit, Ui,
 };
-use eostudio::thumbs::ThumbService;
+use eostudio::table_icons::table_icon;
+use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::index::{RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
@@ -23,7 +30,7 @@ use eostudio_core::schema::{Field, FieldType, Role, Schema};
 
 use crate::documents::DocKey;
 use crate::editor::ref_field::{self, RefField};
-use crate::msg::{EditorMsg, Msg};
+use crate::msg::{EditorMsg, Msg, RefMsg};
 
 pub const GROUP_X: i32 = 8;
 pub const GROUP_WIDTH: i32 = 624;
@@ -80,6 +87,9 @@ pub struct GridBinding {
     pub schema_table: String,
     pub item_fields: Vec<Field>,
     pub columns: Vec<GridColumnSpec>,
+    /// Thumbnail key for each reference cell, so `ThumbReady` can fill in an
+    /// arrived icon with `set_cell_image` without resetting the selection.
+    pub cell_icons: RefCell<Vec<Vec<Option<ThumbKey>>>>,
 }
 
 /// State for one open record document.
@@ -228,7 +238,7 @@ pub fn build_record_editor(
     }
 
     // "Used by" group: reverse references pointing at this record.
-    add_used_by_group(ui, scroll, refs, target, y);
+    add_used_by_group(ui, scroll, project, refs, target, y);
 
     refresh_record_editor(ui, &editor, project, thumbs);
     editor
@@ -545,6 +555,34 @@ fn add_list_field(
                     text,
                 })
             }
+        })
+        .on_app_edit({
+            let doc = doc_key.clone();
+            let path = list_path.clone();
+            move |row, col, anchor| {
+                Msg::Ref(RefMsg::OpenGridPicker {
+                    doc: doc.clone(),
+                    path: path.clone(),
+                    row,
+                    col,
+                    anchor,
+                    filter: None,
+                })
+            }
+        })
+        .on_app_edit_text({
+            let doc = doc_key.clone();
+            let path = list_path.clone();
+            move |row, col, anchor, text| {
+                Msg::Ref(RefMsg::OpenGridPicker {
+                    doc: doc.clone(),
+                    path: path.clone(),
+                    row,
+                    col,
+                    anchor,
+                    filter: Some(text),
+                })
+            }
         });
     for column in &columns {
         let mut grid_column = GridColumn::new(column.label.clone())
@@ -557,7 +595,7 @@ fn add_list_field(
                 },
             );
         grid_column = match &column.ty {
-            _ if column.reference => grid_column.read_only(),
+            _ if column.reference => grid_column.app_edit(),
             FieldType::Int { .. } | FieldType::String { .. } => grid_column.edit(GridEdit::Text),
             FieldType::Bool => grid_column.check(),
             FieldType::Enum { name } => {
@@ -576,7 +614,9 @@ fn add_list_field(
         Some(Value::List(values)) => values.len(),
         _ => 0,
     };
-    let grid_height = (((rows as i32) + 1) * 24 + 2).clamp(54, 160);
+    // Leave room for the header, rows and the horizontal scroll bar (wide ref
+    // columns can trigger one) so the first row is not clipped.
+    let grid_height = (((rows as i32) + 1) * 24 + 20).clamp(72, 160);
     let row_height = grid_height.max(96) + 8;
     let grid = ui.add(
         group,
@@ -631,6 +671,7 @@ fn add_list_field(
             schema_table: schema_table.to_owned(),
             item_fields,
             columns,
+            cell_icons: RefCell::new(Vec::new()),
         },
     );
     offset + row_height
@@ -649,29 +690,150 @@ fn column_width(ty: &FieldType, reference: bool) -> i32 {
     }
 }
 
-fn format_source_site(site: &RefSite) -> String {
+/// Formats one "Used by" source as readable text, never a raw path:
+/// `<source record name> — <field label>`, with 1-based list positions.
+/// Maps show their name and the entity site; quests fall back to the key.
+pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
     let path = &site.path;
-    let location = match &site.source {
-        Source::Record { table, key } => format!("{table}/{key}"),
+    let (name, what) = match &site.source {
+        Source::Record { table, key } => {
+            let name = record_display_name(project, table, key);
+            let what = format_field_path(project.schema(table), path);
+            (name, what)
+        }
         Source::Attached {
             owner_table,
             owner_key,
             table,
-            index,
-        } => format!("{owner_table}/{owner_key} {table}[{index}]"),
-        Source::Map { key, .. } => format!("maps/{key}"),
-        Source::Quest { key } => format!("quest {key}"),
+            index: _,
+        } => {
+            let name = record_display_name(project, owner_table, owner_key);
+            let what = format_field_path(project.schema(table), path);
+            (name, what)
+        }
+        Source::Map { key, site } => {
+            let name = record_display_name(project, "maps", key);
+            let what = match site {
+                eostudio_core::index::MapSite::Spawn { index } => {
+                    format!("NPC spawn #{}", index + 1)
+                }
+                eostudio_core::index::MapSite::Warp { x, y } => {
+                    format!("Warp at ({x}, {y})")
+                }
+                eostudio_core::index::MapSite::Chest { index } => {
+                    format!("Chest item #{}", index + 1)
+                }
+            };
+            (name, what)
+        }
+        Source::Quest { key } => {
+            let name = record_display_name(project, "quests", key);
+            let what = format_field_path(None, path);
+            let what = if what.is_empty() {
+                "Quest reference".to_owned()
+            } else {
+                what
+            };
+            (name, what)
+        }
     };
-    if path.as_str().is_empty() {
-        location
-    } else {
-        format!("{location} ({})", path.as_str())
+    format!("{name} \u{2014} {what}")
+}
+
+/// Renders a field path with schema labels and 1-based list positions:
+/// `drops[0].item_id` becomes `Drops #1 Item`.
+fn format_field_path(schema: Option<&Schema>, path: &FieldPath) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current_fields: Option<&[Field]> = schema.map(|schema| schema.fields.as_slice());
+    let mut current_type: Option<&FieldType> = None;
+    for token in tokenize_path(path.as_str()) {
+        match token {
+            PathToken::Field(name) => {
+                let field =
+                    current_fields.and_then(|fields| fields.iter().find(|f| f.name == name));
+                let label = match field {
+                    Some(field) => {
+                        current_type = Some(&field.ty);
+                        current_fields = match &field.ty {
+                            FieldType::Struct(fields) => Some(fields.as_slice()),
+                            _ => None,
+                        };
+                        field_label(field)
+                    }
+                    None => {
+                        current_type = None;
+                        current_fields = None;
+                        humanize_name(&name)
+                    }
+                };
+                parts.push(label);
+            }
+            PathToken::Index(index) => {
+                let position = index.parse::<usize>().map(|value| value + 1).ok();
+                if let Some(last) = parts.last_mut() {
+                    match position {
+                        Some(position) => last.push_str(&format!(" #{position}")),
+                        None => last.push_str(&format!(" [{index}]")),
+                    }
+                }
+                let item = match current_type {
+                    Some(FieldType::List { item, .. }) => Some(item.as_ref()),
+                    _ => None,
+                };
+                current_type = item;
+                current_fields = match item {
+                    Some(FieldType::Struct(fields)) => Some(fields.as_slice()),
+                    _ => None,
+                };
+            }
+        }
     }
+    parts.join(" ")
+}
+
+enum PathToken {
+    Field(String),
+    Index(String),
+}
+
+fn tokenize_path(path: &str) -> Vec<PathToken> {
+    let mut tokens = Vec::new();
+    let chars: Vec<char> = path.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '.' => index += 1,
+            '[' => {
+                index += 1;
+                let start = index;
+                while index < chars.len() && chars[index] != ']' {
+                    index += 1;
+                }
+                let value: String = chars[start..index].iter().collect();
+                tokens.push(PathToken::Index(value));
+                if index < chars.len() {
+                    index += 1;
+                }
+            }
+            _ => {
+                let start = index;
+                while index < chars.len() && chars[index] != '.' && chars[index] != '[' {
+                    index += 1;
+                }
+                let name: String = chars[start..index].iter().collect();
+                if !name.is_empty() {
+                    tokens.push(PathToken::Field(name));
+                }
+            }
+        }
+    }
+    tokens
 }
 
 fn add_used_by_group(
     ui: &mut Ui<Msg>,
     scroll: Handle<ScrollBox>,
+    project: &Project,
     refs: &RefIndex,
     target: &RecordRef,
     group_y: i32,
@@ -709,7 +871,7 @@ fn add_used_by_group(
             );
             ui.add(
                 group,
-                LinkLabel::new(format_source_site(site))
+                LinkLabel::new(format_source_site(project, site))
                     .bounds(FIELD_X + 20, offset + 2, 10, 15)
                     .on_click(Msg::Editor(EditorMsg::OpenSource {
                         source: site.source.clone(),
@@ -734,7 +896,7 @@ pub fn refresh_record_editor(
         refresh_binding(ui, &editor.target, project, path, binding, thumbs);
     }
     for grid in editor.grids.values() {
-        refresh_grid(ui, &editor.target, project, grid);
+        refresh_grid(ui, &editor.target, project, grid, thumbs);
     }
 }
 
@@ -757,9 +919,29 @@ pub fn refresh_grid_field(
     editor: &RecordEditor,
     project: &Project,
     path: &FieldPath,
+    thumbs: Option<&ThumbService>,
 ) {
     if let Some(grid) = editor.grids.get(path) {
-        refresh_grid(ui, &editor.target, project, grid);
+        refresh_grid(ui, &editor.target, project, grid, thumbs);
+    }
+}
+
+/// Updates grid cell images whose thumbnail just finished decoding.
+pub fn apply_grid_thumb_ready(
+    ui: &mut Ui<Msg>,
+    editor: &RecordEditor,
+    key: &ThumbKey,
+    image: &bevel::Image,
+) {
+    for grid in editor.grids.values() {
+        let icons = grid.cell_icons.borrow();
+        for (row, cells) in icons.iter().enumerate() {
+            for (col, cell) in cells.iter().enumerate() {
+                if cell.as_ref() == Some(key) {
+                    ui[grid.grid].set_cell_image(row, col, Some(image.clone()));
+                }
+            }
+        }
     }
 }
 
@@ -868,53 +1050,127 @@ fn refresh_binding(
     }
 }
 
-fn refresh_grid(ui: &mut Ui<Msg>, target: &RecordRef, project: &Project, grid: &GridBinding) {
+fn refresh_grid(
+    ui: &mut Ui<Msg>,
+    target: &RecordRef,
+    project: &Project,
+    grid: &GridBinding,
+    thumbs: Option<&ThumbService>,
+) {
     let rows = match edit::value_at(project, target, &grid.path) {
         Ok(Value::List(rows)) => rows,
         _ => Vec::new(),
     };
     let schema = project.schema(&grid.schema_table);
-    let cells: Vec<Vec<String>> = rows
-        .iter()
-        .map(|row| {
-            grid.columns
-                .iter()
-                .map(|column| grid_cell_text(project, schema, grid, column, row))
-                .collect()
-        })
-        .collect();
+    let mut cells: Vec<Vec<String>> = Vec::with_capacity(rows.len());
+    let mut icons: Vec<Vec<Option<ThumbKey>>> = Vec::with_capacity(rows.len());
+    let mut images: Vec<Vec<Option<bevel::Image>>> = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut row_text = Vec::with_capacity(grid.columns.len());
+        let mut row_icons = Vec::with_capacity(grid.columns.len());
+        let mut row_images = Vec::with_capacity(grid.columns.len());
+        for column in &grid.columns {
+            let text;
+            let mut icon_key = None;
+            let mut image = None;
+            if let Some(field) = &column.field
+                && let Value::Struct(record) = row
+            {
+                let value = record.get(&field.name);
+                let target_table = if column.reference {
+                    schema.and_then(|schema| {
+                        edit::field_reference_table(field, &grid.item_fields, schema, record)
+                    })
+                } else {
+                    None
+                };
+                if column.reference {
+                    let cell = grid_ref_cell(project, target_table.as_deref(), value, thumbs);
+                    text = cell.text;
+                    icon_key = cell.icon_key;
+                    image = cell.image;
+                } else {
+                    text = format_grid_value(project, &column.ty, false, None, value, schema);
+                }
+            } else if column.field.is_none() {
+                text = format_grid_value(project, &column.ty, false, None, Some(row), schema);
+            } else {
+                text = String::new();
+            }
+            row_text.push(text);
+            row_icons.push(icon_key);
+            row_images.push(image);
+        }
+        cells.push(row_text);
+        icons.push(row_icons);
+        images.push(row_images);
+    }
     ui[grid.grid].set_cells(cells);
+    for (row, row_images) in images.iter().enumerate() {
+        for (col, image) in row_images.iter().enumerate() {
+            if let Some(image) = image {
+                ui[grid.grid].set_cell_image(row, col, Some(image.clone()));
+            }
+        }
+    }
+    *grid.cell_icons.borrow_mut() = icons;
 }
 
-fn grid_cell_text(
+struct GridRefCell {
+    text: String,
+    icon_key: Option<ThumbKey>,
+    image: Option<bevel::Image>,
+}
+
+fn grid_ref_cell(
     project: &Project,
-    schema: Option<&Schema>,
-    grid: &GridBinding,
-    column: &GridColumnSpec,
-    row: &Value,
-) -> String {
-    if let Some(field) = &column.field {
-        let Value::Struct(record) = row else {
-            return String::new();
-        };
-        let value = record.get(&field.name);
-        let target_table = if column.reference {
-            schema.and_then(|schema| {
-                edit::field_reference_table(field, &grid.item_fields, schema, record)
-            })
-        } else {
-            None
-        };
-        format_grid_value(
-            project,
-            &column.ty,
-            column.reference,
-            target_table.as_deref(),
-            value,
-            schema,
-        )
-    } else {
-        format_grid_value(project, &column.ty, false, None, Some(row), schema)
+    table: Option<&str>,
+    value: Option<&Value>,
+    thumbs: Option<&ThumbService>,
+) -> GridRefCell {
+    let fallback = table_icon(table.unwrap_or(""));
+    let value = value.cloned().unwrap_or(Value::Ref(RefValue::None));
+    let mut icon_key = None;
+    let text = match &value {
+        Value::Ref(RefValue::Key(key)) => match table {
+            Some(table) => {
+                if let Some(record) = project
+                    .tables
+                    .get(table)
+                    .and_then(|records| records.get(key))
+                {
+                    icon_key = record_icon(project, table, record).map(|mut icon| {
+                        icon.size = eostudio::thumbs::ThumbSize::Small16;
+                        icon
+                    });
+                    record_display_name(project, table, key)
+                } else if table == "maps" || table == "quests" {
+                    if record_exists(project, table, key) {
+                        record_display_name(project, table, key)
+                    } else {
+                        format!("missing: {}", key.as_str())
+                    }
+                } else {
+                    format!("missing: {}", key.as_str())
+                }
+            }
+            None => format!("unresolved: {}", key.as_str()),
+        },
+        Value::Ref(RefValue::Dangling(id)) => format!("dangling #{id}"),
+        Value::Ref(RefValue::None) | Value::Int(0) => "(none)".to_owned(),
+        Value::Int(number) => format!("id {number}"),
+        _ => "(none)".to_owned(),
+    };
+    let image = match (&icon_key, thumbs) {
+        (Some(key), Some(service)) => service
+            .request(key.clone())
+            .unwrap_or_else(|| fallback.clone()),
+        _ => fallback,
+    };
+    GridRefCell {
+        text,
+        icon_key,
+        image: Some(image),
     }
 }
 
@@ -1028,5 +1284,200 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
             }
             key.to_string()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::index::MapSite;
+    use eostudio_core::keys::Key;
+    use eostudio_core::map::{MapGraphicLayer, MapHeader, ProjectMap};
+    use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
+
+    fn key(name: &str) -> Key {
+        Key::new(name).expect("valid key")
+    }
+
+    fn named_record(project: &Project, table: &str, name: &str) -> Record {
+        let schema = project.schema(table).expect("schema");
+        let mut record = blank_record(schema);
+        record.insert("name".to_owned(), Value::Str(name.to_owned()));
+        record
+    }
+
+    fn empty_map(name: &str) -> ProjectMap {
+        ProjectMap {
+            header: MapHeader {
+                rid: [0, 0],
+                name: name.to_owned(),
+                map_type: 0,
+                timed_effect: 0,
+                music_id: 0,
+                music_control: 0,
+                ambient_sound_id: 0,
+                width: 10,
+                height: 10,
+                fill_tile: 0,
+                map_available: true,
+                can_scroll: true,
+                relog_x: 0,
+                relog_y: 0,
+                reserved_header_byte: 0,
+            },
+            npcs: Vec::new(),
+            legacy_door_keys: Vec::new(),
+            items: Vec::new(),
+            tile_spec_rows: Vec::new(),
+            warp_rows: Vec::new(),
+            graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
+            signs: Vec::new(),
+        }
+    }
+
+    fn test_project() -> Project {
+        let mut project = Project::from_preset("0.3.x", "Format", "0.3.x").expect("preset");
+        let npc = named_record(&project, "npcs", "Christmas Doll");
+        project.insert_record("npcs", key("christmas_doll"), npc);
+        let item = named_record(&project, "items", "Bow");
+        project.insert_record("items", key("bow"), item);
+        let shop = named_record(&project, "shops", "Smith");
+        project.insert_record("shops", key("smith"), shop);
+        project.insert_map(key("aeven"), empty_map("Aeven"));
+        project.insert_quest(
+            key("tutorial"),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: String::new(),
+            },
+        );
+        project
+    }
+
+    #[test]
+    fn used_by_formats_attached_record_with_one_based_list_position() {
+        let project = test_project();
+        let site = RefSite {
+            source: Source::Attached {
+                owner_table: "npcs".to_owned(),
+                owner_key: key("christmas_doll"),
+                table: "drops".to_owned(),
+                index: 0,
+            },
+            path: FieldPath::new("drops[0].item_id"),
+        };
+        assert_eq!(
+            format_source_site(&project, &site),
+            "Christmas Doll \u{2014} Drops #1 Item"
+        );
+    }
+
+    #[test]
+    fn used_by_formats_scalar_and_nested_schema_labels() {
+        let project = test_project();
+        let scalar = RefSite {
+            source: Source::Record {
+                table: "items".to_owned(),
+                key: key("bow"),
+            },
+            path: FieldPath::new("class_requirement"),
+        };
+        assert_eq!(
+            format_source_site(&project, &scalar),
+            "Bow \u{2014} Class requirement"
+        );
+        let nested = RefSite {
+            source: Source::Record {
+                table: "shops".to_owned(),
+                key: key("smith"),
+            },
+            path: FieldPath::new("crafts[0].ingredients[2].item_id"),
+        };
+        assert_eq!(
+            format_source_site(&project, &nested),
+            "Smith \u{2014} Crafts #1 Ingredients #3 Ingredient"
+        );
+    }
+
+    #[test]
+    fn used_by_formats_map_sites_with_map_name() {
+        let project = test_project();
+        let spawn = RefSite {
+            source: Source::Map {
+                key: key("aeven"),
+                site: MapSite::Spawn { index: 0 },
+            },
+            path: FieldPath::new("spawns[0].npc"),
+        };
+        assert_eq!(
+            format_source_site(&project, &spawn),
+            "Aeven \u{2014} NPC spawn #1"
+        );
+        let warp = RefSite {
+            source: Source::Map {
+                key: key("aeven"),
+                site: MapSite::Warp { x: 12, y: 3 },
+            },
+            path: FieldPath::new("warps[12,3].to.map"),
+        };
+        assert_eq!(
+            format_source_site(&project, &warp),
+            "Aeven \u{2014} Warp at (12, 3)"
+        );
+        let chest = RefSite {
+            source: Source::Map {
+                key: key("aeven"),
+                site: MapSite::Chest { index: 4 },
+            },
+            path: FieldPath::new("chests[4].item"),
+        };
+        assert_eq!(
+            format_source_site(&project, &chest),
+            "Aeven \u{2014} Chest item #5"
+        );
+    }
+
+    #[test]
+    fn used_by_falls_back_to_quest_key_and_humanised_path() {
+        let project = test_project();
+        let empty = RefSite {
+            source: Source::Quest {
+                key: key("tutorial"),
+            },
+            path: FieldPath::new(""),
+        };
+        assert_eq!(
+            format_source_site(&project, &empty),
+            "tutorial \u{2014} Quest reference"
+        );
+        let path = RefSite {
+            source: Source::Quest {
+                key: key("tutorial"),
+            },
+            path: FieldPath::new("reward.item"),
+        };
+        assert_eq!(
+            format_source_site(&project, &path),
+            "tutorial \u{2014} Reward Item"
+        );
+    }
+
+    #[test]
+    fn grid_ref_cell_marks_missing_and_dangling_references() {
+        let project = test_project();
+        let missing = grid_ref_cell(
+            &project,
+            Some("items"),
+            Some(&Value::Ref(RefValue::Key(key("ghost")))),
+            None,
+        );
+        assert_eq!(missing.text, "missing: ghost");
+        let dangling = grid_ref_cell(
+            &project,
+            Some("items"),
+            Some(&Value::Ref(RefValue::Dangling(42))),
+            None,
+        );
+        assert_eq!(dangling.text, "dangling #42");
     }
 }

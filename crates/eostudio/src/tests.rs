@@ -8,7 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::testing::Harness;
-use bevel::{Canvas, Key as InputKey, Key as BevelKey, Modifiers, Point, ScrollBox};
+use bevel::{Canvas, Grid, Handle, Key as InputKey, Key as BevelKey, Modifiers, Point, ScrollBox};
+use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
@@ -1933,4 +1934,361 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         h.ui()[dock].active_document_id(),
         Some(goto_doc.panel_id().as_str())
     );
+}
+
+#[test]
+fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("acceptance-drops");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let before = tree_contents(&project_dir);
+    let npc_key = npc_with_drops(&initial_project).expect("a test NPC with drops");
+    let npc_target = RecordRef::new("npcs", npc_key.clone());
+    let drops_path = FieldPath::new("drops[0].drops");
+    let drop_path = FieldPath::new("drops[0].drops[0].item_id");
+    let old_value = edit::value_at(&initial_project, &npc_target, &drop_path).unwrap();
+    let old_item_key = match &old_value {
+        Value::Ref(RefValue::Key(key)) => key.clone(),
+        other => panic!("the first drop's item is a key: {other:?}"),
+    };
+    let old_item_name = {
+        let record = initial_project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&old_item_key))
+            .expect("old drop item record");
+        match record.get("name") {
+            Some(Value::Str(name)) => name.clone(),
+            _ => old_item_key.as_str().to_owned(),
+        }
+    };
+    let picker_target = unique_item_picker_target(&initial_project, &old_item_key);
+    let icon_keys = drop_item_icon_keys(&initial_project, &npc_target);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let form = h.app().form;
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    // App::open_document through the public document message path (Ctrl+, does
+    // not exist on master when this test runs).
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    let (npc_panel_id, drops_grid, scroll, name_edit) = {
+        let app = h.app();
+        let document = app
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("record editor");
+        let name_edit = match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("NPC name binding: {other:?}"),
+        };
+        (
+            npc_doc.panel_id(),
+            editor.grids.get(&drops_path).expect("drops grid").grid,
+            editor.scroll,
+            name_edit,
+        )
+    };
+
+    // Tab from the first form field into the drops grid (keyboard only).
+    h.focus_widget(name_edit);
+    let mut tabs = 0;
+    while !h.has_focus(drops_grid) && tabs < 500 {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(
+        h.has_focus(drops_grid),
+        "Tab should reach the drops grid (stopped after {tabs} tabs)"
+    );
+
+    // Move to the first drop's item cell with the keyboard.
+    h.press_key(InputKey::Home, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[drops_grid].caret(),
+        Some((0, 0)),
+        "Ctrl+Home selects the first drop's item cell"
+    );
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
+
+    // Wait for the item icons, scroll the form to the drops grid, then open the
+    // picker on the item cell with Alt+Down and snapshot the result.
+    wait_for_grid_icons(&mut h, drops_grid, &icon_keys);
+    {
+        let scroll_rect = h.widget_rect(scroll).expect("scroll rect");
+        let grid_rect = h.widget_rect(drops_grid).expect("drops grid rect");
+        let current = h.ui()[scroll].position().y;
+        let new_y = current + (grid_rect.y - scroll_rect.y) - 100;
+        h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
+        let _ = h.render();
+    }
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Alt+Down opens the picker");
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a7-drops.png");
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).expect("create snapshot directory");
+    }
+    h.render()
+        .save_png(snapshot)
+        .expect("save the drops grid picker snapshot");
+
+    // Type part of another item's name; Enter picks it and changes the drop.
+    h.type_text(&picker_target.filter);
+    assert_eq!(h.ui()[pick].filter(), picker_target.filter);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open(), "picking closes the picker");
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &npc_target, &drop_path).unwrap(),
+            Value::Ref(RefValue::Key(picker_target.key.clone()))
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), picker_target.name);
+    assert_eq!(
+        h.ui()[dock].is_panel_dirty(&npc_panel_id),
+        Some(true),
+        "changing a drop marks the NPC document dirty"
+    );
+
+    // F2 opens the picker on the cell; typing a character opens it pre-filtered.
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    assert!(
+        h.ui()[pick].is_open(),
+        "F2 opens the picker on the ref cell"
+    );
+    assert_eq!(h.ui()[pick].filter(), "");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+    let first_char = picker_target.filter.chars().next().expect("filter char");
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Char(first_char), Modifiers::NONE);
+    assert!(
+        h.ui()[pick].is_open(),
+        "typing on the cell opens the picker"
+    );
+    assert_eq!(h.ui()[pick].filter(), first_char.to_string());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+
+    // F12 on the reference cell follows it and opens the item document.
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::F(12), Modifiers::NONE);
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: picker_target.key.clone(),
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.open && document.key == item_doc),
+        "F12 opens the referenced item document"
+    );
+    let item_panel_id = item_doc.panel_id();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(item_panel_id.as_str()),
+        "the referenced item document becomes active"
+    );
+
+    // Ctrl+Tab switches back to the NPC document.
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(npc_panel_id.as_str()),
+        "Ctrl+Tab returns to the NPC document"
+    );
+
+    // Edit > Undo (Ctrl+Z), Edit > Redo (Ctrl+Y), then Ctrl+S.
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &npc_target, &drop_path).unwrap(),
+            old_value
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &npc_target, &drop_path).unwrap(),
+            Value::Ref(RefValue::Key(picker_target.key.clone()))
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), picker_target.name);
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    assert_eq!(h.ui()[dock].is_panel_dirty(&npc_panel_id), Some(false));
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        !caption.ends_with(" *"),
+        "clean caption after save: {caption}"
+    );
+
+    // Only the NPC's TOML changed on disk, and the drop now names the new item.
+    let after = tree_contents(&project_dir);
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let changed: Vec<String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect();
+    assert_eq!(changed, vec![format!("npcs/{npc_key}.toml")]);
+    let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read the saved NPC file");
+    assert!(
+        text.contains(&format!("item_id = \"{}\"", picker_target.key)),
+        "the saved NPC drop points at {}:\n{text}",
+        picker_target.key
+    );
+}
+
+fn drop_item_icon_keys(project: &Project, target: &RecordRef) -> Vec<Option<ThumbKey>> {
+    let rows = match edit::value_at(project, target, &FieldPath::new("drops[0].drops")) {
+        Ok(Value::List(rows)) => rows,
+        _ => Vec::new(),
+    };
+    rows.iter()
+        .map(|row| {
+            let Value::Struct(record) = row else {
+                return None;
+            };
+            let Some(Value::Ref(RefValue::Key(key))) = record.get("item_id") else {
+                return None;
+            };
+            let record = project.tables.get("items")?.get(key)?;
+            record_icon(project, "items", record).map(|mut icon| {
+                icon.size = ThumbSize::Small16;
+                icon
+            })
+        })
+        .collect()
+}
+
+fn unique_item_picker_target(project: &Project, current: &Key) -> PickerTarget {
+    let items = project.tables.get("items").expect("items table");
+    let lock = project.lock.table("items");
+    let mut rows: Vec<(Key, String, String, Option<u32>)> = items
+        .iter()
+        .map(|(key, record)| {
+            let name = match record.get("name") {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            let id = lock.as_ref().and_then(|lock| lock.id_of(key));
+            let detail = match id {
+                Some(id) => format!("#{id} \u{00b7} {key}"),
+                None => key.as_str().to_owned(),
+            };
+            let combined = format!("{name} {detail}").to_lowercase();
+            (key.clone(), name, combined, id)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.3
+            .unwrap_or(u32::MAX)
+            .cmp(&right.3.unwrap_or(u32::MAX))
+            .then_with(|| left.0.as_str().cmp(right.0.as_str()))
+    });
+    let mut haystacks: Vec<String> = rows
+        .iter()
+        .map(|(_, _, combined, _)| combined.clone())
+        .collect();
+    haystacks.push("(none)".to_owned());
+    for (key, name, combined, _) in &rows {
+        if key == current {
+            continue;
+        }
+        let trimmed = name.trim();
+        if trimmed.is_empty() || !combined.contains(&trimmed.to_lowercase()) {
+            continue;
+        }
+        let chars: Vec<char> = trimmed.chars().collect();
+        for length in 1..=chars.len() {
+            let candidate: String = chars[..length].iter().collect::<String>().to_lowercase();
+            let count = haystacks
+                .iter()
+                .filter(|hay| hay.contains(&candidate))
+                .count();
+            if count == 1 {
+                return PickerTarget {
+                    key: key.clone(),
+                    name: name.clone(),
+                    filter: candidate,
+                };
+            }
+        }
+    }
+    panic!("the test project has no item with a unique picker filter besides {current}");
+}
+
+fn wait_for_grid_icons(h: &mut Harness<App>, grid: Handle<Grid<Msg>>, keys: &[Option<ThumbKey>]) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut ready = true;
+        for (row, key) in keys.iter().enumerate() {
+            let Some(key) = key else {
+                continue;
+            };
+            let cached = h
+                .app()
+                .ref_ui
+                .service
+                .as_ref()
+                .and_then(|service| service.get(key));
+            let cell = h.ui()[grid].cell_image(row, 0).cloned();
+            if !matches!((cached, cell), (Some(cached), Some(cell)) if cached == cell) {
+                ready = false;
+                break;
+            }
+        }
+        if ready {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the grid's item thumbnails"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(200));
+    }
+}
+
+struct PickerTarget {
+    key: Key,
+    name: String,
+    filter: String,
 }
