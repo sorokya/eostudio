@@ -2,5 +2,6 @@
 
 pub mod dock;
 pub mod menus;
+pub mod project_tree;
 pub mod status;
 pub mod toolbar;

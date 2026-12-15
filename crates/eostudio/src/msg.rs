@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use bevel::{DockPanelState, ModalResult};
+use bevel::{DockPanelState, ModalResult, NodeId, Point};
+use eostudio::thumbs::ThumbReady;
 use eostudio_core::edit::FieldPath;
 use eostudio_core::index::Source;
 
@@ -18,6 +19,7 @@ pub enum Msg {
     View(ViewMsg),
     Help(HelpMsg),
     Editor(EditorMsg),
+    Tree(TreeMsg),
 }
 
 /// Commands from the menus and toolbar.
@@ -148,4 +150,32 @@ pub enum EditorMsg {
     OpenRef { doc: DocKey, path: FieldPath },
     /// Open the source record of a "Used by" row.
     OpenSource { source: Source },
+}
+
+/// Project tree events: filter edits, lazy expansion, opening and thumbnails.
+#[derive(Debug, Clone)]
+pub enum TreeMsg {
+    FilterChanged(String),
+    Expand(NodeId),
+    Collapse(NodeId),
+    Activate(NodeId),
+    Escape,
+    ContextMenu(Point),
+    ContextAction {
+        action: TreeAction,
+        node_key: String,
+    },
+    ThumbReady(ThumbReady),
+    ThumbBatch,
+}
+
+/// Commands in a record row's context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeAction {
+    Open,
+    New,
+    Duplicate,
+    Delete,
+    RenameKey,
+    CopyKey,
 }

@@ -66,8 +66,46 @@ pub fn item_inventory_icon(graphic: i64) -> Option<u32> {
 /// that exact resource id (`Gfx_mapnpcs.cpp:78,253`), and standing NPCs facing
 /// down or right draw the front sheet's frame 0 (`Gfx_global_npcs.cpp:167-180`;
 /// right is mirrored from the same frame). There is no subtract-one here.
+///
+/// A blank thumbnail for an NPC is faithful, not a formula error: in the
+/// 0.0.28 test data, `ancient_wraith` uses graphic 171, whose resources
+/// 6901-6904 exist in `gfx021` as 45x67 all-black (RGB 0,0,0) bitmaps. The
+/// client's pure-black colour key makes them transparent too (see the colour
+/// key citation in `thumbs.rs`), so that unused graphic draws nothing.
 pub fn npc_standing_frame(graphic: i64) -> Option<u32> {
     checked_resource(graphic, 40, 61)
+}
+
+/// A rectangular crop in resource pixels (origin top-left) taken before a
+/// record thumbnail is scaled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The source rectangle of the frame a `graphic:<file>` role uses for its
+/// record thumbnail, or `None` when the whole bitmap is the icon.
+///
+/// Spell icons (`gfx025`) are two 34x32 frames side by side: frame 0 (normal)
+/// at x = 0 and frame 1 (highlighted) at x = 34. `IconResource::GetIconRect`
+/// returns `{ left = 34 * frame, top = 0, right = 34 * frame + 34,
+/// bottom = 32 }` (`eo-verity/client/game-0.3.29k/Gfx_icon.cpp:32-43`), and the
+/// interface draws the normal icon with `GetIconRect(0)`
+/// (`Gfx_interface.cpp:2281,2320,2374,2413`). The thumbnail therefore crops to
+/// the first frame before scaling. Other libraries are single bitmaps.
+pub fn source_rect(gfx_file: &str) -> Option<SourceRect> {
+    match gfx_file {
+        GFX_ICONS => Some(SourceRect {
+            x: 0,
+            y: 0,
+            width: 34,
+            height: 32,
+        }),
+        _ => None,
+    }
 }
 
 /// Resource id of a spell's icon in `gfx025`.
@@ -175,6 +213,25 @@ mod tests {
         assert_eq!(npc_standing_frame(1), Some(101));
         assert_eq!(npc_standing_frame(34), Some(1421));
         assert_eq!(npc_standing_frame(240), Some(9661));
+    }
+
+    #[test]
+    fn spell_icon_uses_the_first_frame_of_its_sheet() {
+        // Gfx_icon.cpp:32-43: two 34x32 frames side by side; frame 0 is the
+        // normal (non-hover) icon.
+        assert_eq!(
+            source_rect(GFX_ICONS),
+            Some(SourceRect {
+                x: 0,
+                y: 0,
+                width: 34,
+                height: 32,
+            })
+        );
+        assert_eq!(source_rect(GFX_ITEMS), None);
+        assert_eq!(source_rect(GFX_NPCS), None);
+        assert_eq!(source_rect(GFX_EFFECTS), None);
+        assert_eq!(source_rect("gfx999"), None);
     }
 
     #[test]

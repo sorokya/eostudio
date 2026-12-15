@@ -1,0 +1,918 @@
+//! The Project dock panel: a lazy per-table tree with a filter box, record icons and
+//! opening documents (M3 A3).
+//!
+//! bevel's `TreeView` has no visibility filter and its `ImageList` is immutable once
+//! attached (docs/bevel-notes.md §5, §10, gap 8/14). The tree therefore lives in an
+//! app-side model: filtering rebuilds the nodes from that model, and when background
+//! thumbnails arrive the `TreeView` widget is swapped for one carrying the updated
+//! `ImageList` (debounced with a short timer). All tree logic stays in this module so
+//! the rest of the shell only forwards messages.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bevel::{
+    Align, Edit, Handle, Image, ImageList, KeyEvent, Menu, MenuItem, NodeId, Panel, Point, TimerId,
+    TreeNode, TreeView, Ui,
+};
+use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
+use eostudio_core::keys::Key;
+use eostudio_core::project::{Fs, NativeFs, Project};
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
+
+use crate::app::App;
+use crate::documents::DocKey;
+use crate::msg::{Msg, TreeAction, TreeMsg};
+use crate::shell::status;
+
+/// The background-thumbnail batch delay. Thumbnails arrive one message at a time; a
+/// short debounce lets a burst share one tree-widget replacement.
+const ICON_BATCH_DELAY: Duration = Duration::from_millis(25);
+
+/// One fixed-order top-level section of the project tree.
+#[derive(Debug, Clone)]
+struct Section {
+    id: &'static str,
+    title: &'static str,
+    /// Table name passed to `table_icon` for the section and generic row icons.
+    icon_table: &'static str,
+    rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone)]
+struct Row {
+    /// Stable key for `TreeView::find`, e.g. `record:items:gold`, `map:aeven`.
+    node_key: String,
+    caption: String,
+    lower_name: String,
+    lower_key: String,
+    id_text: Option<String>,
+    thumb: Option<ThumbKey>,
+}
+
+impl Row {
+    fn matches(&self, query: &str) -> bool {
+        self.lower_name.contains(query)
+            || self.lower_key.contains(query)
+            || self.id_text.as_deref().is_some_and(|id| id.contains(query))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Model {
+    sections: Vec<Section>,
+}
+
+/// Image indices of the original generic table icons in the thumbnail `ImageList`.
+#[derive(Debug, Clone, Copy)]
+struct GenericIcons {
+    items: usize,
+    npcs: usize,
+    spells: usize,
+    classes: usize,
+    shops: usize,
+    inns: usize,
+    skill_masters: usize,
+    maps: usize,
+    quests: usize,
+    graphics: usize,
+    default: usize,
+}
+
+impl GenericIcons {
+    fn index(self, table: &str) -> usize {
+        match table {
+            "items" => self.items,
+            "npcs" => self.npcs,
+            "spells" => self.spells,
+            "classes" => self.classes,
+            "shops" => self.shops,
+            "inns" => self.inns,
+            "skill_masters" => self.skill_masters,
+            "maps" => self.maps,
+            "quests" => self.quests,
+            "graphics" | "gfx" => self.graphics,
+            _ => self.default,
+        }
+    }
+}
+
+/// A fixed base `ImageList` holding every generic table icon, plus their indices.
+///
+/// Thumbnails are appended after these indices as they arrive.
+fn base_images() -> (ImageList, GenericIcons) {
+    let mut images = ImageList::new(16, 16);
+    let mut add = |table: &str| images.add(&eostudio::table_icons::table_icon(table));
+    let items = add("items");
+    let npcs = add("npcs");
+    let spells = add("spells");
+    let classes = add("classes");
+    let shops = add("shops");
+    let inns = add("inns");
+    let skill_masters = add("skill_masters");
+    let maps = add("maps");
+    let quests = add("quests");
+    let graphics = add("graphics");
+    let default = add("");
+    (
+        images,
+        GenericIcons {
+            items,
+            npcs,
+            spells,
+            classes,
+            shops,
+            inns,
+            skill_masters,
+            maps,
+            quests,
+            graphics,
+            default,
+        },
+    )
+}
+
+/// Builds the initial Project `TreeView` (the shell places it inside the dock panel).
+pub(crate) fn initial_tree() -> TreeView<Msg> {
+    let (images, _) = base_images();
+    tree_widget(images)
+}
+
+fn tree_widget(images: ImageList) -> TreeView<Msg> {
+    TreeView::new()
+        .images(images)
+        .show_lines(true)
+        .show_buttons(true)
+        .align(Align::Client)
+        .on_expand(|node| Msg::Tree(TreeMsg::Expand(node)))
+        .on_collapse(|node| Msg::Tree(TreeMsg::Collapse(node)))
+        .on_activate(|node| Msg::Tree(TreeMsg::Activate(node)))
+}
+
+/// Shows the empty-project placeholder in the tree.
+pub(crate) fn show_no_project(ui: &mut Ui<Msg>, tree: Handle<TreeView<Msg>>) {
+    let tree = &mut ui[tree];
+    tree.clear();
+    tree.add_root(TreeNode::new("No project open").dimmed(true));
+}
+
+/// Form-level key handler: Esc clears the filter box.
+pub(crate) fn form_key(event: &KeyEvent) -> Option<Msg> {
+    (event.pressed && event.key == bevel::Key::Escape).then_some(Msg::Tree(TreeMsg::Escape))
+}
+
+/// Form context-menu hook.
+pub(crate) fn form_context_menu(point: Point) -> Msg {
+    Msg::Tree(TreeMsg::ContextMenu(point))
+}
+
+/// The Project tree's app-side state: model, filter, icon list and worker service.
+pub(crate) struct ProjectTreeState {
+    body: Handle<Panel>,
+    filter_edit: Handle<Edit<Msg>>,
+    model: Model,
+    filter: String,
+    images: ImageList,
+    generics: GenericIcons,
+    thumb_indices: HashMap<ThumbKey, usize>,
+    pending: HashSet<ThumbKey>,
+    service: Option<ThumbService>,
+    /// Section ids the user expanded while no filter is active.
+    expanded: HashSet<String>,
+    images_version: u64,
+    widget_images_version: u64,
+    icon_timer: Option<TimerId>,
+    /// Time spent rebuilding the tree for the most recent filter edit, in microseconds.
+    last_filter_us: u128,
+}
+
+impl ProjectTreeState {
+    pub(crate) fn new(body: Handle<Panel>, filter_edit: Handle<Edit<Msg>>) -> Self {
+        let (images, generics) = base_images();
+        Self {
+            body,
+            filter_edit,
+            model: Model::default(),
+            filter: String::new(),
+            images,
+            generics,
+            thumb_indices: HashMap::new(),
+            pending: HashSet::new(),
+            service: None,
+            expanded: HashSet::new(),
+            images_version: 0,
+            widget_images_version: 0,
+            icon_timer: None,
+            last_filter_us: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_edit(&self) -> Handle<Edit<Msg>> {
+        self.filter_edit
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn loaded_icon_count(&self) -> usize {
+        self.thumb_indices.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_filter_us(&self) -> u128 {
+        self.last_filter_us
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_text(&self) -> &str {
+        &self.filter
+    }
+
+    fn cancel_timer(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.icon_timer.take() {
+            ui.kill_timer(timer);
+        }
+    }
+
+    fn load(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        model: Model,
+        service: Option<ThumbService>,
+    ) {
+        self.cancel_timer(ui);
+        self.service = service;
+        self.model = model;
+        self.filter.clear();
+        self.expanded.clear();
+        self.pending.clear();
+        self.thumb_indices.clear();
+        let (images, generics) = base_images();
+        self.images = images;
+        self.generics = generics;
+        self.images_version = self.images_version.wrapping_add(1);
+        self.widget_images_version = self.images_version.wrapping_sub(1);
+        ui[self.filter_edit].set_text("");
+        self.refresh_tree(ui, tree_handle);
+    }
+
+    fn clear_project(&mut self, ui: &mut Ui<Msg>, tree_handle: &mut Handle<TreeView<Msg>>) {
+        self.cancel_timer(ui);
+        self.service = None;
+        self.model = Model::default();
+        self.filter.clear();
+        self.expanded.clear();
+        self.pending.clear();
+        self.thumb_indices.clear();
+        ui[self.filter_edit].set_text("");
+        show_no_project(ui, *tree_handle);
+    }
+
+    fn add_thumbnail(&mut self, key: ThumbKey, image: Image) {
+        if self.thumb_indices.contains_key(&key) {
+            return;
+        }
+        let index = self.images.add(&image);
+        self.thumb_indices.insert(key, index);
+        self.images_version = self.images_version.wrapping_add(1);
+    }
+
+    fn row_icon(&self, section: &Section, row: &Row) -> usize {
+        row.thumb
+            .as_ref()
+            .and_then(|key| self.thumb_indices.get(key).copied())
+            .unwrap_or_else(|| self.generics.index(section.icon_table))
+    }
+
+    /// Rebuilds the TreeView roots/children from the model and current filter.
+    fn refresh_tree(&mut self, ui: &mut Ui<Msg>, tree_handle: &mut Handle<TreeView<Msg>>) {
+        if self.model.sections.is_empty() {
+            show_no_project(ui, *tree_handle);
+            return;
+        }
+        let selected_key = {
+            let tree = &ui[*tree_handle];
+            tree.selection()
+                .and_then(|node| tree.key(node).map(str::to_owned))
+        };
+
+        let filtering = !self.filter.is_empty();
+        let query = self.filter.to_lowercase();
+        let mut plan: Vec<(usize, Vec<usize>, bool)> = Vec::new();
+        for (section_index, section) in self.model.sections.iter().enumerate() {
+            let rows: Vec<usize> = if filtering {
+                section
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.matches(&query))
+                    .map(|(index, _)| index)
+                    .collect()
+            } else {
+                (0..section.rows.len()).collect()
+            };
+            if filtering && rows.is_empty() {
+                continue;
+            }
+            let expanded = if filtering {
+                true
+            } else {
+                self.expanded.contains(section.id)
+            };
+            plan.push((section_index, rows, expanded));
+        }
+
+        // Collect the thumbnails needed by the rows that will be materialised now.
+        let mut seen = HashSet::new();
+        let mut needed: Vec<ThumbKey> = Vec::new();
+        for (section_index, rows, expanded) in &plan {
+            if !expanded {
+                continue;
+            }
+            let section = &self.model.sections[*section_index];
+            for &row_index in rows {
+                if let Some(thumb) = &section.rows[row_index].thumb
+                    && !self.thumb_indices.contains_key(thumb)
+                    && seen.insert(thumb.clone())
+                {
+                    needed.push(thumb.clone());
+                }
+            }
+        }
+        if !needed.is_empty() {
+            let mut adds: Vec<(ThumbKey, Image)> = Vec::new();
+            let mut pending: Vec<ThumbKey> = Vec::new();
+            if let Some(service) = self.service.as_ref() {
+                for key in needed {
+                    if let Some(image) = service.get(&key) {
+                        adds.push((key, image));
+                    } else if let Some(image) = service.request(key.clone()) {
+                        adds.push((key, image));
+                    } else {
+                        pending.push(key);
+                    }
+                }
+            }
+            for key in pending {
+                self.pending.insert(key);
+            }
+            for (key, image) in adds {
+                self.add_thumbnail(key, image);
+            }
+        }
+
+        if self.images_version != self.widget_images_version {
+            let old = *tree_handle;
+            let had_focus = ui.has_focus(old);
+            ui.remove(old);
+            let new_tree = ui.add(self.body, tree_widget(self.images.clone()));
+            *tree_handle = new_tree;
+            self.widget_images_version = self.images_version;
+            if had_focus {
+                ui.focus(new_tree);
+            }
+        }
+
+        let tree = &mut ui[*tree_handle];
+        tree.clear();
+        for (section_index, rows, expanded) in &plan {
+            let section = &self.model.sections[*section_index];
+            let caption = format!("{} ({})", section.title, format_count(section.rows.len()));
+            let root = tree.add_root(
+                TreeNode::new(caption)
+                    .key(format!("table:{}", section.id))
+                    .image(self.generics.index(section.icon_table))
+                    .has_children(!section.rows.is_empty()),
+            );
+            if *expanded && !rows.is_empty() {
+                let children: Vec<TreeNode> = rows
+                    .iter()
+                    .map(|&row_index| {
+                        let row = &section.rows[row_index];
+                        TreeNode::new(&row.caption)
+                            .key(&row.node_key)
+                            .image(self.row_icon(section, row))
+                    })
+                    .collect();
+                tree.set_children(root, children);
+                tree.expand(root);
+            }
+        }
+        if let Some(key) = selected_key
+            && let Some(node) = tree.find(&key)
+        {
+            tree.select(Some(node));
+        }
+    }
+
+    fn key_of(&self, ui: &Ui<Msg>, tree: Handle<TreeView<Msg>>, node: NodeId) -> Option<String> {
+        ui[tree].key(node).map(str::to_owned)
+    }
+}
+
+fn format_count(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn record_name(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    record: &eostudio_core::record::Record,
+) -> String {
+    if let Some(schema) = project.schema(table)
+        && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
+        && let Some(Value::Str(name)) = record.get(&field.name)
+        && !name.trim().is_empty()
+    {
+        return name.clone();
+    }
+    key.as_str().to_owned()
+}
+
+fn caption_for(name: &str, id: Option<u32>) -> String {
+    match id {
+        Some(id) => format!("{name} (#{id})"),
+        None => name.to_owned(),
+    }
+}
+
+fn row_from(
+    node_key: String,
+    name: &str,
+    search_key: &str,
+    id: Option<u32>,
+    thumb: Option<ThumbKey>,
+) -> Row {
+    Row {
+        node_key,
+        caption: caption_for(name, id),
+        lower_name: name.to_lowercase(),
+        lower_key: search_key.to_lowercase(),
+        id_text: id.map(|value| format!("#{value}")),
+        thumb,
+    }
+}
+
+fn build_model(project: &Project) -> Model {
+    let table_section = |table: &'static str, title: &'static str, id: &'static str| -> Section {
+        let mut entries: Vec<(Option<u32>, String, Row)> = Vec::new();
+        if let Some(records) = project.tables.get(table) {
+            for (key, record) in records {
+                let lock_id = project.lock.table(table).and_then(|lock| lock.id_of(key));
+                let name = record_name(project, table, key, record);
+                let thumb = record_icon(project, table, record).filter(|thumb| {
+                    project
+                        .graphics
+                        .files
+                        .get(&thumb.gfx_file)
+                        .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
+                });
+                let row = row_from(
+                    format!("record:{table}:{}", key.as_str()),
+                    &name,
+                    key.as_str(),
+                    lock_id,
+                    thumb,
+                );
+                entries.push((lock_id, key.as_str().to_owned(), row));
+            }
+        }
+        entries.sort_by(|left, right| {
+            left.0
+                .unwrap_or(u32::MAX)
+                .cmp(&right.0.unwrap_or(u32::MAX))
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        Section {
+            id,
+            title,
+            icon_table: table,
+            rows: entries.into_iter().map(|(_, _, row)| row).collect(),
+        }
+    };
+
+    let mut maps_entries: Vec<(Option<u32>, String, Row)> = Vec::new();
+    for (key, map) in &project.maps {
+        let id = project.lock.table("maps").and_then(|lock| lock.id_of(key));
+        let trimmed = map.header.name.trim();
+        let name = if trimmed.is_empty() {
+            key.as_str()
+        } else {
+            trimmed
+        };
+        let row = row_from(
+            format!("map:{}", key.as_str()),
+            name,
+            key.as_str(),
+            id,
+            None,
+        );
+        maps_entries.push((id, key.as_str().to_owned(), row));
+    }
+    maps_entries.sort_by(|left, right| {
+        left.0
+            .unwrap_or(u32::MAX)
+            .cmp(&right.0.unwrap_or(u32::MAX))
+            .then_with(|| left.1.cmp(&right.1))
+    });
+
+    let mut quest_entries: Vec<(Option<u32>, String, Row)> = Vec::new();
+    for key in project.quests.keys() {
+        let id = project
+            .lock
+            .table("quests")
+            .and_then(|lock| lock.id_of(key));
+        let row = row_from(
+            format!("quest:{}", key.as_str()),
+            key.as_str(),
+            key.as_str(),
+            id,
+            None,
+        );
+        quest_entries.push((id, key.as_str().to_owned(), row));
+    }
+    quest_entries.sort_by(|left, right| {
+        left.0
+            .unwrap_or(u32::MAX)
+            .cmp(&right.0.unwrap_or(u32::MAX))
+            .then_with(|| left.1.cmp(&right.1))
+    });
+
+    let mut gfx_rows: Vec<(String, Row)> = Vec::new();
+    for (file, gfx) in &project.graphics.files {
+        let count = gfx.bitmaps.len();
+        let caption = format!("{file} ({})", format_count(count));
+        let row = Row {
+            node_key: format!("gfx:{file}"),
+            caption,
+            lower_name: file.to_lowercase(),
+            lower_key: file.to_lowercase(),
+            id_text: None,
+            thumb: None,
+        };
+        gfx_rows.push((file.clone(), row));
+    }
+    gfx_rows.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut string_rows: Vec<(String, Row)> = Vec::new();
+    let mut help_rows: Vec<(String, Row)> = Vec::new();
+    for relative in project.client_files.keys() {
+        if let Some(rest) = relative.strip_prefix("strings/")
+            && let Some(stem) = rest.strip_suffix(".toml")
+        {
+            let row = row_from(format!("string:{relative}"), stem, relative, None, None);
+            string_rows.push((relative.clone(), row));
+        } else if let Some(rest) = relative.strip_prefix("help/")
+            && let Some(stem) = rest.strip_suffix(".txt")
+        {
+            let row = row_from(format!("help:{relative}"), stem, relative, None, None);
+            help_rows.push((relative.clone(), row));
+        }
+    }
+    string_rows.sort_by(|left, right| left.0.cmp(&right.0));
+    help_rows.sort_by(|left, right| left.0.cmp(&right.0));
+
+    Model {
+        sections: vec![
+            table_section("items", "Items", "items"),
+            table_section("npcs", "NPCs", "npcs"),
+            table_section("spells", "Spells", "spells"),
+            table_section("classes", "Classes", "classes"),
+            table_section("shops", "Shops", "shops"),
+            table_section("inns", "Inns", "inns"),
+            table_section("skill_masters", "Skill Masters", "skill_masters"),
+            Section {
+                id: "maps",
+                title: "Maps",
+                icon_table: "maps",
+                rows: maps_entries.into_iter().map(|(_, _, row)| row).collect(),
+            },
+            Section {
+                id: "quests",
+                title: "Quests",
+                icon_table: "quests",
+                rows: quest_entries.into_iter().map(|(_, _, row)| row).collect(),
+            },
+            Section {
+                id: "graphics",
+                title: "Graphics",
+                icon_table: "graphics",
+                rows: gfx_rows.into_iter().map(|(_, row)| row).collect(),
+            },
+            Section {
+                id: "strings",
+                title: "Client Strings",
+                icon_table: "",
+                rows: string_rows.into_iter().map(|(_, row)| row).collect(),
+            },
+            Section {
+                id: "help",
+                title: "Help Pages",
+                icon_table: "",
+                rows: help_rows.into_iter().map(|(_, row)| row).collect(),
+            },
+        ],
+    }
+}
+
+fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
+    if let Some(rest) = node_key.strip_prefix("record:") {
+        let (table, key) = rest.split_once(':')?;
+        let key = Key::new(key).ok()?;
+        Some(DocKey::Record {
+            table: table.to_owned(),
+            key,
+        })
+    } else if let Some(key) = node_key.strip_prefix("map:") {
+        Some(DocKey::Map(Key::new(key).ok()?))
+    } else if let Some(key) = node_key.strip_prefix("quest:") {
+        Some(DocKey::Quest(Key::new(key).ok()?))
+    } else {
+        node_key
+            .strip_prefix("gfx:")
+            .map(|file| DocKey::Gfx(file.to_owned()))
+    }
+}
+
+fn copy_text_for_node(node_key: &str) -> Option<&str> {
+    if let Some(rest) = node_key.strip_prefix("record:") {
+        rest.split_once(':').map(|(_, key)| key)
+    } else if let Some(key) = node_key.strip_prefix("map:") {
+        Some(key)
+    } else if let Some(key) = node_key.strip_prefix("quest:") {
+        Some(key)
+    } else if let Some(file) = node_key.strip_prefix("gfx:") {
+        Some(file)
+    } else if let Some(relative) = node_key.strip_prefix("string:") {
+        Some(relative)
+    } else {
+        node_key.strip_prefix("help:")
+    }
+}
+
+impl App {
+    pub(crate) fn tree_project_loaded(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let model = build_model(&open.project);
+        let root = open.path.to_string_lossy().into_owned();
+        let fs: Arc<dyn Fs> = Arc::new(NativeFs);
+        let source = Arc::new(GfxFsSource::new(fs, root));
+        let service = ThumbService::new(
+            source,
+            ui.sender(),
+            |ready| Msg::Tree(TreeMsg::ThumbReady(ready)),
+            ThumbConfig::default(),
+        )
+        .ok();
+        self.tree.load(ui, &mut self.project_tree, model, service);
+    }
+
+    pub(crate) fn tree_project_closed(&mut self, ui: &mut Ui<Msg>) {
+        self.tree.clear_project(ui, &mut self.project_tree);
+    }
+
+    pub(crate) fn handle_tree_message(&mut self, ui: &mut Ui<Msg>, message: TreeMsg) {
+        match message {
+            TreeMsg::FilterChanged(text) => {
+                let start = Instant::now();
+                self.tree.filter = text;
+                self.tree.refresh_tree(ui, &mut self.project_tree);
+                self.tree.last_filter_us = start.elapsed().as_micros();
+            }
+            TreeMsg::Escape => {
+                if !self.tree.filter.is_empty() {
+                    self.tree.filter.clear();
+                    ui[self.tree.filter_edit].set_text("");
+                    self.tree.refresh_tree(ui, &mut self.project_tree);
+                }
+            }
+            TreeMsg::Expand(node) => {
+                let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
+                    return;
+                };
+                let Some(section) = key.strip_prefix("table:") else {
+                    return;
+                };
+                self.tree.expanded.insert(section.to_owned());
+                self.tree.refresh_tree(ui, &mut self.project_tree);
+            }
+            TreeMsg::Collapse(node) => {
+                let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
+                    return;
+                };
+                if self.tree.filter.is_empty()
+                    && let Some(section) = key.strip_prefix("table:")
+                {
+                    self.tree.expanded.remove(section);
+                }
+            }
+            TreeMsg::Activate(node) => {
+                let Some(key) = self.tree.key_of(ui, self.project_tree, node) else {
+                    return;
+                };
+                if let Some(section) = key.strip_prefix("table:") {
+                    if self.tree.filter.is_empty() && !self.tree.expanded.remove(section) {
+                        self.tree.expanded.insert(section.to_owned());
+                    }
+                    self.tree.refresh_tree(ui, &mut self.project_tree);
+                } else if let Some(doc) = doc_key_for_node(&key) {
+                    self.open_document(doc, ui);
+                } else if let Some(rest) = key
+                    .strip_prefix("string:")
+                    .or_else(|| key.strip_prefix("help:"))
+                {
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("{rest}: the client data editor arrives in a later milestone"),
+                    );
+                }
+            }
+            TreeMsg::ContextMenu(point) => self.tree_context_menu(ui, point),
+            TreeMsg::ContextAction { action, node_key } => {
+                self.tree_context_action(ui, action, &node_key);
+            }
+            TreeMsg::ThumbReady(ready) => {
+                let key = ready.into_key();
+                if !self.tree.pending.remove(&key) {
+                    return;
+                }
+                let image = self
+                    .tree
+                    .service
+                    .as_ref()
+                    .and_then(|service| service.get(&key));
+                if let Some(image) = image {
+                    self.tree.add_thumbnail(key, image);
+                }
+                if self.tree.icon_timer.is_none() {
+                    let timer = ui.set_timer(ICON_BATCH_DELAY, Msg::Tree(TreeMsg::ThumbBatch));
+                    self.tree.icon_timer = Some(timer);
+                }
+            }
+            TreeMsg::ThumbBatch => {
+                if let Some(timer) = self.tree.icon_timer.take() {
+                    ui.kill_timer(timer);
+                }
+                if self.tree.images_version != self.tree.widget_images_version {
+                    self.tree.refresh_tree(ui, &mut self.project_tree);
+                }
+            }
+        }
+    }
+
+    fn tree_context_menu(&mut self, ui: &mut Ui<Msg>, point: Point) {
+        let tree_handle = self.project_tree;
+        let Some(rect) = ui.widget_rect(tree_handle) else {
+            return;
+        };
+        let Some(origin) = ui.form_client_origin(self.form) else {
+            return;
+        };
+        let rect = rect.translate(Point::new(-origin.x, -origin.y));
+        if !rect.contains(point) {
+            return;
+        }
+        let local = Point::new(point.x - rect.x, point.y - rect.y);
+        let font = ui.font().cloned();
+        let metrics = ui.theme_metrics();
+        let Some(node) = ui[tree_handle].hit_test(local, font.as_ref(), &metrics) else {
+            return;
+        };
+        let Some(node_key) = ui[tree_handle].key(node).map(str::to_owned) else {
+            return;
+        };
+        ui[tree_handle].select(Some(node));
+
+        let is_record = node_key.starts_with("record:");
+        let is_openable = doc_key_for_node(&node_key).is_some();
+        if !is_record && !is_openable {
+            return;
+        }
+        let action_item = |caption: &str, action: TreeAction, enabled: bool| {
+            MenuItem::new(caption)
+                .enabled(enabled)
+                .on_click(Msg::Tree(TreeMsg::ContextAction {
+                    action,
+                    node_key: node_key.clone(),
+                }))
+        };
+        let mut menu = Menu::new().item(action_item("&Open", TreeAction::Open, true));
+        if is_record {
+            menu = menu
+                .separator()
+                .item(action_item("&New", TreeAction::New, false))
+                .item(action_item("&Duplicate", TreeAction::Duplicate, false))
+                .item(action_item("&Delete\u{2026}", TreeAction::Delete, false))
+                .item(action_item(
+                    "&Rename Key\u{2026}",
+                    TreeAction::RenameKey,
+                    false,
+                ));
+        }
+        menu = menu
+            .separator()
+            .item(action_item("Copy &Key", TreeAction::CopyKey, true));
+        ui.popup_menu(self.form, menu, point);
+    }
+
+    fn tree_context_action(&mut self, ui: &mut Ui<Msg>, action: TreeAction, node_key: &str) {
+        match action {
+            TreeAction::Open => {
+                if let Some(doc) = doc_key_for_node(node_key) {
+                    self.open_document(doc, ui);
+                }
+            }
+            TreeAction::CopyKey => {
+                if let Some(text) = copy_text_for_node(node_key) {
+                    ui.set_clipboard_text(text.to_owned());
+                    status::set_message(ui, self.status, format!("Copied key: {text}"));
+                }
+            }
+            TreeAction::New => {
+                status::set_message(ui, self.status, "New record is not available yet");
+            }
+            TreeAction::Duplicate => {
+                status::set_message(ui, self.status, "Duplicate is not available yet");
+            }
+            TreeAction::Delete => {
+                status::set_message(ui, self.status, "Delete is not available yet");
+            }
+            TreeAction::RenameKey => {
+                status::set_message(ui, self.status, "Rename Key is not available yet");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_use_thousands_separators() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1000), "1,000");
+        assert_eq!(format_count(1026), "1,026");
+        assert_eq!(format_count(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn doc_keys_round_trip_node_keys() {
+        assert_eq!(
+            doc_key_for_node("record:items:wooden_sword"),
+            Some(DocKey::Record {
+                table: "items".to_owned(),
+                key: Key::new("wooden_sword").unwrap(),
+            })
+        );
+        assert_eq!(
+            doc_key_for_node("map:aeven"),
+            Some(DocKey::Map(Key::new("aeven").unwrap()))
+        );
+        assert_eq!(
+            doc_key_for_node("quest:quest_0001"),
+            Some(DocKey::Quest(Key::new("quest_0001").unwrap()))
+        );
+        assert_eq!(
+            doc_key_for_node("gfx:gfx023"),
+            Some(DocKey::Gfx("gfx023".to_owned()))
+        );
+        assert_eq!(doc_key_for_node("table:items"), None);
+        assert_eq!(doc_key_for_node("string:strings/dat001.toml"), None);
+    }
+
+    #[test]
+    fn copy_text_extracts_keys() {
+        assert_eq!(
+            copy_text_for_node("record:items:wooden_sword"),
+            Some("wooden_sword")
+        );
+        assert_eq!(copy_text_for_node("map:aeven"), Some("aeven"));
+        assert_eq!(copy_text_for_node("quest:quest_0001"), Some("quest_0001"));
+        assert_eq!(copy_text_for_node("gfx:gfx023"), Some("gfx023"));
+        assert_eq!(
+            copy_text_for_node("string:strings/dat001.toml"),
+            Some("strings/dat001.toml")
+        );
+    }
+}

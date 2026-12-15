@@ -194,14 +194,49 @@ impl ThumbSource for GfxFsSource {
 /// For [`ThumbSize::Small16`] and [`ThumbSize::Large32`] the result is a
 /// square transparent canvas of that size with the source scaled to fit
 /// (preserving aspect ratio, nearest-neighbour) and centred.
-fn decode_png_to_thumbnail(bytes: &[u8], size: ThumbSize) -> Result<(u32, u32, Vec<u8>), String> {
+///
+/// `source_rect` is the role's first-frame crop from
+/// [`gfx_ids::source_rect`] (for example the normal frame of a two-frame
+/// `gfx025` spell icon sheet); it is taken before the colour key and scaling.
+fn decode_png_to_thumbnail(
+    bytes: &[u8],
+    size: ThumbSize,
+    source_rect: Option<gfx_ids::SourceRect>,
+) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoded = decode_png(bytes).map_err(|error| error.to_string())?;
+    if let Some(rect) = source_rect {
+        decoded = crop_source_rect(&decoded, rect)?;
+    }
     apply_black_color_key(&mut decoded);
     match size {
         ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels)),
         ThumbSize::Small16 => Ok(scale_to_fit(&decoded, 16)),
         ThumbSize::Large32 => Ok(scale_to_fit(&decoded, 32)),
     }
+}
+
+fn crop_source_rect(image: &Rgba8Image, rect: gfx_ids::SourceRect) -> Result<Rgba8Image, String> {
+    if rect.width == 0 || rect.height == 0 {
+        return Err(format!(
+            "source rectangle {}x{} is empty",
+            rect.width, rect.height
+        ));
+    }
+    if rect.x >= image.width || rect.y >= image.height {
+        return Err(format!(
+            "source rectangle at ({}, {}) is outside the {}x{} image",
+            rect.x, rect.y, image.width, image.height
+        ));
+    }
+    let width = rect.width.min(image.width - rect.x);
+    let height = rect.height.min(image.height - rect.y);
+    let mut pixels = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for y in 0..height {
+        let row_start = (((rect.y + y) * image.width + rect.x) * 4) as usize;
+        let row_end = row_start + (width * 4) as usize;
+        pixels.extend_from_slice(&image.pixels[row_start..row_end]);
+    }
+    Rgba8Image::new(width, height, pixels).map_err(|error| error.to_string())
 }
 
 fn apply_black_color_key(image: &mut Rgba8Image) {
@@ -352,8 +387,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbError> {
     let bytes = shared.source.png_bytes(&key.gfx_file, key.resource_id)?;
+    let rect = gfx_ids::source_rect(&key.gfx_file);
     let (width, height, pixels) =
-        decode_png_to_thumbnail(&bytes, key.size).map_err(|message| ThumbError::Decode {
+        decode_png_to_thumbnail(&bytes, key.size, rect).map_err(|message| ThumbError::Decode {
             gfx_file: key.gfx_file.clone(),
             resource_id: key.resource_id,
             message,
@@ -623,7 +659,7 @@ mod tests {
         let png = tiny_png();
 
         let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Native).expect("native decode");
+            decode_png_to_thumbnail(&png, ThumbSize::Native, None).expect("native decode");
         assert_eq!((width, height), (4, 2));
         // Pure black is transparent; near black (0, 0, 1) is opaque.
         assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
@@ -631,7 +667,7 @@ mod tests {
         assert_eq!(&pixels[20..24], &[0, 0, 0, 0]);
 
         let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Small16).expect("small decode");
+            decode_png_to_thumbnail(&png, ThumbSize::Small16, None).expect("small decode");
         assert_eq!((width, height), (16, 16));
         let at = |x: usize, y: usize| {
             let start = (y * 16 + x) * 4;
@@ -646,8 +682,94 @@ mod tests {
         assert_eq!(at(0, 11), &[1, 2, 3, 255]);
 
         let (width, height, _) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32).expect("large decode");
+            decode_png_to_thumbnail(&png, ThumbSize::Large32, None).expect("large decode");
         assert_eq!((width, height), (32, 32));
+    }
+
+    #[test]
+    fn spell_icon_sheet_is_cropped_to_its_first_frame() {
+        // 68x32 sheet: frame 0 (x 0..34) red, frame 1 (x 34..68) green, like
+        // gfx025's two-frame normal/highlighted icon sheets
+        // (`Gfx_icon.cpp:32-43`).
+        let mut pixels = vec![0u8; 68 * 32 * 4];
+        for y in 0..32 {
+            for x in 0..68 {
+                let at = (y * 68 + x) * 4;
+                let color = if x < 34 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 255, 0, 255]
+                };
+                pixels[at..at + 4].copy_from_slice(&color);
+            }
+        }
+        let sheet = Rgba8Image::new(68, 32, pixels).expect("68x32 sheet");
+        let png = encode_png(&sheet).expect("encode sheet");
+
+        let (width, height, cropped) =
+            decode_png_to_thumbnail(&png, ThumbSize::Large32, gfx_ids::source_rect("gfx025"))
+                .expect("cropped decode");
+        assert_eq!((width, height), (32, 32));
+        let corner = |x: usize, y: usize| {
+            let at = (y * 32 + x) * 4;
+            [
+                cropped[at],
+                cropped[at + 1],
+                cropped[at + 2],
+                cropped[at + 3],
+            ]
+        };
+        // The scaled 32x30 image (centred with 1 px top/bottom padding) is the
+        // first (red) frame, not the green one.
+        assert_eq!(corner(16, 0), [0, 0, 0, 0]);
+        assert_eq!(corner(16, 16), [255, 0, 0, 255]);
+        assert_eq!(corner(0, 16), [255, 0, 0, 255]);
+        assert_eq!(corner(31, 16), [255, 0, 0, 255]);
+
+        // A native thumbnail is cropped too, retaining the 34x32 frame shape.
+        let (width, height, native) =
+            decode_png_to_thumbnail(&png, ThumbSize::Native, gfx_ids::source_rect("gfx025"))
+                .expect("cropped native decode");
+        assert_eq!((width, height), (34, 32));
+        assert_eq!(&native[..4], &[255, 0, 0, 255]);
+        assert_eq!(&native[native.len() - 4..], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn service_uses_the_gfx025_source_rect_rule() {
+        let mut pixels = vec![0u8; 68 * 32 * 4];
+        for y in 0..32 {
+            for x in 0..68 {
+                let at = (y * 68 + x) * 4;
+                let color = if x < 34 {
+                    [0, 0, 200, 255]
+                } else {
+                    [0, 200, 0, 255]
+                };
+                pixels[at..at + 4].copy_from_slice(&color);
+            }
+        }
+        let sheet = Rgba8Image::new(68, 32, pixels).expect("68x32 sheet");
+        let png = encode_png(&sheet).expect("encode sheet");
+        let source: Arc<dyn ThumbSource> = Arc::new(move |_file: &str, _id: u32| Ok(png.clone()));
+        let (tx, rx) = mpsc::channel();
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("service");
+        let key = ThumbKey::new("gfx025", 101, ThumbSize::Large32);
+        assert!(service.request(key.clone()).is_none());
+        let ready = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ready message");
+        assert_eq!(ready, ThumbReady(key.clone()));
+        let image = service.get(&key).expect("decoded thumbnail");
+        let centre = (16 * 32 + 16) * 4;
+        assert_eq!(&image.rgba()[centre..centre + 4], &[0, 0, 200, 255]);
     }
 
     #[test]
@@ -1048,6 +1170,10 @@ mod tests {
         }
 
         let items = collect(project, "items", 64, ThumbSize::Large32);
+        // NPC index 12 is ancient_wraith (graphic 171 -> gfx021 resources 6901-6904).
+        // Those resources exist in the test data as all-black bitmaps, which the EO
+        // colour key makes transparent, so its blank cell is faithful
+        // (`gfx_ids::npc_standing_frame`).
         let npcs = collect(project, "npcs", 32, ThumbSize::Large32);
         let spells = collect(project, "spells", 16, ThumbSize::Large32);
         assert_eq!(items.len(), 64, "not enough item icons");

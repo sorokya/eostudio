@@ -24,6 +24,7 @@ use crate::msg::{
     DockMsg, DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg, ViewMsg,
 };
 use crate::settings::Settings;
+use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, menus, status, toolbar};
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
@@ -49,6 +50,7 @@ pub struct App {
     pub(crate) problems_panel: Handle<DockPanel>,
     pub(crate) output_panel: Handle<DockPanel>,
     pub(crate) project_tree: Handle<TreeView<Msg>>,
+    pub(crate) tree: ProjectTreeState,
     pub(crate) problems_list: Handle<ListView<Msg>>,
     pub(crate) output: Handle<Memo<Msg>>,
     pub(crate) toolbar: Handle<ToolBar<Msg>>,
@@ -82,12 +84,15 @@ impl Application for App {
             .icon(art::app_icon())
             .size(WINDOW_WIDTH, WINDOW_HEIGHT)
             .menu(menus::main_menu(&settings.recent_projects, &[]))
+            .on_key(project_tree::form_key)
+            .on_context_menu(project_tree::form_context_menu)
             .on_close(Msg::Menu(MenuMsg::Exit));
         let form_id = form.id();
         let toolbar = form.add(toolbar::build(images));
         let status = form.add(status::build());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
+        let tree = ProjectTreeState::new(chrome.project_body, chrome.project_filter);
 
         let mut app = App {
             form: form_id,
@@ -96,6 +101,7 @@ impl Application for App {
             problems_panel: chrome.problems_panel,
             output_panel: chrome.output_panel,
             project_tree: chrome.project_tree,
+            tree,
             problems_list: chrome.problems_list,
             output: chrome.output,
             toolbar,
@@ -146,6 +152,7 @@ impl App {
             Msg::View(message) => self.handle_view(ui, message),
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
+            Msg::Tree(message) => self.handle_tree_message(ui, message),
         }
     }
 
@@ -348,7 +355,7 @@ impl App {
         let path = open.path.to_string_lossy().into_owned();
         self.open = Some(open);
 
-        dock::set_project_root(ui, self.project_tree, Some(&name));
+        self.tree_project_loaded(ui);
         dock::set_problems_rows(ui, self.problems_list, &problems);
         status::set_project(ui, self.status, name);
         status::set_problems(ui, self.status, &problems);
@@ -425,7 +432,7 @@ impl App {
         self.pending_load = None;
         self.discard_documents(ui);
         self.open = None;
-        dock::set_project_root(ui, self.project_tree, None);
+        self.tree_project_closed(ui);
         dock::set_problems_rows(ui, self.problems_list, &[]);
         status::set_project(ui, self.status, "No project");
         status::set_problems(ui, self.status, &[]);
