@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 
 use bevel::{DockPanelState, ModalResult};
+use eostudio_core::edit::FieldPath;
+use eostudio_core::index::Source;
 
 use crate::app::OpenProject;
 use crate::documents::DocKey;
@@ -15,6 +17,7 @@ pub enum Msg {
     Document(DocumentMsg),
     View(ViewMsg),
     Help(HelpMsg),
+    Editor(EditorMsg),
 }
 
 /// Commands from the menus and toolbar.
@@ -87,4 +90,62 @@ pub enum ViewMsg {
 pub enum HelpMsg {
     About,
     MessageBoxClosed,
+}
+
+/// Events from the generated record form.
+#[derive(Debug, Clone)]
+pub enum EditorMsg {
+    /// A spin edit committed an integer value.
+    Int {
+        doc: DocKey,
+        path: FieldPath,
+        value: i64,
+    },
+    /// A text edit for an integer outside the spin range committed text.
+    IntText {
+        doc: DocKey,
+        path: FieldPath,
+        text: String,
+    },
+    /// A string edit changed value; `coalesce` merges a typing burst.
+    Str {
+        doc: DocKey,
+        path: FieldPath,
+        value: String,
+        coalesce: bool,
+    },
+    /// A check box toggled.
+    Bool {
+        doc: DocKey,
+        path: FieldPath,
+        value: bool,
+    },
+    /// A combo picked `row` in the schema enum's variant list.
+    Enum {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+    },
+    /// A grid cell was committed with text.
+    Cell {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    /// Add a row to the grid's list.
+    AddRow { doc: DocKey, path: FieldPath },
+    /// Remove the grid's selected row.
+    RemoveRow { doc: DocKey, path: FieldPath },
+    /// Move the grid's selected row by one position.
+    MoveRow {
+        doc: DocKey,
+        path: FieldPath,
+        delta: i32,
+    },
+    /// Open the record a reference field points at.
+    OpenRef { doc: DocKey, path: FieldPath },
+    /// Open the source record of a "Used by" row.
+    OpenSource { source: Source },
 }

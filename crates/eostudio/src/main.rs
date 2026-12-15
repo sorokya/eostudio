@@ -4,6 +4,7 @@ mod app;
 mod art;
 mod dialogs;
 mod documents;
+mod editor;
 mod msg;
 mod settings;
 mod shell;

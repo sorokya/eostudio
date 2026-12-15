@@ -2,6 +2,7 @@
 //! edit commands (undo). No I/O beyond `std::fs` behind a trait. wasm-clean.
 
 pub mod drops;
+pub mod edit;
 pub mod gfx_ids;
 pub mod idlock;
 pub mod index;

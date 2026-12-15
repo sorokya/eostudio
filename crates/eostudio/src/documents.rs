@@ -2,10 +2,13 @@
 
 use bevel::DockPanel;
 use bevel::Handle;
+use eostudio_core::edit::{SavePoint, UndoStack};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
+
+use crate::editor::record::RecordEditor;
 
 /// What a document tab is for.
 #[allow(dead_code)] // placeholders for later milestones and tests
@@ -35,7 +38,30 @@ pub struct Document {
     pub key: DocKey,
     pub panel: Handle<DockPanel>,
     pub open: bool,
+    /// Whether the record differs from its last save point.
     pub dirty: bool,
+    /// Per-document undo history.
+    pub undo: UndoStack,
+    /// The history position last saved.
+    pub save_point: SavePoint,
+    /// The generated editor for a record document; placeholder documents have none.
+    pub editor: Option<RecordEditor>,
+}
+
+impl Document {
+    pub fn new(key: DocKey, panel: Handle<DockPanel>, editor: Option<RecordEditor>) -> Self {
+        let undo = UndoStack::new();
+        let save_point = undo.save_point();
+        Self {
+            key,
+            panel,
+            open: true,
+            dirty: false,
+            undo,
+            save_point,
+            editor,
+        }
+    }
 }
 
 /// Resolves the tab title for a document from the open project, falling back to its key.
