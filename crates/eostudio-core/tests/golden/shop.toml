@@ -1,0 +1,12 @@
+behavior_id = 7
+name = "Harbor Store"
+min_level = 1
+max_level = 50
+class_requirement = ""
+trades = [
+  { item_id = "silver_lantern", buy_price = 120, sell_price = 60, max_amount = 5 },
+  { item_id = "iron_compass", buy_price = 250, sell_price = 125, max_amount = 1 },
+]
+crafts = [
+  { item_id = "silk_rope", ingredients = [{ item_id = "thread", amount = 2 }, { item_id = "wax", amount = 1 }, { item_id = "", amount = 0 }, { item_id = "", amount = 0 }] },
+]

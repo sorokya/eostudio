@@ -1,8 +1,17 @@
-//! Record values produced by the schema codec.
+//! Record values produced by the schema codec, references, and canonical TOML.
 //!
-//! Later M1 tasks serialise these values to TOML and resolve numeric
-//! references to keys; at this level a reference is just an `Int`.
+//! Records decoded by the codec hold refs as numeric `Value::Int` ids. In a
+//! project they hold [`RefValue`] keys (or dangling ids for imported ids with no
+//! matching record). See [`ids_to_refs`] and [`refs_to_ids`].
 
+pub mod refs;
+pub mod toml;
 pub mod value;
 
-pub use value::{Record, Value};
+pub use refs::{RefError, ids_to_refs, refs_to_ids};
+pub use toml::{
+    RecordTomlError, RecordTomlErrorKind, RecordTomlWarning, owner_field_name, record_from_toml,
+    record_from_toml_with_owner, record_from_toml_with_owner_and_warnings,
+    record_from_toml_with_warnings, record_to_toml,
+};
+pub use value::{Record, RefValue, Value};

@@ -1,0 +1,35 @@
+name = "Harbor Guide"
+graphic_id = 12
+race = 1
+boss = 0
+child = 0
+type = "Shop"
+behavior_id = "harbor_store"
+hp = 100
+tp = 50
+min_damage = 0
+max_damage = 0
+accuracy = 0
+evade = 0
+armor = 0
+return_damage = 0
+element = "None"
+element_damage = 0
+element_weakness = "None"
+element_weakness_damage = 0
+level = 1
+experience = 0
+
+[drops]
+drops = [
+  { item_id = "silver_lantern", min_amount = 1, max_amount = 2, rate = 3200 },
+  { item_id = "iron_compass", min_amount = 1, max_amount = 1, rate = 1600 },
+]
+
+[talk]
+reserved_talk_byte = 0
+rate = 50
+messages = [
+  { message = "Welcome to the harbor!" },
+  { message = "Boats leave at dawn." },
+]
