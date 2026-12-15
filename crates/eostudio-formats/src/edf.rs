@@ -1,0 +1,254 @@
+//! The 0.0.28 client's EDF data files (`data/datNNN.edf`).
+//!
+//! Sources:
+//! - File numbers: eo-verity client/game/Datafile.h:5-18.
+//! - dat001 (credits) and dat002 (credit check) are read as plain TStringList
+//!   text: client/game/Ctrl_credits.cpp:59-100 and 141-180.
+//! - dat003 (word filter) is one scrambled byte stream (divisor 26), split on
+//!   `:`: client/game/Packetcontrols.cpp:51-83, 625-665.
+//! - dat004 (song names) and dat005..dat012 (dialog/UI texts for English,
+//!   Dutch, Swedish and Portuguese) are TStringList lines, each line
+//!   unscrambled with divisor 7: client/game/Stringunit.cpp:47-120, 229-264.
+//!
+//! The scrambler is the inverse of `UnscrambleString` in Stringunit.cpp and is
+//! identical to `ScrambleBytes` in Packetcontrols.cpp:522-571.
+
+use std::collections::VecDeque;
+
+use crate::text::{TextError, decode_cp1252, encode_cp1252, join_crlf, split_crlf};
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum EdfError {
+    #[error("unknown EDF file `{0}` (expected dat001.edf .. dat012.edf)")]
+    UnknownFile(String),
+    #[error("scrambler divisor must be non-zero")]
+    ZeroDivisor,
+    #[error(transparent)]
+    Text(#[from] TextError),
+}
+
+/// How the bytes of an EDF file are transformed before/after being lines of text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdfEncoding {
+    /// Plain Windows-1252 CRLF text (dat001, dat002).
+    Plain,
+    /// Each line is scrambled independently with `LineScramble(divisor)` (dat004..dat012, divisor 7).
+    LineScramble(u8),
+    /// The whole file is one scrambled byte stream (dat003, divisor 26).
+    WholeFileScramble(u8),
+}
+
+/// A decoded EDF text file. `lines` does not include CRLF terminators;
+/// `trailing_newline` says whether the file ends with one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EdfFile {
+    pub encoding: EdfEncoding,
+    pub lines: Vec<String>,
+    pub trailing_newline: bool,
+}
+
+impl EdfFile {
+    /// Decodes bytes according to the file's encoding.
+    pub fn decode(encoding: EdfEncoding, bytes: &[u8]) -> Result<Self, EdfError> {
+        match encoding {
+            EdfEncoding::Plain => {
+                let (raw_lines, trailing_newline) = split_crlf(bytes)?;
+                let lines = raw_lines.iter().map(|line| decode_cp1252(line)).collect();
+                Ok(Self {
+                    encoding,
+                    lines,
+                    trailing_newline,
+                })
+            }
+            EdfEncoding::LineScramble(divisor) => {
+                let (raw_lines, trailing_newline) = split_crlf(bytes)?;
+                let mut lines = Vec::with_capacity(raw_lines.len());
+                for line in raw_lines {
+                    let decoded = unscramble_bytes(divisor, line)?;
+                    lines.push(decode_cp1252(&decoded));
+                }
+                Ok(Self {
+                    encoding,
+                    lines,
+                    trailing_newline,
+                })
+            }
+            EdfEncoding::WholeFileScramble(divisor) => {
+                let decoded = unscramble_bytes(divisor, bytes)?;
+                let (raw_lines, trailing_newline) = split_crlf(&decoded)?;
+                let lines = raw_lines.iter().map(|line| decode_cp1252(line)).collect();
+                Ok(Self {
+                    encoding,
+                    lines,
+                    trailing_newline,
+                })
+            }
+        }
+    }
+
+    /// Encodes the file back to bytes, preserving CRLF layout and trailing newline.
+    pub fn encode(&self) -> Result<Vec<u8>, EdfError> {
+        let mut encoded_lines = Vec::with_capacity(self.lines.len());
+        for line in &self.lines {
+            let bytes = encode_cp1252(line)?;
+            let bytes = match self.encoding {
+                EdfEncoding::LineScramble(divisor) => scramble_bytes(divisor, &bytes)?,
+                EdfEncoding::Plain | EdfEncoding::WholeFileScramble(_) => bytes,
+            };
+            encoded_lines.push(bytes);
+        }
+        let joined = join_crlf(&encoded_lines, self.trailing_newline);
+        match self.encoding {
+            EdfEncoding::WholeFileScramble(divisor) => scramble_bytes(divisor, &joined),
+            EdfEncoding::Plain | EdfEncoding::LineScramble(_) => Ok(joined),
+        }
+    }
+}
+
+/// Returns the encoding of the numbered client data file (`dat001.edf`, ...).
+///
+/// dat001 and dat002 are plain; dat003 is the whole-file word filter with
+/// divisor 26; dat004..dat012 are line-scrambled with divisor 7. dat013 is the
+/// captcha file (Datafile.h:18) and is not present in the 0.0.28 test data, so
+/// it is left unmapped.
+pub fn encoding_for_file(name: &str) -> Option<EdfEncoding> {
+    let file_name = name.rsplit(['/', '\\']).next()?;
+    let stem = file_name.strip_prefix("dat")?.strip_suffix(".edf")?;
+    if stem.len() != 3 || !stem.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let number: u32 = stem.parse().ok()?;
+    match number {
+        1 | 2 => Some(EdfEncoding::Plain),
+        3 => Some(EdfEncoding::WholeFileScramble(26)),
+        4..=12 => Some(EdfEncoding::LineScramble(7)),
+        _ => None,
+    }
+}
+
+/// Decodes a named EDF file, choosing its encoding from the file number.
+pub fn decode_file(name: &str, bytes: &[u8]) -> Result<EdfFile, EdfError> {
+    let encoding = encoding_for_file(name).ok_or_else(|| EdfError::UnknownFile(name.to_owned()))?;
+    EdfFile::decode(encoding, bytes)
+}
+
+/// Encodes a decoded EDF file back to its original bytes.
+pub fn encode_file(file: &EdfFile) -> Result<Vec<u8>, EdfError> {
+    file.encode()
+}
+
+/// Undoes the client's `UnscrambleString` (Stringunit.cpp:229-264 and
+/// Packetcontrols.cpp:576-619): split alternately to a queue/stack, then undo
+/// the runs of bytes divisible by `divisor`.
+pub fn unscramble_bytes(divisor: u8, data: &[u8]) -> Result<Vec<u8>, EdfError> {
+    if divisor == 0 {
+        return Err(EdfError::ZeroDivisor);
+    }
+    let mut queue = VecDeque::with_capacity(data.len());
+    let mut stack = Vec::with_capacity(data.len() / 2 + 1);
+    let mut to_queue = true;
+    for &byte in data {
+        if to_queue {
+            queue.push_back(byte);
+        } else {
+            stack.push(byte);
+        }
+        to_queue = !to_queue;
+    }
+    while let Some(byte) = stack.pop() {
+        queue.push_back(byte);
+    }
+
+    let mut held = Vec::new();
+    let mut out = Vec::with_capacity(data.len());
+    while let Some(byte) = queue.pop_front() {
+        if byte % divisor == 0 {
+            held.push(byte);
+        } else {
+            while let Some(held_byte) = held.pop() {
+                out.push(held_byte);
+            }
+            out.push(byte);
+        }
+    }
+    while let Some(held_byte) = held.pop() {
+        out.push(held_byte);
+    }
+    Ok(out)
+}
+
+/// The inverse of [`unscramble_bytes`], matching `ScrambleBytes`
+/// (Packetcontrols.cpp:522-571): reverse the held runs, then weave front/back.
+pub fn scramble_bytes(divisor: u8, data: &[u8]) -> Result<Vec<u8>, EdfError> {
+    if divisor == 0 {
+        return Err(EdfError::ZeroDivisor);
+    }
+    let mut held = Vec::new();
+    let mut reordered = VecDeque::with_capacity(data.len());
+    for &byte in data {
+        if byte % divisor == 0 {
+            held.push(byte);
+        } else {
+            while let Some(held_byte) = held.pop() {
+                reordered.push_back(held_byte);
+            }
+            reordered.push_back(byte);
+        }
+    }
+    while let Some(held_byte) = held.pop() {
+        reordered.push_back(held_byte);
+    }
+
+    let mut out = Vec::with_capacity(data.len());
+    while let Some(byte) = reordered.pop_front() {
+        out.push(byte);
+        if let Some(byte) = reordered.pop_back() {
+            out.push(byte);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client_data_dir() -> Option<std::path::PathBuf> {
+        let path = eostudio_testdata::client()?.join("data");
+        path.exists().then_some(path)
+    }
+
+    #[test]
+    fn every_edf_round_trips_byte_for_byte() {
+        let Some(dir) = client_data_dir() else {
+            eprintln!("skipping: client test data is missing");
+            return;
+        };
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .expect("read data dir")
+            .map(|entry| entry.expect("dir entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "edf"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty());
+        for path in files {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let bytes = std::fs::read(&path).expect("read edf");
+            let decoded = decode_file(&name, &bytes)
+                .unwrap_or_else(|error| panic!("{name}: decode failed: {error}"));
+            let encoded = encode_file(&decoded)
+                .unwrap_or_else(|error| panic!("{name}: encode failed: {error}"));
+            assert_eq!(encoded, bytes, "{name} did not round-trip byte-for-byte");
+        }
+    }
+
+    #[test]
+    fn scramble_and_unscramble_are_inverses() {
+        let data: Vec<u8> = (0..=255).collect();
+        for divisor in [7u8, 26] {
+            let scrambled = scramble_bytes(divisor, &data).expect("scramble");
+            let unscrambled = unscramble_bytes(divisor, &scrambled).expect("unscramble");
+            assert_eq!(unscrambled, data);
+        }
+    }
+}

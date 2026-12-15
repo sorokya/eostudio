@@ -10,3 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+eostudio-testdata = { path = "../eostudio-testdata" }
