@@ -1,0 +1,22 @@
+//! Record schemas (DESIGN.md §4.8, D23).
+//!
+//! A project's `schema/<table>.toml` files define the canonical fields of a
+//! record type and one or more binary layouts (`vanilla`, `deep`, ...). This
+//! module parses and validates those files; the schema-driven codec lives in
+//! `eostudio-formats`.
+//!
+//! The language is documented in `docs/schema.md`.
+
+mod error;
+mod model;
+mod parse;
+#[cfg(test)]
+mod tests;
+
+pub use error::{SchemaError, SchemaErrorKind, SchemaErrors};
+pub use model::{
+    ArrayCount, Attachment, BYTE_MAX, DefaultValue, EO_CHAR_MAX, EO_INT_MAX, EO_SHORT_MAX,
+    EO_THREE_MAX, EditorHints, Encoding, EnumDef, Field, FieldRef, FieldType, Header, HeaderItem,
+    HeaderRole, Layout, LayoutItem, LengthPrefix, ROLE_NAMES, Role, ScalarEncoding, Schema, Stat,
+    StringLength,
+};
