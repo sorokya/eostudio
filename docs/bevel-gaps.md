@@ -20,3 +20,4 @@ Each entry: the gap, the change, the bevel files and commit.
 | Keyboard handling returns on plain Esc before widgets or `FormBuilder::on_key` when the focused widget does not want all keys (`keyboard.rs:161-167`); Esc cannot clear an `Edit` | None (A3 places a zero-size, non-tab-stop cancel `Button` to receive Esc) | `crates/bevel/src/keyboard.rs`, `crates/bevel/src/widgets/edit.rs` | open |
 | No searchable picker popup | `PickList` + `PickRow`, `Ui::open_pick_list*` | `widgets/pick_list.rs`, `app.rs` | bevel `975338a` |
 | No images on Label/Button | `Label::image`, `Button::image`, `set_image` | `widgets/label.rs`, `widgets/button.rs` | bevel `975338a` |
+| No image cells / app-driven editors in Grid | `GridEdit::App`, `GridColumn::app_edit`, `Grid::set_cell_image`, `on_app_edit`, `on_app_edit_text` | `widgets/grid.rs`, `widget.rs`, `app.rs` | bevel `b8a001c` |
