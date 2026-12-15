@@ -81,6 +81,8 @@ struct MemoryState {
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
     writes: u64,
+    reads: u64,
+    read_paths: Vec<String>,
 }
 
 /// An in-memory [`Fs`] with a write counter, used by tests.
@@ -109,6 +111,18 @@ impl MemoryFs {
     pub fn write_count(&self) -> u64 {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state.writes
+    }
+
+    /// Total number of [`Fs::read`] calls made on this filesystem.
+    pub fn read_count(&self) -> u64 {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.reads
+    }
+
+    /// The normalised paths passed to [`Fs::read`], in call order.
+    pub fn read_paths(&self) -> Vec<String> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.read_paths.clone()
     }
 
     /// Returns a snapshot of all stored files, keyed by normalised path.
@@ -140,7 +154,9 @@ fn is_dir_in(state: &MemoryState, path: &str) -> bool {
 impl Fs for MemoryFs {
     fn read(&self, path: &str) -> Result<Vec<u8>, FsError> {
         let key = normalize(path);
-        let state = self.lock();
+        let mut state = self.lock();
+        state.reads += 1;
+        state.read_paths.push(key.clone());
         state
             .files
             .get(&key)

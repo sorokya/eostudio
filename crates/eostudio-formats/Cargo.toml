@@ -12,8 +12,10 @@ workspace = true
 [dependencies]
 eolib.workspace = true
 eostudio-core = { path = "../eostudio-core" }
+eostudio-egf = { path = "../eostudio-egf" }
 serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 eostudio-testdata = { path = "../eostudio-testdata" }

@@ -1206,69 +1206,15 @@ impl<'a> TreeReader<'a> {
 
 fn validate_dib(data: &[u8], data_offset: usize, size: usize, id: u32) -> Result<(), EgfError> {
     let dib = read_slice(data, data_offset, size, "a bitmap resource")?;
-    if dib.len() < 40 {
-        return Err(invalid(
-            data_offset,
-            format!("bitmap {id}: BITMAPINFOHEADER is shorter than 40 bytes"),
-        ));
-    }
-    let header_size = read_u32(data, data_offset, "a BITMAPINFOHEADER")?;
-    if header_size < 40 {
-        return Err(invalid(
-            data_offset,
-            format!("bitmap {id}: unsupported DIB header size {header_size}"),
-        ));
-    }
-    if header_size as usize > dib.len() {
-        return Err(invalid(
-            data_offset,
-            format!("bitmap {id}: DIB header lies past the resource"),
-        ));
-    }
-    let width = read_i32(data, data_offset + 4, "a BITMAPINFOHEADER")?;
-    let height = read_i32(data, data_offset + 8, "a BITMAPINFOHEADER")?;
-    if width <= 0 {
-        return Err(invalid(
-            data_offset + 4,
-            format!("bitmap {id}: width {width} is not positive"),
-        ));
-    }
-    if height == 0 {
-        return Err(invalid(
-            data_offset + 8,
-            format!("bitmap {id}: height is zero"),
-        ));
-    }
-    let abs_height = i64::from(height).abs();
-    if i64::from(width) > MAX_BITMAP_DIMENSION || abs_height > MAX_BITMAP_DIMENSION {
-        return Err(invalid(
-            data_offset + 4,
-            format!(
-                "bitmap {id}: dimensions {width}x{height} exceed the {MAX_BITMAP_DIMENSION} pixel limit"
-            ),
-        ));
-    }
-    let bit_depth = read_u16(data, data_offset + 14, "a BITMAPINFOHEADER")?;
-    if !matches!(bit_depth, 1 | 2 | 4 | 8 | 16 | 24 | 32) {
-        return Err(invalid(
-            data_offset + 14,
-            format!("bitmap {id}: unsupported bit depth {bit_depth}"),
-        ));
-    }
-    let pixel_bytes = u64::try_from(width)
-        .ok()
-        .and_then(|w| w.checked_mul(abs_height as u64))
-        .and_then(|pixels| pixels.checked_mul(u64::from(bit_depth)))
-        .map(|bits| bits.div_ceil(8))
-        .ok_or_else(|| invalid(data_offset, format!("bitmap {id}: pixel size overflows")))?;
-    if pixel_bytes > MAX_BITMAP_PIXEL_BYTES {
-        return Err(invalid(
-            data_offset,
-            format!(
-                "bitmap {id}: {pixel_bytes} pixel bytes exceed the {MAX_BITMAP_PIXEL_BYTES} byte limit"
-            ),
-        ));
-    }
+    crate::bitmap::validate_dib_header(dib).map_err(|error| match error {
+        crate::bitmap::BitmapError::Invalid { offset, message } => invalid(
+            data_offset.saturating_add(offset),
+            format!("bitmap {id}: {message}"),
+        ),
+        crate::bitmap::BitmapError::Png(message) => {
+            invalid(data_offset, format!("bitmap {id}: {message}"))
+        }
+    })?;
     Ok(())
 }
 

@@ -9,7 +9,10 @@
 //! <table>/<key>.toml         records, with attached tables inside their owner
 //! maps/<key>.toml            project maps
 //! quests/<key>.oqf|.eqf      quest sources
-//! passthrough/<relative>     files kept verbatim
+//! gfx/<file>/<id>.png        one PNG per bitmap, with _meta.toml
+//! client/<relative>          EDF TOML tables, EHF text, config text
+//! passthrough/server/<rel>   server files kept verbatim
+//! passthrough/client/<rel>   client files kept verbatim
 //! ```
 //!
 //! Loading is parallel on native targets with `std::thread::scope` (no rayon)
@@ -18,6 +21,7 @@
 //! removed items.
 
 pub mod fs;
+pub mod graphics;
 pub mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_fs;
@@ -38,6 +42,7 @@ use crate::schema::{Schema, presets};
 use crate::text::decode_cp1252;
 
 pub use fs::{DirEntry, Fs, FsError, MemoryFs};
+pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use manifest::{
     BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, TARGET_GAME_VERSIONS,
     content_hash, derive_checksum, hash_bytes,
@@ -51,6 +56,8 @@ pub const SCHEMA_DIR: &str = "schema";
 pub const MAPS_DIR: &str = "maps";
 pub const QUESTS_DIR: &str = "quests";
 pub const PASSTHROUGH_DIR: &str = "passthrough";
+pub const GFX_DIR: &str = "gfx";
+pub const CLIENT_DIR: &str = "client";
 pub const GITIGNORE_FILE: &str = ".gitignore";
 pub const GITATTRIBUTES_FILE: &str = ".gitattributes";
 
@@ -118,6 +125,12 @@ struct Dirty {
     deleted_quests: BTreeSet<String>,
     passthrough: BTreeSet<String>,
     deleted_passthrough: BTreeSet<String>,
+    client_files: BTreeSet<String>,
+    deleted_client_files: BTreeSet<String>,
+    gfx_meta: BTreeSet<String>,
+    deleted_gfx_meta: BTreeSet<String>,
+    gfx_pngs: BTreeSet<(String, u32)>,
+    deleted_gfx_pngs: BTreeSet<(String, u32)>,
     lock: bool,
     manifest: bool,
 }
@@ -133,8 +146,13 @@ pub struct Project {
     pub attached: IndexMap<String, IndexMap<Key, Vec<Record>>>,
     pub maps: IndexMap<Key, ProjectMap>,
     pub quests: IndexMap<Key, QuestSource>,
-    /// Files kept verbatim, keyed by their original relative path.
+    /// Files kept verbatim, keyed by `server/<path>` or `client/<path>`.
     pub passthrough: IndexMap<String, Vec<u8>>,
+    /// Canonical project files under `client/`, keyed relative to that folder
+    /// (for example `strings/dat001.toml`, `help/FAQ.txt`, `config/setup.ini`).
+    pub client_files: IndexMap<String, Vec<u8>>,
+    /// Lazy graphics store: metadata loaded at project load, PNG bytes on demand.
+    pub graphics: GraphicsStore,
     pub lock: IdLock,
     /// Raw schema source bytes, keyed by table name.
     pub schema_files: IndexMap<String, Vec<u8>>,
@@ -193,6 +211,8 @@ impl Project {
             maps: IndexMap::new(),
             quests: IndexMap::new(),
             passthrough: IndexMap::new(),
+            client_files: IndexMap::new(),
+            graphics: GraphicsStore::default(),
             lock: IdLock::new(),
             schema_files,
             dirty,
@@ -252,6 +272,11 @@ impl Project {
         self.dirty.passthrough.insert(relative.to_owned());
     }
 
+    pub fn mark_client_file_dirty(&mut self, relative: &str) {
+        self.dirty.deleted_client_files.remove(relative);
+        self.dirty.client_files.insert(relative.to_owned());
+    }
+
     /// Marks every item in the project dirty (useful after direct field edits).
     pub fn mark_all_dirty(&mut self) {
         self.dirty.manifest = true;
@@ -272,6 +297,12 @@ impl Project {
         }
         for path in self.passthrough.keys() {
             self.dirty.passthrough.insert(path.clone());
+        }
+        for path in self.client_files.keys() {
+            self.dirty.client_files.insert(path.clone());
+        }
+        for file in self.graphics.files.keys() {
+            self.dirty.gfx_meta.insert(file.clone());
         }
     }
 
@@ -402,6 +433,22 @@ impl Project {
         if removed.is_some() {
             self.dirty.passthrough.remove(relative);
             self.dirty.deleted_passthrough.insert(relative.to_owned());
+        }
+        removed
+    }
+
+    /// Inserts or replaces a canonical file under `client/` and marks it dirty.
+    pub fn insert_client_file(&mut self, relative: String, bytes: Vec<u8>) {
+        self.client_files.insert(relative.clone(), bytes);
+        self.mark_client_file_dirty(&relative);
+    }
+
+    /// Removes a canonical file under `client/` and schedules it for deletion.
+    pub fn remove_client_file(&mut self, relative: &str) -> Option<Vec<u8>> {
+        let removed = self.client_files.shift_remove(relative);
+        if removed.is_some() {
+            self.dirty.client_files.remove(relative);
+            self.dirty.deleted_client_files.insert(relative.to_owned());
         }
         removed
     }
@@ -587,12 +634,23 @@ impl Project {
                 path,
             });
         }
+        // Canonical client text/data tree (small files; no PNGs here).
+        let client_dir = join(root, CLIENT_DIR);
+        let mut client_jobs = Vec::new();
+        collect_passthrough(fs, &client_dir, "", &mut client_jobs)?;
+        for (relative, path) in client_jobs {
+            jobs.push(Job {
+                kind: JobKind::ClientFile { relative },
+                path,
+            });
+        }
         jobs.sort_by(|left, right| left.path.cmp(&right.path));
 
         let results = run_jobs(fs, &schemas, &jobs);
         let mut maps = IndexMap::new();
         let mut quests = IndexMap::new();
         let mut passthrough = IndexMap::new();
+        let mut client_files = IndexMap::new();
         for (job, result) in jobs.iter().zip(results) {
             let parsed = result.map_err(|message| ProjectError::Parse {
                 path: job.path.clone(),
@@ -630,8 +688,12 @@ impl Project {
                 ParsedJob::Passthrough { relative, bytes } => {
                     passthrough.insert(relative, bytes);
                 }
+                ParsedJob::ClientFile { relative, bytes } => {
+                    client_files.insert(relative, bytes);
+                }
             }
         }
+        let graphics = graphics::load_graphics(fs, root)?;
 
         Ok(Self {
             manifest,
@@ -641,6 +703,8 @@ impl Project {
             maps,
             quests,
             passthrough,
+            client_files,
+            graphics,
             lock,
             schema_files,
             dirty: Dirty::default(),
@@ -751,6 +815,64 @@ impl Project {
             delete_if_exists(fs, &path)?;
         }
 
+        for relative in &dirty.client_files {
+            if let Some(bytes) = self.client_files.get(relative) {
+                let path = join(root, &format!("{CLIENT_DIR}/{relative}"));
+                write_if_changed(fs, &path, bytes)?;
+            }
+        }
+        for relative in &dirty.deleted_client_files {
+            let path = join(root, &format!("{CLIENT_DIR}/{relative}"));
+            delete_if_exists(fs, &path)?;
+        }
+
+        for file in &dirty.gfx_meta {
+            let Some(gfx) = self.graphics.files.get(file) else {
+                continue;
+            };
+            let path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
+            match graphics::gfx_meta_toml(gfx).map_err(|error| ProjectError::Parse {
+                path: path.clone(),
+                message: error.to_string(),
+            })? {
+                Some(text) => write_if_changed(fs, &path, text.as_bytes())?,
+                None => delete_if_exists(fs, &path)?,
+            }
+        }
+        for file in &dirty.deleted_gfx_meta {
+            let path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
+            delete_if_exists(fs, &path)?;
+        }
+        for (file, id) in &dirty.gfx_pngs {
+            let path = join(root, &format!("{GFX_DIR}/{file}/{id}.png"));
+            let Some(bitmap) = self
+                .graphics
+                .files
+                .get(file)
+                .and_then(|gfx| gfx.bitmaps.get(id))
+            else {
+                continue;
+            };
+            let Some(png) = &bitmap.pending_png else {
+                return Err(ProjectError::Parse {
+                    path,
+                    message: "dirty graphic has no pending PNG bytes".to_owned(),
+                });
+            };
+            write_if_changed(fs, &path, png)?;
+        }
+        for (file, id) in &dirty.deleted_gfx_pngs {
+            let path = join(root, &format!("{GFX_DIR}/{file}/{id}.png"));
+            delete_if_exists(fs, &path)?;
+        }
+        for (file, id) in &dirty.gfx_pngs {
+            if let Some(gfx) = self.graphics.files.get_mut(file)
+                && let Some(bitmap) = gfx.bitmaps.get_mut(id)
+            {
+                bitmap.pending_png = None;
+            }
+        }
+
         self.dirty = Dirty::default();
         Ok(())
     }
@@ -827,6 +949,7 @@ enum JobKind {
     Map { key: Key },
     Quest { key: Key, dialect: QuestDialect },
     Passthrough { relative: String },
+    ClientFile { relative: String },
 }
 
 #[derive(Debug)]
@@ -851,6 +974,10 @@ enum ParsedJob {
         source: QuestSource,
     },
     Passthrough {
+        relative: String,
+        bytes: Vec<u8>,
+    },
+    ClientFile {
         relative: String,
         bytes: Vec<u8>,
     },
@@ -927,6 +1054,13 @@ fn parse_job(
                 bytes,
             })
         }
+        JobKind::ClientFile { relative } => {
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            Ok(ParsedJob::ClientFile {
+                relative: relative.clone(),
+                bytes,
+            })
+        }
     }
 }
 
@@ -989,7 +1123,17 @@ pub fn project_gitignore() -> &'static str {
 
 /// The `.gitattributes` written into a new project (D12).
 pub fn project_gitattributes() -> String {
-    format!("{}\n", idlock::gitattributes_line())
+    project_gitattributes_with_lfs(false)
+}
+
+/// The `.gitattributes` for a new project, optionally adding the Git LFS
+/// pattern for project PNG graphics (`eostudio-cli new --lfs`).
+pub fn project_gitattributes_with_lfs(lfs: bool) -> String {
+    let mut out = format!("{}\n", idlock::gitattributes_line());
+    if lfs {
+        out.push_str("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n");
+    }
+    out
 }
 
 /// Writes a new project's manifest, schema copy, lock placeholder and git
@@ -998,6 +1142,16 @@ pub fn create_project_files(
     fs: &dyn Fs,
     root: &str,
     manifest: &Manifest,
+) -> Result<(), ProjectError> {
+    create_project_files_with_lfs(fs, root, manifest, false)
+}
+
+/// [`create_project_files`] with the optional `--lfs` `.gitattributes` entry.
+pub fn create_project_files_with_lfs(
+    fs: &dyn Fs,
+    root: &str,
+    manifest: &Manifest,
+    lfs: bool,
 ) -> Result<(), ProjectError> {
     if !presets::preset_names().contains(&manifest.preset.as_str()) {
         return Err(ProjectError::UnknownPreset {
@@ -1031,7 +1185,7 @@ pub fn create_project_files(
     write_if_changed(
         fs,
         &join(root, GITATTRIBUTES_FILE),
-        project_gitattributes().as_bytes(),
+        project_gitattributes_with_lfs(lfs).as_bytes(),
     )?;
     let lock_path = join(root, LOCK_FILE);
     if !fs.exists(&lock_path)? {

@@ -1,0 +1,486 @@
+//! Lazily loaded graphics store for a project (M2.4, DESIGN.md §4.1).
+//!
+//! A gfx file (`gfx0901`) maps resource ids to PNG files under
+//! `gfx/<file>/<id>.png`. Project load reads only the directory listing and
+//! `_meta.toml` (the file's most common [`BitmapFormat`] plus per-id
+//! overrides); PNG bytes are read and decoded on demand through [`Fs`].
+//!
+//! Only format data is stored. DIB junk side bytes (non-zero row padding, the
+//! unused 16-bpp high bit and trailing bytes) are dropped on import, per the
+//! M2.1 decision in `docs/milestones/M2.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use eostudio_egf::bitmap::{BitmapError, BitmapFormat, Rgba8Image};
+use eostudio_egf::png::{decode_png, encode_png};
+use indexmap::IndexMap;
+use serde::Deserialize;
+
+use super::fs::Fs;
+use super::{GFX_DIR, Project, ProjectError, join};
+
+/// One bitmap in a gfx file: its DIB format and, if added/replaced in memory,
+/// the pending encoded PNG bytes waiting to be saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GfxBitmap {
+    pub format: BitmapFormat,
+    pub(crate) pending_png: Option<Vec<u8>>,
+}
+
+/// One gfx file in the project, keyed by its file stem (`gfx001`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GfxFile {
+    pub bitmaps: BTreeMap<u32, GfxBitmap>,
+}
+
+/// All graphics files in the project. Only metadata is loaded at project load.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GraphicsStore {
+    pub files: IndexMap<String, GfxFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GfxMetaRead {
+    default: BitmapFormat,
+    #[serde(default)]
+    overrides: BTreeMap<String, toml::Table>,
+}
+
+/// The most common format in `bitmaps`; ties pick the lexicographically
+/// smallest format so the result is deterministic (`BitmapFormat: Ord`).
+fn most_common_format(bitmaps: &BTreeMap<u32, GfxBitmap>) -> BitmapFormat {
+    let mut counts: BTreeMap<BitmapFormat, usize> = BTreeMap::new();
+    for bitmap in bitmaps.values() {
+        *counts.entry(bitmap.format.clone()).or_default() += 1;
+    }
+    let mut best: Option<(BitmapFormat, usize)> = None;
+    for (format, count) in counts {
+        if best
+            .as_ref()
+            .is_none_or(|(_, best_count)| count > *best_count)
+        {
+            best = Some((format, count));
+        }
+    }
+    best.map(|(format, _)| format)
+        .unwrap_or_else(BitmapFormat::default_new)
+}
+
+/// Builds the minimal override table: only fields whose serialized value
+/// differs from `default`, plus explicit clear markers (`masks = false`,
+/// empty arrays) for optional fields present in the default but absent here.
+fn override_table(
+    default: &BitmapFormat,
+    format: &BitmapFormat,
+) -> Result<toml::Table, toml::ser::Error> {
+    let default_table = toml::Table::try_from(default)?;
+    let format_table = toml::Table::try_from(format)?;
+    let mut out = toml::Table::new();
+    for (key, value) in &format_table {
+        if default_table.get(key) != Some(value) {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    for key in default_table.keys() {
+        if format_table.contains_key(key) {
+            continue;
+        }
+        if key == "masks" {
+            out.insert(key.clone(), toml::Value::Boolean(false));
+        }
+    }
+    Ok(out)
+}
+
+fn toml_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\u{08}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if u32::from(c) < 0x20 || u32::from(c) == 0x7f => {
+                out.push_str(&format!("\\u{:04X}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn toml_inline(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(text) => toml_string(text),
+        toml::Value::Integer(value) => value.to_string(),
+        toml::Value::Float(value) => value.to_string(),
+        toml::Value::Boolean(value) => value.to_string(),
+        toml::Value::Datetime(value) => value.to_string(),
+        toml::Value::Array(items) => {
+            let joined = items.iter().map(toml_inline).collect::<Vec<_>>().join(", ");
+            format!("[{joined}]")
+        }
+        toml::Value::Table(table) => {
+            let joined = table
+                .iter()
+                .map(|(key, value)| format!("{key} = {}", toml_inline(value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{ {joined} }}")
+        }
+    }
+}
+
+fn write_toml_section(out: &mut String, header: &str, table: &toml::Table) {
+    out.push('[');
+    out.push_str(header);
+    out.push_str("]\n");
+    for (key, value) in table {
+        out.push_str(key);
+        out.push_str(" = ");
+        out.push_str(&toml_inline(value));
+        out.push('\n');
+    }
+}
+
+pub(crate) fn gfx_meta_toml(gfx: &GfxFile) -> Result<Option<String>, toml::ser::Error> {
+    if gfx.bitmaps.is_empty() {
+        return Ok(None);
+    }
+    let default = most_common_format(&gfx.bitmaps);
+    let default_table = toml::Table::try_from(&default)?;
+    let mut out = String::new();
+    write_toml_section(&mut out, "default", &default_table);
+    for (id, bitmap) in &gfx.bitmaps {
+        if bitmap.format == default {
+            continue;
+        }
+        let patch = override_table(&default, &bitmap.format)?;
+        out.push('\n');
+        write_toml_section(&mut out, &format!("overrides.{id}"), &patch);
+    }
+    Ok(Some(out))
+}
+
+fn parse_gfx_meta(
+    path: &str,
+    bytes: &[u8],
+) -> Result<(BitmapFormat, BTreeMap<u32, BitmapFormat>), ProjectError> {
+    let text = crate::project::utf8(path, bytes)?;
+    let raw: GfxMetaRead = toml::from_str(&text).map_err(|error| ProjectError::Parse {
+        path: path.to_owned(),
+        message: format!("invalid _meta.toml: {error}"),
+    })?;
+    let default_table =
+        toml::Table::try_from(&raw.default).map_err(|error| ProjectError::Parse {
+            path: path.to_owned(),
+            message: format!("invalid default format: {error}"),
+        })?;
+    let mut overrides = BTreeMap::new();
+    for (key, patch) in raw.overrides {
+        let id = key.parse::<u32>().map_err(|_| ProjectError::Parse {
+            path: path.to_owned(),
+            message: format!("invalid bitmap id `{key}` in _meta.toml"),
+        })?;
+        let mut merged = default_table.clone();
+        for (field, value) in patch {
+            let clear_masks = field == "masks"
+                && match &value {
+                    toml::Value::Boolean(false) => true,
+                    toml::Value::String(name) => name == "none",
+                    _ => false,
+                };
+            if clear_masks {
+                merged.remove("masks");
+            } else {
+                merged.insert(field, value);
+            }
+        }
+        let format: BitmapFormat = merged.try_into().map_err(|error| ProjectError::Parse {
+            path: path.to_owned(),
+            message: format!("invalid override for bitmap {id}: {error}"),
+        })?;
+        overrides.insert(id, format);
+    }
+    Ok((raw.default, overrides))
+}
+
+/// Loads all gfx metadata under `<root>/gfx` without reading any PNG file.
+pub(crate) fn load_graphics(fs: &dyn Fs, root: &str) -> Result<GraphicsStore, ProjectError> {
+    let gfx_dir = join(root, GFX_DIR);
+    let mut store = GraphicsStore::default();
+    if !fs.exists(&gfx_dir)? {
+        return Ok(store);
+    }
+    let mut entries = fs.list_dir(&gfx_dir)?;
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    for entry in entries {
+        if !entry.is_dir {
+            continue;
+        }
+        let file = entry.name;
+        let dir_path = join(&gfx_dir, &file);
+        let mut ids = Vec::new();
+        for child in fs.list_dir(&dir_path)? {
+            if child.is_dir || !child.name.ends_with(".png") {
+                continue;
+            }
+            let stem = child.name.trim_end_matches(".png");
+            let id = stem.parse::<u32>().map_err(|_| ProjectError::Parse {
+                path: join(&dir_path, &child.name),
+                message: format!(
+                    "invalid gfx bitmap file name `{}` (expected <id>.png)",
+                    child.name
+                ),
+            })?;
+            ids.push(id);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            continue;
+        }
+        let meta_path = join(&dir_path, "_meta.toml");
+        if !fs.exists(&meta_path)? {
+            return Err(ProjectError::Parse {
+                path: meta_path,
+                message: format!("missing _meta.toml for graphics file `{file}`"),
+            });
+        }
+        let meta_bytes = fs.read(&meta_path)?;
+        let (default, overrides) = parse_gfx_meta(&meta_path, &meta_bytes)?;
+        let mut bitmaps = BTreeMap::new();
+        for id in ids {
+            let format = overrides
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| default.clone());
+            bitmaps.insert(
+                id,
+                GfxBitmap {
+                    format,
+                    pending_png: None,
+                },
+            );
+        }
+        store.files.insert(file, GfxFile { bitmaps });
+    }
+    Ok(store)
+}
+
+impl Project {
+    /// The gfx file names in the project, sorted deterministically.
+    pub fn gfx_file_names(&self) -> Vec<&str> {
+        self.graphics.files.keys().map(String::as_str).collect()
+    }
+
+    /// The resource ids present in one gfx file.
+    pub fn gfx_ids(&self, file: &str) -> Vec<u32> {
+        self.graphics
+            .files
+            .get(file)
+            .map(|gfx| gfx.bitmaps.keys().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// The DIB format of one bitmap.
+    pub fn gfx_format(&self, file: &str, id: u32) -> Option<&BitmapFormat> {
+        self.graphics
+            .files
+            .get(file)
+            .and_then(|gfx| gfx.bitmaps.get(&id))
+            .map(|bitmap| &bitmap.format)
+    }
+
+    /// Reads the PNG bytes of one bitmap, from pending memory if it was just
+    /// added/replaced, otherwise lazily through `fs`.
+    pub fn gfx_png_bytes(
+        &self,
+        fs: &dyn Fs,
+        root: &str,
+        file: &str,
+        id: u32,
+    ) -> Result<Vec<u8>, ProjectError> {
+        let bitmap = self
+            .graphics
+            .files
+            .get(file)
+            .and_then(|gfx| gfx.bitmaps.get(&id))
+            .ok_or_else(|| ProjectError::Parse {
+                path: format!("{GFX_DIR}/{file}/{id}.png"),
+                message: "unknown graphics bitmap".to_owned(),
+            })?;
+        if let Some(png) = &bitmap.pending_png {
+            return Ok(png.clone());
+        }
+        let path = join(&join(&join(root, GFX_DIR), file), &format!("{id}.png"));
+        Ok(fs.read(&path)?)
+    }
+
+    /// Reads and decodes one bitmap's PNG into RGBA8 on demand.
+    pub fn gfx_load_image(
+        &self,
+        fs: &dyn Fs,
+        root: &str,
+        file: &str,
+        id: u32,
+    ) -> Result<Rgba8Image, ProjectError> {
+        let path = join(&join(&join(root, GFX_DIR), file), &format!("{id}.png"));
+        let bytes = self.gfx_png_bytes(fs, root, file, id)?;
+        decode_png(&bytes).map_err(|error| graphics_error(&path, error))
+    }
+
+    /// Inserts or replaces a bitmap from pre-encoded PNG bytes and marks it
+    /// dirty for saving. The format is stored without side bytes.
+    pub fn gfx_insert_png(&mut self, file: &str, id: u32, png: Vec<u8>, format: BitmapFormat) {
+        let gfx = self.graphics.files.entry(file.to_owned()).or_default();
+        gfx.bitmaps.insert(
+            id,
+            GfxBitmap {
+                format,
+                pending_png: Some(png),
+            },
+        );
+        let key = (file.to_owned(), id);
+        self.dirty.gfx_pngs.insert(key.clone());
+        self.dirty.deleted_gfx_pngs.remove(&key);
+        self.dirty.deleted_gfx_meta.remove(file);
+        self.dirty.gfx_meta.insert(file.to_owned());
+    }
+
+    /// Encodes RGBA8 pixels to a PNG and inserts the bitmap.
+    pub fn gfx_insert_image(
+        &mut self,
+        file: &str,
+        id: u32,
+        image: &Rgba8Image,
+        format: BitmapFormat,
+    ) -> Result<(), ProjectError> {
+        let path = format!("{GFX_DIR}/{file}/{id}.png");
+        let png = encode_png(image).map_err(|error| graphics_error(&path, error))?;
+        self.gfx_insert_png(file, id, png, format);
+        Ok(())
+    }
+
+    /// Replaces the entire contents of one gfx file (used by the client
+    /// importer), deleting ids that are no longer present and marking the
+    /// remaining PNGs and `_meta.toml` dirty.
+    pub fn gfx_replace_file(
+        &mut self,
+        file: &str,
+        mut entries: Vec<(u32, Vec<u8>, BitmapFormat)>,
+    ) -> Result<(), ProjectError> {
+        entries.sort_by_key(|(id, _, _)| *id);
+        for window in entries.windows(2) {
+            if window[0].0 == window[1].0 {
+                return Err(ProjectError::Parse {
+                    path: format!("{GFX_DIR}/{file}"),
+                    message: format!("duplicate gfx bitmap id {}", window[0].0),
+                });
+            }
+        }
+        if entries.is_empty() {
+            self.gfx_remove_file(file);
+            return Ok(());
+        }
+        let keep: BTreeSet<u32> = entries.iter().map(|(id, _, _)| *id).collect();
+        let old_ids: Vec<u32> = self
+            .graphics
+            .files
+            .get(file)
+            .map(|gfx| gfx.bitmaps.keys().copied().collect())
+            .unwrap_or_default();
+        for id in old_ids {
+            if !keep.contains(&id) {
+                self.dirty.gfx_pngs.remove(&(file.to_owned(), id));
+                self.dirty.deleted_gfx_pngs.insert((file.to_owned(), id));
+            }
+        }
+        let mut bitmaps = BTreeMap::new();
+        for (id, png, format) in entries {
+            bitmaps.insert(
+                id,
+                GfxBitmap {
+                    format,
+                    pending_png: Some(png),
+                },
+            );
+            let key = (file.to_owned(), id);
+            self.dirty.gfx_pngs.insert(key.clone());
+            self.dirty.deleted_gfx_pngs.remove(&key);
+        }
+        self.graphics
+            .files
+            .insert(file.to_owned(), GfxFile { bitmaps });
+        self.dirty.deleted_gfx_meta.remove(file);
+        self.dirty.gfx_meta.insert(file.to_owned());
+        Ok(())
+    }
+
+    /// Changes the DIB format of an existing bitmap without rewriting its PNG,
+    /// marking only the gfx file's `_meta.toml` dirty.
+    pub fn gfx_set_format(&mut self, file: &str, id: u32, format: BitmapFormat) -> bool {
+        let Some(bitmap) = self
+            .graphics
+            .files
+            .get_mut(file)
+            .and_then(|gfx| gfx.bitmaps.get_mut(&id))
+        else {
+            return false;
+        };
+        if bitmap.format == format {
+            return true;
+        }
+        bitmap.format = format;
+        self.dirty.gfx_meta.insert(file.to_owned());
+        true
+    }
+
+    /// Removes one bitmap and marks its PNG file for deletion.
+    pub fn gfx_remove_bitmap(&mut self, file: &str, id: u32) -> bool {
+        let Some(gfx) = self.graphics.files.get_mut(file) else {
+            return false;
+        };
+        if gfx.bitmaps.remove(&id).is_none() {
+            return false;
+        }
+        let key = (file.to_owned(), id);
+        self.dirty.gfx_pngs.remove(&key);
+        self.dirty.deleted_gfx_pngs.insert(key);
+        if gfx.bitmaps.is_empty() {
+            self.graphics.files.shift_remove(file);
+            self.dirty.gfx_meta.remove(file);
+            self.dirty.deleted_gfx_meta.insert(file.to_owned());
+        } else {
+            self.dirty.gfx_meta.insert(file.to_owned());
+        }
+        true
+    }
+
+    /// Removes a whole gfx file and marks all of its PNGs and meta for deletion.
+    pub fn gfx_remove_file(&mut self, file: &str) -> bool {
+        let Some(gfx) = self.graphics.files.shift_remove(file) else {
+            return false;
+        };
+        for id in gfx.bitmaps.keys() {
+            let key = (file.to_owned(), *id);
+            self.dirty.gfx_pngs.remove(&key);
+            self.dirty.deleted_gfx_pngs.insert(key);
+        }
+        self.dirty.gfx_meta.remove(file);
+        self.dirty.deleted_gfx_meta.insert(file.to_owned());
+        true
+    }
+}
+
+fn graphics_error(path: &str, error: BitmapError) -> ProjectError {
+    ProjectError::Parse {
+        path: path.to_owned(),
+        message: error.to_string(),
+    }
+}

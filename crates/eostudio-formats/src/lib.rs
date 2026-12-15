@@ -3,6 +3,7 @@
 
 mod text;
 
+pub mod client;
 pub mod codec;
 pub mod edf;
 pub mod ehf;

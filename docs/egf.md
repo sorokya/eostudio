@@ -107,6 +107,29 @@ bitmap entry is validated and reported as dropped.
 
 The reader never maps or executes anything: it reads the file's bytes only.
 
+## Normalised on import
+
+EGFs are rebuilt, never copied (DESIGN.md §4.7), and the same principle as the
+M2.1 junk-byte decision applies to header fields no client uses. The reader
+accepts them, but `BitmapFormat` stores only bit depth, compression and
+`BI_BITFIELDS` masks; encode writes canonical values:
+
+| Field / data | Canonical output | Reason |
+|---|---|---|
+| `biSizeImage` | `stride * height`, computed from the dimensions, for both `BI_RGB` and `BI_BITFIELDS` | Derived from dimensions and bit depth; eo-verity `ParsePackedDib` ignores it and Windows accepts a computed size for both compressions. |
+| `biXPelsPerMeter`, `biYPelsPerMeter` | `0` | Print DPI metadata; neither the 0.0.28 client, eo-verity `Dib.cpp` nor `PeResources.h` reads them. |
+| `biPlanes` | `1` | Standard DIB plane count; not part of the pixel format. |
+| `biClrUsed`, `biClrImportant` | `0` | Only 16/24/32-bpp true-colour DIBs are supported; a true-colour colour table does not affect pixels and is skipped on read. |
+| Colour table / palette | none | Same reason; dropped on encode. |
+| Extended header tail (`header_extra`) | none | V4/V5 fields (colour space, endpoints, gamma, intent) are unused; only the masks are kept. |
+| Header size | 40 bytes (`BITMAPINFOHEADER`), or 56 bytes (V3) when `BI_BITFIELDS` carries an explicit alpha mask | A 40-byte header can hold only the three colour masks; the 56-byte V3 layout is the minimal header that can store the fourth (alpha) mask. V2/V4/V5 inputs otherwise normalise to 40. |
+| Row order | bottom-up (`biHeight > 0`) | Top-down input is decoded correctly and rewritten bottom-up; the decoded pixels are identical and the client accepts the canonical bottom-up layout. |
+| Row padding, unused 16-bpp high bits, trailing bytes | zero / zero / none | M2.1 decision (junk side data dropped). |
+
+`BitmapFormat` therefore contains only `bit_depth`, `compression` and
+`masks`, so `_meta.toml` overrides appear only where those fields genuinely
+differ from the file default.
+
 ## Writer (`write_egf`)
 
 `write_egf(bitmaps, options) -> Result<Vec<u8>, EgfError>` where

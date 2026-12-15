@@ -6,15 +6,20 @@
 //! `BITMAPFILEHEADER`. Reference: Windows `wingdi.h` / `BITMAPINFOHEADER` and
 //! the 0.0.28 EGF survey (`docs/milestones/M0-survey.md`).
 //!
-//! Decoding produces an RGBA8 image and a [`BitmapFormat`] that records every
-//! byte-level detail needed to rebuild the original DIB exactly: header fields,
-//! masks, row order, colour table, row padding bytes, trailing bytes and any
-//! bits outside the colour channels.
+//! Decoding produces an RGBA8 image and a [`BitmapFormat`] that records only
+//! what affects the decoded pixels or the bitmap type: bit depth, compression
+//! and channel masks. Header metadata that no client uses, extended/V4/V5
+//! header tails, palettes for true-colour DIBs, non-zero row padding, unused
+//! pixel bits, trailing bytes, DPI fields and raw `biSizeImage`/`biClr*` values
+//! are normalised on import and written canonically on encode. This follows
+//! the M2.1 decision recorded in `docs/milestones/M2.md` and `docs/egf.md`.
 
 use serde::{Deserialize, Serialize};
 
 /// Maximum supported width or height, in pixels.
 pub const MAX_DIMENSION: u32 = 8192;
+/// Maximum decoded pixel payload of one bitmap (8192 x 8192 x 4 bytes).
+pub const MAX_BITMAP_PIXEL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// `BI_RGB`: uncompressed pixel rows.
 pub const BI_RGB: u32 = 0;
@@ -114,7 +119,7 @@ impl Rgba8Image {
 }
 
 /// Channel masks for `BI_BITFIELDS` DIBs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct BitfieldMasks {
     pub red: u32,
     pub green: u32,
@@ -125,85 +130,33 @@ pub struct BitfieldMasks {
     pub alpha: Option<u32>,
 }
 
-/// All byte-level format details needed to rebuild a DIB exactly.
-///
-/// The image dimensions live in [`Rgba8Image`]; everything else lives here.
-/// Binary side data (`header_extra`, `palette`, `row_padding`, `trailing_bytes`
-/// and `unused_bits`) is empty when it is all zero / absent. In real EGFs
-/// `row_padding` is the only field that is frequently non-empty and can be
-/// hundreds of bytes; M2.4 should keep such bitmaps in the `_meta.toml`
-/// sidecar rather than in a small inline TOML table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+/// The canonical format of a clean DIB: only what affects the decoded pixels
+/// or the bitmap's type. Encoding always writes a 40-byte `BITMAPINFOHEADER`
+/// (or a 56-byte V3 header when an explicit alpha mask is needed), bottom-up
+/// rows, `biPlanes = 1`, zero DPI fields, `biClrUsed`/`biClrImportant = 0`,
+/// `biSizeImage = stride * height` and zero row padding.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct BitmapFormat {
-    /// `biSize`: 40 (`BITMAPINFOHEADER`), 52/56 (V2/V3), or 108/124 (V4/V5).
-    pub header_size: u32,
-    /// `biPlanes`.
-    pub planes: u16,
     /// `biBitCount`: 16, 24 or 32.
     pub bit_depth: u16,
     /// `biCompression`: `BI_RGB` (0) or `BI_BITFIELDS` (3).
     pub compression: u32,
-    /// `biSizeImage`, preserved verbatim (the test data contains inconsistent values).
-    pub size_image: u32,
-    /// `biXPelsPerMeter`.
-    pub x_pels_per_meter: i32,
-    /// `biYPelsPerMeter`.
-    pub y_pels_per_meter: i32,
-    /// `biClrUsed`.
-    pub clr_used: u32,
-    /// `biClrImportant`.
-    pub clr_important: u32,
-    /// True when `biHeight` was negative (top-down stored rows).
-    pub top_down: bool,
     /// Explicit channel masks for `BI_BITFIELDS`; `None` for `BI_RGB`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub masks: Option<BitfieldMasks>,
-    /// Bytes after the 40-byte `BITMAPINFOHEADER` up to `header_size`. For V3+
-    /// this includes the mask fields (which are also exposed in `masks`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub header_extra: Vec<u8>,
-    /// Colour table bytes (`biClrUsed * 4` bytes), including any entries for
-    /// true-colour DIBs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub palette: Vec<u8>,
-    /// Row padding bytes for every stored row, in file (row) order. Empty means
-    /// every padding byte is zero.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub row_padding: Vec<u8>,
-    /// Bytes after the pixel rows, preserved to make resource sizes identical.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub trailing_bytes: Vec<u8>,
-    /// Bit-packed pixel bits not covered by the colour/alpha masks, in stored
-    /// row order. Empty means all such bits are zero. For the 0.0.28 EGFs this
-    /// holds the unused high bit of some 16-bpp `BI_RGB` pixels.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub unused_bits: Vec<u8>,
 }
 
 impl BitmapFormat {
     /// Format for a new bitmap (added or replaced from a PNG): 24-bpp
-    /// `BI_RGB`, bottom-up, 40-byte `BITMAPINFOHEADER`. The alpha channel of
-    /// the image is discarded; black (0, 0, 0) is left as it is for the
+    /// `BI_RGB` with a canonical bottom-up 40-byte header. The alpha channel
+    /// of the image is discarded; black (0, 0, 0) is left as it is for the
     /// client's colour key.
     pub fn default_new() -> Self {
         Self {
-            header_size: 40,
-            planes: 1,
             bit_depth: 24,
             compression: BI_RGB,
-            size_image: 0,
-            x_pels_per_meter: 0,
-            y_pels_per_meter: 0,
-            clr_used: 0,
-            clr_important: 0,
-            top_down: false,
             masks: None,
-            header_extra: Vec::new(),
-            palette: Vec::new(),
-            row_padding: Vec::new(),
-            trailing_bytes: Vec::new(),
-            unused_bits: Vec::new(),
         }
     }
 }
@@ -276,8 +229,6 @@ struct EffectiveMasks {
     green: Option<Channel>,
     blue: Option<Channel>,
     alpha: Option<Channel>,
-    residual_mask: u32,
-    residual_width: u8,
 }
 
 fn resolve_masks(
@@ -345,15 +296,11 @@ fn resolve_masks(
         }
     }
 
-    let covered = red_mask | green_mask | blue_mask | alpha_mask.unwrap_or(0);
-    let residual_mask = pixel_mask & !covered;
     Ok(EffectiveMasks {
         red,
         green,
         blue,
         alpha,
-        residual_mask,
-        residual_width: residual_mask.count_ones() as u8,
     })
 }
 
@@ -424,120 +371,6 @@ pub fn contract_channel(byte: u8, bits: u8) -> u32 {
     }
 }
 
-fn compress_bits(raw: u32, mask: u32) -> u32 {
-    let mut out = 0u32;
-    let mut remaining = mask;
-    let mut out_bit = 0u8;
-    while remaining != 0 {
-        let bit = remaining.trailing_zeros();
-        if raw & (1u32 << bit) != 0 {
-            out |= 1u32 << out_bit;
-        }
-        remaining &= remaining - 1;
-        out_bit += 1;
-    }
-    out
-}
-
-fn expand_bits(compressed: u32, mask: u32) -> u32 {
-    let mut out = 0u32;
-    let mut remaining = mask;
-    let mut in_bit = 0u8;
-    while remaining != 0 {
-        let bit = remaining.trailing_zeros();
-        if compressed & (1u32 << in_bit) != 0 {
-            out |= 1u32 << bit;
-        }
-        remaining &= remaining - 1;
-        in_bit += 1;
-    }
-    out
-}
-
-struct BitPacker {
-    out: Vec<u8>,
-    acc: u64,
-    bits: u32,
-}
-
-impl BitPacker {
-    fn new(byte_capacity: usize) -> Self {
-        Self {
-            out: Vec::with_capacity(byte_capacity),
-            acc: 0,
-            bits: 0,
-        }
-    }
-
-    fn push(&mut self, value: u32, width: u8) {
-        if width == 0 {
-            return;
-        }
-        let mask = if width >= 32 {
-            u32::MAX
-        } else {
-            (1u32 << width) - 1
-        };
-        let value = u64::from(value & mask);
-        self.acc |= value << self.bits;
-        self.bits += u32::from(width);
-        while self.bits >= 8 {
-            self.out.push((self.acc & 0xFF) as u8);
-            self.acc >>= 8;
-            self.bits -= 8;
-        }
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        if self.bits > 0 {
-            self.out.push((self.acc & 0xFF) as u8);
-        }
-        self.out
-    }
-}
-
-struct BitReader<'a> {
-    data: &'a [u8],
-    bit_pos: usize,
-}
-
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self { data, bit_pos: 0 }
-    }
-
-    fn next(&mut self, width: u8) -> Result<u32, BitmapError> {
-        if width == 0 {
-            return Ok(0);
-        }
-        let width_usize = usize::from(width);
-        let end = self
-            .bit_pos
-            .checked_add(width_usize)
-            .ok_or_else(|| invalid(self.data.len(), "residual bit position overflows"))?;
-        let total_bits = self
-            .data
-            .len()
-            .checked_mul(8)
-            .ok_or_else(|| invalid(self.data.len(), "residual bitstream size overflows"))?;
-        if end > total_bits {
-            return Err(invalid(
-                self.data.len(),
-                "residual bitstream is too short for the image",
-            ));
-        }
-        let mut value = 0u32;
-        for i in 0..width_usize {
-            let bit_index = self.bit_pos + i;
-            let byte = self.data[bit_index / 8];
-            let bit = (byte >> (bit_index % 8)) & 1;
-            value |= u32::from(bit) << i;
-        }
-        self.bit_pos = end;
-        Ok(value)
-    }
-}
-
 fn extract_channel(channel: Option<Channel>, raw: u32) -> u8 {
     match channel {
         Some(channel) => channel.extract(raw),
@@ -556,20 +389,37 @@ fn read_pixel_raw(row: &[u8], x: usize, bytes_per_pixel: usize) -> u32 {
     }
 }
 
-fn write_u32_at(bytes: &mut [u8], offset: usize, value: u32) -> Result<(), BitmapError> {
-    let end = offset
-        .checked_add(4)
-        .ok_or_else(|| invalid(offset, "header field offset overflows"))?;
-    let slot = bytes
-        .get_mut(offset..end)
-        .ok_or_else(|| invalid(offset, "header is too short for a mask field"))?;
-    slot.copy_from_slice(&value.to_le_bytes());
-    Ok(())
+/// The fields of a validated DIB header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DibHeader {
+    pub header_size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub top_down: bool,
+    pub planes: u16,
+    pub bit_depth: u16,
+    pub compression: u32,
+    pub size_image: u32,
+    pub x_pels_per_meter: i32,
+    pub y_pels_per_meter: i32,
+    pub clr_used: u32,
+    pub clr_important: u32,
 }
 
-/// Decodes a packed DIB (an `RT_BITMAP` resource) into RGBA8 and a
-/// [`BitmapFormat`] that can rebuild the exact input bytes.
-pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError> {
+/// Shared DIB header validator used by [`decode_dib`] and the EGF reader
+/// (`crate::pe::read_egf`). It enforces the header sizes, dimensions, bit
+/// depths, compression methods and pixel caps the codec supports, so both
+/// paths accept and reject exactly the same headers.
+pub fn validate_dib_header(data: &[u8]) -> Result<DibHeader, BitmapError> {
+    if data.len() < 40 {
+        return Err(invalid(
+            0,
+            format!(
+                "BITMAPINFOHEADER is shorter than 40 bytes ({} bytes)",
+                data.len()
+            ),
+        ));
+    }
     let header_size = read_u32(data, 0, "BITMAPINFOHEADER biSize")?;
     if !matches!(header_size, 40 | 52 | 56 | 108 | 124) {
         return Err(invalid(
@@ -588,7 +438,6 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
             ),
         ));
     }
-
     let width_i32 = read_i32(data, 4, "BITMAPINFOHEADER biWidth")?;
     if width_i32 <= 0 {
         return Err(invalid(
@@ -604,7 +453,6 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
             format!("bitmap width {width} exceeds {MAX_DIMENSION}"),
         ));
     }
-
     let height_i32 = read_i32(data, 8, "BITMAPINFOHEADER biHeight")?;
     if height_i32 == 0 {
         return Err(invalid(8, "bitmap height is zero"));
@@ -617,7 +465,6 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
             format!("bitmap height {height} exceeds {MAX_DIMENSION}"),
         ));
     }
-
     let planes = read_u16(data, 12, "BITMAPINFOHEADER biPlanes")?;
     let bit_depth = read_u16(data, 14, "BITMAPINFOHEADER biBitCount")?;
     if !matches!(bit_depth, 16 | 24 | 32) {
@@ -630,17 +477,49 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
             format!("unsupported compression method {compression}"),
         ));
     }
-    let size_image = read_u32(data, 20, "BITMAPINFOHEADER biSizeImage")?;
-    let x_pels_per_meter = read_i32(data, 24, "BITMAPINFOHEADER biXPelsPerMeter")?;
-    let y_pels_per_meter = read_i32(data, 28, "BITMAPINFOHEADER biYPelsPerMeter")?;
-    let clr_used = read_u32(data, 32, "BITMAPINFOHEADER biClrUsed")?;
-    let clr_important = read_u32(data, 36, "BITMAPINFOHEADER biClrImportant")?;
+    let pixel_bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(u64::from(bit_depth)))
+        .map(|bits| bits.div_ceil(8))
+        .ok_or_else(|| invalid(0, "bitmap pixel size overflows"))?;
+    if pixel_bytes > MAX_BITMAP_PIXEL_BYTES {
+        return Err(invalid(
+            0,
+            format!(
+                "bitmap pixel payload {pixel_bytes} bytes exceeds the {MAX_BITMAP_PIXEL_BYTES} byte limit"
+            ),
+        ));
+    }
+    Ok(DibHeader {
+        header_size,
+        width,
+        height,
+        top_down,
+        planes,
+        bit_depth,
+        compression,
+        size_image: read_u32(data, 20, "BITMAPINFOHEADER biSizeImage")?,
+        x_pels_per_meter: read_i32(data, 24, "BITMAPINFOHEADER biXPelsPerMeter")?,
+        y_pels_per_meter: read_i32(data, 28, "BITMAPINFOHEADER biYPelsPerMeter")?,
+        clr_used: read_u32(data, 32, "BITMAPINFOHEADER biClrUsed")?,
+        clr_important: read_u32(data, 36, "BITMAPINFOHEADER biClrImportant")?,
+    })
+}
 
-    let header_extra = if header_size_usize > 40 {
-        read_slice(data, 40, header_size_usize - 40, "DIB extended header")?.to_vec()
-    } else {
-        Vec::new()
-    };
+/// Decodes a packed DIB (an `RT_BITMAP` resource) into RGBA8 and a clean
+/// [`BitmapFormat`]. Format fields are preserved; junk side bytes are dropped.
+pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError> {
+    let header = validate_dib_header(data)?;
+    let header_size = header.header_size;
+    let header_size_usize = header_size as usize;
+    let width = header.width;
+    let width_usize = width as usize;
+    let height = header.height;
+    let height_usize = height as usize;
+    let top_down = header.top_down;
+    let bit_depth = header.bit_depth;
+    let compression = header.compression;
+    let clr_used = header.clr_used;
 
     let (masks, masks_end) = if compression == BI_BITFIELDS {
         if header_size == 40 {
@@ -685,13 +564,11 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
     let palette_len = palette_entries
         .checked_mul(4)
         .ok_or_else(|| invalid(32, "bitmap colour table size overflows"))?;
-    let palette = read_slice(data, masks_end, palette_len, "bitmap colour table")?.to_vec();
+    let _ = read_slice(data, masks_end, palette_len, "bitmap colour table")?;
     let pixel_offset = masks_end
         .checked_add(palette_len)
         .ok_or_else(|| invalid(masks_end, "pixel data offset overflows"))?;
 
-    let width_usize = width as usize;
-    let height_usize = height as usize;
     let bits_per_row = width_usize
         .checked_mul(usize::from(bit_depth))
         .ok_or_else(|| invalid(4, "bitmap row size overflows"))?;
@@ -708,25 +585,8 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
         .checked_mul(height_usize)
         .ok_or_else(|| invalid(8, "bitmap pixel data size overflows"))?;
     let pixel_data = read_slice(data, pixel_offset, pixel_len, "bitmap pixel data")?;
-    let pixel_end = pixel_offset
-        .checked_add(pixel_len)
-        .ok_or_else(|| invalid(pixel_offset, "pixel data end overflows"))?;
-    let trailing_bytes = read_slice(
-        data,
-        pixel_end,
-        data.len().saturating_sub(pixel_end),
-        "bitmap trailing bytes",
-    )?
-    .to_vec();
-
     let effective = resolve_masks(bit_depth, compression, masks, pixel_offset)?;
     let bytes_per_pixel = usize::from(bit_depth / 8);
-    let pad_len = stride - row_bytes;
-    let padding_capacity = pad_len
-        .checked_mul(height_usize)
-        .ok_or_else(|| invalid(4, "bitmap padding size overflows"))?;
-    let mut row_padding = Vec::with_capacity(if pad_len > 0 { padding_capacity } else { 0 });
-    let mut padding_nonzero = false;
 
     let rgba_len = width_usize
         .checked_mul(height_usize)
@@ -734,36 +594,10 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
         .ok_or_else(|| invalid(0, "RGBA image size overflows"))?;
     let mut pixels = vec![0u8; rgba_len];
 
-    let total_pixels = width_usize
-        .checked_mul(height_usize)
-        .ok_or_else(|| invalid(0, "pixel count overflows"))?;
-    let residual_bytes = if effective.residual_mask != 0 {
-        total_pixels
-            .checked_mul(usize::from(effective.residual_width))
-            .ok_or_else(|| invalid(0, "residual bitstream size overflows"))?
-            .checked_add(7)
-            .ok_or_else(|| invalid(0, "residual bitstream size overflows"))?
-            / 8
-    } else {
-        0
-    };
-    let mut residual_packer = if effective.residual_mask != 0 {
-        Some(BitPacker::new(residual_bytes))
-    } else {
-        None
-    };
-
     for stored_row in 0..height_usize {
         let row_start = stored_row * stride;
         let row = &pixel_data[row_start..row_start + stride];
         let row_pixels = &row[..row_bytes];
-        let padding = &row[row_bytes..];
-        if !padding.is_empty() {
-            if padding.iter().any(|&byte| byte != 0) {
-                padding_nonzero = true;
-            }
-            row_padding.extend_from_slice(padding);
-        }
 
         let image_y = if top_down {
             stored_row
@@ -785,28 +619,8 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
             pixels[at + 1] = green;
             pixels[at + 2] = blue;
             pixels[at + 3] = alpha;
-            if let Some(packer) = residual_packer.as_mut() {
-                let compressed =
-                    compress_bits(raw & effective.residual_mask, effective.residual_mask);
-                packer.push(compressed, effective.residual_width);
-            }
         }
     }
-
-    if !padding_nonzero {
-        row_padding.clear();
-    }
-    let unused_bits = match residual_packer {
-        Some(packer) => {
-            let bytes = packer.finish();
-            if bytes.iter().any(|&byte| byte != 0) {
-                bytes
-            } else {
-                Vec::new()
-            }
-        }
-        None => Vec::new(),
-    };
 
     let image = Rgba8Image {
         width,
@@ -814,58 +628,24 @@ pub fn decode_dib(data: &[u8]) -> Result<(Rgba8Image, BitmapFormat), BitmapError
         pixels,
     };
     let format = BitmapFormat {
-        header_size,
-        planes,
         bit_depth,
         compression,
-        size_image,
-        x_pels_per_meter,
-        y_pels_per_meter,
-        clr_used,
-        clr_important,
-        top_down,
         masks,
-        header_extra,
-        palette,
-        row_padding,
-        trailing_bytes,
-        unused_bits,
     };
     Ok((image, format))
 }
 
-/// Encodes RGBA8 pixels and a [`BitmapFormat`] back into DIB bytes.
+/// Encodes RGBA8 pixels and a [`BitmapFormat`] back into canonical DIB bytes.
+///
+/// The output is a clean bottom-up 40-byte `BITMAPINFOHEADER` (or 56-byte V3
+/// header when `BI_BITFIELDS` carries an explicit alpha mask), with three (or
+/// four) masks, `biSizeImage = stride * height`, zero DPI/colour fields, zero
+/// row padding and no trailing bytes.
 pub fn encode_dib(image: &Rgba8Image, format: &BitmapFormat) -> Result<Vec<u8>, BitmapError> {
     let (width, height) = image.validate()?;
     let width_u32 = image.width;
     let height_u32 = image.height;
 
-    if !matches!(format.header_size, 40 | 52 | 56 | 108 | 124) {
-        return Err(invalid(
-            0,
-            format!("unsupported DIB header size {}", format.header_size),
-        ));
-    }
-    let header_size_usize = usize::try_from(format.header_size)
-        .map_err(|_| invalid(0, "DIB header size does not fit in usize"))?;
-    if header_size_usize > 40 {
-        if format.header_extra.len() != header_size_usize - 40 {
-            return Err(invalid(
-                0,
-                format!(
-                    "header_extra has {} bytes, expected {} for header size {}",
-                    format.header_extra.len(),
-                    header_size_usize - 40,
-                    format.header_size
-                ),
-            ));
-        }
-    } else if !format.header_extra.is_empty() {
-        return Err(invalid(
-            0,
-            "header_extra must be empty for a 40-byte header",
-        ));
-    }
     if !matches!(format.bit_depth, 16 | 24 | 32) {
         return Err(invalid(
             0,
@@ -887,14 +667,6 @@ pub fn encode_dib(image: &Rgba8Image, format: &BitmapFormat) -> Result<Vec<u8>, 
             "BI_RGB bitmap must not carry explicit channel masks",
         ));
     }
-    if let Some(masks) = format.masks {
-        if format.header_size == 40 && masks.alpha.is_some() {
-            return Err(invalid(0, "a 40-byte header cannot carry an alpha mask"));
-        }
-        if format.header_size == 52 && masks.alpha.is_some() {
-            return Err(invalid(0, "a 52-byte V2 header cannot carry an alpha mask"));
-        }
-    }
 
     let effective = resolve_masks(format.bit_depth, format.compression, format.masks, 0)?;
     let bytes_per_pixel = usize::from(format.bit_depth / 8);
@@ -914,135 +686,55 @@ pub fn encode_dib(image: &Rgba8Image, format: &BitmapFormat) -> Result<Vec<u8>, 
         .checked_mul(height)
         .ok_or_else(|| invalid(0, "bitmap pixel data size overflows"))?;
     let pad_len = stride - row_bytes;
-    let expected_padding = pad_len
-        .checked_mul(height)
-        .ok_or_else(|| invalid(0, "bitmap padding size overflows"))?;
-    if !format.row_padding.is_empty()
-        && (pad_len == 0 || format.row_padding.len() != expected_padding)
-    {
-        return Err(invalid(
-            0,
-            format!(
-                "row_padding has {} bytes, expected {expected_padding}",
-                format.row_padding.len()
-            ),
-        ));
-    }
+    let size_image = u32::try_from(pixel_len)
+        .map_err(|_| invalid(0, "bitmap computed size_image does not fit in u32"))?;
 
-    let expected_palette = usize::try_from(format.clr_used)
-        .map_err(|_| invalid(0, "colour table entry count does not fit in usize"))?
-        .checked_mul(4)
-        .ok_or_else(|| invalid(0, "colour table size overflows"))?;
-    if format.palette.len() != expected_palette {
-        return Err(invalid(
-            0,
-            format!(
-                "palette has {} bytes, expected {expected_palette} for clr_used {}",
-                format.palette.len(),
-                format.clr_used
-            ),
-        ));
-    }
-
-    let total_pixels = width
-        .checked_mul(height)
-        .ok_or_else(|| invalid(0, "pixel count overflows"))?;
-    if effective.residual_mask == 0 {
-        if !format.unused_bits.is_empty() {
-            return Err(invalid(
-                0,
-                "unused_bits must be empty when all pixel bits are covered by masks",
-            ));
-        }
-    } else if !format.unused_bits.is_empty() {
-        let expected_bits = total_pixels
-            .checked_mul(usize::from(effective.residual_width))
-            .ok_or_else(|| invalid(0, "residual bitstream size overflows"))?;
-        let expected_bytes = expected_bits
-            .checked_add(7)
-            .ok_or_else(|| invalid(0, "residual bitstream size overflows"))?
-            / 8;
-        if format.unused_bits.len() != expected_bytes {
-            return Err(invalid(
-                0,
-                format!(
-                    "unused_bits has {} bytes, expected {expected_bytes}",
-                    format.unused_bits.len()
-                ),
-            ));
-        }
-    }
-    let mut residual_reader = if effective.residual_mask != 0 && !format.unused_bits.is_empty() {
-        Some(BitReader::new(&format.unused_bits))
-    } else {
-        None
-    };
-
-    let mask_bytes_after_header = if format.header_size == 40 && format.compression == BI_BITFIELDS
-    {
+    // The 40-byte core header can carry only the three colour masks after it.
+    // An explicit alpha mask needs the 56-byte V3 header layout.
+    let has_alpha_mask = format.compression == BI_BITFIELDS
+        && format.masks.is_some_and(|masks| masks.alpha.is_some());
+    let header_size: usize = if has_alpha_mask { 56 } else { 40 };
+    let mask_bytes_after_header = if header_size == 40 && format.compression == BI_BITFIELDS {
         12usize
     } else {
         0
     };
-    let total_len = header_size_usize
+    let total_len = header_size
         .checked_add(mask_bytes_after_header)
-        .and_then(|n| n.checked_add(format.palette.len()))
         .and_then(|n| n.checked_add(pixel_len))
-        .and_then(|n| n.checked_add(format.trailing_bytes.len()))
         .ok_or_else(|| invalid(0, "DIB output size overflows"))?;
     let mut out = Vec::with_capacity(total_len);
 
-    out.extend_from_slice(&format.header_size.to_le_bytes());
+    out.extend_from_slice(&(header_size as u32).to_le_bytes());
     let width_i32 =
         i32::try_from(width_u32).map_err(|_| invalid(0, "bitmap width does not fit in i32"))?;
     let height_i32 =
         i32::try_from(height_u32).map_err(|_| invalid(0, "bitmap height does not fit in i32"))?;
-    let stored_height = if format.top_down {
-        -height_i32
-    } else {
-        height_i32
-    };
     out.extend_from_slice(&width_i32.to_le_bytes());
-    out.extend_from_slice(&stored_height.to_le_bytes());
-    out.extend_from_slice(&format.planes.to_le_bytes());
+    out.extend_from_slice(&height_i32.to_le_bytes()); // canonical bottom-up rows
+    out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
     out.extend_from_slice(&format.bit_depth.to_le_bytes());
     out.extend_from_slice(&format.compression.to_le_bytes());
-    out.extend_from_slice(&format.size_image.to_le_bytes());
-    out.extend_from_slice(&format.x_pels_per_meter.to_le_bytes());
-    out.extend_from_slice(&format.y_pels_per_meter.to_le_bytes());
-    out.extend_from_slice(&format.clr_used.to_le_bytes());
-    out.extend_from_slice(&format.clr_important.to_le_bytes());
+    out.extend_from_slice(&size_image.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    out.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
 
-    if header_size_usize > 40 {
-        let mut header_tail = format.header_extra.clone();
-        if format.compression == BI_BITFIELDS {
-            let masks = format
-                .masks
-                .ok_or_else(|| invalid(0, "BI_BITFIELDS bitmap has no channel masks"))?;
-            write_u32_at(&mut header_tail, 0, masks.red)?;
-            write_u32_at(&mut header_tail, 4, masks.green)?;
-            write_u32_at(&mut header_tail, 8, masks.blue)?;
-            if header_size_usize >= 56 {
-                write_u32_at(&mut header_tail, 12, masks.alpha.unwrap_or(0))?;
-            }
-        }
-        out.extend_from_slice(&header_tail);
-    } else if format.compression == BI_BITFIELDS {
+    if format.compression == BI_BITFIELDS {
         let masks = format
             .masks
             .ok_or_else(|| invalid(0, "BI_BITFIELDS bitmap has no channel masks"))?;
         out.extend_from_slice(&masks.red.to_le_bytes());
         out.extend_from_slice(&masks.green.to_le_bytes());
         out.extend_from_slice(&masks.blue.to_le_bytes());
+        if has_alpha_mask {
+            out.extend_from_slice(&masks.alpha.unwrap_or(0).to_le_bytes());
+        }
     }
-    out.extend_from_slice(&format.palette);
 
     for stored_row in 0..height {
-        let image_y = if format.top_down {
-            stored_row
-        } else {
-            height - 1 - stored_row
-        };
+        let image_y = height - 1 - stored_row;
         let row_base = image_y * width * 4;
         for x in 0..width {
             let at = row_base + x * 4;
@@ -1064,14 +756,6 @@ pub fn encode_dib(image: &Rgba8Image, format: &BitmapFormat) -> Result<Vec<u8>, 
             if let Some(channel) = effective.alpha {
                 raw |= channel.place(alpha);
             }
-            if effective.residual_mask != 0 {
-                let compressed = match residual_reader.as_mut() {
-                    Some(reader) => reader.next(effective.residual_width)?,
-                    None => 0,
-                };
-                raw |= expand_bits(compressed, effective.residual_mask);
-            }
-
             match bytes_per_pixel {
                 2 => out.extend_from_slice(&(raw as u16).to_le_bytes()),
                 3 => {
@@ -1083,19 +767,9 @@ pub fn encode_dib(image: &Rgba8Image, format: &BitmapFormat) -> Result<Vec<u8>, 
             }
         }
         if pad_len > 0 {
-            if format.row_padding.is_empty() {
-                out.resize(out.len() + pad_len, 0);
-            } else {
-                let start = stored_row * pad_len;
-                let padding = format
-                    .row_padding
-                    .get(start..start + pad_len)
-                    .ok_or_else(|| invalid(start, "row_padding is too short"))?;
-                out.extend_from_slice(padding);
-            }
+            out.resize(out.len() + pad_len, 0);
         }
     }
-    out.extend_from_slice(&format.trailing_bytes);
     Ok(out)
 }
 
@@ -1132,11 +806,9 @@ mod tests {
     #[test]
     fn default_new_is_24bpp_rgb_bottom_up() {
         let format = BitmapFormat::default_new();
-        assert_eq!(format.header_size, 40);
         assert_eq!(format.bit_depth, 24);
         assert_eq!(format.compression, BI_RGB);
-        assert!(!format.top_down);
-        assert_eq!(format.planes, 1);
+        assert_eq!(format.masks, None);
         assert_eq!(BitmapFormat::default(), format);
 
         let image = rgba(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]);
@@ -1147,7 +819,7 @@ mod tests {
     }
 
     #[test]
-    fn hand_built_16bpp_rgb555_round_trips_with_padding_and_high_bit() {
+    fn hand_built_16bpp_rgb555_drops_padding_and_high_bit() {
         // 3x2, bottom-up, RGB555 with the unused high bit set on one pixel and
         // non-zero padding bytes after each row.
         let width = 3u16;
@@ -1160,7 +832,7 @@ mod tests {
         dib.extend_from_slice(&1u16.to_le_bytes());
         dib.extend_from_slice(&16u16.to_le_bytes());
         dib.extend_from_slice(&BI_RGB.to_le_bytes());
-        dib.extend_from_slice(&123u32.to_le_bytes()); // odd biSizeImage is preserved
+        dib.extend_from_slice(&123u32.to_le_bytes()); // odd biSizeImage is normalised
         dib.extend_from_slice(&2835i32.to_le_bytes());
         dib.extend_from_slice(&5906i32.to_le_bytes());
         dib.extend_from_slice(&0u32.to_le_bytes());
@@ -1186,16 +858,35 @@ mod tests {
         assert_eq!(&image.pixels[12..16], &[0, 0, 0, 255]);
         assert_eq!(&image.pixels[16..20], &[255, 0, 0, 255]);
         assert_eq!(&image.pixels[20..24], &[0, 255, 0, 255]);
-        assert_eq!(format.row_padding, vec![1, 2, 3, 4]);
-        assert!(!format.unused_bits.is_empty());
-        assert_eq!(format.size_image, 123);
-        assert_eq!(format.x_pels_per_meter, 2835);
-        assert_eq!(format.y_pels_per_meter, 5906);
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_ne!(clean, dib, "junk side bytes must be dropped on encode");
+        assert_eq!(clean.len(), 40 + stride * 2, "no trailing bytes");
+        assert_eq!(
+            u32::from_le_bytes(clean[20..24].try_into().expect("size_image field")),
+            (stride * 2) as u32,
+            "canonical biSizeImage is computed from the dimensions"
+        );
+        assert_eq!(
+            &clean[24..40],
+            &[0u8; 16],
+            "DPI and palette fields are zero"
+        );
+        for row in 0..2 {
+            let start = 40 + row * stride;
+            assert_eq!(&clean[start + 6..start + 8], &[0, 0], "zero padding");
+            for pixel in 0..3 {
+                let raw =
+                    u16::from_le_bytes([clean[start + pixel * 2], clean[start + pixel * 2 + 1]]);
+                assert_eq!(raw & 0x8000, 0, "unused high bit must be zero");
+            }
+        }
+        let (again, again_format) = decode_dib(&clean).expect("decode clean");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 
     #[test]
-    fn hand_built_16bpp_bitfields_565_and_top_down() {
+    fn hand_built_16bpp_bitfields_565_and_top_down_normalises() {
         let width = 2u16;
         let height = 2u16;
         let mut dib = Vec::new();
@@ -1218,7 +909,6 @@ mod tests {
             dib.extend_from_slice(&pixel.to_le_bytes());
         }
         let (image, format) = decode_dib(&dib).expect("decode 565");
-        assert!(format.top_down);
         assert_eq!(
             format.masks,
             Some(BitfieldMasks {
@@ -1228,17 +918,26 @@ mod tests {
                 alpha: None
             })
         );
-        assert!(format.unused_bits.is_empty());
         assert_eq!(&image.pixels[0..4], &[255, 0, 0, 255]);
         assert_eq!(&image.pixels[4..8], &[0, 255, 0, 255]);
         assert_eq!(&image.pixels[8..12], &[0, 0, 255, 255]);
         assert_eq!(&image.pixels[12..16], &[255, 255, 255, 255]);
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_ne!(clean, dib, "top-down source normalises to bottom-up");
+        assert_eq!(&clean[0..4], &40u32.to_le_bytes());
+        assert!(i32::from_le_bytes(clean[8..12].try_into().expect("height")) > 0);
+        assert_eq!(
+            u32::from_le_bytes(clean[20..24].try_into().expect("size_image")),
+            8
+        );
+        let (again, again_format) = decode_dib(&clean).expect("decode canonical");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 
     #[test]
-    fn hand_built_24bpp_rgb_round_trips() {
-        // 1x1, bottom-up, one row padded with 1 nonzero byte.
+    fn hand_built_24bpp_rgb_drops_padding_and_trailing_bytes() {
+        // 1x1, bottom-up, one row padded with 1 nonzero byte plus trailing bytes.
         let mut dib = vec![0u8; 40];
         dib[0..4].copy_from_slice(&40u32.to_le_bytes());
         dib[4..8].copy_from_slice(&1i32.to_le_bytes());
@@ -1249,9 +948,13 @@ mod tests {
         dib.extend_from_slice(&[0xAA, 0xBB]); // trailing bytes
         let (image, format) = decode_dib(&dib).expect("decode 24bpp");
         assert_eq!(&image.pixels, &[10, 20, 30, 255]);
-        assert_eq!(format.row_padding, vec![99]);
-        assert_eq!(format.trailing_bytes, vec![0xAA, 0xBB]);
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_eq!(clean.len(), 44, "padding only, no trailing bytes");
+        assert_eq!(&clean[20..24], &4u32.to_le_bytes());
+        assert_eq!(&clean[40..44], &[30, 20, 10, 0]);
+        let (again, again_format) = decode_dib(&clean).expect("decode clean");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 
     #[test]
@@ -1274,13 +977,17 @@ mod tests {
         dib.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 200]);
         let (image, format) = decode_dib(&dib).expect("decode 32bpp");
         assert_eq!(&image.pixels, &[3, 2, 1, 4, 7, 6, 5, 200]);
-        assert!(format.unused_bits.is_empty());
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_eq!(&clean[20..24], &8u32.to_le_bytes());
+        assert_eq!(&clean[40..48], &[1, 2, 3, 4, 5, 6, 7, 200]);
+        let (again, again_format) = decode_dib(&clean).expect("decode canonical");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 
     #[test]
-    fn hand_built_v4_header_with_alpha_mask_round_trips() {
-        // V4 header (108 bytes), 16-bpp 4-4-4-4 BI_BITFIELDS, top-down.
+    fn hand_built_v4_header_with_alpha_mask_normalises_to_v3() {
+        // V4 header (108 bytes), 16-bpp 4-4-4-4 BI_BITFIELDS.
         let mut dib = vec![0u8; 108];
         dib[0..4].copy_from_slice(&108u32.to_le_bytes());
         dib[4..8].copy_from_slice(&1i32.to_le_bytes());
@@ -1292,20 +999,41 @@ mod tests {
         dib[44..48].copy_from_slice(&0x00F0u32.to_le_bytes());
         dib[48..52].copy_from_slice(&0x000Fu32.to_le_bytes());
         dib[52..56].copy_from_slice(&0xF000u32.to_le_bytes());
-        // Some arbitrary V4 tail field bytes must survive verbatim.
+        // Arbitrary V4 tail bytes are dropped on rebuild.
         dib[56..60].copy_from_slice(&0x1234_5678u32.to_le_bytes());
         dib.extend_from_slice(&0xFF0Fu16.to_le_bytes()); // R=15, A=15, G=0, B=15
         dib.extend_from_slice(&[0, 0]); // row padding to 4 bytes
         let (image, format) = decode_dib(&dib).expect("decode V4");
-        assert_eq!(format.header_size, 108);
-        assert_eq!(format.header_extra.len(), 68);
+        assert_eq!(
+            format,
+            BitmapFormat {
+                bit_depth: 16,
+                compression: BI_BITFIELDS,
+                masks: Some(BitfieldMasks {
+                    red: 0x0F00,
+                    green: 0x00F0,
+                    blue: 0x000F,
+                    alpha: Some(0xF000),
+                }),
+            }
+        );
         assert_eq!(&image.pixels, &[255, 0, 255, 255]);
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_eq!(clean.len(), 56 + 4, "V3 header, masks and one padded row");
+        assert_eq!(&clean[0..4], &56u32.to_le_bytes());
+        assert_eq!(
+            u32::from_le_bytes(clean[20..24].try_into().expect("size_image")),
+            4
+        );
+        let (again, again_format) = decode_dib(&clean).expect("decode clean");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 
     #[test]
-    fn hand_built_palette_bytes_are_preserved() {
-        // A (technically unusual) 24-bpp DIB with two palette entries.
+    fn hand_built_palette_bytes_are_dropped() {
+        // A (technically unusual) 24-bpp DIB with two palette entries; the
+        // entries do not affect pixels and are dropped from the clean output.
         let mut dib = vec![0u8; 40];
         dib[0..4].copy_from_slice(&40u32.to_le_bytes());
         dib[4..8].copy_from_slice(&1i32.to_le_bytes());
@@ -1316,8 +1044,14 @@ mod tests {
         dib.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
         dib.extend_from_slice(&[10, 20, 30, 0]);
         let (image, format) = decode_dib(&dib).expect("decode with palette");
-        assert_eq!(format.palette.len(), 8);
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        assert_eq!(&image.pixels, &[30, 20, 10, 255]);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_eq!(clean.len(), 44, "palette dropped");
+        assert_eq!(&clean[32..40], &[0u8; 8], "clr fields zero");
+        assert_eq!(&clean[40..44], &[10, 20, 30, 0]);
+        let (again, again_format) = decode_dib(&clean).expect("decode clean");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 
     #[test]
@@ -1401,7 +1135,7 @@ mod tests {
         format.bit_depth = 8;
         assert!(encode_dib(&image, &format).is_err());
         let mut format = BitmapFormat::default_new();
-        format.header_extra = vec![0; 4];
+        format.compression = 7;
         assert!(encode_dib(&image, &format).is_err());
         let mut format = BitmapFormat::default_new();
         format.masks = Some(BitfieldMasks {
@@ -1418,18 +1152,12 @@ mod tests {
         let mut format = BitmapFormat::default_new();
         format.bit_depth = 16;
         format.compression = BI_BITFIELDS;
-        format.top_down = true;
-        format.size_image = 42;
-        format.x_pels_per_meter = -7;
-        format.y_pels_per_meter = 9;
         format.masks = Some(BitfieldMasks {
             red: 0xF800,
             green: 0x07E0,
             blue: 0x001F,
-            alpha: None,
+            alpha: Some(0x8000),
         });
-        format.row_padding = vec![1, 2, 3];
-        format.unused_bits = vec![0xFF];
         let text = toml::to_string(&format).expect("serialize format");
         let parsed: BitmapFormat = toml::from_str(&text).expect("deserialize format");
         assert_eq!(parsed, format);
@@ -1473,15 +1201,35 @@ mod tests {
         let rebuilt = encode_dib(&image, &format).unwrap_or_else(|error| {
             panic!("encode {} id {}: {error}", file.display(), resource.id)
         });
+        let (again, again_format) = decode_dib(&rebuilt).unwrap_or_else(|error| {
+            panic!(
+                "decode rebuilt {} id {}: {error}",
+                file.display(),
+                resource.id
+            )
+        });
         assert_eq!(
-            rebuilt,
-            dib,
-            "DIB round trip differs for {} id {}",
+            again,
+            image,
+            "DIB round trip pixels differ for {} id {}",
+            file.display(),
+            resource.id
+        );
+        assert_eq!(
+            again_format,
+            format,
+            "DIB round trip format differs for {} id {}",
             file.display(),
             resource.id
         );
 
-        let png = crate::png::encode_png(&image);
+        let png = crate::png::encode_png(&image).unwrap_or_else(|error| {
+            panic!(
+                "encode PNG for {} id {}: {error}",
+                file.display(),
+                resource.id
+            )
+        });
         let png_image = crate::png::decode_png(&png).unwrap_or_else(|error| {
             panic!(
                 "decode PNG for {} id {}: {error}",
@@ -1503,10 +1251,24 @@ mod tests {
                 resource.id
             )
         });
+        let (from_png_image, from_png_format) = decode_dib(&from_png).unwrap_or_else(|error| {
+            panic!(
+                "decode PNG->DIB for {} id {}: {error}",
+                file.display(),
+                resource.id
+            )
+        });
         assert_eq!(
-            from_png,
-            dib,
-            "PNG->DIB round trip differs for {} id {}",
+            from_png_image,
+            image,
+            "PNG->DIB round trip pixels differ for {} id {}",
+            file.display(),
+            resource.id
+        );
+        assert_eq!(
+            from_png_format,
+            format,
+            "PNG->DIB round trip format differs for {} id {}",
             file.display(),
             resource.id
         );
@@ -1545,28 +1307,14 @@ mod tests {
         };
         let mut total = 0usize;
         let mut counts = std::collections::BTreeMap::<(u16, u32), usize>::new();
-        let mut nonzero_padding = 0usize;
-        let mut unused_bit_bitmaps = 0usize;
-        let mut trailing_byte_bitmaps = 0usize;
         for file in files {
             let bytes = std::fs::read(&file).expect("read egf");
             let info = crate::inspect(&bytes)
                 .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
             for resource in &info.bitmaps {
-                let dib = resource.data(&bytes).expect("bitmap resource data");
-                let (_, format) = decode_dib(dib).expect("decode bitmap");
                 *counts
                     .entry((resource.bit_depth, resource.compression))
                     .or_default() += 1;
-                if !format.row_padding.is_empty() {
-                    nonzero_padding += 1;
-                }
-                if !format.unused_bits.is_empty() {
-                    unused_bit_bitmaps += 1;
-                }
-                if !format.trailing_bytes.is_empty() {
-                    trailing_byte_bitmaps += 1;
-                }
                 round_trip_bitmap(&file, &bytes, resource);
                 total += 1;
             }
@@ -1576,9 +1324,6 @@ mod tests {
         for ((bpp, compression), count) in &counts {
             eprintln!("  bpp={bpp} compression={compression}: {count}");
         }
-        eprintln!(
-            "non-zero row padding bitmaps: {nonzero_padding}; unused-bit residuals: {unused_bit_bitmaps}; trailing bytes: {trailing_byte_bitmaps}"
-        );
     }
 
     #[test]
@@ -1603,10 +1348,14 @@ mod tests {
         dib24.push(0); // row padding
         let (image24, format24) = decode_dib(&dib24).expect("decode 24bpp bitfields");
         assert_eq!(&image24.pixels, &[10, 20, 30, 255]);
-        assert_eq!(encode_dib(&image24, &format24).expect("encode"), dib24);
+        let clean24 = encode_dib(&image24, &format24).expect("encode");
+        assert_eq!(clean24.len(), dib24.len());
+        assert_eq!(&clean24[0..20], &dib24[0..20]);
+        assert_eq!(&clean24[20..24], &4u32.to_le_bytes());
+        assert_eq!(&clean24[24..], &dib24[24..]);
 
         // 32-bpp BI_BITFIELDS with no alpha mask: the unused fourth byte is
-        // preserved in unused_bits, while the image alpha stays opaque.
+        // dropped (written as zero), while the image alpha stays opaque.
         let mut dib32 = Vec::new();
         dib32.extend_from_slice(&40u32.to_le_bytes());
         dib32.extend_from_slice(&1i32.to_le_bytes());
@@ -1625,12 +1374,15 @@ mod tests {
         dib32.extend_from_slice(&[30, 20, 10, 0x7F]); // B, G, R, unused
         let (image32, format32) = decode_dib(&dib32).expect("decode 32bpp bitfields");
         assert_eq!(&image32.pixels, &[10, 20, 30, 255]);
-        assert_eq!(format32.unused_bits, vec![0x7F]);
-        assert_eq!(encode_dib(&image32, &format32).expect("encode"), dib32);
+        let clean32 = encode_dib(&image32, &format32).expect("encode");
+        assert_eq!(&clean32[52..56], &[30, 20, 10, 0]);
+        let (again32, again32_format) = decode_dib(&clean32).expect("decode clean");
+        assert_eq!(again32, image32);
+        assert_eq!(again32_format, format32);
     }
 
     #[test]
-    fn hand_built_v5_header_round_trips() {
+    fn hand_built_v5_header_normalises_to_core_header() {
         let mut dib = vec![0u8; 124];
         dib[0..4].copy_from_slice(&124u32.to_le_bytes());
         dib[4..8].copy_from_slice(&2i32.to_le_bytes());
@@ -1642,9 +1394,20 @@ mod tests {
         dib.extend_from_slice(&[30, 20, 10, 60, 50, 40]);
         dib.extend_from_slice(&[0, 0]); // 2 pixels * 3 bytes = 6, padded to 8
         let (image, format) = decode_dib(&dib).expect("decode V5");
-        assert_eq!(format.header_size, 124);
-        assert_eq!(format.header_extra.len(), 84);
+        assert_eq!(
+            format,
+            BitmapFormat {
+                bit_depth: 24,
+                compression: BI_RGB,
+                masks: None,
+            }
+        );
         assert_eq!(&image.pixels, &[10, 20, 30, 255, 40, 50, 60, 255]);
-        assert_eq!(encode_dib(&image, &format).expect("encode"), dib);
+        let clean = encode_dib(&image, &format).expect("encode");
+        assert_eq!(clean.len(), 40 + 8);
+        assert_eq!(&clean[0..4], &40u32.to_le_bytes());
+        let (again, again_format) = decode_dib(&clean).expect("decode clean");
+        assert_eq!(again, image);
+        assert_eq!(again_format, format);
     }
 }

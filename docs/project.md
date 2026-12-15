@@ -3,7 +3,8 @@
 A project is a plain-text folder (DESIGN.md §4, D12). It is meant to be
 committed to git and diffed one record at a time. `eostudio-cli new <dir>`
 creates the skeleton; `eostudio-cli import vanilla` fills it from a Vanilla
-server folder.
+server folder and `eostudio-cli import client` fills it from a 0.0.28 client
+folder.
 
 ## Layout
 
@@ -21,7 +22,16 @@ inns/<key>.toml
 maps/<key>.toml            project maps (DESIGN.md §4.5)
 quests/<key>.oqf           original 0.0.28 quest sources (verbatim text)
 quests/<key>.eqf           EO+ quest sources (verbatim text)
-passthrough/<path>         files kept verbatim under their original path
+gfx/gfxNNN/<id>.png        one PNG per EGF RT_BITMAP resource id
+gfx/gfxNNN/_meta.toml      the file's most common BitmapFormat as `default` and
+                           per-id `overrides` where a bitmap's format differs
+client/strings/datNNN.toml EDF string tables (encoding, lines, trailing_newline)
+client/help/<name>.txt     EHF help pages as UTF-8 text with LF, tags kept as written
+client/help/_meta.toml     per-page encoding / line ending / trailing newline details
+client/config/setup.ini    client setup.ini as UTF-8 text with LF
+client/config/_meta.toml   encoding / line ending / trailing newline details
+passthrough/server/<path>  server files kept verbatim under their original path
+passthrough/client/<path>  client files kept verbatim under their original path
 .gitignore
 .gitattributes             ids.lock.toml merge=eostudio-ids
 ```
@@ -30,10 +40,12 @@ passthrough/<path>         files kept verbatim under their original path
 `merge.eostudio-ids.driver` config entries when `git` is on `PATH`; otherwise
 it prints a warning and skips the git steps. It refuses a non-empty directory.
 
-`passthrough/` keeps the original relative path (for example
-`passthrough/pub/dbb001.ebf`, `passthrough/maps/00005christmas.emf` and
-`passthrough/quests/tobeusedinhauntedhouse.txt2`), so exporting copies each
-file back to the same place.
+`passthrough/` is scoped by side: server import stores files under
+`passthrough/server/<path>` (for example `passthrough/server/pub/dbb001.ebf`
+and `passthrough/server/maps/00005christmas.emf`) and client import stores
+unmodelled client files under `passthrough/client/<path>` (audio, executables,
+`maps/00001.emf`, and so on). Exporting each side copies only its own scope
+back to the original relative path.
 
 ## `eostudio.toml`
 
@@ -81,6 +93,56 @@ its version from another manifest entry for the same table when one exists.
 Map `rid` signatures live in `maps/<key>.toml` (the map header itself). Quests
 are plain text and have no header. Passthrough files are copied verbatim.
 
+## Graphics
+
+`gfx/<file>/<id>.png` holds one deterministic RGBA8 PNG per EGF `RT_BITMAP`
+resource, and `gfx/<file>/_meta.toml` records only the DIB format:
+
+```toml
+[default]
+bit_depth = 16
+compression = 3
+masks = { blue = 31, green = 2016, red = 63488 }
+
+[overrides.1]
+bit_depth = 24
+compression = 0
+masks = false
+```
+
+`BitmapFormat` holds only the fields that affect decoded pixels or the bitmap
+type: `bit_depth`, `compression` and `masks` (BI_BITFIELDS). An override lists
+only the fields that differ from `default`; `masks = false` clears an inherited
+mask set. Legacy DIB header metadata, DPI fields, raw `biSizeImage`/`biClr*`,
+V4/V5 tails, true-colour palettes, row order and junk side bytes are normalised
+on import and written canonically on encode (see `docs/egf.md` "Normalised on
+import"). `_meta.toml` therefore carries overrides only where these remaining
+format fields genuinely differ.
+
+Junk side data from the original DIB (non-zero row padding, the unused 16-bpp
+high bit, trailing bytes) is dropped on import (M2.1 decision): PNGs keep the
+decoded pixels and the format keeps only bit depth, compression and masks.
+Project load lists `gfx/<file>/` and reads `_meta.toml` only; PNG bytes
+are read and decoded lazily through the `Fs` trait. Saving rewrites only
+added/changed/removed PNGs and the `_meta.toml`, and EGF export rebuilds clean
+minimal PE files via `write_egf`.
+
+## Client text data
+
+- EDF string tables are stored as `client/strings/datNNN.toml` with an
+  `encoding` name (`plain`, `line_scramble_7`, `whole_file_scramble_26`), the
+  array of decoded `lines` and `trailing_newline`.
+- EHF pages are stored as `client/help/<name>.txt`, UTF-8 with LF line endings
+  and tags kept verbatim. `client/help/_meta.toml` records each page's source
+  encoding, line ending, trailing newline and any odd (untagged/multi-tag) line
+  numbers so export is byte-exact.
+- `client/config/setup.ini` is stored as UTF-8 text with LF line endings;
+  `client/config/_meta.toml` records its encoding, line ending and trailing
+  newline.
+
+`new --lfs` adds `gfx/**/*.png filter=lfs diff=lfs merge=lfs -text` to
+`.gitattributes` (on top of the id-lock merge driver line).
+
 ## Own-id fields
 
 Shops, skill masters and inns are identified by their behaviour id field, not
@@ -121,8 +183,8 @@ file, so its manifest entries have no `order` lists.
 
 ## Save behaviour
 
-The project tracks dirtiness per schema file, record, map, quest and
-passthrough file:
+The project tracks dirtiness per schema file, record, map, quest, client
+text file, graphics PNG / `_meta.toml` and passthrough file:
 
 - Saving writes only dirty items, and compares the canonical bytes with the
   existing file first, so an unchanged file is never rewritten.

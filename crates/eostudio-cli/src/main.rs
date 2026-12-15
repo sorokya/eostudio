@@ -8,10 +8,12 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{Manifest, NativeFs, Project, create_project_files};
+use eostudio_core::project::{Manifest, NativeFs, Project, create_project_files_with_lfs};
 use eostudio_core::schema::presets;
 use eostudio_core::validate::{self, Problem, Severity};
-use eostudio_egf::{EgfInfo, ResourceKey};
+use eostudio_egf::bitmap::decode_dib;
+use eostudio_egf::{EgfInfo, ResourceKey, read_egf};
+use eostudio_formats::client::{self, ClientFile, ClientImportReport};
 use eostudio_formats::edf::EdfEncoding;
 use eostudio_formats::emf::normalize_name_padding;
 use eostudio_formats::survey::{
@@ -26,13 +28,18 @@ const USAGE: &str = "\
 usage: eostudio-cli <command> [options]
 
 commands:
-  new <dir> [--preset 0.3.x|0.0.28] [--name N]
+  new <dir> [--preset 0.3.x|0.0.28] [--name N] [--lfs]
                                     create a new project
   import vanilla <src_dir> <project_dir> [--preset P|--detect]
                                     import a Vanilla server folder
+  import client <src_dir> <project_dir> [--preset P]
+                                    import a 0.0.28 client folder
   export vanilla <project_dir> <out_dir>
                                     export a project as a Vanilla server folder
+  export client <project_dir> <out_dir>
+                                    export a project as a client folder
   roundtrip vanilla <src_dir>       import, save, load, export and compare byte for byte
+  roundtrip client <src_dir>        import, save, load, export and compare
   validate <project_dir> [--json]   validate a project and report problems
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]
@@ -64,6 +71,7 @@ fn run() -> Result<()> {
             let dir = args.next().context("new needs <dir>")?;
             let mut preset = None;
             let mut name = None;
+            let mut lfs = false;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--preset" => {
@@ -72,19 +80,24 @@ fn run() -> Result<()> {
                     "--name" => {
                         name = Some(args.next().context("--name needs a value")?);
                     }
+                    "--lfs" => lfs = true,
                     other => bail!("unknown new option `{other}`"),
                 }
             }
             let preset = preset.unwrap_or_else(|| presets::DEFAULT_PRESET.to_owned());
-            new_project(Path::new(&dir), &preset, name.as_deref())
+            new_project(Path::new(&dir), &preset, name.as_deref(), lfs)
         }
         Some("import") => {
             let format = args.next().context("import needs a format")?;
-            if format != "vanilla" {
+            if format != "vanilla" && format != "client" {
                 bail!("unknown import format `{format}`");
             }
-            let src = args.next().context("import vanilla needs <src_dir>")?;
-            let project = args.next().context("import vanilla needs <project_dir>")?;
+            let src = args
+                .next()
+                .with_context(|| format!("import {format} needs <src_dir>"))?;
+            let project = args
+                .next()
+                .with_context(|| format!("import {format} needs <project_dir>"))?;
             let mut preset = None;
             let mut detect = false;
             while let Some(arg) = args.next() {
@@ -92,7 +105,7 @@ fn run() -> Result<()> {
                     "--preset" => {
                         preset = Some(args.next().context("--preset needs a value")?);
                     }
-                    "--detect" => detect = true,
+                    "--detect" if format == "vanilla" => detect = true,
                     other => bail!("unknown import option `{other}`"),
                 }
             }
@@ -104,35 +117,53 @@ fn run() -> Result<()> {
             {
                 bail!("unknown preset `{preset}`");
             }
-            import_vanilla(
-                Path::new(&src),
-                Path::new(&project),
-                preset.as_deref(),
-                detect,
-            )
+            match format.as_str() {
+                "vanilla" => import_vanilla(
+                    Path::new(&src),
+                    Path::new(&project),
+                    preset.as_deref(),
+                    detect,
+                ),
+                "client" => import_client(Path::new(&src), Path::new(&project), preset.as_deref()),
+                _ => unreachable!(),
+            }
         }
         Some("export") => {
             let format = args.next().context("export needs a format")?;
-            if format != "vanilla" {
+            if format != "vanilla" && format != "client" {
                 bail!("unknown export format `{format}`");
             }
-            let project = args.next().context("export vanilla needs <project_dir>")?;
-            let out = args.next().context("export vanilla needs <out_dir>")?;
+            let project = args
+                .next()
+                .with_context(|| format!("export {format} needs <project_dir>"))?;
+            let out = args
+                .next()
+                .with_context(|| format!("export {format} needs <out_dir>"))?;
             if args.next().is_some() {
-                bail!("export vanilla takes <project_dir> <out_dir>");
+                bail!("export {format} takes <project_dir> <out_dir>");
             }
-            export_vanilla(Path::new(&project), Path::new(&out))
+            match format.as_str() {
+                "vanilla" => export_vanilla(Path::new(&project), Path::new(&out)),
+                "client" => export_client(Path::new(&project), Path::new(&out)),
+                _ => unreachable!(),
+            }
         }
         Some("roundtrip") => {
             let format = args.next().context("roundtrip needs a format")?;
-            if format != "vanilla" {
+            if format != "vanilla" && format != "client" {
                 bail!("unknown roundtrip format `{format}`");
             }
-            let src = args.next().context("roundtrip vanilla needs <src_dir>")?;
+            let src = args
+                .next()
+                .with_context(|| format!("roundtrip {format} needs <src_dir>"))?;
             if args.next().is_some() {
-                bail!("roundtrip vanilla takes <src_dir>");
+                bail!("roundtrip {format} takes <src_dir>");
             }
-            roundtrip_vanilla(Path::new(&src))
+            match format.as_str() {
+                "vanilla" => roundtrip_vanilla(Path::new(&src)),
+                "client" => roundtrip_client(Path::new(&src)),
+                _ => unreachable!(),
+            }
         }
         Some("validate") => {
             let project = args.next().context("validate needs <project_dir>")?;
@@ -243,7 +274,7 @@ fn directory_is_empty(path: &Path) -> Result<bool> {
     Ok(entries.next().is_none())
 }
 
-fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
+fn new_project(dir: &Path, preset: &str, name: Option<&str>, lfs: bool) -> Result<()> {
     if !presets::preset_names().contains(&preset) {
         bail!("unknown preset `{preset}`");
     }
@@ -262,7 +293,7 @@ fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
     });
     let manifest = Manifest::new(name, preset, preset);
     let root = dir.to_string_lossy().into_owned();
-    create_project_files(&NativeFs, &root, &manifest)
+    create_project_files_with_lfs(&NativeFs, &root, &manifest, lfs)
         .with_context(|| format!("writing new project in {}", dir.display()))?;
     init_git(dir)?;
     println!(
@@ -275,13 +306,13 @@ fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
 
 fn ensure_project(project_dir: &Path, preset: &str) -> Result<Project> {
     if !project_dir.exists() {
-        new_project(project_dir, preset, None)?;
+        new_project(project_dir, preset, None, false)?;
     } else {
         if !project_dir.is_dir() {
             bail!("{} is not a directory", project_dir.display());
         }
         if directory_is_empty(project_dir)? {
-            new_project(project_dir, preset, None)?;
+            new_project(project_dir, preset, None, false)?;
         } else if !project_dir.join("eostudio.toml").exists() {
             bail!(
                 "{} is not empty and is not an EO Studio project",
@@ -418,6 +449,312 @@ fn import_vanilla(
         import_time.as_secs_f64() * 1000.0,
         save_time.as_secs_f64() * 1000.0
     );
+    Ok(())
+}
+
+fn print_client_import_report(report: &ClientImportReport) {
+    let counts = report
+        .counts
+        .iter()
+        .map(|(name, count)| format!("{name}={count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("counts: {counts}");
+    println!("passthrough files: {}", report.passthrough.len());
+    println!(
+        "gfx files: {} ({} bitmaps)",
+        report.gfx.len(),
+        report.gfx.iter().map(|gfx| gfx.bitmaps).sum::<usize>()
+    );
+    for gfx in &report.gfx {
+        if gfx.dropped_items > 0 {
+            println!(
+                "  {}: {} bitmaps, dropped {} non-bitmap items on rebuild",
+                gfx.file, gfx.bitmaps, gfx.dropped_items
+            );
+        }
+    }
+    for comparison in &report.pub_comparisons {
+        if comparison.imported {
+            println!(
+                "pub {} ({}): imported {} records (project table was empty)",
+                comparison.path, comparison.table, comparison.client_records
+            );
+        } else if comparison.differences() > 0 {
+            println!(
+                "pub {} ({}): differs from project: client {} records, project {} records, {} differences ({} missing, {} extra, {} changed); project unchanged",
+                comparison.path,
+                comparison.table,
+                comparison.client_records,
+                comparison.project_records,
+                comparison.differences(),
+                comparison.missing,
+                comparison.extra,
+                comparison.changed
+            );
+            for sample in &comparison.samples {
+                println!("  {sample}");
+            }
+        } else {
+            println!(
+                "pub {} ({}): matches project ({} records)",
+                comparison.path, comparison.table, comparison.project_records
+            );
+        }
+    }
+    println!("warnings: {}", report.warnings.len());
+    for warning in &report.warnings {
+        println!("  warning: {warning}");
+    }
+}
+
+fn import_client(src_dir: &Path, project_dir: &Path, preset_option: Option<&str>) -> Result<()> {
+    let files = read_directory(src_dir)
+        .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
+    let mut project = ensure_project(project_dir, &preset)?;
+    let client_files: Vec<ClientFile> = files
+        .iter()
+        .map(|file| ClientFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+    let start = Instant::now();
+    let report = client::import(&client_files, &mut project)
+        .with_context(|| format!("importing client {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+    let root = project_dir.to_string_lossy().into_owned();
+    let save_start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    let save_time = save_start.elapsed();
+    println!(
+        "imported {} files from {} into {} (preset {preset})",
+        files.len(),
+        src_dir.display(),
+        project_dir.display()
+    );
+    print_client_import_report(&report);
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn write_client_file_tree(root: &Path, files: &[ClientFile]) -> Result<()> {
+    std::fs::create_dir_all(root)
+        .with_context(|| format!("creating directory {}", root.display()))?;
+    for file in files {
+        let path = root.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating directory {}", parent.display()))?;
+        }
+        std::fs::write(&path, &file.bytes)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn export_client(project_dir: &Path, out_dir: &Path) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let load_start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let load_time = load_start.elapsed();
+    let export_start = Instant::now();
+    let files = client::export(&mut project, &NativeFs, &root)
+        .with_context(|| format!("exporting client from {}", project_dir.display()))?;
+    write_client_file_tree(out_dir, &files)?;
+    let export_time = export_start.elapsed();
+    println!(
+        "exported {} files from {} into {}",
+        files.len(),
+        project_dir.display(),
+        out_dir.display()
+    );
+    println!(
+        "timings: load {:.1} ms, export {:.1} ms",
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn compare_egf(source: &[u8], exported: &[u8]) -> std::result::Result<usize, String> {
+    let source_contents = read_egf(source).map_err(|error| format!("source read_egf: {error}"))?;
+    let exported_contents =
+        read_egf(exported).map_err(|error| format!("rebuilt read_egf: {error}"))?;
+    if !exported_contents.dropped.is_empty() {
+        return Err(format!(
+            "rebuilt EGF is not clean: {} dropped item(s): {:?}",
+            exported_contents.dropped.len(),
+            exported_contents.dropped
+        ));
+    }
+    let source_ids: Vec<u32> = source_contents.bitmaps.iter().map(|(id, _)| *id).collect();
+    let exported_ids: Vec<u32> = exported_contents
+        .bitmaps
+        .iter()
+        .map(|(id, _)| *id)
+        .collect();
+    if source_ids != exported_ids {
+        return Err(format!(
+            "resource ids differ (source {} ids, rebuilt {} ids)",
+            source_ids.len(),
+            exported_ids.len()
+        ));
+    }
+    for ((id, source_dib), (_, exported_dib)) in source_contents
+        .bitmaps
+        .iter()
+        .zip(exported_contents.bitmaps.iter())
+    {
+        let (source_image, source_format) = decode_dib(source_dib)
+            .map_err(|error| format!("id {id}: decode source DIB: {error}"))?;
+        let (exported_image, exported_format) = decode_dib(exported_dib)
+            .map_err(|error| format!("id {id}: decode rebuilt DIB: {error}"))?;
+        if source_image != exported_image {
+            return Err(format!("id {id}: decoded pixels differ"));
+        }
+        if source_format.bit_depth != exported_format.bit_depth
+            || source_format.compression != exported_format.compression
+            || source_format.masks != exported_format.masks
+            || source_format != exported_format
+        {
+            return Err(format!(
+                "id {id}: format differs (source {}bpp compression {} masks {:?}, rebuilt {}bpp compression {} masks {:?})",
+                source_format.bit_depth,
+                source_format.compression,
+                source_format.masks,
+                exported_format.bit_depth,
+                exported_format.compression,
+                exported_format.masks
+            ));
+        }
+    }
+    Ok(source_ids.len())
+}
+
+fn roundtrip_client(src_dir: &Path) -> Result<()> {
+    let source_files = read_directory(src_dir)
+        .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    let temp = TempRoot::new("roundtrip-client")?;
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out");
+    let root = project_dir.to_string_lossy().into_owned();
+    let preset = vanilla::DEFAULT_PRESET;
+    let mut project =
+        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let client_files: Vec<ClientFile> = source_files
+        .iter()
+        .map(|file| ClientFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+
+    let start = Instant::now();
+    let report = client::import(&client_files, &mut project)
+        .with_context(|| format!("importing client {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+
+    let start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .context("saving temp project")?;
+    let save_time = start.elapsed();
+
+    let start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root).context("loading temp project")?;
+    let load_time = start.elapsed();
+
+    let start = Instant::now();
+    let exported =
+        client::export(&mut project, &NativeFs, &root).context("exporting temp client project")?;
+    write_client_file_tree(&out_dir, &exported)?;
+    let export_time = start.elapsed();
+
+    let exported_files = read_directory(&out_dir)?;
+    let source_map: BTreeMap<String, Vec<u8>> = source_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    let exported_map: BTreeMap<String, Vec<u8>> = exported_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    let mut paths: BTreeSet<String> = source_map.keys().cloned().collect();
+    paths.extend(exported_map.keys().cloned());
+
+    println!("| File | Status |");
+    println!("|---|---|");
+    let mut identical = 0usize;
+    let mut bad = 0usize;
+    let mut egf_identical = 0usize;
+    let mut egf_bitmaps = 0usize;
+    for path in &paths {
+        let is_egf = path.starts_with("gfx/") && path.ends_with(".egf");
+        let status = match (source_map.get(path), exported_map.get(path)) {
+            (Some(source), Some(exported)) if is_egf => match compare_egf(source, exported) {
+                Ok(bitmaps) => {
+                    identical += 1;
+                    egf_identical += 1;
+                    egf_bitmaps += bitmaps;
+                    "identical".to_owned()
+                }
+                Err(message) => {
+                    bad += 1;
+                    format!("differs: {message}")
+                }
+            },
+            (Some(source), Some(exported)) => match first_diff_offset(source, exported) {
+                None => {
+                    identical += 1;
+                    "identical".to_owned()
+                }
+                Some(offset) => {
+                    bad += 1;
+                    format!("differs at 0x{offset:x}")
+                }
+            },
+            (Some(_), None) => {
+                bad += 1;
+                "missing".to_owned()
+            }
+            (None, Some(_)) => {
+                bad += 1;
+                "extra".to_owned()
+            }
+            (None, None) => continue,
+        };
+        println!("| {path} | {status} |");
+    }
+    println!();
+    println!(
+        "files: {} total, {identical} identical, {bad} differing/missing/extra; egf: {egf_identical} files, {egf_bitmaps} bitmaps identical; imported counts: {}",
+        paths.len(),
+        report
+            .counts
+            .iter()
+            .map(|(name, count)| format!("{name}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms, load {:.1} ms, export {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0,
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    if bad > 0 {
+        bail!("roundtrip failed: {bad} file(s) differ, are missing or are extra");
+    }
     Ok(())
 }
 

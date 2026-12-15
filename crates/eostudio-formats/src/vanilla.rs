@@ -59,7 +59,8 @@ pub struct ImportReport {
     /// Record counts per schema table, plus `maps` and `quests`.
     pub counts: BTreeMap<String, usize>,
     pub dangling_refs: Vec<DanglingRef>,
-    /// Original relative paths of files kept in `passthrough/`.
+    /// Original relative paths of files kept in `passthrough/` (stored under
+    /// `passthrough/server/` or `passthrough/client/` in the project).
     pub passthrough: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -698,10 +699,10 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
         );
     }
 
-    // Passthrough files.
+    // Passthrough files are scoped under passthrough/server/ in the project.
     for (path, bytes) in passthrough {
         report.passthrough.push(path.clone());
-        project.insert_passthrough(path, bytes);
+        project.insert_passthrough(format!("server/{path}"), bytes);
     }
 
     // Manifest entries and lock are dirty after import.
@@ -959,10 +960,26 @@ fn convert_record_refs(
 /// `project.lock`), fills own-id fields from the lock and builds blank
 /// placeholders for gaps in positional tables.
 pub fn export(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
+    export_selected(project, None)
+}
+
+/// Exports only the client pub tables (items, NPCs, spells, classes) using
+/// the same pub code path as [`export`]. Used by the client exporter.
+pub fn export_client_pubs(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
+    export_selected(project, Some(&["items", "npcs", "spells", "classes"]))
+}
+
+fn export_selected(
+    project: &mut Project,
+    selected: Option<&[&str]>,
+) -> Result<Vec<VanillaFile>, VanillaError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     // 1. Assign ids for every table first, so every reference lookup is final.
     for schema in &schemas {
         if schema.attach_to.is_some() {
+            continue;
+        }
+        if selected.is_some_and(|tables| !tables.contains(&schema.table.as_str())) {
             continue;
         }
         let table = schema.table.clone();
@@ -981,10 +998,12 @@ pub fn export(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
         let keys = locked_order_keys(project, &table, manifest_path);
         project.lock.assign(&table, &keys);
     }
-    let map_keys = map_keys_in_order(project);
-    project.lock.assign("maps", &map_keys);
-    let quest_keys = quest_keys_in_order(project);
-    project.lock.assign("quests", &quest_keys);
+    if selected.is_none() {
+        let map_keys = map_keys_in_order(project);
+        project.lock.assign("maps", &map_keys);
+        let quest_keys = quest_keys_in_order(project);
+        project.lock.assign("quests", &quest_keys);
+    }
 
     let lookup = |target_table: &str, target_key: &Key| -> Option<u32> {
         project
@@ -998,6 +1017,9 @@ pub fn export(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
     // 2. Tables.
     for schema in &schemas {
         let table = schema.table.clone();
+        if selected.is_some_and(|tables| !tables.contains(&table.as_str())) {
+            continue;
+        }
         let Some(_records) = project.tables.get(&table) else {
             // Attached tables are exported below.
             continue;
@@ -1101,161 +1123,169 @@ pub fn export(project: &mut Project) -> Result<Vec<VanillaFile>, VanillaError> {
     }
 
     // 3. Attached tables (drops, talk).
-    for schema in &schemas {
-        let Some(attachment) = &schema.attach_to else {
-            continue;
-        };
-        let table = schema.table.clone();
-        let owner_table = attachment.table.clone();
-        let path = fixed_pub_path(&table)
-            .ok_or_else(|| invalid(&table, "no vanilla pub path for attached table"))?
-            .to_owned();
-        let order_override = project
-            .manifest
-            .files
-            .get(&path)
-            .and_then(|meta| meta.order.clone());
+    if selected.is_none() {
+        for schema in &schemas {
+            let Some(attachment) = &schema.attach_to else {
+                continue;
+            };
+            let table = schema.table.clone();
+            let owner_table = attachment.table.clone();
+            let path = fixed_pub_path(&table)
+                .ok_or_else(|| invalid(&table, "no vanilla pub path for attached table"))?
+                .to_owned();
+            let order_override = project
+                .manifest
+                .files
+                .get(&path)
+                .and_then(|meta| meta.order.clone());
 
-        struct Group {
-            owner_id: u32,
-            records: Vec<Record>,
-        }
-        let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
-        if let Some(owners) = project.attached.get(&table) {
-            for (owner_key, records) in owners {
-                if records.is_empty() {
-                    continue;
+            struct Group {
+                owner_id: u32,
+                records: Vec<Record>,
+            }
+            let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
+            if let Some(owners) = project.attached.get(&table) {
+                for (owner_key, records) in owners {
+                    if records.is_empty() {
+                        continue;
+                    }
+                    let owner_id = project
+                        .lock
+                        .table(&owner_table)
+                        .and_then(|lock| lock.id_of(owner_key))
+                        .unwrap_or(0);
+                    groups.insert(
+                        owner_key.clone(),
+                        Group {
+                            owner_id,
+                            records: records.clone(),
+                        },
+                    );
                 }
-                let owner_id = project
-                    .lock
-                    .table(&owner_table)
-                    .and_then(|lock| lock.id_of(owner_key))
-                    .unwrap_or(0);
-                groups.insert(
-                    owner_key.clone(),
-                    Group {
-                        owner_id,
-                        records: records.clone(),
-                    },
-                );
             }
-        }
-        // Standalone/orphan attached records stored in tables[<attached>].
-        if let Some(standalone) = project.tables.get(&table) {
-            let owner_field = attachment.owner_field.as_str();
-            for (key, record) in standalone {
-                let owner_id = match record.get(owner_field) {
-                    Some(Value::Ref(RefValue::Dangling(id))) => *id,
-                    Some(Value::Ref(RefValue::Key(_))) => 0,
-                    Some(Value::Int(value)) => u32::try_from(*value).unwrap_or(0),
-                    _ => 0,
-                };
-                groups.insert(
-                    key.clone(),
-                    Group {
-                        owner_id,
-                        records: vec![record.clone()],
-                    },
-                );
+            // Standalone/orphan attached records stored in tables[<attached>].
+            if let Some(standalone) = project.tables.get(&table) {
+                let owner_field = attachment.owner_field.as_str();
+                for (key, record) in standalone {
+                    let owner_id = match record.get(owner_field) {
+                        Some(Value::Ref(RefValue::Dangling(id))) => *id,
+                        Some(Value::Ref(RefValue::Key(_))) => 0,
+                        Some(Value::Int(value)) => u32::try_from(*value).unwrap_or(0),
+                        _ => 0,
+                    };
+                    groups.insert(
+                        key.clone(),
+                        Group {
+                            owner_id,
+                            records: vec![record.clone()],
+                        },
+                    );
+                }
             }
-        }
-        if groups.is_empty() && !project.manifest.files.contains_key(&path) {
-            continue;
-        }
+            if groups.is_empty() && !project.manifest.files.contains_key(&path) {
+                continue;
+            }
 
-        let mut flattened: Vec<(Key, Record)> = Vec::new();
-        let mut emitted: BTreeMap<Key, usize> = BTreeMap::new();
-        if let Some(order) = order_override {
-            for key in &order {
-                if let Some(group) = groups.get(key) {
-                    let index = emitted.entry(key.clone()).or_insert(0);
-                    if let Some(record) = group.records.get(*index) {
-                        *index += 1;
-                        flattened.push((key.clone(), record.clone()));
+            let mut flattened: Vec<(Key, Record)> = Vec::new();
+            let mut emitted: BTreeMap<Key, usize> = BTreeMap::new();
+            if let Some(order) = order_override {
+                for key in &order {
+                    if let Some(group) = groups.get(key) {
+                        let index = emitted.entry(key.clone()).or_insert(0);
+                        if let Some(record) = group.records.get(*index) {
+                            *index += 1;
+                            flattened.push((key.clone(), record.clone()));
+                        }
                     }
                 }
             }
-        }
-        let mut ordered_keys: Vec<Key> = groups.keys().cloned().collect();
-        ordered_keys.sort_by_key(|key| {
-            let group = &groups[key];
-            (group.owner_id, key.clone())
-        });
-        for key in ordered_keys {
-            let group = &groups[&key];
-            let start = emitted.get(&key).copied().unwrap_or(0);
-            for record in group.records.iter().skip(start) {
-                flattened.push((key.clone(), record.clone()));
+            let mut ordered_keys: Vec<Key> = groups.keys().cloned().collect();
+            ordered_keys.sort_by_key(|key| {
+                let group = &groups[key];
+                (group.owner_id, key.clone())
+            });
+            for key in ordered_keys {
+                let group = &groups[&key];
+                let start = emitted.get(&key).copied().unwrap_or(0);
+                for record in group.records.iter().skip(start) {
+                    flattened.push((key.clone(), record.clone()));
+                }
             }
-        }
 
-        let mut converted = Vec::with_capacity(flattened.len());
-        for (group_key, record) in flattened {
-            converted.push(convert_record_refs(
-                project, schema, &table, &group_key, &record,
-            )?);
+            let mut converted = Vec::with_capacity(flattened.len());
+            for (group_key, record) in flattened {
+                converted.push(convert_record_refs(
+                    project, schema, &table, &group_key, &record,
+                )?);
+            }
+            let fallback_version = fallback_version_for_table(project, &table);
+            let bytes = encode_pub_file(project, schema, &path, fallback_version, &converted)?;
+            out.push(VanillaFile { path, bytes });
         }
-        let fallback_version = fallback_version_for_table(project, &table);
-        let bytes = encode_pub_file(project, schema, &path, fallback_version, &converted)?;
-        out.push(VanillaFile { path, bytes });
     }
 
     // 4. Maps.
-    let map_keys = map_keys_in_order(project);
-    for key in map_keys {
-        let map = project
-            .maps
-            .get(&key)
-            .ok_or_else(|| invalid("maps", format!("missing map `{key}`")))?;
-        let id = project
-            .lock
-            .table("maps")
-            .and_then(|lock| lock.id_of(&key))
-            .ok_or_else(|| invalid("maps", format!("no locked id for `{key}`")))?;
-        let emf = project_map_to_emf(map, &lookup).map_err(|source| VanillaError::Ref {
-            path: format!("maps[{key}]"),
-            source,
-        })?;
-        let bytes = emf.encode().map_err(|source| VanillaError::Emf {
-            path: format!("maps/{id:05}.emf"),
-            source,
-        })?;
-        out.push(VanillaFile {
-            path: format!("maps/{id:05}.emf"),
-            bytes,
-        });
+    if selected.is_none() {
+        let map_keys = map_keys_in_order(project);
+        for key in map_keys {
+            let map = project
+                .maps
+                .get(&key)
+                .ok_or_else(|| invalid("maps", format!("missing map `{key}`")))?;
+            let id = project
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.id_of(&key))
+                .ok_or_else(|| invalid("maps", format!("no locked id for `{key}`")))?;
+            let emf = project_map_to_emf(map, &lookup).map_err(|source| VanillaError::Ref {
+                path: format!("maps[{key}]"),
+                source,
+            })?;
+            let bytes = emf.encode().map_err(|source| VanillaError::Emf {
+                path: format!("maps/{id:05}.emf"),
+                source,
+            })?;
+            out.push(VanillaFile {
+                path: format!("maps/{id:05}.emf"),
+                bytes,
+            });
+        }
+
+        // 5. Quests.
+        let quest_keys = quest_keys_in_order(project);
+        for key in quest_keys {
+            let source = project
+                .quests
+                .get(&key)
+                .ok_or_else(|| invalid("quests", format!("missing quest `{key}`")))?;
+            let id = project
+                .lock
+                .table("quests")
+                .and_then(|lock| lock.id_of(&key))
+                .ok_or_else(|| invalid("quests", format!("no locked id for `{key}`")))?;
+            let extension = match source.dialect {
+                QuestDialect::Original => "txt",
+                QuestDialect::EoPlus => "eqf",
+            };
+            let path = format!("quests/{id:05}.{extension}");
+            let bytes = encode_cp1252(&source.text).map_err(|error| VanillaError::Invalid {
+                path: path.clone(),
+                message: error.to_string(),
+            })?;
+            out.push(VanillaFile { path, bytes });
+        }
     }
 
-    // 5. Quests.
-    let quest_keys = quest_keys_in_order(project);
-    for key in quest_keys {
-        let source = project
-            .quests
-            .get(&key)
-            .ok_or_else(|| invalid("quests", format!("missing quest `{key}`")))?;
-        let id = project
-            .lock
-            .table("quests")
-            .and_then(|lock| lock.id_of(&key))
-            .ok_or_else(|| invalid("quests", format!("no locked id for `{key}`")))?;
-        let extension = match source.dialect {
-            QuestDialect::Original => "txt",
-            QuestDialect::EoPlus => "eqf",
-        };
-        let path = format!("quests/{id:05}.{extension}");
-        let bytes = encode_cp1252(&source.text).map_err(|error| VanillaError::Invalid {
-            path: path.clone(),
-            message: error.to_string(),
-        })?;
-        out.push(VanillaFile { path, bytes });
-    }
-
-    // 6. Passthrough files.
-    for (path, bytes) in &project.passthrough {
-        out.push(VanillaFile {
-            path: path.clone(),
-            bytes: bytes.clone(),
-        });
+    // 6. Passthrough files (server scope only; client files stay in client/).
+    if selected.is_none() {
+        for (path, bytes) in &project.passthrough {
+            if let Some(relative) = path.strip_prefix("server/") {
+                out.push(VanillaFile {
+                    path: relative.to_owned(),
+                    bytes: bytes.clone(),
+                });
+            }
+        }
     }
 
     out.sort_by(|left, right| left.path.cmp(&right.path));

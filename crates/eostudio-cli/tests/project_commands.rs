@@ -255,3 +255,141 @@ fn import_save_load_save_on_disk_rewrites_nothing() {
         assert_eq!(before, after, "load -> save rewrote {relative}");
     }
 }
+
+#[test]
+fn new_with_lfs_adds_the_graphics_lfs_attribute() {
+    let temp = TempDir::new("new-lfs");
+    let project = temp.path.join("project");
+    let output = Command::new(binary())
+        .arg("new")
+        .arg(&project)
+        .args(["--preset", "0.0.28", "--lfs"])
+        .output()
+        .expect("run eostudio-cli new --lfs");
+    assert!(
+        output.status.success(),
+        "new --lfs failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let attributes = fs::read_to_string(project.join(".gitattributes")).expect("gitattributes");
+    assert_eq!(
+        attributes,
+        format!("{GITATTRIBUTES_LINE}\ngfx/**/*.png filter=lfs diff=lfs merge=lfs -text\n")
+    );
+}
+
+#[test]
+fn roundtrip_client_reports_every_file_identical() {
+    let Some(client) = eostudio_testdata::client() else {
+        eprintln!("skipping roundtrip_client_reports_every_file_identical: test data is missing");
+        return;
+    };
+    let output = Command::new(binary())
+        .args(["roundtrip", "client"])
+        .arg(&client)
+        .output()
+        .expect("run eostudio-cli roundtrip client");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "client roundtrip failed:\nstdout tail:\n{}\nstderr:\n{stderr}",
+        stdout.lines().rev().take(20).collect::<Vec<_>>().join("\n")
+    );
+    assert!(
+        stdout.contains("0 differing/missing/extra"),
+        "client roundtrip summary did not report all files identical:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("15580 bitmaps identical"),
+        "client roundtrip did not verify all EGF bitmaps:\n{stdout}"
+    );
+}
+
+#[test]
+fn import_client_into_server_project_reports_pub_differences_without_changing_records() {
+    let Some(root) = eostudio_testdata::path() else {
+        eprintln!(
+            "skipping import_client_into_server_project_reports_pub_differences_without_changing_records: test data is missing"
+        );
+        return;
+    };
+    let server = root.join("server");
+    let client = root.join("client");
+    if !server.is_dir() || !client.is_dir() {
+        eprintln!("skipping: server or client test data is missing");
+        return;
+    }
+    let temp = TempDir::new("server-client");
+    let project = temp.path.join("project");
+    let imported_server = Command::new(binary())
+        .arg("import")
+        .args(["vanilla"])
+        .arg(&server)
+        .arg(&project)
+        .args(["--preset", "0.0.28"])
+        .output()
+        .expect("run eostudio-cli import vanilla");
+    assert!(
+        imported_server.status.success(),
+        "server import failed:\n{}\n{}",
+        String::from_utf8_lossy(&imported_server.stdout),
+        String::from_utf8_lossy(&imported_server.stderr)
+    );
+    let before = read_tree(&project);
+
+    let imported_client = Command::new(binary())
+        .arg("import")
+        .args(["client"])
+        .arg(&client)
+        .arg(&project)
+        .output()
+        .expect("run eostudio-cli import client");
+    let stdout = String::from_utf8_lossy(&imported_client.stdout);
+    let stderr = String::from_utf8_lossy(&imported_client.stderr);
+    assert!(
+        imported_client.status.success(),
+        "client import failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("client 484 records, project 491 records"),
+        "items difference was not reported:\n{stdout}"
+    );
+    assert!(stdout.contains("project unchanged"), "{stdout}");
+
+    // Records, manifest and id lock are unchanged by the non-empty pub comparisons.
+    let after = read_tree(&project);
+    for table in [
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "skill_masters",
+        "drops",
+        "inns",
+        "talk",
+    ] {
+        let prefix = format!("{table}/");
+        let before_files: BTreeMap<_, _> = before
+            .iter()
+            .filter(|(path, _)| path.starts_with(&prefix))
+            .collect();
+        let after_files: BTreeMap<_, _> = after
+            .iter()
+            .filter(|(path, _)| path.starts_with(&prefix))
+            .collect();
+        assert_eq!(before_files, after_files, "table {table} changed");
+    }
+    assert_eq!(before.get("eostudio.toml"), after.get("eostudio.toml"));
+    assert_eq!(before.get("ids.lock.toml"), after.get("ids.lock.toml"));
+    assert!(
+        after.contains_key("passthrough/server/pub/dbb001.ebf"),
+        "server passthrough should be under passthrough/server/"
+    );
+    assert!(
+        after.contains_key("passthrough/client/sfx/sfx001.wav"),
+        "client passthrough should be under passthrough/client/"
+    );
+}

@@ -17,15 +17,7 @@ fn png_error(message: impl Into<String>) -> BitmapError {
 }
 
 /// Encodes an RGBA8 image as a deterministic PNG.
-///
-/// Returns an empty buffer if `image` is invalid; use [`try_encode_png`] when
-/// an error is preferable.
-pub fn encode_png(image: &Rgba8Image) -> Vec<u8> {
-    try_encode_png(image).unwrap_or_default()
-}
-
-/// Deterministic PNG encoding with error reporting.
-pub fn try_encode_png(image: &Rgba8Image) -> Result<Vec<u8>, BitmapError> {
+pub fn encode_png(image: &Rgba8Image) -> Result<Vec<u8>, BitmapError> {
     image.validate()?;
     let mut out = Vec::new();
     {
@@ -202,8 +194,8 @@ mod tests {
     #[test]
     fn png_round_trip_and_determinism() {
         let image = sample_image();
-        let first = encode_png(&image);
-        let second = encode_png(&image);
+        let first = encode_png(&image).expect("encode PNG");
+        let second = encode_png(&image).expect("encode PNG");
         assert_eq!(first, second, "PNG output must be deterministic");
         let decoded = decode_png(&first).expect("decode PNG");
         assert_eq!(decoded, image);
@@ -219,7 +211,7 @@ mod tests {
             height: 2,
             pixels: vec![0; 3],
         };
-        assert!(try_encode_png(&bad).is_err());
+        assert!(encode_png(&bad).is_err());
         assert!(decode_png(&[]).is_err());
         assert!(decode_png(b"not a png").is_err());
         assert!(decode_png(b"\x89PNG\r\n\x1a\n").is_err());

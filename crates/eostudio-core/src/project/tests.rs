@@ -126,3 +126,124 @@ fn manifest_round_trips_with_binary_header_metadata() {
     assert_eq!(parsed, project.manifest);
     assert!(text.contains("order = [\"iron_sword\", \"wooden_sword\"]"));
 }
+
+#[test]
+fn graphics_load_lazily_without_reading_pngs_and_save_only_changes() {
+    use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Graphics", "0.3.x").unwrap();
+    let image = Rgba8Image::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
+    let format = BitmapFormat::default_new();
+    project
+        .gfx_insert_image("gfx001", 1, &image, format.clone())
+        .unwrap();
+    project.save(&fs, "p").unwrap();
+    assert!(fs.exists("p/gfx/gfx001/1.png").unwrap());
+    let meta = String::from_utf8(fs.read("p/gfx/gfx001/_meta.toml").unwrap()).unwrap();
+    assert!(meta.contains("[default]"), "{meta}");
+
+    let reads_before = fs.read_paths().len();
+    let loaded = Project::load(&fs, "p").unwrap();
+    assert_eq!(loaded.gfx_file_names(), vec!["gfx001"]);
+    assert_eq!(loaded.gfx_ids("gfx001"), vec![1]);
+    assert_eq!(loaded.gfx_format("gfx001", 1), Some(&format));
+    let load_reads = fs.read_paths()[reads_before..].to_vec();
+    assert!(
+        !load_reads.iter().any(|path| path.ends_with(".png")),
+        "project load must not read PNGs: {load_reads:?}"
+    );
+
+    // Requesting the bitmap reads and decodes the PNG lazily.
+    let decoded = loaded.gfx_load_image(&fs, "p", "gfx001", 1).unwrap();
+    assert_eq!(decoded, image);
+    assert!(
+        fs.read_paths()
+            .iter()
+            .any(|path| path == "p/gfx/gfx001/1.png")
+    );
+
+    // Load -> save rewrites nothing.
+    let mut loaded = loaded;
+    let writes_before = fs.write_count();
+    loaded.save(&fs, "p").unwrap();
+    assert_eq!(fs.write_count(), writes_before);
+
+    // A format-only edit rewrites only _meta.toml, not the PNG.
+    let mut changed_format = format.clone();
+    changed_format.bit_depth = 16;
+    assert!(loaded.gfx_set_format("gfx001", 1, changed_format.clone()));
+    let writes_before = fs.write_count();
+    loaded.save(&fs, "p").unwrap();
+    assert_eq!(fs.write_count() - writes_before, 1);
+    assert_eq!(
+        Project::load(&fs, "p").unwrap().gfx_format("gfx001", 1),
+        Some(&changed_format)
+    );
+
+    // Adding a bitmap writes its PNG and the meta file.
+    loaded
+        .gfx_insert_image("gfx001", 2, &image, format.clone())
+        .unwrap();
+    let writes_before = fs.write_count();
+    loaded.save(&fs, "p").unwrap();
+    assert_eq!(fs.write_count() - writes_before, 2);
+
+    // Removing it deletes the PNG and rewrites the meta file.
+    assert!(loaded.gfx_remove_bitmap("gfx001", 2));
+    let writes_before = fs.write_count();
+    loaded.save(&fs, "p").unwrap();
+    assert_eq!(fs.write_count() - writes_before, 1);
+    assert!(!fs.exists("p/gfx/gfx001/2.png").unwrap());
+}
+
+#[test]
+fn gfx_meta_lists_only_real_format_overrides() {
+    use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image};
+
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Gfx Meta", "0.3.x").unwrap();
+    let format = BitmapFormat::default_new();
+
+    // Same format, different dimensions: one default, no overrides.
+    let first = Rgba8Image::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
+    let second = Rgba8Image::new(3, 2, vec![7; 3 * 2 * 4]).unwrap();
+    project
+        .gfx_insert_image("gfx001", 1, &first, format.clone())
+        .unwrap();
+    project
+        .gfx_insert_image("gfx001", 2, &second, format.clone())
+        .unwrap();
+
+    // Only the differing field is stored in the override.
+    let mut changed = format.clone();
+    changed.bit_depth = 16;
+    project
+        .gfx_insert_image("gfx001", 3, &first, changed.clone())
+        .unwrap();
+
+    project.save(&fs, "p").unwrap();
+    let meta = String::from_utf8(fs.read("p/gfx/gfx001/_meta.toml").unwrap()).unwrap();
+    assert!(meta.contains("bit_depth = 24"), "{meta}");
+    assert!(!meta.contains("[overrides.1]"), "{meta}");
+    assert!(!meta.contains("[overrides.2]"), "{meta}");
+    let override_3 = meta
+        .split("[overrides.3]")
+        .nth(1)
+        .and_then(|rest| rest.split("\n\n").next())
+        .unwrap_or("");
+    assert_eq!(
+        override_3
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count(),
+        1,
+        "override 3 should only list bit_depth:\n{meta}"
+    );
+    assert!(override_3.contains("bit_depth = 16"), "{meta}");
+
+    let loaded = Project::load(&fs, "p").unwrap();
+    assert_eq!(loaded.gfx_format("gfx001", 1), Some(&format));
+    assert_eq!(loaded.gfx_format("gfx001", 2), Some(&format));
+    assert_eq!(loaded.gfx_format("gfx001", 3), Some(&changed));
+}

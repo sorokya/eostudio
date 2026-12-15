@@ -113,7 +113,7 @@ impl EhfPage {
     }
 }
 
-fn parse_line(line: &str) -> EhfLine {
+pub fn parse_line(line: &str) -> EhfLine {
     let Some(open) = line.find('<') else {
         return EhfLine {
             prefix: String::new(),

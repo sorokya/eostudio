@@ -529,6 +529,7 @@ dependencies = [
 name = "eostudio-core"
 version = "0.1.0"
 dependencies = [
+ "eostudio-egf",
  "indexmap",
  "serde",
  "thiserror 2.0.21",
@@ -552,9 +553,11 @@ version = "0.1.0"
 dependencies = [
  "eolib",
  "eostudio-core",
+ "eostudio-egf",
  "eostudio-testdata",
  "serde",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
