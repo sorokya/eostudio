@@ -1,4 +1,4 @@
-//! Vanilla 0.0.28 public tables and maps, parsed with `eolib`.
+//! Vanilla 0.0.28 public tables, parsed with `eolib`. Maps live in [`crate::emf`].
 //!
 //! All functions take bytes and return values: file walking lives in the CLI,
 //! keeping this crate wasm-clean (DESIGN.md §3.1).
@@ -11,11 +11,9 @@
 //! - eo-verity server/src/game/Shopvalues.cpp:23-80 (ESF shops)
 //! - eo-verity server/src/game/Learnvalues.cpp:27-81 (EMF skill masters)
 //! - eo-verity server/src/game/Innvalues.cpp:31-86 (EID)
-//! - eo-verity server/src/game/Mapcontrol.cpp:874-1045 (EMF)
-//! - eolib 3.4.0 eo-protocol/xml/pub/protocol.xml, pub/server/protocol.xml, map/protocol.xml
+//! - eolib 3.4.0 eo-protocol/xml/pub/protocol.xml, pub/server/protocol.xml
 
 use eolib::data::{EoReader, EoSerialize, EoWriter};
-use eolib::protocol::map::Emf;
 use eolib::protocol::r#pub::server::{DropFile, InnFile, ShopFile, SkillMasterFile, TalkFile};
 use eolib::protocol::r#pub::{Ecf, Eif, Enf, Esf};
 
@@ -143,13 +141,5 @@ pub fn parse_talk_file(bytes: &[u8]) -> Result<TalkFile, FormatError> {
 }
 
 pub fn serialize_talk_file(value: &TalkFile) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_map(bytes: &[u8]) -> Result<Emf, FormatError> {
-    deserialize(bytes, "EMF")
-}
-
-pub fn serialize_map(value: &Emf) -> Result<Vec<u8>, FormatError> {
     serialize(value)
 }

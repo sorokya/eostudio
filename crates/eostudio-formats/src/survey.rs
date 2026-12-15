@@ -9,7 +9,8 @@ use eolib::protocol::r#pub::{Ecf, Eif, Enf, Esf};
 
 use crate::edf::{self, EdfEncoding, EdfFile};
 use crate::ehf::{self, EhfPage};
-use crate::vanilla::{self, FormatError};
+use crate::emf::Emf;
+use crate::vanilla;
 
 /// A file read by the CLI and handed to a survey function.
 #[derive(Debug, Clone)]
@@ -104,12 +105,12 @@ pub fn first_diff(original: &[u8], roundtrip: &[u8]) -> Option<FirstDiff> {
     })
 }
 
-fn probe<T>(
+fn probe<T, E: std::fmt::Display>(
     path: &str,
     format: &str,
     bytes: &[u8],
-    parse: impl FnOnce(&[u8]) -> Result<T, FormatError>,
-    serialize: impl FnOnce(&T) -> Result<Vec<u8>, FormatError>,
+    parse: impl FnOnce(&[u8]) -> Result<T, E>,
+    serialize: impl FnOnce(&T) -> Result<Vec<u8>, E>,
     record_count: impl FnOnce(&T) -> usize,
     header_count: impl FnOnce(&T) -> Option<i32>,
 ) -> FileSurvey {
@@ -361,18 +362,18 @@ pub fn survey_server(files: &[InputFile]) -> ServerSurvey {
                 &path,
                 "Emf",
                 &file.bytes,
-                vanilla::parse_map,
-                vanilla::serialize_map,
-                |_value: &eolib::protocol::map::Emf| 1,
+                Emf::decode,
+                Emf::encode,
+                |_value: &Emf| 1,
                 |_| None,
             );
             if survey.parse_error.is_none()
-                && let Ok(map) = vanilla::parse_map(&file.bytes)
+                && let Ok(map) = Emf::decode(&file.bytes)
             {
                 survey.map = Some(MapSummary {
-                    name: map.name.clone(),
-                    width: map.width,
-                    height: map.height,
+                    name: map.header.name.clone(),
+                    width: map.header.width,
+                    height: map.header.height,
                     npcs: map.npcs.len(),
                     door_keys: map.legacy_door_keys.len(),
                     items: map.items.len(),

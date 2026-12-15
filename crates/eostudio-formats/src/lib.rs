@@ -5,5 +5,6 @@ mod text;
 
 pub mod edf;
 pub mod ehf;
+pub mod emf;
 pub mod survey;
 pub mod vanilla;
