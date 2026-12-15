@@ -1,0 +1,2 @@
+//! Model, keys, references, project load/save (TOML), id lock, reference index, validation,
+//! edit commands (undo). No I/O beyond `std::fs` behind a trait. wasm-clean.

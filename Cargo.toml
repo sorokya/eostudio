@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/eostudio-core",
+    "crates/eostudio-egf",
+    "crates/eostudio-formats",
+    "crates/eostudio-quest",
+    "crates/eostudio-render",
+    "crates/eostudio-git",
+    "crates/eostudio-cli",
+    "crates/eostudio",
+    "crates/eostudio-testdata",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[workspace.dependencies]
+eolib = { version = "3.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+indexmap = "2"
+thiserror = "2"
+anyhow = "1"
+zip = "8"
+bevel = { path = "../bevel/crates/bevel" }

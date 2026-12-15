@@ -1,0 +1,16 @@
+[package]
+name = "eostudio-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "eostudio-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
