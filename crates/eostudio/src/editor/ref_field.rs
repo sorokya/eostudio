@@ -1,0 +1,933 @@
+//! Reference fields and the reusable record picker (M3 A5).
+//!
+//! A `RefField` composes a 16×16 icon, a `LinkLabel` for the target's name, a
+//! grey numeric id and a drop button. A transparent focusable `Canvas` behind
+//! the controls receives Tab focus and turns Alt+Down or a typed character into
+//! a picker request; the name remains a real `LinkLabel` for click and Enter.
+//! Broken references switch to a red `Canvas` with "pick a record" and "clear"
+//! quick-fix links because bevel `Label`/`LinkLabel` have no text colour
+//! (`docs/bevel-gaps.md`).
+//!
+//! `RecordPicker` owns the form's single `PickList` and builds rows for any
+//! table from arbitrary form-client rectangles, so Grid ref cells can reuse it
+//! later. Picking emits an edit through the normal per-document undo stack.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use bevel::{
+    Button, Canvas, Color, Handle, Image, ImageView, Key as BevelKey, Label, LinkLabel, PickList,
+    PickRow, Point, Rect, Ui,
+};
+use eostudio::table_icons::table_icon;
+use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
+use eostudio_core::edit::{self, FieldPath, RecordRef};
+use eostudio_core::keys::Key;
+use eostudio_core::project::{Fs, NativeFs, Project};
+use eostudio_core::record::{RefValue, Value};
+use eostudio_core::schema::{FieldRef, Role};
+
+use crate::app::App;
+use crate::documents::{DocKey, Document};
+use crate::editor::record::FieldBinding;
+use crate::msg::{EditorMsg, Msg, RefMsg};
+use crate::shell::status;
+
+const ICON_SIZE: i32 = 16;
+const NAME_X: i32 = 20;
+const ROW_HEIGHT: i32 = 21;
+const DROP_WIDTH: i32 = 22;
+const BROKEN_TEXT_WIDTH: i32 = 108;
+const PICK_FIX_X: i32 = 132;
+const CLEAR_FIX_X: i32 = 212;
+const GREY: Color = Color::rgb(0x808080);
+const RED: Color = Color::rgb(0xb02020);
+
+/// The widgets bound to one generated form's reference field.
+#[derive(Debug, Clone)]
+pub struct RefField {
+    /// The field's Tab stop: a transparent Canvas that receives Alt+Down and typing.
+    pub focus: Handle<Canvas<Msg>>,
+    /// The target record's 16×16 icon (or a generic table icon while loading).
+    pub icon: Handle<ImageView>,
+    /// The target's name as a clickable link.
+    pub link: Handle<LinkLabel<Msg>>,
+    /// "(none)" or the short disabled reason.
+    pub none: Handle<Label>,
+    /// The numeric id in grey, when there is room.
+    pub id: Handle<Canvas<Msg>>,
+    /// The small drop button.
+    pub drop: Handle<Button<Msg>>,
+    /// Red broken-reference text.
+    pub broken: Handle<Canvas<Msg>>,
+    /// Quick fix "pick a record".
+    pub pick_fix: Handle<LinkLabel<Msg>>,
+    /// Quick fix "clear".
+    pub clear_fix: Handle<LinkLabel<Msg>>,
+    x: i32,
+    y: i32,
+    width: i32,
+    icon_key: RefCell<Option<ThumbKey>>,
+    icon_table: RefCell<Option<String>>,
+    table: RefCell<Option<String>>,
+}
+
+impl RefField {
+    /// The target table currently resolved for this field (for tests and reuse).
+    #[allow(dead_code)]
+    pub fn current_table(&self) -> Option<String> {
+        self.table.borrow().clone()
+    }
+
+    fn icon_matches(&self, key: &ThumbKey) -> bool {
+        self.icon_key.borrow().as_ref() == Some(key)
+    }
+}
+
+/// Builds the widgets for one `ref` schema field inside `group`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_ref_field(
+    ui: &mut Ui<Msg>,
+    group: Handle<bevel::GroupBox>,
+    doc_key: &DocKey,
+    path: &FieldPath,
+    x: i32,
+    y: i32,
+    width: i32,
+    help: String,
+) -> RefField {
+    let icon = ui.add(
+        group,
+        ImageView::new(table_icon(""))
+            .bounds(x, y + 2, ICON_SIZE, ICON_SIZE)
+            .hint(help.clone()),
+    );
+    let id = ui.add(
+        group,
+        Canvas::new()
+            .bounds(x + NAME_X, y + 2, 80, 16)
+            .visible(false),
+    );
+    let none = ui.add(
+        group,
+        Label::new("(none)")
+            .bounds(x + NAME_X, y + 4, 200, 14)
+            .visible(false),
+    );
+    let broken = ui.add(
+        group,
+        Canvas::new()
+            .bounds(x + NAME_X, y + 2, BROKEN_TEXT_WIDTH, 16)
+            .visible(false),
+    );
+
+    let focus = ui.add(
+        group,
+        Canvas::new()
+            .bounds(x, y, (width - DROP_WIDTH - 4).max(1), ROW_HEIGHT)
+            .focusable(true)
+            .hint(help.clone())
+            .on_key({
+                let doc = doc_key.clone();
+                let path = path.clone();
+                move |event| {
+                    if !event.pressed {
+                        return None;
+                    }
+                    let modifiers = event.modifiers;
+                    if event.key == BevelKey::Enter
+                        && !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.logo
+                    {
+                        return Some(Msg::Editor(EditorMsg::OpenRef {
+                            doc: doc.clone(),
+                            path: path.clone(),
+                        }));
+                    }
+                    if event.key == BevelKey::Down
+                        && modifiers.alt
+                        && !modifiers.ctrl
+                        && !modifiers.logo
+                    {
+                        return Some(Msg::Ref(RefMsg::OpenPicker {
+                            doc: doc.clone(),
+                            path: path.clone(),
+                            filter: None,
+                        }));
+                    }
+                    if let BevelKey::Char(c) = event.key
+                        && !modifiers.ctrl
+                        && !modifiers.alt
+                        && !modifiers.logo
+                        && !c.is_control()
+                    {
+                        let text = event
+                            .text
+                            .clone()
+                            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+                            .unwrap_or_else(|| c.to_string());
+                        return Some(Msg::Ref(RefMsg::OpenPicker {
+                            doc: doc.clone(),
+                            path: path.clone(),
+                            filter: Some(text),
+                        }));
+                    }
+                    None
+                }
+            }),
+    );
+
+    let link = ui.add(
+        group,
+        LinkLabel::new("")
+            .tab_stop(false)
+            .bounds(x + NAME_X, y + 2, 10, 15)
+            .hint(help.clone())
+            .on_click(Msg::Editor(EditorMsg::OpenRef {
+                doc: doc_key.clone(),
+                path: path.clone(),
+            })),
+    );
+    let pick_fix = ui.add(
+        group,
+        LinkLabel::new("pick a record")
+            .bounds(x + PICK_FIX_X, y + 2, 10, 15)
+            .visible(false)
+            .on_click(Msg::Ref(RefMsg::OpenPicker {
+                doc: doc_key.clone(),
+                path: path.clone(),
+                filter: None,
+            })),
+    );
+    let clear_fix = ui.add(
+        group,
+        LinkLabel::new("clear")
+            .bounds(x + CLEAR_FIX_X, y + 2, 10, 15)
+            .visible(false)
+            .on_click(Msg::Ref(RefMsg::Clear {
+                doc: doc_key.clone(),
+                path: path.clone(),
+            })),
+    );
+    let drop = ui.add(
+        group,
+        Button::new("")
+            .image(crate::art::drop_arrow())
+            .bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT)
+            .hint("Choose a record (Alt+Down)")
+            .on_click(Msg::Ref(RefMsg::OpenPicker {
+                doc: doc_key.clone(),
+                path: path.clone(),
+                filter: None,
+            })),
+    );
+
+    RefField {
+        focus,
+        icon,
+        link,
+        none,
+        id,
+        drop,
+        broken,
+        pick_fix,
+        clear_fix,
+        x,
+        y,
+        width,
+        icon_key: RefCell::new(None),
+        icon_table: RefCell::new(None),
+        table: RefCell::new(None),
+    }
+}
+
+enum Display {
+    Normal {
+        table: String,
+        name: String,
+        id: Option<u32>,
+        icon_key: Option<ThumbKey>,
+    },
+    None {
+        table: Option<String>,
+    },
+    Disabled {
+        reason: String,
+    },
+    Broken {
+        table: String,
+        text: String,
+    },
+}
+
+/// Refreshes a reference field from the current project model.
+pub fn refresh_ref_field(
+    ui: &mut Ui<Msg>,
+    field: &RefField,
+    target: &RecordRef,
+    project: &Project,
+    path: &FieldPath,
+    service: Option<&ThumbService>,
+) {
+    let display = classify(project, target, path);
+    *field.table.borrow_mut() = match &display {
+        Display::Normal { table, .. } | Display::Broken { table, .. } => Some(table.clone()),
+        Display::None { table } => table.clone(),
+        Display::Disabled { .. } => None,
+    };
+
+    match display {
+        Display::Normal {
+            table,
+            name,
+            id,
+            icon_key,
+        } => {
+            update_icon(ui, field, Some(&table), icon_key, service);
+            ui[field.icon].set_visible(true);
+            ui[field.focus].set_visible(true);
+            ui[field.focus].set_enabled(true);
+            ui[field.link].set_caption(&name);
+            ui[field.link].set_visible(true);
+            ui[field.link].set_enabled(true);
+            ui[field.none].set_visible(false);
+            ui[field.drop].set_visible(true);
+            ui[field.drop].set_enabled(true);
+            ui[field.broken].set_visible(false);
+            ui[field.broken].clear();
+            ui[field.pick_fix].set_visible(false);
+            ui[field.clear_fix].set_visible(false);
+            update_id(ui, field, &name, id);
+        }
+        Display::None { table } => {
+            update_icon(ui, field, table.as_deref(), None, service);
+            ui[field.icon].set_visible(true);
+            let enabled = table.is_some();
+            ui[field.focus].set_visible(true);
+            ui[field.focus].set_enabled(enabled);
+            ui[field.link].set_visible(false);
+            ui[field.none].set_caption("(none)");
+            ui[field.none].set_enabled(true);
+            ui[field.none].set_visible(true);
+            ui[field.id].set_visible(false);
+            ui[field.id].clear();
+            ui[field.drop].set_visible(true);
+            ui[field.drop].set_enabled(enabled);
+            ui[field.broken].set_visible(false);
+            ui[field.broken].clear();
+            ui[field.pick_fix].set_visible(false);
+            ui[field.clear_fix].set_visible(false);
+        }
+        Display::Disabled { reason } => {
+            update_icon(ui, field, None, None, service);
+            ui[field.icon].set_visible(true);
+            ui[field.focus].set_visible(false);
+            ui[field.focus].set_enabled(false);
+            ui[field.link].set_visible(false);
+            ui[field.none].set_caption(reason);
+            ui[field.none].set_enabled(false);
+            ui[field.none].set_visible(true);
+            ui[field.id].set_visible(false);
+            ui[field.id].clear();
+            ui[field.drop].set_visible(true);
+            ui[field.drop].set_enabled(false);
+            ui[field.broken].set_visible(false);
+            ui[field.broken].clear();
+            ui[field.pick_fix].set_visible(false);
+            ui[field.clear_fix].set_visible(false);
+        }
+        Display::Broken { table, text } => {
+            update_icon(ui, field, Some(&table), None, service);
+            ui[field.icon].set_visible(true);
+            ui[field.focus].set_visible(true);
+            ui[field.focus].set_enabled(true);
+            ui[field.link].set_visible(false);
+            ui[field.none].set_visible(false);
+            ui[field.id].set_visible(false);
+            ui[field.id].clear();
+            ui[field.drop].set_visible(true);
+            ui[field.drop].set_enabled(true);
+            let shown = truncate(&text, 18);
+            ui[field.broken].set_visible(true);
+            ui[field.broken].draw(|drawing| {
+                drawing.text(Point::new(0, 1), shown, RED);
+            });
+            ui[field.pick_fix].set_visible(true);
+            ui[field.pick_fix].set_enabled(true);
+            ui[field.clear_fix].set_visible(true);
+            ui[field.clear_fix].set_enabled(true);
+        }
+    }
+}
+
+fn classify(project: &Project, target: &RecordRef, path: &FieldPath) -> Display {
+    let info = match edit::reference_info(project, target, path) {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            return Display::Disabled {
+                reason: "not a reference field".to_owned(),
+            };
+        }
+        Err(_) => {
+            return Display::Disabled {
+                reason: "reference unavailable".to_owned(),
+            };
+        }
+    };
+    let Some(table) = info.table.clone() else {
+        return Display::Disabled {
+            reason: disabled_reason(project, target, path),
+        };
+    };
+    match &info.value {
+        Value::Ref(RefValue::None) | Value::Int(0) => Display::None { table: Some(table) },
+        Value::Ref(RefValue::Dangling(id)) => Display::Broken {
+            table,
+            text: format!("dangling id {id}"),
+        },
+        Value::Ref(RefValue::Key(key)) => {
+            if let Some((name, icon_key)) = record_name_and_icon(project, &table, key) {
+                let id = project.lock.table(&table).and_then(|lock| lock.id_of(key));
+                Display::Normal {
+                    table,
+                    name,
+                    id,
+                    icon_key,
+                }
+            } else {
+                Display::Broken {
+                    table,
+                    text: format!("missing: {}", key.as_str()),
+                }
+            }
+        }
+        Value::Int(number) => Display::Broken {
+            table,
+            text: format!("id {number}"),
+        },
+        _ => Display::None { table: Some(table) },
+    }
+}
+
+fn disabled_reason(project: &Project, target: &RecordRef, path: &FieldPath) -> String {
+    let discriminator = edit::type_at(project, target, path)
+        .ok()
+        .and_then(|info| info.reference)
+        .and_then(|field| match &field.reference {
+            Some(FieldRef::Polymorphic { by, .. }) => Some(by.clone()),
+            _ => None,
+        });
+    let Some(by) = discriminator else {
+        return "no target table".to_owned();
+    };
+    let sibling = match path.as_str().rsplit_once('.') {
+        Some((prefix, _)) => FieldPath::new(format!("{prefix}.{by}")),
+        None => FieldPath::new(by.clone()),
+    };
+    match edit::value_at(project, target, &sibling) {
+        Ok(Value::Enum(variant)) => format!("no table for type {variant}"),
+        Ok(Value::Int(number)) => format!("no table for value {number}"),
+        _ => format!("no table for `{by}`"),
+    }
+}
+
+fn record_name_and_icon(
+    project: &Project,
+    table: &str,
+    key: &Key,
+) -> Option<(String, Option<ThumbKey>)> {
+    match table {
+        "maps" => {
+            let map = project.maps.get(key)?;
+            let name = map.header.name.trim();
+            let name = if name.is_empty() { key.as_str() } else { name };
+            Some((name.to_owned(), None))
+        }
+        "quests" => {
+            project.quests.get(key)?;
+            Some((key.as_str().to_owned(), None))
+        }
+        _ => {
+            let record = project.tables.get(table)?.get(key)?;
+            let name = record_display_name(project, table, key, record);
+            let icon = record_icon(project, table, record).map(|mut icon| {
+                icon.size = ThumbSize::Small16;
+                icon
+            });
+            Some((name, icon))
+        }
+    }
+}
+
+fn record_display_name(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    record: &eostudio_core::record::Record,
+) -> String {
+    if let Some(schema) = project.schema(table)
+        && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
+        && let Some(Value::Str(name)) = record.get(&field.name)
+        && !name.trim().is_empty()
+    {
+        return name.clone();
+    }
+    key.as_str().to_owned()
+}
+
+fn update_icon(
+    ui: &mut Ui<Msg>,
+    field: &RefField,
+    table: Option<&str>,
+    icon_key: Option<ThumbKey>,
+    service: Option<&ThumbService>,
+) {
+    let table_changed = field.icon_table.borrow().as_deref() != table;
+    let key_changed = *field.icon_key.borrow() != icon_key;
+    if table_changed || key_changed {
+        *field.icon_table.borrow_mut() = table.map(str::to_owned);
+        *field.icon_key.borrow_mut() = icon_key.clone();
+        let fallback = table_icon(table.unwrap_or(""));
+        let image = match (&icon_key, service) {
+            (Some(key), Some(service)) => service
+                .request(key.clone())
+                .unwrap_or_else(|| fallback.clone()),
+            _ => fallback,
+        };
+        ui[field.icon].set_image(Some(image));
+    }
+}
+
+fn update_id(ui: &mut Ui<Msg>, field: &RefField, name: &str, id: Option<u32>) {
+    let id_text = id.map(|id| format!("#{id}")).unwrap_or_default();
+    let name_width = (name.chars().count() as i32 * 6 + 2).min(180);
+    let id_x = NAME_X + name_width + 4;
+    let right = field.width - DROP_WIDTH - 4;
+    if !id_text.is_empty() && id_x + 24 <= right {
+        ui[field.id].set_visible(true);
+        ui[field.id].set_bounds(field.x + id_x, field.y + 2, (right - id_x).max(1), 16);
+        ui[field.id].draw(|drawing| {
+            drawing.text(Point::new(0, 1), id_text, GREY);
+        });
+    } else {
+        ui[field.id].set_visible(false);
+        ui[field.id].clear();
+    }
+}
+
+fn truncate(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// One row of the picker besides the leading "(none)" row.
+#[derive(Debug, Clone)]
+pub struct PickerEntry {
+    /// `None` for the "(none)" row.
+    pub key: Option<Key>,
+    pub icon_key: Option<ThumbKey>,
+}
+
+/// The state of a picker that is currently open.
+#[derive(Debug, Clone)]
+pub struct PickerSession {
+    pub doc: DocKey,
+    pub path: FieldPath,
+    pub entries: Vec<PickerEntry>,
+}
+
+/// The reusable table picker backed by one form-level `PickList`.
+pub struct RecordPicker {
+    pick: Handle<PickList<Msg>>,
+    session: Option<PickerSession>,
+}
+
+impl RecordPicker {
+    pub fn new(pick: Handle<PickList<Msg>>) -> Self {
+        Self {
+            pick,
+            session: None,
+        }
+    }
+
+    /// The underlying PickList handle (for snapshots and tests).
+    #[allow(dead_code)]
+    pub fn pick_list(&self) -> Handle<PickList<Msg>> {
+        self.pick
+    }
+
+    /// Opens the picker for `table`, anchored at `anchor` in form-client coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        doc: DocKey,
+        path: FieldPath,
+        table: &str,
+        current: &Value,
+        anchor: Rect,
+        filter: Option<String>,
+    ) {
+        let (entries, rows) = build_picker_rows(project, table, service);
+        let selected = current_row(&entries, current);
+        ui[self.pick].set_rows(rows);
+        ui.open_pick_list(self.pick, anchor);
+        if let Some(index) = selected {
+            ui[self.pick].select(Some(index));
+        }
+        if let Some(filter) = filter {
+            ui[self.pick].set_filter(filter);
+        }
+        self.session = Some(PickerSession { doc, path, entries });
+    }
+
+    /// Takes the active session after a pick or cancel.
+    pub fn take_session(&mut self) -> Option<PickerSession> {
+        self.session.take()
+    }
+
+    /// Closes the popup and forgets the session without sending a message.
+    pub fn close(&mut self, ui: &mut Ui<Msg>) {
+        ui.close_pick_list(self.pick);
+        self.session = None;
+    }
+
+    fn apply_thumb_ready(&mut self, ui: &mut Ui<Msg>, key: &ThumbKey, image: &Image) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        for (index, entry) in session.entries.iter().enumerate() {
+            if entry.icon_key.as_ref() == Some(key) {
+                ui[self.pick].set_row_image(index, Some(image.clone()));
+            }
+        }
+    }
+}
+
+fn build_picker_rows(
+    project: &Project,
+    table: &str,
+    service: Option<&ThumbService>,
+) -> (Vec<PickerEntry>, Vec<PickRow>) {
+    let fallback = table_icon(table);
+    let mut entries = vec![PickerEntry {
+        key: None,
+        icon_key: None,
+    }];
+    let mut rows = vec![PickRow::new("(none)")];
+    for record in table_records(project, table) {
+        let detail = match record.id {
+            Some(id) => format!("#{id} \u{00b7} {}", record.key.as_str()),
+            None => record.key.as_str().to_owned(),
+        };
+        let image = match (&record.icon_key, service) {
+            (Some(key), Some(service)) => service
+                .request(key.clone())
+                .unwrap_or_else(|| fallback.clone()),
+            _ => fallback.clone(),
+        };
+        rows.push(PickRow::new(record.name).detail(detail).image(image));
+        entries.push(PickerEntry {
+            key: Some(record.key),
+            icon_key: record.icon_key,
+        });
+    }
+    (entries, rows)
+}
+
+struct PickerRecord {
+    key: Key,
+    name: String,
+    id: Option<u32>,
+    icon_key: Option<ThumbKey>,
+}
+
+fn table_records(project: &Project, table: &str) -> Vec<PickerRecord> {
+    let mut out = Vec::new();
+    match table {
+        "maps" => {
+            for (key, map) in &project.maps {
+                let trimmed = map.header.name.trim();
+                let name = if trimmed.is_empty() {
+                    key.as_str().to_owned()
+                } else {
+                    trimmed.to_owned()
+                };
+                let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
+                out.push(PickerRecord {
+                    key: key.clone(),
+                    name,
+                    id,
+                    icon_key: None,
+                });
+            }
+        }
+        "quests" => {
+            for key in project.quests.keys() {
+                let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
+                out.push(PickerRecord {
+                    key: key.clone(),
+                    name: key.as_str().to_owned(),
+                    id,
+                    icon_key: None,
+                });
+            }
+        }
+        _ => {
+            if let Some(records) = project.tables.get(table) {
+                for (key, record) in records {
+                    let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
+                    let name = record_display_name(project, table, key, record);
+                    let icon_key = record_icon(project, table, record).map(|mut icon| {
+                        icon.size = ThumbSize::Small16;
+                        icon
+                    });
+                    out.push(PickerRecord {
+                        key: key.clone(),
+                        name,
+                        id,
+                        icon_key,
+                    });
+                }
+            }
+        }
+    }
+    out.sort_by(|left, right| {
+        left.id
+            .unwrap_or(u32::MAX)
+            .cmp(&right.id.unwrap_or(u32::MAX))
+            .then_with(|| left.key.as_str().cmp(right.key.as_str()))
+    });
+    out
+}
+
+fn current_row(entries: &[PickerEntry], current: &Value) -> Option<usize> {
+    match current {
+        Value::Ref(RefValue::None) | Value::Int(0) => Some(0),
+        Value::Ref(RefValue::Key(key)) => entries
+            .iter()
+            .position(|entry| entry.key.as_ref() == Some(key)),
+        _ => None,
+    }
+}
+
+/// The single `PickList` widget added to the main form.
+pub fn picker_widget() -> PickList<Msg> {
+    PickList::new()
+        .visible_rows(9)
+        .width(380)
+        .on_pick(|index| Msg::Ref(RefMsg::Picked(index)))
+        .on_cancel(Msg::Ref(RefMsg::Cancelled))
+}
+
+/// App-owned reference-field state: the table picker and the thumbnail service.
+pub struct RefUi {
+    pub picker: RecordPicker,
+    pub service: Option<ThumbService>,
+}
+
+impl RefUi {
+    pub fn new(pick: Handle<PickList<Msg>>) -> Self {
+        Self {
+            picker: RecordPicker::new(pick),
+            service: None,
+        }
+    }
+
+    pub fn service(&self) -> Option<&ThumbService> {
+        self.service.as_ref()
+    }
+}
+
+/// Updates every field and open picker row showing `key` when its thumbnail arrives.
+pub fn apply_thumb_ready(
+    ui: &mut Ui<Msg>,
+    key: &ThumbKey,
+    image: &Image,
+    documents: &mut [Document],
+    picker: &mut RecordPicker,
+) {
+    for document in documents {
+        let Some(editor) = document.editor.as_ref() else {
+            continue;
+        };
+        for binding in editor.fields.values() {
+            if let FieldBinding::Ref { field } = binding
+                && field.icon_matches(key)
+            {
+                ui[field.icon].set_image(Some(image.clone()));
+            }
+        }
+    }
+    picker.apply_thumb_ready(ui, key, image);
+}
+
+impl App {
+    pub(crate) fn ref_project_loaded(&mut self, ui: &mut Ui<Msg>) {
+        self.ref_ui.picker.close(ui);
+        let Some(open) = self.open.as_ref() else {
+            self.ref_ui.service = None;
+            return;
+        };
+        let root = open.path.to_string_lossy().into_owned();
+        let fs: Arc<dyn Fs> = Arc::new(NativeFs);
+        let source = Arc::new(GfxFsSource::new(fs, root));
+        self.ref_ui.service = ThumbService::new(
+            source,
+            ui.sender(),
+            |ready| Msg::Ref(RefMsg::ThumbReady(ready)),
+            ThumbConfig::default(),
+        )
+        .ok();
+    }
+
+    pub(crate) fn ref_project_closed(&mut self, ui: &mut Ui<Msg>) {
+        self.ref_ui.service = None;
+        self.ref_ui.picker.close(ui);
+    }
+
+    pub(crate) fn handle_ref_message(&mut self, ui: &mut Ui<Msg>, message: RefMsg) {
+        match message {
+            RefMsg::OpenPicker { doc, path, filter } => {
+                self.open_ref_picker(ui, doc, path, filter);
+            }
+            RefMsg::Picked(index) => {
+                let Some(session) = self.ref_ui.picker.take_session() else {
+                    return;
+                };
+                let Some(entry) = session.entries.get(index) else {
+                    return;
+                };
+                let value = match &entry.key {
+                    Some(key) => Value::Ref(RefValue::Key(key.clone())),
+                    None => Value::Ref(RefValue::None),
+                };
+                self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
+                self.focus_ref_field(ui, &session.doc, &session.path);
+            }
+            RefMsg::Cancelled => {
+                let _ = self.ref_ui.picker.take_session();
+            }
+            RefMsg::Clear { doc, path } => {
+                self.apply_new_value(ui, &doc, path.clone(), Value::Ref(RefValue::None), false);
+                self.focus_ref_field(ui, &doc, &path);
+            }
+            RefMsg::ThumbReady(ready) => {
+                let key = ready.into_key();
+                let image = self
+                    .ref_ui
+                    .service
+                    .as_ref()
+                    .and_then(|service| service.get(&key));
+                if let Some(image) = image {
+                    apply_thumb_ready(
+                        ui,
+                        &key,
+                        &image,
+                        &mut self.documents,
+                        &mut self.ref_ui.picker,
+                    );
+                }
+            }
+        }
+    }
+
+    fn open_ref_picker(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: DocKey,
+        path: FieldPath,
+        filter: Option<String>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(target) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .map(|editor| editor.target.clone())
+        else {
+            return;
+        };
+        let info = match edit::reference_info(&open.project, &target, &path) {
+            Ok(Some(info)) => info,
+            Ok(None) => return,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                return;
+            }
+        };
+        let Some(table) = info.table.clone() else {
+            status::set_message(
+                ui,
+                self.status,
+                "Reference has no target table for this record type",
+            );
+            return;
+        };
+        let Some(anchor) = self.ref_anchor(ui, &doc, &path) else {
+            return;
+        };
+        let current = info.value;
+        let picker = &mut self.ref_ui.picker;
+        let service = self.ref_ui.service.as_ref();
+        picker.open(
+            ui,
+            &open.project,
+            service,
+            doc,
+            path,
+            &table,
+            &current,
+            anchor,
+            filter,
+        );
+    }
+
+    fn ref_anchor(&self, ui: &Ui<Msg>, doc: &DocKey, path: &FieldPath) -> Option<Rect> {
+        let binding = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)?
+            .editor
+            .as_ref()?
+            .fields
+            .get(path)?;
+        let FieldBinding::Ref { field } = binding else {
+            return None;
+        };
+        let rect = ui.widget_rect(field.focus)?;
+        let origin = ui.form_client_origin(self.form)?;
+        Some(rect.translate(Point::new(-origin.x, -origin.y)))
+    }
+
+    fn focus_ref_field(&self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+        let Some(field) = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.fields.get(path))
+            .and_then(|binding| match binding {
+                FieldBinding::Ref { field } => Some(field.clone()),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        if ui[field.link].is_visible() && ui[field.link].is_enabled() {
+            ui.focus(field.link);
+        } else if ui[field.focus].is_visible() && ui[field.focus].is_enabled() {
+            ui.focus(field.focus);
+        }
+    }
+}

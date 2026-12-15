@@ -8,12 +8,12 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::testing::Harness;
-use bevel::{Key as InputKey, Key as BevelKey, Modifiers, Point};
+use bevel::{Canvas, Key as InputKey, Key as BevelKey, Modifiers, Point, ScrollBox};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
-use eostudio_core::record::{Record, Value, record_to_toml};
+use eostudio_core::record::{Record, RefValue, Value, record_to_toml};
 use eostudio_core::schema::{Role, Schema};
 use eostudio_core::validate;
 use eostudio_formats::client::{self, ClientFile};
@@ -22,7 +22,8 @@ use eostudio_formats::vanilla::{self, VanillaFile};
 use crate::app::{App, set_startup_path_for_test};
 use crate::documents::{DocKey, document_title};
 use crate::editor::record::FieldBinding;
-use crate::msg::{DocumentMsg, MenuMsg, Msg, TreeAction, TreeMsg};
+use crate::editor::ref_field::RefField;
+use crate::msg::{DocumentMsg, EditorMsg, MenuMsg, Msg, TreeAction, TreeMsg};
 use crate::settings::{self, RECENT_LIMIT, Settings};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -959,4 +960,589 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
             "opening an item editor took {elapsed:?}, over the 100 ms release budget"
         );
     }
+}
+
+fn scroll_field_into_view(
+    h: &mut Harness<App>,
+    scroll: bevel::Handle<ScrollBox>,
+    target: bevel::Handle<Canvas<Msg>>,
+) {
+    let (scroll_rect, target_rect) = {
+        let Some(scroll_rect) = h.widget_rect(scroll) else {
+            return;
+        };
+        let Some(target_rect) = h.widget_rect(target) else {
+            return;
+        };
+        (scroll_rect, target_rect)
+    };
+    let current = h.ui()[scroll].position().y;
+    let new_y = current + (target_rect.y - scroll_rect.y) - 8;
+    h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
+    let _ = h.render();
+}
+
+fn ref_field_binding(app: &App, doc: &DocKey, path: &FieldPath) -> RefField {
+    let document = app
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .expect("open document");
+    let editor = document.editor.as_ref().expect("record editor");
+    match editor.fields.get(path) {
+        Some(FieldBinding::Ref { field }) => field.clone(),
+        other => panic!("expected ref binding at {path}: {other:?}"),
+    }
+}
+
+fn class_names_by_id(project: &Project) -> Vec<(Key, String)> {
+    let Some(classes) = project.tables.get("classes") else {
+        return Vec::new();
+    };
+    let Some(lock) = project.lock.table("classes") else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(Option<u32>, Key, String)> = classes
+        .iter()
+        .map(|(key, record)| {
+            let name = match record.get("name") {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            (lock.id_of(key), key.clone(), name)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.0
+            .unwrap_or(u32::MAX)
+            .cmp(&right.0.unwrap_or(u32::MAX))
+            .then_with(|| left.1.as_str().cmp(right.1.as_str()))
+    });
+    rows.into_iter().map(|(_, key, name)| (key, name)).collect()
+}
+
+fn unique_class_target(project: &Project) -> (Key, String, usize) {
+    let classes = class_names_by_id(project);
+    for (index, (key, name)) in classes.iter().enumerate() {
+        let lower = name.to_lowercase();
+        if lower.chars().count() >= 2
+            && classes
+                .iter()
+                .filter(|(_, other)| other.to_lowercase().contains(&lower))
+                .count()
+                == 1
+        {
+            return (key.clone(), name.clone(), index + 1);
+        }
+    }
+    let (key, name) = classes
+        .into_iter()
+        .next()
+        .expect("the test data has classes");
+    (key, name, 1)
+}
+
+fn item_for_ref_test(project: &Project) -> Key {
+    let items = project.tables.get("items").expect("items table");
+    let classes = project.tables.get("classes").expect("classes table");
+    for (key, record) in items {
+        if let Some(Value::Ref(RefValue::Key(target))) = record.get("class_requirement")
+            && classes.contains_key(target)
+            && matches!(record.get("name"), Some(Value::Str(name)) if !name.trim().is_empty())
+        {
+            return key.clone();
+        }
+    }
+    items
+        .iter()
+        .find(|(_, record)| matches!(record.get("name"), Some(Value::Str(name)) if !name.trim().is_empty()))
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| items.keys().next().expect("the test data has items").clone())
+}
+
+fn records_by_id(project: &Project, table: &str) -> Vec<(Key, String)> {
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let lock = project.lock.table(table);
+    let mut rows: Vec<(Option<u32>, Key, String)> = records
+        .iter()
+        .map(|(key, record)| {
+            let name = match project
+                .schema(table)
+                .and_then(|schema| schema.fields.iter().find(|field| field.role(&Role::Name)))
+                .and_then(|field| record.get(&field.name))
+            {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            let id = lock.and_then(|lock| lock.id_of(key));
+            (id, key.clone(), name)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.0
+            .unwrap_or(u32::MAX)
+            .cmp(&right.0.unwrap_or(u32::MAX))
+            .then_with(|| left.1.as_str().cmp(right.1.as_str()))
+    });
+    rows.into_iter().map(|(_, key, name)| (key, name)).collect()
+}
+
+#[test]
+fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("ref-field");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let before = tree_contents(&project_dir);
+    let item_key = item_for_ref_test(&initial_project);
+    let target = RecordRef::new("items", item_key.clone());
+    let ref_path = FieldPath::new("class_requirement");
+    let old_value = edit::value_at(&initial_project, &target, &ref_path).unwrap();
+    let (class_key, class_name, class_row) = unique_class_target(&initial_project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let form = h.app().form;
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let (ref_field, scroll, name_edit) = {
+        let app = h.app();
+        let document = app
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("record editor");
+        let name_edit = match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("item name binding: {other:?}"),
+        };
+        (
+            ref_field_binding(app, &doc, &ref_path),
+            editor.scroll,
+            name_edit,
+        )
+    };
+
+    // Tab reaches the ref field from the previous form control.
+    scroll_field_into_view(&mut h, scroll, ref_field.focus);
+    h.focus_widget(name_edit);
+    let mut tabs = 0;
+    while !h.has_focus(ref_field.focus) && tabs < 200 {
+        h.press_key(BevelKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(
+        h.has_focus(ref_field.focus),
+        "Tab should reach the ref field (stopped after {tabs} tabs)"
+    );
+
+    // Typing a printable character opens the picker pre-filtered with it.
+    h.press_key(InputKey::Char('x'), Modifiers::NONE);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "typing opens the picker");
+    assert_eq!(h.ui()[pick].filter(), "x");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+
+    // Alt+Down opens the picker; typing part of the target name filters it.
+    h.focus_widget(ref_field.focus);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    assert!(h.ui()[pick].is_open(), "Alt+Down opens the picker");
+    assert_eq!(h.ui()[pick].filter(), "");
+    if let Value::Ref(RefValue::Key(current)) = &old_value {
+        let classes = class_names_by_id(&initial_project);
+        if let Some(index) = classes.iter().position(|(key, _)| key == current) {
+            assert_eq!(
+                h.ui()[pick].selected(),
+                Some(index + 1),
+                "the picker pre-selects the current value"
+            );
+        }
+    }
+    assert!(
+        h.ui()[pick].len() == class_names_by_id(&initial_project).len() + 1,
+        "the picker lists (none) plus every class"
+    );
+    h.type_text(&class_name.to_lowercase());
+    assert_eq!(h.ui()[pick].filter(), class_name.to_lowercase());
+    let row_count = h.ui()[pick].len();
+    assert!(row_count > class_row);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+        Value::Ref(RefValue::Key(class_key.clone()))
+    );
+    assert!(
+        h.has_focus(ref_field.link),
+        "focus returns to the ref field's link after picking"
+    );
+
+    // Reopening pre-selects the newly picked record; snapshot the form and open picker.
+    h.focus_widget(ref_field.focus);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    assert!(h.ui()[pick].is_open());
+    assert_eq!(
+        h.ui()[pick].selected(),
+        Some(class_row),
+        "the reopened picker pre-selects the picked record"
+    );
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a5-field.png");
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).expect("create snapshot directory");
+    }
+    h.render()
+        .save_png(snapshot)
+        .expect("save the ref field snapshot");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+
+    // Enter on the link follows the reference and opens the target document.
+    h.focus_widget(ref_field.link);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let target_doc = DocKey::Record {
+        table: "classes".to_owned(),
+        key: class_key.clone(),
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == target_doc),
+        "following the reference opens the target document"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(target_doc.panel_id().as_str())
+    );
+
+    // Return to the item document and undo/redo/save from the ref field's focus.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(doc.panel_id().as_str())
+    );
+    h.focus_widget(ref_field.link);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+        old_value
+    );
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+        Value::Ref(RefValue::Key(class_key))
+    );
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        !caption.ends_with(" *"),
+        "clean caption after save: {caption}"
+    );
+
+    let after = tree_contents(&project_dir);
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let changed: Vec<String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect();
+    assert_eq!(
+        changed,
+        vec![format!("items/{item_key}.toml")],
+        "saving changes only the edited item's TOML"
+    );
+}
+
+#[test]
+fn ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("ref-broken");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = item_for_ref_test(&project);
+    let target = RecordRef::new("items", item_key.clone());
+    let ref_path = FieldPath::new("class_requirement");
+    let missing = Key::new("missing_class").expect("key");
+    let mut record = project
+        .tables
+        .get("items")
+        .and_then(|records| records.get(&item_key))
+        .expect("item record")
+        .clone();
+    record.insert(
+        "class_requirement".to_owned(),
+        Value::Ref(RefValue::Key(missing.clone())),
+    );
+    project.insert_record("items", item_key.clone(), record);
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save broken project");
+    drop(project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let ref_field = ref_field_binding(h.app(), &doc, &ref_path);
+    let scroll = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .map(|editor| editor.scroll)
+        .expect("item editor scroll");
+    scroll_field_into_view(&mut h, scroll, ref_field.focus);
+
+    assert!(
+        h.ui()[ref_field.broken].is_visible(),
+        "broken text is shown"
+    );
+    assert!(
+        h.ui()[ref_field.pick_fix].is_visible(),
+        "pick quick fix is shown"
+    );
+    assert!(
+        h.ui()[ref_field.clear_fix].is_visible(),
+        "clear quick fix is shown"
+    );
+    assert!(
+        !h.ui()[ref_field.link].is_visible(),
+        "no link for a broken ref"
+    );
+    assert_eq!(ref_field.current_table().as_deref(), Some("classes"));
+
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a5-broken.png");
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).expect("create snapshot directory");
+    }
+    h.render()
+        .save_png(snapshot)
+        .expect("save the broken reference snapshot");
+
+    // "pick a record" opens the target table's picker.
+    h.click_widget(ref_field.pick_fix);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "pick quick fix opens the picker");
+    assert_eq!(
+        h.ui()[pick].len(),
+        class_names_by_id(&h.app().open.as_ref().unwrap().project).len() + 1
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+
+    // "clear" sets none, is undoable, and restores the broken state.
+    h.click_widget(ref_field.clear_fix);
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+        Value::Ref(RefValue::None)
+    );
+    assert!(!h.ui()[ref_field.broken].is_visible());
+    assert!(h.ui()[ref_field.none].is_visible());
+    assert_eq!(h.ui()[ref_field.none].caption(), "(none)");
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(true));
+    h.focus_widget(ref_field.focus);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+        Value::Ref(RefValue::Key(missing))
+    );
+    assert!(h.ui()[ref_field.broken].is_visible());
+    assert!(h.ui()[ref_field.pick_fix].is_visible());
+    assert!(h.ui()[ref_field.clear_fix].is_visible());
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc.panel_id()), Some(false));
+}
+
+#[test]
+fn ref_field_polymorphic_switches_tables_with_discriminator() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping ref_field_polymorphic_switches_tables_with_discriminator: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping ref_field_polymorphic_switches_tables_with_discriminator: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("ref-poly");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = initial_project
+        .tables
+        .get("npcs")
+        .and_then(|records| records.keys().next())
+        .expect("an NPC record")
+        .clone();
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let target = RecordRef::new("npcs", npc_key);
+    let type_path = FieldPath::new("type");
+    let ref_path = FieldPath::new("behavior_id");
+    let variants: Vec<String> = initial_project
+        .schema("npcs")
+        .and_then(|schema| schema.enum_def("NpcType"))
+        .map(|definition| definition.values.keys().cloned().collect())
+        .unwrap_or_default();
+    let row_of = |name: &str| {
+        variants
+            .iter()
+            .position(|variant| variant == name)
+            .unwrap_or_else(|| panic!("NpcType has {name}"))
+    };
+    let shops = records_by_id(&initial_project, "shops");
+    let inns = records_by_id(&initial_project, "inns");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let scroll = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .map(|editor| editor.scroll)
+        .expect("NPC editor scroll");
+
+    // Shop discriminator selects the shops table.
+    h.send(Msg::Editor(EditorMsg::Enum {
+        doc: doc.clone(),
+        path: type_path.clone(),
+        row: row_of("Shop"),
+    }));
+    let field = ref_field_binding(h.app(), &doc, &ref_path);
+    assert_eq!(field.current_table().as_deref(), Some("shops"));
+    scroll_field_into_view(&mut h, scroll, field.focus);
+    h.focus_widget(field.focus);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open());
+    assert_eq!(h.ui()[pick].len(), shops.len() + 1);
+    if let Some((shop_key, _)) = shops.first() {
+        // Home selects "(none)"; Down selects the first shop row.
+        h.press_key(InputKey::Home, Modifiers::NONE);
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        assert_eq!(
+            edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+            Value::Ref(RefValue::Key(shop_key.clone()))
+        );
+        let field = ref_field_binding(h.app(), &doc, &ref_path);
+        assert_eq!(field.current_table().as_deref(), Some("shops"));
+        assert!(h.ui()[field.link].is_visible());
+    } else {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+    }
+
+    // Inn discriminator switches to the inns table.
+    h.send(Msg::Editor(EditorMsg::Enum {
+        doc: doc.clone(),
+        path: type_path.clone(),
+        row: row_of("Inn"),
+    }));
+    let field = ref_field_binding(h.app(), &doc, &ref_path);
+    assert_eq!(field.current_table().as_deref(), Some("inns"));
+    h.focus_widget(field.focus);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    assert!(h.ui()[pick].is_open());
+    assert_eq!(h.ui()[pick].len(), inns.len() + 1);
+    if let Some((inn_key, _)) = inns.first() {
+        h.press_key(InputKey::Home, Modifiers::NONE);
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        h.press_key(InputKey::Enter, Modifiers::NONE);
+        assert_eq!(
+            edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &ref_path).unwrap(),
+            Value::Ref(RefValue::Key(inn_key.clone()))
+        );
+        assert_eq!(
+            ref_field_binding(h.app(), &doc, &ref_path)
+                .current_table()
+                .as_deref(),
+            Some("inns")
+        );
+    } else {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+    }
+
+    // An unmapped discriminator disables the field with a short reason.
+    h.send(Msg::Editor(EditorMsg::Enum {
+        doc: doc.clone(),
+        path: type_path,
+        row: row_of("Friendly"),
+    }));
+    let field = ref_field_binding(h.app(), &doc, &ref_path);
+    assert_eq!(field.current_table(), None);
+    assert!(!h.ui()[field.focus].is_visible());
+    assert!(!h.ui()[field.link].is_visible());
+    assert!(h.ui()[field.none].is_visible());
+    assert!(!h.ui()[field.none].is_enabled());
+    let reason = h.ui()[field.none].caption().to_owned();
+    assert!(
+        reason.contains("Friendly"),
+        "disabled reason names the discriminator: {reason}"
+    );
+    assert!(!h.ui()[field.drop].is_enabled());
 }

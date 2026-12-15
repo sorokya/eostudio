@@ -20,6 +20,7 @@ use crate::art;
 use crate::dialogs;
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
+use crate::editor::ref_field::{self, RefUi};
 use crate::msg::{
     DockMsg, DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg, ViewMsg,
 };
@@ -65,6 +66,7 @@ pub struct App {
     pub(crate) next_load_token: u64,
     pub(crate) open_dialog: bool,
     pub(crate) open_dialog_path: String,
+    pub(crate) ref_ui: RefUi,
 }
 
 impl Application for App {
@@ -90,6 +92,7 @@ impl Application for App {
         let form_id = form.id();
         let toolbar = form.add(toolbar::build(images));
         let status = form.add(status::build());
+        let ref_picker = form.add(ref_field::picker_widget());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
         let tree = ProjectTreeState::new(chrome.project_body, chrome.project_filter);
@@ -116,6 +119,7 @@ impl Application for App {
             next_load_token: 1,
             open_dialog: false,
             open_dialog_path: String::new(),
+            ref_ui: RefUi::new(ref_picker),
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -153,6 +157,7 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(message) => self.handle_tree_message(ui, message),
+            Msg::Ref(message) => self.handle_ref_message(ui, message),
         }
     }
 
@@ -354,6 +359,7 @@ impl App {
         let load_ms = open.load_ms;
         let path = open.path.to_string_lossy().into_owned();
         self.open = Some(open);
+        self.ref_project_loaded(ui);
 
         self.tree_project_loaded(ui);
         dock::set_problems_rows(ui, self.problems_list, &problems);
@@ -431,6 +437,7 @@ impl App {
         }
         self.pending_load = None;
         self.discard_documents(ui);
+        self.ref_project_closed(ui);
         self.open = None;
         self.tree_project_closed(ui);
         dock::set_problems_rows(ui, self.problems_list, &[]);
@@ -494,6 +501,7 @@ impl App {
                     &target,
                     &open.project,
                     &open.refs,
+                    self.ref_ui.service(),
                 )
             };
             (panel, Some(editor))
@@ -529,6 +537,7 @@ impl App {
             self.refresh_window_menu(ui);
         }
         ui.activate_panel(panel);
+        self.refresh_commands(ui);
     }
 
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {
@@ -581,7 +590,12 @@ impl App {
                 let dirty = document.dirty;
                 ui.set_panel_dirty(panel, dirty);
                 if let Some(editor) = document.editor.as_ref() {
-                    record_editor::refresh_record_editor(ui, editor, &open.project);
+                    record_editor::refresh_record_editor(
+                        ui,
+                        editor,
+                        &open.project,
+                        self.ref_ui.service(),
+                    );
                 }
                 status::set_message(
                     ui,
@@ -616,7 +630,7 @@ impl App {
             return;
         };
         if let Some(editor) = document.editor.as_ref() {
-            record_editor::refresh_field(ui, editor, &open.project, path);
+            record_editor::refresh_field(ui, editor, &open.project, path, self.ref_ui.service());
         }
     }
 
@@ -629,7 +643,13 @@ impl App {
         };
         if let Some(editor) = document.editor.as_ref() {
             for path in editor.fields.keys() {
-                record_editor::refresh_field(ui, editor, &open.project, path);
+                record_editor::refresh_field(
+                    ui,
+                    editor,
+                    &open.project,
+                    path,
+                    self.ref_ui.service(),
+                );
             }
         }
     }
@@ -680,7 +700,7 @@ impl App {
         Ok(())
     }
 
-    fn apply_new_value(
+    pub(crate) fn apply_new_value(
         &mut self,
         ui: &mut Ui<Msg>,
         key: &DocKey,

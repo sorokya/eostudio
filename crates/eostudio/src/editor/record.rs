@@ -10,10 +10,11 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    Alignment, Anchors, Button, Canvas, CheckBox, Color, ComboBox, ComboStyle, Edit, Grid,
-    GridColumn, GridEdit, GroupBox, Handle, Label, Point, ScrollBox, SpinEdit, Ui,
+    Alignment, Anchors, Button, CheckBox, ComboBox, ComboStyle, Edit, Grid, GridColumn, GridEdit,
+    GroupBox, Handle, ImageView, Label, LinkLabel, ScrollBox, SpinEdit, Ui,
 };
-use eostudio_core::edit::{self, FieldPath, RecordRef, ReferenceInfo};
+use eostudio::thumbs::ThumbService;
+use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::index::{RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -21,6 +22,7 @@ use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldType, Role, Schema};
 
 use crate::documents::DocKey;
+use crate::editor::ref_field::{self, RefField};
 use crate::msg::{EditorMsg, Msg};
 
 pub const GROUP_X: i32 = 8;
@@ -56,8 +58,7 @@ pub enum FieldBinding {
         enum_name: String,
     },
     Ref {
-        canvas: Handle<Canvas<Msg>>,
-        button: Handle<Button<Msg>>,
+        field: RefField,
     },
 }
 
@@ -149,6 +150,7 @@ pub fn build_record_editor(
     target: &RecordRef,
     project: &Project,
     refs: &RefIndex,
+    thumbs: Option<&ThumbService>,
 ) -> RecordEditor {
     let mut editor = RecordEditor {
         target: target.clone(),
@@ -228,7 +230,7 @@ pub fn build_record_editor(
     // "Used by" group: reverse references pointing at this record.
     add_used_by_group(ui, scroll, refs, target, y);
 
-    refresh_record_editor(ui, &editor, project);
+    refresh_record_editor(ui, &editor, project, thumbs);
     editor
 }
 
@@ -269,22 +271,15 @@ fn add_group(
 
         match (&field.ty, field.reference.is_some()) {
             (FieldType::Int { .. }, true) => {
-                let ref_path = path.clone();
-                let canvas = ui.add(
+                let field = ref_field::build_ref_field(
+                    ui,
                     group,
-                    Canvas::new()
-                        .bounds(INPUT_X, offset, INPUT_WIDTH - 72, 21)
-                        .hint(help.clone()),
-                );
-                let button = ui.add(
-                    group,
-                    Button::new("Go to")
-                        .bounds(INPUT_X + INPUT_WIDTH - 66, offset, 66, 21)
-                        .hint(help.clone())
-                        .on_click(Msg::Editor(EditorMsg::OpenRef {
-                            doc: doc_key.clone(),
-                            path: ref_path.clone(),
-                        })),
+                    doc_key,
+                    &path,
+                    INPUT_X,
+                    offset,
+                    INPUT_WIDTH,
+                    help.clone(),
                 );
                 if let Some(unit) = unit.clone() {
                     ui.add(
@@ -292,9 +287,7 @@ fn add_group(
                         Label::new(unit).bounds(INPUT_X + INPUT_WIDTH + 8, offset + 3, 90, 14),
                     );
                 }
-                editor
-                    .fields
-                    .insert(path, FieldBinding::Ref { canvas, button });
+                editor.fields.insert(path, FieldBinding::Ref { field });
                 offset += ROW_HEIGHT;
             }
             (FieldType::Int { min, max }, false) => {
@@ -699,15 +692,30 @@ fn add_used_by_group(
         offset += 24;
     } else {
         for site in sites {
+            let icon_table = match &site.source {
+                Source::Record { table, .. } => table.as_str(),
+                Source::Attached { table, .. } => table.as_str(),
+                Source::Map { .. } => "maps",
+                Source::Quest { .. } => "quests",
+            };
             ui.add(
                 group,
-                Button::new(format_source_site(site))
-                    .bounds(FIELD_X, offset, GROUP_WIDTH - 20, 22)
+                ImageView::new(eostudio::table_icons::table_icon(icon_table)).bounds(
+                    FIELD_X,
+                    offset + 2,
+                    16,
+                    16,
+                ),
+            );
+            ui.add(
+                group,
+                LinkLabel::new(format_source_site(site))
+                    .bounds(FIELD_X + 20, offset + 2, 10, 15)
                     .on_click(Msg::Editor(EditorMsg::OpenSource {
                         source: site.source.clone(),
                     })),
             );
-            offset += 24;
+            offset += 22;
         }
     }
     let height = offset + 6;
@@ -716,9 +724,14 @@ fn add_used_by_group(
 }
 
 /// Updates every bound widget from the current project model.
-pub fn refresh_record_editor(ui: &mut Ui<Msg>, editor: &RecordEditor, project: &Project) {
+pub fn refresh_record_editor(
+    ui: &mut Ui<Msg>,
+    editor: &RecordEditor,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+) {
     for (path, binding) in &editor.fields {
-        refresh_binding(ui, &editor.target, project, path, binding);
+        refresh_binding(ui, &editor.target, project, path, binding, thumbs);
     }
     for grid in editor.grids.values() {
         refresh_grid(ui, &editor.target, project, grid);
@@ -726,9 +739,15 @@ pub fn refresh_record_editor(ui: &mut Ui<Msg>, editor: &RecordEditor, project: &
 }
 
 /// Updates only one field widget.
-pub fn refresh_field(ui: &mut Ui<Msg>, editor: &RecordEditor, project: &Project, path: &FieldPath) {
+pub fn refresh_field(
+    ui: &mut Ui<Msg>,
+    editor: &RecordEditor,
+    project: &Project,
+    path: &FieldPath,
+    thumbs: Option<&ThumbService>,
+) {
     if let Some(binding) = editor.fields.get(path) {
-        refresh_binding(ui, &editor.target, project, path, binding);
+        refresh_binding(ui, &editor.target, project, path, binding, thumbs);
     }
 }
 
@@ -750,6 +769,7 @@ fn refresh_binding(
     project: &Project,
     path: &FieldPath,
     binding: &FieldBinding,
+    thumbs: Option<&ThumbService>,
 ) {
     match binding {
         FieldBinding::IntSpin { widget } => {
@@ -799,21 +819,8 @@ fn refresh_binding(
             ui[*widget].set_items(items);
             ui[*widget].select(selected);
         }
-        FieldBinding::Ref { canvas, button } => {
-            let info = edit::reference_info(project, target, path).ok().flatten();
-            let (text, red, enabled) = match info.as_ref() {
-                Some(info) => format_ref_stub(project, info),
-                None => ("(none)".to_owned(), false, false),
-            };
-            let color = if red {
-                Color::rgb(0xb02020)
-            } else {
-                Color::rgb(0x202020)
-            };
-            ui[*canvas].draw(|drawing| {
-                drawing.text(Point::new(2, 3), text, color);
-            });
-            ui[*button].set_enabled(enabled);
+        FieldBinding::Ref { field } => {
+            ref_field::refresh_ref_field(ui, field, target, project, path, thumbs);
         }
     }
 }
@@ -937,10 +944,6 @@ fn format_ref_value(project: &Project, table: Option<&str>, value: &Value) -> (S
         Value::Int(number) => (format!("id {number}"), false, false),
         _ => ("(none)".to_owned(), false, false),
     }
-}
-
-fn format_ref_stub(project: &Project, info: &ReferenceInfo) -> (String, bool, bool) {
-    format_ref_value(project, info.table.as_deref(), &info.value)
 }
 
 fn record_exists(project: &Project, table: &str, key: &Key) -> bool {

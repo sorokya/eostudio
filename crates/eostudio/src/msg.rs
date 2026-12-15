@@ -20,6 +20,26 @@ pub enum Msg {
     Help(HelpMsg),
     Editor(EditorMsg),
     Tree(TreeMsg),
+    Ref(RefMsg),
+}
+
+/// Events from reference fields and the reusable record picker (M3 A5).
+#[derive(Debug, Clone)]
+pub enum RefMsg {
+    /// Open the picker for a reference field, optionally pre-filtered by a typed character.
+    OpenPicker {
+        doc: DocKey,
+        path: FieldPath,
+        filter: Option<String>,
+    },
+    /// The picker picked a row from the active table's entry list.
+    Picked(usize),
+    /// The picker was dismissed without a pick.
+    Cancelled,
+    /// Clear a reference to `(none)`.
+    Clear { doc: DocKey, path: FieldPath },
+    /// A background thumbnail finished decoding.
+    ThumbReady(ThumbReady),
 }
 
 /// Commands from the menus and toolbar.
