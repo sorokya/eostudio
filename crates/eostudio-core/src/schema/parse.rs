@@ -1,0 +1,1800 @@
+//! TOML deserialisation and schema validation.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use indexmap::IndexMap;
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use toml::Spanned;
+
+use super::error::{SchemaError, SchemaErrorKind, SchemaErrors, location};
+use super::model::{
+    ArrayCount, Attachment, DefaultValue, EditorHints, Encoding, EnumDef, Field, FieldRef,
+    FieldType, Header, HeaderItem, HeaderRole, Layout, LayoutItem, LengthPrefix, Role,
+    ScalarEncoding, Schema, StringLength,
+};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSchema {
+    table: Spanned<String>,
+    #[serde(default)]
+    description: Option<Spanned<String>>,
+    #[serde(default)]
+    attach_to: Option<Spanned<String>>,
+    #[serde(default)]
+    owner_field: Option<Spanned<String>>,
+    #[serde(default)]
+    enums: IndexMap<String, Spanned<IndexMap<String, Spanned<i64>>>>,
+    #[serde(default)]
+    fields: Vec<Spanned<RawField>>,
+    #[serde(default)]
+    layouts: IndexMap<String, Spanned<RawLayout>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawField {
+    name: Spanned<String>,
+    #[serde(rename = "type")]
+    kind: Spanned<String>,
+    #[serde(default)]
+    min: Option<Spanned<i64>>,
+    #[serde(default)]
+    max: Option<Spanned<i64>>,
+    #[serde(default)]
+    max_length: Option<Spanned<u32>>,
+    #[serde(default)]
+    min_items: Option<Spanned<u32>>,
+    #[serde(default)]
+    max_items: Option<Spanned<u32>>,
+    #[serde(default, rename = "enum")]
+    enum_name: Option<Spanned<String>>,
+    #[serde(default)]
+    of: Option<Spanned<RawType>>,
+    #[serde(default)]
+    fields: Option<Spanned<Vec<Spanned<RawField>>>>,
+    #[serde(default)]
+    reserved: Option<Spanned<bool>>,
+    #[serde(default)]
+    roles: Vec<Spanned<String>>,
+    #[serde(default, rename = "ref")]
+    reference: Option<Spanned<RawRef>>,
+    #[serde(default)]
+    default: Option<Spanned<toml::Value>>,
+    #[serde(default)]
+    label: Option<Spanned<String>>,
+    #[serde(default)]
+    group: Option<Spanned<String>>,
+    #[serde(default)]
+    help: Option<Spanned<String>>,
+    #[serde(default)]
+    order: Option<Spanned<i64>>,
+    #[serde(default)]
+    unit: Option<Spanned<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawType {
+    #[serde(rename = "type")]
+    kind: Spanned<String>,
+    #[serde(default)]
+    min: Option<Spanned<i64>>,
+    #[serde(default)]
+    max: Option<Spanned<i64>>,
+    #[serde(default)]
+    max_length: Option<Spanned<u32>>,
+    #[serde(default)]
+    min_items: Option<Spanned<u32>>,
+    #[serde(default)]
+    max_items: Option<Spanned<u32>>,
+    #[serde(default, rename = "enum")]
+    enum_name: Option<Spanned<String>>,
+    #[serde(default)]
+    of: Option<Box<Spanned<RawType>>>,
+    #[serde(default)]
+    fields: Option<Spanned<Vec<Spanned<RawField>>>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLayout {
+    #[serde(default)]
+    header: Option<Spanned<RawHeader>>,
+    #[serde(default)]
+    items: Vec<Spanned<RawLayoutItem>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHeader {
+    #[serde(default)]
+    magic: Option<Spanned<String>>,
+    #[serde(default)]
+    items: Vec<Spanned<RawHeaderItem>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHeaderItem {
+    #[serde(default)]
+    name: Option<Spanned<String>>,
+    role: Spanned<String>,
+    encoding: Spanned<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLayoutItem {
+    #[serde(default)]
+    field: Option<Spanned<String>>,
+    encoding: Spanned<String>,
+    #[serde(default)]
+    prefix: Option<Spanned<String>>,
+    #[serde(default)]
+    length: Option<Spanned<RawLength>>,
+    #[serde(default)]
+    pad: Option<Spanned<u8>>,
+    #[serde(default)]
+    count: Option<Spanned<RawCount>>,
+    #[serde(default)]
+    items: Vec<Spanned<RawLayoutItem>>,
+}
+
+#[derive(Debug, Clone)]
+enum RawRef {
+    Table(String),
+    Polymorphic {
+        by: Spanned<String>,
+        map: IndexMap<String, Spanned<String>>,
+    },
+}
+
+impl<'de> Deserialize<'de> for RawRef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawRefVisitor;
+
+        impl<'de> Visitor<'de> for RawRefVisitor {
+            type Value = RawRef;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a table name string or { by = \"field\", map = { ... } }")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawRef::Table(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawRef::Table(value))
+            }
+
+            fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut by: Option<Spanned<String>> = None;
+                let mut map: Option<IndexMap<String, Spanned<String>>> = None;
+                while let Some(key) = access.next_key::<String>()? {
+                    match key.as_str() {
+                        "by" => {
+                            if by.is_some() {
+                                return Err(de::Error::duplicate_field("by"));
+                            }
+                            by = Some(access.next_value()?);
+                        }
+                        "map" => {
+                            if map.is_some() {
+                                return Err(de::Error::duplicate_field("map"));
+                            }
+                            map = Some(access.next_value()?);
+                        }
+                        other => {
+                            return Err(de::Error::unknown_field(other, &["by", "map"]));
+                        }
+                    }
+                }
+                let by = by.ok_or_else(|| de::Error::missing_field("by"))?;
+                let map = map.ok_or_else(|| de::Error::missing_field("map"))?;
+                Ok(RawRef::Polymorphic { by, map })
+            }
+        }
+
+        deserializer.deserialize_any(RawRefVisitor)
+    }
+}
+
+#[derive(Debug, Clone)]
+enum RawLength {
+    Fixed(u32),
+    Name(String),
+}
+
+impl<'de> Deserialize<'de> for RawLength {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawLengthVisitor;
+
+        impl Visitor<'_> for RawLengthVisitor {
+            type Value = RawLength;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a fixed length integer or a length item name string")
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                let length = u32::try_from(value)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Signed(value), &self))?;
+                Ok(RawLength::Fixed(length))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                let length = u32::try_from(value)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Unsigned(value), &self))?;
+                Ok(RawLength::Fixed(length))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawLength::Name(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawLength::Name(value))
+            }
+        }
+
+        deserializer.deserialize_any(RawLengthVisitor)
+    }
+}
+
+#[derive(Debug, Clone)]
+enum RawCount {
+    Fixed(u32),
+    Length(String),
+}
+
+impl<'de> Deserialize<'de> for RawCount {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawCountVisitor;
+
+        impl Visitor<'_> for RawCountVisitor {
+            type Value = RawCount;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a fixed count integer or a length item name string")
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                let count = u32::try_from(value)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Signed(value), &self))?;
+                Ok(RawCount::Fixed(count))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                let count = u32::try_from(value)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Unsigned(value), &self))?;
+                Ok(RawCount::Fixed(count))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawCount::Length(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawCount::Length(value))
+            }
+        }
+
+        deserializer.deserialize_any(RawCountVisitor)
+    }
+}
+
+pub(crate) fn parse_schema(
+    file: &str,
+    source: &str,
+    known_tables: &[&str],
+) -> Result<Schema, SchemaErrors> {
+    let raw = match toml::from_str::<RawSchema>(source) {
+        Ok(raw) => raw,
+        Err(error) => {
+            let (line, column) = match error.span() {
+                Some(span) => {
+                    let (line, column) = location(source, span.start);
+                    (Some(line), Some(column))
+                }
+                None => (None, None),
+            };
+            let error = SchemaError {
+                file: file.to_owned(),
+                line,
+                column,
+                path: String::new(),
+                kind: SchemaErrorKind::Toml {
+                    message: error.message().to_owned(),
+                },
+            };
+            return Err(SchemaErrors(vec![error]));
+        }
+    };
+
+    let mut validator = Validator {
+        file: file.to_owned(),
+        source,
+        known_tables,
+        errors: Vec::new(),
+    };
+    let schema = validator.build(raw);
+    if validator.errors.is_empty() {
+        Ok(schema)
+    } else {
+        Err(SchemaErrors(validator.errors))
+    }
+}
+
+struct Validator<'a> {
+    file: String,
+    source: &'a str,
+    known_tables: &'a [&'a str],
+    errors: Vec<SchemaError>,
+}
+
+struct TypeParts<'a> {
+    kind: &'a Spanned<String>,
+    min: Option<&'a Spanned<i64>>,
+    max: Option<&'a Spanned<i64>>,
+    max_length: Option<&'a Spanned<u32>>,
+    min_items: Option<&'a Spanned<u32>>,
+    max_items: Option<&'a Spanned<u32>>,
+    enum_name: Option<&'a Spanned<String>>,
+    of: Option<&'a Spanned<RawType>>,
+    fields: Option<&'a Spanned<Vec<Spanned<RawField>>>>,
+}
+
+impl<'a> Validator<'a> {
+    fn error(&mut self, span: Range<usize>, path: impl Into<String>, kind: SchemaErrorKind) {
+        let (line, column) = location(self.source, span.start);
+        self.errors.push(SchemaError {
+            file: self.file.clone(),
+            line: Some(line),
+            column: Some(column),
+            path: path.into(),
+            kind,
+        });
+    }
+
+    fn build(&mut self, raw: RawSchema) -> Schema {
+        let mut enums = IndexMap::new();
+        for (name, spanned_values) in raw.enums {
+            let mut values = IndexMap::new();
+            for (variant, value) in spanned_values.into_inner() {
+                values.insert(variant, value.into_inner());
+            }
+            enums.insert(name, EnumDef { values });
+        }
+
+        let fields = self.build_fields(&raw.fields, "fields", &enums);
+
+        let mut attach_to = None;
+        if let Some(target) = &raw.attach_to {
+            let table = target.get_ref().clone();
+            if !self.known_tables.contains(&table.as_str()) {
+                self.error(
+                    target.span(),
+                    "attach_to",
+                    SchemaErrorKind::UnknownTable {
+                        table: table.clone(),
+                    },
+                );
+            }
+            let owner_field = if let Some(owner) = &raw.owner_field {
+                let name = owner.get_ref().clone();
+                match fields.iter().find(|field| field.name == name) {
+                    Some(field) => {
+                        if !matches!(field.ty, FieldType::Int { .. }) {
+                            self.error(
+                                owner.span(),
+                                "owner_field",
+                                SchemaErrorKind::OwnerFieldNotInt {
+                                    field: name.clone(),
+                                },
+                            );
+                        }
+                    }
+                    None => {
+                        self.error(
+                            owner.span(),
+                            "owner_field",
+                            SchemaErrorKind::MissingField {
+                                field: name.clone(),
+                            },
+                        );
+                    }
+                }
+                name
+            } else {
+                match fields.iter().find(|field| field.role(&Role::Owner)) {
+                    Some(field) => {
+                        if !matches!(field.ty, FieldType::Int { .. }) {
+                            self.error(
+                                target.span(),
+                                "attach_to",
+                                SchemaErrorKind::OwnerFieldNotInt {
+                                    field: field.name.clone(),
+                                },
+                            );
+                        }
+                        field.name.clone()
+                    }
+                    None => {
+                        self.error(
+                            target.span(),
+                            "attach_to",
+                            SchemaErrorKind::MissingOwnerField,
+                        );
+                        String::new()
+                    }
+                }
+            };
+            attach_to = Some(Attachment { table, owner_field });
+        } else if let Some(owner) = &raw.owner_field {
+            self.error(
+                owner.span(),
+                "owner_field",
+                SchemaErrorKind::InvalidLayout {
+                    message: "owner_field is only valid together with attach_to".to_owned(),
+                },
+            );
+        }
+
+        let mut layouts = IndexMap::new();
+        for (format, raw_layout) in &raw.layouts {
+            let layout = self.build_layout(format, raw_layout, &fields, &enums);
+            layouts.insert(format.clone(), layout);
+        }
+
+        Schema {
+            table: raw.table.into_inner(),
+            description: raw.description.map(|value| value.into_inner()),
+            attach_to,
+            enums,
+            fields,
+            layouts,
+        }
+    }
+
+    fn build_fields(
+        &mut self,
+        raw_fields: &[Spanned<RawField>],
+        path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Vec<Field> {
+        let mut fields = Vec::new();
+        let mut seen = HashSet::new();
+
+        for spanned in raw_fields {
+            let raw = &spanned.get_ref();
+            let name = raw.name.get_ref().clone();
+            let field_path = format!("{path}.{name}");
+            if !seen.insert(name.clone()) {
+                self.error(
+                    raw.name.span(),
+                    field_path.clone(),
+                    SchemaErrorKind::DuplicateField { name: name.clone() },
+                );
+            }
+
+            let ty = self.build_type_from_field(raw, &field_path, enums);
+            let mut roles = Vec::new();
+            for (index, role_span) in raw.roles.iter().enumerate() {
+                match Role::parse(role_span.get_ref()) {
+                    Some(role) => roles.push(role),
+                    None => self.error(
+                        role_span.span(),
+                        format!("{field_path}.roles[{index}]"),
+                        SchemaErrorKind::UnknownRole {
+                            role: role_span.get_ref().clone(),
+                        },
+                    ),
+                }
+            }
+
+            let default = match (&ty, &raw.default) {
+                (Some(ty), Some(default)) => {
+                    self.convert_default(ty, default.get_ref(), default.span(), &field_path, enums)
+                }
+                _ => None,
+            };
+
+            fields.push(Field {
+                name,
+                ty: ty.unwrap_or(FieldType::Bool),
+                reserved: raw.reserved.as_ref().is_some_and(|value| *value.get_ref()),
+                roles,
+                reference: None,
+                hints: EditorHints {
+                    label: raw.label.as_ref().map(|value| value.get_ref().clone()),
+                    group: raw.group.as_ref().map(|value| value.get_ref().clone()),
+                    help: raw.help.as_ref().map(|value| value.get_ref().clone()),
+                    order: raw.order.as_ref().map(|value| *value.get_ref()),
+                    unit: raw.unit.as_ref().map(|value| value.get_ref().clone()),
+                },
+                default,
+                span: Some(raw.name.span()),
+            });
+        }
+
+        for (index, spanned) in raw_fields.iter().enumerate() {
+            if let Some(spanned_ref) = &spanned.get_ref().reference {
+                let Some(field) = fields.get(index) else {
+                    continue;
+                };
+                let path = format!("{path}.{}.ref", field.name);
+                let reference = self.validate_ref(
+                    spanned_ref.get_ref(),
+                    spanned_ref.span(),
+                    &fields,
+                    enums,
+                    &path,
+                );
+                if let Some(field) = fields.get_mut(index) {
+                    field.reference = reference;
+                }
+            }
+        }
+
+        fields
+    }
+
+    fn build_type_from_field(
+        &mut self,
+        raw: &RawField,
+        path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Option<FieldType> {
+        let parts = TypeParts {
+            kind: &raw.kind,
+            min: raw.min.as_ref(),
+            max: raw.max.as_ref(),
+            max_length: raw.max_length.as_ref(),
+            min_items: raw.min_items.as_ref(),
+            max_items: raw.max_items.as_ref(),
+            enum_name: raw.enum_name.as_ref(),
+            of: raw.of.as_ref(),
+            fields: raw.fields.as_ref(),
+        };
+        self.build_type(parts, path, enums)
+    }
+
+    fn build_type_from_raw_type(
+        &mut self,
+        raw: &RawType,
+        path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Option<FieldType> {
+        let parts = TypeParts {
+            kind: &raw.kind,
+            min: raw.min.as_ref(),
+            max: raw.max.as_ref(),
+            max_length: raw.max_length.as_ref(),
+            min_items: raw.min_items.as_ref(),
+            max_items: raw.max_items.as_ref(),
+            enum_name: raw.enum_name.as_ref(),
+            of: raw.of.as_deref(),
+            fields: raw.fields.as_ref(),
+        };
+        self.build_type(parts, path, enums)
+    }
+
+    fn build_type(
+        &mut self,
+        parts: TypeParts<'_>,
+        path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Option<FieldType> {
+        match parts.kind.get_ref().as_str() {
+            "int" => {
+                let (Some(min), Some(max)) = (parts.min, parts.max) else {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: "int field requires both min and max".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                if min.get_ref() > max.get_ref() {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: format!(
+                                "int field min {} is greater than max {}",
+                                min.get_ref(),
+                                max.get_ref()
+                            ),
+                        },
+                    );
+                    return None;
+                }
+                Some(FieldType::Int {
+                    min: *min.get_ref(),
+                    max: *max.get_ref(),
+                })
+            }
+            "string" => {
+                let Some(max_length) = parts.max_length else {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: "string field requires max_length".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                Some(FieldType::String {
+                    max_length: *max_length.get_ref(),
+                })
+            }
+            "bool" => Some(FieldType::Bool),
+            "enum" => {
+                let Some(enum_name) = parts.enum_name else {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: "enum field requires `enum = \"<name>\"`".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                if !enums.contains_key(enum_name.get_ref()) {
+                    self.error(
+                        enum_name.span(),
+                        format!("{path}.enum"),
+                        SchemaErrorKind::UnknownEnum {
+                            name: enum_name.get_ref().clone(),
+                        },
+                    );
+                }
+                Some(FieldType::Enum {
+                    name: enum_name.get_ref().clone(),
+                })
+            }
+            "list" => {
+                let Some(of) = parts.of else {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: "list field requires `of = { type = ... }`".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let (Some(min_items), Some(max_items)) = (parts.min_items, parts.max_items) else {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: "list field requires both min_items and max_items".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                if min_items.get_ref() > max_items.get_ref() {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: format!(
+                                "list field min_items {} is greater than max_items {}",
+                                min_items.get_ref(),
+                                max_items.get_ref()
+                            ),
+                        },
+                    );
+                    return None;
+                }
+                let element =
+                    self.build_type_from_raw_type(of.get_ref(), &format!("{path}.of"), enums)?;
+                Some(FieldType::List {
+                    item: Box::new(element),
+                    min_items: *min_items.get_ref(),
+                    max_items: *max_items.get_ref(),
+                })
+            }
+            "struct" => {
+                let Some(fields) = parts.fields else {
+                    self.error(
+                        parts.kind.span(),
+                        path,
+                        SchemaErrorKind::InvalidType {
+                            message: "struct field requires `fields = [...]`".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let nested = self.build_fields(fields.get_ref(), &format!("{path}.fields"), enums);
+                Some(FieldType::Struct(nested))
+            }
+            other => {
+                self.error(
+                    parts.kind.span(),
+                    path,
+                    SchemaErrorKind::InvalidType {
+                        message: format!("unknown field type `{other}`"),
+                    },
+                );
+                None
+            }
+        }
+    }
+
+    fn validate_ref(
+        &mut self,
+        raw: &RawRef,
+        span: Range<usize>,
+        scope_fields: &[Field],
+        enums: &IndexMap<String, EnumDef>,
+        path: &str,
+    ) -> Option<FieldRef> {
+        match raw {
+            RawRef::Table(table) => {
+                if !self.known_tables.contains(&table.as_str()) {
+                    self.error(
+                        span,
+                        path,
+                        SchemaErrorKind::UnknownTable {
+                            table: table.clone(),
+                        },
+                    );
+                }
+                Some(FieldRef::Table(table.clone()))
+            }
+            RawRef::Polymorphic { by, map } => {
+                let enum_name = match scope_fields
+                    .iter()
+                    .find(|field| field.name == by.get_ref().as_str())
+                {
+                    Some(field) => match &field.ty {
+                        FieldType::Enum { name } => Some(name.clone()),
+                        _ => {
+                            self.error(
+                                by.span(),
+                                format!("{path}.by"),
+                                SchemaErrorKind::RefByNotEnum {
+                                    field: by.get_ref().clone(),
+                                },
+                            );
+                            None
+                        }
+                    },
+                    None => {
+                        self.error(
+                            by.span(),
+                            format!("{path}.by"),
+                            SchemaErrorKind::RefByNotEnum {
+                                field: by.get_ref().clone(),
+                            },
+                        );
+                        None
+                    }
+                };
+
+                let mut out_map = IndexMap::new();
+                for (key, target) in map {
+                    if let Some(enum_name) = &enum_name
+                        && let Some(definition) = enums.get(enum_name)
+                        && !definition.values.contains_key(key)
+                    {
+                        self.error(
+                            target.span(),
+                            format!("{path}.map.{key}"),
+                            SchemaErrorKind::RefMapUnknownValue {
+                                value: key.clone(),
+                                enum_name: enum_name.clone(),
+                            },
+                        );
+                    }
+                    if !self.known_tables.contains(&target.get_ref().as_str()) {
+                        self.error(
+                            target.span(),
+                            format!("{path}.map.{key}"),
+                            SchemaErrorKind::UnknownTable {
+                                table: target.get_ref().clone(),
+                            },
+                        );
+                    }
+                    out_map.insert(key.clone(), target.get_ref().clone());
+                }
+                Some(FieldRef::Polymorphic {
+                    by: by.get_ref().clone(),
+                    map: out_map,
+                })
+            }
+        }
+    }
+
+    fn convert_default(
+        &mut self,
+        ty: &FieldType,
+        value: &toml::Value,
+        span: Range<usize>,
+        path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Option<DefaultValue> {
+        match ty {
+            FieldType::Int { min, max } => match value {
+                toml::Value::Integer(int) => {
+                    if int < min || int > max {
+                        self.error(
+                            span,
+                            path,
+                            SchemaErrorKind::InvalidDefault {
+                                field: path.to_owned(),
+                                message: format!("{int} is outside {min}..={max}"),
+                            },
+                        );
+                        None
+                    } else {
+                        Some(DefaultValue::Int(*int))
+                    }
+                }
+                other => {
+                    self.default_type_error(path, span, other, "integer");
+                    None
+                }
+            },
+            FieldType::String { max_length } => match value {
+                toml::Value::String(string) => {
+                    if string.len() > *max_length as usize {
+                        self.error(
+                            span,
+                            path,
+                            SchemaErrorKind::InvalidDefault {
+                                field: path.to_owned(),
+                                message: format!(
+                                    "string length {} exceeds max_length {max_length}",
+                                    string.len()
+                                ),
+                            },
+                        );
+                        None
+                    } else {
+                        Some(DefaultValue::String(string.clone()))
+                    }
+                }
+                other => {
+                    self.default_type_error(path, span, other, "string");
+                    None
+                }
+            },
+            FieldType::Bool => match value {
+                toml::Value::Boolean(boolean) => Some(DefaultValue::Bool(*boolean)),
+                other => {
+                    self.default_type_error(path, span, other, "boolean");
+                    None
+                }
+            },
+            FieldType::Enum { name } => match value {
+                toml::Value::String(variant) => {
+                    let definition = enums.get(name)?;
+                    if definition.values.contains_key(variant) {
+                        Some(DefaultValue::Enum(variant.clone()))
+                    } else {
+                        self.error(
+                            span,
+                            path,
+                            SchemaErrorKind::InvalidDefault {
+                                field: path.to_owned(),
+                                message: format!("`{variant}` is not a value of enum `{name}`"),
+                            },
+                        );
+                        None
+                    }
+                }
+                other => {
+                    self.default_type_error(path, span, other, "enum variant name string");
+                    None
+                }
+            },
+            FieldType::List { item: element, .. } => match value {
+                toml::Value::Array(values) => {
+                    let mut out = Vec::with_capacity(values.len());
+                    let mut ok = true;
+                    for (index, value) in values.iter().enumerate() {
+                        match self.convert_default(
+                            element,
+                            value,
+                            span.clone(),
+                            &format!("{path}[{index}]"),
+                            enums,
+                        ) {
+                            Some(value) => out.push(value),
+                            None => ok = false,
+                        }
+                    }
+                    ok.then_some(DefaultValue::List(out))
+                }
+                other => {
+                    self.default_type_error(path, span, other, "array");
+                    None
+                }
+            },
+            FieldType::Struct(fields) => match value {
+                toml::Value::Table(table) => {
+                    let mut out = IndexMap::new();
+                    let mut ok = true;
+                    for (key, value) in table {
+                        match fields.iter().find(|field| field.name == *key) {
+                            Some(field) => match self.convert_default(
+                                &field.ty,
+                                value,
+                                span.clone(),
+                                &format!("{path}.{key}"),
+                                enums,
+                            ) {
+                                Some(value) => {
+                                    out.insert(key.clone(), value);
+                                }
+                                None => ok = false,
+                            },
+                            None => {
+                                self.error(
+                                    span.clone(),
+                                    format!("{path}.{key}"),
+                                    SchemaErrorKind::InvalidDefault {
+                                        field: format!("{path}.{key}"),
+                                        message: format!("unknown struct field `{key}`"),
+                                    },
+                                );
+                                ok = false;
+                            }
+                        }
+                    }
+                    for field in fields {
+                        if !table.contains_key(&field.name) {
+                            self.error(
+                                span.clone(),
+                                format!("{path}.{}", field.name),
+                                SchemaErrorKind::InvalidDefault {
+                                    field: format!("{path}.{}", field.name),
+                                    message: "missing struct field in default".to_owned(),
+                                },
+                            );
+                            ok = false;
+                        }
+                    }
+                    ok.then_some(DefaultValue::Struct(out))
+                }
+                other => {
+                    self.default_type_error(path, span, other, "table");
+                    None
+                }
+            },
+        }
+    }
+
+    fn default_type_error(
+        &mut self,
+        path: &str,
+        span: Range<usize>,
+        value: &toml::Value,
+        expected: &str,
+    ) {
+        self.error(
+            span,
+            path,
+            SchemaErrorKind::InvalidDefault {
+                field: path.to_owned(),
+                message: format!("expected {expected}, found {}", value.type_str()),
+            },
+        );
+    }
+
+    fn build_layout(
+        &mut self,
+        format: &str,
+        spanned: &Spanned<RawLayout>,
+        fields: &[Field],
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Layout {
+        let raw = spanned.get_ref();
+        let base = format!("layouts.{format}");
+
+        let mut header = Header::default();
+        if let Some(raw_header) = &raw.header {
+            header.magic = raw_header
+                .get_ref()
+                .magic
+                .as_ref()
+                .map(|magic| magic.get_ref().clone());
+            for (index, item) in raw_header.get_ref().items.iter().enumerate() {
+                let path = format!("{base}.header.items[{index}]");
+                let raw_item = item.get_ref();
+                let role = match raw_item.role.get_ref().as_str() {
+                    "checksum" => Some(HeaderRole::Checksum),
+                    "record_count" => Some(HeaderRole::RecordCount),
+                    "version" => Some(HeaderRole::Version),
+                    other => {
+                        self.error(
+                            raw_item.role.span(),
+                            format!("{path}.role"),
+                            SchemaErrorKind::UnknownHeaderRole {
+                                role: other.to_owned(),
+                            },
+                        );
+                        None
+                    }
+                };
+                let encoding = ScalarEncoding::parse(raw_item.encoding.get_ref());
+                if encoding.is_none() {
+                    self.error(
+                        raw_item.encoding.span(),
+                        format!("{path}.encoding"),
+                        SchemaErrorKind::UnknownEncoding {
+                            encoding: raw_item.encoding.get_ref().clone(),
+                        },
+                    );
+                }
+                if let (Some(role), Some(encoding)) = (role, encoding) {
+                    header.items.push(HeaderItem {
+                        name: raw_item.name.as_ref().map(|name| name.get_ref().clone()),
+                        role,
+                        encoding,
+                    });
+                }
+            }
+        }
+
+        let items = self.validate_layout_items(&raw.items, fields, &format!("{base}.items"), enums);
+
+        Layout { header, items }
+    }
+
+    fn validate_layout_items(
+        &mut self,
+        raw_items: &[Spanned<RawLayoutItem>],
+        scope_fields: &[Field],
+        base_path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> Vec<LayoutItem> {
+        let mut items = Vec::new();
+        let mut positions: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, spanned) in raw_items.iter().enumerate() {
+            let raw = spanned.get_ref();
+            if raw.field.is_none()
+                && let Some(length) = &raw.length
+                && let RawLength::Name(name) = length.get_ref()
+            {
+                positions.entry(name.clone()).or_default().push(index);
+            }
+        }
+        let mut lengths = LengthScope {
+            defined: HashMap::new(),
+            positions,
+            claimed_future: HashSet::new(),
+        };
+
+        for (index, spanned) in raw_items.iter().enumerate() {
+            let raw = spanned.get_ref();
+            let path = format!("{base_path}[{index}]");
+            let item_span = layout_item_source_span(raw);
+
+            if raw.field.is_none()
+                && let Some(length) = &raw.length
+                && let RawLength::Name(name) = length.get_ref()
+            {
+                let encoding = ScalarEncoding::parse(raw.encoding.get_ref());
+                let Some(encoding) = encoding else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{path}.encoding"),
+                        SchemaErrorKind::UnknownEncoding {
+                            encoding: raw.encoding.get_ref().clone(),
+                        },
+                    );
+                    continue;
+                };
+                if !matches!(
+                    encoding,
+                    ScalarEncoding::Char
+                        | ScalarEncoding::Short
+                        | ScalarEncoding::Three
+                        | ScalarEncoding::Int
+                ) {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: format!(
+                                "length item encoding must be char, short, three or int, not `{}`",
+                                raw.encoding.get_ref()
+                            ),
+                        },
+                    );
+                    continue;
+                }
+                if raw.prefix.is_some()
+                    || raw.count.is_some()
+                    || raw.pad.is_some()
+                    || !raw.items.is_empty()
+                {
+                    self.error(
+                        item_span.clone(),
+                        path.clone(),
+                        SchemaErrorKind::InvalidLayout {
+                            message: "length item only takes `length` and `encoding`".to_owned(),
+                        },
+                    );
+                    continue;
+                }
+                if lengths.defined.contains_key(name) {
+                    self.error(
+                        length.span(),
+                        format!("{path}.length"),
+                        SchemaErrorKind::DuplicateLength { name: name.clone() },
+                    );
+                    continue;
+                }
+                let consumed = lengths.claimed_future.remove(name);
+                lengths.defined.insert(
+                    name.clone(),
+                    LengthDef {
+                        encoding,
+                        consumed,
+                        span: length.span(),
+                        path: format!("{path}.length"),
+                    },
+                );
+                items.push(LayoutItem {
+                    field: None,
+                    encoding: Encoding::Length {
+                        name: name.clone(),
+                        encoding,
+                    },
+                    span: Some(item_span),
+                });
+                continue;
+            }
+
+            let Some(field_name) = &raw.field else {
+                self.error(
+                    item_span.clone(),
+                    path,
+                    SchemaErrorKind::InvalidLayout {
+                        message: "layout item must bind to a field (only length and array element items omit it)"
+                            .to_owned(),
+                    },
+                );
+                continue;
+            };
+            let Some(field) = scope_fields
+                .iter()
+                .find(|field| field.name == field_name.get_ref().as_str())
+            else {
+                self.error(
+                    field_name.span(),
+                    format!("{path}.field"),
+                    SchemaErrorKind::MissingField {
+                        field: field_name.get_ref().clone(),
+                    },
+                );
+                continue;
+            };
+            let mut context = EncodingContext {
+                enums,
+                lengths: &mut lengths,
+                item_index: index,
+            };
+            if let Some(encoding) =
+                self.validate_encoding(raw, &field.name, &field.ty, &path, &mut context)
+            {
+                items.push(LayoutItem {
+                    field: Some(field.name.clone()),
+                    encoding,
+                    span: Some(item_span),
+                });
+            }
+        }
+
+        for (name, def) in lengths.defined {
+            if !def.consumed {
+                self.error(def.span, def.path, SchemaErrorKind::LengthUnused { name });
+            }
+        }
+
+        items
+    }
+
+    fn reference_length(
+        &mut self,
+        lengths: &mut LengthScope,
+        name: &str,
+        item_index: usize,
+        span: Range<usize>,
+        path: &str,
+    ) -> Option<ScalarEncoding> {
+        if let Some(def) = lengths.defined.get_mut(name) {
+            if def.consumed {
+                self.error(
+                    span,
+                    path,
+                    SchemaErrorKind::LengthRefUsedTwice {
+                        name: name.to_owned(),
+                    },
+                );
+                None
+            } else {
+                def.consumed = true;
+                Some(def.encoding)
+            }
+        } else if lengths
+            .positions
+            .get(name)
+            .is_some_and(|positions| positions.iter().any(|&index| index > item_index))
+        {
+            lengths.claimed_future.insert(name.to_owned());
+            self.error(
+                span,
+                path,
+                SchemaErrorKind::LengthUsedBeforeDefinition {
+                    name: name.to_owned(),
+                },
+            );
+            None
+        } else {
+            self.error(
+                span,
+                path,
+                SchemaErrorKind::LengthUndefined {
+                    name: name.to_owned(),
+                },
+            );
+            None
+        }
+    }
+
+    fn validate_encoding(
+        &mut self,
+        raw: &RawLayoutItem,
+        field_name: &str,
+        field_ty: &FieldType,
+        item_path: &str,
+        context: &mut EncodingContext<'_>,
+    ) -> Option<Encoding> {
+        let encoding_name = raw.encoding.get_ref().as_str();
+        match encoding_name {
+            "char" | "short" | "three" | "int" | "byte" => {
+                let scalar = ScalarEncoding::parse(encoding_name)?;
+                if raw.length.is_some() || raw.prefix.is_some() || raw.count.is_some() {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: format!(
+                                "`{encoding_name}` encoding does not take length, prefix or count"
+                            ),
+                        },
+                    );
+                    return None;
+                }
+                if !self.check_scalar(
+                    scalar,
+                    field_name,
+                    field_ty,
+                    raw.encoding.span(),
+                    item_path,
+                    context.enums,
+                ) {
+                    return None;
+                }
+                Some(match scalar {
+                    ScalarEncoding::Char => Encoding::Char,
+                    ScalarEncoding::Short => Encoding::Short,
+                    ScalarEncoding::Three => Encoding::Three,
+                    ScalarEncoding::Int => Encoding::Int,
+                    ScalarEncoding::Byte => Encoding::Byte,
+                })
+            }
+            "string" => {
+                let named_length = match &raw.length {
+                    Some(length) => match length.get_ref() {
+                        RawLength::Name(name) => Some((name, length.span())),
+                        RawLength::Fixed(_) => {
+                            self.error(
+                                length.span(),
+                                format!("{item_path}.length"),
+                                SchemaErrorKind::InvalidLayout {
+                                    message: "string `length` must name a length item; use fixed_string for a fixed width"
+                                        .to_owned(),
+                                },
+                            );
+                            return None;
+                        }
+                    },
+                    None => None,
+                };
+                let length = match (&raw.prefix, named_length) {
+                    (Some(_), Some(_)) => {
+                        self.error(
+                            raw.encoding.span(),
+                            format!("{item_path}.encoding"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "string takes either `prefix` or `length`, not both"
+                                    .to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                    (None, None) => {
+                        self.error(
+                            raw.encoding.span(),
+                            format!("{item_path}.encoding"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "string encoding requires `prefix = \"char\" | \"short\"` or `length = \"<length item>\"`"
+                                    .to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                    (Some(prefix_span), None) => {
+                        let Some(prefix) = LengthPrefix::parse(prefix_span.get_ref()) else {
+                            self.error(
+                                prefix_span.span(),
+                                format!("{item_path}.prefix"),
+                                SchemaErrorKind::UnknownPrefix {
+                                    prefix: prefix_span.get_ref().clone(),
+                                },
+                            );
+                            return None;
+                        };
+                        StringLength::Prefix(prefix)
+                    }
+                    (None, Some((name, length_span))) => {
+                        let resolved = self.reference_length(
+                            context.lengths,
+                            name,
+                            context.item_index,
+                            length_span,
+                            &format!("{item_path}.length"),
+                        );
+                        if let Some(encoding) = resolved {
+                            let FieldType::String { max_length } = field_ty else {
+                                self.error(
+                                    raw.encoding.span(),
+                                    format!("{item_path}.encoding"),
+                                    SchemaErrorKind::IncompatibleEncoding {
+                                        field: field_name.to_owned(),
+                                        field_type: field_ty.kind_name().to_owned(),
+                                        encoding: Encoding::Length {
+                                            name: name.clone(),
+                                            encoding,
+                                        }
+                                        .name(),
+                                    },
+                                );
+                                return None;
+                            };
+                            let max_bytes = encoding.max_value();
+                            if i64::from(*max_length) > max_bytes {
+                                self.error(
+                                    raw.encoding.span(),
+                                    format!("{item_path}.encoding"),
+                                    SchemaErrorKind::StringTooLongForEncoding {
+                                        field: field_name.to_owned(),
+                                        max_length: *max_length,
+                                        encoding: format!("length `{name}` ({})", encoding.name()),
+                                        max_bytes,
+                                    },
+                                );
+                                return None;
+                            }
+                        } else if !matches!(field_ty, FieldType::String { .. }) {
+                            self.error(
+                                raw.encoding.span(),
+                                format!("{item_path}.encoding"),
+                                SchemaErrorKind::IncompatibleEncoding {
+                                    field: field_name.to_owned(),
+                                    field_type: field_ty.kind_name().to_owned(),
+                                    encoding: format!("string(length `{name}`)"),
+                                },
+                            );
+                            return None;
+                        }
+                        StringLength::Length(name.clone())
+                    }
+                };
+
+                if let StringLength::Prefix(prefix) = &length {
+                    let FieldType::String { max_length } = field_ty else {
+                        self.error(
+                            raw.encoding.span(),
+                            format!("{item_path}.encoding"),
+                            SchemaErrorKind::IncompatibleEncoding {
+                                field: field_name.to_owned(),
+                                field_type: field_ty.kind_name().to_owned(),
+                                encoding: format!("string({})", prefix.name()),
+                            },
+                        );
+                        return None;
+                    };
+                    let max_bytes = prefix.max_length();
+                    if i64::from(*max_length) > max_bytes {
+                        self.error(
+                            raw.encoding.span(),
+                            format!("{item_path}.encoding"),
+                            SchemaErrorKind::StringTooLongForEncoding {
+                                field: field_name.to_owned(),
+                                max_length: *max_length,
+                                encoding: format!("string({})", prefix.name()),
+                                max_bytes,
+                            },
+                        );
+                        return None;
+                    }
+                }
+                Some(Encoding::String { length })
+            }
+            "fixed_string" => {
+                let length = match &raw.length {
+                    Some(length_span) => match length_span.get_ref() {
+                        RawLength::Fixed(length) => *length,
+                        RawLength::Name(_) => {
+                            self.error(
+                                length_span.span(),
+                                format!("{item_path}.length"),
+                                SchemaErrorKind::InvalidLayout {
+                                    message: "fixed_string requires an integer `length`".to_owned(),
+                                },
+                            );
+                            return None;
+                        }
+                    },
+                    None => {
+                        self.error(
+                            raw.encoding.span(),
+                            format!("{item_path}.encoding"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "fixed_string encoding requires `length = <n>`".to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                };
+                let pad = raw.pad.as_ref().map_or(0, |pad| *pad.get_ref());
+                let FieldType::String { max_length } = field_ty else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::IncompatibleEncoding {
+                            field: field_name.to_owned(),
+                            field_type: field_ty.kind_name().to_owned(),
+                            encoding: format!("fixed_string({length})"),
+                        },
+                    );
+                    return None;
+                };
+                if i64::from(*max_length) > i64::from(length) {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::StringTooLongForEncoding {
+                            field: field_name.to_owned(),
+                            max_length: *max_length,
+                            encoding: format!("fixed_string({length})"),
+                            max_bytes: i64::from(length),
+                        },
+                    );
+                    return None;
+                }
+                Some(Encoding::FixedString { length, pad })
+            }
+            "array" => {
+                let FieldType::List {
+                    item: element_ty,
+                    min_items,
+                    max_items,
+                } = field_ty
+                else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::IncompatibleEncoding {
+                            field: field_name.to_owned(),
+                            field_type: field_ty.kind_name().to_owned(),
+                            encoding: "array".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let Some(count_span) = &raw.count else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: "array encoding requires `count = <n> | \"<length item>\"`"
+                                .to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let count = match count_span.get_ref() {
+                    RawCount::Fixed(count) => {
+                        if *min_items != *count || *max_items != *count {
+                            self.error(
+                                count_span.span(),
+                                format!("{item_path}.count"),
+                                SchemaErrorKind::FixedArrayCountMismatch {
+                                    field: field_name.to_owned(),
+                                    count: *count,
+                                    min_items: *min_items,
+                                    max_items: *max_items,
+                                },
+                            );
+                        }
+                        ArrayCount::Fixed(*count)
+                    }
+                    RawCount::Length(name) => {
+                        let resolved = self.reference_length(
+                            context.lengths,
+                            name,
+                            context.item_index,
+                            count_span.span(),
+                            &format!("{item_path}.count"),
+                        );
+                        if let Some(encoding) = resolved {
+                            let max_items_enc = encoding.max_value();
+                            if i64::from(*max_items) > max_items_enc {
+                                self.error(
+                                    count_span.span(),
+                                    format!("{item_path}.count"),
+                                    SchemaErrorKind::ListTooLongForEncoding {
+                                        field: field_name.to_owned(),
+                                        max_items: *max_items,
+                                        encoding: format!("length `{name}` ({})", encoding.name()),
+                                        max_items_enc,
+                                    },
+                                );
+                            }
+                        }
+                        ArrayCount::Length(name.clone())
+                    }
+                };
+
+                let items = match element_ty.as_ref() {
+                    FieldType::Struct(subfields) => {
+                        if raw.items.len() == 1
+                            && raw
+                                .items
+                                .first()
+                                .is_some_and(|item| item.get_ref().field.is_none())
+                        {
+                            let child = raw.items.first()?;
+                            let child_path = format!("{item_path}.items[0]");
+                            let encoding = self.validate_encoding(
+                                child.get_ref(),
+                                field_name,
+                                element_ty,
+                                &child_path,
+                                context,
+                            )?;
+                            vec![LayoutItem {
+                                field: None,
+                                encoding,
+                                span: Some(layout_item_source_span(child.get_ref())),
+                            }]
+                        } else {
+                            self.validate_layout_items(
+                                &raw.items,
+                                subfields,
+                                &format!("{item_path}.items"),
+                                context.enums,
+                            )
+                        }
+                    }
+                    _ => {
+                        let child = match raw.items.as_slice() {
+                            [child] if child.get_ref().field.is_none() => child,
+                            _ => {
+                                self.error(
+                                    raw.encoding.span(),
+                                    format!("{item_path}.items"),
+                                    SchemaErrorKind::InvalidLayout {
+                                        message:
+                                            "an array of non-struct elements needs exactly one unbound element item"
+                                                .to_owned(),
+                                    },
+                                );
+                                return None;
+                            }
+                        };
+                        let child_path = format!("{item_path}.items[0]");
+                        let encoding = self.validate_encoding(
+                            child.get_ref(),
+                            field_name,
+                            element_ty,
+                            &child_path,
+                            context,
+                        )?;
+                        vec![LayoutItem {
+                            field: None,
+                            encoding,
+                            span: Some(layout_item_source_span(child.get_ref())),
+                        }]
+                    }
+                };
+                Some(Encoding::Array { count, items })
+            }
+            "struct" => {
+                let FieldType::Struct(subfields) = field_ty else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::IncompatibleEncoding {
+                            field: field_name.to_owned(),
+                            field_type: field_ty.kind_name().to_owned(),
+                            encoding: "struct".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let items = self.validate_layout_items(
+                    &raw.items,
+                    subfields,
+                    &format!("{item_path}.items"),
+                    context.enums,
+                );
+                Some(Encoding::Struct { items })
+            }
+            other => {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{item_path}.encoding"),
+                    SchemaErrorKind::UnknownEncoding {
+                        encoding: other.to_owned(),
+                    },
+                );
+                None
+            }
+        }
+    }
+
+    fn check_scalar(
+        &mut self,
+        encoding: ScalarEncoding,
+        field_name: &str,
+        field_ty: &FieldType,
+        span: Range<usize>,
+        item_path: &str,
+        enums: &IndexMap<String, EnumDef>,
+    ) -> bool {
+        let enc_min = 0;
+        let enc_max = encoding.max_value();
+        match field_ty {
+            FieldType::Int { min, max } => {
+                if *min < enc_min || *max > enc_max {
+                    self.error(
+                        span,
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::BoundExceedsEncoding {
+                            field: field_name.to_owned(),
+                            encoding: encoding.name().to_owned(),
+                            min: *min,
+                            max: *max,
+                            enc_min,
+                            enc_max,
+                        },
+                    );
+                    false
+                } else {
+                    true
+                }
+            }
+            FieldType::Bool => true,
+            FieldType::Enum { name } => {
+                if let Some(definition) = enums.get(name) {
+                    for value in definition.values.values() {
+                        if *value < enc_min || *value > enc_max {
+                            self.error(
+                                span.clone(),
+                                format!("{item_path}.encoding"),
+                                SchemaErrorKind::EnumValueExceedsEncoding {
+                                    field: field_name.to_owned(),
+                                    enum_name: name.clone(),
+                                    value: *value,
+                                    encoding: encoding.name().to_owned(),
+                                    enc_min,
+                                    enc_max,
+                                },
+                            );
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            other => {
+                self.error(
+                    span,
+                    format!("{item_path}.encoding"),
+                    SchemaErrorKind::IncompatibleEncoding {
+                        field: field_name.to_owned(),
+                        field_type: other.kind_name().to_owned(),
+                        encoding: encoding.name().to_owned(),
+                    },
+                );
+                false
+            }
+        }
+    }
+}
+
+fn layout_item_source_span(raw: &RawLayoutItem) -> Range<usize> {
+    raw.field
+        .as_ref()
+        .map(|field| field.span())
+        .or_else(|| raw.length.as_ref().map(|length| length.span()))
+        .unwrap_or_else(|| raw.encoding.span())
+}
+
+struct LengthDef {
+    encoding: ScalarEncoding,
+    consumed: bool,
+    span: Range<usize>,
+    path: String,
+}
+
+struct LengthScope {
+    defined: HashMap<String, LengthDef>,
+    positions: HashMap<String, Vec<usize>>,
+    claimed_future: HashSet<String>,
+}
+
+struct EncodingContext<'a> {
+    enums: &'a IndexMap<String, EnumDef>,
+    lengths: &'a mut LengthScope,
+    item_index: usize,
+}

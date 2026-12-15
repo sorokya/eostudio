@@ -1,0 +1,516 @@
+//! Data types for EO Studio record schemas (DESIGN.md §4.8, D23).
+
+use std::fmt;
+use std::ops::Range;
+
+use indexmap::IndexMap;
+
+/// Largest value an EO char (1-byte EO number) can carry.
+///
+/// `eolib` 3.4.0 `src/data/mod.rs:3-12` defines `CHAR_MAX = 253` (and likewise
+/// `SHORT_MAX`, `THREE_MAX`, `INT_MAX`); the largest *valid* value is
+/// `TYPE_MAX - 1`, as `eo-protocol/docs/encoding.md` notes ("The largest valid
+/// value for each type is `TYPE_MAX - 1`").
+pub const EO_CHAR_MAX: i64 = 252;
+/// Largest value an EO short (2-byte EO number) can carry.
+pub const EO_SHORT_MAX: i64 = 64_008;
+/// Largest value an EO three (3-byte EO number) can carry.
+pub const EO_THREE_MAX: i64 = 16_194_276;
+/// Largest value an EO int (4-byte EO number) can carry.
+pub const EO_INT_MAX: i64 = 4_097_152_080;
+/// Largest value a raw `byte` encoding can carry.
+pub const BYTE_MAX: i64 = 255;
+
+/// A parsed and validated record schema (`schema/<table>.toml`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Schema {
+    /// Table name, e.g. `shops`.
+    pub table: String,
+    /// Optional free-form description.
+    pub description: Option<String>,
+    /// Present when this table's records are stored inside another table's records.
+    pub attach_to: Option<Attachment>,
+    /// Named enums, in declaration order.
+    pub enums: IndexMap<String, EnumDef>,
+    /// Fields in canonical record order.
+    pub fields: Vec<Field>,
+    /// Layouts keyed by file-format name (`vanilla`, `deep`, ...).
+    pub layouts: IndexMap<String, Layout>,
+}
+
+impl Schema {
+    /// Parses and validates a schema file.
+    ///
+    /// `file` is used only for error messages (for example `schema/shops.toml`).
+    /// `known_tables` is the list of tables a `ref` or `attach_to` may name.
+    ///
+    /// All validation errors are returned together in [`SchemaErrors`].
+    pub fn parse(
+        file: &str,
+        source: &str,
+        known_tables: &[&str],
+    ) -> Result<Self, crate::schema::SchemaErrors> {
+        crate::schema::parse::parse_schema(file, source, known_tables)
+    }
+
+    /// Looks up a top-level field by name.
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|field| field.name == name)
+    }
+
+    /// Looks up a layout by format name.
+    pub fn layout(&self, format: &str) -> Option<&Layout> {
+        self.layouts.get(format)
+    }
+
+    /// Looks up an enum by name.
+    pub fn enum_def(&self, name: &str) -> Option<&EnumDef> {
+        self.enums.get(name)
+    }
+}
+
+/// An attached table stored inside records of the owning table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    /// Owning table name, e.g. `npcs`.
+    pub table: String,
+    /// Field in this schema that holds the owning record's numeric id
+    /// (for example `npc_id` in drops).
+    pub owner_field: String,
+}
+
+/// A named enum: variant name to integer value, in declaration order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EnumDef {
+    pub values: IndexMap<String, i64>,
+}
+
+impl EnumDef {
+    /// Returns the numeric value of a variant name.
+    pub fn value(&self, name: &str) -> Option<i64> {
+        self.values.get(name).copied()
+    }
+
+    /// Returns the variant name for a numeric value.
+    pub fn variant(&self, value: i64) -> Option<&str> {
+        self.values
+            .iter()
+            .find_map(|(name, candidate)| (*candidate == value).then_some(name.as_str()))
+    }
+}
+
+/// A field in the canonical record model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    pub ty: FieldType,
+    /// Hidden in the editor and preserved across edits and round trips.
+    pub reserved: bool,
+    pub roles: Vec<Role>,
+    pub reference: Option<FieldRef>,
+    pub hints: EditorHints,
+    pub default: Option<DefaultValue>,
+    /// Byte range of this field's TOML table in the source document, kept for
+    /// editor diagnostics and navigation.
+    pub span: Option<Range<usize>>,
+}
+
+impl Field {
+    pub fn role(&self, wanted: &Role) -> bool {
+        self.roles.iter().any(|role| role == wanted)
+    }
+}
+
+/// A field's value type, independent of its binary layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldType {
+    Int {
+        min: i64,
+        max: i64,
+    },
+    String {
+        max_length: u32,
+    },
+    Bool,
+    Enum {
+        name: String,
+    },
+    /// A list; the element type may be a primitive or a [`FieldType::Struct`].
+    List {
+        item: Box<FieldType>,
+        min_items: u32,
+        max_items: u32,
+    },
+    /// A nested struct whose fields are themselves full schema fields.
+    Struct(Vec<Field>),
+}
+
+impl FieldType {
+    /// Short human-readable name used in diagnostics.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Int { .. } => "int",
+            Self::String { .. } => "string",
+            Self::Bool => "bool",
+            Self::Enum { .. } => "enum",
+            Self::List { .. } => "list",
+            Self::Struct(_) => "struct",
+        }
+    }
+}
+
+/// A schema field role (DESIGN.md §4.8).
+///
+/// The complete known set lives in [`ROLE_NAMES`]; keep the two in sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    Name,
+    /// Optional graphic file, e.g. `graphic:gfx023`.
+    Graphic(Option<String>),
+    Ref,
+    NpcType,
+    BehaviorId,
+    ItemType,
+    EquipSlot,
+    Owner,
+    Stat(Stat),
+}
+
+/// The six Endless Online character stats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stat {
+    Str,
+    Intl,
+    Wis,
+    Agi,
+    Con,
+    Cha,
+}
+
+impl Stat {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "str" => Some(Self::Str),
+            "intl" => Some(Self::Intl),
+            "wis" => Some(Self::Wis),
+            "agi" => Some(Self::Agi),
+            "con" => Some(Self::Con),
+            "cha" => Some(Self::Cha),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Str => "str",
+            Self::Intl => "intl",
+            Self::Wis => "wis",
+            Self::Agi => "agi",
+            Self::Con => "con",
+            Self::Cha => "cha",
+        }
+    }
+}
+
+/// All role spellings accepted by the schema language, for docs and diagnostics.
+///
+/// `graphic:<file>` is a family; any non-empty file name after the colon is valid.
+pub const ROLE_NAMES: &[&str] = &[
+    "name",
+    "graphic",
+    "graphic:<file>",
+    "ref",
+    "npc_type",
+    "behavior_id",
+    "item_type",
+    "equip_slot",
+    "owner",
+    "stats.str",
+    "stats.intl",
+    "stats.wis",
+    "stats.agi",
+    "stats.con",
+    "stats.cha",
+];
+
+impl Role {
+    /// Parses a role string, returning `None` for an unknown role.
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "name" => Some(Self::Name),
+            "graphic" => Some(Self::Graphic(None)),
+            "ref" => Some(Self::Ref),
+            "npc_type" => Some(Self::NpcType),
+            "behavior_id" => Some(Self::BehaviorId),
+            "item_type" => Some(Self::ItemType),
+            "equip_slot" => Some(Self::EquipSlot),
+            "owner" => Some(Self::Owner),
+            _ => {
+                if let Some(file) = source.strip_prefix("graphic:") {
+                    if !file.is_empty() {
+                        return Some(Self::Graphic(Some(file.to_owned())));
+                    }
+                    return None;
+                }
+                if let Some(stat) = source.strip_prefix("stats.") {
+                    return Stat::parse(stat).map(Self::Stat);
+                }
+                None
+            }
+        }
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name => f.write_str("name"),
+            Self::Graphic(None) => f.write_str("graphic"),
+            Self::Graphic(Some(file)) => write!(f, "graphic:{file}"),
+            Self::Ref => f.write_str("ref"),
+            Self::NpcType => f.write_str("npc_type"),
+            Self::BehaviorId => f.write_str("behavior_id"),
+            Self::ItemType => f.write_str("item_type"),
+            Self::EquipSlot => f.write_str("equip_slot"),
+            Self::Owner => f.write_str("owner"),
+            Self::Stat(stat) => write!(f, "stats.{}", stat.as_str()),
+        }
+    }
+}
+
+/// A reference from a field to another table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldRef {
+    /// Always points at one table.
+    Table(String),
+    /// The target table depends on the value of an enum field.
+    Polymorphic {
+        by: String,
+        map: IndexMap<String, String>,
+    },
+}
+
+/// Editor presentation hints for a field (DESIGN.md §4.8, §6.3).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EditorHints {
+    pub label: Option<String>,
+    pub group: Option<String>,
+    pub help: Option<String>,
+    pub order: Option<i64>,
+    pub unit: Option<String>,
+}
+
+/// A default value for a field, already checked against the field's type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultValue {
+    Int(i64),
+    String(String),
+    Enum(String),
+    Bool(bool),
+    List(Vec<DefaultValue>),
+    Struct(IndexMap<String, DefaultValue>),
+}
+
+/// One binary layout of a schema's records (for example `vanilla` or `deep`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    pub header: Header,
+    /// Ordered encoding items for the body of one record.
+    pub items: Vec<LayoutItem>,
+}
+
+/// File header before the records.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Header {
+    /// Literal magic bytes (for pub files, three ASCII letters such as `ESF`).
+    pub magic: Option<String>,
+    /// Ordered header fields (checksums, record count, version).
+    pub items: Vec<HeaderItem>,
+}
+
+/// A single item in the file header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderItem {
+    /// Optional name for diagnostics and carried metadata.
+    pub name: Option<String>,
+    pub role: HeaderRole,
+    pub encoding: ScalarEncoding,
+}
+
+/// The meaning of a header item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderRole {
+    /// Part of the file's checksum/signature value (DESIGN.md §4.6).
+    Checksum,
+    /// Number of records in the file. If absent, records run to end of file.
+    RecordCount,
+    /// File format version byte.
+    Version,
+}
+
+/// Scalar encodings usable in headers and layout items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarEncoding {
+    /// EO-encoded 1-byte number, 0..=252.
+    Char,
+    /// EO-encoded 2-byte number, 0..=64008.
+    Short,
+    /// EO-encoded 3-byte number, 0..=16194276.
+    Three,
+    /// EO-encoded 4-byte number, 0..=4097152080.
+    Int,
+    /// Raw unencoded byte, 0..=255.
+    Byte,
+}
+
+impl ScalarEncoding {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "char" => Some(Self::Char),
+            "short" => Some(Self::Short),
+            "three" => Some(Self::Three),
+            "int" => Some(Self::Int),
+            "byte" => Some(Self::Byte),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Char => "char",
+            Self::Short => "short",
+            Self::Three => "three",
+            Self::Int => "int",
+            Self::Byte => "byte",
+        }
+    }
+
+    pub fn max_value(self) -> i64 {
+        match self {
+            Self::Char => EO_CHAR_MAX,
+            Self::Short => EO_SHORT_MAX,
+            Self::Three => EO_THREE_MAX,
+            Self::Int => EO_INT_MAX,
+            Self::Byte => BYTE_MAX,
+        }
+    }
+}
+
+/// Length-prefix encoding for variable-length strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthPrefix {
+    /// EO char length prefix, at most 252 bytes.
+    Char,
+    /// EO short length prefix, at most 64008 bytes.
+    Short,
+}
+
+impl LengthPrefix {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "char" => Some(Self::Char),
+            "short" => Some(Self::Short),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Char => "char",
+            Self::Short => "short",
+        }
+    }
+
+    pub fn max_length(self) -> i64 {
+        match self {
+            Self::Char => EO_CHAR_MAX,
+            Self::Short => EO_SHORT_MAX,
+        }
+    }
+}
+
+/// One encoding item in a record layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutItem {
+    /// Bound field name. Always `Some` except for layout-only length items and
+    /// the single element item of an array, where the field is implied by the
+    /// array field.
+    pub field: Option<String>,
+    pub encoding: Encoding,
+    /// Byte range of this item's TOML table in the source document.
+    pub span: Option<Range<usize>>,
+}
+
+impl LayoutItem {
+    pub fn field_name(&self) -> Option<&str> {
+        self.field.as_deref()
+    }
+}
+
+/// The binary encoding of a layout item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Encoding {
+    Char,
+    Short,
+    Three,
+    Int,
+    Byte,
+    /// Layout-only integer length/count item. Not bound to a record field.
+    Length {
+        name: String,
+        encoding: ScalarEncoding,
+    },
+    String {
+        length: StringLength,
+    },
+    FixedString {
+        length: u32,
+        pad: u8,
+    },
+    Array {
+        count: ArrayCount,
+        items: Vec<LayoutItem>,
+    },
+    Struct {
+        items: Vec<LayoutItem>,
+    },
+}
+
+/// How a variable-length string's byte length is carried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StringLength {
+    /// Length prefix immediately before the string bytes.
+    Prefix(LengthPrefix),
+    /// Reference to an earlier layout-local `length` item in the same scope.
+    Length(String),
+}
+
+impl Encoding {
+    /// Human-readable encoding name used in validation errors.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Char => "char".to_owned(),
+            Self::Short => "short".to_owned(),
+            Self::Three => "three".to_owned(),
+            Self::Int => "int".to_owned(),
+            Self::Byte => "byte".to_owned(),
+            Self::Length { name, encoding } => format!("length `{name}` ({})", encoding.name()),
+            Self::String { length } => match length {
+                StringLength::Prefix(prefix) => format!("string({})", prefix.name()),
+                StringLength::Length(name) => format!("string(length `{name}`)"),
+            },
+            Self::FixedString { length, .. } => format!("fixed_string({length})"),
+            Self::Array { .. } => "array".to_owned(),
+            Self::Struct { .. } => "struct".to_owned(),
+        }
+    }
+}
+
+/// How many elements an array layout item contains.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrayCount {
+    /// Fixed element count.
+    Fixed(u32),
+    /// Count read from an earlier layout-local `length` item in the same scope.
+    Length(String),
+}

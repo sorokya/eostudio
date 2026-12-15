@@ -1,0 +1,233 @@
+//! Schema parsing and validation errors.
+
+use std::fmt;
+use std::ops::Deref;
+
+/// A single schema error with its source location and path when available.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaError {
+    /// File name supplied to [`crate::schema::Schema::parse`].
+    pub file: String,
+    /// 1-based line number, when known from a TOML span.
+    pub line: Option<u32>,
+    /// 1-based column number, when known from a TOML span.
+    pub column: Option<u32>,
+    /// Field or layout path, e.g. `fields.trades.of.fields.item_id`.
+    pub path: String,
+    pub kind: SchemaErrorKind,
+}
+
+impl fmt::Display for SchemaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.file)?;
+        if let (Some(line), Some(column)) = (self.line, self.column) {
+            write!(f, ":{line}:{column}")?;
+        }
+        write!(f, ": {}", self.kind)?;
+        if !self.path.is_empty() {
+            write!(f, " (at {})", self.path)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for SchemaError {}
+
+/// One or more schema errors, as returned by parsing and validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaErrors(pub Vec<SchemaError>);
+
+impl SchemaErrors {
+    pub fn errors(&self) -> &[SchemaError] {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> Vec<SchemaError> {
+        self.0
+    }
+}
+
+impl fmt::Display for SchemaErrors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, error) in self.0.iter().enumerate() {
+            if index > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "{error}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for SchemaErrors {}
+
+impl Deref for SchemaErrors {
+    type Target = [SchemaError];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl IntoIterator for SchemaErrors {
+    type Item = SchemaError;
+    type IntoIter = std::vec::IntoIter<SchemaError>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl From<Vec<SchemaError>> for SchemaErrors {
+    fn from(errors: Vec<SchemaError>) -> Self {
+        Self(errors)
+    }
+}
+
+/// The specific schema problem, with `thiserror` display messages.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SchemaErrorKind {
+    #[error("TOML parse error: {message}")]
+    Toml { message: String },
+    #[error("duplicate field name `{name}`")]
+    DuplicateField { name: String },
+    #[error("unknown role `{role}`")]
+    UnknownRole { role: String },
+    #[error("unknown table `{table}`")]
+    UnknownTable { table: String },
+    #[error("unknown enum `{name}`")]
+    UnknownEnum { name: String },
+    #[error("polymorphic ref `by` field `{field}` is not an enum field")]
+    RefByNotEnum { field: String },
+    #[error("ref map key `{value}` is not a value of enum `{enum_name}`")]
+    RefMapUnknownValue { value: String, enum_name: String },
+    #[error("layout item binds to missing field `{field}`")]
+    MissingField { field: String },
+    #[error("field `{field}` of type {field_type} cannot be encoded as {encoding}")]
+    IncompatibleEncoding {
+        field: String,
+        field_type: String,
+        encoding: String,
+    },
+    #[error(
+        "field `{field}` range {min}..={max} does not fit encoding `{encoding}` ({enc_min}..={enc_max})"
+    )]
+    BoundExceedsEncoding {
+        field: String,
+        encoding: String,
+        min: i64,
+        max: i64,
+        enc_min: i64,
+        enc_max: i64,
+    },
+    #[error(
+        "enum `{enum_name}` value {value} of field `{field}` does not fit encoding `{encoding}` ({enc_min}..={enc_max})"
+    )]
+    EnumValueExceedsEncoding {
+        field: String,
+        enum_name: String,
+        value: i64,
+        encoding: String,
+        enc_min: i64,
+        enc_max: i64,
+    },
+    #[error("field `{field}` max length {max_length} exceeds {encoding} capacity {max_bytes}")]
+    StringTooLongForEncoding {
+        field: String,
+        max_length: u32,
+        encoding: String,
+        max_bytes: i64,
+    },
+    #[error("layout length item `{name}` is defined more than once in the same scope")]
+    DuplicateLength { name: String },
+    #[error("layout length item `{name}` is never referenced")]
+    LengthUnused { name: String },
+    #[error("layout length `{name}` is not defined in this scope")]
+    LengthUndefined { name: String },
+    #[error("layout length `{name}` is referenced before its definition")]
+    LengthUsedBeforeDefinition { name: String },
+    #[error("layout length `{name}` has more than one consumer")]
+    LengthRefUsedTwice { name: String },
+    #[error("field `{field}` max_items {max_items} exceeds `{encoding}` capacity {max_items_enc}")]
+    ListTooLongForEncoding {
+        field: String,
+        max_items: u32,
+        encoding: String,
+        max_items_enc: i64,
+    },
+    #[error(
+        "fixed array count {count} for field `{field}` does not match list bounds {min_items}..={max_items}"
+    )]
+    FixedArrayCountMismatch {
+        field: String,
+        count: u32,
+        min_items: u32,
+        max_items: u32,
+    },
+    #[error("unknown header item role `{role}`")]
+    UnknownHeaderRole { role: String },
+    #[error("unknown encoding `{encoding}`")]
+    UnknownEncoding { encoding: String },
+    #[error("unknown string length prefix `{prefix}`")]
+    UnknownPrefix { prefix: String },
+    #[error("invalid field type: {message}")]
+    InvalidType { message: String },
+    #[error("invalid default value for `{field}`: {message}")]
+    InvalidDefault { field: String, message: String },
+    #[error("invalid layout: {message}")]
+    InvalidLayout { message: String },
+    #[error("owner field `{field}` is not an int field")]
+    OwnerFieldNotInt { field: String },
+    #[error("attach_to requires an owner field (set owner_field or an `owner` role)")]
+    MissingOwnerField,
+}
+
+impl SchemaErrorKind {
+    /// Short variant name useful in tests and diagnostics.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Toml { .. } => "toml",
+            Self::DuplicateField { .. } => "duplicate_field",
+            Self::UnknownRole { .. } => "unknown_role",
+            Self::UnknownTable { .. } => "unknown_table",
+            Self::UnknownEnum { .. } => "unknown_enum",
+            Self::RefByNotEnum { .. } => "ref_by_not_enum",
+            Self::RefMapUnknownValue { .. } => "ref_map_unknown_value",
+            Self::MissingField { .. } => "missing_field",
+            Self::IncompatibleEncoding { .. } => "incompatible_encoding",
+            Self::BoundExceedsEncoding { .. } => "bound_exceeds_encoding",
+            Self::EnumValueExceedsEncoding { .. } => "enum_value_exceeds_encoding",
+            Self::StringTooLongForEncoding { .. } => "string_too_long_for_encoding",
+            Self::DuplicateLength { .. } => "duplicate_length",
+            Self::LengthUnused { .. } => "length_unused",
+            Self::LengthUndefined { .. } => "length_undefined",
+            Self::LengthUsedBeforeDefinition { .. } => "length_used_before_definition",
+            Self::LengthRefUsedTwice { .. } => "length_ref_used_twice",
+            Self::ListTooLongForEncoding { .. } => "list_too_long_for_encoding",
+            Self::FixedArrayCountMismatch { .. } => "fixed_array_count_mismatch",
+            Self::UnknownHeaderRole { .. } => "unknown_header_role",
+            Self::UnknownEncoding { .. } => "unknown_encoding",
+            Self::UnknownPrefix { .. } => "unknown_prefix",
+            Self::InvalidType { .. } => "invalid_type",
+            Self::InvalidDefault { .. } => "invalid_default",
+            Self::InvalidLayout { .. } => "invalid_layout",
+            Self::OwnerFieldNotInt { .. } => "owner_field_not_int",
+            Self::MissingOwnerField => "missing_owner_field",
+        }
+    }
+}
+
+/// Converts a byte offset into a 1-based line and column.
+pub(crate) fn location(source: &str, offset: usize) -> (u32, u32) {
+    let offset = offset.min(source.len());
+    let mut line = 1_u32;
+    let mut line_start = 0_usize;
+    for (index, byte) in source.as_bytes()[..offset].iter().enumerate() {
+        if *byte == b'\n' {
+            line += 1;
+            line_start = index + 1;
+        }
+    }
+    let column = source[line_start..offset].chars().count() as u32 + 1;
+    (line, column)
+}

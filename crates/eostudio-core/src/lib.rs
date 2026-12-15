@@ -3,3 +3,4 @@
 
 pub mod idlock;
 pub mod keys;
+pub mod schema;
