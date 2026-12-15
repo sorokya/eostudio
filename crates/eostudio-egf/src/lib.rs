@@ -11,6 +11,9 @@
 
 use std::collections::BTreeSet;
 
+pub mod bitmap;
+pub mod png;
+
 const HIGH_BIT: u32 = 0x8000_0000;
 const LOW_MASK: u32 = 0x7FFF_FFFF;
 /// IMAGE_DIRECTORY_ENTRY_RESOURCE is data directory 2 (8 bytes each).
@@ -100,6 +103,16 @@ pub struct BitmapResource {
     pub palette_entries: u32,
     /// Size of the colour table in bytes (`palette_entries * 4`).
     pub palette_bytes: u32,
+}
+
+impl BitmapResource {
+    /// Returns the raw bytes of this RT_BITMAP resource from the EGF file.
+    pub fn data<'a>(&self, file: &'a [u8]) -> Result<&'a [u8], EgfError> {
+        let offset = self.data_offset;
+        let length = usize::try_from(self.size)
+            .map_err(|_| invalid(offset, "a bitmap size does not fit in usize"))?;
+        read_slice(file, offset, length, "a bitmap resource")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
