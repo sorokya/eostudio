@@ -6,16 +6,23 @@ use std::sync::Mutex;
 
 use bevel::{
     Application, CommandBarStyle, DockHost, DockLayout, DockPanel, Font, FormId, Handle, ListView,
-    Memo, MessageButtons, MessageIcon, ModalResult, ScrollBars, StatusBar, ToolBar, TreeView, Ui,
+    Memo, MessageButtons, MessageIcon, ModalResult, ScrollBars, ScrollBox, StatusBar, ToolBar,
+    TreeView, Ui,
 };
-use eostudio_core::index::RefIndex;
+use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
+use eostudio_core::index::{RefIndex, Source};
+use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::record::{RefValue, Value};
 use eostudio_core::validate::{self, Problem};
 
 use crate::art;
 use crate::dialogs;
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
-use crate::msg::{DockMsg, DocumentMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg, ViewMsg};
+use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
+use crate::msg::{
+    DockMsg, DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg, ViewMsg,
+};
 use crate::settings::Settings;
 use crate::shell::{dock, menus, status, toolbar};
 
@@ -138,6 +145,7 @@ impl App {
             Msg::Document(message) => self.handle_document(ui, message),
             Msg::View(message) => self.handle_view(ui, message),
             Msg::Help(message) => self.handle_help(ui, message),
+            Msg::Editor(message) => self.handle_editor(ui, message),
         }
     }
 
@@ -151,8 +159,8 @@ impl App {
             MenuMsg::Save => self.save_project(ui),
             MenuMsg::CloseProject => self.close_project(ui),
             MenuMsg::Exit => self.exit(ui),
-            MenuMsg::Undo => status::set_message(ui, self.status, "Undo is not available yet"),
-            MenuMsg::Redo => status::set_message(ui, self.status, "Redo is not available yet"),
+            MenuMsg::Undo => self.undo_redo(ui, true),
+            MenuMsg::Redo => self.undo_redo(ui, false),
             MenuMsg::Cut => status::set_message(ui, self.status, "Cut is not available yet"),
             MenuMsg::Copy => status::set_message(ui, self.status, "Copy is not available yet"),
             MenuMsg::Paste => status::set_message(ui, self.status, "Paste is not available yet"),
@@ -179,6 +187,7 @@ impl App {
             }
             DockMsg::Activate(id) => {
                 let _ = id;
+                self.refresh_commands(ui);
             }
             DockMsg::StateChanged(id, state) => {
                 let _ = (id, state);
@@ -371,18 +380,26 @@ impl App {
     }
 
     fn save_project(&mut self, ui: &mut Ui<Msg>) {
-        let Some(open) = self.open.as_mut() else {
-            return;
+        let result = {
+            let Some(open) = self.open.as_mut() else {
+                return;
+            };
+            let root = open.path.to_string_lossy().into_owned();
+            open.project
+                .save(&NativeFs, &root)
+                .map_err(|error| error.to_string())
         };
-        let root = open.path.to_string_lossy().into_owned();
-        let result = open
-            .project
-            .save(&NativeFs, &root)
-            .map_err(|error| error.to_string());
         match result {
             Ok(()) => {
+                for document in &mut self.documents {
+                    document.save_point = document.undo.save_point();
+                    document.dirty = false;
+                    let panel = document.panel;
+                    ui.set_panel_dirty(panel, false);
+                }
                 status::set_message(ui, self.status, "Project saved");
                 self.log_output(ui, "Saved project".to_owned());
+                self.refresh_commands(ui);
                 self.sync_caption(ui);
             }
             Err(error) => {
@@ -435,7 +452,7 @@ impl App {
         self.log_output(ui, message);
     }
 
-    /// Opens (or reactivates) a placeholder document tab.
+    /// Opens (or reactivates) a record editor or a placeholder document tab.
     pub fn open_document(&mut self, key: DocKey, ui: &mut Ui<Msg>) {
         if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
             let panel = self.documents[index].panel;
@@ -447,26 +464,48 @@ impl App {
                 self.documents[index].open = true;
                 self.refresh_window_menu(ui);
             }
+            self.refresh_commands(ui);
             return;
         }
 
-        let project = self.open.as_ref().map(|open| &open.project);
-        let title = document_title(project, &key);
-        let text = placeholder_text(project, &key, &title);
+        let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
         let id = key.panel_id();
-        let body = Memo::new(text)
-            .read_only(true)
-            .word_wrap(false)
-            .scroll_bars(ScrollBars::Both);
-        let (panel, _) = ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), body);
-        self.documents.push(Document {
-            key,
-            panel,
-            open: true,
-            dirty: false,
-        });
+        let target = self
+            .open
+            .as_ref()
+            .and_then(|open| record_target(&open.project, &key));
+        let (panel, editor) = if let Some(target) = target {
+            let scroll = ScrollBox::new();
+            let (panel, scroll) =
+                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), scroll);
+            let editor = {
+                let open = self.open.as_ref().expect("target needs an open project");
+                record_editor::build_record_editor(
+                    ui,
+                    scroll,
+                    &key,
+                    &target,
+                    &open.project,
+                    &open.refs,
+                )
+            };
+            (panel, Some(editor))
+        } else {
+            let project = self.open.as_ref().map(|open| &open.project);
+            let text = placeholder_text(project, &key, &title);
+            let body = Memo::new(text)
+                .read_only(true)
+                .word_wrap(false)
+                .scroll_bars(ScrollBars::Both);
+            let (panel, _) =
+                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), body);
+            (panel, None)
+        };
+        self.documents.push(Document::new(key, panel, editor));
         ui.activate_panel(panel);
         self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
         let message = format!("Opened {title}");
         status::set_message(ui, self.status, message);
     }
@@ -493,6 +532,7 @@ impl App {
             }
         }
         self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
         status::set_message(ui, self.status, "Closed all documents");
     }
 
@@ -503,6 +543,536 @@ impl App {
             }
         }
         self.documents.clear();
+    }
+
+    fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
+        let Some(active) = ui[self.dock].active_document_id().map(str::to_owned) else {
+            status::set_message(ui, self.status, "No active document");
+            return;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.open && document.key.panel_id() == active)
+        else {
+            status::set_message(ui, self.status, "No active document");
+            return;
+        };
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let document = &mut self.documents[index];
+        let result = if undo {
+            document.undo.undo(&mut open.project, &mut open.refs)
+        } else {
+            document.undo.redo(&mut open.project, &mut open.refs)
+        };
+        match result {
+            Ok(true) => {
+                document.dirty = !document.undo.is_clean_at(document.save_point);
+                let panel = document.panel;
+                let dirty = document.dirty;
+                ui.set_panel_dirty(panel, dirty);
+                if let Some(editor) = document.editor.as_ref() {
+                    record_editor::refresh_record_editor(ui, editor, &open.project);
+                }
+                status::set_message(
+                    ui,
+                    self.status,
+                    if undo { "Undid edit" } else { "Redid edit" },
+                );
+                self.refresh_commands(ui);
+                self.sync_caption(ui);
+            }
+            Ok(false) => {
+                status::set_message(
+                    ui,
+                    self.status,
+                    if undo {
+                        "Nothing to undo"
+                    } else {
+                        "Nothing to redo"
+                    },
+                );
+            }
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+            }
+        }
+    }
+
+    fn refresh_field_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(document) = self.documents.iter().find(|document| &document.key == key) else {
+            return;
+        };
+        if let Some(editor) = document.editor.as_ref() {
+            record_editor::refresh_field(ui, editor, &open.project, path);
+        }
+    }
+
+    fn refresh_fields_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(document) = self.documents.iter().find(|document| &document.key == key) else {
+            return;
+        };
+        if let Some(editor) = document.editor.as_ref() {
+            for path in editor.fields.keys() {
+                record_editor::refresh_field(ui, editor, &open.project, path);
+            }
+        }
+    }
+
+    fn refresh_grid_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(document) = self.documents.iter().find(|document| &document.key == key) else {
+            return;
+        };
+        if let Some(editor) = document.editor.as_ref() {
+            record_editor::refresh_grid_field(ui, editor, &open.project, path);
+        }
+    }
+
+    fn execute_command(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        command: Command,
+        coalesce: bool,
+    ) -> Result<(), String> {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return Err("Document is not open".to_owned());
+        };
+        let Some(open) = self.open.as_mut() else {
+            return Err("No project open".to_owned());
+        };
+        command
+            .validate(&open.project)
+            .map_err(|error| format!("Invalid value: {error}"))?;
+        command
+            .apply(&mut open.project, &mut open.refs)
+            .map_err(|error| format!("Edit failed: {error}"))?;
+        let document = &mut self.documents[index];
+        document.undo.push(command, coalesce);
+        document.dirty = !document.undo.is_clean_at(document.save_point);
+        let panel = document.panel;
+        let dirty = document.dirty;
+        ui.set_panel_dirty(panel, dirty);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        Ok(())
+    }
+
+    fn apply_new_value(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: FieldPath,
+        new: Value,
+        coalesce: bool,
+    ) -> bool {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return false;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return false;
+        };
+        let Some(editor) = self.documents[index].editor.as_ref() else {
+            return false;
+        };
+        let target = editor.target.clone();
+        let old = match edit::value_at(&open.project, &target, &path) {
+            Ok(value) => value,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                self.refresh_fields_for_doc(ui, key);
+                return false;
+            }
+        };
+        if old == new {
+            self.refresh_fields_for_doc(ui, key);
+            return true;
+        }
+        let command = Command::SetValue {
+            target,
+            path: path.clone(),
+            old,
+            new,
+        };
+        let result = self.execute_command(ui, key, command, coalesce);
+        let ok = result.is_ok();
+        if let Err(message) = result {
+            status::set_message(ui, self.status, message);
+        }
+        self.refresh_fields_for_doc(ui, key);
+        ok
+    }
+
+    fn open_record_ref(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
+        let exists = self.open.as_ref().is_some_and(|open| match table {
+            "maps" => open.project.maps.contains_key(key),
+            "quests" => open.project.quests.contains_key(key),
+            _ => open
+                .project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(key)),
+        });
+        if !exists {
+            status::set_message(
+                ui,
+                self.status,
+                format!("Reference target missing: {table}/{key}"),
+            );
+            return;
+        }
+        match table {
+            "maps" => status::set_message(ui, self.status, format!("Map {key} opens in M7")),
+            "quests" => status::set_message(ui, self.status, format!("Quest {key} opens in M8")),
+            _ => self.open_document(
+                DocKey::Record {
+                    table: table.to_owned(),
+                    key: key.clone(),
+                },
+                ui,
+            ),
+        }
+    }
+
+    fn handle_editor(&mut self, ui: &mut Ui<Msg>, message: EditorMsg) {
+        match message {
+            EditorMsg::Int { doc, path, value } => {
+                self.apply_new_value(ui, &doc, path, Value::Int(value), false);
+            }
+            EditorMsg::IntText { doc, path, text } => match text.trim().parse::<i64>() {
+                Ok(value) => {
+                    self.apply_new_value(ui, &doc, path, Value::Int(value), false);
+                }
+                Err(_) => {
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("Invalid value: `{}` is not a whole number", text.trim()),
+                    );
+                    self.refresh_field_for_doc(ui, &doc, &path);
+                }
+            },
+            EditorMsg::Str {
+                doc,
+                path,
+                value,
+                coalesce,
+            } => {
+                self.apply_new_value(ui, &doc, path, Value::Str(value), coalesce);
+            }
+            EditorMsg::Bool { doc, path, value } => {
+                self.apply_new_value(ui, &doc, path, Value::Bool(value), false);
+            }
+            EditorMsg::Enum { doc, path, row } => {
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key == doc)
+                else {
+                    return;
+                };
+                let binding = self.documents[index]
+                    .editor
+                    .as_ref()
+                    .and_then(|editor| editor.fields.get(&path));
+                let (schema_table, enum_name) = match binding {
+                    Some(FieldBinding::Enum {
+                        schema_table,
+                        enum_name,
+                        ..
+                    }) => (schema_table.clone(), enum_name.clone()),
+                    _ => return,
+                };
+                if row == usize::MAX {
+                    self.refresh_field_for_doc(ui, &doc, &path);
+                    return;
+                }
+                let variant = self
+                    .open
+                    .as_ref()
+                    .and_then(|open| open.project.schema(&schema_table))
+                    .and_then(|schema| schema.enum_def(&enum_name))
+                    .and_then(|definition| definition.values.keys().nth(row).cloned());
+                match variant {
+                    Some(variant) => {
+                        self.apply_new_value(ui, &doc, path, Value::Enum(variant), false);
+                    }
+                    None => {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Invalid value: unknown entry in enum `{enum_name}`"),
+                        );
+                        self.refresh_field_for_doc(ui, &doc, &path);
+                    }
+                }
+            }
+            EditorMsg::Cell {
+                doc,
+                path,
+                row,
+                col,
+                text,
+            } => {
+                let column = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.grids.get(&path))
+                    .and_then(|grid| grid.columns.get(col));
+                let Some(column) = column else {
+                    return;
+                };
+                let spec = column.clone();
+                let cell_path = match &spec.field {
+                    Some(field) => path.clone().index(row).field(&field.name),
+                    None => path.clone().index(row),
+                };
+                match parse_cell_value(&spec, &text) {
+                    Ok(new) => {
+                        self.apply_new_value(ui, &doc, cell_path, new, false);
+                    }
+                    Err(reason) => {
+                        status::set_message(ui, self.status, format!("Invalid value: {reason}"));
+                    }
+                }
+                self.refresh_grid_for_doc(ui, &doc, &path);
+            }
+            EditorMsg::AddRow { doc, path } => {
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key == doc)
+                else {
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(target) = self.documents[index]
+                    .editor
+                    .as_ref()
+                    .map(|editor| editor.target.clone())
+                else {
+                    return;
+                };
+                let rows = match edit::value_at(&open.project, &target, &path) {
+                    Ok(Value::List(rows)) => rows.len(),
+                    Ok(_) => return,
+                    Err(error) => {
+                        status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                        return;
+                    }
+                };
+                let value = match edit::default_list_item(&open.project, &target, &path) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                        return;
+                    }
+                };
+                let command = Command::InsertListItem {
+                    target,
+                    path: path.clone(),
+                    index: rows,
+                    value,
+                };
+                match self.execute_command(ui, &doc, command, false) {
+                    Ok(()) => {
+                        self.refresh_grid_for_doc(ui, &doc, &path);
+                        if let Some(grid) = self
+                            .documents
+                            .iter()
+                            .find(|document| document.key == doc)
+                            .and_then(|document| document.editor.as_ref())
+                            .and_then(|editor| editor.grids.get(&path))
+                            .map(|grid| grid.grid)
+                        {
+                            ui[grid].select(Some((rows, 0)));
+                        }
+                    }
+                    Err(message) => status::set_message(ui, self.status, message),
+                }
+            }
+            EditorMsg::RemoveRow { doc, path } => {
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key == doc)
+                else {
+                    return;
+                };
+                let Some(grid) = self.documents[index]
+                    .editor
+                    .as_ref()
+                    .and_then(|editor| editor.grids.get(&path))
+                    .map(|grid| grid.grid)
+                else {
+                    return;
+                };
+                let Some(((row, _), _)) = ui[grid].selection() else {
+                    status::set_message(ui, self.status, "Select a row to remove");
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(target) = self.documents[index]
+                    .editor
+                    .as_ref()
+                    .map(|editor| editor.target.clone())
+                else {
+                    return;
+                };
+                let value = match edit::value_at(&open.project, &target, &path) {
+                    Ok(Value::List(rows)) => match rows.get(row) {
+                        Some(value) => value.clone(),
+                        None => return,
+                    },
+                    _ => return,
+                };
+                let command = Command::RemoveListItem {
+                    target,
+                    path: path.clone(),
+                    index: row,
+                    value,
+                };
+                match self.execute_command(ui, &doc, command, false) {
+                    Ok(()) => self.refresh_grid_for_doc(ui, &doc, &path),
+                    Err(message) => status::set_message(ui, self.status, message),
+                }
+            }
+            EditorMsg::MoveRow { doc, path, delta } => {
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|document| document.key == doc)
+                else {
+                    return;
+                };
+                let Some(grid) = self.documents[index]
+                    .editor
+                    .as_ref()
+                    .and_then(|editor| editor.grids.get(&path))
+                    .map(|grid| grid.grid)
+                else {
+                    return;
+                };
+                let Some(((row, col), _)) = ui[grid].selection() else {
+                    status::set_message(ui, self.status, "Select a row to move");
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(target) = self.documents[index]
+                    .editor
+                    .as_ref()
+                    .map(|editor| editor.target.clone())
+                else {
+                    return;
+                };
+                let len = match edit::value_at(&open.project, &target, &path) {
+                    Ok(Value::List(rows)) => rows.len(),
+                    _ => return,
+                };
+                let target_row = row as i32 + delta;
+                if target_row < 0 || target_row as usize >= len {
+                    status::set_message(ui, self.status, "Cannot move the row further");
+                    return;
+                }
+                let command = Command::MoveListItem {
+                    target,
+                    path: path.clone(),
+                    from: row,
+                    to: target_row as usize,
+                };
+                match self.execute_command(ui, &doc, command, false) {
+                    Ok(()) => {
+                        self.refresh_grid_for_doc(ui, &doc, &path);
+                        if let Some(grid) = self
+                            .documents
+                            .iter()
+                            .find(|document| document.key == doc)
+                            .and_then(|document| document.editor.as_ref())
+                            .and_then(|editor| editor.grids.get(&path))
+                            .map(|grid| grid.grid)
+                        {
+                            ui[grid].select(Some((target_row as usize, col)));
+                        }
+                    }
+                    Err(message) => status::set_message(ui, self.status, message),
+                }
+            }
+            EditorMsg::OpenRef { doc, path } => {
+                let result = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    let Some(target) = record_target_for(&doc) else {
+                        return;
+                    };
+                    edit::reference_info(&open.project, &target, &path)
+                };
+                match result {
+                    Ok(Some(info)) => match info.value {
+                        Value::Ref(RefValue::Key(key)) => match info.table {
+                            Some(table) => self.open_record_ref(ui, &table, &key),
+                            None => status::set_message(
+                                ui,
+                                self.status,
+                                "Reference has no target table for this record type",
+                            ),
+                        },
+                        Value::Ref(RefValue::None) => {
+                            status::set_message(ui, self.status, "No reference set");
+                        }
+                        Value::Ref(RefValue::Dangling(id)) => {
+                            status::set_message(ui, self.status, format!("Dangling id {id}"));
+                        }
+                        _ => status::set_message(ui, self.status, "No reference set"),
+                    },
+                    Ok(None) => status::set_message(ui, self.status, "Not a reference field"),
+                    Err(error) => {
+                        status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                    }
+                }
+            }
+            EditorMsg::OpenSource { source } => match source {
+                Source::Record { table, key } => self.open_record_ref(ui, &table, &key),
+                Source::Attached {
+                    owner_table,
+                    owner_key,
+                    ..
+                } => self.open_record_ref(ui, &owner_table, &owner_key),
+                Source::Map { key, .. } => {
+                    status::set_message(ui, self.status, format!("Map {key} opens in M7"));
+                }
+                Source::Quest { key, .. } => {
+                    status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
+                }
+            },
+        }
     }
 
     fn panel_handle(&self, kind: PanelKind) -> (Handle<DockPanel>, &'static str) {
@@ -582,6 +1152,17 @@ impl App {
         let has_project = self.open.is_some();
         menus::set_project_commands(ui, self.form, has_project);
         toolbar::set_enabled(ui, self.toolbar, has_project);
+        let active = ui[self.dock].active_document_id().map(str::to_owned);
+        let (can_undo, can_redo) = active
+            .as_deref()
+            .and_then(|id| {
+                self.documents
+                    .iter()
+                    .find(|document| document.open && document.key.panel_id() == id)
+            })
+            .map(|document| (document.undo.can_undo(), document.undo.can_redo()))
+            .unwrap_or((false, false));
+        menus::set_edit_commands(ui, self.form, can_undo, can_redo);
     }
 
     fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {
@@ -595,23 +1176,75 @@ impl App {
         }
     }
 
-    fn any_dirty(&self) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|open| open.project.is_dirty())
-            || self.documents.iter().any(|document| document.dirty)
-    }
-
     fn sync_caption(&self, ui: &mut Ui<Msg>) {
         let mut caption = String::from("EO Studio");
         if let Some(open) = &self.open {
             caption.push_str(" \u{2014} ");
             caption.push_str(&open.project.manifest.name);
         }
-        if self.any_dirty() {
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.is_dirty())
+        {
             caption.push_str(" *");
         }
         ui.set_caption(self.form, caption);
+    }
+}
+
+fn record_target(project: &Project, key: &DocKey) -> Option<RecordRef> {
+    let DocKey::Record { table, key } = key else {
+        return None;
+    };
+    project.schema(table)?;
+    let records = project.tables.get(table)?;
+    records
+        .contains_key(key)
+        .then(|| RecordRef::new(table.clone(), key.clone()))
+}
+
+fn record_target_for(key: &DocKey) -> Option<RecordRef> {
+    match key {
+        DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
+        _ => None,
+    }
+}
+
+fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> {
+    use eostudio_core::schema::FieldType;
+    if spec.reference {
+        return Err("reference cells are read-only".to_owned());
+    }
+    match &spec.ty {
+        FieldType::Int { .. } => text
+            .trim()
+            .parse::<i64>()
+            .map(Value::Int)
+            .map_err(|_| format!("`{}` is not a whole number", text.trim())),
+        FieldType::String { .. } => Ok(Value::Str(text.to_owned())),
+        FieldType::Bool => {
+            let lower = text.trim().to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "true" | "yes" | "y" | "1" | "on" | "checked"
+            ) {
+                Ok(Value::Bool(true))
+            } else if matches!(lower.as_str(), "false" | "no" | "n" | "0" | "off") {
+                Ok(Value::Bool(false))
+            } else {
+                Err(format!("`{}` is not a boolean", text.trim()))
+            }
+        }
+        FieldType::Enum { name } => {
+            let trimmed = text.trim();
+            if trimmed.starts_with("Unknown (") {
+                Err(format!("choose a known value of enum `{name}`"))
+            } else {
+                Ok(Value::Enum(trimmed.to_owned()))
+            }
+        }
+        FieldType::List { .. } | FieldType::Struct(_) => Err("this cell is read-only".to_owned()),
     }
 }
 

@@ -1078,6 +1078,11 @@ fn convert_default(default: &DefaultValue) -> Value {
     }
 }
 
+/// The default value for a bare field type (used when inserting list rows).
+pub(crate) fn type_default(ty: &FieldType, schema: &Schema) -> Value {
+    default_for_type(ty, schema)
+}
+
 fn default_for_type(ty: &FieldType, schema: &Schema) -> Value {
     match ty {
         FieldType::Int { min, max } => {

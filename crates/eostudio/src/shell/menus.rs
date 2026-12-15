@@ -11,6 +11,7 @@ use crate::msg::{DocumentMsg, HelpMsg, MenuMsg, Msg, PanelKind, ViewMsg};
 /// Top-level menu bar indices.
 pub mod bar {
     pub const FILE: usize = 0;
+    pub const EDIT: usize = 1;
     pub const VIEW: usize = 2;
     pub const PROJECT: usize = 3;
     pub const WINDOW: usize = 7;
@@ -21,6 +22,12 @@ pub mod file {
     pub const RECENT: usize = 2;
     pub const SAVE: usize = 4;
     pub const CLOSE_PROJECT: usize = 5;
+}
+
+/// Edit submenu item indices.
+pub mod edit {
+    pub const UNDO: usize = 0;
+    pub const REDO: usize = 1;
 }
 
 /// View submenu item indices.
@@ -271,6 +278,22 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         && let Some(item) = items.items_mut().get_mut(project::VALIDATE)
     {
         item.set_enabled(enabled);
+    }
+}
+
+/// Enables or disables Edit > Undo and Redo for the active document.
+pub fn set_edit_commands(ui: &mut Ui<Msg>, form: FormId, can_undo: bool, can_redo: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
+        .and_then(MenuItem::submenu_mut)
+    {
+        if let Some(item) = items.items_mut().get_mut(edit::UNDO) {
+            item.set_enabled(can_undo);
+        }
+        if let Some(item) = items.items_mut().get_mut(edit::REDO) {
+            item.set_enabled(can_redo);
+        }
     }
 }
 
