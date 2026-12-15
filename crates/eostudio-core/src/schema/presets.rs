@@ -1,0 +1,110 @@
+//! Built-in schema presets (M1.2).
+//!
+//! The TOML files live in `crates/eostudio-core/presets/<preset>/<table>.toml`
+//! and are embedded with `include_str!`, so the core stays wasm-clean and
+//! needs no filesystem access.
+
+use super::Schema;
+
+/// Preset names in preference order; `"0.3.x"` is the default.
+pub const PRESET_NAMES: &[&str] = &["0.3.x", "0.0.28"];
+/// The default preset name (DESIGN.md D23).
+pub const DEFAULT_PRESET: &str = "0.3.x";
+
+/// Table names embedded in a preset, in canonical order.
+pub const TABLE_NAMES: &[&str] = &[
+    "items",
+    "npcs",
+    "spells",
+    "classes",
+    "shops",
+    "skill_masters",
+    "drops",
+    "inns",
+    "talk",
+];
+
+/// Tables that references may name even though they have fixed layouts in code
+/// rather than a schema file (`maps`) or are modelled outside the schema
+/// presets (`quests`).
+const EXTRA_REF_TABLES: &[&str] = &["maps", "quests"];
+
+/// Returns the built-in preset names, default first.
+pub fn preset_names() -> &'static [&'static str] {
+    PRESET_NAMES
+}
+
+/// Loads every schema of a built-in preset in canonical table order.
+///
+/// The embedded files are checked by the crate's tests. An unknown preset name
+/// or an invalid embedded schema panics with the schema error, since the
+/// preset files are compile-time constants.
+pub fn load(preset: &str) -> Vec<Schema> {
+    match preset {
+        "0.3.x" => load_sources(
+            "0.3.x",
+            &[
+                ("items", include_str!("../../presets/0.3.x/items.toml")),
+                ("npcs", include_str!("../../presets/0.3.x/npcs.toml")),
+                ("spells", include_str!("../../presets/0.3.x/spells.toml")),
+                ("classes", include_str!("../../presets/0.3.x/classes.toml")),
+                ("shops", include_str!("../../presets/0.3.x/shops.toml")),
+                (
+                    "skill_masters",
+                    include_str!("../../presets/0.3.x/skill_masters.toml"),
+                ),
+                ("drops", include_str!("../../presets/0.3.x/drops.toml")),
+                ("inns", include_str!("../../presets/0.3.x/inns.toml")),
+                ("talk", include_str!("../../presets/0.3.x/talk.toml")),
+            ],
+        ),
+        "0.0.28" => load_sources(
+            "0.0.28",
+            &[
+                ("items", include_str!("../../presets/0.0.28/items.toml")),
+                ("npcs", include_str!("../../presets/0.0.28/npcs.toml")),
+                ("spells", include_str!("../../presets/0.0.28/spells.toml")),
+                ("classes", include_str!("../../presets/0.0.28/classes.toml")),
+                ("shops", include_str!("../../presets/0.0.28/shops.toml")),
+                (
+                    "skill_masters",
+                    include_str!("../../presets/0.0.28/skill_masters.toml"),
+                ),
+                ("drops", include_str!("../../presets/0.0.28/drops.toml")),
+                ("inns", include_str!("../../presets/0.0.28/inns.toml")),
+                ("talk", include_str!("../../presets/0.0.28/talk.toml")),
+            ],
+        ),
+        other => panic!("unknown schema preset `{other}`"),
+    }
+}
+
+/// Loads all presets as `(preset, schemas)` pairs, in [`preset_names`] order.
+pub fn load_all() -> Vec<(&'static str, Vec<Schema>)> {
+    PRESET_NAMES
+        .iter()
+        .map(|preset| (*preset, load(preset)))
+        .collect()
+}
+
+/// Loads one table schema from a preset, if the preset and table exist.
+pub fn load_table(preset: &str, table: &str) -> Option<Schema> {
+    load(preset)
+        .into_iter()
+        .find(|schema| schema.table == table)
+}
+
+fn load_sources(preset: &str, sources: &[(&str, &str)]) -> Vec<Schema> {
+    let mut known: Vec<&str> = TABLE_NAMES.to_vec();
+    known.extend_from_slice(EXTRA_REF_TABLES);
+    sources
+        .iter()
+        .map(|(table, source)| {
+            let file = format!("presets/{preset}/{table}.toml");
+            match Schema::parse(&file, source, &known) {
+                Ok(schema) => schema,
+                Err(errors) => panic!("invalid built-in schema {file}:\n{errors}"),
+            }
+        })
+        .collect()
+}

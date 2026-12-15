@@ -545,6 +545,7 @@ name = "eostudio-formats"
 version = "0.1.0"
 dependencies = [
  "eolib",
+ "eostudio-core",
  "eostudio-testdata",
  "serde",
  "thiserror 2.0.21",

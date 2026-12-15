@@ -1,0 +1,367 @@
+# NPC records (ENF), preset 0.3.x.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:155-211, checked
+# against eo-verity server/src/game/Npcvalues.cpp:32-108 and the 0.3.29K
+# client loaders client/game-0.3.29k/Npcvalues.cpp:149-190.
+table = "npcs"
+description = "NPCs: monsters, townsfolk, shops, inns, trainers and quest NPCs."
+
+# eo-protocol/xml/pub/protocol.xml:3-11.
+[enums.Element]
+None = 0
+Light = 1
+Dark = 2
+Earth = 3
+Wind = 4
+Water = 5
+Fire = 6
+
+# eo-protocol/xml/pub/protocol.xml:155-176.
+[enums.NpcType]
+Friendly = 0
+Passive = 1
+Aggressive = 2
+Reserved3 = 3
+Reserved4 = 4
+Reserved5 = 5
+Shop = 6
+Inn = 7
+Reserved8 = 8
+Bank = 9
+Barber = 10
+Guild = 11
+Priest = 12
+Lawyer = 13
+Trainer = 14
+Quest = 15
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+order = 1
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx021"]
+label = "Graphic"
+group = "General"
+help = "gfx021 NPC sprite; GfxLibrary_Npcs is 21 and resource id is 40*graphic_id+61 (Fileprotection.h:46; Gfx_mapnpcs.cpp:68,243)."
+order = 2
+
+[[fields]]
+name = "race"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Race"
+group = "General"
+order = 3
+
+[[fields]]
+name = "boss"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Boss"
+group = "General"
+help = "Original stores a short (Npcvalues.cpp:83; 0.3.29K Npcvalues.cpp:163); eo-protocol calls this bool:short. Kept as an int so non-0/1 values survive."
+order = 4
+
+[[fields]]
+name = "child"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Child"
+group = "General"
+help = "Original stores a short (Npcvalues.cpp:84; 0.3.29K Npcvalues.cpp:164); kept as an int rather than bool:short."
+order = 5
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "NpcType"
+default = "Friendly"
+roles = ["npc_type"]
+label = "Type"
+group = "Behaviour"
+order = 6
+
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["behavior_id", "ref"]
+ref = { by = "type", map = { Shop = "shops", Inn = "inns", Trainer = "skill_masters", Quest = "quests" } }
+label = "Behaviour id"
+group = "Behaviour"
+help = "Shop, inn, skill master or quest id selected by type (Packets.cpp:3595-3599, 4000-4006, 5442-5444, 5689-5694). Other NPC types do not index a record table."
+order = 7
+
+[[fields]]
+name = "hp"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+label = "HP"
+unit = "hp"
+group = "Stats"
+help = "Stored hit points (three bytes); the 0.3.29K client keeps the stored value (Npcvalues.cpp:167)."
+order = 8
+
+[[fields]]
+name = "tp"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "TP"
+unit = "tp"
+group = "Stats"
+order = 9
+
+[[fields]]
+name = "min_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Minimum damage"
+group = "Stats"
+order = 10
+
+[[fields]]
+name = "max_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Maximum damage"
+group = "Stats"
+order = 11
+
+[[fields]]
+name = "accuracy"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Accuracy"
+group = "Stats"
+order = 12
+
+[[fields]]
+name = "evade"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Evade"
+group = "Stats"
+order = 13
+
+[[fields]]
+name = "armor"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Armor"
+group = "Stats"
+order = 14
+
+[[fields]]
+name = "return_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Return damage"
+group = "Stats"
+order = 15
+
+[[fields]]
+name = "element"
+type = "enum"
+enum = "Element"
+default = "None"
+label = "Element"
+group = "Combat"
+order = 16
+
+[[fields]]
+name = "element_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Element damage"
+group = "Combat"
+order = 17
+
+[[fields]]
+name = "element_weakness"
+type = "enum"
+enum = "Element"
+default = "None"
+label = "Element weakness"
+group = "Combat"
+order = 18
+
+[[fields]]
+name = "element_weakness_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Element weakness damage"
+group = "Combat"
+order = 19
+
+[[fields]]
+name = "level"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Level"
+unit = "level"
+group = "Combat"
+order = 20
+
+[[fields]]
+name = "experience"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+label = "Experience"
+unit = "exp"
+group = "Combat"
+order = 21
+
+[layouts.vanilla.header]
+magic = "ENF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "race"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "boss"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "child"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "hp"
+encoding = "three"
+
+[[layouts.vanilla.items]]
+field = "tp"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "min_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "max_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "accuracy"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "evade"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "armor"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "return_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "element"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element_weakness"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element_weakness_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "experience"
+encoding = "three"

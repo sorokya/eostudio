@@ -138,9 +138,20 @@ struct RawLayoutItem {
     #[serde(default)]
     pad: Option<Spanned<u8>>,
     #[serde(default)]
+    pad_missing: Option<Spanned<bool>>,
+    #[serde(default)]
     count: Option<Spanned<RawCount>>,
     #[serde(default)]
+    scale: Option<Spanned<RawScale>>,
+    #[serde(default)]
     items: Vec<Spanned<RawLayoutItem>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScale {
+    numerator: Spanned<i64>,
+    denominator: Spanned<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1160,6 +1171,8 @@ impl<'a> Validator<'a> {
                 if raw.prefix.is_some()
                     || raw.count.is_some()
                     || raw.pad.is_some()
+                    || raw.pad_missing.is_some()
+                    || raw.scale.is_some()
                     || !raw.items.is_empty()
                 {
                     self.error(
@@ -1306,6 +1319,28 @@ impl<'a> Validator<'a> {
         context: &mut EncodingContext<'_>,
     ) -> Option<Encoding> {
         let encoding_name = raw.encoding.get_ref().as_str();
+        if raw.pad_missing.is_some() && encoding_name != "array" {
+            self.error(
+                raw.encoding.span(),
+                format!("{item_path}.encoding"),
+                SchemaErrorKind::InvalidLayout {
+                    message: "`pad_missing` is only valid on an array encoding".to_owned(),
+                },
+            );
+            return None;
+        }
+        if raw.scale.is_some()
+            && !matches!(encoding_name, "char" | "short" | "three" | "int" | "byte")
+        {
+            self.error(
+                raw.encoding.span(),
+                format!("{item_path}.encoding"),
+                SchemaErrorKind::InvalidLayout {
+                    message: "`scale` is only valid on a scalar integer encoding".to_owned(),
+                },
+            );
+            return None;
+        }
         match encoding_name {
             "char" | "short" | "three" | "int" | "byte" => {
                 let scalar = ScalarEncoding::parse(encoding_name)?;
@@ -1330,6 +1365,42 @@ impl<'a> Validator<'a> {
                     context.enums,
                 ) {
                     return None;
+                }
+                if let Some(scale) = &raw.scale {
+                    let numerator = *scale.get_ref().numerator.get_ref();
+                    let denominator = *scale.get_ref().denominator.get_ref();
+                    let mut bad = None;
+                    if numerator <= 0 {
+                        bad = Some(scale.get_ref().numerator.span());
+                    } else if denominator <= 0 {
+                        bad = Some(scale.get_ref().denominator.span());
+                    }
+                    if let Some(span) = bad {
+                        self.error(
+                            span,
+                            format!("{item_path}.scale"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "`scale` numerator and denominator must be positive"
+                                    .to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                    if !matches!(field_ty, FieldType::Int { .. }) {
+                        self.error(
+                            scale.span(),
+                            format!("{item_path}.scale"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "`scale` is only valid on an int field".to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                    return Some(Encoding::Scaled {
+                        encoding: scalar,
+                        numerator,
+                        denominator,
+                    });
                 }
                 Some(match scalar {
                     ScalarEncoding::Char => Encoding::Char,
@@ -1561,23 +1632,53 @@ impl<'a> Validator<'a> {
                     );
                     return None;
                 };
+                let pad_missing = raw
+                    .pad_missing
+                    .as_ref()
+                    .is_some_and(|value| *value.get_ref());
                 let count = match count_span.get_ref() {
                     RawCount::Fixed(count) => {
-                        if *min_items != *count || *max_items != *count {
+                        if pad_missing {
+                            if *count < *min_items || *count > *max_items {
+                                self.error(
+                                    count_span.span(),
+                                    format!("{item_path}.count"),
+                                    SchemaErrorKind::FixedArrayCountMismatch {
+                                        field: field_name.to_owned(),
+                                        count: *count,
+                                        min_items: *min_items,
+                                        max_items: *max_items,
+                                    },
+                                );
+                            }
+                            ArrayCount::FixedPadded(*count)
+                        } else {
+                            if *min_items != *count || *max_items != *count {
+                                self.error(
+                                    count_span.span(),
+                                    format!("{item_path}.count"),
+                                    SchemaErrorKind::FixedArrayCountMismatch {
+                                        field: field_name.to_owned(),
+                                        count: *count,
+                                        min_items: *min_items,
+                                        max_items: *max_items,
+                                    },
+                                );
+                            }
+                            ArrayCount::Fixed(*count)
+                        }
+                    }
+                    RawCount::Length(name) => {
+                        if pad_missing {
                             self.error(
                                 count_span.span(),
                                 format!("{item_path}.count"),
-                                SchemaErrorKind::FixedArrayCountMismatch {
-                                    field: field_name.to_owned(),
-                                    count: *count,
-                                    min_items: *min_items,
-                                    max_items: *max_items,
+                                SchemaErrorKind::InvalidLayout {
+                                    message: "`pad_missing` requires a fixed array count"
+                                        .to_owned(),
                                 },
                             );
                         }
-                        ArrayCount::Fixed(*count)
-                    }
-                    RawCount::Length(name) => {
                         let resolved = self.reference_length(
                             context.lengths,
                             name,

@@ -1,0 +1,538 @@
+# Spell records (ESF, the spell pub dslNNN.esf), preset 0.0.28.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:236-308, checked
+# against eo-verity server/src/game/Skillvalues.cpp:25-110 and the 0.3.29K
+# client loaders client/game-0.3.29k/Skillvalues.cpp:142-194.
+table = "spells"
+description = "Spells and skills: spell/skill pub records (not the shop ESF)."
+
+# eo-protocol/xml/pub/protocol.xml:3-11.
+[enums.Element]
+None = 0
+Light = 1
+Dark = 2
+Earth = 3
+Wind = 4
+Water = 5
+Fire = 6
+
+# eo-protocol/xml/pub/protocol.xml:236-239.
+[enums.SkillNature]
+Spell = 0
+Skill = 1
+
+# eo-protocol/xml/pub/protocol.xml:241-245. The 0.0.28 client does not handle
+# Discover (3), which the 0.3.29K client adds.
+[enums.SkillType]
+Heal = 0
+Attack = 1
+Bard = 2
+
+# eo-protocol/xml/pub/protocol.xml:247-251.
+[enums.SkillTargetRestrict]
+Npc = 0
+Friendly = 1
+Opponent = 2
+
+# eo-protocol/xml/pub/protocol.xml:253-258.
+[enums.SkillTargetType]
+Normal = 0
+Self = 1
+Reserved2 = 2
+Group = 3
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+order = 1
+
+[[fields]]
+name = "chant"
+type = "string"
+max_length = 252
+default = ""
+label = "Chant"
+group = "General"
+help = "Spoken words, called shout in the client (protocol.xml:265)."
+order = 2
+
+[[fields]]
+name = "icon_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx025"]
+label = "Icon"
+group = "Graphics"
+help = "Spell icon from gfx025 (GfxLibrary_MapIcons = 25, resource icon+100; Fileprotection.h:49; Gfx_mapicons.cpp:41,60; requested with skill->icon in Gfx_interface.cpp:2298,2391)."
+order = 3
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx024"]
+label = "Effect graphic"
+group = "Graphics"
+help = "Spell effect from gfx024 (GfxLibrary_Effects = 24, resources 3*graphic_id+101..; Fileprotection.h:49; Gfx_mapeffects.cpp:41,60; used through StartEffect in Packetproces.cpp:1702-1774)."
+order = 4
+
+[[fields]]
+name = "tp_cost"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "TP cost"
+unit = "tp"
+group = "Cost"
+order = 5
+
+[[fields]]
+name = "sp_cost"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "SP cost"
+unit = "sp"
+group = "Cost"
+order = 6
+
+[[fields]]
+name = "cast_time"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Cast time"
+group = "Cost"
+order = 7
+
+[[fields]]
+name = "nature"
+type = "enum"
+enum = "SkillNature"
+default = "Spell"
+label = "Nature"
+group = "General"
+order = 8
+
+[[fields]]
+name = "reserved_esf_constant"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (ESF constant)"
+group = "Reserved"
+help = "Unnamed 'Always a 1' char in eo-protocol (protocol.xml:272-273); the 0.0.28 server calls it esf_constant (Skillvalues.cpp:82,113). Test data has 0 on 21 of 32 spells; kept hidden for byte identity."
+order = 9
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "SkillType"
+default = "Heal"
+label = "Type"
+group = "General"
+help = "Skill kind: Heal, Attack or Bard (eo-protocol protocol.xml:241-245)."
+order = 10
+
+[[fields]]
+name = "element"
+type = "enum"
+enum = "Element"
+default = "None"
+label = "Element"
+group = "Combat"
+order = 11
+
+[[fields]]
+name = "element_power"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Element power"
+group = "Combat"
+order = 12
+
+[[fields]]
+name = "target_restrict"
+type = "enum"
+enum = "SkillTargetRestrict"
+default = "Npc"
+label = "Target restriction"
+group = "Targeting"
+order = 13
+
+[[fields]]
+name = "target_type"
+type = "enum"
+enum = "SkillTargetType"
+default = "Normal"
+label = "Target type"
+group = "Targeting"
+order = 14
+
+[[fields]]
+name = "target_time"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Target time"
+group = "Targeting"
+help = "Reserved for (de)buff duration (protocol.xml:279-280)."
+order = 15
+
+[[fields]]
+name = "reserved_skill_range_area"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (skill range area)"
+group = "Reserved"
+help = "Unnamed 'Skill Range Area' char in eo-protocol (protocol.xml:281-282); the 0.0.28 server calls it skill_range_area (Skillvalues.cpp:85,114). No 0.0.28 program uses it; kept hidden for byte identity and not named aoe_area."
+order = 16
+
+[[fields]]
+name = "max_skill_level"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Maximum skill level"
+group = "Combat"
+order = 17
+
+[[fields]]
+name = "min_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Minimum damage"
+group = "Combat"
+order = 18
+
+[[fields]]
+name = "max_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Maximum damage"
+group = "Combat"
+order = 19
+
+[[fields]]
+name = "accuracy"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Accuracy"
+group = "Combat"
+order = 20
+
+[[fields]]
+name = "evade"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Evade"
+group = "Combat"
+order = 21
+
+[[fields]]
+name = "armor"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Armor"
+group = "Combat"
+order = 22
+
+[[fields]]
+name = "return_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Return damage"
+group = "Combat"
+order = 23
+
+[[fields]]
+name = "hp_heal"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "HP heal"
+unit = "hp"
+group = "Healing"
+order = 24
+
+[[fields]]
+name = "tp_heal"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "TP heal"
+unit = "tp"
+group = "Healing"
+order = 25
+
+[[fields]]
+name = "sp_heal"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "SP heal"
+unit = "sp"
+group = "Healing"
+order = 26
+
+[[fields]]
+name = "str"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.str"]
+label = "STR bonus"
+group = "Bonuses"
+order = 27
+
+[[fields]]
+name = "intl"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.intl"]
+label = "INT bonus"
+group = "Bonuses"
+order = 28
+
+[[fields]]
+name = "wis"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.wis"]
+label = "WIS bonus"
+group = "Bonuses"
+order = 29
+
+[[fields]]
+name = "agi"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.agi"]
+label = "AGI bonus"
+group = "Bonuses"
+order = 30
+
+[[fields]]
+name = "con"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.con"]
+label = "CON bonus"
+group = "Bonuses"
+order = 31
+
+[[fields]]
+name = "cha"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.cha"]
+label = "CHA bonus"
+group = "Bonuses"
+order = 32
+
+[layouts.vanilla.header]
+magic = "ESF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "chant_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "chant"
+encoding = "string"
+length = "chant_length"
+
+[[layouts.vanilla.items]]
+field = "icon_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp_cost"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sp_cost"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cast_time"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "nature"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_esf_constant"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "three"
+
+[[layouts.vanilla.items]]
+field = "element"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "element_power"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "target_restrict"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "target_type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "target_time"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_skill_range_area"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "max_skill_level"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "min_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "max_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "accuracy"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "evade"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "armor"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "return_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "hp_heal"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp_heal"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sp_heal"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "str"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "intl"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "wis"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "agi"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "con"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cha"
+encoding = "short"

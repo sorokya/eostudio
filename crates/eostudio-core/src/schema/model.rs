@@ -455,6 +455,18 @@ pub enum Encoding {
     Three,
     Int,
     Byte,
+    /// A scalar integer carried in a different scale from the canonical field.
+    ///
+    /// The canonical value `v` is encoded as
+    /// `round(v * numerator / denominator)` and decoded back as
+    /// `floor(stored * denominator / numerator)`. Used by Deep
+    /// `serv_drops.epf`, where the rate is stored in 1/10000 units while the
+    /// canonical model uses 1/64000 (reoserv `load_drop_file.rs`).
+    Scaled {
+        encoding: ScalarEncoding,
+        numerator: i64,
+        denominator: i64,
+    },
     /// Layout-only integer length/count item. Not bound to a record field.
     Length {
         name: String,
@@ -494,6 +506,11 @@ impl Encoding {
             Self::Three => "three".to_owned(),
             Self::Int => "int".to_owned(),
             Self::Byte => "byte".to_owned(),
+            Self::Scaled {
+                encoding,
+                numerator,
+                denominator,
+            } => format!("{} scaled {numerator}/{denominator}", encoding.name()),
             Self::Length { name, encoding } => format!("length `{name}` ({})", encoding.name()),
             Self::String { length } => match length {
                 StringLength::Prefix(prefix) => format!("string({})", prefix.name()),
@@ -511,6 +528,10 @@ impl Encoding {
 pub enum ArrayCount {
     /// Fixed element count.
     Fixed(u32),
+    /// Fixed element count whose canonical list may be shorter; the decoder
+    /// still reads all `count` elements, and the encoder pads a shorter list
+    /// with default element values. Declared with `pad_missing = true`.
+    FixedPadded(u32),
     /// Count read from an earlier layout-local `length` item in the same scope.
     Length(String),
 }

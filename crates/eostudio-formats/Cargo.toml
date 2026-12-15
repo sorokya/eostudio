@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 eolib.workspace = true
+eostudio-core = { path = "../eostudio-core" }
 serde.workspace = true
 thiserror.workspace = true
 

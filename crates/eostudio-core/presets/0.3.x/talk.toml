@@ -1,0 +1,128 @@
+# NPC talk records, preset 0.3.x. Attached to NPCs.
+# Vanilla layout: ttd001.etf, eolib eo-protocol/xml/pub/server/protocol.xml:194-216
+# and eo-verity server/src/game/Npcvalues.cpp:159-205.
+# Deep layout: serv_chats.epf branch of reoserv src/utils/load_talk_file.rs:55-101.
+table = "talk"
+description = "NPC talk lines and talk rate."
+attach_to = "npcs"
+owner_field = "npc_id"
+
+[[fields]]
+name = "npc_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["owner", "ref"]
+ref = "npcs"
+label = "NPC"
+group = "General"
+help = "Owning NPC id (Npcvalues.cpp:186; protocol.xml:202-204)."
+order = 1
+
+[[fields]]
+name = "reserved_talk_byte"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (talk byte)"
+group = "Reserved"
+help = "Extra char between npc_id and rate in Deep serv_chats.epf, read and discarded by reoserv (load_talk_file.rs:81-84). Absent from vanilla ttd001.etf (Npcvalues.cpp:184-195); kept hidden so a Deep round trip is byte-identical."
+order = 2
+
+[[fields]]
+name = "rate"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Talk rate"
+unit = "%"
+group = "General"
+help = "Chance 0-100 that the NPC talks (protocol.xml:205-207; Npcvalues.cpp:187,245)."
+order = 3
+
+[[fields]]
+name = "messages"
+type = "list"
+min_items = 0
+max_items = 252
+default = []
+order = 4
+label = "Messages"
+group = "Talk"
+of = { type = "struct", fields = [
+  { name = "message", type = "string", max_length = 252, default = "", label = "Message", order = 1 },
+] }
+
+[layouts.vanilla.header]
+magic = "ETF"
+
+[[layouts.vanilla.items]]
+field = "npc_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "rate"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "messages_count"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "messages"
+encoding = "array"
+count = "messages_count"
+items = [
+  { field = "message", encoding = "string", prefix = "char" },
+]
+
+[layouts.deep.header]
+magic = "ETF"
+
+[[layouts.deep.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "npc_id"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "reserved_talk_byte"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "rate"
+encoding = "char"
+
+[[layouts.deep.items]]
+length = "messages_count"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "messages"
+encoding = "array"
+count = "messages_count"
+items = [
+  { field = "message", encoding = "string", prefix = "char" },
+]

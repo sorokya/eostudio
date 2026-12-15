@@ -5,8 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use eolib::protocol::r#pub::{Ecf, Eif, Enf, Esf};
+use eostudio_core::schema::Schema;
+use eostudio_core::schema::presets;
 
+use crate::codec;
 use crate::edf::{self, EdfEncoding, EdfFile};
 use crate::ehf::{self, EhfPage};
 use crate::emf::Emf;
@@ -161,6 +163,85 @@ fn probe<T, E: std::fmt::Display>(
     }
 }
 
+fn probe_schema(
+    path: &str,
+    format: &str,
+    table: &str,
+    bytes: &[u8],
+    schemas: &[Schema],
+) -> FileSurvey {
+    let Some(schema) = schemas.iter().find(|schema| schema.table == table) else {
+        return FileSurvey::parse_failed(
+            path,
+            format,
+            bytes.len(),
+            format!("preset has no schema for table `{table}`"),
+        );
+    };
+    let (header, records) = match codec::decode(schema, vanilla::VANILLA_LAYOUT, bytes) {
+        Ok(value) => value,
+        Err(error) => {
+            return FileSurvey::parse_failed(path, format, bytes.len(), error.to_string());
+        }
+    };
+    let record_count = records.len();
+    let header_count = header
+        .record_count
+        .and_then(|count| i32::try_from(count).ok());
+    let serialized = match codec::encode(schema, vanilla::VANILLA_LAYOUT, &header, &records) {
+        Ok(serialized) => serialized,
+        Err(error) => {
+            return FileSurvey {
+                path: path.to_owned(),
+                format: format.to_owned(),
+                record_count: Some(record_count),
+                header_count,
+                original_len: bytes.len(),
+                byte_identical: None,
+                parse_error: None,
+                serialize_error: Some(error.to_string()),
+                diff: None,
+                note: None,
+                map: None,
+            };
+        }
+    };
+    let diff = first_diff(bytes, &serialized);
+    let note = if diff.is_some() {
+        describe_diff(path, format, bytes, &serialized)
+    } else {
+        None
+    };
+    FileSurvey {
+        path: path.to_owned(),
+        format: format.to_owned(),
+        record_count: Some(record_count),
+        header_count,
+        original_len: bytes.len(),
+        byte_identical: Some(diff.is_none()),
+        parse_error: None,
+        serialize_error: None,
+        diff,
+        note,
+        map: None,
+    }
+}
+
+fn format_for_table(table: &str) -> &'static str {
+    match table {
+        "items" => "Eif",
+        "npcs" => "Enf",
+        "spells" => "Esf",
+        "classes" => "Ecf",
+        "shops" => "ShopFile",
+        "skill_masters" => "SkillMasterFile",
+        "drops" => "DropFile",
+        "inns" => "InnFile",
+        "talk" => "TalkFile",
+        _ => "Record",
+    }
+}
+
 /// Best-effort cause note based on the shape of the difference. The detailed
 /// causes are written up in docs/milestones/M0-survey.md; this covers the
 /// common patterns so the CLI table is readable.
@@ -240,6 +321,7 @@ pub fn survey_server(files: &[InputFile]) -> ServerSurvey {
     let mut maps = Vec::new();
     let mut non_numeric_maps = Vec::new();
     let mut unhandled = Vec::new();
+    let schemas = presets::load(vanilla::DEFAULT_PRESET);
 
     for file in files {
         let path = normalize(&file.path);
@@ -249,98 +331,39 @@ pub fn survey_server(files: &[InputFile]) -> ServerSurvey {
                 unhandled.push(path);
                 continue;
             }
-            if is_split_pub(name, "dat", ".eif") {
-                pubs.push(probe(
-                    &path,
-                    "Eif",
-                    &file.bytes,
-                    vanilla::parse_eif,
-                    vanilla::serialize_eif,
-                    |value: &Eif| value.items.len(),
-                    |value: &Eif| Some(value.total_items_count),
-                ));
-            } else if is_split_pub(name, "dtn", ".enf") {
-                pubs.push(probe(
-                    &path,
-                    "Enf",
-                    &file.bytes,
-                    vanilla::parse_enf,
-                    vanilla::serialize_enf,
-                    |value: &Enf| value.npcs.len(),
-                    |value: &Enf| Some(value.total_npcs_count),
-                ));
-            } else if is_split_pub(name, "dsl", ".esf") {
-                pubs.push(probe(
-                    &path,
-                    "Esf",
-                    &file.bytes,
-                    vanilla::parse_esf,
-                    vanilla::serialize_esf,
-                    |value: &Esf| value.skills.len(),
-                    |value: &Esf| Some(value.total_skills_count),
-                ));
-            } else if is_split_pub(name, "dat", ".ecf") {
-                pubs.push(probe(
-                    &path,
-                    "Ecf",
-                    &file.bytes,
-                    vanilla::parse_ecf,
-                    vanilla::serialize_ecf,
-                    |value: &Ecf| value.classes.len(),
-                    |value: &Ecf| Some(value.total_classes_count),
-                ));
-            } else if path == "pub/dts001.esf" {
-                server_pubs.push(probe(
-                    &path,
-                    "ShopFile",
-                    &file.bytes,
-                    vanilla::parse_shop_file,
-                    vanilla::serialize_shop_file,
-                    |value: &eolib::protocol::r#pub::server::ShopFile| value.shops.len(),
-                    |_| None,
-                ));
-            } else if path == "pub/dsm001.emf" {
-                server_pubs.push(probe(
-                    &path,
-                    "SkillMasterFile",
-                    &file.bytes,
-                    vanilla::parse_skill_master_file,
-                    vanilla::serialize_skill_master_file,
-                    |value: &eolib::protocol::r#pub::server::SkillMasterFile| {
-                        value.skill_masters.len()
-                    },
-                    |_| None,
-                ));
-            } else if path == "pub/dtd001.edf" {
-                server_pubs.push(probe(
-                    &path,
-                    "DropFile",
-                    &file.bytes,
-                    vanilla::parse_drop_file,
-                    vanilla::serialize_drop_file,
-                    |value: &eolib::protocol::r#pub::server::DropFile| value.npcs.len(),
-                    |_| None,
-                ));
-            } else if path == "pub/din001.eid" {
-                server_pubs.push(probe(
-                    &path,
-                    "InnFile",
-                    &file.bytes,
-                    vanilla::parse_inn_file,
-                    vanilla::serialize_inn_file,
-                    |value: &eolib::protocol::r#pub::server::InnFile| value.inns.len(),
-                    |_| None,
-                ));
-            } else if path == "pub/ttd001.etf" {
-                server_pubs.push(probe(
-                    &path,
-                    "TalkFile",
-                    &file.bytes,
-                    vanilla::parse_talk_file,
-                    vanilla::serialize_talk_file,
-                    |value: &eolib::protocol::r#pub::server::TalkFile| value.npcs.len(),
-                    |_| None,
-                ));
+            if path == "pub/dts001.esf"
+                || path == "pub/dsm001.emf"
+                || path == "pub/dtd001.edf"
+                || path == "pub/din001.eid"
+                || path == "pub/ttd001.etf"
+            {
+                if let Some(table) = vanilla::table_for_path(&path) {
+                    server_pubs.push(probe_schema(
+                        &path,
+                        format_for_table(table),
+                        table,
+                        &file.bytes,
+                        &schemas,
+                    ));
+                } else {
+                    unhandled.push(path);
+                }
+            } else if is_split_pub(name, "dat", ".eif")
+                || is_split_pub(name, "dtn", ".enf")
+                || is_split_pub(name, "dsl", ".esf")
+                || is_split_pub(name, "dat", ".ecf")
+            {
+                if let Some(table) = vanilla::table_for_path(&path) {
+                    pubs.push(probe_schema(
+                        &path,
+                        format_for_table(table),
+                        table,
+                        &file.bytes,
+                        &schemas,
+                    ));
+                } else {
+                    unhandled.push(path);
+                }
             } else {
                 unhandled.push(path);
             }
@@ -497,6 +520,7 @@ pub fn survey_client(client_files: &[InputFile], server_files: &[InputFile]) -> 
     let mut setup_ini = None;
     let mut audio_files: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let mut other = Vec::new();
+    let schemas = presets::load(vanilla::DEFAULT_PRESET);
 
     for file in client_files {
         let path = normalize(&file.path);
@@ -506,46 +530,14 @@ pub fn survey_client(client_files: &[InputFile], server_files: &[InputFile]) -> 
                 other.push(path);
                 continue;
             }
-            let survey = if is_split_pub(name, "dat", ".eif") {
-                Some(probe(
-                    &path,
-                    "Eif",
-                    &file.bytes,
-                    vanilla::parse_eif,
-                    vanilla::serialize_eif,
-                    |value: &Eif| value.items.len(),
-                    |value: &Eif| Some(value.total_items_count),
-                ))
-            } else if is_split_pub(name, "dtn", ".enf") {
-                Some(probe(
-                    &path,
-                    "Enf",
-                    &file.bytes,
-                    vanilla::parse_enf,
-                    vanilla::serialize_enf,
-                    |value: &Enf| value.npcs.len(),
-                    |value: &Enf| Some(value.total_npcs_count),
-                ))
-            } else if is_split_pub(name, "dsl", ".esf") {
-                Some(probe(
-                    &path,
-                    "Esf",
-                    &file.bytes,
-                    vanilla::parse_esf,
-                    vanilla::serialize_esf,
-                    |value: &Esf| value.skills.len(),
-                    |value: &Esf| Some(value.total_skills_count),
-                ))
-            } else if is_split_pub(name, "dat", ".ecf") {
-                Some(probe(
-                    &path,
-                    "Ecf",
-                    &file.bytes,
-                    vanilla::parse_ecf,
-                    vanilla::serialize_ecf,
-                    |value: &Ecf| value.classes.len(),
-                    |value: &Ecf| Some(value.total_classes_count),
-                ))
+            let survey = if is_split_pub(name, "dat", ".eif")
+                || is_split_pub(name, "dtn", ".enf")
+                || is_split_pub(name, "dsl", ".esf")
+                || is_split_pub(name, "dat", ".ecf")
+            {
+                vanilla::table_for_path(&path).map(|table| {
+                    probe_schema(&path, format_for_table(table), table, &file.bytes, &schemas)
+                })
             } else {
                 None
             };
@@ -903,11 +895,12 @@ mod tests {
         let identical = survey
             .pubs
             .iter()
+            .chain(survey.server_pubs.iter())
             .filter(|file| file.byte_identical == Some(true))
             .count();
         assert_eq!(
-            identical, 2,
-            "only EIF and ESF differ; ECF and ENF round-trip"
+            identical, 9,
+            "every pub and server pub round-trips through the schema codec"
         );
         let map_identical = survey
             .maps

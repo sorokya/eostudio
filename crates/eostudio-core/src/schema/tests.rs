@@ -870,3 +870,247 @@ max = 10
     assert!(has_kind(&errors, "unknown_role"), "{errors:?}");
     assert!(has_kind(&errors, "duplicate_field"), "{errors:?}");
 }
+
+#[test]
+fn presets_validate_and_list_fields_and_roles() {
+    assert_eq!(super::presets::preset_names()[0], "0.3.x");
+    assert_eq!(super::presets::TABLE_NAMES.len(), 9);
+    for preset in super::presets::preset_names() {
+        let schemas = super::presets::load(preset);
+        let tables: Vec<&str> = schemas.iter().map(|schema| schema.table.as_str()).collect();
+        assert_eq!(tables, super::presets::TABLE_NAMES, "preset {preset}");
+        for schema in &schemas {
+            let roles: Vec<String> = schema
+                .fields
+                .iter()
+                .filter(|field| !field.roles.is_empty())
+                .map(|field| {
+                    format!(
+                        "{}:[{}]",
+                        field.name,
+                        field
+                            .roles
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    )
+                })
+                .collect();
+            println!(
+                "{} {} ({} fields, {} layouts): {}",
+                preset,
+                schema.table,
+                schema.fields.len(),
+                schema.layouts.len(),
+                roles.join(" ")
+            );
+        }
+    }
+    // Roles the app relies on are present in the default preset.
+    let items = super::presets::load_table("0.3.x", "items").expect("items");
+    assert!(items.field("name").is_some_and(|f| f.role(&Role::Name)));
+    assert!(
+        items
+            .field("graphic_id")
+            .is_some_and(|f| f.role(&Role::Graphic(Some("gfx023".to_owned()))))
+    );
+    assert!(items.field("type").is_some_and(|f| f.role(&Role::ItemType)));
+    assert!(
+        items
+            .field("type")
+            .is_some_and(|f| f.role(&Role::EquipSlot))
+    );
+    assert!(
+        items
+            .field("str")
+            .is_some_and(|f| f.role(&Role::Stat(Stat::Str)))
+    );
+    assert!(
+        items
+            .field("class_requirement")
+            .and_then(|f| f.reference.clone())
+            == Some(FieldRef::Table("classes".to_owned()))
+    );
+
+    let npcs = super::presets::load_table("0.3.x", "npcs").expect("npcs");
+    assert!(
+        npcs.field("graphic_id")
+            .is_some_and(|f| f.role(&Role::Graphic(Some("gfx021".to_owned()))))
+    );
+    assert!(npcs.field("type").is_some_and(|f| f.role(&Role::NpcType)));
+    assert!(
+        npcs.field("behavior_id")
+            .is_some_and(|f| f.role(&Role::BehaviorId))
+    );
+    assert!(matches!(
+        npcs.field("behavior_id").and_then(|f| f.reference.clone()),
+        Some(FieldRef::Polymorphic { .. })
+    ));
+
+    let spells = super::presets::load_table("0.3.x", "spells").expect("spells");
+    assert!(
+        spells
+            .field("icon_id")
+            .is_some_and(|f| f.role(&Role::Graphic(Some("gfx025".to_owned()))))
+    );
+    assert!(
+        spells
+            .field("graphic_id")
+            .is_some_and(|f| f.role(&Role::Graphic(Some("gfx024".to_owned()))))
+    );
+
+    let shops = super::presets::load_table("0.3.x", "shops").expect("shops");
+    assert!(shops.layout("vanilla").is_some());
+    assert!(shops.layout("deep").is_some());
+    let drops = super::presets::load_table("0.3.x", "drops").expect("drops");
+    assert_eq!(
+        drops.attach_to.as_ref().map(|a| a.table.as_str()),
+        Some("npcs")
+    );
+    let talk = super::presets::load_table("0.3.x", "talk").expect("talk");
+    assert_eq!(
+        talk.attach_to.as_ref().map(|a| a.table.as_str()),
+        Some("npcs")
+    );
+}
+
+#[test]
+fn preset_0028_and_03_lay_out_vanilla_identically() {
+    fn strip_encoding(encoding: &Encoding) -> Encoding {
+        match encoding {
+            Encoding::Array { count, items } => Encoding::Array {
+                count: count.clone(),
+                items: strip_items(items),
+            },
+            Encoding::Struct { items } => Encoding::Struct {
+                items: strip_items(items),
+            },
+            other => other.clone(),
+        }
+    }
+    fn strip_items(items: &[LayoutItem]) -> Vec<LayoutItem> {
+        items
+            .iter()
+            .map(|item| LayoutItem {
+                field: item.field.clone(),
+                encoding: strip_encoding(&item.encoding),
+                span: None,
+            })
+            .collect()
+    }
+    for table in super::presets::TABLE_NAMES {
+        let old = super::presets::load_table("0.0.28", table).expect("0.0.28 table");
+        let new = super::presets::load_table("0.3.x", table).expect("0.3.x table");
+        let old_layout = old.layout("vanilla").expect("0.0.28 vanilla");
+        let new_layout = new.layout("vanilla").expect("0.3.x vanilla");
+        assert_eq!(
+            old_layout.header, new_layout.header,
+            "header differs for {table}"
+        );
+        assert_eq!(
+            strip_items(&old_layout.items),
+            strip_items(&new_layout.items),
+            "vanilla layout differs for {table}"
+        );
+    }
+}
+
+#[test]
+fn scaled_encoding_parses_and_validates() {
+    let source = r#"
+table = "test"
+
+[[fields]]
+name = "rate"
+type = "int"
+min = 0
+max = 64008
+
+[layouts.vanilla]
+[[layouts.vanilla.items]]
+field = "rate"
+encoding = "short"
+scale = { numerator = 5, denominator = 32 }
+"#;
+    let schema = parse(source, &["test"]).expect("scaled schema");
+    assert_eq!(
+        schema.layout("vanilla").expect("layout").items[0].encoding,
+        Encoding::Scaled {
+            encoding: ScalarEncoding::Short,
+            numerator: 5,
+            denominator: 32,
+        }
+    );
+
+    let bad = r#"
+table = "test"
+
+[[fields]]
+name = "x"
+type = "string"
+max_length = 10
+
+[layouts.vanilla]
+[[layouts.vanilla.items]]
+field = "x"
+encoding = "string"
+prefix = "char"
+scale = { numerator = 1, denominator = 2 }
+"#;
+    let scale_errors = errors(bad, &["test"]);
+    assert!(
+        has_kind(&scale_errors, "invalid_layout"),
+        "{scale_errors:?}"
+    );
+
+    let zero = r#"
+table = "test"
+
+[[fields]]
+name = "x"
+type = "int"
+min = 0
+max = 10
+
+[layouts.vanilla]
+[[layouts.vanilla.items]]
+field = "x"
+encoding = "short"
+scale = { numerator = 0, denominator = 2 }
+"#;
+    let zero_errors = errors(zero, &["test"]);
+    assert!(has_kind(&zero_errors, "invalid_layout"), "{zero_errors:?}");
+}
+
+#[test]
+fn padded_fixed_array_parses_and_validates() {
+    let source = r#"
+table = "test"
+
+[[fields]]
+name = "values"
+type = "list"
+min_items = 0
+max_items = 3
+of = { type = "int", min = 0, max = 10 }
+
+[layouts.vanilla]
+[[layouts.vanilla.items]]
+field = "values"
+encoding = "array"
+count = 3
+pad_missing = true
+items = [{ encoding = "short" }]
+"#;
+    let schema = parse(source, &["test"]).expect("padded schema");
+    let Encoding::Array { count, .. } =
+        &schema.layout("vanilla").expect("layout").items[0].encoding
+    else {
+        panic!("expected array");
+    };
+    assert_eq!(count, &ArrayCount::FixedPadded(3));
+
+    let bad = errors(&source.replace("count = 3", "count = 4"), &["test"]);
+    assert!(has_kind(&bad, "fixed_array_count_mismatch"), "{bad:?}");
+}

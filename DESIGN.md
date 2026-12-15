@@ -296,10 +296,10 @@ writes them all.
 |---|---|---|---|
 | Items, NPCs, spells, classes | `pub/dat001.eif`, `dtn001.enf`, `dsl001.esf`, `dat001.ecf`, split into 900-record parts (250 for classes) | single-file pubs | single-file pubs |
 | Shops | `pub/dts001.esf` | `shops.ini` | `serv_shops.epf` |
-| Skill masters | `pub/dsm001.emf` | `skills.ini` | `serv_skillmasters.epf` (name per reoserv) |
+| Skill masters | `pub/dsm001.emf` | `skills.ini` | `serv_trainers.epf` |
 | Drops | `pub/dtd001.edf` | `drops.ini` | `serv_drops.epf` |
 | Inns | `pub/din001.eid` | `home.ini` | `serv_inns.epf` |
-| Talk | `pub/ttd001.etf` | `speech.ini` (etheos) | `serv_chats.epf` (name per reoserv) |
+| Talk | `pub/ttd001.etf` | `speech.ini` (etheos) | `serv_chats.epf` |
 | Quests | `quests/NNNNN.txt` (original grammar) | `quests/NNNNN.eqf` (EO+) | as EOSERV |
 | Maps | `maps/NNNNN.emf` | the same | the same |
 | Client data | `data/dat0NN.edf`, `help/*.ehf`, `config/setup.ini`, `gfx/*.egf` | client unchanged | client unchanged |

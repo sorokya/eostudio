@@ -10,6 +10,7 @@
 mod error;
 mod model;
 mod parse;
+pub mod presets;
 #[cfg(test)]
 mod tests;
 

@@ -1,7 +1,10 @@
-//! Vanilla 0.0.28 public tables, parsed with `eolib`. Maps live in [`crate::emf`].
+//! Vanilla public tables, decoded/encoded through the schema codec.
 //!
 //! All functions take bytes and return values: file walking lives in the CLI,
-//! keeping this crate wasm-clean (DESIGN.md §3.1).
+//! keeping this crate wasm-clean (DESIGN.md §3.1). The old eolib pub-type
+//! parsers were survey scaffolding (M0); the schema presets and
+//! [`crate::codec`] now handle every pub file, including the unnamed EIF/ESF
+//! bytes that eolib discarded.
 //!
 //! Format references:
 //! - eo-verity server/src/game/Itemvalues.cpp:45-110 (EIF)
@@ -11,135 +14,98 @@
 //! - eo-verity server/src/game/Shopvalues.cpp:23-80 (ESF shops)
 //! - eo-verity server/src/game/Learnvalues.cpp:27-81 (EMF skill masters)
 //! - eo-verity server/src/game/Innvalues.cpp:31-86 (EID)
-//! - eolib 3.4.0 eo-protocol/xml/pub/protocol.xml, pub/server/protocol.xml
+//! - eolib 3.4.0 eo-protocol/xml/pub/protocol.xml, xml/pub/server/protocol.xml
 
-use eolib::data::{EoReader, EoSerialize, EoWriter};
-use eolib::protocol::r#pub::server::{DropFile, InnFile, ShopFile, SkillMasterFile, TalkFile};
-use eolib::protocol::r#pub::{Ecf, Eif, Enf, Esf};
+use eostudio_core::record::Record;
+use eostudio_core::schema::Schema;
+use eostudio_core::schema::presets;
 
-#[derive(Debug, thiserror::Error)]
-pub enum FormatError {
-    #[error("offset {offset:#x}: expected {expected} header, file is only {len} bytes")]
-    Truncated {
-        offset: usize,
-        expected: &'static str,
-        len: usize,
-    },
-    #[error("offset {offset:#x}: expected {expected} header, found {found:?}")]
-    BadMagic {
-        offset: usize,
-        expected: &'static str,
-        found: Vec<u8>,
-    },
-    #[error("offset {offset:#x}: parse failed: {message}")]
-    Parse { offset: usize, message: String },
-    #[error("serialize failed: {0}")]
-    Serialize(String),
+use crate::codec::{self, CodecError, Header};
+
+/// Preset used for the 0.0.28 Vanilla round-trip/survey.
+pub const DEFAULT_PRESET: &str = "0.0.28";
+/// The Vanilla pub layout name in every preset.
+pub const VANILLA_LAYOUT: &str = "vanilla";
+
+/// Maps a Vanilla pub path (`pub/dat001.eif`, ...) to its schema table.
+pub fn table_for_path(path: &str) -> Option<&'static str> {
+    let normalized = path.replace('\\', "/");
+    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    if name == "dts001.esf" {
+        Some("shops")
+    } else if name == "dsm001.emf" {
+        Some("skill_masters")
+    } else if name == "dtd001.edf" {
+        Some("drops")
+    } else if name == "din001.eid" {
+        Some("inns")
+    } else if name == "ttd001.etf" {
+        Some("talk")
+    } else if is_part(name, "dat", ".eif") {
+        Some("items")
+    } else if is_part(name, "dtn", ".enf") {
+        Some("npcs")
+    } else if is_part(name, "dsl", ".esf") {
+        Some("spells")
+    } else if is_part(name, "dat", ".ecf") {
+        Some("classes")
+    } else {
+        None
+    }
 }
 
-fn check_magic(bytes: &[u8], expected: &'static str) -> Result<(), FormatError> {
-    if bytes.len() < expected.len() {
-        return Err(FormatError::Truncated {
-            offset: 0,
-            expected,
-            len: bytes.len(),
-        });
-    }
-    if &bytes[..expected.len()] != expected.as_bytes() {
-        return Err(FormatError::BadMagic {
-            offset: 0,
-            expected,
-            found: bytes[..expected.len()].to_vec(),
-        });
-    }
-    Ok(())
+fn is_part(name: &str, prefix: &str, extension: &str) -> bool {
+    let Some(rest) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix(extension) else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn deserialize<T: EoSerialize>(bytes: &[u8], magic: &'static str) -> Result<T, FormatError> {
-    check_magic(bytes, magic)?;
-    let reader = EoReader::new(bytes.to_vec().into());
-    T::deserialize(&reader).map_err(|error| FormatError::Parse {
+fn find_schema(preset: &str, table: &str) -> Result<Schema, CodecError> {
+    presets::load_table(preset, table).ok_or_else(|| CodecError {
         offset: 0,
-        message: error.to_string(),
+        record: None,
+        field: "table".to_owned(),
+        kind: codec::CodecErrorKind::InvalidValue {
+            message: format!("preset `{preset}` has no table `{table}`"),
+        },
     })
 }
 
-fn serialize<T: EoSerialize>(value: &T) -> Result<Vec<u8>, FormatError> {
-    let mut writer = EoWriter::new();
-    value
-        .serialize(&mut writer)
-        .map_err(|error| FormatError::Serialize(error.to_string()))?;
-    Ok(writer.to_byte_array().to_vec())
+/// Decodes a pub file using a preset's Vanilla layout.
+pub fn decode_preset(
+    preset: &str,
+    table: &str,
+    bytes: &[u8],
+) -> Result<(Header, Vec<Record>), CodecError> {
+    let schema = find_schema(preset, table)?;
+    codec::decode(&schema, VANILLA_LAYOUT, bytes)
 }
 
-pub fn parse_eif(bytes: &[u8]) -> Result<Eif, FormatError> {
-    deserialize(bytes, "EIF")
+/// Encodes a pub file using a preset's Vanilla layout.
+pub fn encode_preset(
+    preset: &str,
+    table: &str,
+    header: &Header,
+    records: &[Record],
+) -> Result<Vec<u8>, CodecError> {
+    let schema = find_schema(preset, table)?;
+    codec::encode(&schema, VANILLA_LAYOUT, header, records)
 }
 
-pub fn serialize_eif(value: &Eif) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
+/// Decodes a Vanilla 0.0.28 pub file by table name.
+pub fn decode_vanilla(table: &str, bytes: &[u8]) -> Result<(Header, Vec<Record>), CodecError> {
+    decode_preset(DEFAULT_PRESET, table, bytes)
 }
 
-pub fn parse_enf(bytes: &[u8]) -> Result<Enf, FormatError> {
-    deserialize(bytes, "ENF")
-}
-
-pub fn serialize_enf(value: &Enf) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_esf(bytes: &[u8]) -> Result<Esf, FormatError> {
-    deserialize(bytes, "ESF")
-}
-
-pub fn serialize_esf(value: &Esf) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_ecf(bytes: &[u8]) -> Result<Ecf, FormatError> {
-    deserialize(bytes, "ECF")
-}
-
-pub fn serialize_ecf(value: &Ecf) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_shop_file(bytes: &[u8]) -> Result<ShopFile, FormatError> {
-    deserialize(bytes, "ESF")
-}
-
-pub fn serialize_shop_file(value: &ShopFile) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_skill_master_file(bytes: &[u8]) -> Result<SkillMasterFile, FormatError> {
-    deserialize(bytes, "EMF")
-}
-
-pub fn serialize_skill_master_file(value: &SkillMasterFile) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_drop_file(bytes: &[u8]) -> Result<DropFile, FormatError> {
-    deserialize(bytes, "EDF")
-}
-
-pub fn serialize_drop_file(value: &DropFile) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_inn_file(bytes: &[u8]) -> Result<InnFile, FormatError> {
-    deserialize(bytes, "EID")
-}
-
-pub fn serialize_inn_file(value: &InnFile) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
-}
-
-pub fn parse_talk_file(bytes: &[u8]) -> Result<TalkFile, FormatError> {
-    deserialize(bytes, "ETF")
-}
-
-pub fn serialize_talk_file(value: &TalkFile) -> Result<Vec<u8>, FormatError> {
-    serialize(value)
+/// Encodes a Vanilla 0.0.28 pub file by table name.
+pub fn encode_vanilla(
+    table: &str,
+    header: &Header,
+    records: &[Record],
+) -> Result<Vec<u8>, CodecError> {
+    encode_preset(DEFAULT_PRESET, table, header, records)
 }

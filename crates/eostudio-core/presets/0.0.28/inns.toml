@@ -1,0 +1,321 @@
+# Inn records, preset 0.0.28.
+# Vanilla layout: din001.eid, eolib eo-protocol/xml/pub/server/protocol.xml:26-79
+# and eo-verity server/src/game/Innvalues.cpp:22-86.
+# Deep layout: serv_inns.epf branch of reoserv src/utils/load_inn_file.rs:95-157.
+table = "inns"
+description = "Inns: respawn and sleep points, citizenship questions and answers."
+
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["behavior_id"]
+label = "Behaviour id"
+group = "General"
+help = "Inn NPC behaviour id; 0 is the default inn (protocol.xml:36-38; Innvalues.cpp:50)."
+order = 1
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+order = 2
+
+[[fields]]
+name = "sleep_cost"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+label = "Sleep cost"
+unit = "gold"
+group = "Deep only"
+help = "Present only in Deep serv_inns.epf; reoserv reads and discards it (load_inn_file.rs:124-126). A loss when exporting vanilla."
+order = 3
+
+[[fields]]
+name = "spawn_map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "maps"
+label = "Spawn map"
+group = "Spawn"
+order = 4
+
+[[fields]]
+name = "spawn_x"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Spawn X"
+group = "Spawn"
+order = 5
+
+[[fields]]
+name = "spawn_y"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Spawn Y"
+group = "Spawn"
+order = 6
+
+[[fields]]
+name = "sleep_map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "maps"
+label = "Sleep map"
+group = "Sleep"
+order = 7
+
+[[fields]]
+name = "sleep_x"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Sleep X"
+group = "Sleep"
+order = 8
+
+[[fields]]
+name = "sleep_y"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Sleep Y"
+group = "Sleep"
+order = 9
+
+[[fields]]
+name = "alternate_spawn_level"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Alternate spawn level"
+unit = "level"
+group = "Alternate spawn"
+help = "From this level the alternate spawn point is used; 0 disables it (protocol.xml:59-68; Innvalues.cpp:120-139)."
+order = 10
+
+[[fields]]
+name = "alternate_spawn_map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "maps"
+label = "Alternate spawn map"
+group = "Alternate spawn"
+order = 11
+
+[[fields]]
+name = "alternate_spawn_x"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Alternate spawn X"
+group = "Alternate spawn"
+order = 12
+
+[[fields]]
+name = "alternate_spawn_y"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Alternate spawn Y"
+group = "Alternate spawn"
+order = 13
+
+[[fields]]
+name = "questions"
+type = "list"
+min_items = 0
+max_items = 3
+order = 14
+label = "Questions"
+group = "Citizenship"
+help = "Up to three question/answer pairs. Vanilla always stores three fixed pairs (protocol.xml:72); Deep has a count byte (load_inn_file.rs:139-149)."
+of = { type = "struct", fields = [
+  { name = "question", type = "string", max_length = 252, default = "", label = "Question", order = 1 },
+  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", order = 2 },
+] }
+
+[layouts.vanilla.header]
+magic = "EID"
+
+[[layouts.vanilla.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "spawn_map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "spawn_x"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "spawn_y"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "sleep_map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sleep_x"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "sleep_y"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_x"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_y"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "questions"
+encoding = "array"
+count = 3
+pad_missing = true
+items = [
+  { field = "question", encoding = "string", prefix = "char" },
+  { field = "answer", encoding = "string", prefix = "char" },
+]
+
+[layouts.deep.header]
+magic = "EID"
+
+[[layouts.deep.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.deep.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.deep.items]]
+field = "sleep_cost"
+encoding = "three"
+
+[[layouts.deep.items]]
+field = "sleep_map"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "sleep_x"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "sleep_y"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "spawn_map"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "spawn_x"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "spawn_y"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_level"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_map"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_x"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_y"
+encoding = "char"
+
+[[layouts.deep.items]]
+length = "questions_count"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "questions"
+encoding = "array"
+count = "questions_count"
+items = [
+  { field = "question", encoding = "string", prefix = "char" },
+  { field = "answer", encoding = "string", prefix = "char" },
+]

@@ -1,0 +1,169 @@
+# Class records (ECF), preset 0.0.28.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:213-234, checked
+# against eo-verity server/src/game/Classvalues.cpp:27-96 and the 0.3.29K
+# client loaders client/game-0.3.29k/Classvalues.cpp:140-168.
+table = "classes"
+description = "Character classes and their base stats."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+order = 1
+
+[[fields]]
+name = "parent_type"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["ref"]
+ref = "classes"
+label = "Parent class"
+group = "General"
+help = "Parent class id; 0 requires no class (Classvalues.cpp:76,120-130; 0.3.29K Classvalues.cpp:152)."
+order = 2
+
+[[fields]]
+name = "stat_group"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Stat group"
+group = "General"
+order = 3
+
+[[fields]]
+name = "str"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.str"]
+label = "STR"
+group = "Stats"
+order = 4
+
+[[fields]]
+name = "intl"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.intl"]
+label = "INT"
+group = "Stats"
+order = 5
+
+[[fields]]
+name = "wis"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.wis"]
+label = "WIS"
+group = "Stats"
+order = 6
+
+[[fields]]
+name = "agi"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.agi"]
+label = "AGI"
+group = "Stats"
+order = 7
+
+[[fields]]
+name = "con"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.con"]
+label = "CON"
+group = "Stats"
+order = 8
+
+[[fields]]
+name = "cha"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.cha"]
+label = "CHA"
+group = "Stats"
+order = 9
+
+[layouts.vanilla.header]
+magic = "ECF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "parent_type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "stat_group"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "str"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "intl"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "wis"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "agi"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "con"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cha"
+encoding = "short"

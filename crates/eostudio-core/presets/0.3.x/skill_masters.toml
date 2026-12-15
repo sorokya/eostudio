@@ -1,0 +1,211 @@
+# Skill master records, preset 0.3.x.
+# Vanilla layout: dsm001.emf, eolib eo-protocol/xml/pub/server/protocol.xml:81-138
+# and eo-verity server/src/game/Learnvalues.cpp:23-81.
+# Deep layout: serv_trainers.epf branch of reoserv
+# src/utils/load_skill_master_file.rs:75-139 (magic "ETF" as in reoserv).
+table = "skill_masters"
+description = "Skill masters: the spells an NPC trainer teaches and their requirements."
+
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["behavior_id"]
+label = "Behaviour id"
+group = "General"
+help = "Numeric id shared with the trainer NPC's behaviour id (Learnvalues.cpp:51,161; Packets.cpp:5689-5694)."
+order = 1
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+order = 2
+
+[[fields]]
+name = "min_level"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Minimum level"
+unit = "level"
+group = "Requirements"
+order = 3
+
+[[fields]]
+name = "max_level"
+type = "int"
+min = 0
+max = 252
+default = 252
+label = "Maximum level"
+unit = "level"
+group = "Requirements"
+order = 4
+
+[[fields]]
+name = "class_requirement"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["ref"]
+ref = "classes"
+label = "Class requirement"
+group = "Requirements"
+order = 5
+
+[[fields]]
+name = "skills"
+type = "list"
+min_items = 0
+max_items = 64008
+default = []
+order = 6
+label = "Skills"
+group = "Skills"
+of = { type = "struct", fields = [
+  { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", order = 1 },
+  { name = "level_requirement", type = "int", min = 0, max = 252, default = 0, label = "Level requirement", unit = "level", order = 2 },
+  { name = "class_requirement", type = "int", min = 0, max = 252, default = 0, roles = ["ref"], ref = "classes", label = "Class requirement", order = 3 },
+  { name = "price", type = "int", min = 0, max = 16194276, default = 0, label = "Price", unit = "gold", order = 4 },
+  { name = "skill_requirements", type = "list", min_items = 4, max_items = 4, default = [0, 0, 0, 0], label = "Required spells", help = "Four spell ids that must be learned first (protocol.xml:91-93; Learnvalues.cpp:64-67).", order = 5, of = { type = "int", min = 0, max = 64008 } },
+  { name = "str_requirement", type = "int", min = 0, max = 64008, default = 0, label = "STR requirement", order = 6 },
+  { name = "int_requirement", type = "int", min = 0, max = 64008, default = 0, label = "INT requirement", order = 7 },
+  { name = "wis_requirement", type = "int", min = 0, max = 64008, default = 0, label = "WIS requirement", order = 8 },
+  { name = "agi_requirement", type = "int", min = 0, max = 64008, default = 0, label = "AGI requirement", order = 9 },
+  { name = "con_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CON requirement", order = 10 },
+  { name = "cha_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CHA requirement", order = 11 },
+] }
+
+[layouts.vanilla.header]
+magic = "EMF"
+
+[[layouts.vanilla.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "min_level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "max_level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "class_requirement"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "skills_count"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "skills"
+encoding = "array"
+count = "skills_count"
+items = [
+  { field = "skill_id", encoding = "short" },
+  { field = "level_requirement", encoding = "char" },
+  { field = "class_requirement", encoding = "char" },
+  { field = "price", encoding = "int" },
+  { field = "skill_requirements", encoding = "array", count = 4, items = [
+    { encoding = "short" },
+  ] },
+  { field = "str_requirement", encoding = "short" },
+  { field = "int_requirement", encoding = "short" },
+  { field = "wis_requirement", encoding = "short" },
+  { field = "agi_requirement", encoding = "short" },
+  { field = "con_requirement", encoding = "short" },
+  { field = "cha_requirement", encoding = "short" },
+]
+
+[layouts.deep.header]
+# reoserv's load_skill_master_file.rs:78 checks "ETF" for serv_trainers.epf.
+magic = "ETF"
+
+[[layouts.deep.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.deep.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.deep.items]]
+field = "min_level"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "max_level"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "class_requirement"
+encoding = "char"
+
+[[layouts.deep.items]]
+length = "skills_count"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "skills"
+encoding = "array"
+count = "skills_count"
+items = [
+  { field = "skill_id", encoding = "short" },
+  { field = "level_requirement", encoding = "short" },
+  { field = "class_requirement", encoding = "char" },
+  { field = "price", encoding = "three" },
+  { field = "skill_requirements", encoding = "array", count = 4, items = [
+    { encoding = "short" },
+  ] },
+  { field = "str_requirement", encoding = "short" },
+  { field = "int_requirement", encoding = "short" },
+  { field = "wis_requirement", encoding = "short" },
+  { field = "agi_requirement", encoding = "short" },
+  { field = "con_requirement", encoding = "short" },
+  { field = "cha_requirement", encoding = "short" },
+]

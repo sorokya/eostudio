@@ -107,9 +107,10 @@ of a record.
 | `length` (layout-only item) | `{ length = "<name>", encoding = "char" | "short" | "three" | "int" }`. Defines a scoped length/count value. It is not stored in records; the decoder keeps it in the per-record scope and the encoder computes it from its consumer. |
 | `char`, `short`, `three`, `int` | EO-encoded numbers (1/2/3/4 bytes via eolib's `EoReader`/`EoWriter`). |
 | `byte` | Raw unencoded byte. |
+| `scale` (item option) | Optional on a scalar integer encoding bound to an `int` field: `scale = { numerator = <n>, denominator = <d> }` with positive `n` and `d`. The canonical value is stored as `round(value * n / d)` and decoded as `floor(stored * d / n)`. Used by Deep `serv_drops.epf`, whose rate is stored in 1/10000 units while the canonical drop rate is in 1/64000: `{ numerator = 5, denominator = 32 }`. |
 | `string` | Variable-length string. Takes either `prefix = "char" | "short"` (length immediately before the bytes) or `length = "<length name>"` (references an earlier length item in the same scope). |
 | `fixed_string` | Fixed-width string; `length = <n>` is required, `pad = <byte>` is optional (default 0). |
-| `array` | `count = <n>` (fixed) or `count = "<length name>"` (references an earlier length item in the same scope), and `items = [...]` for one element. For a struct element, the nested items bind directly to the struct's subfields (or a single unbound `struct` item may be used); for a primitive element there is exactly one unbound element item. |
+| `array` | `count = <n>` (fixed) or `count = "<length name>"` (references an earlier length item in the same scope), and `items = [...]` for one element. For a struct element, the nested items bind directly to the struct's subfields (or a single unbound `struct` item may be used); for a primitive element there is exactly one unbound element item. A fixed-count array may add `pad_missing = true`: the field's list bounds may then span fewer than `count` elements (with `count` inside `min_items..=max_items`); the decoder still reads all `count` elements and the encoder pads a shorter list with default element values. Used by the vanilla inn questions array (always three fixed pairs) while the Deep layout has a variable count. |
 | `struct` | Binds to a `struct` field; `items = [...]` bind to its subfields. |
 
 Length items are scoped to the item list they appear in (top-level record items,
@@ -154,7 +155,11 @@ same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes).
   string/list/struct bound to an incompatible scalar encoding
   (`incompatible_encoding`);
 - fixed array counts that do not exactly match the list field's
-  `min_items`/`max_items` (`fixed_array_count_mismatch`);
+  `min_items`/`max_items` (`fixed_array_count_mismatch`), unless the array
+  sets `pad_missing = true`, in which case the fixed count must still lie
+  inside `min_items..=max_items`; `pad_missing` on a non-array or with a
+  length-driven count, and `scale` on a non-scalar/non-int field or with a
+  non-positive numerator or denominator, are `invalid_layout` errors;
 - length item errors: unused (`length_unused`), undefined
   (`length_undefined`), referenced before definition
   (`length_used_before_definition`), two consumers (`length_ref_used_twice`),
@@ -405,3 +410,85 @@ items = [
   ] },
 ]
 ```
+
+## Presets
+
+Two built-in schema presets ship in `crates/eostudio-core/presets/`:
+
+- `0.3.x` (the default, `presets::DEFAULT_PRESET`) — the PubStudio / 0.3.29K-era
+  data model. It has no private-server `aoe_area` fields (D23); projects that
+  want them rename the reserved fields in their own schema copy.
+- `0.0.28` — the original 0.0.28 server/client model.
+
+They are embedded with `include_str!` and loaded by
+`eostudio_core::schema::presets::{preset_names(), load(preset)}`. Both presets
+contain the same nine tables in canonical order: `items`, `npcs`, `spells`,
+`classes`, `shops`, `skill_masters`, `drops`, `inns` and `talk`. Every table
+has the `vanilla` layout; `shops`, `skill_masters`, `drops`, `inns` and `talk`
+also have the `deep` layout. `drops` and `talk` set `attach_to = "npcs"`.
+
+### Vanilla layouts: byte-identical between presets
+
+The `vanilla` layouts are **byte-identical for every table** in `0.0.28` and
+`0.3.x`; a core test compares their headers and encoding lists. The sizes are
+the original's: EIF name + 58 bytes, ENF name + 39, ESF name + chant + 51, ECF
+name + 14 (`eo-verity/docs/server/EOSERV_IMPORT.md` §4.1), and the five server
+pubs have the same record layouts in both eras. What differs is semantics,
+names and version handling, described below.
+
+### What differs between 0.0.28 and 0.3.x
+
+| Area | 0.0.28 | 0.3.x | Source |
+|---|---|---|---|
+| Item STR requirement | The server reads two bytes one byte early, at `name_end+41`: the top byte of `class_requirement` followed by the low byte of the real field, skipping the high byte of `str_requirement`. The file layout is unchanged. | The 0.3.29K client reads the aligned field at `name_end+42`. | `server/src/game/Itemvalues.cpp:98`; `client/game-0.3.29k/Itemvalues.cpp:185-186`; `EOSERV_IMPORT.md` §4.2 |
+| NPC HP | The server clamps `hp < 1` to 1 in memory when loading; the stored bytes are kept. | The 0.3.29K client keeps the stored value. | `server/src/game/Npcvalues.cpp:317-318`; `client/game-0.3.29k/Npcvalues.cpp:167` |
+| EIF `weapon_target_area` / 0.3.29K `spare_byte` | Unused; the server calls it `weapon_target_area` and the client `spare_byte`. Test data stores 0 or 100. | The 0.3.29K client shows values 1..5 as item AOE (`aoe:`, 3x3..9x9) in tooltips. It is reserved in both presets and hidden; it is intentionally **not** named `aoe_area`. | `protocol.xml:141-142`; `server/src/game/Itemvalues.cpp:103`; `client/game-0.3.29k/Ctrl_tooltip.cpp:237-249` |
+| ESF `esf_constant` / `spare_byte` | The server calls it `esf_constant`; 21 of 32 test spells store 0 instead of eo-protocol's "always 1". | The 0.3.29K client calls it `spare_byte` and preserves it. Reserved and hidden in both presets. | `protocol.xml:272-273`; `server/src/game/Skillvalues.cpp:82,113`; `client/game-0.3.29k/Skillvalues.cpp:170` |
+| ESF `skill_range_area` / `area` | The server calls it `skill_range_area`; no 0.0.28 program uses it. | The 0.3.29K client calls it `area` and shows values 1..5 as spell AOE in extended tooltips. Reserved and hidden in both presets (not `aoe_area`). | `protocol.xml:281-282`; `server/src/game/Skillvalues.cpp:85,114`; `client/game-0.3.29k/Skillvalues.cpp:177`; `Ctrl_tooltip.cpp:473,501-512` |
+| Spell type enum | `SkillType` has Heal=0, Attack=1, Bard=2. | The 0.3.x preset also has Discover=3; the 0.3.29K client handles type 3 in tooltips, targeting and mouse handling. `eo-protocol` 3.4.0 itself lists only 0..2. | `client/game-0.3.29k/Ctrl_tooltip.cpp:496-498`; `Ctrl_spells.cpp:844-845`; `Sys_mouse.cpp:3031` |
+| Field names in 0.3.29K | EIF `spec2` is `spec2`; ESF `chant` is `chant`. | The 0.3.29K client calls EIF `spec2` `gender` and ESF `chant` `shout`; the values and offsets are unchanged. eo-protocol names are used in both presets. | `client/game-0.3.29k/Itemvalues.cpp:182`; `Skillvalues.cpp:161-177` |
+| Item/NPC enum labels | Same numeric values as eo-protocol. | The 0.3.29K client names item types 5/7/8/26..29 Transformation, SkillBook, VisualDocument, Buff, Debuff, TitleCertificate and HairTool (eo-protocol calls them Reserved5/7/8/26..29) and NPC types 3..5 Untargetable/Monster4/Monster5 (eo-protocol Reserved3..5). Values are unchanged; the presets use the eo-protocol names. | `client/game-0.3.29k/Itemvalue.h:10-38`; `Npcvalues.h:14-30`; `eo-protocol/xml/pub/protocol.xml:13-52,155-176` |
+| Pub headers and parts | The server reads `rid` and the record count from part 1 only; parts are 900 records (250 for classes). | The 0.3.29K client reads `rid`, count and version from every part header; PubStudio writes 900 records or 64,000 bytes per part. The binary header layout is the same. | `server/src/game/Itemvalues.cpp:66-79`; `client/game-0.3.29k/Itemvalues.cpp:128-145`; `EOSERV_IMPORT.md` §4.2 |
+
+### Deep layouts
+
+The `deep` layouts come from the `serv_*.epf` branches of reoserv
+`src/utils/load_*_file.rs`:
+
+- **Shops** (`serv_shops.epf`): magic `ESF`, two checksum shorts, short record
+  count, version char; `min_level` and `max_level` are shorts instead of
+  chars. (`load_shop_file.rs:81-152`.)
+- **Skill masters** (`serv_trainers.epf`): reoserv checks magic `ETF` (the
+  DESIGN table's `serv_skillmasters.epf` name differs from the code), then the
+  common checksum/count/version header; `min_level`, `max_level`,
+  `level_requirement` and `class_requirement` handling differs from vanilla
+  (`min_level`/`max_level`/`level_requirement` are shorts, `price` is a three
+  instead of an int). (`load_skill_master_file.rs:75-139`.)
+- **Drops** (`serv_drops.epf`): magic `EDF`, common header; identical record
+  bytes except that the stored drop rate is in 1/10000 units and reoserv
+  computes `rate = floor(stored / 10000 * 64000)`. The layout uses
+  `scale = { numerator = 5, denominator = 32 }` to map it to the canonical
+  1/64000 rate. (`load_drop_file.rs:57-100`.)
+- **Inns** (`serv_inns.epf`): magic `EID`, common header; a three-byte sleep
+  cost (read and discarded by reoserv, canonical field `sleep_cost` missing
+  from vanilla), sleep coordinates before spawn coordinates, alternate spawn
+  level as a short, and a char count before the question/answer pairs instead
+  of vanilla's fixed three. (`load_inn_file.rs:95-157`.)
+- **Talk** (`serv_chats.epf`): magic `ETF`, common header; an extra reserved
+  char between `npc_id` and `rate`, read and discarded by reoserv.
+  (`load_talk_file.rs:55-101`.)
+
+### Graphics roles
+
+The graphic roles were checked against the 0.3.29K client's graphics libraries
+(`client/game-0.3.29k/Fileprotection.h:23-52`):
+
+- Items: `graphic_id` is `graphic:gfx023` (GfxLibrary_MapItems = 23, resource
+  `2*graphic_id+101` map / `+102` inventory; `Gfx_mapitems.cpp:83,123`).
+- NPCs: `graphic_id` is `graphic:gfx021` (GfxLibrary_Npcs = 21, resource
+  `40*graphic_id+61`; `Gfx_mapnpcs.cpp:68,243`).
+- Spells: `icon_id` is `graphic:gfx025` (GfxLibrary_MapIcons = 25, resource
+  `icon+100`; `Gfx_mapicons.cpp:41,60`; requested by
+  `Gfx_interface.cpp:2298,2391`) and `graphic_id` is `graphic:gfx024`
+  (GfxLibrary_Effects = 24, effect resources; `Gfx_mapeffects.cpp:41,60`;
+  `StartEffect` in `Packetproces.cpp:1702-1774`).
