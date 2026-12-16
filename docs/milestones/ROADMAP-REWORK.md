@@ -82,3 +82,5 @@ By old milestone:
    them as map variants in M7?
 3. **Quest state-flow graph:** DESIGN §6.6 marks it v2. Keep it in M8, or defer it past
    v1?
+4. **Eraser shape:** the Brush stamps a configurable 5×5 cell pattern (DESIGN D33). Should
+   the Eraser share that shape, or erase one tile/edit at a time?
