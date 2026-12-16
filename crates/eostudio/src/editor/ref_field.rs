@@ -27,6 +27,7 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{FieldRef, Role};
+use std::cell::Cell;
 
 use crate::app::App;
 use crate::documents::{DocKey, Document};
@@ -89,6 +90,8 @@ pub struct RefField {
     x: i32,
     y: i32,
     width: i32,
+    /// Left edge of the grey numeric id (or reason) text, in field-local x.
+    id_offset: Cell<i32>,
     icon_key: RefCell<Option<ThumbKey>>,
     icon_table: RefCell<Option<String>>,
     table: RefCell<Option<String>>,
@@ -108,11 +111,18 @@ impl RefField {
     /// Moves and resizes the composed field when its tab reflows.
     pub fn move_to(&mut self, ui: &mut Ui<Msg>, x: i32, y: i32, width: i32) {
         let width = width.max(60);
-        ui[self.id].set_bounds(x + NAME_X, y + 3, 80, 14);
-        ui[self.none].set_bounds(x, y + 2, 10, 14);
-        ui[self.broken].set_bounds(x, y + 2, BROKEN_TEXT_WIDTH, 16);
-        ui[self.focus].set_bounds(x, y, (width - DROP_WIDTH - 4).max(1), ROW_HEIGHT);
-        ui[self.link].set_bounds(x, y + 1, 10, 15);
+        let input_right = x + (width - DROP_WIDTH - 4).max(1);
+        let input_width = (input_right - x).max(1);
+        let id_x = self.id_offset.get().max(NAME_X);
+        if ui[self.id].is_visible() {
+            ui[self.id].set_bounds(x + id_x, y + 3, (input_right - (x + id_x)).max(1), 14);
+        }
+        ui[self.none].set_bounds(x, y + 2, input_width, 14);
+        ui[self.broken].set_bounds(x, y + 2, input_width.min(BROKEN_TEXT_WIDTH), 16);
+        ui[self.focus].set_bounds(x, y, input_width, ROW_HEIGHT);
+        // The link spans the whole input area so its icon and caption never
+        // share the old 10-px box (the caption starts at NAME_X after the icon).
+        ui[self.link].set_bounds(x, y + 1, input_width, 15);
         ui[self.pick_fix].set_bounds(x + PICK_FIX_X, y + 2, 10, 15);
         ui[self.clear_fix].set_bounds(x + CLEAR_FIX_X, y + 2, 10, 15);
         ui[self.drop].set_bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT);
@@ -300,6 +310,7 @@ pub(crate) fn build_ref_field_with_path(
         x,
         y,
         width,
+        id_offset: Cell::new(NAME_X),
         icon_key: RefCell::new(None),
         icon_table: RefCell::new(None),
         table: RefCell::new(None),
@@ -558,8 +569,9 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 
 fn update_id(ui: &mut Ui<Msg>, field: &RefField, name: &str, id: Option<u32>) {
     let id_text = id.map(|id| format!("#{id}")).unwrap_or_default();
-    let name_width = (name.chars().count() as i32 * 6 + 2).min(180);
+    let name_width = ui.text_size(name, false).width.max(1);
     let id_x = NAME_X + name_width + 4;
+    field.id_offset.set(id_x);
     let right = field.width - DROP_WIDTH - 4;
     if !id_text.is_empty() && id_x + 24 <= right {
         ui[field.id].set_caption(id_text);
@@ -588,7 +600,7 @@ pub struct PickerEntry {
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
     pub label: String,
-    /// The row's right-aligned detail text (raw ids for normal record pickers,
+    /// The row's right-aligned detail text (the record's stable key, dimmed;
     /// omitted for the simulator's item selectors).
     #[allow(dead_code)] // read by picker tests
     pub detail: Option<String>,
@@ -753,10 +765,9 @@ fn build_picker_rows(
         let detail = if hide_detail {
             None
         } else {
-            Some(match record.id {
-                Some(id) => format!("#{id} \u{00b7} {}", record.key.as_str()),
-                None => record.key.as_str().to_owned(),
-            })
+            // The row's primary text is the record's name (for maps, the map
+            // name); the dimmed right column is its stable key, never a raw id.
+            Some(record.key.as_str().to_owned())
         };
         let image = match (&record.icon_key, service) {
             (Some(key), Some(service)) => service

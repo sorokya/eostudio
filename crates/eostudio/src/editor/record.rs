@@ -25,13 +25,16 @@ use bevel::{
     Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
 };
 use eostudio::table_icons::table_icon;
-use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
+use eostudio::thumbs::{ThumbKey, ThumbService, fit_image_height, record_icon};
 use eostudio_core::edit::{self, FieldPath, RecordRef};
+use eostudio_core::gfx_ids;
 use eostudio_core::index::{RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
+use eostudio_render::effects::record_icon_bitmap;
+use eostudio_render::{BitmapSource, effect_timing};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
@@ -63,7 +66,20 @@ const HINT_WIDTH: i32 = 128;
 const BUTTON_WIDTH: i32 = 70;
 const BUTTON_GAP: i32 = 8;
 const BUTTON_COLUMN: i32 = BUTTON_WIDTH + BUTTON_GAP;
-const HELP_PANE_HEIGHT: i32 = 58;
+const HELP_STRIP_HEIGHT: i32 = 32;
+const HELP_COLLAPSED_HEIGHT: i32 = 20;
+const SPIN_MIN_WIDTH: i32 = 80;
+const SPIN_MAX_WIDTH: i32 = 110;
+const CHECKBOX_INPUT_WIDTH: i32 = 17;
+/// Floor for the compact preview header stack rule so it still stacks at a
+/// 900 px window width and sits beside the Record group at 1100 px (R1 rule).
+const PREVIEW_STACK_MIN_WIDTH: i32 = 800;
+const GRAPHIC_BUTTON_MIN_WIDTH: i32 = 32;
+const GRAPHIC_BUTTON_MAX_WIDTH: i32 = 180;
+const GRAPHIC_BUTTON_PADDING: i32 = 12;
+const GRAPHIC_BUTTON_HEIGHT: i32 = 40;
+const GRAPHIC_ROW_HEIGHT: i32 = 44;
+const GRAPHIC_THUMBNAIL_MAX_HEIGHT: u32 = 36;
 const NESTED_GRID_HEIGHT: i32 = 140;
 const SECTION_TOP: i32 = 22;
 const SECTION_BOTTOM: i32 = 8;
@@ -230,6 +246,15 @@ pub(crate) struct HintBinding {
     kind: HintKind,
 }
 
+/// Inline graphic-field thumbnail button state.
+#[derive(Debug, Clone)]
+pub(crate) struct GfxFieldBinding {
+    pub(crate) button: Handle<Button<Msg>>,
+    pub(crate) gfx_file: String,
+    /// Actual thumbnail image size last set on the button (0,0 before first refresh).
+    pub(crate) image_size: Cell<(i32, i32)>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct FieldMeta {
     pub(crate) label: String,
@@ -333,9 +358,13 @@ pub struct RecordEditor {
     pub pages: Option<Handle<PageControl<Msg>>>,
     pub header: Handle<Panel>,
     pub preview_host: Option<Handle<ScrollBox>>,
+    pub help_pane: Handle<Panel>,
     pub help_background: Handle<Canvas<Msg>>,
     pub help_title_label: Handle<Label>,
     pub help_body_label: Handle<Label>,
+    pub help_toggle: Handle<Button<Msg>>,
+    pub help_expanded: Cell<bool>,
+    pub help_height: Cell<i32>,
     pub used_by_panel: Handle<Panel>,
     pub used_by_button: Handle<Button<Msg>>,
     pub used_by_scroll: Handle<ScrollBox>,
@@ -345,11 +374,15 @@ pub struct RecordEditor {
     /// Field paths in the order their widgets were created (schema order, header first).
     pub field_order: Vec<FieldPath>,
     pub grids: BTreeMap<FieldPath, GridBinding>,
-    /// The "..." smart graphic picker button for each `graphic:<file>` or
+    /// The "..." or inline graphic button for each `graphic:<file>` or
     /// `doll_graphic` field.
     pub gfx_picker_buttons: BTreeMap<FieldPath, Handle<Button<Msg>>>,
+    /// Inline thumbnail/label button state for `graphic:<file>` fields.
+    pub(crate) gfx_fields: BTreeMap<FieldPath, GfxFieldBinding>,
     /// NPC, item or spell preview panel when the table has one.
     pub preview: Option<RecordPreview>,
+    /// Shared bitmap source for synchronous graphic-field thumbnails.
+    pub(crate) bitmaps: Option<AppBitmapSource>,
     pub active_tab: usize,
     /// The text currently shown in the description pane (exposed for tests).
     pub help_title: RefCell<String>,
@@ -655,15 +688,18 @@ fn audit_scalar_readability(
             ));
         }
     };
+    // Numeric spin boxes intentionally use a compact fixed width; growing
+    // text/ref/combo inputs still honour `min_input_width`.
+    let numeric_minimum = min_input_width.min(SPIN_MIN_WIDTH);
     match binding {
         FieldBinding::IntSpin { widget } => {
             if let Some(rect) = ui.widget_rect(*widget) {
-                check_width(&cell.field.name, rect.width, min_input_width);
+                check_width(&cell.field.name, rect.width, numeric_minimum);
             }
         }
         FieldBinding::IntEdit { widget } => {
             if let Some(rect) = ui.widget_rect(*widget) {
-                check_width(&cell.field.name, rect.width, min_input_width);
+                check_width(&cell.field.name, rect.width, numeric_minimum);
             }
         }
         FieldBinding::Str { widget } => {
@@ -983,6 +1019,83 @@ fn field_has_choice_widget(field: &Field) -> bool {
     field.hints.widget.as_deref() == Some("choice") && !field.hints.labels.is_empty()
 }
 
+fn field_graphic_file(field: &Field) -> Option<&str> {
+    field.roles.iter().find_map(|role| match role {
+        Role::Graphic(Some(file)) => Some(file.as_str()),
+        _ => None,
+    })
+}
+
+fn field_has_gfx_picker(field: &Field) -> bool {
+    field
+        .roles
+        .iter()
+        .any(|role| matches!(role, Role::Graphic(Some(_)) | Role::DollGraphic))
+}
+
+/// Fixed compact width for a numeric spin/text box, sized by the field range
+/// (`~80-110 px`). Text/ref/combo inputs keep growing instead.
+pub(crate) fn compact_spin_width(field: &Field) -> i32 {
+    spin_width_for_field(field)
+}
+
+fn spin_width_for_field(field: &Field) -> i32 {
+    let digits = match &field.ty {
+        FieldType::Int { min, max } => {
+            let max_digits = min.unsigned_abs().to_string().len();
+            let min_digits = max.unsigned_abs().to_string().len();
+            max_digits.max(min_digits).clamp(1, 10)
+        }
+        _ => 5,
+    };
+    (digits as i32 * 8 + 48).clamp(SPIN_MIN_WIDTH, SPIN_MAX_WIDTH)
+}
+
+/// Human name of a formula stat group, parsed from its doc comment
+/// (`"Stat group 0 (Melee in EOSERV's formulas.ini): ..."` -> `"Melee"`).
+fn stat_group_label(id: u32, doc: &str) -> String {
+    if let Some(start) = doc.find('(') {
+        let rest = &doc[start + 1..];
+        let inner = rest.split(')').next().unwrap_or(rest).trim();
+        let name = inner.split(" in ").next().unwrap_or(inner).trim();
+        if !name.is_empty() {
+            return name.to_owned();
+        }
+    }
+    format!("Stat group {id}")
+}
+
+fn stat_group_choices(project: &Project, current: i64) -> (Vec<String>, Option<usize>) {
+    let max_key = project
+        .formulas
+        .stat_groups
+        .keys()
+        .next_back()
+        .copied()
+        .unwrap_or(0);
+    let current_id = u32::try_from(current).unwrap_or(0);
+    let end = max_key.max(current_id);
+    let mut labels = Vec::new();
+    for id in 0..=end {
+        let label = match project.formulas.stat_groups.get(&id) {
+            Some(group) => stat_group_label(id, &group.doc),
+            None if id == current_id && current_id > max_key => {
+                format!("Stored value {current}")
+            }
+            None => format!("Stat group {id}"),
+        };
+        labels.push(label);
+    }
+    let selected = if current >= 0 && (current as usize) < labels.len() {
+        Some(current as usize)
+    } else if !labels.is_empty() {
+        Some(labels.len() - 1)
+    } else {
+        None
+    };
+    (labels, selected)
+}
+
 fn table_has_no_tabs(table: &str) -> bool {
     matches!(table, "classes" | "inns" | "skill_masters")
 }
@@ -1250,6 +1363,7 @@ pub(crate) fn build_scalar_cell(
     group: Handle<GroupBox>,
     doc_key: &DocKey,
     editor: &mut RecordEditor,
+    project: &Project,
     schema: Option<&Schema>,
     schema_table: &str,
     _base_path: &FieldPath,
@@ -1303,7 +1417,34 @@ pub(crate) fn build_scalar_cell(
                 Some(Value::Bool(flag)) => i64::from(*flag),
                 _ => 0,
             };
-            if field_has_choice_widget(field) {
+            if schema_table == "classes" && field.name == "stat_group" {
+                let (labels, selected) = stat_group_choices(project, number);
+                let mut combo = ComboBox::new()
+                    .style(ComboStyle::DropDownList)
+                    .items(labels.clone())
+                    .hint(help.clone())
+                    .on_change({
+                        let doc = doc_key.clone();
+                        let path = path.clone();
+                        move |row| {
+                            Msg::Editor(EditorMsg::Int {
+                                doc: doc.clone(),
+                                path: path.clone(),
+                                value: row.map(|row| row as i64).unwrap_or(0),
+                            })
+                        }
+                    })
+                    .bounds(0, 0, INPUT_MAX_WIDTH, 21);
+                if let Some(row) = selected {
+                    combo = combo.selected(row);
+                }
+                let widget = ui.add(group, combo);
+                bind_field(
+                    editor,
+                    path.clone(),
+                    FieldBinding::Choice { widget, labels },
+                );
+            } else if field_has_choice_widget(field) {
                 let labels = field.hints.labels.clone();
                 let selected = if number >= 0 && (number as usize) < labels.len() {
                     Some(number as usize)
@@ -1393,23 +1534,42 @@ pub(crate) fn build_scalar_cell(
                 let widget = ui.add(group, widget);
                 bind_field(editor, path.clone(), FieldBinding::IntEdit { widget });
             }
-            let has_gfx_picker = field
-                .roles
-                .iter()
-                .any(|role| matches!(role, Role::Graphic(Some(_)) | Role::DollGraphic));
-            if has_gfx_picker {
-                let button = ui.add(
-                    group,
-                    Button::new("\u{2026}")
-                        .hint("Choose a graphic")
-                        .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
-                            doc: doc_key.clone(),
-                            path: path.clone(),
-                        }))
-                        .bounds(0, 0, 22, 21),
-                );
-                editor.gfx_picker_buttons.insert(path.clone(), button);
-                picker = Some(button);
+            if field_has_gfx_picker(field) {
+                if let Some(gfx_file) = field_graphic_file(field) {
+                    let button = ui.add(
+                        group,
+                        Button::new("")
+                            .hint("Choose a graphic")
+                            .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
+                                doc: doc_key.clone(),
+                                path: path.clone(),
+                            }))
+                            .bounds(0, 0, GRAPHIC_BUTTON_MIN_WIDTH, GRAPHIC_BUTTON_HEIGHT),
+                    );
+                    editor.gfx_picker_buttons.insert(path.clone(), button);
+                    editor.gfx_fields.insert(
+                        path.clone(),
+                        GfxFieldBinding {
+                            button,
+                            gfx_file: gfx_file.to_owned(),
+                            image_size: Cell::new((0, 0)),
+                        },
+                    );
+                    picker = Some(button);
+                } else {
+                    let button = ui.add(
+                        group,
+                        Button::new("\u{2026}")
+                            .hint("Choose a graphic")
+                            .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
+                                doc: doc_key.clone(),
+                                path: path.clone(),
+                            }))
+                            .bounds(0, 0, 22, 21),
+                    );
+                    editor.gfx_picker_buttons.insert(path.clone(), button);
+                    picker = Some(button);
+                }
             }
             if let Some(unit) = &unit {
                 let widget = ui.add(
@@ -2145,7 +2305,7 @@ pub fn build_record_editor(
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Bottom)
-            .bounds(0, 0, FALLBACK_WIDTH, HELP_PANE_HEIGHT),
+            .bounds(0, 0, FALLBACK_WIDTH, HELP_STRIP_HEIGHT),
     );
     let window_color = ui.scheme().window;
     let help_background = ui.add(
@@ -2153,7 +2313,7 @@ pub fn build_record_editor(
         Canvas::new()
             .align(Align::Client)
             .color(window_color)
-            .bounds(0, 0, FALLBACK_WIDTH, HELP_PANE_HEIGHT),
+            .bounds(0, 0, FALLBACK_WIDTH, HELP_STRIP_HEIGHT),
     );
     let help_title_label = ui.add(
         help_pane,
@@ -2161,15 +2321,24 @@ pub fn build_record_editor(
             .bold(true)
             .auto_size(false)
             .show_accel_char(false)
-            .bounds(10, 4, FALLBACK_WIDTH - 20, 15),
+            .bounds(10, 2, 80, 14),
     );
     let help_body_label = ui.add(
         help_pane,
         Label::new("")
             .auto_size(false)
             .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(10, 19, FALLBACK_WIDTH - 20, HELP_PANE_HEIGHT - 20),
+            .word_wrap(false)
+            .bounds(10, 2, FALLBACK_WIDTH - 40, 26),
+    );
+    let help_toggle = ui.add(
+        help_pane,
+        Button::new("-")
+            .hint("Collapse or expand help")
+            .bounds(FALLBACK_WIDTH - 28, 2, 18, 16)
+            .on_click(Msg::Editor(EditorMsg::ToggleHelp {
+                doc: doc_key.clone(),
+            })),
     );
     let used_by_panel = ui.add(
         root,
@@ -2249,9 +2418,13 @@ pub fn build_record_editor(
         pages,
         header,
         preview_host: None,
+        help_pane,
         help_background,
         help_title_label,
         help_body_label,
+        help_toggle,
+        help_expanded: Cell::new(true),
+        help_height: Cell::new(HELP_STRIP_HEIGHT),
         used_by_panel,
         used_by_button,
         used_by_scroll,
@@ -2261,7 +2434,9 @@ pub fn build_record_editor(
         field_order: Vec::new(),
         grids: BTreeMap::new(),
         gfx_picker_buttons: BTreeMap::new(),
+        gfx_fields: BTreeMap::new(),
         preview: None,
+        bitmaps: bitmaps.cloned(),
         active_tab: 0,
         help_title: RefCell::new(String::new()),
         help_body: RefCell::new(String::new()),
@@ -2312,7 +2487,7 @@ pub fn build_record_editor(
                     project,
                     &record,
                     bitmaps,
-                    GROUP_X,
+                    0,
                 );
                 editor.preview = preview;
                 editor.preview_height = next_y;
@@ -2330,6 +2505,7 @@ pub fn build_record_editor(
                     identity,
                     doc_key,
                     &mut editor,
+                    project,
                     Some(&schema),
                     &schema.table,
                     &FieldPath::default(),
@@ -2472,6 +2648,7 @@ pub fn build_record_editor(
                                         group,
                                         doc_key,
                                         &mut editor,
+                                        project,
                                         Some(&schema),
                                         &schema.table,
                                         &FieldPath::default(),
@@ -2555,6 +2732,7 @@ pub fn build_record_editor(
                                 group,
                                 doc_key,
                                 &mut editor,
+                                project,
                                 Some(&attached_schema),
                                 &attached_schema.table,
                                 &base,
@@ -2672,6 +2850,13 @@ fn add_used_by_sections(
     }
 }
 
+/// Collapses or expands the compact bottom help strip.
+pub fn toggle_help(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
+    editor.help_expanded.set(!editor.help_expanded.get());
+    let width = editor.width.get();
+    layout_editor(ui, editor, width);
+}
+
 /// Flips the bottom "Used by" section and reflows the editor.
 pub fn toggle_used_by(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
     let expanded = !editor.used_by_expanded.get();
@@ -2694,10 +2879,57 @@ fn update_used_by_panels(ui: &mut Ui<Msg>, editor: &RecordEditor) {
     }
 }
 
-fn cell_trailing_width(cell: &ScalarCell) -> i32 {
+fn graphic_button_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    if let Some(gfx) = editor.gfx_fields.get(&cell.path) {
+        let image_width = gfx.image_size.get().0.max(16);
+        (image_width + GRAPHIC_BUTTON_PADDING)
+            .clamp(GRAPHIC_BUTTON_MIN_WIDTH, GRAPHIC_BUTTON_MAX_WIDTH)
+    } else if cell.picker.is_some() {
+        22
+    } else {
+        0
+    }
+}
+
+fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    if editor.gfx_fields.contains_key(&cell.path) {
+        GRAPHIC_BUTTON_HEIGHT
+    } else {
+        21
+    }
+}
+
+fn cell_row_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    if editor.gfx_fields.contains_key(&cell.path) {
+        GRAPHIC_ROW_HEIGHT
+    } else {
+        ROW_HEIGHT
+    }
+}
+
+/// Row heights and the bottom offset of each row's tallest control.
+fn cell_row_metrics(editor: &RecordEditor, cells: &[ScalarCell], cols: usize) -> Vec<(i32, i32)> {
+    let cols = cols.max(1);
+    let rows = cells.len().div_ceil(cols);
+    let mut metrics: Vec<(i32, i32)> = (0..rows).map(|_| (ROW_HEIGHT, 21)).collect();
+    for (index, cell) in cells.iter().enumerate() {
+        let row = index / cols;
+        let height = cell_row_height(editor, cell);
+        if editor.gfx_fields.contains_key(&cell.path) {
+            let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
+            metrics[row] = (height.max(GRAPHIC_ROW_HEIGHT), bottom.max(metrics[row].1));
+        } else {
+            metrics[row].0 = metrics[row].0.max(height);
+        }
+    }
+    metrics
+}
+
+fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    let _ = ui;
     let mut width = 0;
     if cell.picker.is_some() {
-        width += 4 + 22;
+        width += 4 + graphic_button_width(editor, cell);
     }
     if cell.action_link.is_some() {
         width += 4 + LINK_WIDTH;
@@ -2709,6 +2941,24 @@ fn cell_trailing_width(cell: &ScalarCell) -> i32 {
         width += 4 + HINT_WIDTH;
     }
     width
+}
+
+fn cell_natural_input_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    match editor.fields.get(&cell.path) {
+        Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. }) => {
+            spin_width_for_field(&cell.field)
+        }
+        Some(FieldBinding::Bool { .. }) | Some(FieldBinding::Checkbox { .. }) => {
+            CHECKBOX_INPUT_WIDTH
+        }
+        _ => MIN_INPUT_WIDTH,
+    }
+}
+
+/// Width of a compact left-aligned "Used by (N) +/-" toggle button.
+pub(crate) fn used_by_button_width(ui: &Ui<Msg>, button: Handle<Button<Msg>>) -> i32 {
+    let caption = ui[button].caption();
+    (ui.text_size(caption, false).width + 24).clamp(76, 150)
 }
 
 fn measured_label_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
@@ -2735,7 +2985,9 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     } else {
         0
     };
-    let stacked = preview_h > 0 && width < preview_w + MIN_RECORD_WIDTH + HEADER_RIGHT_MARGIN;
+    let stack_threshold =
+        (preview_w + MIN_RECORD_WIDTH + HEADER_RIGHT_MARGIN).max(PREVIEW_STACK_MIN_WIDTH);
+    let stacked = preview_h > 0 && width < stack_threshold;
     let (identity_x, identity_w) = if preview_h > 0 && !stacked {
         (preview_w, (width - preview_w - HEADER_RIGHT_MARGIN).max(1))
     } else {
@@ -2748,13 +3000,17 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         .max()
         .unwrap_or(0)
         .max(1);
-    let max_trailing = header_cells
+    let header_available = (identity_w - 2 * TAB_MARGIN).max(1);
+    let header_required = header_cells
         .iter()
-        .map(cell_trailing_width)
+        .map(|cell| {
+            header_label_width
+                + FIELD_GAP
+                + cell_natural_input_width(editor, cell)
+                + cell_trailing_width(ui, editor, cell)
+        })
         .max()
         .unwrap_or(0);
-    let header_available = (identity_w - 2 * TAB_MARGIN).max(1);
-    let header_required = header_label_width + FIELD_GAP + max_trailing + MIN_INPUT_WIDTH;
     let max_header_cols = header_cells.len().max(1);
     let mut header_cols = 1;
     for candidate in (1..=max_header_cols).rev() {
@@ -2773,19 +3029,43 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     } else {
         HEADER_FIELDS_Y
     };
+    let header_metrics = cell_row_metrics(editor, &header_cells, header_cols);
+    let mut header_tops = Vec::with_capacity(header_metrics.len());
+    let mut cursor_y = fields_y;
+    for &(height, _) in &header_metrics {
+        header_tops.push(cursor_y);
+        cursor_y += height;
+    }
     for (index, cell) in header_cells.iter().enumerate() {
         let col = index % header_cols;
+        let row = index / header_cols;
         let x = TAB_MARGIN + col as i32 * (cell_w + HEADER_COLUMN_GAP);
-        let y = fields_y + (index / header_cols) as i32 * ROW_HEIGHT;
-        layout_scalar_at(ui, editor, cell, x, y, cell_w, header_label_width);
+        let y = header_tops.get(row).copied().unwrap_or(fields_y);
+        let row_height = header_metrics
+            .get(row)
+            .map(|(height, _)| *height)
+            .unwrap_or(ROW_HEIGHT);
+        layout_scalar_at(
+            ui,
+            editor,
+            cell,
+            x,
+            y,
+            cell_w,
+            header_label_width,
+            row_height,
+        );
     }
-    let header_rows = header_cells.len().div_ceil(header_cols) as i32;
     let pad_bottom = if stacked {
         HEADER_PAD_BOTTOM_STACKED
     } else {
         HEADER_PAD_BOTTOM
     };
-    let identity_height = fields_y + (header_rows.saturating_sub(1)) * ROW_HEIGHT + 21 + pad_bottom;
+    let header_bottom = match (header_tops.last(), header_metrics.last()) {
+        (Some(top), Some((_, bottom))) => top + bottom,
+        _ => fields_y + 21,
+    };
+    let identity_height = header_bottom + pad_bottom;
     let (header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else {
@@ -2804,15 +3084,22 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     }
 
     update_used_by_panels(ui, editor);
+    let help_height = if editor.help_expanded.get() {
+        HELP_STRIP_HEIGHT
+    } else {
+        HELP_COLLAPSED_HEIGHT
+    };
+    editor.help_height.set(help_height);
+    ui[editor.help_pane].set_bounds(0, 0, width, help_height);
     let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(120);
-    let cols = if width >= TWO_COLUMN_MIN_WIDTH { 2 } else { 1 };
+    let cols = if width >= TWO_COLUMN_MIN_WIDTH { 3 } else { 1 };
     // The visible tab page's scroll box sets the height budget for list tabs.
     // When this runs before the first layout, fall back to the root panel size.
     let tab_strip = if editor.pages.is_some() { 28 } else { 0 };
     let max_tab_height = ui
         .widget_rect(editor.root)
         .filter(|rect| rect.height > 80)
-        .map(|rect| (rect.height - header_height - HELP_PANE_HEIGHT - tab_strip - 4).max(60))
+        .map(|rect| (rect.height - header_height - help_height - tab_strip - 4).max(60))
         .or_else(|| {
             editor
                 .tab_layouts
@@ -2855,6 +3142,7 @@ fn layout_tab(
             for item in &section.items {
                 match item {
                     TabItem::Scalar(cell) => {
+                        let row_height = cell_row_height(editor, cell);
                         layout_scalar_at(
                             ui,
                             editor,
@@ -2863,8 +3151,9 @@ fn layout_tab(
                             y,
                             available - 2 * FIELD_X,
                             LABEL_WIDTH,
+                            row_height,
                         );
-                        section_height = section_height.max(ROW_HEIGHT);
+                        section_height = section_height.max(row_height);
                     }
                     TabItem::List(cell) => {
                         let bottom =
@@ -2955,7 +3244,8 @@ fn layout_tab(
     let footer_width = (content_width - 2 * TAB_MARGIN).max(80);
     if let Some(used_by) = &tab.used_by {
         ui[used_by.panel].set_bounds(TAB_MARGIN, footer_y, footer_width, footer_height);
-        ui[used_by.button].set_bounds(8, 4, (footer_width - 16).max(40), 21);
+        let toggle_width = used_by_button_width(ui, used_by.button);
+        ui[used_by.button].set_bounds(8, 4, toggle_width, 21);
         ui[used_by.scroll].set_bounds(
             8,
             USED_BY_ROW_HEIGHT,
@@ -2992,8 +3282,16 @@ pub(crate) fn layout_section(
     let mut y = top;
     if !scalars.is_empty() {
         let label_width = scalar_label_width(ui, &scalars, 0);
-        let max_trailing = scalars.iter().map(cell_trailing_width).max().unwrap_or(0);
-        let required = label_width + FIELD_GAP + max_trailing + MIN_INPUT_WIDTH;
+        let required = scalars
+            .iter()
+            .map(|cell| {
+                label_width
+                    + FIELD_GAP
+                    + cell_natural_input_width(editor, cell)
+                    + cell_trailing_width(ui, editor, cell)
+            })
+            .max()
+            .unwrap_or(0);
         let mut cols = max_scalar_cols.max(1);
         while cols > 1 {
             let candidate = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
@@ -3003,15 +3301,28 @@ pub(crate) fn layout_section(
             cols -= 1;
         }
         let cell_w = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
+        let metrics = cell_row_metrics(editor, &scalars, cols as usize);
+        let mut row_tops = Vec::with_capacity(metrics.len());
+        let mut row_cursor = y;
+        for &(height, _) in &metrics {
+            row_tops.push(row_cursor);
+            row_cursor += height;
+        }
         for (index, cell) in scalars.iter().enumerate() {
             let col = (index as i32) % cols;
-            let row = (index as i32) / cols;
+            let row = (index as i32 / cols) as usize;
             let x = FIELD_X + col * (cell_w + COLUMN_GAP);
-            let cell_y = y + row * ROW_HEIGHT;
-            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width);
+            let cell_y = row_tops.get(row).copied().unwrap_or(y);
+            let row_height = metrics
+                .get(row)
+                .map(|(height, _)| *height)
+                .unwrap_or(ROW_HEIGHT);
+            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width, row_height);
         }
-        let rows = (scalars.len() as i32 + cols - 1) / cols;
-        y = y + (rows - 1) * ROW_HEIGHT + 21;
+        y = match (row_tops.last(), metrics.last()) {
+            (Some(top), Some((_, bottom))) => top + bottom,
+            _ => y + 21,
+        };
         if !lists.is_empty() {
             y += 6;
         }
@@ -3044,6 +3355,7 @@ fn scalar_label_width(ui: &Ui<Msg>, cells: &[ScalarCell], minimum: i32) -> i32 {
         .max(minimum)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn layout_scalar_at(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
@@ -3052,32 +3364,56 @@ fn layout_scalar_at(
     y: i32,
     cell_width: i32,
     label_width: i32,
+    row_height: i32,
 ) {
-    let trailing_width = cell_trailing_width(cell);
+    let trailing_width = cell_trailing_width(ui, editor, cell);
     let available = (cell_width - label_width - FIELD_GAP - trailing_width).max(0);
-    let input_width = available.min(INPUT_MAX_WIDTH);
     let input_x = x + label_width + FIELD_GAP;
+    let natural = cell_natural_input_width(editor, cell);
+    let picker_width = graphic_button_width(editor, cell);
+    let picker_height = graphic_button_height(editor, cell);
+    let tall_row = row_height > ROW_HEIGHT;
+    let label_dy = if tall_row { (row_height - 14) / 2 } else { 3 };
+    let input_dy = if tall_row { (row_height - 21) / 2 } else { 0 };
+    let check_dy = if tall_row { (row_height - 17) / 2 } else { 2 };
+    let trailing_dy = if tall_row { (row_height - 14) / 2 } else { 3 };
+    let picker_dy = if row_height > picker_height {
+        (row_height - picker_height) / 2
+    } else {
+        0
+    };
 
-    ui[cell.label].set_bounds(x, y + 3, label_width, 14);
+    ui[cell.label].set_bounds(x, y + label_dy, label_width, 14);
 
+    let mut input_width = available.min(INPUT_MAX_WIDTH);
+    match editor.fields.get(&cell.path) {
+        Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. }) => {
+            // Numeric boxes keep a fixed compact width sized by their range.
+            input_width = natural;
+        }
+        Some(FieldBinding::Bool { .. }) | Some(FieldBinding::Checkbox { .. }) => {
+            input_width = CHECKBOX_INPUT_WIDTH.min(available.max(1));
+        }
+        _ => {}
+    }
     match editor.fields.get_mut(&cell.path) {
         Some(FieldBinding::IntSpin { widget }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::IntEdit { widget }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::Str { widget }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::Bool { widget }) | Some(FieldBinding::Checkbox { widget }) => {
-            ui[*widget].set_bounds(input_x, y + 2, input_width, 17);
+            ui[*widget].set_bounds(input_x, y + check_dy, input_width, 17);
         }
         Some(FieldBinding::Enum { widget, .. }) | Some(FieldBinding::Choice { widget, .. }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::Ref { field }) => {
-            field.move_to(ui, input_x, y, input_width);
+            field.move_to(ui, input_x, y + input_dy, input_width);
         }
         None => {}
     }
@@ -3085,22 +3421,22 @@ fn layout_scalar_at(
     let mut trailing_x = input_x + input_width;
     if let Some(picker) = cell.picker {
         trailing_x += 4;
-        ui[picker].set_bounds(trailing_x, y, 22, 21);
-        trailing_x += 22;
+        ui[picker].set_bounds(trailing_x, y + picker_dy, picker_width, picker_height);
+        trailing_x += picker_width;
     }
     if let Some(link) = cell.action_link {
         trailing_x += 4;
-        ui[link].set_bounds(trailing_x, y + 3, LINK_WIDTH, 15);
+        ui[link].set_bounds(trailing_x, y + trailing_dy, LINK_WIDTH, 15);
         trailing_x += LINK_WIDTH;
     }
     if let Some(unit) = cell.unit {
         trailing_x += 4;
-        ui[unit].set_bounds(trailing_x, y + 3, UNIT_WIDTH, 14);
+        ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
         trailing_x += UNIT_WIDTH;
     }
     if let Some(hint) = cell.hint {
         trailing_x += 4;
-        ui[hint].set_bounds(trailing_x, y + 3, HINT_WIDTH, 14);
+        ui[hint].set_bounds(trailing_x, y + trailing_dy, HINT_WIDTH, 14);
     }
     let _ = (&cell.field, &cell.path);
 }
@@ -3212,7 +3548,9 @@ fn layout_list_cell(
                 + 4
                 + TAB_BOTTOM
                 + if horizontal_buttons { 21 + 2 } else { 0 };
-            (max_height - cursor - reserve).max(24)
+            // A filled single-list tab keeps room for its rows instead of
+            // collapsing to the grid header when the tab is short.
+            (max_height - cursor - reserve).max(grid_height_for_rows(rows))
         }
     } else {
         grid_height_for_rows(rows)
@@ -3336,23 +3674,75 @@ fn layout_list_cell(
     cursor
 }
 
+fn truncate_to_width(ui: &Ui<Msg>, text: &str, width: i32) -> String {
+    if ui.text_size(text, false).width <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        candidate.push('\u{2026}');
+        if ui.text_size(&candidate, false).width > width {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('\u{2026}');
+    out
+}
+
 fn update_help(ui: &mut Ui<Msg>, editor: &RecordEditor) {
     let width = editor.width.get().max(200);
+    let height = editor.help_height.get();
+    let expanded = editor.help_expanded.get();
     let title = editor.help_title.borrow().clone();
     let body = editor.help_body.borrow().clone();
     let title_visible = !title.is_empty();
-    let label_width = (width - 20).max(80);
-    let body_y = if title_visible { 19 } else { 4 };
-    ui[editor.help_title_label].set_caption(title);
-    ui[editor.help_title_label].set_visible(title_visible);
-    ui[editor.help_title_label].set_bounds(10, 4, label_width, 15);
-    ui[editor.help_body_label].set_caption(body);
-    ui[editor.help_body_label].set_bounds(
-        10,
-        body_y,
-        label_width,
-        (HELP_PANE_HEIGHT - body_y - 1).max(1),
-    );
+    let toggle = editor.help_toggle;
+    ui[toggle].set_caption(if expanded { "-" } else { "+" });
+    ui[toggle].set_bounds((width - 28).max(10), 2, 18, 16);
+
+    if expanded {
+        let content_width = (width - 10 - 28 - 6).max(40);
+        let title_width = if title_visible {
+            (ui.text_size(&title, true).width + 2).max(1)
+        } else {
+            0
+        };
+        let body_x = if title_visible {
+            10 + title_width + 6
+        } else {
+            10
+        };
+        let body_width = (content_width - (body_x - 10)).max(20);
+        let body_lines = if body.is_empty() {
+            Vec::new()
+        } else {
+            let mut lines = wrap_lines(ui, &body, body_width, false);
+            if lines.len() > 2 {
+                lines.truncate(2);
+                if let Some(last) = lines.last_mut() {
+                    *last = truncate_to_width(ui, last, body_width);
+                }
+            }
+            lines
+        };
+        ui[editor.help_title_label].set_caption(title);
+        ui[editor.help_title_label].set_visible(title_visible);
+        ui[editor.help_title_label].set_bounds(10, 2, title_width.max(1), 14);
+        ui[editor.help_body_label].set_caption(body_lines.join("\n"));
+        ui[editor.help_body_label].set_visible(!body_lines.is_empty());
+        ui[editor.help_body_label].set_bounds(body_x, 2, body_width, (height - 4).max(1));
+    } else {
+        ui[editor.help_title_label].set_caption(title);
+        ui[editor.help_title_label].set_visible(title_visible);
+        ui[editor.help_title_label].set_bounds(10, 3, (width - 40).max(1), 14);
+        ui[editor.help_body_label].set_caption("");
+        ui[editor.help_body_label].set_visible(false);
+    }
+
+    ui[editor.help_background].set_bounds(0, 0, width, height);
     let scheme = ui.scheme().clone();
     let background = editor.help_background;
     ui[background].draw(move |d| {
@@ -3638,6 +4028,7 @@ pub fn refresh_record_editor(
     for (path, binding) in &editor.fields {
         refresh_binding(ui, &editor.target, project, path, binding, thumbs);
     }
+    refresh_gfx_fields(ui, editor, project, thumbs, None);
     for grid in editor.grids.values() {
         refresh_grid(ui, &editor.target, project, grid, thumbs);
     }
@@ -3667,6 +4058,9 @@ pub fn refresh_field(
 ) {
     if let Some(binding) = editor.fields.get(path) {
         refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+    }
+    if editor.gfx_fields.contains_key(path) {
+        refresh_gfx_fields(ui, editor, project, thumbs, Some(path));
     }
     if let Some(hint) = editor.hints.get(path) {
         refresh_hint(ui, project, &editor.target, path, hint);
@@ -3817,6 +4211,75 @@ pub fn apply_grid_thumb_ready(
                 }
             }
         }
+    }
+}
+
+/// Keyed thumbnail image for one graphic field value, as used by the gfx
+/// picker (`gfx_preview::bitmap_thumbnail`), fitted to the inline button height.
+fn graphic_field_thumbnail(
+    source: &AppBitmapSource,
+    gfx_file: &str,
+    value: i64,
+) -> Option<bevel::Image> {
+    let (bitmap, rect) = record_icon_bitmap(gfx_file, value)?;
+    let mut crop = rect.map(|rect| {
+        (
+            rect.x.max(0) as u32,
+            rect.y.max(0) as u32,
+            rect.width.max(0) as u32,
+            rect.height.max(0) as u32,
+        )
+    });
+    if gfx_file == gfx_ids::GFX_EFFECTS
+        && crop.is_none()
+        && let Ok(effect_id) = u8::try_from(value - 1)
+        && let Some(timing) = effect_timing(effect_id)
+        && let Some((width, height)) = source.size(bitmap)
+        && let Some(frame) =
+            gfx_ids::effect_frame_rect(width, height, u32::from(timing.frames.max(1)), 0)
+    {
+        crop = Some((frame.x, frame.y, frame.width, frame.height));
+    }
+    let native = crate::gfx_preview::bitmap_thumbnail(source, bitmap, crop, None)?;
+    Some(fit_image_height(native, GRAPHIC_THUMBNAIL_MAX_HEIGHT))
+}
+
+/// Refreshes an inline graphic field's actual resource thumbnail; the library
+/// name is in the button tooltip only and the button has no caption text.
+fn refresh_gfx_fields(
+    ui: &mut Ui<Msg>,
+    editor: &RecordEditor,
+    project: &Project,
+    _thumbs: Option<&ThumbService>,
+    only: Option<&FieldPath>,
+) {
+    let fallback = table_icon(&editor.target.table);
+    for (path, gfx) in &editor.gfx_fields {
+        if only.is_some_and(|wanted| wanted != path) {
+            continue;
+        }
+        let value = match edit::value_at(project, &editor.target, path) {
+            Ok(Value::Int(value)) => value,
+            _ => 0,
+        };
+        let hint = format!(
+            "{} graphic \u{2014} click to choose a graphic",
+            project.gfx_display_name(&gfx.gfx_file)
+        );
+        if ui[gfx.button].hint_text() != hint {
+            ui[gfx.button].set_hint(hint);
+        }
+        if !ui[gfx.button].caption().is_empty() {
+            ui[gfx.button].set_caption("");
+        }
+        let image = editor
+            .bitmaps
+            .as_ref()
+            .and_then(|source| graphic_field_thumbnail(source, &gfx.gfx_file, value))
+            .unwrap_or_else(|| fallback.clone());
+        gfx.image_size
+            .set((image.width() as i32, image.height() as i32));
+        ui[gfx.button].set_image(Some(image));
     }
 }
 
