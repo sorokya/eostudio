@@ -77,6 +77,22 @@ impl RefField {
     fn icon_matches(&self, key: &ThumbKey) -> bool {
         self.icon_key.borrow().as_ref() == Some(key)
     }
+
+    /// Moves and resizes the composed field when its tab reflows.
+    pub fn move_to(&mut self, ui: &mut Ui<Msg>, x: i32, y: i32, width: i32) {
+        let width = width.max(60);
+        ui[self.id].set_bounds(x + NAME_X, y + 3, 80, 14);
+        ui[self.none].set_bounds(x, y + 2, 10, 14);
+        ui[self.broken].set_bounds(x, y + 2, BROKEN_TEXT_WIDTH, 16);
+        ui[self.focus].set_bounds(x, y, (width - DROP_WIDTH - 4).max(1), ROW_HEIGHT);
+        ui[self.link].set_bounds(x, y + 1, 10, 15);
+        ui[self.pick_fix].set_bounds(x + PICK_FIX_X, y + 2, 10, 15);
+        ui[self.clear_fix].set_bounds(x + CLEAR_FIX_X, y + 2, 10, 15);
+        ui[self.drop].set_bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT);
+        self.x = x;
+        self.y = y;
+        self.width = width;
+    }
 }
 
 /// Builds the widgets for one `ref` schema field inside `group`.

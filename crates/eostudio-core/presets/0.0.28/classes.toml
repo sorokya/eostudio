@@ -13,6 +13,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+tab = "Header"
 help = "Class name shown in the character book, paperdoll, player list, shop and trainer requirements and tooltips."
 order = 1
 
@@ -26,6 +27,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Parent class"
 group = "General"
+tab = "General"
 help = "Parent class id used only for requirement checks: a character with this class also qualifies for requirements naming any ancestor. 0 means no parent; stats are not inherited from the parent."
 order = 2
 
@@ -37,6 +39,7 @@ max = 252
 default = 0
 label = "Stat group"
 group = "General"
+tab = "General"
 help = "Combat stat weighting group 0-3 that selects how STR, INT, WIS, AGI and CON convert into damage, accuracy, evasion and armor; values outside 0-3 give no class-derived combat bonus. Typical 0-3."
 order = 3
 
@@ -49,6 +52,7 @@ default = 0
 roles = ["stats.str"]
 label = "STR"
 group = "Stats"
+tab = "Stats"
 help = "Base STR added to the character's adjusted strength when this class is applied (not inherited from parent classes). Typical 1-30."
 order = 4
 
@@ -61,6 +65,7 @@ default = 0
 roles = ["stats.intl"]
 label = "INT"
 group = "Stats"
+tab = "Stats"
 help = "Base INT added to the character's adjusted intelligence when this class is applied. Typical 1-30."
 order = 5
 
@@ -73,6 +78,7 @@ default = 0
 roles = ["stats.wis"]
 label = "WIS"
 group = "Stats"
+tab = "Stats"
 help = "Base WIS added to the character's adjusted wisdom when this class is applied. Typical 1-30."
 order = 6
 
@@ -85,6 +91,7 @@ default = 0
 roles = ["stats.agi"]
 label = "AGI"
 group = "Stats"
+tab = "Stats"
 help = "Base AGI added to the character's adjusted agility when this class is applied. Typical 1-30."
 order = 7
 
@@ -97,6 +104,7 @@ default = 0
 roles = ["stats.con"]
 label = "CON"
 group = "Stats"
+tab = "Stats"
 help = "Base CON added to the character's adjusted constitution when this class is applied. Typical 1-30."
 order = 8
 
@@ -109,6 +117,7 @@ default = 0
 roles = ["stats.cha"]
 label = "CHA"
 group = "Stats"
+tab = "Stats"
 help = "Base CHA added to the character's adjusted charisma when this class is applied. Typical 1-30."
 order = 9
 

@@ -68,6 +68,8 @@ struct RawField {
     #[serde(default)]
     group: Option<Spanned<String>>,
     #[serde(default)]
+    tab: Option<Spanned<String>>,
+    #[serde(default)]
     help: Option<Spanned<String>>,
     #[serde(default)]
     order: Option<Spanned<i64>>,
@@ -603,6 +605,7 @@ impl<'a> Validator<'a> {
                 hints: EditorHints {
                     label: raw.label.as_ref().map(|value| value.get_ref().clone()),
                     group: raw.group.as_ref().map(|value| value.get_ref().clone()),
+                    tab: raw.tab.as_ref().map(|value| value.get_ref().clone()),
                     help: raw.help.as_ref().map(|value| value.get_ref().clone()),
                     order: raw.order.as_ref().map(|value| *value.get_ref()),
                     unit: raw.unit.as_ref().map(|value| value.get_ref().clone()),

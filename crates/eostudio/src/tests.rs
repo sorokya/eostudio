@@ -879,12 +879,18 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
             .get(&FieldPath::new("drops[0].drops"))
             .expect("drops grid")
             .grid;
-        (doc.panel_id(), hp_spin, drops_grid, editor.scroll)
+        (
+            doc.panel_id(),
+            hp_spin,
+            drops_grid,
+            editor.tab_scroll("Drops").unwrap_or(editor.scroll),
+        )
     };
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
     assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
 
     // Invalid grid input is refused with a readable reason and the cell reverts.
+    select_doc_tab(&mut h, &doc, "Drops");
     h.ui()[drops_grid].select(Some((0, 1)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::Enter, Modifiers::NONE);
@@ -916,6 +922,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     } else {
         InputKey::Down
     };
+    select_doc_tab(&mut h, &doc, "Combat");
     h.focus_widget(hp_spin);
     h.press_key(step_key, Modifiers::NONE);
     {
@@ -927,6 +934,7 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     }
 
     // Change the drop's minimum amount through the grid cell editor.
+    select_doc_tab(&mut h, &doc, "Drops");
     h.ui()[drops_grid].select(Some((0, 1)));
     h.focus_widget(drops_grid);
     h.press_key(InputKey::Enter, Modifiers::NONE);
@@ -1124,6 +1132,38 @@ fn scroll_field_into_view(
     let _ = h.render();
 }
 
+fn select_doc_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) {
+    let index = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("open record editor");
+        editor
+            .tab_captions()
+            .iter()
+            .position(|tab| tab == caption)
+            .unwrap_or_else(|| panic!("tab {caption:?} exists"))
+    };
+    h.send(Msg::Editor(EditorMsg::TabSelected {
+        doc: doc.clone(),
+        index,
+    }));
+    let _ = h.render();
+}
+
+fn doc_tab_scroll(h: &Harness<App>, doc: &DocKey, caption: &str) -> bevel::Handle<ScrollBox> {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.tab_scroll(caption))
+        .unwrap_or_else(|| panic!("tab {caption:?} scroll"))
+}
+
 fn ref_field_binding(app: &App, doc: &DocKey, path: &FieldPath) -> RefField {
     let document = app
         .documents
@@ -1271,6 +1311,7 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    select_doc_tab(&mut h, &doc, "Requirements");
     let (ref_field, scroll, name_edit) = {
         let app = h.app();
         let document = app
@@ -1285,12 +1326,12 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         };
         (
             ref_field_binding(app, &doc, &ref_path),
-            editor.scroll,
+            editor.tab_scroll("Requirements").unwrap_or(editor.scroll),
             name_edit,
         )
     };
 
-    // Tab reaches the ref field from the previous form control.
+    // Tab reaches the ref field from the previous form control in the Requirements tab.
     scroll_field_into_view(&mut h, scroll, ref_field.focus);
     h.focus_widget(name_edit);
     let mut tabs = 0;
@@ -1476,15 +1517,9 @@ fn ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    select_doc_tab(&mut h, &doc, "Requirements");
     let ref_field = ref_field_binding(h.app(), &doc, &ref_path);
-    let scroll = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == doc)
-        .and_then(|document| document.editor.as_ref())
-        .map(|editor| editor.scroll)
-        .expect("item editor scroll");
+    let scroll = doc_tab_scroll(&h, &doc, "Requirements");
     scroll_field_into_view(&mut h, scroll, ref_field.focus);
 
     assert!(
@@ -1600,14 +1635,8 @@ fn ref_field_polymorphic_switches_tables_with_discriminator() {
         "project load did not deliver a message"
     );
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let scroll = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == doc)
-        .and_then(|document| document.editor.as_ref())
-        .map(|editor| editor.scroll)
-        .expect("NPC editor scroll");
+    select_doc_tab(&mut h, &doc, "Associations");
+    let scroll = doc_tab_scroll(&h, &doc, "Associations");
 
     // Shop discriminator selects the shops table.
     h.send(Msg::Editor(EditorMsg::Enum {
@@ -2180,7 +2209,7 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
     h.press_key(InputKey::Enter, Modifiers::NONE);
     assert!(!h.ui()[goto_pick].is_open(), "picking closes the picker");
     assert!(!h.app().goto_state.open);
-    let (npc_panel_id, drops_grid, scroll, name_edit) = {
+    let (npc_panel_id, drops_grid, name_edit) = {
         let app = h.app();
         let document = app
             .documents
@@ -2195,7 +2224,6 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         (
             npc_doc.panel_id(),
             editor.grids.get(&drops_path).expect("drops grid").grid,
-            editor.scroll,
             name_edit,
         )
     };
@@ -2208,24 +2236,15 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "opening the NPC focuses its first field"
     );
 
-    // Tab from the first form field into the drops grid (keyboard only). Tabbing scrolls
-    // the form so the grid is visible.
-    let mut tabs = 0;
-    while !h.has_focus(drops_grid) && tabs < 100 {
-        h.press_key(InputKey::Tab, Modifiers::NONE);
-        tabs += 1;
-    }
-    assert!(
-        h.has_focus(drops_grid),
-        "Tab should reach the drops grid (stopped after {tabs} tabs)"
-    );
+    // The drops grid lives on the Drops tab; selecting it and focusing the grid keeps the
+    // grid inside the tab's scroll viewport.
+    select_doc_tab(&mut h, &npc_doc, "Drops");
+    let scroll = doc_tab_scroll(&h, &npc_doc, "Drops");
+    h.focus_widget(drops_grid);
+    assert!(h.has_focus(drops_grid), "the drops grid takes focus");
     {
         let scroll_rect = h.widget_rect(scroll).expect("form scroll box is visible");
         let grid_rect = h.widget_rect(drops_grid).expect("drops grid is visible");
-        assert!(
-            h.ui()[scroll].position().y > 0,
-            "tabbing scrolled the form down to the drops grid"
-        );
         assert!(
             grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
             "the focused drops grid is inside the scroll viewport: {grid_rect:?} in {scroll_rect:?}"
@@ -2468,7 +2487,7 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
         key: shop_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let (panel_id, scroll, crafts_grid, ingredients_grid, ingredients_label) = {
+    let (panel_id, _unused_scroll, crafts_grid, ingredients_grid, ingredients_label) = {
         let app = h.app();
         let document = app
             .documents
@@ -2488,12 +2507,14 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
             .label;
         (
             doc.panel_id(),
-            editor.scroll,
+            editor.tab_scroll("Crafts").unwrap_or(editor.scroll),
             crafts_grid,
             ingredients.grid,
             ingredients_label,
         )
     };
+    select_doc_tab(&mut h, &doc, "Crafts");
+    let scroll = doc_tab_scroll(&h, &doc, "Crafts");
     assert_eq!(h.ui()[ingredients_grid].cell(0, 0), old_ingredient_name);
     let label = h.ui()[ingredients_label].caption().to_owned();
     assert!(
@@ -2558,7 +2579,7 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
         "new row label: {}",
         h.ui()[new_label].caption()
     );
-    assert_eq!(h.ui()[nested_grid].cell(0, 0), "(none)");
+    assert_eq!(h.ui()[nested_grid].cell(0, 0), "(empty slot)");
 
     // Change the new craft's first ingredient through the reference picker.
     h.ui()[nested_grid].select(Some((0, 0)));
@@ -2590,7 +2611,7 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
             Value::Ref(RefValue::None)
         );
     }
-    assert_eq!(h.ui()[nested_grid].cell(0, 0), "(none)");
+    assert_eq!(h.ui()[nested_grid].cell(0, 0), "(empty slot)");
     h.press_key(InputKey::Char('y'), Modifiers::CTRL);
     {
         let open = h.app().open.as_ref().unwrap();
@@ -2601,7 +2622,7 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
     }
     assert_eq!(h.ui()[nested_grid].cell(0, 0), picker_target.name);
     h.press_key(InputKey::Char('z'), Modifiers::CTRL);
-    assert_eq!(h.ui()[nested_grid].cell(0, 0), "(none)");
+    assert_eq!(h.ui()[nested_grid].cell(0, 0), "(empty slot)");
     h.press_key(InputKey::Char('s'), Modifiers::CTRL);
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     let dock = h.app().dock;
@@ -2669,7 +2690,7 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
         table: "npcs".to_owned(),
         key: npc_key,
     };
-    let (scroll, drops_grid, last_field) = {
+    let (drops_grid, experience_spin) = {
         let document = h
             .app()
             .documents
@@ -2682,22 +2703,19 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
             .get(&FieldPath::new("drops[0].drops"))
             .expect("drops grid")
             .grid;
-        let last_field = editor
-            .field_order
-            .last()
-            .expect("the NPC form has fields")
-            .clone();
-        let FieldBinding::IntSpin { widget } =
-            editor.fields.get(&last_field).expect("last field binding")
+        let FieldBinding::IntSpin { widget } = editor
+            .fields
+            .get(&FieldPath::new("experience"))
+            .expect("experience binding")
         else {
-            panic!("the last NPC field is a spin edit");
+            panic!("experience is a spin edit");
         };
-        (editor.scroll, drops, *widget)
+        (drops, *widget)
     };
-    assert_eq!(h.ui()[scroll].position().y, 0, "the form starts at the top");
 
-    // Tab past the NPC fields to the off-screen drops grid; the form scrolls the focused
-    // widget into view.
+    // The Drops tab's grid is reachable by keyboard in the active tab.
+    select_doc_tab(&mut h, &npc_doc, "Drops");
+    let drops_scroll = doc_tab_scroll(&h, &npc_doc, "Drops");
     let mut tabs = 0;
     while !h.has_focus(drops_grid) && tabs < 100 {
         h.press_key(InputKey::Tab, Modifiers::NONE);
@@ -2707,34 +2725,845 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
         h.has_focus(drops_grid),
         "Tab should reach the drops grid (stopped after {tabs} tabs)"
     );
-    let scroll_y = h.ui()[scroll].position().y;
-    assert!(
-        scroll_y > 0,
-        "tabbing to the off-screen drops grid scrolled the form down"
-    );
     {
-        let scroll_rect = h.widget_rect(scroll).expect("scroll box visible");
+        let scroll_rect = h.widget_rect(drops_scroll).expect("scroll box visible");
         let grid_rect = h.widget_rect(drops_grid).expect("drops grid visible");
         assert!(
             grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
             "the focused grid is inside the viewport: {grid_rect:?} in {scroll_rect:?}"
         );
     }
-    // Tabbing on to the last (talk) field keeps that field visible too.
-    let mut more_tabs = 0;
-    while !h.has_focus(last_field) && more_tabs < 100 {
-        h.press_key(InputKey::Tab, Modifiers::NONE);
-        more_tabs += 1;
-    }
+
+    // Combat is a long tab: focusing its last field scrolls that tab's scroll box.
+    select_doc_tab(&mut h, &npc_doc, "Combat");
+    let combat_scroll = doc_tab_scroll(&h, &npc_doc, "Combat");
+    h.render();
+    h.focus_widget(experience_spin);
+    assert!(h.has_focus(experience_spin), "experience takes focus");
     assert!(
-        h.has_focus(last_field),
-        "Tab reaches the last field of the form"
+        h.ui()[combat_scroll].position().y > 0,
+        "focusing an off-screen field scrolled the tab"
     );
-    let field_rect = h.widget_rect(last_field).expect("last field visible");
-    let scroll_rect = h.widget_rect(scroll).expect("scroll box visible");
+    let field_rect = h.widget_rect(experience_spin).expect("last field visible");
+    let scroll_rect = h.widget_rect(combat_scroll).expect("scroll box visible");
     assert!(
         field_rect.y >= scroll_rect.y && field_rect.bottom() <= scroll_rect.bottom(),
         "the focused field is inside the viewport: {field_rect:?} in {scroll_rect:?}"
+    );
+}
+
+fn npc_graphic_for(project: &Project, key: &Key) -> Option<i64> {
+    let schema = project.schema("npcs")?;
+    let field = schema.fields.iter().find(|field| {
+        field
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx021"))
+    })?;
+    let record = project.tables.get("npcs")?.get(key)?;
+    match record.get(&field.name) {
+        Some(Value::Int(graphic)) => Some(*graphic),
+        _ => None,
+    }
+}
+
+fn npc_sprite_visible(
+    source: &crate::bitmap_source::AppBitmapSource,
+    project: &Project,
+    key: &Key,
+) -> bool {
+    let Some(graphic) = npc_graphic_for(project, key) else {
+        return false;
+    };
+    let scene = eostudio_render::ActorPreview::new(150, 150).npc_scene(
+        graphic,
+        Direction::Down,
+        eostudio_render::NpcAction::Stand,
+        0,
+        None,
+        source,
+    );
+    !scene.sprites.is_empty()
+        && scene.sprites.iter().any(|sprite| {
+            source.pixels(sprite.src).is_some_and(|image| {
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+            })
+        })
+}
+
+fn npc_preview_state(h: &mut Harness<App>, doc: &DocKey) -> (usize, bool) {
+    let viewport = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("NPC editor");
+        let Some(RecordPreview::Npc(preview)) = editor.preview.as_ref() else {
+            panic!("NPC preview");
+        };
+        preview.viewport
+    };
+    let scene = h.ui()[viewport].renderer().scene().clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let visible = scene.sprites.iter().any(|sprite| {
+        source.pixels(sprite.src).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        })
+    });
+    (scene.sprites.len(), visible)
+}
+
+#[test]
+fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F5 item test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F5 item test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f5-item");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = item_for_ref_test(&initial_project);
+    let other_item_key = initial_project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().find(|key| **key != item_key).cloned())
+        .expect("another item");
+    let (shop_key, _shop_name, empty_slot) = initial_project
+        .tables
+        .get("shops")
+        .and_then(|shops| {
+            shops.iter().find_map(|(key, record)| {
+                let Some(Value::List(crafts)) = record.get("crafts") else {
+                    return None;
+                };
+                let Some(Value::Struct(craft)) = crafts.first() else {
+                    return None;
+                };
+                let Some(Value::List(ingredients)) = craft.get("ingredients") else {
+                    return None;
+                };
+                let empty = ingredients.iter().position(|ingredient| {
+                    let Value::Struct(row) = ingredient else {
+                        return false;
+                    };
+                    let amount_empty = matches!(row.get("amount"), Some(Value::Int(0)) | None);
+                    let item_empty = match row.get("item_id") {
+                        None | Some(Value::Int(0)) | Some(Value::Ref(RefValue::None)) => true,
+                        Some(Value::Ref(RefValue::Key(key))) => key.as_str().is_empty(),
+                        _ => false,
+                    };
+                    amount_empty && item_empty
+                })?;
+                let name = match record.get("name") {
+                    Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                    _ => key.as_str().to_owned(),
+                };
+                Some((key.clone(), name, empty))
+            })
+        })
+        .expect("a shop whose first craft has an empty ingredient slot");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (icon_viewport, ground_viewport, character_viewport) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("record editor");
+        let Some(RecordPreview::Item(preview)) = editor.preview.as_ref() else {
+            panic!("item preview");
+        };
+        (
+            preview.icon_viewport,
+            preview.ground_viewport,
+            preview.character_viewport,
+        )
+    };
+    assert!(
+        !h.ui()[icon_viewport].renderer().scene().sprites.is_empty(),
+        "item icon preview has sprites"
+    );
+    assert!(
+        !h.ui()[ground_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .is_empty(),
+        "item ground preview has sprites"
+    );
+    assert!(
+        !h.ui()[character_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .is_empty(),
+        "item equipment preview has sprites"
+    );
+
+    let (captions, active, scroll, subtype_widget, special_widget, size_widget, name_edit) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("record editor");
+        let subtype_widget = match editor.fields.get(&FieldPath::new("subtype")) {
+            Some(FieldBinding::Enum { widget, .. }) => *widget,
+            other => panic!("subtype enum binding: {other:?}"),
+        };
+        let special_widget = match editor.fields.get(&FieldPath::new("special")) {
+            Some(FieldBinding::Enum { widget, .. }) => *widget,
+            other => panic!("special enum binding: {other:?}"),
+        };
+        let size_widget = match editor.fields.get(&FieldPath::new("size")) {
+            Some(FieldBinding::Enum { widget, .. }) => *widget,
+            other => panic!("size enum binding: {other:?}"),
+        };
+        let name_edit = match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("name binding: {other:?}"),
+        };
+        (
+            editor.tab_captions(),
+            editor.active_tab_caption(),
+            editor.tab_scroll("General").expect("General tab scroll"),
+            subtype_widget,
+            special_widget,
+            size_widget,
+            name_edit,
+        )
+    };
+    let expected_prefix = ["General", "Stats", "Requirements", "Equipment"];
+    assert!(
+        captions.len() > expected_prefix.len(),
+        "item tabs: {captions:?}"
+    );
+    for (index, expected) in expected_prefix.iter().enumerate() {
+        assert_eq!(captions[index], *expected, "item tab order: {captions:?}");
+    }
+    assert!(
+        captions
+            .last()
+            .is_some_and(|caption| caption.starts_with("Used by (")),
+        "Used by is the last tab: {captions:?}"
+    );
+    assert_eq!(active, "General");
+
+    // The item editor's General tab fits at 1100×720 with no vertical scroll range.
+    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    assert_eq!(
+        h.ui()[scroll].position().y,
+        0,
+        "General tab content does not scroll vertically"
+    );
+    let scroll_rect = h
+        .widget_rect(scroll)
+        .expect("General tab scroll box visible");
+    let size_rect = h
+        .widget_rect(size_widget)
+        .expect("inventory size widget visible");
+    assert!(
+        size_rect.bottom() <= scroll_rect.bottom(),
+        "last General field is visible without scrolling: {size_rect:?} in {scroll_rect:?}"
+    );
+
+    // Wide editors flow scalar fields into two columns, then reflow to one.
+    h.send(Msg::Editor(EditorMsg::Resize {
+        doc: doc.clone(),
+        width: 1200,
+    }));
+    let _ = h.render();
+    let wide_subtype = h.widget_rect(subtype_widget).expect("subtype visible");
+    let wide_special = h.widget_rect(special_widget).expect("special visible");
+    assert!(
+        wide_special.x > wide_subtype.x && wide_special.y == wide_subtype.y,
+        "two columns when wide: {wide_subtype:?} vs {wide_special:?}"
+    );
+    h.send(Msg::Editor(EditorMsg::Resize {
+        doc: doc.clone(),
+        width: 850,
+    }));
+    let _ = h.render();
+    let narrow_subtype = h.widget_rect(subtype_widget).expect("subtype visible");
+    let narrow_special = h.widget_rect(special_widget).expect("special visible");
+    assert_eq!(narrow_special.x, narrow_subtype.x, "one column when narrow");
+    assert!(narrow_special.y > narrow_subtype.y);
+
+    // The description pane follows the focused field and wraps its help text.
+    h.focus_widget(subtype_widget);
+    h.run_timers();
+    let (title, body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .help_text();
+    assert_eq!(title, "Subtype");
+    assert!(
+        body.contains("Extra item class"),
+        "focused field help body: {body}"
+    );
+
+    // Selecting a tab with no focused field shows the tab's description.
+    select_doc_tab(&mut h, &doc, "Stats");
+    let stats_help = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .help_text();
+    assert!(
+        stats_help
+            .1
+            .contains("Items: equipment, consumables and special items."),
+        "tab description empty state: {stats_help:?}"
+    );
+    let other_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: other_item_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(other_doc.clone())));
+    let other_active = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == other_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("second item editor")
+        .active_tab_caption();
+    assert_eq!(other_active, "Stats", "last item tab is remembered");
+
+    // Screenshot the item editor on its General tab with field help visible.
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    select_doc_tab(&mut h, &doc, "General");
+    h.focus_widget(name_edit);
+    h.run_timers();
+    save_app_screenshot(&mut h, "f5-item.png");
+
+    // Spell editor: General, Effect, Combat tabs and a screenshot.
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let spell_key = scan_spell_with_effect(&project, &source).expect("a spell with an effect");
+    let spell_doc = DocKey::Record {
+        table: "spells".to_owned(),
+        key: spell_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
+    let _ = h.render();
+    let spell_viewport = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == spell_doc)
+            .expect("spell document");
+        let editor = document.editor.as_ref().expect("spell editor");
+        let Some(RecordPreview::Spell(preview)) = editor.preview.as_ref() else {
+            panic!("spell preview");
+        };
+        preview.viewport
+    };
+    assert!(
+        !h.ui()[spell_viewport].renderer().scene().sprites.is_empty(),
+        "spell effect preview has sprites"
+    );
+    let spell_captions = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == spell_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("spell editor")
+        .tab_captions();
+    assert_eq!(
+        &spell_captions[..3],
+        &[
+            "General".to_owned(),
+            "Effect".to_owned(),
+            "Combat".to_owned()
+        ],
+        "spell tabs: {spell_captions:?}"
+    );
+    let spell_name = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == spell_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => Some(*widget),
+            _ => None,
+        })
+        .expect("spell name widget");
+    h.focus_widget(spell_name);
+    h.run_timers();
+    save_app_screenshot(&mut h, "f5-spell.png");
+
+    // Shop craft ingredients are a fixed four-slot list: no row buttons and empty
+    // slots read "(empty slot)".
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+    let _ = h.render();
+    select_doc_tab(&mut h, &shop_doc, "Crafts");
+    let (crafts_tab_scroll, ingredients_grid, ingredients_parent) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == shop_doc)
+            .expect("shop document");
+        let editor = document.editor.as_ref().expect("shop editor");
+        let binding = editor
+            .grids
+            .get(&FieldPath::new("crafts[0].ingredients"))
+            .expect("nested ingredients grid");
+        (
+            editor.tab_scroll("Crafts").expect("Crafts tab scroll"),
+            binding.grid,
+            binding.parent.clone().expect("nested parent"),
+        )
+    };
+    assert!(
+        ingredients_parent.add.is_none(),
+        "no Add button for fixed list"
+    );
+    assert!(ingredients_parent.remove.is_none(), "no Remove button");
+    assert!(ingredients_parent.up.is_none(), "no Up button");
+    assert!(ingredients_parent.down.is_none(), "no Down button");
+    assert_eq!(
+        h.ui()[ingredients_grid].cell(empty_slot, 0),
+        "(empty slot)",
+        "empty fixed slot caption"
+    );
+
+    let _ = h.render();
+    if let (Some(scroll_rect), Some(grid_rect)) = (
+        h.widget_rect(crafts_tab_scroll),
+        h.widget_rect(ingredients_grid),
+    ) {
+        let current = h.ui()[crafts_tab_scroll].position().y;
+        let target = (current + (grid_rect.y - scroll_rect.y) - 120).max(0);
+        h.ui()[crafts_tab_scroll].scroll_to(Point::new(0, target));
+    }
+    save_app_screenshot(&mut h, "f5-shop-crafts.png");
+}
+
+#[test]
+fn f5_npc_drops_hints_talk_help_and_screenshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F5 NPC test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F5 NPC test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f5-npc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let drop_records = initial_project
+        .attached
+        .get("drops")
+        .expect("drops attachment");
+    let mut drop_candidates: Vec<(Key, Vec<i64>, i64)> = Vec::new();
+    for (key, records) in drop_records {
+        let Some(Value::List(rows)) = records.first().and_then(|record| record.get("drops")) else {
+            continue;
+        };
+        let rates: Vec<i64> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Value::Struct(record) => match record.get("rate") {
+                    Some(Value::Int(rate)) => Some(*rate),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        if rates.is_empty() {
+            continue;
+        }
+        let total: i64 = rates.iter().sum();
+        drop_candidates.push((key.clone(), rates, total));
+    }
+    drop_candidates.sort_by_key(|(key, _, _)| key.as_str().to_owned());
+    let high_total = drop_candidates
+        .iter()
+        .max_by_key(|(_, _, total)| *total)
+        .filter(|(_, _, total)| *total > 64_000)
+        .map(|(key, _, total)| (key.clone(), *total));
+    let talk_key = initial_project.attached.get("talk").and_then(|talk| {
+        talk.iter().find_map(|(key, records)| {
+            let has_messages = records
+                .first()
+                .and_then(|record| record.get("messages"))
+                .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+            has_messages.then(|| key.clone())
+        })
+    });
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let (npc_key, rates, total) = drop_candidates
+        .iter()
+        .find(|(key, rates, total)| {
+            (2..=6).contains(&rates.len())
+                && *total <= 64_000
+                && npc_sprite_visible(&source, &project, key)
+        })
+        .cloned()
+        .or_else(|| drop_candidates.first().cloned())
+        .expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (sprites, visible) = npc_preview_state(&mut h, &doc);
+    assert!(sprites > 0, "NPC preview scene has sprites after opening");
+    assert!(visible, "NPC preview sprite is visible");
+    select_doc_tab(&mut h, &doc, "Drops");
+    let (sprites, visible) = npc_preview_state(&mut h, &doc);
+    assert!(
+        sprites > 0,
+        "NPC preview scene still has sprites after switching tabs"
+    );
+    assert!(visible, "NPC preview still visible after switching tabs");
+    h.send(Msg::Editor(EditorMsg::Resize {
+        doc: doc.clone(),
+        width: 1200,
+    }));
+    let _ = h.render();
+    let (sprites, visible) = npc_preview_state(&mut h, &doc);
+    assert!(
+        sprites > 0,
+        "NPC preview scene still has sprites after resizing"
+    );
+    assert!(visible, "NPC preview still visible after resizing");
+    h.send(Msg::Editor(EditorMsg::Resize {
+        doc: doc.clone(),
+        width: 850,
+    }));
+    let _ = h.render();
+
+    let (initial_help, grid, columns, summary) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("NPC editor");
+        let help = editor.help_text();
+        let binding = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid");
+        (
+            help,
+            binding.grid,
+            binding.columns.clone(),
+            binding.summary.expect("drop total summary"),
+        )
+    };
+    assert_eq!(
+        initial_help,
+        (String::new(), String::new()),
+        "list tab help empty state is blank, not the duplicate explanation"
+    );
+    let columns_layout: Vec<(String, i32)> = h.ui()[grid]
+        .columns()
+        .iter()
+        .map(|column| (column.caption().to_owned(), column.get_width()))
+        .collect();
+    for (caption, width) in columns_layout {
+        let needed = h.ui().text_size(&caption, false).width;
+        assert!(
+            width >= needed + 8,
+            "column caption {caption:?} fits: width {width}, text {needed}"
+        );
+    }
+    let chance_index = columns
+        .iter()
+        .position(|column| column.label == "Chance")
+        .expect("drops grid has a computed Chance column");
+    assert_eq!(chance_index + 1, columns.len(), "Chance is the last column");
+    for (row, rate) in rates.iter().enumerate() {
+        let expected = format!("{:.2}%", *rate as f64 * 100.0 / 64_000.0);
+        assert_eq!(
+            h.ui()[grid].cell(row, chance_index),
+            expected,
+            "row {row} chance"
+        );
+    }
+    let expected_total = format!("{:.2}%", total as f64 * 100.0 / 64_000.0);
+    let summary_caption = h.ui()[summary].caption().to_owned();
+    assert!(
+        summary_caption.contains(&format!("Total drop chance: {expected_total}")),
+        "drop total caption: {summary_caption}"
+    );
+    let drops_scroll = doc_tab_scroll(&h, &doc, "Drops");
+    let scroll_rect = h
+        .widget_rect(drops_scroll)
+        .expect("Drops tab scroll box visible");
+    let summary_rect = h.widget_rect(summary).expect("drop total summary visible");
+    assert!(
+        summary_rect.y >= scroll_rect.y + 2 && summary_rect.bottom() <= scroll_rect.bottom() - 2,
+        "drop total label is fully inside the visible tab client area: {summary_rect:?} in {scroll_rect:?}"
+    );
+    h.ui()[drops_scroll].scroll_to(Point::new(0, 1000));
+    assert_eq!(
+        h.ui()[drops_scroll].position().y,
+        0,
+        "single Drops list tab needs no vertical scroll at 1100x720"
+    );
+    let _ = h.render();
+
+    // A focused grid shows the selected column's schema field help, not the list help.
+    let drops_path = FieldPath::new("drops[0].drops");
+    let chance_index = columns
+        .iter()
+        .position(|column| column.label == "Chance")
+        .expect("Chance column");
+    h.ui()[grid].select(Some((0, chance_index)));
+    h.focus_widget(grid);
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: doc.clone(),
+        path: drops_path.clone(),
+        row: 0,
+    }));
+    let chance_help = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("NPC editor")
+        .help_text();
+    assert_eq!(
+        chance_help,
+        (String::new(), String::new()),
+        "computed column with no schema field shows no help"
+    );
+    let rate_index = columns
+        .iter()
+        .position(|column| column.label == "Rate")
+        .expect("Rate column");
+    h.ui()[grid].select(Some((0, rate_index)));
+    h.focus_widget(grid);
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: doc.clone(),
+        path: drops_path,
+        row: 0,
+    }));
+    let (rate_title, rate_body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("NPC editor")
+        .help_text();
+    assert_eq!(rate_title, "Rate");
+    assert!(
+        rate_body.contains("Chance out of 64000"),
+        "selected Rate column help: {rate_body}"
+    );
+    save_app_screenshot(&mut h, "f5-npc-drops.png");
+
+    if let Some((high_key, high_total)) = high_total {
+        let high_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: high_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(high_doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &high_doc, "Drops");
+        let caption = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == high_doc)
+                .expect("high-total NPC document");
+            let editor = document.editor.as_ref().expect("high-total editor");
+            let summary = editor
+                .grids
+                .get(&FieldPath::new("drops[0].drops"))
+                .and_then(|grid| grid.summary)
+                .expect("high-total summary");
+            h.ui()[summary].caption().to_owned()
+        };
+        let expected = format!("{:.2}%", high_total as f64 * 100.0 / 64_000.0);
+        assert!(
+            caption.contains(&expected) && caption.contains("exceeds 100%"),
+            "warning total caption: {caption}"
+        );
+    }
+
+    if let Some(talk_key) = talk_key {
+        let talk_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: talk_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &talk_doc, "Talk");
+        let rate_widget = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == talk_doc)
+                .expect("talk NPC document");
+            let editor = document.editor.as_ref().expect("talk editor");
+            match editor.fields.get(&FieldPath::new("talk[0].rate")) {
+                Some(FieldBinding::IntSpin { widget }) => *widget,
+                other => panic!("talk rate binding: {other:?}"),
+            }
+        };
+        h.focus_widget(rate_widget);
+        h.run_timers();
+        let (title, body) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == talk_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("talk editor")
+            .help_text();
+        assert_eq!(title, "Talk rate");
+        assert!(body.contains("Chance 0-100"), "talk rate help body: {body}");
+    }
+}
+
+#[test]
+fn f5_problem_focus_switches_editor_tab_and_shows_help() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F5 problem focus test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F5 problem focus test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f5-problem-tab");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = item_for_ref_test(&project);
+    let mut record = project
+        .tables
+        .get("items")
+        .and_then(|items| items.get(&item_key))
+        .expect("item record")
+        .clone();
+    record.insert(
+        "class_requirement".to_owned(),
+        Value::Ref(RefValue::Key(Key::new("missing_class").expect("key"))),
+    );
+    project.insert_record("items", item_key.clone(), record);
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save broken project");
+    drop(project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| {
+            matches!(
+                &entry.problem.location,
+                Location::Record { table, key, path }
+                    if table == "items" && *key == item_key && path.as_str() == "class_requirement"
+            )
+        })
+        .expect("missing-ref problem on the item's class_requirement");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    };
+    let _ = h.render();
+    let (active, field, title, body) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("item document opened by the problem");
+        let editor = document.editor.as_ref().expect("item editor");
+        let field = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
+        let (title, body) = editor.help_text();
+        (editor.active_tab_caption(), field, title, body)
+    };
+    assert_eq!(active, "Requirements", "problem focus switches tabs");
+    assert!(h.has_focus(field.focus), "the problem field takes focus");
+    assert_eq!(title, "Class requirement");
+    assert!(
+        body.contains("Class id required") || body.contains("class id"),
+        "problem field help: {body}"
     );
 }
 

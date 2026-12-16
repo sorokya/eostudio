@@ -48,6 +48,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+tab = "Header"
 help = "Spell/skill name shown in spellbooks, hotkeys, trainer lists and tooltips."
 order = 1
 
@@ -58,6 +59,7 @@ max_length = 252
 default = ""
 label = "Chant"
 group = "General"
+tab = "Header"
 help = "Words shown above the caster when the spell is cast; the 0.3.29K client calls this shout. Can be blank."
 order = 2
 
@@ -70,6 +72,7 @@ default = 0
 roles = ["graphic:gfx025"]
 label = "Icon"
 group = "Graphics"
+tab = "Effect"
 help = "gfx025 spell icon id; the client draws resource icon+100 in spell and skill panels, hotkeys and notifications. Typical 1-100."
 order = 3
 
@@ -82,6 +85,7 @@ default = 0
 roles = ["graphic:gfx024"]
 label = "Effect graphic"
 group = "Graphics"
+tab = "Effect"
 help = "gfx024 spell effect graphic id; the client plays the three-layer effect starting at 3*id+98 when the spell casts. 0 means no spell effect drawn; typical 1-50."
 order = 4
 
@@ -94,6 +98,7 @@ default = 0
 label = "TP cost"
 unit = "tp"
 group = "Cost"
+tab = "Effect"
 help = "TP (mana) spent when the spell is cast; the server refuses the cast if the caster has less. 0 is free; typical 5-100."
 order = 5
 
@@ -106,6 +111,7 @@ default = 0
 label = "SP cost"
 unit = "sp"
 group = "Cost"
+tab = "Effect"
 help = "Stamina (SP) cost shown in the tooltip and subtracted by the 0.3.29K client when a spell resolves; the original server never reads it. Typical 0-50."
 order = 6
 
@@ -117,6 +123,7 @@ max = 252
 default = 0
 label = "Cast time"
 group = "Cost"
+tab = "Effect"
 help = "Cast time in client cast units: the 0.3.29K client casts for 4 ticks per unit and the server allows 30 hundredths of a second per unit. 0 is instant; typical 1-10."
 order = 7
 
@@ -127,6 +134,7 @@ enum = "SkillNature"
 default = "Spell"
 label = "Nature"
 group = "General"
+tab = "General"
 help = "Skill nature category used by the client as the status-message category (0 spell, 1 skill); the server does not read it. Typical 0 for spells, 1 for passive skills."
 order = 8
 
@@ -149,6 +157,7 @@ enum = "SkillType"
 default = "Heal"
 label = "Type"
 group = "General"
+tab = "General"
 help = "Spell behaviour: 0 Heal, 1 Attack, 2 Bard (opens the musician window); 0.0.28 does not handle Discover. The server acts on Heal and Attack."
 order = 10
 
@@ -159,6 +168,7 @@ enum = "Element"
 default = "None"
 label = "Element"
 group = "Combat"
+tab = "Combat"
 help = "Element of the spell: 0 none, 1 light, 2 dark, 3 earth, 4 wind/air, 5 water, 6 fire. Server combat multiplies attack spells with it and the client shows its icon and elemental damage line."
 order = 11
 
@@ -170,6 +180,7 @@ max = 64008
 default = 0
 label = "Element power"
 group = "Combat"
+tab = "Combat"
 help = "Elemental power added to spell damage in the server's elemental multiplier and shown in attack-spell tooltips. Typical 0-100."
 order = 12
 
@@ -180,6 +191,7 @@ enum = "SkillTargetRestrict"
 default = "Npc"
 label = "Target restriction"
 group = "Targeting"
+tab = "Effect"
 help = "Target restriction used by the 0.3.29K client's spell targeting: 0 Npc only, 1 Friendly/player only, 2 Opponent (both NPC and player). The server does not check it."
 order = 13
 
@@ -190,6 +202,7 @@ enum = "SkillTargetType"
 default = "Normal"
 label = "Target type"
 group = "Targeting"
+tab = "Effect"
 help = "How the spell is aimed: 0 Normal (selected target), 1 Self (self-cast), 2 Reserved (client also lets you pick a target), 3 Group (party heal). The server dispatches normal, self and group casts using this value."
 order = 14
 
@@ -201,6 +214,7 @@ max = 252
 default = 0
 label = "Target time"
 group = "Targeting"
+tab = "Effect"
 help = "Reserved for buff/debuff duration in eo-protocol; neither server nor client reads it. Keep 0."
 order = 15
 
@@ -224,6 +238,7 @@ max = 64008
 default = 0
 label = "Maximum skill level"
 group = "Combat"
+tab = "Combat"
 help = "Stored with the spell record but not read by the original server or client; keep the imported value or 0."
 order = 17
 
@@ -235,6 +250,7 @@ max = 64008
 default = 0
 label = "Minimum damage"
 group = "Combat"
+tab = "Combat"
 help = "Minimum spell damage added to the caster's damage for Attack spells; the client tooltip shows min to max. Typical 5-500."
 order = 18
 
@@ -246,6 +262,7 @@ max = 64008
 default = 0
 label = "Maximum damage"
 group = "Combat"
+tab = "Combat"
 help = "Maximum spell damage added to the caster's damage for Attack spells; keep at least min_damage. Typical 10-800."
 order = 19
 
@@ -257,6 +274,7 @@ max = 64008
 default = 0
 label = "Accuracy"
 group = "Combat"
+tab = "Combat"
 help = "Displayed as 'hit' in the extended spell tooltip only; the original server does not use it in combat. Keep 0 for normal spells."
 order = 20
 
@@ -268,6 +286,7 @@ max = 64008
 default = 0
 label = "Evade"
 group = "Combat"
+tab = "Combat"
 help = "Displayed as 'eva' in the extended spell tooltip only; the original server does not use it. Keep 0."
 order = 21
 
@@ -279,6 +298,7 @@ max = 64008
 default = 0
 label = "Armor"
 group = "Combat"
+tab = "Combat"
 help = "Displayed as 'ar' in the extended spell tooltip only; the original server does not use it. Keep 0."
 order = 22
 
@@ -290,6 +310,7 @@ max = 252
 default = 0
 label = "Return damage"
 group = "Combat"
+tab = "Combat"
 help = "Displayed as 'rd' in the extended spell tooltip only; the original server does not use it. Keep 0."
 order = 23
 
@@ -302,6 +323,7 @@ default = 0
 label = "HP heal"
 unit = "hp"
 group = "Healing"
+tab = "Effect"
 help = "HP restored by a Heal-type spell to the target, self or each party member; group heals require at least 1. Typical 50-1000."
 order = 24
 
@@ -314,6 +336,7 @@ default = 0
 label = "TP heal"
 unit = "tp"
 group = "Healing"
+tab = "Effect"
 help = "Loaded with the spell record; neither the original server nor the client uses it. Keep 0."
 order = 25
 
@@ -326,6 +349,7 @@ default = 0
 label = "SP heal"
 unit = "sp"
 group = "Healing"
+tab = "Effect"
 help = "Loaded with the spell record; neither the original server nor the client uses it. Keep 0."
 order = 26
 
@@ -338,6 +362,7 @@ default = 0
 roles = ["stats.str"]
 label = "STR bonus"
 group = "Bonuses"
+tab = "Combat"
 help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
 order = 27
 
@@ -350,6 +375,7 @@ default = 0
 roles = ["stats.intl"]
 label = "INT bonus"
 group = "Bonuses"
+tab = "Combat"
 help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
 order = 28
 
@@ -362,6 +388,7 @@ default = 0
 roles = ["stats.wis"]
 label = "WIS bonus"
 group = "Bonuses"
+tab = "Combat"
 help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
 order = 29
 
@@ -374,6 +401,7 @@ default = 0
 roles = ["stats.agi"]
 label = "AGI bonus"
 group = "Bonuses"
+tab = "Combat"
 help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
 order = 30
 
@@ -386,6 +414,7 @@ default = 0
 roles = ["stats.con"]
 label = "CON bonus"
 group = "Bonuses"
+tab = "Combat"
 help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
 order = 31
 
@@ -398,6 +427,7 @@ default = 0
 roles = ["stats.cha"]
 label = "CHA bonus"
 group = "Bonuses"
+tab = "Combat"
 help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
 order = 32
 

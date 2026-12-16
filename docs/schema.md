@@ -50,7 +50,7 @@ Each `[[fields]]` table has:
 | `reserved` | `true` hides the field in the editor and preserves it across round trips (unknown/private bytes and fixed constant bytes). Default `false`. |
 | `roles` | Optional list of roles connecting the field to app features. |
 | `ref` | Optional reference target: `"<table>"` or polymorphic `{ by = "<field>", map = { "<EnumValue>" = "<table>", ... } }`. |
-| `label`, `group`, `help`, `order`, `unit` | Optional editor hints (label, group, help text, display order, unit). |
+| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor tab, help text, display order, unit). `tab` overrides `group` as the record editor tab caption; the special value `"Header"` pins a field in the header strip beside the preview. On a list field, `help` is shown as the tab's explanation above the grid and as the empty-state description, and `tab` names the list's own tab. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
 
 Counts and byte lengths are **not** record fields: they are layout-only `length`
@@ -81,6 +81,21 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
   `stats.cha`.
 
 Any other role string is an `unknown_role` validation error.
+
+### Editor tabs and lists
+
+The record editor groups fields into tabs using `tab` (falling back to
+`group`, then `General`). `tab = "Header"` puts a field in the header strip
+beside the preview instead of a tab. Every list field gets its own tab unless
+it belongs to an attached table, whose tab caption comes from its list field's
+`tab` (or `group`). A tab's empty-state description uses the schema
+`description`; a list tab uses the list field's `help`. Attached tables
+(`drops`, `talk`) appear after the owning table's tabs, and "Used by" is always
+the last tab with its reference count in the caption.
+
+A list with `min_items == max_items` (for example shop craft `ingredients`,
+four slots) is fixed-size: the editor shows no Add/Remove/Up/Down buttons and
+empty slots read `(empty slot)`.
 
 ### References
 
@@ -433,7 +448,11 @@ Two built-in schema presets ship in `crates/eostudio-core/presets/`:
 They are embedded with `include_str!` and loaded by
 `eostudio_core::schema::presets::{preset_names(), load(preset)}`. Both presets
 contain the same nine tables in canonical order: `items`, `npcs`, `spells`,
-`classes`, `shops`, `skill_masters`, `drops`, `inns` and `talk`. Every table
+`classes`, `shops`, `skill_masters`, `drops`, `inns` and `talk`. Their `tab`
+hints group the editors into sensible tabs (items: General, Stats, Requirements,
+Equipment; NPCs: General, Combat, Associations, Drops, Talk; spells: General,
+Effect, Combat; and so on), and every list field carries a designer-facing
+`help` explanation. Every table
 has the `vanilla` layout; `shops`, `skill_masters`, `drops`, `inns` and `talk`
 also have the `deep` layout. `drops` and `talk` set `attach_to = "npcs"`.
 

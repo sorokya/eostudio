@@ -1,14 +1,15 @@
 //! The EO Studio application state and message loop.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
 use bevel::{
-    Application, CommandBarStyle, DockHost, DockLayout, DockPanel, Font, FormId, Handle, ListView,
-    Memo, MessageButtons, MessageIcon, ModalResult, PickList, ScrollBars, ScrollBox, StatusBar,
-    ToolBar, TreeView, Ui,
+    Application, Bevel, CommandBarStyle, DockHost, DockLayout, DockPanel, Font, FormId, Handle,
+    ListView, Memo, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
+    StatusBar, TimerId, ToolBar, TreeView, Ui,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::index::{RefIndex, Source};
@@ -84,6 +85,10 @@ pub struct App {
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
+    /// Last selected tab caption per record table for this session.
+    pub(crate) remembered_tabs: BTreeMap<String, String>,
+    /// Polls the focused field to refresh the record editor's description pane.
+    pub(crate) help_timer: Option<TimerId>,
 }
 
 impl Application for App {
@@ -149,6 +154,8 @@ impl Application for App {
             pending_close: None,
             map_pick,
             map_pick_targets: Vec::new(),
+            remembered_tabs: BTreeMap::new(),
+            help_timer: None,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -298,6 +305,7 @@ impl App {
             }
             ui.remove_panel(document.panel);
         }
+        self.sync_help_timer(ui);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -719,14 +727,14 @@ impl App {
             .as_ref()
             .and_then(|open| record_target(&open.project, &key));
         let (panel, editor) = if let Some(target) = target {
-            let scroll = ScrollBox::new();
-            let (panel, scroll) =
-                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), scroll);
-            let editor = {
+            let root = Panel::new().bevel_outer(Bevel::None);
+            let (panel, root) =
+                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+            let mut editor = {
                 let open = self.open.as_ref().expect("target needs an open project");
                 record_editor::build_record_editor(
                     ui,
-                    scroll,
+                    root,
                     &key,
                     &target,
                     &open.project,
@@ -735,6 +743,11 @@ impl App {
                     self.bitmaps.as_ref(),
                 )
             };
+            if let Some(caption) = self.remembered_tabs.get(&target.table).cloned()
+                && let Some(open) = self.open.as_ref()
+            {
+                record_editor::select_tab_by_caption(ui, &mut editor, &open.project, &caption);
+            }
             (panel, Some(editor))
         } else {
             let project = self.open.as_ref().map(|open| &open.project);
@@ -749,6 +762,7 @@ impl App {
         };
         self.documents
             .push(Document::new(key.clone(), panel, editor, None));
+        self.sync_help_timer(ui);
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
         self.refresh_window_menu(ui);
@@ -801,6 +815,7 @@ impl App {
             }
             ui.remove_panel(document.panel);
         }
+        self.sync_help_timer(ui);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -825,6 +840,29 @@ impl App {
         }
         for document in documents {
             ui.remove_panel(document.panel);
+        }
+        if let Some(timer) = self.help_timer.take() {
+            ui.kill_timer(timer);
+        }
+    }
+
+    fn sync_help_timer(&mut self, ui: &mut Ui<Msg>) {
+        let has_editor = self
+            .documents
+            .iter()
+            .any(|document| document.editor.is_some());
+        match (has_editor, self.help_timer) {
+            (true, None) => {
+                self.help_timer = Some(ui.set_timer(
+                    std::time::Duration::from_millis(120),
+                    Msg::Editor(EditorMsg::PollHelp),
+                ));
+            }
+            (false, Some(timer)) => {
+                ui.kill_timer(timer);
+                self.help_timer = None;
+            }
+            _ => {}
         }
     }
 
@@ -1434,6 +1472,64 @@ impl App {
             } => {
                 if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
                     self.editor_move_row(ui, doc, path, delta);
+                }
+            }
+            EditorMsg::TabSelected { doc, index } => {
+                let table = match &doc {
+                    DocKey::Record { table, .. } => Some(table.clone()),
+                    _ => None,
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                else {
+                    return;
+                };
+                record_editor::select_tab(ui, editor, &open.project, index);
+                if let Some(table) = table {
+                    self.remembered_tabs
+                        .insert(table, editor.active_tab_caption());
+                }
+            }
+            EditorMsg::Resize { doc, width } => {
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    let width = if width > 0 {
+                        width
+                    } else {
+                        let root = editor.root;
+                        ui.widget_rect(root)
+                            .map(|rect| rect.width)
+                            .filter(|width| *width > 40)
+                            .unwrap_or(850)
+                    };
+                    record_editor::layout_editor(ui, editor, width);
+                }
+            }
+            EditorMsg::PollHelp => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let active = ui[self.dock].active_document_id().map(str::to_owned);
+                let Some(index) = self.documents.iter().position(|document| {
+                    document.editor.is_some()
+                        && (document.open
+                            && document.key.panel_id() == active.as_deref().unwrap_or("")
+                            || active.is_none())
+                }) else {
+                    return;
+                };
+                if let Some(editor) = self.documents[index].editor.as_ref() {
+                    record_editor::refresh_help(ui, editor, &open.project);
                 }
             }
             EditorMsg::OpenRef { doc, path } => {

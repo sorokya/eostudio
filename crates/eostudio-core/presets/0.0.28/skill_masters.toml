@@ -26,6 +26,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+tab = "Header"
 help = "Trainer name shown in the skill master window header."
 order = 2
 
@@ -38,6 +39,7 @@ default = 0
 label = "Minimum level"
 unit = "level"
 group = "Requirements"
+tab = "General"
 help = "Stored master minimum level requirement; not enforced by the original server. Set 0 unless a custom server uses it."
 order = 3
 
@@ -50,6 +52,7 @@ default = 252
 label = "Maximum level"
 unit = "level"
 group = "Requirements"
+tab = "General"
 help = "Stored master maximum level requirement; not enforced by the original server. Set 252 unless a custom server uses it."
 order = 4
 
@@ -63,6 +66,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Class requirement"
 group = "Requirements"
+tab = "General"
 help = "Stored master class requirement; not enforced by the original server. Set 0 unless a custom server uses it."
 order = 5
 
@@ -76,6 +80,7 @@ help = "List of spells this trainer teaches; each row sets its own price and req
 order = 6
 label = "Skills"
 group = "Skills"
+tab = "Spells"
 of = { type = "struct", fields = [
   { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", help = "Spell id taught by this row; must exist in the spell table.", order = 1 },
   { name = "level_requirement", type = "int", min = 0, max = 252, default = 0, label = "Level requirement", unit = "level", help = "Minimum character level to learn this spell. Typical 1-100.", order = 2 },

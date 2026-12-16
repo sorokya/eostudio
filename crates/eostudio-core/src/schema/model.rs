@@ -320,6 +320,10 @@ pub enum FieldRef {
 pub struct EditorHints {
     pub label: Option<String>,
     pub group: Option<String>,
+    /// Editor tab caption. The special value `"Header"` pins the field in the
+    /// record header strip beside the preview; on a list field it names the
+    /// list's own tab. When absent, `group` (or `General`) chooses the tab.
+    pub tab: Option<String>,
     pub help: Option<String>,
     pub order: Option<i64>,
     pub unit: Option<String>,

@@ -26,10 +26,11 @@ type = "list"
 min_items = 0
 max_items = 64008
 default = []
-help = "Drop rows rolled top to bottom when the NPC spawns; each row's chance is its rate out of 64000 while the NPC's total stays at or under 64000, and the row that crosses 64000 is cut short with later rows never dropping. A selected row with minimum amount 0 yields nothing."
+help = "Rates are out of 64000, summed in list order in a single roll; order only matters when the total passes 64000."
 order = 2
 label = "Drops"
 group = "Drops"
+tab = "Drops"
 of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item dropped when this row wins.", order = 1 },
   { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", help = "Minimum stack size when this row wins; 0 means this row never drops an item. Typical 1.", order = 2 },

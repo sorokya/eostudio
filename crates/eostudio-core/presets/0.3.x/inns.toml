@@ -25,6 +25,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+tab = "Header"
 help = "Inn name shown in the inn window and used as the character's home name."
 order = 2
 
@@ -37,6 +38,7 @@ default = 0
 label = "Sleep cost"
 unit = "gold"
 group = "Deep only"
+tab = "General"
 help = "Deep-layout only respawn cost; the original server reads and discards it and the vanilla layout has no field. Set 0; it is lost when exporting vanilla."
 order = 3
 
@@ -50,6 +52,7 @@ roles = ["ref"]
 ref = "maps"
 label = "Spawn map"
 group = "Spawn"
+tab = "Spawn"
 help = "Map id where citizens of this inn respawn after death, log in, and arrive on a home teleport scroll."
 order = 4
 
@@ -61,6 +64,7 @@ max = 252
 default = 0
 label = "Spawn X"
 group = "Spawn"
+tab = "Spawn"
 help = "X tile coordinate of the inn spawn point (0-252)."
 order = 5
 
@@ -72,6 +76,7 @@ max = 252
 default = 0
 label = "Spawn Y"
 group = "Spawn"
+tab = "Spawn"
 help = "Y tile coordinate of the inn spawn point (0-252)."
 order = 6
 
@@ -85,6 +90,7 @@ roles = ["ref"]
 ref = "maps"
 label = "Sleep map"
 group = "Sleep"
+tab = "Sleep"
 help = "Map id where sleeping at the inn warps the player; 0 or an invalid map blocks sleeping."
 order = 7
 
@@ -96,6 +102,7 @@ max = 252
 default = 0
 label = "Sleep X"
 group = "Sleep"
+tab = "Sleep"
 help = "X tile coordinate of the inn sleep point (0-252)."
 order = 8
 
@@ -107,6 +114,7 @@ max = 252
 default = 0
 label = "Sleep Y"
 group = "Sleep"
+tab = "Sleep"
 help = "Y tile coordinate of the inn sleep point (0-252)."
 order = 9
 
@@ -119,6 +127,7 @@ default = 0
 label = "Alternate spawn level"
 unit = "level"
 group = "Alternate spawn"
+tab = "Alternate spawn"
 help = "Character level from which the alternate spawn point replaces the normal spawn; 0 disables the alternate spawn. Typical 0 or 10-50."
 order = 10
 
@@ -132,6 +141,7 @@ roles = ["ref"]
 ref = "maps"
 label = "Alternate spawn map"
 group = "Alternate spawn"
+tab = "Alternate spawn"
 help = "Map id of the alternate spawn point used at or above alternate_spawn_level."
 order = 11
 
@@ -143,6 +153,7 @@ max = 252
 default = 0
 label = "Alternate spawn X"
 group = "Alternate spawn"
+tab = "Alternate spawn"
 help = "X tile coordinate of the alternate spawn point (0-252)."
 order = 12
 
@@ -154,6 +165,7 @@ max = 252
 default = 0
 label = "Alternate spawn Y"
 group = "Alternate spawn"
+tab = "Alternate spawn"
 help = "Y tile coordinate of the alternate spawn point (0-252)."
 order = 13
 
@@ -165,6 +177,7 @@ max_items = 3
 order = 14
 label = "Questions"
 group = "Citizenship"
+tab = "Questions"
 help = "Up to three question/answer pairs for citizenship; vanilla always stores three pairs (missing ones written empty) while Deep stores the count. The player must answer all three correctly to become a citizen."
 of = { type = "struct", fields = [
   { name = "question", type = "string", max_length = 252, default = "", label = "Question", help = "Question text shown in the inn dialog; keep under 252 bytes.", order = 1 },
