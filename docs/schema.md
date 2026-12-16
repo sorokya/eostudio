@@ -28,10 +28,14 @@ A schema file is TOML with these top-level keys:
 | `owner_field` | Field in this attached schema holding the owning record's numeric id (e.g. `npc_id`). Required when `attach_to` is set unless a field has the `owner` role. Must be an `int` field. |
 | `[enums.<Name>]` | Enum definition: variant name to integer value, e.g. `Shop = 6`. |
 | `[[fields]]` | Ordered array of field tables. |
+| `[groups.<Name>]` | Optional section-level `help` and `applies` condition, keyed by the `group` editor hint. Quote names with spaces (`[groups."Alternate spawn"]`). |
 | `[layouts.<format>]` | One layout per binary format name. |
 
 `attach_to` and every `ref` target are checked against the `known_tables`
-list passed to `Schema::parse`.
+list passed to `Schema::parse`. Attached schemas (`attach_to` set) may also
+write conditions on fields of their owning schema, such as an NPC's `type`:
+`Schema::parse_with_owner` validates those against the owner schema, and the
+project loader parses the owner before the attached schema.
 
 ## Fields
 
@@ -50,10 +54,67 @@ Each `[[fields]]` table has:
 | `reserved` | `true` hides the field in the editor and preserves it across round trips (unknown/private bytes and fixed constant bytes). Default `false`. |
 | `roles` | Optional list of roles connecting the field to app features. |
 | `ref` | Optional reference target: `"<table>"` or polymorphic `{ by = "<field>", map = { "<EnumValue>" = "<table>", ... } }`. |
-| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor page, help text, display order, unit). `tab` names the editor page; `group` names the titled section (group box) inside that page, and fields in a page's small sections flow into two columns where width allows. The special `tab = "Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their section. On a list field, `help` is shown as the explanation above the grid and as the empty-state description; `tab` names the list's own page. |
+| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor page, help text, display order, unit). `tab` names the editor page; `group` names the titled section (group box) inside that page, and fields in a page's small sections flow into two columns where width allows. The special `tab = "Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their section. On a list field, `help` is shown as the explanation above the grid and as the empty-state description; `tab` names the list's own page. Help text explains the field's in-game behaviour and never cites source files or line numbers; citations belong in TOML `#` comments. |
 | `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. `"choice"` draws an `int` field as a drop-down over `labels`; label index equals the stored value, and a value above the last label index shows the last label plus a note and is preserved until the user picks another value. |
 | `labels` | Optional labels for an `int` field with `widget = "choice"`, e.g. `["None", "Boss", "Boss (second rank icon)"]`. |
+| `applies` | Optional condition `{ field = "<field>", values = [...] }`; when it does not match the record, the field is disabled in the editor and its value is kept. A field without `applies` is used by every record. |
+| `cases` | Optional array of `[[fields.cases]]` presentation overrides; the first matching case wins. See below. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
+
+### Type-aware fields, cases and group hints
+
+Fields and whole `group` sections can be limited to some record types, and a
+field's editor presentation can change with another field's value:
+
+```toml
+[[fields]]
+name = "spec1"
+applies = { field = "type", values = ["Teleport", "Weapon", "Armor"] }
+label = "Special value"
+help = "Type-dependent value; the selected item type decides what it means."
+[[fields.cases]]
+when = { field = "type", values = ["Teleport"] }
+label = "Map"
+ref = "maps"
+help = "Map the scroll teleports to."
+unit = "tiles"
+widget = "choice"
+labels = ["Protected", "Unprotected"]
+
+[groups.Stats]
+help = "Bonus stat points every character of this class has, on top of the points they spend."
+applies = { field = "type", values = ["Passive", "Aggressive"] }
+```
+
+- `values` are enum labels of the condition field, or integers when the
+  condition field is an `int`. A condition field must exist in the same field
+  scope (top-level conditions may also name a top-level field of the owning
+  schema of an attached table), must be an enum or int, enum labels must be
+  values of its enum, and integer values must lie inside the field's bounds.
+- A field whose `applies` condition does not match is disabled (greyed) and
+  keeps its value. A section whose fields are all disabled collapses to one
+  line, `Not used by <type label> records`. A tab whose fields are all
+  disabled is disabled, with that text in its tooltip.
+- Cases change only presentation: `label`, `help`, `unit`, `ref`, `widget`
+  and `labels` set on the matching case replace the field's values; anything
+  not set is inherited. Cases never change the stored value or its encoding.
+  When a case sets `widget = "choice"`, the choice widget is used instead of
+  any reference picker.
+- `[groups.<Name>]` supplies inline section `help` and an optional `applies`
+  condition. `Schema::group(name)` returns its `GroupHints`.
+- Helpers on the parsed model: `Condition::matches(&value)` tells whether a
+  record value matches a condition; `Field::applies_to(&record)` evaluates the
+  field's `applies`; `Field::presentation_for(&record)` returns the resolved
+  `FieldPresentation` (label, help, unit, reference, widget, labels);
+  `GroupHints::applies_to(&record)` evaluates a section condition.
+- Attached schemas (`drops`, `talk`) evaluate conditions against the owning
+  record when the editor passes it; for example `drops` is limited to the NPC
+  types that can be fought while `talk` applies to every NPC.
+- The existing polymorphic `ref = { by = "<field>", map = { ... } }` keeps
+  working and can be combined with cases: `npcs.behavior_id` keeps its
+  polymorphic reference for record resolution and validation, while its cases
+  present the per-type picker and the kill-steal choice for Passive and
+  Aggressive NPCs.
 
 Counts and byte lengths are **not** record fields: they are layout-only `length`
 items derived from the list/string they describe, so they can never disagree
@@ -167,11 +228,20 @@ EO number limits (`char` 0–252, `short` 0–64008, `three` 0–16194276,
 `int` 0–4097152080) come from eolib 3.4.0 `src/data/mod.rs:3-12` and
 `eo-protocol/docs/encoding.md`: `CHAR_MAX = 253` and the largest valid value
 is `TYPE_MAX - 1`. A raw `byte` is 0–255. A string length prefix uses the
-same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes). A field's
-schema `max` must fit every layout encoding bound to it, so char-encoded level
-fields declare `max = 252` while short-encoded level fields (`items.level_requirement`,
-`spells.max_skill_level`) may declare the 253 level cap. Validation computes the
-effective level cap as `min(formulas.toml max_level, field encoding capacity)`.
+same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes).
+
+**Bounds are exact.** Every preset integer field declares the exact
+`min`/`max` its smallest layout encoding can hold: when a field appears in
+more than one layout the smallest capacity wins (`char` 0–252, `short`
+0–64008, `three` 0–16194276, `int` 0–4097152080; scaled encodings use their
+canonical capacity). Every string declares `max_length` equal to its smallest
+fixed or prefixed capacity. A core test asserts this for every field in both
+presets so the bounds cannot regress. For example char-encoded level fields
+declare `max = 252`, while short-encoded `items.level_requirement` and
+`spells.max_skill_level` declare `max = 64008`. The effective character level
+cap remains `min(formulas.toml max_level, field encoding capacity)`, so with
+the default `max_level = 253` validation still reports values above 253 as
+over the level cap.
 
 ### Validation errors
 
@@ -184,6 +254,12 @@ effective level cap as `min(formulas.toml max_level, field encoding capacity)`.
 - polymorphic refs whose `by` field is missing or not an enum
   (`ref_by_not_enum`) or whose map key is not an enum value
   (`ref_map_unknown_value`);
+- condition errors (`applies`, case `when` and group `applies`): a missing
+  condition field (`condition_field_missing`), a condition field that is not
+  an enum or int (`condition_field_not_enum_or_int`), an empty `values` array
+  (`condition_empty`), and an enum label that is unknown or an integer that is
+  not valid for the condition field (`condition_value_invalid`). Case `ref`
+  targets are checked like ordinary refs (`unknown_table`);
 - layout items bound to missing fields (`missing_field`);
 - field types or bounds an encoding cannot hold, such as an `int` with
   `max = 70000` in a `short` (`bound_exceeds_encoding`), an enum value out of
@@ -470,6 +546,49 @@ the required-spells modal), and every list field carries a designer-facing
 `help` explanation. Every table
 has the `vanilla` layout; `shops`, `skill_masters`, `drops`, `inns` and `talk`
 also have the `deep` layout. `drops` and `talk` set `attach_to = "npcs"`.
+
+Every preset help string explains in-game behaviour only; source citations
+live in TOML `#` comments above the field or section. `[groups.<Name>]`
+supplies section help (for example the class Stats bonus points, item
+Requirements, NPC combat, and spell Targeting sections). Unmodified schema
+copies from earlier milestones (`presets/legacy/<version>/m47/` and the older
+m46/pre-m46 snapshots) are upgraded to the current preset source on load by
+`presets::upgrade_unmodified_schema`; a core test checks every m47 snapshot.
+
+### Type rules in the presets
+
+- **Items:** shared fields (`name`, `graphic_id`, `type`, `special`, `weight`,
+  `size`) are always enabled. `subtype` applies to Weapon and Shield; `hp` and
+  `tp` apply to Heal and the wearables Weapon..Bracer; damage, accuracy, evade,
+  armor, return damage, stat bonuses and resistances apply to the wearables;
+  `element`/`element_damage` apply to the wearables; class and stat
+  requirements apply to the wearables; `level_requirement` applies to the
+  wearables and Teleport. `spec1`, `spec2` and `spec3` apply only to the types
+  that use them, and their cases present the type-specific meaning: Teleport
+  (`spec1` Map ref maps, `spec2` X, `spec3` Y), wearables (`spec1` doll
+  graphic), Armor (`spec2` Gender choice Female/Male in source order 0/1),
+  ExpReward (`spec1` Experience), EffectPotion (`spec1` Effect), HairDye
+  (`spec1` Hair colour), Alcohol (`spec1` Drunk time), Key (`spec1` Key
+  number), Transformation (`spec1` Skin), SkillBook (`spec1` Spell ref spells),
+  VisualDocument (`spec1` Document) and HairTool (`spec1` Hair style). The
+  wearables, Teleport, ExpReward, EffectPotion, HairDye, Alcohol, Key and the
+  client-only Transformation/SkillBook/VisualDocument/HairTool are the types
+  that use `spec1`.
+- **NPCs:** combat fields and the Stats/Combat sections apply to Passive,
+  Aggressive, Reserved4 and Reserved5 (the server accepts types 1-5 for attacks
+  and spells; the client can target Passive, Aggressive, Monster4 and
+  Monster5, while type 3 is Untargetable). `behavior_id` applies only to Shop,
+  Inn, Trainer, Quest, Passive and Aggressive; its cases pick the shop, inn,
+  skill master or quest table, and for Passive/Aggressive present kill-steal
+  protection as the choice Protected (0) / Unprotected (other values).
+  `behavior_id` keeps its polymorphic `ref = { by = "type", ... }` for core
+  reference resolution and validation. The attached `drops` section applies to
+  the same four fightable NPC types via a condition on the owning NPC's `type`;
+  `talk` applies to all NPC types.
+- **Encoding bounds:** every integer field's `min`/`max` and every string's
+  `max_length` equals its smallest layout encoding capacity; the core test
+  `preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities`
+  enforces this for both presets.
 
 ### Vanilla layouts: byte-identical between presets
 

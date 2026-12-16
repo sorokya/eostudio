@@ -5,6 +5,15 @@
 table = "shops"
 description = "Shop records: trade and craft lists hosted by shop NPCs."
 
+[groups.Requirements]
+help = "Access requirements stored with the shop. The standard game stores them but does not enforce them; 0 means no requirement."
+
+[groups.Trades]
+help = "Items the shop buys and sells."
+
+[groups.Crafts]
+help = "Recipes that turn four ingredient slots into one result item."
+
 [[fields]]
 name = "behavior_id"
 type = "int"
@@ -14,7 +23,7 @@ default = 0
 roles = ["behavior_id", "id"]
 label = "Behaviour id"
 group = "General"
-help = "Shop id that must match the Shop NPC's behaviour id; it is also the 1-based record index used by buy, sell and craft lookups, so keep shop ids sequential starting at 1."
+help = "Shop number that must match the Shop NPC's behaviour value; the game also looks it up by its 1-based position among shops, so keep shop numbers starting at 1."
 order = 1
 
 [[fields]]
@@ -26,7 +35,7 @@ roles = ["name"]
 label = "Name"
 group = "General"
 tab = "Header"
-help = "Shop name shown in the shop window header."
+help = "Shop name shown in the shop window title."
 order = 2
 
 [[fields]]
@@ -39,7 +48,7 @@ label = "Minimum level"
 unit = "level"
 group = "Requirements"
 tab = "General"
-help = "Stored shop minimum level requirement; the original server never enforces it and the client is not sent it. Set 0 unless a custom server uses it."
+help = "Minimum character level the shop is meant for. The standard game stores it but does not enforce it; leave 0 unless a custom ruleset enforces it."
 order = 3
 
 [[fields]]
@@ -52,7 +61,7 @@ label = "Maximum level"
 unit = "level"
 group = "Requirements"
 tab = "General"
-help = "Stored shop maximum level requirement; the original server never enforces it. Set 252 (or 0) unless a custom server uses it."
+help = "Maximum character level the shop is meant for. The standard game stores it but does not enforce it; leave 252 or 0 unless a custom ruleset enforces it."
 order = 4
 
 [[fields]]
@@ -66,44 +75,47 @@ ref = "classes"
 label = "Class"
 group = "Requirements"
 tab = "General"
-help = "Stored shop class requirement; the original server never enforces it. Set 0 for no class restriction unless a custom server uses it."
+help = "Class the shop is meant for. The standard game stores it but does not enforce it; 0 means no class restriction."
 order = 5
 
+# eo-verity server/src/game/Shopvalues.cpp:221-265, 280-290;
+# client/game-0.3.29k/Ctrl_shop.cpp:273-371, Packetproces.cpp:3532-3545.
 [[fields]]
 name = "trades"
 type = "list"
 min_items = 0
 max_items = 64008
-help = "List of item trades; each row is offered for buying when buy_price > 0 and for selling when sell_price > 0. Rows with both prices 0 do nothing."
+help = "Items the shop buys or sells. A row is offered for buying when its buy price is above 0 and for selling when its sell price is above 0; a row with both prices 0 does nothing."
 order = 6
 label = "Trades"
 group = "Trades"
 tab = "Trades"
 of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item sold or bought by this trade row.", order = 1 },
-  { name = "buy_price", type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", help = "Gold the player pays for one item when buying; 0 hides the item from the buy list. Multiply by amount bought; typical 1-100000.", order = 2 },
-  { name = "sell_price", type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", help = "Gold the player receives for one item when selling; 0 hides it from the sell list. Multiply by amount sold; typically lower than buy_price.", order = 3 },
-  { name = "max_amount", type = "int", min = 0, max = 252, default = 0, label = "Max amount", help = "Maximum quantity shown in the client buy amount box (1-252); 0 blocks buying through the UI. The server does not enforce it and bans requests over 100, so keep 100 or less.", order = 4 },
+  { name = "buy_price", type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", help = "Gold the player pays for one item when buying; 0 hides the item from the buy list. The player pays this times the amount bought; typical 1-100000.", order = 2 },
+  { name = "sell_price", type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", help = "Gold the player receives for one item when selling; 0 hides the item from the sell list. Paid times the amount sold; usually lower than the buy price.", order = 3 },
+  { name = "max_amount", type = "int", min = 0, max = 252, default = 0, label = "Max amount", help = "Maximum quantity the shop window offers in the buy amount box; 0 blocks buying through the window. The standard game does not enforce it and rejects requests over 100, so keep 100 or less.", order = 4 },
 ] }
 
+# eo-verity server/src/game/Shopvalues.cpp:291-306; Packets.cpp:3408-3478;
+# client/game-0.3.29k/Ctrl_shop.cpp:375-407, Ctrl_crafter.cpp:146-159.
 [[fields]]
 name = "crafts"
 type = "list"
 min_items = 0
 max_items = 252
-help = "List of crafting recipes offered by the shop; each recipe shows a result item and four fixed ingredient slots."
+help = "Recipes the shop offers; each recipe makes one result item from up to four ingredient slots."
 order = 7
 label = "Crafts"
 group = "Crafts"
 tab = "Crafts"
 of = { type = "struct", fields = [
-  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Crafted item", help = "Item id produced by this recipe (one item per craft).", order = 1 },
-  { name = "ingredients", type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", help = "Four ingredient slots; slots with item_id 0 or amount 0 are ignored. All active ingredients are consumed to make one result.", of = { type = "struct", fields = [
-    { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Ingredient", help = "Item id required by this ingredient slot; 0 means empty slot.", order = 1 },
-    { name = "amount", type = "int", min = 0, max = 252, default = 0, label = "Amount", help = "Number of this ingredient consumed per craft; 0 means empty slot. Typical 1-10.", order = 2 },
+  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Crafted item", help = "Item produced by this recipe; one item is given per craft.", order = 1 },
+  { name = "ingredients", type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", help = "Four ingredient slots. A slot with item 0 or amount 0 is ignored; all active ingredients are consumed to make one result, and at least one active ingredient is required.", of = { type = "struct", fields = [
+    { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Ingredient", help = "Item required by this ingredient slot; 0 means the slot is empty.", order = 1 },
+    { name = "amount", type = "int", min = 0, max = 252, default = 0, label = "Amount", help = "Number of this ingredient consumed per craft; 0 means the slot is empty. Typical 1-10.", order = 2 },
   ] } },
 ] }
-
 [layouts.vanilla.header]
 magic = "ESF"
 

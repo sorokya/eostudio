@@ -73,57 +73,13 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
 }
 
 /// Upgrades a per-project schema file that is still byte-for-byte a built-in
-/// preset from before the M4.7 U1 layout changes (or, for `npcs.toml`, the
-/// earlier pre-M4.6 copy). A file the user has edited does not match and is
-/// left untouched, except that a modified `skill_masters` copy still using
-/// the pre-M4.7 INT/WIS layout order gets that order fixed.
+/// preset from before the M4.8 (type-aware presentation and help) or earlier
+/// M4.7/M4.6 changes. A file the user has edited does not match and is left
+/// untouched, except that a modified `skill_masters` copy still using the
+/// pre-M4.7 INT/WIS layout order gets that order fixed.
 pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Option<String> {
-    let current = match (preset, table) {
-        ("0.3.x", "items") => include_str!("../../presets/0.3.x/items.toml"),
-        ("0.3.x", "npcs") => include_str!("../../presets/0.3.x/npcs.toml"),
-        ("0.3.x", "spells") => include_str!("../../presets/0.3.x/spells.toml"),
-        ("0.3.x", "classes") => include_str!("../../presets/0.3.x/classes.toml"),
-        ("0.3.x", "inns") => include_str!("../../presets/0.3.x/inns.toml"),
-        ("0.3.x", "skill_masters") => include_str!("../../presets/0.3.x/skill_masters.toml"),
-        ("0.0.28", "items") => include_str!("../../presets/0.0.28/items.toml"),
-        ("0.0.28", "npcs") => include_str!("../../presets/0.0.28/npcs.toml"),
-        ("0.0.28", "spells") => include_str!("../../presets/0.0.28/spells.toml"),
-        ("0.0.28", "classes") => include_str!("../../presets/0.0.28/classes.toml"),
-        ("0.0.28", "inns") => include_str!("../../presets/0.0.28/inns.toml"),
-        ("0.0.28", "skill_masters") => {
-            include_str!("../../presets/0.0.28/skill_masters.toml")
-        }
-        _ => return None,
-    };
-    let legacy: Vec<&str> = match (preset, table) {
-        ("0.3.x", "items") => vec![include_str!("../../presets/legacy/0.3.x/m46/items.toml")],
-        ("0.3.x", "npcs") => vec![
-            include_str!("../../presets/legacy/0.3.x/npcs.toml"),
-            include_str!("../../presets/legacy/0.3.x/m46/npcs.toml"),
-        ],
-        ("0.3.x", "spells") => vec![include_str!("../../presets/legacy/0.3.x/m46/spells.toml")],
-        ("0.3.x", "classes") => {
-            vec![include_str!("../../presets/legacy/0.3.x/m46/classes.toml")]
-        }
-        ("0.3.x", "inns") => vec![include_str!("../../presets/legacy/0.3.x/m46/inns.toml")],
-        ("0.3.x", "skill_masters") => vec![include_str!(
-            "../../presets/legacy/0.3.x/m46/skill_masters.toml"
-        )],
-        ("0.0.28", "items") => {
-            vec![include_str!("../../presets/legacy/0.0.28/m46/items.toml")]
-        }
-        ("0.0.28", "npcs") => vec![
-            include_str!("../../presets/legacy/0.0.28/npcs.toml"),
-            include_str!("../../presets/legacy/0.0.28/m46/npcs.toml"),
-        ],
-        ("0.0.28", "spells") => vec![include_str!("../../presets/legacy/0.0.28/m46/spells.toml")],
-        ("0.0.28", "classes") => vec![include_str!("../../presets/legacy/0.0.28/m46/classes.toml")],
-        ("0.0.28", "inns") => vec![include_str!("../../presets/legacy/0.0.28/m46/inns.toml")],
-        ("0.0.28", "skill_masters") => vec![include_str!(
-            "../../presets/legacy/0.0.28/m46/skill_masters.toml"
-        )],
-        _ => return None,
-    };
+    let current = current_source(preset, table)?;
+    let legacy = legacy_sources(preset, table)?;
     if legacy.contains(&source) {
         return Some(current.to_owned());
     }
@@ -133,6 +89,162 @@ pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Opt
         return rewrite_skill_master_vanilla_layout(source);
     }
     None
+}
+
+fn current_source(preset: &str, table: &str) -> Option<&'static str> {
+    macro_rules! table_source {
+        ($version:literal) => {
+            match table {
+                "items" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/items.toml"
+                ))),
+                "npcs" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/npcs.toml"
+                ))),
+                "spells" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/spells.toml"
+                ))),
+                "classes" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/classes.toml"
+                ))),
+                "shops" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/shops.toml"
+                ))),
+                "skill_masters" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/skill_masters.toml"
+                ))),
+                "drops" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/drops.toml"
+                ))),
+                "inns" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/inns.toml"
+                ))),
+                "talk" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/talk.toml"
+                ))),
+                _ => None,
+            }
+        };
+    }
+    match preset {
+        "0.3.x" => table_source!("0.3.x"),
+        "0.0.28" => table_source!("0.0.28"),
+        _ => None,
+    }
+}
+
+fn legacy_sources(preset: &str, table: &str) -> Option<Vec<&'static str>> {
+    macro_rules! legacy_table {
+        ($version:literal) => {{
+            let m47 = match table {
+                "items" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m47/items.toml"
+                )),
+                "npcs" => {
+                    include_str!(concat!("../../presets/legacy/", $version, "/m47/npcs.toml"))
+                }
+                "spells" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m47/spells.toml"
+                )),
+                "classes" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m47/classes.toml"
+                )),
+                "shops" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m47/shops.toml"
+                )),
+                "skill_masters" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m47/skill_masters.toml"
+                )),
+                "drops" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m47/drops.toml"
+                )),
+                "inns" => {
+                    include_str!(concat!("../../presets/legacy/", $version, "/m47/inns.toml"))
+                }
+                "talk" => {
+                    include_str!(concat!("../../presets/legacy/", $version, "/m47/talk.toml"))
+                }
+                _ => return None,
+            };
+            let mut legacy = vec![m47];
+            match table {
+                "items" => legacy.push(include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m46/items.toml"
+                ))),
+                "npcs" => {
+                    legacy.push(include_str!(concat!(
+                        "../../presets/legacy/",
+                        $version,
+                        "/npcs.toml"
+                    )));
+                    legacy.push(include_str!(concat!(
+                        "../../presets/legacy/",
+                        $version,
+                        "/m46/npcs.toml"
+                    )));
+                }
+                "spells" => legacy.push(include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m46/spells.toml"
+                ))),
+                "classes" => legacy.push(include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m46/classes.toml"
+                ))),
+                "inns" => legacy.push(include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m46/inns.toml"
+                ))),
+                "skill_masters" => legacy.push(include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m46/skill_masters.toml"
+                ))),
+                _ => {}
+            }
+            Some(legacy)
+        }};
+    }
+    match preset {
+        "0.3.x" => legacy_table!("0.3.x"),
+        "0.0.28" => legacy_table!("0.0.28"),
+        _ => None,
+    }
 }
 
 /// Rewrites the vanilla skill-master layout of a modified schema copy when
@@ -218,14 +330,27 @@ pub fn load_table(preset: &str, table: &str) -> Option<Schema> {
 fn load_sources(preset: &str, sources: &[(&str, &str)]) -> Vec<Schema> {
     let mut known: Vec<&str> = TABLE_NAMES.to_vec();
     known.extend_from_slice(EXTRA_REF_TABLES);
-    sources
-        .iter()
-        .map(|(table, source)| {
-            let file = format!("presets/{preset}/{table}.toml");
-            match Schema::parse(&file, source, &known) {
-                Ok(schema) => schema,
-                Err(errors) => panic!("invalid built-in schema {file}:\n{errors}"),
-            }
-        })
-        .collect()
+    let mut schemas: Vec<Schema> = Vec::new();
+    for (table, source) in sources {
+        let file = format!("presets/{preset}/{table}.toml");
+        let attach_to = toml::from_str::<toml::Value>(source)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("attach_to")
+                    .and_then(toml::Value::as_str)
+                    .map(str::to_owned)
+            });
+        let owner = attach_to
+            .and_then(|owner_table| schemas.iter().find(|schema| schema.table == owner_table));
+        let parsed = match owner {
+            Some(owner) => Schema::parse_with_owner(&file, source, &known, owner),
+            None => Schema::parse(&file, source, &known),
+        };
+        match parsed {
+            Ok(schema) => schemas.push(schema),
+            Err(errors) => panic!("invalid built-in schema {file}:\n{errors}"),
+        }
+    }
+    schemas
 }

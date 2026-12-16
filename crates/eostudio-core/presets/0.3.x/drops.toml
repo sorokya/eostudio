@@ -2,10 +2,16 @@
 # Vanilla layout: dtd001.edf, eolib eo-protocol/xml/pub/server/protocol.xml:3-24
 # and eo-verity server/src/game/Npcvalues.cpp:110-153, 256-280.
 # Deep layout: serv_drops.epf branch of reoserv src/utils/load_drop_file.rs:57-100.
+# Drops belong to fightable NPCs: server Packets.cpp:9229-9230, 9739; client
+# Sys_mouse.cpp:3178-3183 (Passive, Aggressive, Monster4 and Monster5).
 table = "drops"
 description = "Item drops per NPC."
 attach_to = "npcs"
 owner_field = "npc_id"
+
+[groups.Drops]
+help = "Drop rows rolled once when a fightable NPC spawns; a winning row puts its item on the ground when the NPC dies."
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
 
 [[fields]]
 name = "npc_id"
@@ -17,7 +23,7 @@ roles = ["owner", "ref"]
 ref = "npcs"
 label = "NPC"
 group = "General"
-help = "Owner NPC id whose drops this record defines; attached to that NPC."
+help = "NPC whose drops these are; the drop list is stored with that NPC."
 order = 1
 
 [[fields]]
@@ -26,18 +32,18 @@ type = "list"
 min_items = 0
 max_items = 64008
 default = []
-help = "Rates are out of 64000, summed in list order in a single roll; order only matters when the total passes 64000."
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+help = "Drop rows rolled once when the NPC spawns. Rates are out of 64000 and summed top to bottom in one roll; keep the total at or under 64000, because the row that crosses 64000 gets only the remainder and rows after it never drop."
 order = 2
 label = "Drops"
 group = "Drops"
 tab = "Drops"
 of = { type = "struct", fields = [
-  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item dropped when this row wins.", order = 1 },
-  { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", help = "Minimum stack size when this row wins; 0 means this row never drops an item. Typical 1.", order = 2 },
-  { name = "max_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Maximum amount", help = "Maximum stack size (inclusive) when this row wins; if it is not above min_amount the amount is exactly min_amount. Typical 1-10.", order = 3 },
-  { name = "rate", type = "int", min = 0, max = 64008, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance out of 64000 that this drop is chosen (19200 = 30%, 640 = 1%, 64000 = 100%). Keep the NPC's total at or under 64000: rows are summed top to bottom, so the row that crosses 64000 is cut short and rows after it never drop.", order = 4 },
+  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item put on the ground when this row wins.", order = 1 },
+  { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", help = "Minimum stack size when this row wins; 0 makes the row drop nothing even when it wins. Typical 1.", order = 2 },
+  { name = "max_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Maximum amount", help = "Maximum stack size when this row wins, inclusive; if it is not above the minimum amount, the amount is exactly the minimum. Typical 1-10.", order = 3 },
+  { name = "rate", type = "int", min = 0, max = 64008, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance out of 64000 that this row is chosen (640 = 1%, 19200 = 30%, 64000 = 100%). Rows are summed top to bottom; the row that crosses 64000 keeps only the remainder and later rows never drop.", order = 4 },
 ] }
-
 [layouts.vanilla.header]
 magic = "EDF"
 

@@ -10,9 +10,9 @@ use toml::Spanned;
 
 use super::error::{SchemaError, SchemaErrorKind, SchemaErrors, location};
 use super::model::{
-    ArrayCount, Attachment, DefaultValue, EditorHints, Encoding, EnumDef, Field, FieldRef,
-    FieldType, Header, HeaderItem, HeaderRole, Layout, LayoutItem, LengthPrefix, Role,
-    ScalarEncoding, Schema, StringLength,
+    ArrayCount, Attachment, Condition, ConditionValue, DefaultValue, EditorHints, Encoding,
+    EnumDef, Field, FieldCase, FieldRef, FieldType, GroupHints, Header, HeaderItem, HeaderRole,
+    Layout, LayoutItem, LengthPrefix, Role, ScalarEncoding, Schema, StringLength,
 };
 
 #[derive(Debug, Deserialize)]
@@ -30,7 +30,116 @@ struct RawSchema {
     #[serde(default)]
     fields: Vec<Spanned<RawField>>,
     #[serde(default)]
+    groups: IndexMap<String, Spanned<RawGroup>>,
+    #[serde(default)]
     layouts: IndexMap<String, Spanned<RawLayout>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGroup {
+    #[serde(default)]
+    help: Option<Spanned<String>>,
+    #[serde(default)]
+    applies: Option<Spanned<RawCondition>>,
+}
+
+#[derive(Debug, Clone)]
+struct RawCondition {
+    field: Spanned<String>,
+    values: Vec<Spanned<RawConditionValue>>,
+}
+
+impl<'de> Deserialize<'de> for RawCondition {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RawConditionTable {
+            field: Spanned<String>,
+            values: Vec<Spanned<RawConditionValue>>,
+        }
+        let table = RawConditionTable::deserialize(deserializer)?;
+        Ok(RawCondition {
+            field: table.field,
+            values: table.values,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum RawConditionValue {
+    Label(String),
+    Int(i64),
+}
+
+impl<'de> Deserialize<'de> for RawConditionValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawConditionValueVisitor;
+
+        impl Visitor<'_> for RawConditionValueVisitor {
+            type Value = RawConditionValue;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an enum label string or an integer")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawConditionValue::Label(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawConditionValue::Label(value))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(RawConditionValue::Int(value))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                let value = i64::try_from(value)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Unsigned(value), &self))?;
+                Ok(RawConditionValue::Int(value))
+            }
+        }
+
+        deserializer.deserialize_any(RawConditionValueVisitor)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFieldCase {
+    when: Spanned<RawCondition>,
+    #[serde(default)]
+    label: Option<Spanned<String>>,
+    #[serde(default)]
+    help: Option<Spanned<String>>,
+    #[serde(default)]
+    unit: Option<Spanned<String>>,
+    #[serde(default, rename = "ref")]
+    reference: Option<Spanned<RawRef>>,
+    #[serde(default)]
+    widget: Option<Spanned<String>>,
+    #[serde(default)]
+    labels: Vec<Spanned<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +188,10 @@ struct RawField {
     widget: Option<Spanned<String>>,
     #[serde(default)]
     labels: Vec<Spanned<String>>,
+    #[serde(default)]
+    applies: Option<Spanned<RawCondition>>,
+    #[serde(default)]
+    cases: Vec<Spanned<RawFieldCase>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -353,6 +466,15 @@ pub(crate) fn parse_schema(
     source: &str,
     known_tables: &[&str],
 ) -> Result<Schema, SchemaErrors> {
+    parse_schema_with_owner(file, source, known_tables, None)
+}
+
+pub(crate) fn parse_schema_with_owner(
+    file: &str,
+    source: &str,
+    known_tables: &[&str],
+    owner: Option<&Schema>,
+) -> Result<Schema, SchemaErrors> {
     let raw = match toml::from_str::<RawSchema>(source) {
         Ok(raw) => raw,
         Err(error) => {
@@ -380,6 +502,7 @@ pub(crate) fn parse_schema(
         file: file.to_owned(),
         source,
         known_tables,
+        owner,
         errors: Vec::new(),
     };
     let schema = validator.build(raw);
@@ -394,6 +517,7 @@ struct Validator<'a> {
     file: String,
     source: &'a str,
     known_tables: &'a [&'a str],
+    owner: Option<&'a Schema>,
     errors: Vec<SchemaError>,
 }
 
@@ -543,6 +667,28 @@ impl<'a> Validator<'a> {
             );
         }
 
+        let mut groups = IndexMap::new();
+        for (name, spanned) in &raw.groups {
+            let raw_group = spanned.get_ref();
+            let group_path = format!("groups.{name}");
+            let applies = raw_group.applies.as_ref().and_then(|condition| {
+                self.validate_condition(
+                    condition.get_ref(),
+                    condition.span(),
+                    &fields,
+                    &enums,
+                    &format!("{group_path}.applies"),
+                )
+            });
+            groups.insert(
+                name.clone(),
+                GroupHints {
+                    help: raw_group.help.as_ref().map(|help| help.get_ref().clone()),
+                    applies,
+                },
+            );
+        }
+
         let mut layouts = IndexMap::new();
         for (format, raw_layout) in &raw.layouts {
             let layout = self.build_layout(format, raw_layout, &fields, &enums);
@@ -555,6 +701,7 @@ impl<'a> Validator<'a> {
             attach_to,
             enums,
             fields,
+            groups,
             layouts,
         }
     }
@@ -635,6 +782,8 @@ impl<'a> Validator<'a> {
                         .iter()
                         .map(|value| value.get_ref().clone())
                         .collect(),
+                    applies: None,
+                    cases: Vec::new(),
                 },
                 default,
                 span: Some(raw.name.span()),
@@ -642,25 +791,216 @@ impl<'a> Validator<'a> {
         }
 
         for (index, spanned) in raw_fields.iter().enumerate() {
+            let Some(field) = fields.get(index) else {
+                continue;
+            };
+            let field_name = field.name.clone();
+            let field_path = format!("{path}.{field_name}");
+            let mut reference = None;
             if let Some(spanned_ref) = &spanned.get_ref().reference {
-                let Some(field) = fields.get(index) else {
-                    continue;
-                };
-                let path = format!("{path}.{}.ref", field.name);
-                let reference = self.validate_ref(
+                reference = self.validate_ref(
                     spanned_ref.get_ref(),
                     spanned_ref.span(),
                     &fields,
                     enums,
-                    &path,
+                    &format!("{field_path}.ref"),
                 );
-                if let Some(field) = fields.get_mut(index) {
-                    field.reference = reference;
-                }
+            }
+            let applies = spanned.get_ref().applies.as_ref().and_then(|condition| {
+                self.validate_condition(
+                    condition.get_ref(),
+                    condition.span(),
+                    &fields,
+                    enums,
+                    &format!("{field_path}.applies"),
+                )
+            });
+            let mut cases = Vec::new();
+            for (case_index, raw_case) in spanned.get_ref().cases.iter().enumerate() {
+                let raw_case = raw_case.get_ref();
+                let case_path = format!("{field_path}.cases[{case_index}]");
+                let Some(when) = self.validate_condition(
+                    raw_case.when.get_ref(),
+                    raw_case.when.span(),
+                    &fields,
+                    enums,
+                    &format!("{case_path}.when"),
+                ) else {
+                    continue;
+                };
+                let case_reference = raw_case.reference.as_ref().and_then(|reference| {
+                    self.validate_ref(
+                        reference.get_ref(),
+                        reference.span(),
+                        &fields,
+                        enums,
+                        &format!("{case_path}.ref"),
+                    )
+                });
+                cases.push(FieldCase {
+                    when,
+                    label: raw_case.label.as_ref().map(|value| value.get_ref().clone()),
+                    help: raw_case.help.as_ref().map(|value| value.get_ref().clone()),
+                    unit: raw_case.unit.as_ref().map(|value| value.get_ref().clone()),
+                    reference: case_reference,
+                    widget: raw_case
+                        .widget
+                        .as_ref()
+                        .map(|value| value.get_ref().clone()),
+                    labels: raw_case
+                        .labels
+                        .iter()
+                        .map(|value| value.get_ref().clone())
+                        .collect(),
+                });
+            }
+            if let Some(field) = fields.get_mut(index) {
+                field.reference = reference;
+                field.hints.applies = applies;
+                field.hints.cases = cases;
             }
         }
 
         fields
+    }
+
+    fn validate_condition(
+        &mut self,
+        raw: &RawCondition,
+        span: Range<usize>,
+        scope_fields: &[Field],
+        enums: &IndexMap<String, EnumDef>,
+        path: &str,
+    ) -> Option<Condition> {
+        let field_name = raw.field.get_ref().clone();
+        let (field_ty, condition_enums) =
+            match scope_fields.iter().find(|field| field.name == field_name) {
+                Some(field) => (field.ty.clone(), enums.clone()),
+                None => match self.owner {
+                    Some(owner) => match owner.field(&field_name) {
+                        Some(field) => (field.ty.clone(), owner.enums.clone()),
+                        None => {
+                            self.error(
+                                raw.field.span(),
+                                format!("{path}.field"),
+                                SchemaErrorKind::ConditionFieldMissing {
+                                    field: field_name.clone(),
+                                },
+                            );
+                            return None;
+                        }
+                    },
+                    None => {
+                        self.error(
+                            raw.field.span(),
+                            format!("{path}.field"),
+                            SchemaErrorKind::ConditionFieldMissing {
+                                field: field_name.clone(),
+                            },
+                        );
+                        return None;
+                    }
+                },
+            };
+        if raw.values.is_empty() {
+            self.error(
+                span,
+                path,
+                SchemaErrorKind::ConditionEmpty {
+                    field: field_name.clone(),
+                },
+            );
+            return None;
+        }
+        let mut values = Vec::new();
+        match &field_ty {
+            FieldType::Enum { name } => {
+                let definition = condition_enums.get(name)?;
+                for (index, value) in raw.values.iter().enumerate() {
+                    let value_path = format!("{path}.values[{index}]");
+                    match value.get_ref() {
+                        RawConditionValue::Label(label) => {
+                            if definition.values.contains_key(label) {
+                                values.push(ConditionValue::Label(label.clone()));
+                            } else {
+                                self.error(
+                                    value.span(),
+                                    value_path,
+                                    SchemaErrorKind::ConditionValueInvalid {
+                                        field: field_name.clone(),
+                                        value: label.clone(),
+                                        message: format!(
+                                            "`{label}` is not a value of enum `{name}`"
+                                        ),
+                                    },
+                                );
+                            }
+                        }
+                        RawConditionValue::Int(number) => {
+                            self.error(
+                                value.span(),
+                                value_path,
+                                SchemaErrorKind::ConditionValueInvalid {
+                                    field: field_name.clone(),
+                                    value: number.to_string(),
+                                    message: format!(
+                                        "expected a label of enum `{name}`, not an integer"
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            FieldType::Int { min, max } => {
+                for (index, value) in raw.values.iter().enumerate() {
+                    let value_path = format!("{path}.values[{index}]");
+                    match value.get_ref() {
+                        RawConditionValue::Int(number) => {
+                            if number < min || number > max {
+                                self.error(
+                                    value.span(),
+                                    value_path,
+                                    SchemaErrorKind::ConditionValueInvalid {
+                                        field: field_name.clone(),
+                                        value: number.to_string(),
+                                        message: format!("{number} is outside {min}..={max}"),
+                                    },
+                                );
+                            } else {
+                                values.push(ConditionValue::Int(*number));
+                            }
+                        }
+                        RawConditionValue::Label(label) => {
+                            self.error(
+                                value.span(),
+                                value_path,
+                                SchemaErrorKind::ConditionValueInvalid {
+                                    field: field_name.clone(),
+                                    value: label.clone(),
+                                    message: "expected an integer value".to_owned(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            other => {
+                self.error(
+                    raw.field.span(),
+                    format!("{path}.field"),
+                    SchemaErrorKind::ConditionFieldNotEnumOrInt {
+                        field: field_name.clone(),
+                        field_type: other.kind_name().to_owned(),
+                    },
+                );
+                return None;
+            }
+        }
+        Some(Condition {
+            field: field_name,
+            values,
+        })
     }
 
     fn build_type_from_field(

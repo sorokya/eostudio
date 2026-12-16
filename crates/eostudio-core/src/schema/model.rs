@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use indexmap::IndexMap;
 
+use crate::record::{Record, Value};
+
 /// Largest value an EO char (1-byte EO number) can carry.
 ///
 /// `eolib` 3.4.0 `src/data/mod.rs:3-12` defines `CHAR_MAX = 253` (and likewise
@@ -34,6 +36,8 @@ pub struct Schema {
     pub enums: IndexMap<String, EnumDef>,
     /// Fields in canonical record order.
     pub fields: Vec<Field>,
+    /// Section hints keyed by group name (the `group` editor hint).
+    pub groups: IndexMap<String, GroupHints>,
     /// Layouts keyed by file-format name (`vanilla`, `deep`, ...).
     pub layouts: IndexMap<String, Layout>,
 }
@@ -53,6 +57,18 @@ impl Schema {
         crate::schema::parse::parse_schema(file, source, known_tables)
     }
 
+    /// Parses and validates an attached schema whose conditions may refer to
+    /// fields of its owning schema (for example `drops` conditions on an NPC's
+    /// `type`). Unknown condition fields are looked up in `owner` as a fallback.
+    pub fn parse_with_owner(
+        file: &str,
+        source: &str,
+        known_tables: &[&str],
+        owner: &Schema,
+    ) -> Result<Self, crate::schema::SchemaErrors> {
+        crate::schema::parse::parse_schema_with_owner(file, source, known_tables, Some(owner))
+    }
+
     /// Looks up a top-level field by name.
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.iter().find(|field| field.name == name)
@@ -66,6 +82,11 @@ impl Schema {
     /// Looks up an enum by name.
     pub fn enum_def(&self, name: &str) -> Option<&EnumDef> {
         self.enums.get(name)
+    }
+
+    /// Looks up section hints and applicability for a group name.
+    pub fn group(&self, name: &str) -> Option<&GroupHints> {
+        self.groups.get(name)
     }
 
     /// The top-level field holding the record's own numeric id, if the schema
@@ -128,6 +149,58 @@ pub struct Field {
 impl Field {
     pub fn role(&self, wanted: &Role) -> bool {
         self.roles.iter().any(|role| role == wanted)
+    }
+
+    /// Whether this field is used by the given record. A field without an
+    /// `applies` condition is used by every record; otherwise the condition
+    /// field's value in `record` must match one of the condition values.
+    pub fn applies_to(&self, record: &Record) -> bool {
+        match &self.hints.applies {
+            None => true,
+            Some(condition) => record
+                .get(&condition.field)
+                .is_some_and(|value| condition.matches(value)),
+        }
+    }
+
+    /// Resolves the editor presentation of this field for a record: the base
+    /// hints, with the first matching `[[fields.cases]]` overriding label,
+    /// help, unit, reference, widget and labels.
+    pub fn presentation_for(&self, record: &Record) -> FieldPresentation {
+        let mut presentation = FieldPresentation {
+            label: self.hints.label.clone(),
+            help: self.hints.help.clone(),
+            unit: self.hints.unit.clone(),
+            reference: self.reference.clone(),
+            widget: self.hints.widget.clone(),
+            labels: self.hints.labels.clone(),
+        };
+        let Some(case) = self.hints.cases.iter().find(|case| {
+            record
+                .get(&case.when.field)
+                .is_some_and(|value| case.when.matches(value))
+        }) else {
+            return presentation;
+        };
+        if let Some(label) = &case.label {
+            presentation.label = Some(label.clone());
+        }
+        if let Some(help) = &case.help {
+            presentation.help = Some(help.clone());
+        }
+        if let Some(unit) = &case.unit {
+            presentation.unit = Some(unit.clone());
+        }
+        if let Some(reference) = &case.reference {
+            presentation.reference = Some(reference.clone());
+        }
+        if let Some(widget) = &case.widget {
+            presentation.widget = Some(widget.clone());
+        }
+        if !case.labels.is_empty() {
+            presentation.labels = case.labels.clone();
+        }
+        presentation
     }
 }
 
@@ -307,6 +380,72 @@ impl fmt::Display for Role {
     }
 }
 
+/// One value accepted by a [`Condition`]: an enum label or an integer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionValue {
+    /// An enum label (or string value).
+    Label(String),
+    /// An integer value for an int field.
+    Int(i64),
+}
+
+impl fmt::Display for ConditionValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Label(label) => f.write_str(label),
+            Self::Int(number) => write!(f, "{number}"),
+        }
+    }
+}
+
+/// A condition on another field's value: the field must exist in the same
+/// scope (or the owning schema for attached tables) and be an enum or int.
+///
+/// Used by field and group `applies` and by field case `when` conditions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Condition {
+    /// Field whose value is tested (for example `type`).
+    pub field: String,
+    /// Values for which the condition holds: enum labels or integers.
+    pub values: Vec<ConditionValue>,
+}
+
+impl Condition {
+    /// Whether `record_value` matches any of this condition's accepted values.
+    ///
+    /// Enum labels match [`Value::Enum`] (or strings); integers match
+    /// [`Value::Int`].
+    pub fn matches(&self, record_value: &Value) -> bool {
+        self.values
+            .iter()
+            .any(|candidate| match (candidate, record_value) {
+                (ConditionValue::Label(label), Value::Enum(variant)) => label == variant,
+                (ConditionValue::Label(label), Value::Str(text)) => label == text,
+                (ConditionValue::Int(number), Value::Int(value)) => number == value,
+                _ => false,
+            })
+    }
+}
+
+/// A conditional override of a field's editor presentation.
+///
+/// The first case whose `when` condition matches the record replaces any
+/// presentation value it sets. Cases never change the stored value or its
+/// encoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldCase {
+    pub when: Condition,
+    pub label: Option<String>,
+    pub help: Option<String>,
+    pub unit: Option<String>,
+    /// Picker table override (`ref = "<table>"` or a polymorphic ref).
+    pub reference: Option<FieldRef>,
+    /// Widget override, for example `"choice"`.
+    pub widget: Option<String>,
+    /// Choice labels override; empty means inherit the field's labels.
+    pub labels: Vec<String>,
+}
+
 /// A reference from a field to another table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldRef {
@@ -337,6 +476,44 @@ pub struct EditorHints {
     pub widget: Option<String>,
     /// Labels for an int field with `widget = "choice"`; label index equals value.
     pub labels: Vec<String>,
+    /// Optional condition on another field of the record. When it does not
+    /// match, the field is disabled in the editor and its value is kept.
+    pub applies: Option<Condition>,
+    /// Conditional presentation overrides; the first matching case wins.
+    pub cases: Vec<FieldCase>,
+}
+
+/// The resolved presentation of a field for one record, after applying any
+/// matching case on top of the field's base hints and reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldPresentation {
+    pub label: Option<String>,
+    pub help: Option<String>,
+    pub unit: Option<String>,
+    pub reference: Option<FieldRef>,
+    pub widget: Option<String>,
+    pub labels: Vec<String>,
+}
+
+/// Section-level hints for one `group` name, from `[groups.<Name>]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GroupHints {
+    /// Inline explanation shown with the section.
+    pub help: Option<String>,
+    /// Optional condition limiting the whole section to some records.
+    pub applies: Option<Condition>,
+}
+
+impl GroupHints {
+    /// Whether this section is used by the given record.
+    pub fn applies_to(&self, record: &Record) -> bool {
+        match &self.applies {
+            None => true,
+            Some(condition) => record
+                .get(&condition.field)
+                .is_some_and(|value| condition.matches(value)),
+        }
+    }
 }
 
 /// A default value for a field, already checked against the field's type.

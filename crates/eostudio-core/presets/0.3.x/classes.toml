@@ -5,6 +5,9 @@
 table = "classes"
 description = "Character classes and their base stats."
 
+[groups.Stats]
+help = "Bonus stat points every character of this class has, on top of the points they spend."
+
 [[fields]]
 name = "name"
 type = "string"
@@ -14,9 +17,10 @@ roles = ["name"]
 label = "Name"
 group = "General"
 tab = "Header"
-help = "Class name shown in the character book, paperdoll, player list, shop and trainer requirements and tooltips."
+help = "Class name shown in the character book, paperdoll, player list, shop and trainer requirements, and item tooltips."
 order = 1
 
+# eo-verity server/src/game/Classvalues.cpp:119-131; client Classvalues.cpp:235-246.
 [[fields]]
 name = "parent_type"
 type = "int"
@@ -28,9 +32,10 @@ ref = "classes"
 label = "Parent class"
 group = "General"
 tab = "General"
-help = "Parent class id used only for requirement checks: a character with this class also qualifies for requirements naming any ancestor. 0 means no parent; stats are not inherited from the parent."
+help = "Parent class number used only for requirement checks: a character with this class also qualifies for requirements naming any ancestor. 0 means no parent; stats are not inherited from the parent class."
 order = 2
 
+# eo-verity server/src/game/Packets.cpp:8428-8468.
 [[fields]]
 name = "stat_group"
 type = "int"
@@ -40,9 +45,10 @@ default = 0
 label = "Stat group"
 group = "General"
 tab = "General"
-help = "Combat stat weighting group 0-3 that selects how STR, INT, WIS, AGI and CON convert into damage, accuracy, evasion and armor; values outside 0-3 give no class-derived combat bonus. Typical 0-3."
+help = "Combat stat group (0-3) that selects how strength, intelligence, wisdom, agility and constitution convert into damage, accuracy, evasion and armor; values outside 0-3 add only the class's flat stats and no group bonus. Typical 0-3."
 order = 3
 
+# eo-verity server/src/game/Classvalues.cpp:105-110; Packets.cpp:8413-8419.
 [[fields]]
 name = "str"
 type = "int"
@@ -53,7 +59,7 @@ roles = ["stats.str"]
 label = "STR"
 group = "Stats"
 tab = "General"
-help = "Base STR added to the character's adjusted strength when this class is applied (not inherited from parent classes). Typical 1-30."
+help = "Bonus strength granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 4
 
 [[fields]]
@@ -66,7 +72,7 @@ roles = ["stats.intl"]
 label = "INT"
 group = "Stats"
 tab = "General"
-help = "Base INT added to the character's adjusted intelligence when this class is applied. Typical 1-30."
+help = "Bonus intelligence granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 5
 
 [[fields]]
@@ -79,7 +85,7 @@ roles = ["stats.wis"]
 label = "WIS"
 group = "Stats"
 tab = "General"
-help = "Base WIS added to the character's adjusted wisdom when this class is applied. Typical 1-30."
+help = "Bonus wisdom granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 6
 
 [[fields]]
@@ -92,7 +98,7 @@ roles = ["stats.agi"]
 label = "AGI"
 group = "Stats"
 tab = "General"
-help = "Base AGI added to the character's adjusted agility when this class is applied. Typical 1-30."
+help = "Bonus agility granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 7
 
 [[fields]]
@@ -105,7 +111,7 @@ roles = ["stats.con"]
 label = "CON"
 group = "Stats"
 tab = "General"
-help = "Base CON added to the character's adjusted constitution when this class is applied. Typical 1-30."
+help = "Bonus constitution granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 8
 
 [[fields]]
@@ -118,9 +124,8 @@ roles = ["stats.cha"]
 label = "CHA"
 group = "Stats"
 tab = "General"
-help = "Base CHA added to the character's adjusted charisma when this class is applied. Typical 1-30."
+help = "Bonus charisma granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 9
-
 [layouts.vanilla.header]
 magic = "ECF"
 

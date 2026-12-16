@@ -594,6 +594,12 @@ impl Project {
         let mut schemas = IndexMap::new();
         let mut schema_files = IndexMap::new();
         let mut upgraded_schemas = Vec::new();
+        let entry_order: Vec<String> = schema_entries
+            .iter()
+            .map(|(table, _)| table.clone())
+            .collect();
+        let mut pending: Vec<(String, String, String)> = Vec::new();
+        let mut sources = IndexMap::new();
         for (table, path) in schema_entries {
             let bytes = fs.read(&path)?;
             let source = utf8(&path, &bytes)?;
@@ -605,15 +611,66 @@ impl Project {
                 }
                 None => source,
             };
-            let schema = Schema::parse(&path, &source, &known_refs).map_err(|errors| {
-                ProjectError::Schema {
-                    path: path.clone(),
-                    message: errors.to_string(),
+            sources.insert(table.clone(), source.clone());
+            pending.push((table, path, source));
+        }
+        let mut parsed: IndexMap<String, Schema> = IndexMap::new();
+        loop {
+            if pending.is_empty() {
+                break;
+            }
+            let before = pending.len();
+            let mut next = Vec::new();
+            for (table, path, source) in pending {
+                let owner_table = toml::from_str::<toml::Value>(&source)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("attach_to")
+                            .and_then(toml::Value::as_str)
+                            .map(str::to_owned)
+                    });
+                let ready = owner_table
+                    .as_ref()
+                    .is_none_or(|owner| parsed.contains_key(owner));
+                if !ready {
+                    next.push((table, path, source));
+                    continue;
                 }
-            })?;
+                let parsed_schema =
+                    match owner_table.as_deref().and_then(|owner| parsed.get(owner)) {
+                        Some(owner) => Schema::parse_with_owner(&path, &source, &known_refs, owner),
+                        None => Schema::parse(&path, &source, &known_refs),
+                    }
+                    .map_err(|errors| ProjectError::Schema {
+                        path: path.clone(),
+                        message: errors.to_string(),
+                    })?;
+                parsed.insert(table, parsed_schema);
+            }
+            if next.len() == before {
+                // An unknown or cyclic owner: parse the first remaining schema
+                // without owner so the error names the real problem.
+                let (table, path, source) = &next[0];
+                let parsed_schema = Schema::parse(path, source, &known_refs).map_err(|errors| {
+                    ProjectError::Schema {
+                        path: path.clone(),
+                        message: errors.to_string(),
+                    }
+                })?;
+                parsed.insert(table.clone(), parsed_schema);
+                next.remove(0);
+            }
+            pending = next;
+        }
+        for table in &entry_order {
+            let schema = parsed.shift_remove(table).expect("every schema parsed");
             let schema_table = schema.table.clone();
-            schemas.insert(table, schema);
-            schema_files.insert(schema_table, source.into_bytes());
+            schema_files.insert(
+                schema_table,
+                sources.get(table).cloned().unwrap_or_default().into_bytes(),
+            );
+            schemas.insert(table.clone(), schema);
         }
 
         let lock_path = join(root, LOCK_FILE);
