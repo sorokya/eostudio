@@ -34,7 +34,7 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
 use eostudio_render::effects::record_icon_bitmap;
-use eostudio_render::{BitmapSource, effect_timing};
+use eostudio_render::{BitmapRef, BitmapSource, effect_timing};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
@@ -4216,7 +4216,7 @@ pub fn apply_grid_thumb_ready(
 
 /// Keyed thumbnail image for one graphic field value, as used by the gfx
 /// picker (`gfx_preview::bitmap_thumbnail`), fitted to the inline button height.
-fn graphic_field_thumbnail(
+pub(crate) fn graphic_field_thumbnail(
     source: &AppBitmapSource,
     gfx_file: &str,
     value: i64,
@@ -4241,6 +4241,30 @@ fn graphic_field_thumbnail(
         crop = Some((frame.x, frame.y, frame.width, frame.height));
     }
     let native = crate::gfx_preview::bitmap_thumbnail(source, bitmap, crop, None)?;
+    if gfx_file == gfx_ids::GFX_NPCS
+        && !crate::gfx_preview::image_has_visible_pixels(&native)
+        && let Some(base) = gfx_ids::npc_standing_frame(value)
+    {
+        // Ancient Wraith (graphic 171 in the 0.0.28 data) has all-black
+        // stand/walk frames and visible art only in its attack frames (the
+        // NPC sheet block is 18 resources at `base + 0..=17`; see
+        // `crates/eostudio-render/src/actors/npc.rs` frame_resource_offset).
+        // The inline thumbnail may show the first non-blank frame of the same
+        // NPC; the live preview stays faithful to the chosen action.
+        const NPC_SHEET_RESOURCES: u32 = 18;
+        for offset in 1..NPC_SHEET_RESOURCES {
+            let Some(id) = base.checked_add(offset) else {
+                break;
+            };
+            let frame = BitmapRef::new(21, id);
+            if let Some(image) = crate::gfx_preview::bitmap_thumbnail(source, frame, None, None)
+                && crate::gfx_preview::image_has_visible_pixels(&image)
+            {
+                return Some(fit_image_height(image, GRAPHIC_THUMBNAIL_MAX_HEIGHT));
+            }
+        }
+        return None;
+    }
     Some(fit_image_height(native, GRAPHIC_THUMBNAIL_MAX_HEIGHT))
 }
 

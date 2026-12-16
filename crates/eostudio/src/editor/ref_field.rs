@@ -1,7 +1,8 @@
 //! Reference fields and the reusable record picker (M3 A5).
 //!
-//! A `RefField` composes a `LinkLabel` with the target's 16×16 icon, a grey
-//! numeric id and a drop button. A transparent focusable `Canvas` behind the
+//! A `RefField` composes a `LinkLabel` with the target's 16×16 icon (no raw
+//! numeric id in the caption; the id lives in the link tooltip only) and a
+//! drop button. A transparent focusable `Canvas` behind the
 //! controls receives Tab focus and turns Alt+Down or a typed character into a
 //! picker request because `LinkLabel` has no key hook; the name remains a real
 //! `LinkLabel` for click and Enter. Broken references use a red `Label`
@@ -27,7 +28,6 @@ use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
 use eostudio_core::schema::{FieldRef, Role};
-use std::cell::Cell;
 
 use crate::app::App;
 use crate::documents::{DocKey, Document};
@@ -35,7 +35,6 @@ use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, FormulaPick, Msg, RefMsg, SimMsg};
 use crate::shell::status;
 
-const NAME_X: i32 = 20;
 const ROW_HEIGHT: i32 = 21;
 const DROP_WIDTH: i32 = 22;
 const BROKEN_TEXT_WIDTH: i32 = 108;
@@ -77,7 +76,8 @@ pub struct RefField {
     pub link: Handle<LinkLabel<Msg>>,
     /// "(none)" or the short disabled reason, with the same icon.
     pub none: Handle<Label>,
-    /// The numeric id in grey, when there is room.
+    /// Retained hidden label handle (the numeric id lives in the link tooltip
+    /// only and is never drawn as a text suffix).
     pub id: Handle<Label>,
     /// The small drop button.
     pub drop: Handle<Button<Msg>>,
@@ -87,11 +87,8 @@ pub struct RefField {
     pub pick_fix: Handle<LinkLabel<Msg>>,
     /// Quick fix "clear".
     pub clear_fix: Handle<LinkLabel<Msg>>,
-    x: i32,
-    y: i32,
-    width: i32,
-    /// Left edge of the grey numeric id (or reason) text, in field-local x.
-    id_offset: Cell<i32>,
+    /// The field's help text, kept so the link tooltip can append the id.
+    help: String,
     icon_key: RefCell<Option<ThumbKey>>,
     icon_table: RefCell<Option<String>>,
     table: RefCell<Option<String>>,
@@ -113,22 +110,17 @@ impl RefField {
         let width = width.max(60);
         let input_right = x + (width - DROP_WIDTH - 4).max(1);
         let input_width = (input_right - x).max(1);
-        let id_x = self.id_offset.get().max(NAME_X);
-        if ui[self.id].is_visible() {
-            ui[self.id].set_bounds(x + id_x, y + 3, (input_right - (x + id_x)).max(1), 14);
-        }
         ui[self.none].set_bounds(x, y + 2, input_width, 14);
         ui[self.broken].set_bounds(x, y + 2, input_width.min(BROKEN_TEXT_WIDTH), 16);
         ui[self.focus].set_bounds(x, y, input_width, ROW_HEIGHT);
-        // The link spans the whole input area so its icon and caption never
-        // share the old 10-px box (the caption starts at NAME_X after the icon).
-        ui[self.link].set_bounds(x, y + 1, input_width, 15);
+        // The link spans the whole input area; `LinkLabel` draws its 16x16
+        // icon then its caption after the widget's 4-px image gap, so the text
+        // never overlaps the icon. Height 18 keeps the 16-px icon plus its
+        // 1-px padding unclipped inside the 21-px row.
+        ui[self.link].set_bounds(x, y + 1, input_width, 18);
         ui[self.pick_fix].set_bounds(x + PICK_FIX_X, y + 2, 10, 15);
         ui[self.clear_fix].set_bounds(x + CLEAR_FIX_X, y + 2, 10, 15);
         ui[self.drop].set_bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT);
-        self.x = x;
-        self.y = y;
-        self.width = width;
     }
 }
 
@@ -173,7 +165,7 @@ pub(crate) fn build_ref_field_with_path(
         Label::new("")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(x + NAME_X, y + 3, 80, 14)
+            .bounds(x, y + 3, 80, 14)
             .visible(false),
     );
     let none = ui.add(
@@ -307,10 +299,7 @@ pub(crate) fn build_ref_field_with_path(
         broken,
         pick_fix,
         clear_fix,
-        x,
-        y,
-        width,
-        id_offset: Cell::new(NAME_X),
+        help,
         icon_key: RefCell::new(None),
         icon_table: RefCell::new(None),
         table: RefCell::new(None),
@@ -352,6 +341,7 @@ pub fn refresh_ref_field(
         Display::Disabled { .. } => None,
     };
 
+    ui[field.id].set_visible(false);
     match display {
         Display::Normal {
             table,
@@ -371,7 +361,7 @@ pub fn refresh_ref_field(
             ui[field.broken].set_visible(false);
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
-            update_id(ui, field, &name, id);
+            update_link_hint(ui, field, id);
         }
         Display::None { table } => {
             update_icon(ui, field, table.as_deref(), None, service);
@@ -567,18 +557,16 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
     ui[field.broken].set_image(Some(image));
 }
 
-fn update_id(ui: &mut Ui<Msg>, field: &RefField, name: &str, id: Option<u32>) {
-    let id_text = id.map(|id| format!("#{id}")).unwrap_or_default();
-    let name_width = ui.text_size(name, false).width.max(1);
-    let id_x = NAME_X + name_width + 4;
-    field.id_offset.set(id_x);
-    let right = field.width - DROP_WIDTH - 4;
-    if !id_text.is_empty() && id_x + 24 <= right {
-        ui[field.id].set_caption(id_text);
-        ui[field.id].set_visible(true);
-        ui[field.id].set_bounds(field.x + id_x, field.y + 3, (right - id_x).max(1), 14);
-    } else {
-        ui[field.id].set_visible(false);
+/// The link's caption is icon + name only; the raw id is available in the
+/// link's tooltip (appended to the field help when there is one).
+fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
+    let hint = match (field.help.is_empty(), id) {
+        (_, None) => field.help.clone(),
+        (true, Some(id)) => format!("#{id}"),
+        (false, Some(id)) => format!("{}\n#{id}", field.help),
+    };
+    if ui[field.link].hint_text() != hint {
+        ui[field.link].set_hint(hint);
     }
 }
 

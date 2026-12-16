@@ -52,6 +52,7 @@ pub(crate) struct DetailCell {
 #[derive(Debug, Clone)]
 pub(crate) struct SpellOption {
     pub(crate) id: i64,
+    pub(crate) key: Option<Key>,
     pub(crate) name: String,
     pub(crate) icon_key: Option<ThumbKey>,
 }
@@ -915,6 +916,7 @@ fn spell_name(project: &Project, key: &Key, record: &Record) -> String {
 fn spell_options(project: &Project) -> Vec<SpellOption> {
     let mut options = vec![SpellOption {
         id: 0,
+        key: None,
         name: "(none)".to_owned(),
         icon_key: None,
     }];
@@ -943,6 +945,7 @@ fn spell_options(project: &Project) -> Vec<SpellOption> {
         });
         options.push(SpellOption {
             id: i64::from(id),
+            key: Some(key.clone()),
             name: spell_name(project, &key, record),
             icon_key,
         });
@@ -1054,7 +1057,7 @@ pub(crate) fn open_requirements_modal(
         let image = image_for_icon(icon_key.as_ref(), thumbs, &fallback);
         let caption = option
             .map(|option| option.name.clone())
-            .unwrap_or_else(|| format!("Spell #{}", draft[slot]));
+            .unwrap_or_else(|| "Missing spell".to_owned());
         let button = form.add(
             Button::new(caption)
                 .image(image)
@@ -1115,8 +1118,8 @@ pub(crate) fn open_modal_pick(
         .iter()
         .map(|option| {
             let mut row = PickRow::new(option.name.clone());
-            if option.id != 0 {
-                row = row.detail(format!("#{}", option.id));
+            if let Some(key) = &option.key {
+                row = row.detail(key.as_str());
             }
             let image = image_for_icon(option.icon_key.as_ref(), thumbs, &fallback);
             row.image(image)
