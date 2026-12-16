@@ -14,7 +14,7 @@ default = 0
 roles = ["behavior_id", "id"]
 label = "Behaviour id"
 group = "General"
-help = "Inn NPC behaviour id; 0 is the default inn (protocol.xml:36-38; Innvalues.cpp:50)."
+help = "Inn id matched by an Inn NPC's behaviour id; the server uses behaviour_id - 1 as the 0-based record index and the first record is the default home."
 order = 1
 
 [[fields]]
@@ -25,6 +25,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+help = "Inn name shown in the inn window and used as the character's home name."
 order = 2
 
 [[fields]]
@@ -36,7 +37,7 @@ default = 0
 label = "Sleep cost"
 unit = "gold"
 group = "Deep only"
-help = "Present only in Deep serv_inns.epf; reoserv reads and discards it (load_inn_file.rs:124-126). A loss when exporting vanilla."
+help = "Deep-layout only respawn cost; the original server reads and discards it and the vanilla layout has no field. Set 0; it is lost when exporting vanilla."
 order = 3
 
 [[fields]]
@@ -49,6 +50,7 @@ roles = ["ref"]
 ref = "maps"
 label = "Spawn map"
 group = "Spawn"
+help = "Map id where citizens of this inn respawn after death, log in, and arrive on a home teleport scroll."
 order = 4
 
 [[fields]]
@@ -59,6 +61,7 @@ max = 252
 default = 0
 label = "Spawn X"
 group = "Spawn"
+help = "X tile coordinate of the inn spawn point (0-252)."
 order = 5
 
 [[fields]]
@@ -69,6 +72,7 @@ max = 252
 default = 0
 label = "Spawn Y"
 group = "Spawn"
+help = "Y tile coordinate of the inn spawn point (0-252)."
 order = 6
 
 [[fields]]
@@ -81,6 +85,7 @@ roles = ["ref"]
 ref = "maps"
 label = "Sleep map"
 group = "Sleep"
+help = "Map id where sleeping at the inn warps the player; 0 or an invalid map blocks sleeping."
 order = 7
 
 [[fields]]
@@ -91,6 +96,7 @@ max = 252
 default = 0
 label = "Sleep X"
 group = "Sleep"
+help = "X tile coordinate of the inn sleep point (0-252)."
 order = 8
 
 [[fields]]
@@ -101,6 +107,7 @@ max = 252
 default = 0
 label = "Sleep Y"
 group = "Sleep"
+help = "Y tile coordinate of the inn sleep point (0-252)."
 order = 9
 
 [[fields]]
@@ -112,7 +119,7 @@ default = 0
 label = "Alternate spawn level"
 unit = "level"
 group = "Alternate spawn"
-help = "From this level the alternate spawn point is used; 0 disables it (protocol.xml:59-68; Innvalues.cpp:120-139)."
+help = "Character level from which the alternate spawn point replaces the normal spawn; 0 disables the alternate spawn. Typical 0 or 10-50."
 order = 10
 
 [[fields]]
@@ -125,6 +132,7 @@ roles = ["ref"]
 ref = "maps"
 label = "Alternate spawn map"
 group = "Alternate spawn"
+help = "Map id of the alternate spawn point used at or above alternate_spawn_level."
 order = 11
 
 [[fields]]
@@ -135,6 +143,7 @@ max = 252
 default = 0
 label = "Alternate spawn X"
 group = "Alternate spawn"
+help = "X tile coordinate of the alternate spawn point (0-252)."
 order = 12
 
 [[fields]]
@@ -145,6 +154,7 @@ max = 252
 default = 0
 label = "Alternate spawn Y"
 group = "Alternate spawn"
+help = "Y tile coordinate of the alternate spawn point (0-252)."
 order = 13
 
 [[fields]]
@@ -155,10 +165,10 @@ max_items = 3
 order = 14
 label = "Questions"
 group = "Citizenship"
-help = "Up to three question/answer pairs. Vanilla always stores three fixed pairs (protocol.xml:72); Deep has a count byte (load_inn_file.rs:139-149)."
+help = "Up to three question/answer pairs for citizenship; vanilla always stores three pairs (missing ones written empty) while Deep stores the count. The player must answer all three correctly to become a citizen."
 of = { type = "struct", fields = [
-  { name = "question", type = "string", max_length = 252, default = "", label = "Question", order = 1 },
-  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", order = 2 },
+  { name = "question", type = "string", max_length = 252, default = "", label = "Question", help = "Question text shown in the inn dialog; keep under 252 bytes.", order = 1 },
+  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", help = "Answer text compared case-insensitively with the player response; keep under 252 bytes.", order = 2 },
 ] }
 
 [layouts.vanilla.header]

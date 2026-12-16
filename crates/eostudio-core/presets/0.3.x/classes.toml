@@ -13,6 +13,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+help = "Class name shown in the character book, paperdoll, player list, shop and trainer requirements and tooltips."
 order = 1
 
 [[fields]]
@@ -25,7 +26,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Parent class"
 group = "General"
-help = "Parent class id; 0 requires no class (Classvalues.cpp:76,120-130; 0.3.29K Classvalues.cpp:152)."
+help = "Parent class id used only for requirement checks: a character with this class also qualifies for requirements naming any ancestor. 0 means no parent; stats are not inherited from the parent."
 order = 2
 
 [[fields]]
@@ -36,6 +37,7 @@ max = 252
 default = 0
 label = "Stat group"
 group = "General"
+help = "Combat stat weighting group 0-3 that selects how STR, INT, WIS, AGI and CON convert into damage, accuracy, evasion and armor; values outside 0-3 give no class-derived combat bonus. Typical 0-3."
 order = 3
 
 [[fields]]
@@ -47,6 +49,7 @@ default = 0
 roles = ["stats.str"]
 label = "STR"
 group = "Stats"
+help = "Base STR added to the character's adjusted strength when this class is applied (not inherited from parent classes). Typical 1-30."
 order = 4
 
 [[fields]]
@@ -58,6 +61,7 @@ default = 0
 roles = ["stats.intl"]
 label = "INT"
 group = "Stats"
+help = "Base INT added to the character's adjusted intelligence when this class is applied. Typical 1-30."
 order = 5
 
 [[fields]]
@@ -69,6 +73,7 @@ default = 0
 roles = ["stats.wis"]
 label = "WIS"
 group = "Stats"
+help = "Base WIS added to the character's adjusted wisdom when this class is applied. Typical 1-30."
 order = 6
 
 [[fields]]
@@ -80,6 +85,7 @@ default = 0
 roles = ["stats.agi"]
 label = "AGI"
 group = "Stats"
+help = "Base AGI added to the character's adjusted agility when this class is applied. Typical 1-30."
 order = 7
 
 [[fields]]
@@ -91,6 +97,7 @@ default = 0
 roles = ["stats.con"]
 label = "CON"
 group = "Stats"
+help = "Base CON added to the character's adjusted constitution when this class is applied. Typical 1-30."
 order = 8
 
 [[fields]]
@@ -102,6 +109,7 @@ default = 0
 roles = ["stats.cha"]
 label = "CHA"
 group = "Stats"
+help = "Base CHA added to the character's adjusted charisma when this class is applied. Typical 1-30."
 order = 9
 
 [layouts.vanilla.header]

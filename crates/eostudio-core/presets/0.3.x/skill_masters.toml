@@ -15,7 +15,7 @@ default = 0
 roles = ["behavior_id", "id"]
 label = "Behaviour id"
 group = "General"
-help = "Numeric id shared with the trainer NPC's behaviour id (Learnvalues.cpp:51,161; Packets.cpp:5689-5694)."
+help = "Trainer id that must match the Trainer NPC's behaviour id; it is also the 1-based record index for skill lookups."
 order = 1
 
 [[fields]]
@@ -26,6 +26,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+help = "Trainer name shown in the skill master window header."
 order = 2
 
 [[fields]]
@@ -37,6 +38,7 @@ default = 0
 label = "Minimum level"
 unit = "level"
 group = "Requirements"
+help = "Stored master minimum level requirement; not enforced by the original server. Set 0 unless a custom server uses it."
 order = 3
 
 [[fields]]
@@ -48,6 +50,7 @@ default = 252
 label = "Maximum level"
 unit = "level"
 group = "Requirements"
+help = "Stored master maximum level requirement; not enforced by the original server. Set 252 unless a custom server uses it."
 order = 4
 
 [[fields]]
@@ -60,6 +63,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Class requirement"
 group = "Requirements"
+help = "Stored master class requirement; not enforced by the original server. Set 0 unless a custom server uses it."
 order = 5
 
 [[fields]]
@@ -68,21 +72,22 @@ type = "list"
 min_items = 0
 max_items = 64008
 default = []
+help = "List of spells this trainer teaches; each row sets its own price and requirements."
 order = 6
 label = "Skills"
 group = "Skills"
 of = { type = "struct", fields = [
-  { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", order = 1 },
-  { name = "level_requirement", type = "int", min = 0, max = 252, default = 0, label = "Level requirement", unit = "level", order = 2 },
-  { name = "class_requirement", type = "int", min = 0, max = 252, default = 0, roles = ["ref"], ref = "classes", label = "Class requirement", order = 3 },
-  { name = "price", type = "int", min = 0, max = 16194276, default = 0, label = "Price", unit = "gold", order = 4 },
-  { name = "skill_requirements", type = "list", min_items = 4, max_items = 4, default = [0, 0, 0, 0], label = "Required spells", help = "Four spell ids that must be learned first (protocol.xml:91-93; Learnvalues.cpp:64-67).", order = 5, of = { type = "int", min = 0, max = 64008 } },
-  { name = "str_requirement", type = "int", min = 0, max = 64008, default = 0, label = "STR requirement", order = 6 },
-  { name = "int_requirement", type = "int", min = 0, max = 64008, default = 0, label = "INT requirement", order = 7 },
-  { name = "wis_requirement", type = "int", min = 0, max = 64008, default = 0, label = "WIS requirement", order = 8 },
-  { name = "agi_requirement", type = "int", min = 0, max = 64008, default = 0, label = "AGI requirement", order = 9 },
-  { name = "con_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CON requirement", order = 10 },
-  { name = "cha_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CHA requirement", order = 11 },
+  { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", help = "Spell id taught by this row; must exist in the spell table.", order = 1 },
+  { name = "level_requirement", type = "int", min = 0, max = 252, default = 0, label = "Level requirement", unit = "level", help = "Minimum character level to learn this spell. Typical 1-100.", order = 2 },
+  { name = "class_requirement", type = "int", min = 0, max = 252, default = 0, roles = ["ref"], ref = "classes", label = "Class requirement", help = "Class id required to learn; 0 means any class and descendant classes also qualify.", order = 3 },
+  { name = "price", type = "int", min = 0, max = 16194276, default = 0, label = "Price", unit = "gold", help = "Gold paid to the trainer to learn the spell; 0 is free. Typical 100-10000.", order = 4 },
+  { name = "skill_requirements", type = "list", min_items = 4, max_items = 4, default = [0, 0, 0, 0], label = "Required spells", help = "Four spell ids that must already be known before learning; each 0 slot is ignored. Typical prerequisite spells or all 0.", order = 5, of = { type = "int", min = 0, max = 64008 } },
+  { name = "str_requirement", type = "int", min = 0, max = 64008, default = 0, label = "STR requirement", help = "Minimum adjusted STR to learn; 0 means none. Typical 0-50.", order = 6 },
+  { name = "int_requirement", type = "int", min = 0, max = 64008, default = 0, label = "INT requirement", help = "Minimum adjusted WIS to learn; the original server and client check WIS against this field despite its name. 0 means none; typical 0-50.", order = 7 },
+  { name = "wis_requirement", type = "int", min = 0, max = 64008, default = 0, label = "WIS requirement", help = "Minimum adjusted INT to learn; the original server and client check INT against this field despite its name. 0 means none; typical 0-50.", order = 8 },
+  { name = "agi_requirement", type = "int", min = 0, max = 64008, default = 0, label = "AGI requirement", help = "Minimum adjusted AGI to learn; 0 means none. Typical 0-50.", order = 9 },
+  { name = "con_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CON requirement", help = "Minimum adjusted CON to learn; 0 means none. Typical 0-50.", order = 10 },
+  { name = "cha_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CHA requirement", help = "Minimum adjusted CHA to learn; 0 means none. Typical 0-50.", order = 11 },
 ] }
 
 [layouts.vanilla.header]
