@@ -3,9 +3,11 @@
 //! Sprites are drawn in strict scene order. Consecutive sprites that share an
 //! atlas page and blend mode are merged into one instanced draw call. The
 //! three pipelines implement the client's blend modes from
-//! `docs/rendering/map.md` §5:
+//! `docs/rendering/map.md` §5 and `docs/rendering/actors.md` §0.1:
 //!
 //! - `Keyed`: discard pure black, replace the destination.
+//! - `PixelKeyed`: discard the source bitmap's `(1, 32)` colour (black when
+//!   the bitmap is smaller than 2×33), replace the destination.
 //! - `Alpha(a)`: discard pure black, fixed-function `SrcAlpha` /
 //!   `OneMinusSrcAlpha` blend with the per-instance alpha in the fragment
 //!   output, giving `d + (s - d) * a / 255`.
@@ -16,12 +18,12 @@ use std::collections::HashMap;
 
 use bevel::wgpu;
 
-use crate::types::{BitmapSource, Blend, Camera, IRect, Scene};
+use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Rgba8, Scene};
 
 use super::atlas::{Atlas, AtlasConfig};
 
-/// Stride of one instance record in bytes (four `vec4<f32>` attributes).
-const INSTANCE_STRIDE: u64 = 64;
+/// Stride of one instance record in bytes (five `vec4<f32>` attributes).
+const INSTANCE_STRIDE: u64 = 80;
 
 const INSTANCE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     wgpu::VertexAttribute {
@@ -43,6 +45,11 @@ const INSTANCE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
         format: wgpu::VertexFormat::Float32x4,
         offset: 48,
         shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 4,
     },
 ];
 
@@ -69,6 +76,7 @@ pub struct PrepareStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BlendMode {
     Keyed,
+    PixelKeyed,
     Alpha,
     Half,
 }
@@ -77,6 +85,7 @@ impl From<Blend> for BlendMode {
     fn from(blend: Blend) -> Self {
         match blend {
             Blend::Keyed => Self::Keyed,
+            Blend::PixelKeyed => Self::PixelKeyed,
             Blend::Alpha(_) => Self::Alpha,
             Blend::Half => Self::Half,
         }
@@ -276,6 +285,9 @@ pub struct SpriteRenderer {
     atlas: Atlas,
     gpu: Option<Gpu>,
     prepared: Option<Prepared>,
+    /// Cached `PixelKeyed` key colour per bitmap, read from source pixel
+    /// `(1, 32)` (`docs/rendering/actors.md` §0.1; `K/Gfx_player.cpp:123-159`).
+    pixel_keys: HashMap<BitmapRef, [u8; 3]>,
 }
 
 impl SpriteRenderer {
@@ -288,6 +300,7 @@ impl SpriteRenderer {
             atlas: Atlas::new(config),
             gpu: None,
             prepared: None,
+            pixel_keys: HashMap::new(),
         }
     }
 
@@ -345,9 +358,13 @@ impl SpriteRenderer {
             let height = i64::from(rect.height) * zoom;
 
             let mode = BlendMode::from(sprite.blend);
-            let alpha = match sprite.blend {
-                Blend::Alpha(alpha) => f32::from(alpha) / 255.0,
-                Blend::Keyed | Blend::Half => 1.0,
+            let (alpha, key_enabled, key) = match sprite.blend {
+                Blend::Alpha(alpha) => (f32::from(alpha) / 255.0, 0.0, [0, 0, 0]),
+                Blend::PixelKeyed => {
+                    let key = self.pixel_key(sprite.src, source);
+                    (1.0, 1.0, key)
+                }
+                Blend::Keyed | Blend::Half => (1.0, 0.0, [0, 0, 0]),
             };
             if let Some(last) = batches.last_mut()
                 && last.page == entry.page
@@ -391,6 +408,13 @@ impl SpriteRenderer {
                 0.0,
                 0.0,
             );
+            push_vec4(
+                &mut bytes,
+                f32::from(key[0]),
+                f32::from(key[1]),
+                f32::from(key[2]),
+                key_enabled,
+            );
             instance_count += 1;
             sprites_drawn += 1;
         }
@@ -413,6 +437,19 @@ impl SpriteRenderer {
         }
     }
 
+    fn pixel_key(&mut self, bitmap: BitmapRef, source: &dyn BitmapSource) -> [u8; 3] {
+        if let Some(&key) = self.pixel_keys.get(&bitmap) {
+            return key;
+        }
+        let key = source
+            .pixels(bitmap)
+            .as_deref()
+            .map(pixel_key_for_image)
+            .unwrap_or([0, 0, 0]);
+        self.pixel_keys.insert(bitmap, key);
+        key
+    }
+
     /// Records the prepared scene into `target`, clearing it to the scene's
     /// clear colour. Call [`Self::prepare`] first (or use [`Self::render`]).
     pub fn draw(
@@ -429,6 +466,7 @@ impl SpriteRenderer {
             atlas,
             gpu,
             prepared,
+            pixel_keys: _,
         } = self;
         let Some(gpu) = gpu.as_mut() else {
             return;
@@ -510,7 +548,7 @@ impl SpriteRenderer {
                 continue;
             }
             let pipeline = match batch.mode {
-                BlendMode::Keyed => &pipelines.keyed,
+                BlendMode::Keyed | BlendMode::PixelKeyed => &pipelines.keyed,
                 BlendMode::Alpha => &pipelines.alpha,
                 BlendMode::Half => {
                     pass.set_blend_constant(wgpu::Color {
@@ -564,4 +602,17 @@ fn push_vec4(bytes: &mut Vec<u8>, x: f32, y: f32, z: f32, w: f32) {
     for value in [x, y, z, w] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+}
+
+/// Mirrors the CPU reference in `raster.rs`: the key is the source bitmap's
+/// pixel `(1, 32)`, or pure black when the bitmap is smaller than 2×33
+/// (`docs/rendering/actors.md` §0.1, `K/Gfx_player.cpp:123-159`).
+fn pixel_key_for_image(image: &Rgba8) -> [u8; 3] {
+    if image.width > 1 && image.height > 32 {
+        let at = ((32 * image.width as usize) + 1) * 4;
+        if let Some(pixel) = image.pixels.get(at..at + 4) {
+            return [pixel[0], pixel[1], pixel[2]];
+        }
+    }
+    [0, 0, 0]
 }

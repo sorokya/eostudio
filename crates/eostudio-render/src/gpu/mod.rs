@@ -6,7 +6,7 @@
 //! - [`Atlas`] / [`AtlasConfig`]: shelf-packed RGBA8 texture atlases with LRU
 //!   eviction and oversize bitmaps in their own textures.
 //! - [`SpriteRenderer`]: instanced sprite batching in strict scene order with
-//!   the client's `Keyed`, `Alpha(a)` and `Half` blend modes.
+//!   the client's `Keyed`, `PixelKeyed`, `Alpha(a)` and `Half` blend modes.
 //! - [`SceneViewport`]: a bevel `ViewportRenderer` drawing the latest scene.
 
 pub mod atlas;

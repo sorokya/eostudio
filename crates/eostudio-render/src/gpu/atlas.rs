@@ -3,8 +3,10 @@
 //! Bitmaps are packed into shelf pages of `page_size × page_size` texels. A
 //! bitmap that does not fit on a page (its width or height is larger than the
 //! page) gets a texture of its own. Uploads keep the source RGB bytes with
-//! alpha forced to 255; the pure-black colour key is checked in the shader
-//! (`docs/rendering/map.md` §5.1).
+//! alpha forced to 255; the colour key (pure black, or the per-bitmap
+//! `PixelKeyed` colour) is checked in the shader (`docs/rendering/map.md`
+//! §5.1, `docs/rendering/actors.md` §0.1). The texture format is
+//! `Rgba8Unorm` so texel values are exact 8-bit values without sRGB transfer.
 //!
 //! [`AtlasCache`] is the pure CPU packing and LRU bookkeeping, so it can be
 //! unit-tested without a GPU. [`Atlas`] owns the wgpu textures and uploads

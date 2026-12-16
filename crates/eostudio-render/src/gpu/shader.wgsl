@@ -1,11 +1,14 @@
-// Sprite shader for the 0.3.29K client's three blend modes (M4 R1b).
+// Sprite shader for the 0.3.29K client's blend modes (M4 R1b).
 //
 // Each instance is an integer-positioned quad in target pixels. The fragment
 // maps its local coordinates back to the nominal source rectangle, applies
 // horizontal flip over that full rectangle, clips against the bitmap bounds
 // without shifting, and reads one exact texel with textureLoad (nearest
-// sampling). Pure black is the client's colour key in every blend mode
-// (`docs/rendering/map.md` §5.1; `Gfx_alpha.cpp:2904,3174`).
+// sampling). The atlas is Rgba8Unorm, so texel components convert back to
+// exact 8-bit integers via round(value * 255). Pure black is the colour key
+// in the normal blend modes (`docs/rendering/map.md` §5.1;
+// `Gfx_alpha.cpp:2904,3174`); `PixelKeyed` discards the per-instance key
+// colour instead (`docs/rendering/actors.md` §0.1; `K/Gfx_player.cpp:123-159`).
 
 struct Globals {
     target_size: vec2<f32>,
@@ -24,6 +27,8 @@ struct Instance {
     @location(2) bitmap: vec4<f32>,
     // Flip (0/1), fragment alpha (0..1 for Alpha, 1 otherwise), spare, spare.
     @location(3) misc: vec4<f32>,
+    // PixelKeyed key colour (RGB 0..255), key mode (0 = black, 1 = pixel key).
+    @location(4) key: vec4<f32>,
 };
 
 struct VertexOut {
@@ -32,6 +37,7 @@ struct VertexOut {
     @location(1) @interpolate(flat) rect: vec4<f32>,
     @location(2) @interpolate(flat) bitmap: vec4<f32>,
     @location(3) @interpolate(flat) misc: vec4<f32>,
+    @location(4) @interpolate(flat) key: vec4<f32>,
 };
 
 @vertex
@@ -57,6 +63,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> Vert
     out.rect = instance.rect;
     out.bitmap = instance.bitmap;
     out.misc = instance.misc;
+    out.key = instance.key;
     return out;
 }
 
@@ -86,7 +93,21 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let atlas_x = i32(round(in.bitmap.x));
     let atlas_y = i32(round(in.bitmap.y));
     let texel = textureLoad(atlas_texture, vec2<i32>(atlas_x + source_x, atlas_y + source_y), 0);
-    if (texel.r == 0.0 && texel.g == 0.0 && texel.b == 0.0) {
+    let texel8 = vec3<i32>(
+        i32(round(texel.r * 255.0)),
+        i32(round(texel.g * 255.0)),
+        i32(round(texel.b * 255.0)),
+    );
+    if (in.key.w > 0.5) {
+        let key8 = vec3<i32>(
+            i32(round(in.key.x)),
+            i32(round(in.key.y)),
+            i32(round(in.key.z)),
+        );
+        if (all(texel8 == key8)) {
+            discard;
+        }
+    } else if (all(texel8 == vec3<i32>(0, 0, 0))) {
         discard;
     }
     return vec4<f32>(texel.rgb, in.misc.y);

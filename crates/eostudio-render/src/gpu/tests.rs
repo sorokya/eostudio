@@ -46,6 +46,36 @@ fn pattern_bitmap(width: u32, height: u32, seed: u32) -> Rgba8 {
     image
 }
 
+/// A 2×33-or-larger bitmap for `Blend::PixelKeyed`: pixel (1, 32) is a
+/// non-black key colour that also appears elsewhere, and pure black pixels
+/// must remain opaque because this mode does not key on black.
+fn pixel_keyed_bitmap(width: u32, height: u32) -> Rgba8 {
+    let key = [12u8, 200, 77];
+    let mut image = Rgba8::filled(width, height, [0, 0, 0, 255]);
+    for y in 0..height {
+        for x in 0..width {
+            let color = if x == 1 && y == 32 {
+                [key[0], key[1], key[2], 255]
+            } else if (x + y * 3).is_multiple_of(9) || (x == 7 && y < height / 2) {
+                // Pure black stays opaque in PixelKeyed mode.
+                [0, 0, 0, ((x * 5 + y * 3) % 256) as u8]
+            } else if (x + y * 5).is_multiple_of(13) || (y == 40 && x < 10) {
+                // The (1, 32) key colour appears elsewhere and is skipped.
+                [key[0], key[1], key[2], 128]
+            } else {
+                [
+                    ((30 + x * 23) % 256) as u8,
+                    ((60 + y * 37) % 256) as u8,
+                    ((90 + x + y * 11) % 256) as u8,
+                    200,
+                ]
+            };
+            image.set_pixel(x, y, color);
+        }
+    }
+    image
+}
+
 // ---------------------------------------------------------------------------
 // Atlas unit tests (pure CPU layout and LRU cache)
 // ---------------------------------------------------------------------------
@@ -515,6 +545,7 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
     let c_key = bitmap_ref(3, 3);
     let d_key = bitmap_ref(3, 4);
     let e_key = bitmap_ref(3, 5);
+    let f_key = bitmap_ref(3, 6);
     let missing_key = bitmap_ref(9, 99);
 
     let mut source = MemoryBitmapSource::new();
@@ -523,6 +554,7 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
     source.insert(c_key, pattern_bitmap(24, 16, 3));
     source.insert(d_key, pattern_bitmap(40, 12, 4)); // oversize for page_size 32
     source.insert(e_key, pattern_bitmap(8, 8, 5));
+    source.insert(f_key, pixel_keyed_bitmap(24, 48));
 
     let mut scene = Scene::new();
     scene.clear = Some([16, 32, 48]);
@@ -580,6 +612,19 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
     push(c_key, None, (29, 32), false, Blend::Keyed);
     push(b_key, None, (31, 33), false, Blend::Half);
     push(d_key, None, (33, 34), true, Blend::Alpha(64));
+
+    // PixelKeyed: key colour at (1, 32) is skipped while pure black stays
+    // opaque; flipped crops use the full bitmap's key, and a bitmap smaller
+    // than 2×33 falls back to black like the CPU reference.
+    push(f_key, None, (16, -6), false, Blend::PixelKeyed);
+    push(
+        f_key,
+        Some(IRect::new(1, 20, 18, 22)),
+        (34, 0),
+        true,
+        Blend::PixelKeyed,
+    );
+    push(e_key, None, (25, 30), false, Blend::PixelKeyed);
 
     // Missing bitmap and empty source rect draw nothing.
     push(missing_key, None, (3, 3), false, Blend::Keyed);
