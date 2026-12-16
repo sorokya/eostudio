@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bevel::{DockPanelState, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size};
 use eostudio::thumbs::ThumbReady;
+use eostudio_core::combat::EquipSlot;
 use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
 use eostudio_core::keys::Key;
@@ -33,19 +34,73 @@ pub enum Msg {
     Map(MapMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
+    Sim(SimMsg),
     Gfx(GfxMsg),
 }
 
-/// Which formula-document picker opened the reusable record picker.
+/// Which simulator picker opened the reusable record picker.
+#[allow(dead_code)] // Weapon/Armor kept for FormulaMsg compatibility; pickers use Slot
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormulaPick {
     Class,
     Weapon,
     Armor,
     Defender,
+    Spell,
+    Slot(EquipSlot),
+}
+
+/// Events from a shared simulator panel (Formulas document and editor Combat
+/// tabs). `owner` identifies the document whose panel the event belongs to.
+#[derive(Debug, Clone)]
+pub enum SimMsg {
+    Pick {
+        owner: DocKey,
+        pick: FormulaPick,
+    },
+    Picked {
+        owner: DocKey,
+        pick: FormulaPick,
+        key: Option<Key>,
+    },
+    Level {
+        owner: DocKey,
+        value: i32,
+    },
+    AutoStats {
+        owner: DocKey,
+        enabled: bool,
+    },
+    BaseStat {
+        owner: DocKey,
+        index: usize,
+        value: i32,
+    },
+    Rounds {
+        owner: DocKey,
+        value: i32,
+    },
+    Seed {
+        owner: DocKey,
+        value: i32,
+    },
+    Party {
+        owner: DocKey,
+        value: i32,
+    },
+    Mode {
+        owner: DocKey,
+        row: usize,
+    },
+    Run {
+        owner: DocKey,
+    },
+    /// The debounce timer fired: re-run pending editor panels.
+    Debounce,
 }
 
 /// Events from the Formulas document (formula editor, sample variables and simulator).
+#[allow(dead_code)] // simulator variants kept for scripted tests/backwards compatibility
 #[derive(Debug, Clone)]
 pub enum FormulaMsg {
     Select {

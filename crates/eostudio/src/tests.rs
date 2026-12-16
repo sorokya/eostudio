@@ -13,6 +13,7 @@ use bevel::{
     MouseButton, Point, ScrollBox, TextColor,
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
+use eostudio_core::combat::{ClassInfo, ItemStats, NpcStats, Stats};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::gfx_lib;
 use eostudio_core::index::RefIndex;
@@ -33,7 +34,7 @@ use crate::editor::ref_field::RefField;
 use crate::map_doc::{self, LayerGroup};
 use crate::msg::{
     CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, FormulaPick, GfxMsg, MapMsg, MenuMsg, Msg,
-    PreviewMsg, ProblemAction, ProblemsMsg, TreeAction, TreeMsg, ViewMsg,
+    PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, SimMsg, TreeAction, TreeMsg, ViewMsg,
 };
 use crate::settings::{self, RECENT_LIMIT, Settings};
 
@@ -730,8 +731,7 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
 
     // Typing an invalid expression shows a live parse error in red.
     h.focus_widget(expr_edit);
-    h.press_key(InputKey::Home, Modifiers::NONE);
-    h.press_key(InputKey::End, Modifiers::SHIFT);
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
     h.type_text("accuracy <");
     assert!(
         h.ui()[err_label].is_visible(),
@@ -752,8 +752,7 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
     }
 
     // Fixing it clears the error and evaluates.
-    h.press_key(InputKey::Home, Modifiers::NONE);
-    h.press_key(InputKey::End, Modifiers::SHIFT);
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
     h.type_text("accuracy + 1");
     assert!(!h.ui()[err_label].is_visible());
     assert_eq!(h.ui()[result_label].caption(), "Result: 9");
@@ -991,6 +990,481 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
     h.render()
         .save_png(snapshot)
         .expect("save Formulas document snapshot");
+}
+
+#[test]
+fn f6b_auto_stats_combat_tabs_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F6b combat tabs test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F6b combat tabs test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f6b-combat");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    // Pick two fightable NPCs (the second for the remembered-session check) and
+    // an equipment item with a real combat effect for the comparison test.
+    let mut npc_candidates: Vec<(Key, String, i64, i64)> = initial_project
+        .tables
+        .get("npcs")
+        .into_iter()
+        .flat_map(|npcs| npcs.iter())
+        .filter_map(|(key, record)| {
+            let npc = NpcStats::from_record(&initial_project, None, record);
+            if (1..=5).contains(&npc.npc_type) && !npc.name.trim().is_empty() {
+                let armor = match record.get("armor") {
+                    Some(Value::Int(value)) => *value,
+                    _ => 0,
+                };
+                Some((
+                    key.clone(),
+                    npc.name.trim().to_owned(),
+                    npc.level as i64,
+                    armor,
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    npc_candidates.sort_by(|left, right| {
+        left.3
+            .cmp(&right.3)
+            .then_with(|| left.0.as_str().cmp(right.0.as_str()))
+    });
+    let (npc_key, npc_name, _npc_level, npc_armor) = npc_candidates
+        .first()
+        .cloned()
+        .expect("a fightable NPC in test data");
+    let second_npc_key = npc_candidates
+        .iter()
+        .find(|(key, _, _, _)| key != &npc_key)
+        .map(|(key, _, _, _)| key.clone());
+    let item_key = initial_project
+        .tables
+        .get("items")
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .find_map(|(key, record)| {
+            let item = ItemStats::from_record(&initial_project, None, record);
+            if item.item_type == 10
+                && (item.min_damage > 0 || item.max_damage > 0 || item.accuracy > 0)
+            {
+                Some(key.clone())
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            initial_project.tables.get("items").and_then(|items| {
+                items.iter().find_map(|(key, record)| {
+                    let item = ItemStats::from_record(&initial_project, None, record);
+                    (10..=21).contains(&item.item_type).then(|| key.clone())
+                })
+            })
+        })
+        .expect("an equipment item in test data");
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    // Collapse the bottom tool panels so the Combat tabs and simulator results
+    // fit in the screenshots without clipping the result table.
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
+    let _ = h.render();
+
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    select_doc_tab(&mut h, &npc_doc, "Combat");
+    let _ = h.render();
+
+    // 1. Auto stats = class base stats + 3 points per level from 2..L spread
+    // round-robin over the stat group's main stats (docs/combat.md §1.7).
+    let class_key = {
+        let sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .expect("NPC Combat simulator");
+        assert_eq!(sim.defender, Some(npc_key.clone()));
+        assert_eq!(sim.mode, crate::sim_panel::SimMode::PlayerMeleeNpc);
+        assert!(sim.auto_stats, "auto stats starts ticked");
+        sim.attacker_class
+            .clone()
+            .expect("a default attacker class")
+    };
+    let class = ClassInfo::from_project(&initial_project, &class_key).expect("attacker class");
+    let level = 12;
+    h.send(Msg::Sim(SimMsg::Level {
+        owner: npc_doc.clone(),
+        value: level,
+    }));
+    let expected = {
+        fn expected_auto(class: &ClassInfo, level: i32) -> Stats {
+            let mains: &[usize] = match class.stat_group {
+                0 | 1 | 3 => &[0, 3, 4],
+                2 => &[1, 2, 3, 4],
+                _ => &[0, 1, 2, 3, 4, 5],
+            };
+            let mut values = [
+                class.stats.strength,
+                class.stats.intelligence,
+                class.stats.wisdom,
+                class.stats.agility,
+                class.stats.constitution,
+                class.stats.charisma,
+            ];
+            let points = (level.max(0) - 1).max(0) * 3;
+            for point in 0..points as usize {
+                values[mains[point % mains.len()]] += 1;
+            }
+            Stats::new(
+                values[0], values[1], values[2], values[3], values[4], values[5],
+            )
+        }
+        expected_auto(&class, level)
+    };
+    {
+        let sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .cloned()
+            .expect("NPC simulator");
+        assert_eq!(
+            sim.base_stats, expected,
+            "auto stats follow the documented rule"
+        );
+        let values = [
+            expected.strength,
+            expected.intelligence,
+            expected.wisdom,
+            expected.agility,
+            expected.constitution,
+            expected.charisma,
+        ];
+        for (index, spin) in sim.base_stat_spins.iter().enumerate() {
+            assert_eq!(h.ui()[*spin].get_value(), values[index]);
+            assert!(
+                !h.ui()[*spin].is_enabled(),
+                "auto stats disables manual stat editing"
+            );
+        }
+    }
+    // Unticking keeps the computed values as editable manual stats; ticking
+    // again recomputes and disables them.
+    h.send(Msg::Sim(SimMsg::AutoStats {
+        owner: npc_doc.clone(),
+        enabled: false,
+    }));
+    {
+        let sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .cloned()
+            .expect("NPC simulator");
+        assert_eq!(sim.base_stats, expected);
+        assert!(
+            sim.base_stat_spins
+                .iter()
+                .all(|spin| h.ui()[*spin].is_enabled()),
+            "manual stats are editable when auto stats is unticked"
+        );
+    }
+    h.send(Msg::Sim(SimMsg::BaseStat {
+        owner: npc_doc.clone(),
+        index: 0,
+        value: expected.strength + 7,
+    }));
+    h.send(Msg::Sim(SimMsg::AutoStats {
+        owner: npc_doc.clone(),
+        enabled: true,
+    }));
+    {
+        let sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .expect("NPC simulator");
+        assert_eq!(sim.base_stats, expected, "re-ticking auto stats recomputes");
+        assert!(!sim.auto_stats || sim.base_stats == expected);
+    }
+
+    // 2. NPC Combat tab runs with the NPC as defender and shows non-empty results.
+    let (defender_caption, run_button, result_grid, sim_group) = {
+        let sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .cloned()
+            .expect("NPC simulator");
+        let defender_caption = h.ui()[sim.defender_button].caption().to_owned();
+        let result = sim.last_result.clone().expect("initial simulation result");
+        assert_eq!(result.defender_name.trim(), npc_name);
+        assert!(result.rounds > 0 && result.hits <= result.rounds);
+        (defender_caption, sim.run_button, sim.result_grid, sim.group)
+    };
+    assert!(
+        defender_caption.ends_with(&npc_name),
+        "NPC prefilled as defender: {defender_caption}"
+    );
+    assert_eq!(h.ui()[result_grid].cell(0, 0), "Hit chance");
+    assert!(h.ui()[result_grid].rows() >= 5);
+    h.click_widget(run_button);
+    let before = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == npc_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.sim.as_ref())
+        .and_then(|sim| sim.last_result.clone())
+        .expect("result after Run");
+
+    // 3. Editing the NPC's armour re-runs after the debounce and changes damage.
+    let armor_path = FieldPath::new("armor");
+    let new_armor = if npc_armor < 64_000 {
+        (npc_armor + 100).min(64_008)
+    } else {
+        npc_armor - 100
+    };
+    assert_ne!(new_armor, npc_armor);
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: npc_doc.clone(),
+        path: armor_path,
+        value: new_armor,
+    }));
+    // The debounce timer is still pending, so the old result is kept until it fires.
+    let before_timer = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == npc_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.sim.as_ref())
+        .and_then(|sim| sim.last_result.clone())
+        .expect("old result");
+    assert_eq!(before_timer.damage_avg, before.damage_avg);
+    h.run_timers();
+    let after = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == npc_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.sim.as_ref())
+        .and_then(|sim| sim.last_result.clone())
+        .expect("result after armour edit");
+    assert!(
+        after.damage_avg != before.damage_avg
+            || after.damage_min != before.damage_min
+            || after.damage_max != before.damage_max,
+        "changing NPC armour changes the simulation result: {before:?} vs {after:?}"
+    );
+
+    // 4. The attacker class/level/equipment selection is remembered across NPC editors.
+    let remembered = h.app().sim_session.clone();
+    if let Some(second_key) = second_npc_key {
+        let second_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: second_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(second_doc.clone())));
+        let second_sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == second_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .expect("second NPC simulator");
+        assert_eq!(second_sim.attacker_class, remembered.attacker_class);
+        assert_eq!(second_sim.level, remembered.level);
+        assert_eq!(second_sim.equipment, remembered.equipment);
+    }
+
+    // Screenshot the NPC Combat tab with the simulator result visible.
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    select_doc_tab(&mut h, &npc_doc, "Combat");
+    let _ = h.render();
+    {
+        let scroll = doc_tab_scroll(&h, &npc_doc, "Combat");
+        if let (Some(scroll_rect), Some(group_rect)) =
+            (h.widget_rect(scroll), h.widget_rect(sim_group))
+        {
+            let current = h.ui()[scroll].position().y;
+            let target = current + (group_rect.y - scroll_rect.y) - 8;
+            h.ui()[scroll].scroll_to(Point::new(0, target.max(0)));
+        }
+    }
+    save_app_screenshot(&mut h, "f6b-npc-combat.png");
+
+    // 5. Item Combat tab: item prefilled in its slot and with/without comparison.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let captions = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == item_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .tab_captions();
+    assert!(
+        captions.iter().any(|caption| caption == "Combat"),
+        "equipment item has a Combat tab: {captions:?}"
+    );
+    select_doc_tab(&mut h, &item_doc, "Combat");
+    let _ = h.render();
+    let (comparison, comparison_label, item_result_grid) = {
+        let sim = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.sim.as_ref())
+            .expect("item Combat simulator");
+        let slot = crate::sim_panel::slot_for_item_type(
+            ItemStats::from_project(&initial_project, &item_key)
+                .expect("item")
+                .item_type,
+        )
+        .expect("equipment slot");
+        assert_eq!(sim.comparison_item, Some((slot, item_key.clone())));
+        assert_eq!(sim.equipment.get(&slot), Some(&Some(item_key.clone())));
+        let result = sim.last_result.clone().expect("item simulation result");
+        assert!(result.rounds > 0);
+        (
+            sim.comparison.clone().expect("with/without comparison"),
+            sim.comparison_label,
+            sim.result_grid,
+        )
+    };
+    assert!(
+        comparison.with.damage_avg != comparison.without.damage_avg
+            || comparison.with.hit_chance_analytic != comparison.without.hit_chance_analytic
+            || comparison.with.time_to_kill_ms != comparison.without.time_to_kill_ms,
+        "comparison differs with and without the item"
+    );
+    let comparison_text = h.ui()[comparison_label].caption().to_owned();
+    assert!(h.ui()[comparison_label].is_visible());
+    assert!(
+        comparison_text.contains("With item:") && comparison_text.contains("Without item:"),
+        "comparison line: {comparison_text}"
+    );
+    assert!(
+        comparison_text.contains('\n'),
+        "comparison shows with and without on separate lines: {comparison_text}"
+    );
+    assert!(
+        comparison_text.contains("damage avg")
+            && comparison_text.contains("hit")
+            && comparison_text.contains("time to kill")
+    );
+    assert!(h.ui()[item_result_grid].rows() >= 5);
+    save_app_screenshot(&mut h, "f6b-item-combat.png");
+
+    // 6. Formulas document still runs, uses the multi-line Memo editor with
+    // wrapping and live evaluation, and saves its screenshot.
+    let formula_doc = DocKey::Formulas;
+    h.send(Msg::Document(DocumentMsg::Open(formula_doc.clone())));
+    let _ = h.render();
+    let hit_rate_row = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == formula_doc)
+        .and_then(|document| document.formula.as_ref())
+        .and_then(|formula| {
+            formula
+                .items
+                .iter()
+                .position(|(field, _)| field.to_string() == "hit_rate")
+        })
+        .expect("hit_rate formula");
+    h.send(Msg::Formula(FormulaMsg::Select {
+        doc: formula_doc.clone(),
+        row: hit_rate_row,
+    }));
+    let multiline = "accuracy +\n1";
+    h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
+        doc: formula_doc.clone(),
+        text: multiline.to_owned(),
+    }));
+    let (expr_memo, result_label, formula_run) = {
+        let formula = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == formula_doc)
+            .and_then(|document| document.formula.as_ref())
+            .expect("formulas document");
+        (
+            formula.expression_edit,
+            formula.result_label,
+            formula.run_button,
+        )
+    };
+    assert_eq!(h.ui()[expr_memo].text(), multiline);
+    assert_eq!(h.ui()[result_label].caption(), "Result: 9");
+    h.send(Msg::Formula(FormulaMsg::ResetDefault {
+        doc: formula_doc.clone(),
+    }));
+    assert_eq!(h.ui()[result_label].caption(), "Result: 66");
+    assert!(h.ui()[expr_memo].text().contains("target_evade"));
+    h.click_widget(formula_run);
+    let formula_sim_result = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == formula_doc)
+        .and_then(|document| document.formula.as_ref())
+        .and_then(|formula| formula.sim.last_result.clone())
+        .expect("Formulas document simulator result");
+    assert!(formula_sim_result.hits > 0);
+    let formula_result_grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == formula_doc)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.sim.result_grid)
+        .expect("formula result grid");
+    assert!(h.ui()[formula_result_grid].rows() >= 5);
+    save_app_screenshot(&mut h, "f6b-formulas.png");
 }
 
 #[test]

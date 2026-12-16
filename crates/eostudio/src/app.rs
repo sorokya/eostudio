@@ -35,6 +35,7 @@ use crate::msg::{
 use crate::settings::Settings;
 use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, goto, menus, problems, status, toolbar};
+use crate::sim_panel::SimState;
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
 
@@ -95,6 +96,11 @@ pub struct App {
     pub(crate) rename_gfx_text: String,
     /// Last selected tab caption per record table for this session.
     pub(crate) remembered_tabs: BTreeMap<String, String>,
+    /// Remembered simulator selection shared across editor Combat tabs.
+    pub(crate) sim_session: SimState,
+    /// Debounce timer for simulator re-runs after editor field edits.
+    pub(crate) sim_timer: Option<TimerId>,
+    pub(crate) pending_sim_docs: Vec<DocKey>,
     /// Polls the focused field to refresh the record editor's description pane.
     pub(crate) help_timer: Option<TimerId>,
 }
@@ -168,6 +174,9 @@ impl Application for App {
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
             remembered_tabs: BTreeMap::new(),
+            sim_session: SimState::default(),
+            sim_timer: None,
+            pending_sim_docs: Vec::new(),
             help_timer: None,
         };
 
@@ -214,6 +223,7 @@ impl App {
             Msg::Map(message) => self.handle_map_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
+            Msg::Sim(message) => self.handle_sim_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
         }
     }
@@ -619,6 +629,7 @@ impl App {
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
+        self.sim_session = SimState::defaults_for_project(&open.project);
         self.open = Some(open);
         self.bitmaps = Some(AppBitmapSource::new(Arc::new(NativeFs), path.clone()));
         self.ref_project_loaded(ui);
@@ -799,6 +810,11 @@ impl App {
             let root = Panel::new().bevel_outer(Bevel::None);
             let (panel, root) =
                 ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+            if target.table == "npcs" {
+                // Remember the last used NPC for the item editor's default defender.
+                self.sim_session.defender = Some(target.key.clone());
+            }
+            let sim_session = self.sim_session.clone();
             let mut editor = {
                 let open = self.open.as_ref().expect("target needs an open project");
                 record_editor::build_record_editor(
@@ -810,6 +826,7 @@ impl App {
                     &open.refs,
                     self.ref_ui.service(),
                     self.bitmaps.as_ref(),
+                    &sim_session,
                 )
             };
             if let Some(caption) = self.remembered_tabs.get(&target.table).cloned()
@@ -917,6 +934,10 @@ impl App {
         if let Some(timer) = self.help_timer.take() {
             ui.kill_timer(timer);
         }
+        if let Some(timer) = self.sim_timer.take() {
+            ui.kill_timer(timer);
+        }
+        self.pending_sim_docs.clear();
     }
 
     fn sync_help_timer(&mut self, ui: &mut Ui<Msg>) {
@@ -989,6 +1010,7 @@ impl App {
         let Some(index) = active_index else {
             return;
         };
+        let doc_key = self.documents[index].key.clone();
         let changed = match &self.documents[index].key {
             DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
             _ => None,
@@ -1015,6 +1037,7 @@ impl App {
                 } else if let Some(formula) = document.formula.as_mut() {
                     crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
                 }
+                self.schedule_sim_run(ui, &doc_key);
                 status::set_message(
                     ui,
                     self.status,
@@ -1177,6 +1200,9 @@ impl App {
             status::set_message(ui, self.status, message);
         }
         self.refresh_fields_for_doc(ui, key);
+        if ok {
+            self.schedule_sim_run(ui, key);
+        }
         ok
     }
 
@@ -1479,7 +1505,10 @@ impl App {
                 command,
                 coalesce,
             } => match self.execute_command(ui, &doc, command, coalesce) {
-                Ok(()) => self.refresh_fields_for_doc(ui, &doc),
+                Ok(()) => {
+                    self.refresh_fields_for_doc(ui, &doc);
+                    self.schedule_sim_run(ui, &doc);
+                }
                 Err(error) => status::set_message(ui, self.status, error),
             },
         }

@@ -29,7 +29,7 @@ use eostudio_core::schema::{FieldRef, Role};
 use crate::app::App;
 use crate::documents::{DocKey, Document};
 use crate::editor::record::{self, FieldBinding};
-use crate::msg::{EditorMsg, FormulaMsg, FormulaPick, Msg, RefMsg};
+use crate::msg::{EditorMsg, FormulaPick, Msg, RefMsg, SimMsg};
 use crate::shell::status;
 
 const NAME_X: i32 = 20;
@@ -865,10 +865,10 @@ impl App {
                 };
                 if let Some(pick) = session.formula_pick {
                     let key = entry.key.clone();
-                    self.handle_formula_message(
+                    self.handle_sim_message(
                         ui,
-                        FormulaMsg::Picked {
-                            doc: session.doc,
+                        SimMsg::Picked {
+                            owner: session.doc,
                             pick,
                             key,
                         },

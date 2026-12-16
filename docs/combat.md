@@ -439,6 +439,27 @@ Progression mechanics:
   eo-verity's `Player_TryLevelUp` path (contrast EOSERV's `MaxExp` default 2,000,000,000,
   `T/eoserv_config.cpp:145`). (**Verified** absence of clamp in the cited original path.)
 
+### 1.7 Simulator "Auto stats" rule (EO Studio)
+
+The original server has no automatic stat allocation; the simulator therefore uses an
+EO Studio rule for its **Auto stats** checkbox. Auto stats sets the six displayed stat
+values to the class record's base stats (`classes.toml` `str`, `intl`, `wis`, `agi`, `con`,
+`cha`) plus **3 stat points for each level from 2 to L**, i.e. `3 * max(0, L - 1)` points
+(levels 0 and 1 add no points). Points are assigned one at a time round-robin in the class
+stat group's main-stat order:
+
+| `stat_group` | Main stats (round-robin order) |
+|---|---|
+| 0 (Melee), 1 (Rogue), 3 (Archer) | STR, AGI, CON |
+| 2 (Magic) | INT, WIS, AGI, CON |
+| anything else (Peasant/unknown) | STR, INT, WIS, AGI, CON, CHA |
+
+The main stats are the stats each group's class-derived formulas read (§1.3). The simulator
+treats the six values as the character's base stats including the class contribution:
+because `Character::build` adds the class stats itself, the simulator subtracts the class's
+base stats before building, so effective stats equal the displayed base stats plus equipment
+bonuses. Unticking Auto stats keeps the computed values as editable manual base stats.
+
 ## 2. Player vs NPC and NPC vs player melee
 
 ### 2.1 Two percentage helpers: hit rate and armor penetration
