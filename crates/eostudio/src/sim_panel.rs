@@ -722,8 +722,8 @@ fn add_sim_widgets(
     let result_grid = ui.add(
         group,
         Grid::new()
-            .column(GridColumn::new("Result").width(112).read_only())
-            .column(GridColumn::new("Value").width(142).read_only())
+            .column(GridColumn::new("Result").width(134).read_only())
+            .column(GridColumn::new("Value").width(124).read_only())
             .row_select(false)
             .indicator(false)
             .row_height(16)
@@ -845,6 +845,7 @@ fn add_sim_widgets(
 /// columns and wrap the controls, and short documents scroll.
 pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, height: i32) {
     const MARGIN: i32 = 10;
+    const TOP_MARGIN: i32 = 24;
     const GAP: i32 = 14;
     const HEADER_H: i32 = 16;
     const HEADER_STEP: i32 = 19;
@@ -854,7 +855,7 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
     let avail_w = width.max(340);
     let avail_h = height.max(240);
     let inner_w = (avail_w - 2 * MARGIN).max(300);
-    let inner_h = (avail_h - 2 * MARGIN).max(180);
+    let inner_h = (avail_h - TOP_MARGIN - MARGIN).max(160);
     let two_cols = inner_w >= 560;
     let col_w = if two_cols {
         (inner_w - GAP) / 2
@@ -862,8 +863,8 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
         inner_w
     };
     let left_x = MARGIN;
-    let mut left_y = MARGIN;
-    let mut right_y = MARGIN;
+    let mut left_y = TOP_MARGIN;
+    let mut right_y = TOP_MARGIN;
 
     for label in [
         panel.attacker_label,
@@ -979,7 +980,7 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
     };
     ui[panel.results_label].set_bounds(MARGIN, results_top, inner_w, HEADER_H);
     let content_y = results_top + HEADER_STEP + 4;
-    let viewport_bottom = MARGIN + inner_h;
+    let viewport_bottom = TOP_MARGIN + inner_h;
     let two_results = inner_w >= 520;
     let results_h = if two_results {
         (viewport_bottom - content_y).max(MIN_RESULTS_H)
@@ -991,6 +992,33 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
     } else {
         inner_w
     };
+    let grid_border = ui.theme_metrics().field_border.max(0) * 2;
+    let cells_w = (grid_w - grid_border).max(120);
+    let result_labels = [
+        "Result",
+        "Value",
+        "Hit chance",
+        "Damage min/avg/max",
+        "Hits / time to kill",
+        "Hits / time to die",
+        "Bonus rate / kills",
+        "XP per kill",
+        "Target HP",
+        "Healed / over-heal",
+        "TP cost",
+        "Mode",
+        "Target",
+    ];
+    let result_text_w = result_labels
+        .iter()
+        .map(|label| ui.text_size(label, false).width)
+        .max()
+        .unwrap_or(0);
+    // Grid cells pad 4 px on each side; keep the label column fully readable
+    // and let the value column take the rest of the list's client width.
+    let result_col_w = (result_text_w + 12).clamp(96, (cells_w - 70).max(80));
+    ui[panel.result_grid].set_column_width(0, result_col_w);
+    ui[panel.result_grid].set_column_width(1, (cells_w - result_col_w).max(60));
     ui[panel.result_grid].set_bounds(MARGIN, content_y, grid_w, results_h);
     let hist_x = if two_results {
         MARGIN + grid_w + GAP
