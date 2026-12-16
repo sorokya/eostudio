@@ -73,6 +73,8 @@ pub struct App {
     pub(crate) open_dialog: bool,
     pub(crate) open_dialog_path: String,
     pub(crate) ref_ui: RefUi,
+    /// The document waiting for the answer to its "Save changes?" prompt.
+    pub(crate) pending_close: Option<DocKey>,
 }
 
 impl Application for App {
@@ -92,6 +94,7 @@ impl Application for App {
             .icon(art::app_icon())
             .size(WINDOW_WIDTH, WINDOW_HEIGHT)
             .menu(menus::main_menu(&settings.recent_projects, &[]))
+            .accelerators_first(true)
             .on_key(project_tree::form_key)
             .on_context_menu(project_tree::form_context_menu)
             .on_close(Msg::Menu(MenuMsg::Exit));
@@ -101,7 +104,7 @@ impl Application for App {
         let ref_picker = form.add(ref_field::picker_widget());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
-        let tree = ProjectTreeState::new(chrome.project_body, chrome.project_filter);
+        let tree = ProjectTreeState::new(chrome.project_filter);
         let problems_list = chrome.problems_list;
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
         let goto_pick = form.add(goto::build_pick_list());
@@ -132,6 +135,7 @@ impl Application for App {
             open_dialog: false,
             open_dialog_path: String::new(),
             ref_ui: RefUi::new(ref_picker),
+            pending_close: None,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -184,7 +188,9 @@ impl App {
             }
             MenuMsg::OpenProject => self.show_open_dialog(ui),
             MenuMsg::OpenRecent(path) => self.open_project(ui, path),
-            MenuMsg::Save => self.save_project(ui),
+            MenuMsg::Save => {
+                self.save_project(ui);
+            }
             MenuMsg::CloseProject => self.close_project(ui),
             MenuMsg::Exit => self.exit(ui),
             MenuMsg::Undo => self.undo_redo(ui, true),
@@ -203,17 +209,7 @@ impl App {
 
     fn handle_dock(&mut self, ui: &mut Ui<Msg>, message: DockMsg) {
         match message {
-            DockMsg::Close(id) => {
-                if let Some(document) = self
-                    .documents
-                    .iter_mut()
-                    .find(|document| document.key.panel_id() == id)
-                {
-                    document.open = false;
-                    self.refresh_window_menu(ui);
-                }
-                self.refresh_view_checks(ui);
-            }
+            DockMsg::CloseRequested(id) => self.request_close_panel(ui, &id),
             DockMsg::Activate(id) => {
                 if let Some(key) = self
                     .documents
@@ -233,6 +229,129 @@ impl App {
                 let _ = order;
                 self.persist_layout(ui);
             }
+        }
+    }
+
+    /// Handles a user close request from the dock: documents ask before discarding a
+    /// dirty record; tool panels still hide so View can restore them.
+    fn request_close_panel(&mut self, ui: &mut Ui<Msg>, id: &str) {
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key.panel_id() == id)
+        {
+            let key = self.documents[index].key.clone();
+            if self.documents[index].dirty {
+                let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
+                self.pending_close = Some(key);
+                ui.message_box(
+                    self.form,
+                    &format!("Save changes to {title}?"),
+                    "EO Studio",
+                    MessageIcon::Question,
+                    MessageButtons::YesNoCancel,
+                    |result| Msg::Document(DocumentMsg::ClosePromptResult(result)),
+                );
+            } else {
+                self.close_document_now(ui, &key);
+            }
+            return;
+        }
+        let panel = match id {
+            dock::PROJECT_ID => Some(self.project_panel),
+            dock::PROBLEMS_ID => Some(self.problems_panel),
+            dock::OUTPUT_ID => Some(self.output_panel),
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            ui.close_panel(panel);
+            self.refresh_view_checks(ui);
+            self.persist_layout(ui);
+        }
+    }
+
+    /// Destroys one document panel; reopening the record builds it fresh.
+    fn close_document_now(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        {
+            let document = self.documents.remove(index);
+            ui.remove_panel(document.panel);
+        }
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        self.persist_layout(ui);
+    }
+
+    fn finish_close_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(key) = self.pending_close.take() else {
+            return;
+        };
+        match result {
+            ModalResult::Yes => {
+                if self.save_project(ui) {
+                    self.close_document_now(ui, &key);
+                }
+            }
+            ModalResult::No => {
+                self.revert_document(ui, &key);
+                self.close_document_now(ui, &key);
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves the document's undo cursor back to its save point, reverting its edits.
+    fn revert_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return;
+        };
+        let changed = match &self.documents[index].key {
+            DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
+            _ => None,
+        };
+        let mut error = None;
+        {
+            let Some(open) = self.open.as_mut() else {
+                return;
+            };
+            let document = &mut self.documents[index];
+            let target_cursor = document.save_cursor;
+            while !document.undo.is_clean_at(document.save_point) {
+                let cursor = document.undo.cursor();
+                let step = if cursor > target_cursor {
+                    document.undo.undo(&mut open.project, &mut open.refs)
+                } else if cursor < target_cursor {
+                    document.undo.redo(&mut open.project, &mut open.refs)
+                } else {
+                    break;
+                };
+                match step {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(failure) => {
+                        error = Some(failure.to_string());
+                        break;
+                    }
+                }
+            }
+            document.dirty = !document.undo.is_clean_at(document.save_point);
+            let panel = document.panel;
+            let dirty = document.dirty;
+            ui.set_panel_dirty(panel, dirty);
+        }
+        if let Some(error) = error {
+            status::set_message(ui, self.status, format!("Revert failed: {error}"));
+        }
+        if let Some(changed) = changed {
+            self.schedule_validation(ui, Some(changed), false);
         }
     }
 
@@ -273,6 +392,7 @@ impl App {
             DocumentMsg::Open(key) => self.open_document(key, ui),
             DocumentMsg::Activate(key) => self.activate_document(ui, &key),
             DocumentMsg::CloseAll => self.close_all_documents(ui),
+            DocumentMsg::ClosePromptResult(result) => self.finish_close_prompt(ui, result),
         }
     }
 
@@ -423,10 +543,10 @@ impl App {
         );
     }
 
-    fn save_project(&mut self, ui: &mut Ui<Msg>) {
+    fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
         let result = {
             let Some(open) = self.open.as_mut() else {
-                return;
+                return false;
             };
             let root = open.path.to_string_lossy().into_owned();
             open.project
@@ -437,6 +557,7 @@ impl App {
             Ok(()) => {
                 for document in &mut self.documents {
                     document.save_point = document.undo.save_point();
+                    document.save_cursor = document.undo.cursor();
                     document.dirty = false;
                     let panel = document.panel;
                     ui.set_panel_dirty(panel, false);
@@ -446,6 +567,7 @@ impl App {
                 self.refresh_commands(ui);
                 self.sync_caption(ui);
                 self.schedule_validation(ui, None, true);
+                true
             }
             Err(error) => {
                 status::set_message(ui, self.status, "Save failed");
@@ -459,6 +581,7 @@ impl App {
                     MessageButtons::Ok,
                     |_| Msg::Help(HelpMsg::MessageBoxClosed),
                 );
+                false
             }
         }
     }
@@ -490,14 +613,7 @@ impl App {
     pub fn open_document(&mut self, key: DocKey, ui: &mut Ui<Msg>) {
         if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
             let panel = self.documents[index].panel;
-            if self.documents[index].open {
-                ui.activate_panel(panel);
-            } else {
-                ui.show_panel(panel);
-                ui.activate_panel(panel);
-                self.documents[index].open = true;
-                self.refresh_window_menu(ui);
-            }
+            ui.activate_panel(panel);
             self.focus_document(ui, &key);
             self.refresh_commands(ui);
             return;
@@ -554,11 +670,6 @@ impl App {
             return;
         };
         let panel = self.documents[index].panel;
-        if !self.documents[index].open {
-            ui.show_panel(panel);
-            self.documents[index].open = true;
-            self.refresh_window_menu(ui);
-        }
         ui.activate_panel(panel);
         self.focus_document(ui, key);
         self.refresh_commands(ui);
@@ -579,24 +690,37 @@ impl App {
     }
 
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {
-        for document in &mut self.documents {
-            if document.open {
-                ui.close_panel(document.panel);
-                document.open = false;
+        let mut prompted = false;
+        while !self.documents.is_empty() {
+            if self.documents[0].dirty {
+                let id = self.documents[0].key.panel_id();
+                self.request_close_panel(ui, &id);
+                prompted = true;
+                break;
             }
+            let document = self.documents.remove(0);
+            ui.remove_panel(document.panel);
         }
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
-        status::set_message(ui, self.status, "Closed all documents");
+        self.sync_caption(ui);
+        status::set_message(
+            ui,
+            self.status,
+            if prompted {
+                "Close requested"
+            } else {
+                "Closed all documents"
+            },
+        );
     }
 
     fn discard_documents(&mut self, ui: &mut Ui<Msg>) {
-        for document in &self.documents {
-            if document.open {
-                ui.close_panel(document.panel);
-            }
+        self.pending_close = None;
+        let documents = std::mem::take(&mut self.documents);
+        for document in documents {
+            ui.remove_panel(document.panel);
         }
-        self.documents.clear();
     }
 
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {

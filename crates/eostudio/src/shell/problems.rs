@@ -240,24 +240,28 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         row,
         Button::new("Errors (0)")
             .image(severity_image(Severity::Error))
+            .toggle(true)
+            .checked(true)
             .bounds(4, 3, 140, 23)
-            .on_click(Msg::Problems(ProblemsMsg::ToggleSeverity(Severity::Error))),
+            .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Error, on))),
     );
     let warning_button = ui.add(
         row,
         Button::new("Warnings (0)")
             .image(severity_image(Severity::Warning))
+            .toggle(true)
+            .checked(true)
             .bounds(148, 3, 140, 23)
-            .on_click(Msg::Problems(ProblemsMsg::ToggleSeverity(
-                Severity::Warning,
-            ))),
+            .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Warning, on))),
     );
     let info_button = ui.add(
         row,
         Button::new("Info (0)")
             .image(severity_image(Severity::Info))
+            .toggle(true)
+            .checked(true)
             .bounds(292, 3, 120, 23)
-            .on_click(Msg::Problems(ProblemsMsg::ToggleSeverity(Severity::Info))),
+            .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Info, on))),
     );
     let list = ui.add(
         body,
@@ -480,9 +484,8 @@ impl App {
                     self.log_output(ui, message);
                 }
             }
-            ProblemsMsg::ToggleSeverity(severity) => {
-                let enabled = self.problem_state.severity_enabled(severity);
-                self.problem_state.set_severity_enabled(severity, !enabled);
+            ProblemsMsg::SetSeverity(severity, enabled) => {
+                self.problem_state.set_severity_enabled(severity, enabled);
                 self.refresh_problems_view(ui);
             }
             ProblemsMsg::SortBy(column) => {
@@ -646,19 +649,15 @@ impl App {
 
     fn refresh_problem_buttons(&mut self, ui: &mut Ui<Msg>) {
         let (errors, warnings, infos) = counts(&self.problem_state.all);
-        let marker = |enabled: bool| if enabled { "[x]" } else { "[ ]" };
-        let error_caption = format!(
-            "{} Errors ({errors})",
-            marker(self.problem_state.show_error)
-        );
-        let warning_caption = format!(
-            "{} Warnings ({warnings})",
-            marker(self.problem_state.show_warning)
-        );
-        let info_caption = format!("{} Info ({infos})", marker(self.problem_state.show_info));
-        ui[self.problem_state.error_button].set_caption(error_caption);
-        ui[self.problem_state.warning_button].set_caption(warning_caption);
-        ui[self.problem_state.info_button].set_caption(info_caption);
+        let error_button = self.problem_state.error_button;
+        ui[error_button].set_caption(format!("Errors ({errors})"));
+        ui[error_button].set_checked(self.problem_state.show_error);
+        let warning_button = self.problem_state.warning_button;
+        ui[warning_button].set_caption(format!("Warnings ({warnings})"));
+        ui[warning_button].set_checked(self.problem_state.show_warning);
+        let info_button = self.problem_state.info_button;
+        ui[info_button].set_caption(format!("Info ({infos})"));
+        ui[info_button].set_checked(self.problem_state.show_info);
     }
 
     fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {

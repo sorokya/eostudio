@@ -2,8 +2,8 @@
 //! document area.
 
 use bevel::{
-    Align, Button, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit,
-    FormBuilder, Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
+    Align, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit, FormBuilder,
+    Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
 };
 
 use crate::msg::{DockMsg, Msg, TreeMsg};
@@ -20,7 +20,6 @@ pub struct DockChrome {
     pub project_panel: Handle<DockPanel>,
     pub problems_panel: Handle<DockPanel>,
     pub output_panel: Handle<DockPanel>,
-    pub project_body: Handle<Panel>,
     pub project_filter: Handle<Edit<Msg>>,
     pub project_tree: Handle<TreeView<Msg>>,
     pub problems_list: Handle<ListView<Msg>>,
@@ -43,7 +42,7 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
             .tab_close_buttons(true)
             .middle_click_closes(true)
             .active_files_menu(true)
-            .on_close(|id| Msg::Dock(DockMsg::Close(id.to_owned())))
+            .on_close_requested(|id| Msg::Dock(DockMsg::CloseRequested(id.to_owned())))
             .on_activate(|id| Msg::Dock(DockMsg::Activate(id.to_owned())))
             .on_state_changed(|id, state| Msg::Dock(DockMsg::StateChanged(id.to_owned(), state)))
             .on_layout_changed(|| Msg::Dock(DockMsg::LayoutChanged))
@@ -65,18 +64,8 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         project_body,
         Edit::new("")
             .align(Align::Top)
-            .on_change(|text| Msg::Tree(TreeMsg::FilterChanged(text))),
-    );
-    // bevel's keyboard handling swallows plain Esc before widgets or the form handler
-    // (keyboard.rs:161-167). A zero-sized, non-tab-stop cancel button is the only public
-    // hook that receives Esc; it clears the filter (`docs/bevel-gaps.md`).
-    form.add_to(
-        project_body,
-        Button::<Msg>::new("")
-            .cancel(true)
-            .tab_stop(false)
-            .bounds(0, 0, 0, 0)
-            .on_click(Msg::Tree(TreeMsg::Escape)),
+            .on_change(|text| Msg::Tree(TreeMsg::FilterChanged(text)))
+            .on_escape(Msg::Tree(TreeMsg::Escape)),
     );
     let project_tree = form.add_to(project_body, project_tree::initial_tree());
     project_tree::show_no_project(form.ui(), project_tree);
@@ -111,7 +100,6 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         project_panel,
         problems_panel,
         output_panel,
-        project_body,
         project_filter,
         project_tree,
         problems_list,

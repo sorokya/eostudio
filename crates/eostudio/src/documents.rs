@@ -44,6 +44,8 @@ pub struct Document {
     pub undo: UndoStack,
     /// The history position last saved.
     pub save_point: SavePoint,
+    /// The undo cursor at the save point, so "No" can move back to it.
+    pub save_cursor: usize,
     /// The generated editor for a record document; placeholder documents have none.
     pub editor: Option<RecordEditor>,
 }
@@ -59,6 +61,7 @@ impl Document {
             dirty: false,
             undo,
             save_point,
+            save_cursor: 0,
             editor,
         }
     }
