@@ -2537,8 +2537,8 @@ fn ref_field_polymorphic_switches_tables_with_discriminator() {
         "project load did not deliver a message"
     );
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    select_doc_tab(&mut h, &doc, "Associations");
-    let scroll = doc_tab_scroll(&h, &doc, "Associations");
+    select_doc_tab(&mut h, &doc, "General");
+    let scroll = doc_tab_scroll(&h, &doc, "General");
 
     // Shop discriminator selects the shops table.
     h.send(Msg::Editor(EditorMsg::Enum {
@@ -5766,20 +5766,36 @@ fn npc_preview_updates_on_graphic_edit_and_undo() {
         let viewport = npc.viewport;
         let scene = h.ui()[viewport].renderer().scene();
         assert!(!scene.sprites.is_empty(), "NPC preview has a sprite");
-        (viewport, scene.sprites[0].src)
+        let npc_src = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == 21)
+            .expect("NPC sprite in preview")
+            .src;
+        (viewport, npc_src)
     };
     assert_eq!(
         initial_src,
         BitmapRef::new(21, (40 * old_graphic + 61) as u32)
     );
 
+    let npc_preview_src = |h: &mut Harness<App>| {
+        h.ui()[preview_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == 21)
+            .expect("NPC sprite in preview")
+            .src
+    };
     // Direction buttons rotate the sprite to the back sheet.
     h.send(Msg::Preview(PreviewMsg::NpcDirection {
         doc: doc.clone(),
         direction: Direction::Left,
     }));
     assert_eq!(
-        h.ui()[preview_viewport].renderer().scene().sprites[0].src,
+        npc_preview_src(&mut h),
         BitmapRef::new(21, (40 * old_graphic + 63) as u32)
     );
     h.send(Msg::Preview(PreviewMsg::NpcDirection {
@@ -5794,7 +5810,7 @@ fn npc_preview_updates_on_graphic_edit_and_undo() {
         value: new_graphic,
     }));
     assert_eq!(
-        h.ui()[preview_viewport].renderer().scene().sprites[0].src,
+        npc_preview_src(&mut h),
         BitmapRef::new(21, (40 * new_graphic + 61) as u32)
     );
     assert!(matches!(
@@ -5816,7 +5832,7 @@ fn npc_preview_updates_on_graphic_edit_and_undo() {
         assert_eq!(record.get("graphic_id"), Some(&Value::Int(old_graphic)));
     }
     assert_eq!(
-        h.ui()[preview_viewport].renderer().scene().sprites[0].src,
+        npc_preview_src(&mut h),
         BitmapRef::new(21, (40 * old_graphic + 61) as u32)
     );
 
@@ -6797,8 +6813,8 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         );
     }
 
-    // 6. Item preview: inventory grid cells match the item size, iso ground
-    // and pillow scenes are present.
+    // 6. Item preview: inventory grid cells match the item size and the iso
+    // ground scene is present.
     let sized_item = project
         .tables
         .get("items")
@@ -6829,7 +6845,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     };
     h.send(Msg::Document(DocumentMsg::Open(sized_doc.clone())));
     h.render();
-    let (size, icon_viewport, ground_viewport, pillow_viewport, item_graphic) = {
+    let (size, icon_viewport, ground_viewport, item_graphic) = {
         let index = doc_index(&h, &sized_doc);
         let editor = h.app().documents[index].editor.as_ref().expect("editor");
         let RecordPreview::Item(item) = editor.preview.as_ref().expect("item preview") else {
@@ -6839,7 +6855,6 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
             item.state.borrow().size,
             item.icon_viewport,
             item.ground_viewport,
-            item.pillow_viewport,
             item.state.borrow().graphic,
         )
     };
@@ -6876,16 +6891,15 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         ground_scene
             .sprites
             .iter()
-            .any(|sprite| sprite.src.gfx == 3 && (101..=110).contains(&sprite.src.id)),
-        "ground tile present"
+            .any(|sprite| sprite.src.gfx == 3 && sprite.src.id >= 101),
+        "real ground tile present"
     );
-    let pillow_scene = h.ui()[pillow_viewport].renderer().scene().clone();
     assert!(
-        pillow_scene
+        !ground_scene
             .sprites
             .iter()
             .any(|sprite| sprite.src == BitmapRef::new(3, 100)),
-        "pillow sprite present"
+        "the pillow resource is not a ground tile"
     );
     h.render()
         .save_png(&scratch.join("f4-item-preview.png"))
@@ -8591,4 +8605,773 @@ fn m46_g1_character_bodies_and_screenshot() {
     assert_iso_fills_view(&bodies_scene, &source, "Character Bodies");
     assert_character_on_centre_tile(&bodies_scene, &source, Some(ground), "Character Bodies");
     save_app_screenshot(&mut h, "m46-g1-bodies.png");
+}
+
+// ---------------------------------------------------------------------------
+// M4.6 R1: record editor fixes
+// ---------------------------------------------------------------------------
+
+fn m46_item_for_screenshot(project: &Project) -> Key {
+    if let Some(items) = project.tables.get("items") {
+        for (key, record) in items {
+            if matches!(record.get("type"), Some(Value::Enum(variant)) if variant == "Weapon")
+                && matches!(record.get("graphic_id"), Some(Value::Int(value)) if *value > 0)
+                && matches!(record.get("name"), Some(Value::Str(name)) if !name.trim().is_empty())
+            {
+                return key.clone();
+            }
+        }
+    }
+    item_for_ref_test(project)
+}
+
+fn m46_npc_with_graphic(project: &Project, graphic: i64) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    npcs.iter().find_map(|(key, record)| {
+        matches!(record.get("graphic_id"), Some(Value::Int(value)) if *value == graphic)
+            .then(|| key.clone())
+    })
+}
+
+#[test]
+fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m46_r1_record_editor_layout: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m46_r1_record_editor_layout: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-r1-layout");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = m46_item_for_screenshot(&initial_project);
+    let npc_key = npc_with_drops(&initial_project)
+        .or_else(|| {
+            initial_project
+                .tables
+                .get("npcs")
+                .and_then(|npcs| npcs.keys().next().cloned())
+        })
+        .expect("an NPC");
+    let spell_key = initial_project
+        .tables
+        .get("spells")
+        .and_then(|spells| spells.keys().next().cloned())
+        .expect("a spell");
+    let class_key = initial_project
+        .tables
+        .get("classes")
+        .and_then(|classes| classes.keys().next().cloned())
+        .expect("a class");
+    let shop_key = initial_project
+        .tables
+        .get("shops")
+        .and_then(|shops| {
+            shops
+                .iter()
+                .find(|(_, record)| {
+                    matches!(record.get("crafts"), Some(Value::List(rows)) if !rows.is_empty())
+                })
+                .map(|(key, _)| key)
+                .or_else(|| shops.keys().next())
+        })
+        .cloned()
+        .expect("a shop");
+    let documents = [
+        ("items", item_key),
+        ("npcs", npc_key),
+        ("spells", spell_key),
+        ("classes", class_key),
+        ("shops", shop_key),
+    ];
+    for (width, height) in [(1100, 720), (1280, 800), (900, 700)] {
+        let _hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        while h.app().open.is_none() {
+            assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+        }
+        for (table, key) in &documents {
+            let doc = DocKey::Record {
+                table: (*table).to_owned(),
+                key: key.clone(),
+            };
+            h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+            let _ = h.render();
+            let _ = h.render();
+            let captions = {
+                let editor = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .expect("record editor");
+                editor.tab_captions()
+            };
+            for caption in &captions {
+                select_doc_tab(&mut h, &doc, caption);
+                let editor = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .expect("record editor")
+                    .clone();
+                let scroll_height = h
+                    .widget_rect(editor.scroll)
+                    .map(|rect| rect.height)
+                    .unwrap_or(0);
+                assert!(
+                    scroll_height > 40,
+                    "{table} {key} at {width}x{height}, tab {caption:?} lost its visible page area: {scroll_height}"
+                );
+                let violations = editor.layout_violations(h.ui(), 4);
+                assert!(
+                    violations.is_empty(),
+                    "{table} {key} at {width}x{height}, tab {caption:?} has layout violations: {violations:#?}"
+                );
+                let readability = editor.readability_violations(h.ui(), 120);
+                assert!(
+                    readability.is_empty(),
+                    "{table} {key} at {width}x{height}, tab {caption:?} readability violations: {readability:#?}"
+                );
+                let record_rect = h
+                    .widget_rect(editor.record_group())
+                    .expect("Record group visible");
+                assert!(
+                    record_rect.width >= 280,
+                    "{table} {key} at {width}x{height}: Record group {} px, minimum 280 px",
+                    record_rect.width
+                );
+            }
+            if *table == "items" {
+                // The remaining item previews reflow with no gap between them,
+                // and the Pillow preview controls are gone.
+                let editor = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .expect("item editor")
+                    .clone();
+                let RecordPreview::Item(preview) = editor.preview.as_ref().expect("item preview")
+                else {
+                    panic!("item preview");
+                };
+                let (inventory, ground, character, directions) = (
+                    preview.icon_viewport,
+                    preview.ground_viewport,
+                    preview.character_viewport,
+                    preview.direction_buttons,
+                );
+                let inventory_rect = h.widget_rect(inventory).expect("inventory preview");
+                let ground_rect = h.widget_rect(ground).expect("ground preview");
+                let character_rect = h.widget_rect(character).expect("equipment preview");
+                let direction_rect = h.widget_rect(directions[0]).expect("direction button");
+                assert!(
+                    ground_rect.x >= inventory_rect.right()
+                        && ground_rect.x - inventory_rect.right() <= 16,
+                    "inventory -> ground gap: {inventory_rect:?} -> {ground_rect:?}"
+                );
+                assert!(
+                    character_rect.x >= ground_rect.right()
+                        && character_rect.x - ground_rect.right() <= 16,
+                    "ground -> equipment gap: {ground_rect:?} -> {character_rect:?}"
+                );
+                assert!(
+                    direction_rect.x >= character_rect.right()
+                        && direction_rect.x - character_rect.right() <= 16,
+                    "equipment -> direction gap: {character_rect:?} -> {direction_rect:?}"
+                );
+                let ground_scene = h.ui()[ground].renderer().scene().clone();
+                assert!(
+                    !ground_scene
+                        .sprites
+                        .iter()
+                        .any(|sprite| sprite.src == BitmapRef::new(3, 100)),
+                    "the item ground preview never uses the pillow resource 100"
+                );
+                let source = h.app().bitmaps.clone().expect("bitmap source");
+                let tile_sprite = ground_scene
+                    .sprites
+                    .iter()
+                    .find(|sprite| sprite.src.gfx == 3)
+                    .expect("item ground tile sprite");
+                assert_eq!(
+                    source.size(tile_sprite.src),
+                    Some((64, 32)),
+                    "the item preview uses a single-frame ground tile, not an animated sheet"
+                );
+                assert_eq!(
+                    tile_sprite.dst,
+                    eostudio_render::ActorPreview::new(140, 96).anchor,
+                    "the ground tile is drawn on the centre tile"
+                );
+                assert!(
+                    source.pixels(tile_sprite.src).is_some_and(|image| {
+                        image
+                            .pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+                    }),
+                    "the ground tile is a real non-black tile"
+                );
+                let record_rect = h
+                    .widget_rect(editor.record_group())
+                    .expect("Record group visible");
+                if width == 900 {
+                    let preview_rect = h
+                        .widget_rect(editor.preview.as_ref().expect("item preview").group())
+                        .expect("preview group visible");
+                    assert!(
+                        record_rect.y >= preview_rect.bottom(),
+                        "at 900 px the Record group stacks under the preview: {record_rect:?} vs {preview_rect:?}"
+                    );
+                    assert!(
+                        record_rect.width >= 600,
+                        "stacked Record group uses the full width: {record_rect:?}"
+                    );
+                } else {
+                    let preview_rect = h
+                        .widget_rect(editor.preview.as_ref().expect("item preview").group())
+                        .expect("preview group visible");
+                    assert!(
+                        record_rect.x >= preview_rect.right(),
+                        "at {width} px the Record group sits beside the preview: {record_rect:?} vs {preview_rect:?}"
+                    );
+                }
+                select_doc_tab(&mut h, &doc, "General");
+                let (name_widget, scroll) = {
+                    let editor = h
+                        .app()
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_ref())
+                        .expect("item editor");
+                    let name = match editor.fields.get(&FieldPath::new("name")) {
+                        Some(FieldBinding::Str { widget }) => *widget,
+                        other => panic!("item name binding: {other:?}"),
+                    };
+                    (name, editor.scroll)
+                };
+                focus_with_tab(&mut h, name_widget);
+                h.ui()[scroll].scroll_to(Point::new(0, 0));
+                let _ = h.render();
+                if width == 1100 {
+                    save_app_screenshot(&mut h, "m46-r1-item-1100.png");
+                } else if width == 900 {
+                    save_app_screenshot(&mut h, "m46-r1-item-900.png");
+                }
+            }
+            if *table == "npcs" && width == 900 {
+                select_doc_tab(&mut h, &doc, "General");
+                let scroll = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .expect("NPC editor")
+                    .scroll;
+                h.ui()[scroll].scroll_to(Point::new(0, 0));
+                let _ = h.render();
+                save_app_screenshot(&mut h, "m46-r1-npc-900.png");
+            }
+        }
+    }
+}
+
+#[test]
+fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m46_r1_npc_preview: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m46_r1_npc_preview: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-r1-npc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = m46_npc_with_graphic(&initial_project, 91).expect("NPC graphic 91");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let viewport = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
+            panic!("NPC preview");
+        };
+        assert_eq!(preview.state.borrow().graphic, 91);
+        preview.viewport
+    };
+    let scene = h.ui()[viewport].renderer().scene().clone();
+    assert!(!scene.lines.is_empty(), "NPC preview has iso grid lines");
+    let stage = eostudio_render::ActorPreview::new(150, 150);
+    let tile = crate::editor::preview::preview_ground_tile(&project, &source)
+        .expect("a ground tile for the NPC preview");
+    assert_ne!(tile, BitmapRef::new(3, 100));
+    assert_eq!(
+        source.size(tile),
+        Some((64, 32)),
+        "the NPC preview picks a single-frame ground tile, not an animated sheet"
+    );
+    assert!(
+        source.pixels(tile).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        }),
+        "the NPC ground tile has visible non-black pixels"
+    );
+    let tile_sprite = scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src == tile)
+        .expect("real ground tile sprite");
+    assert_eq!(
+        tile_sprite.dst, stage.anchor,
+        "ground tile is at the centre-tile anchor"
+    );
+    let expected_npc = eostudio_render::npc_sprites(
+        91,
+        Direction::Down,
+        eostudio_render::NpcAction::Stand,
+        0,
+        stage.anchor,
+        None,
+        &source,
+    );
+    assert!(!expected_npc.is_empty(), "NPC graphic 91 has sprites");
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 21 && sprite.dst == expected_npc[0].dst),
+        "NPC sprite is anchored on the centre tile as the map renderer places it"
+    );
+    let visible = scene.sprites.iter().any(|sprite| {
+        source.pixels(sprite.src).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        })
+    });
+    assert!(visible, "NPC preview shows visible art");
+    save_app_screenshot(&mut h, "m46-r1-npc.png");
+}
+
+#[test]
+fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
+    let _guard = lock();
+    for preset in ["0.3.x", "0.0.28"] {
+        let schema =
+            eostudio_core::schema::presets::load_table(preset, "npcs").expect("NPC preset schema");
+        for field_name in ["boss", "child"] {
+            let field = schema.field(field_name).expect(field_name);
+            assert_eq!(
+                field.hints.widget.as_deref(),
+                Some("checkbox"),
+                "{preset} {field_name} uses the checkbox widget"
+            );
+            assert!(matches!(
+                field.ty,
+                eostudio_core::schema::FieldType::Int { .. }
+            ));
+            assert_eq!(field.hints.tab.as_deref(), Some("General"));
+        }
+        let type_field = schema.field("type").expect("type");
+        let behavior = schema.field("behavior_id").expect("behavior_id");
+        assert_eq!(type_field.hints.group.as_deref(), Some("General"));
+        assert_eq!(type_field.hints.tab.as_deref(), Some("General"));
+        assert_eq!(behavior.hints.group.as_deref(), Some("General"));
+        assert_eq!(behavior.hints.tab.as_deref(), Some("General"));
+        let mut general: Vec<(i64, &str)> = schema
+            .fields
+            .iter()
+            .filter(|field| field.hints.tab.as_deref() == Some("General"))
+            .map(|field| (field.hints.order.unwrap_or(i64::MAX), field.name.as_str()))
+            .collect();
+        general.sort();
+        assert_eq!(
+            &general[..2],
+            &[(3, "type"), (4, "behavior_id")],
+            "{preset} type and behaviour id are together at the top of General"
+        );
+    }
+
+    let temp = TempDir::new("m46-r1-checkbox");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "Checkbox Test", "0.3.x").expect("preset");
+    let schema = project.schema("npcs").expect("npcs schema").clone();
+    let mut record = eostudio_core::project::blank_record(&schema);
+    record.insert("name".into(), Value::Str("Boss Test".into()));
+    record.insert("graphic_id".into(), Value::Int(1));
+    record.insert("boss".into(), Value::Int(2));
+    record.insert("child".into(), Value::Int(1));
+    let key = Key::new("boss_test").expect("key");
+    project.insert_record("npcs", key.clone(), record.clone());
+    project.save(&NativeFs, &root).expect("save project");
+    let toml = record_to_toml(&schema, &record, &[]);
+    assert!(toml.contains("boss = 2"), "{toml}");
+    let (parsed, _) =
+        eostudio_core::record::toml::record_from_toml(&schema, &toml, &[]).expect("parse record");
+    assert_eq!(parsed["boss"], Value::Int(2));
+    assert_eq!(parsed["child"], Value::Int(1));
+    assert_eq!(record_to_toml(&schema, &parsed, &[]), toml);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let (boss_widget, child_widget, field_order) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        let boss = match editor.fields.get(&FieldPath::new("boss")) {
+            Some(FieldBinding::Checkbox { widget }) => *widget,
+            other => panic!("boss binding: {other:?}"),
+        };
+        let child = match editor.fields.get(&FieldPath::new("child")) {
+            Some(FieldBinding::Checkbox { widget }) => *widget,
+            other => panic!("child binding: {other:?}"),
+        };
+        (boss, child, editor.field_order.clone())
+    };
+    assert!(h.ui()[boss_widget].is_checked(), "boss = 2 is checked");
+    assert!(h.ui()[child_widget].is_checked(), "child = 1 is checked");
+    let index_of = |name: &str| {
+        field_order
+            .iter()
+            .position(|path| path.as_str() == name)
+            .unwrap_or_else(|| panic!("{name} in field order"))
+    };
+    assert!(index_of("type") < index_of("behavior_id"));
+    assert!(index_of("behavior_id") < index_of("race"));
+    assert!(index_of("race") < index_of("boss"));
+    assert!(index_of("boss") < index_of("child"));
+
+    let target = RecordRef::new("npcs", key.clone());
+    let value = |h: &Harness<App>, name: &str| {
+        edit::value_at(
+            &h.app().open.as_ref().expect("open").project,
+            &target,
+            &FieldPath::new(name),
+        )
+        .expect("field value")
+    };
+    assert_eq!(value(&h, "boss"), Value::Int(2));
+    assert_eq!(value(&h, "child"), Value::Int(1));
+
+    // Toggling off writes 0; turning on writes 1. Merely opening or
+    // refreshing the editor leaves a stored 2 untouched.
+    h.click_widget(boss_widget);
+    let _ = h.render();
+    assert_eq!(value(&h, "boss"), Value::Int(0));
+    assert_eq!(value(&h, "child"), Value::Int(1));
+    assert!(!h.ui()[boss_widget].is_checked());
+    h.click_widget(boss_widget);
+    let _ = h.render();
+    assert_eq!(value(&h, "boss"), Value::Int(1));
+    assert!(h.ui()[boss_widget].is_checked());
+    h.focus_widget(child_widget);
+    h.press_key(BevelKey::Space, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(value(&h, "child"), Value::Int(0));
+    assert!(!h.ui()[child_widget].is_checked());
+}
+
+#[test]
+fn m46_r1_npc_associations_and_talk_remain_reachable() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m46_r1_npc_associations: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m46_r1_npc_associations: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-r1-assoc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let mappings = [
+        ("Shop", "shops"),
+        ("Inn", "inns"),
+        ("Trainer", "skill_masters"),
+        ("Quest", "quests"),
+    ];
+    let mut candidates = Vec::new();
+    for (npc_type, table) in mappings {
+        let found = initial_project.tables.get("npcs").and_then(|npcs| {
+            npcs.iter().find_map(|(key, record)| {
+                if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == npc_type) {
+                    return None;
+                }
+                let Some(Value::Ref(RefValue::Key(target))) = record.get("behavior_id") else {
+                    return None;
+                };
+                let exists = if table == "quests" {
+                    initial_project.quests.contains_key(target)
+                } else {
+                    initial_project
+                        .tables
+                        .get(table)
+                        .is_some_and(|records| records.contains_key(target))
+                };
+                exists.then(|| {
+                    (
+                        key.clone(),
+                        target.clone(),
+                        npc_type.to_owned(),
+                        table.to_owned(),
+                    )
+                })
+            })
+        });
+        if let Some(candidate) = found {
+            candidates.push(candidate);
+        }
+    }
+    assert_eq!(
+        candidates.len(),
+        mappings.len(),
+        "the test data has a Shop, Inn, Trainer and Quest NPC with a live association"
+    );
+    let talk_key = initial_project
+        .attached
+        .get("talk")
+        .and_then(|talk| {
+            talk.iter().find_map(|(key, records)| {
+                let has_messages = records
+                    .first()
+                    .and_then(|record| record.get("messages"))
+                    .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+                has_messages.then(|| key.clone())
+            })
+        })
+        .expect("an NPC with talk lines");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    for (npc_key, target_key, npc_type, table) in &candidates {
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &doc, "General");
+        let (field, captions) = {
+            let editor = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .expect("NPC editor");
+            let binding = editor
+                .fields
+                .get(&FieldPath::new("behavior_id"))
+                .expect("behaviour id field");
+            let FieldBinding::Ref { field } = binding else {
+                panic!("behaviour id is a reference field: {binding:?}");
+            };
+            (field.clone(), editor.tab_captions())
+        };
+        assert!(
+            captions.iter().any(|caption| caption == "General"),
+            "{npc_type} NPC has General tab: {captions:?}"
+        );
+        assert_eq!(
+            field.current_table().as_deref(),
+            Some(table.as_str()),
+            "{npc_type} NPC association points at {table}"
+        );
+        assert!(
+            h.ui()[field.link].is_visible(),
+            "{npc_type} association link is visible on General"
+        );
+        assert!(
+            !h.ui()[field.link].caption().is_empty(),
+            "{npc_type} association link has a caption"
+        );
+        // The association link opens the linked shop/inn/skill master/quest.
+        h.click_widget(field.link);
+        if table == "quests" {
+            let status = h.app().status;
+            let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+            assert!(
+                message.contains(&format!("Quest {target_key}")),
+                "{npc_type} association link targets the quest: {message}"
+            );
+        } else {
+            let target_doc = DocKey::Record {
+                table: (*table).to_owned(),
+                key: target_key.clone(),
+            };
+            assert!(
+                h.app()
+                    .documents
+                    .iter()
+                    .any(|document| document.key == target_doc),
+                "{npc_type} association link opens {target_doc:?}"
+            );
+        }
+    }
+
+    let talk_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: talk_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
+    let _ = h.render();
+    let captions = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == talk_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("talk NPC editor");
+        editor.tab_captions()
+    };
+    assert!(
+        captions.iter().any(|caption| caption == "Talk"),
+        "NPC with talk lines has a Talk tab: {captions:?}"
+    );
+    select_doc_tab(&mut h, &talk_doc, "Talk");
+    let has_talk_fields = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == talk_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("talk NPC editor")
+        .fields
+        .contains_key(&FieldPath::new("talk[0].rate"));
+    assert!(has_talk_fields, "the Talk tab shows the talk fields");
+}
+
+#[test]
+fn m46_r1_unmodified_old_schema_upgrades_on_load() {
+    let _guard = lock();
+    let temp = TempDir::new("m46-r1-upgrade");
+    for (preset, old, current) in [
+        (
+            "0.3.x",
+            include_str!("../../eostudio-core/presets/legacy/0.3.x/npcs.toml"),
+            include_str!("../../eostudio-core/presets/0.3.x/npcs.toml"),
+        ),
+        (
+            "0.0.28",
+            include_str!("../../eostudio-core/presets/legacy/0.0.28/npcs.toml"),
+            include_str!("../../eostudio-core/presets/0.0.28/npcs.toml"),
+        ),
+    ] {
+        let project_dir = temp.path.join(preset);
+        fs::create_dir_all(&project_dir).expect("create temp project directory");
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::from_preset(preset, "Upgrade", preset).expect("preset");
+        project.save(&NativeFs, &root).expect("save project");
+        fs::write(project_dir.join("schema/npcs.toml"), old).expect("install old schema");
+        let loaded = Project::load(&NativeFs, &root).expect("load project");
+        assert!(
+            loaded
+                .load_notes
+                .iter()
+                .any(|note| note.contains("Upgraded unmodified schema/npcs.toml")),
+            "{preset} load notes: {:?}",
+            loaded.load_notes
+        );
+        assert_eq!(loaded.schema_files["npcs"], current.as_bytes());
+        assert!(
+            loaded.is_dirty(),
+            "the upgraded schema is saved on next save"
+        );
+        let mut loaded = loaded;
+        loaded
+            .save(&NativeFs, &root)
+            .expect("save upgraded project");
+        assert_eq!(
+            fs::read(project_dir.join("schema/npcs.toml")).expect("read schema"),
+            current.as_bytes()
+        );
+
+        // A user-edited schema copy is authoritative and must not be replaced.
+        let custom = old.replace("label = \"Boss\"", "label = \"My Boss\"");
+        fs::write(project_dir.join("schema/npcs.toml"), &custom).expect("write custom schema");
+        let loaded = Project::load(&NativeFs, &root).expect("load customized project");
+        assert!(
+            !loaded
+                .load_notes
+                .iter()
+                .any(|note| note.contains("Upgraded")),
+            "{preset} load notes: {:?}",
+            loaded.load_notes
+        );
+        assert_eq!(loaded.schema_files["npcs"], custom.as_bytes());
+        assert_eq!(
+            loaded
+                .schema("npcs")
+                .and_then(|schema| schema.field("boss"))
+                .and_then(|field| field.hints.label.as_deref()),
+            Some("My Boss")
+        );
+    }
 }

@@ -8,6 +8,7 @@
 //! `SceneViewport` over the app's shared `AppBitmapSource`.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use bevel::{
     Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, ScrollBox, Ui, Viewport,
@@ -22,12 +23,12 @@ use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
     ActorPreview, Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock,
     Direction, DollGraphic, EquipSlot, Equipment, Gender, IRect, Line, NpcAction, Scene, Sprite,
-    doll_from_item, effect_timing, npc_frame_for,
+    doll_from_item, effect_timing, npc_frame_for, npc_sprites,
 };
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
-use crate::editor::record::{GROUP_WIDTH, GROUP_X};
+use crate::editor::record::GROUP_X;
 use crate::msg::{Msg, PreviewMsg, PreviewPart};
 
 pub const NPC_PREVIEW_WIDTH: u32 = 150;
@@ -40,29 +41,23 @@ pub const ITEM_INVENTORY_PANEL: (i32, i32) = (485, 119);
 /// Inventory grid cell size (`INVENTORY_CELL_SIZE 26`, `Ctrl_inventory.h:11-13`;
 /// `Ctrl_inventory.cpp:751-770`).
 pub const INVENTORY_CELL_SIZE: i32 = 26;
-const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 182;
+/// Width of the item preview group: its widest row (inventory, ground,
+/// equipment and direction controls) fits with right and bottom margins.
+pub const ITEM_PREVIEW_GROUP_WIDTH: i32 = 512;
+/// Width of the NPC preview group: the direction/action controls end at x=372.
+pub const NPC_PREVIEW_GROUP_WIDTH: i32 = 384;
+/// Width of the spell preview group: the play/loop buttons end at x=312.
+pub const SPELL_PREVIEW_GROUP_WIDTH: i32 = 324;
+const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 188;
 const ITEM_PREVIEW_LABEL_Y: i32 = 22;
 const ITEM_PREVIEW_VIEW_Y: i32 = 38;
 const ITEM_PREVIEW_INVENTORY_X: i32 = 10;
-const ITEM_PREVIEW_GROUND_X: i32 = 122;
-const ITEM_PREVIEW_PILLOW_X: i32 = 270;
-const ITEM_PREVIEW_CHARACTER_X: i32 = 390;
-const ITEM_PREVIEW_DIRECTION_X: i32 = 548;
+const ITEM_PREVIEW_GAP: i32 = 8;
 /// The inventory item grid origin relative to the panel at client `(102, 330)`:
 /// item blits use `(26*grid_x + 114, 26*grid_y + 339)`
 /// (`Gfx_interface.cpp:2481-2483`).
 pub const INVENTORY_GRID_ORIGIN: (i32, i32) = (12, 9);
-/// Map item slot/pillow resource in `gfx003` (`TileBitmap_ItemSlot = 100`,
-/// `Gfxprotection.h:6`; `SLOT_GFX_FILE 3`, `Gfxprotection.h:142`).
-pub const ITEM_SLOT_RESOURCE: u32 = 100;
-/// Chest/trade/shop item center relative to the item-slot bitmap's top-left:
-/// slot drawn at `(window_x + 18, window_y + 37*row + 50)`, item centered at
-/// `(window_x + 40, window_y + 37*row + 58)` (`Gfx_game.cpp:1927-1945`,
-/// `Gfx_game.cpp:821-840`, `Gfx_game.cpp:1728-1745`). Locker uses `(21, 8)`
-/// (`Gfx_game.cpp:1016-1033`).
-pub const ITEM_SLOT_ITEM_ANCHOR: (i32, i32) = (22, 8);
 pub const ITEM_GROUND_VIEWPORT: (i32, i32) = (140, 96);
-pub const ITEM_PILLOW_VIEWPORT: (i32, i32) = (112, 72);
 pub const ITEM_CHARACTER_VIEWPORT: (i32, i32) = (150, 140);
 pub const SPELL_PREVIEW_WIDTH: u32 = 220;
 pub const SPELL_PREVIEW_HEIGHT: u32 = 200;
@@ -74,6 +69,7 @@ struct NpcSceneKey {
     action: NpcAction,
     frame: u8,
     animate: bool,
+    tile: Option<BitmapRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +83,7 @@ struct ItemSceneKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IconSceneKey {
     graphic: i64,
+    tile: Option<BitmapRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +119,6 @@ pub struct ItemPreviewState {
     pub equipment: Option<DollGraphic>,
     last_inventory: Option<InventorySceneKey>,
     last_ground: Option<IconSceneKey>,
-    last_pillow: Option<IconSceneKey>,
     last_character: Option<ItemSceneKey>,
 }
 
@@ -138,29 +134,38 @@ pub struct SpellPreviewState {
 
 #[derive(Debug, Clone)]
 pub struct NpcPreview {
+    pub group: Handle<GroupBox>,
     pub viewport: Handle<Viewport<Msg, SceneViewport>>,
+    pub direction_label: Handle<Label>,
+    pub action_label: Handle<Label>,
+    pub direction_buttons: [Handle<Button<Msg>>; 4],
     pub animate_button: Handle<Button<Msg>>,
     pub action_combo: Handle<ComboBox<Msg>>,
     pub state: RefCell<NpcPreviewState>,
+    ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
 }
 
 #[derive(Debug, Clone)]
 pub struct ItemPreview {
+    pub group: Handle<GroupBox>,
     /// The client-style inventory grid with the item icon and its cell span.
     pub icon_viewport: Handle<Viewport<Msg, SceneViewport>>,
+    pub inventory_label: Handle<Label>,
     pub ground_viewport: Handle<Viewport<Msg, SceneViewport>>,
-    pub pillow_viewport: Handle<Viewport<Msg, SceneViewport>>,
+    pub ground_label: Handle<Label>,
     pub character_viewport: Handle<Viewport<Msg, SceneViewport>>,
     pub character_label: Handle<Label>,
     pub direction_label: Handle<Label>,
     pub direction_buttons: [Handle<Button<Msg>>; 4],
     pub state: RefCell<ItemPreviewState>,
+    ground_tile: Option<BitmapRef>,
     source: AppBitmapSource,
 }
 
 #[derive(Debug, Clone)]
 pub struct SpellPreview {
+    pub group: Handle<GroupBox>,
     pub viewport: Handle<Viewport<Msg, SceneViewport>>,
     pub play_button: Handle<Button<Msg>>,
     pub loop_button: Handle<Button<Msg>>,
@@ -229,14 +234,15 @@ fn add_preview_group(
     ui: &mut Ui<Msg>,
     scroll: Handle<ScrollBox>,
     y: i32,
+    width: i32,
     height: i32,
     caption: &str,
 ) -> Handle<GroupBox> {
     ui.add(
         scroll,
         GroupBox::new(caption)
-            .anchors(Anchors::LEFT | Anchors::RIGHT)
-            .bounds(GROUP_X, y, GROUP_WIDTH, height),
+            .anchors(Anchors::LEFT | Anchors::TOP)
+            .bounds(GROUP_X, y, width, height),
     )
 }
 
@@ -258,7 +264,15 @@ pub(crate) fn build_preview(
     };
     match table {
         "npcs" => {
-            let group = add_preview_group(ui, scroll, y, 182, "Preview");
+            const GROUP_HEIGHT: i32 = 184;
+            let group = add_preview_group(
+                ui,
+                scroll,
+                y,
+                NPC_PREVIEW_GROUP_WIDTH,
+                GROUP_HEIGHT,
+                "Preview",
+            );
             let viewport = add_viewport(
                 ui,
                 group,
@@ -271,7 +285,8 @@ pub(crate) fn build_preview(
                 source,
                 true,
             );
-            ui.add(group, Label::new("Direction:").bounds(176, 26, 80, 14));
+            let direction_label = ui.add(group, Label::new("Direction:").bounds(176, 26, 80, 14));
+            let mut buttons_vec = Vec::with_capacity(4);
             for (index, direction) in Direction::ALL.iter().enumerate() {
                 let caption = match direction {
                     Direction::Down => "Down",
@@ -279,17 +294,22 @@ pub(crate) fn build_preview(
                     Direction::Up => "Up",
                     Direction::Right => "Right",
                 };
-                ui.add(
-                    group,
-                    Button::new(caption)
-                        .bounds(176 + index as i32 * 50, 42, 46, 21)
-                        .on_click(Msg::Preview(PreviewMsg::NpcDirection {
-                            doc: doc_key.clone(),
-                            direction: *direction,
-                        })),
+                buttons_vec.push(
+                    ui.add(
+                        group,
+                        Button::new(caption)
+                            .bounds(176 + index as i32 * 50, 42, 46, 21)
+                            .on_click(Msg::Preview(PreviewMsg::NpcDirection {
+                                doc: doc_key.clone(),
+                                direction: *direction,
+                            })),
+                    ),
                 );
             }
-            ui.add(group, Label::new("Action:").bounds(176, 72, 80, 14));
+            let direction_buttons: [Handle<Button<Msg>>; 4] = buttons_vec
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("four direction buttons"));
+            let action_label = ui.add(group, Label::new("Action:").bounds(176, 72, 80, 14));
             let action_combo = ui.add(
                 group,
                 ComboBox::new()
@@ -329,8 +349,13 @@ pub(crate) fn build_preview(
                     }),
             );
             let graphic = graphic_value(project, "npcs", record, "gfx021");
+            let ground_tile = preview_ground_tile(project, source);
             let preview = NpcPreview {
+                group,
                 viewport,
+                direction_label,
+                action_label,
+                direction_buttons,
                 animate_button,
                 action_combo,
                 state: RefCell::new(NpcPreviewState {
@@ -341,29 +366,33 @@ pub(crate) fn build_preview(
                     graphic,
                     last_key: None,
                 }),
+                ground_tile,
                 source: source.clone(),
             };
             let record_preview = RecordPreview::Npc(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + 190)
+            (Some(record_preview), y + GROUP_HEIGHT + 4)
         }
         "items" => {
-            let group = add_preview_group(ui, scroll, y, ITEM_PREVIEW_GROUP_HEIGHT, "Preview");
+            let group = add_preview_group(
+                ui,
+                scroll,
+                y,
+                ITEM_PREVIEW_GROUP_WIDTH,
+                ITEM_PREVIEW_GROUP_HEIGHT,
+                "Preview",
+            );
             let size = item_size_value(project, record);
             let (inventory_w, inventory_h) = compact_inventory_viewport(size);
-            ui.add(
+            let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size);
+            let inventory_label = ui.add(
                 group,
-                Label::new("Inventory").bounds(
-                    ITEM_PREVIEW_INVENTORY_X,
-                    ITEM_PREVIEW_LABEL_Y,
-                    104,
-                    14,
-                ),
+                Label::new("Inventory").bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, inventory_w, 14),
             );
             let icon_viewport = add_viewport(
                 ui,
                 group,
-                ITEM_PREVIEW_INVENTORY_X,
+                inventory_x,
                 ITEM_PREVIEW_VIEW_Y,
                 inventory_w,
                 inventory_h,
@@ -372,19 +401,19 @@ pub(crate) fn build_preview(
                 source,
                 false,
             );
-            ui.add(
+            let ground_label = ui.add(
                 group,
                 Label::new("Ground (iso grid)").bounds(
-                    ITEM_PREVIEW_GROUND_X,
+                    ground_x,
                     ITEM_PREVIEW_LABEL_Y,
-                    140,
+                    ITEM_GROUND_VIEWPORT.0,
                     14,
                 ),
             );
             let ground_viewport = add_viewport(
                 ui,
                 group,
-                ITEM_PREVIEW_GROUND_X,
+                ground_x,
                 ITEM_PREVIEW_VIEW_Y,
                 ITEM_GROUND_VIEWPORT.0,
                 ITEM_GROUND_VIEWPORT.1,
@@ -393,35 +422,19 @@ pub(crate) fn build_preview(
                 source,
                 false,
             );
-            ui.add(
-                group,
-                Label::new("Pillow").bounds(ITEM_PREVIEW_PILLOW_X, ITEM_PREVIEW_LABEL_Y, 112, 14),
-            );
-            let pillow_viewport = add_viewport(
-                ui,
-                group,
-                ITEM_PREVIEW_PILLOW_X,
-                ITEM_PREVIEW_VIEW_Y,
-                ITEM_PILLOW_VIEWPORT.0,
-                ITEM_PILLOW_VIEWPORT.1,
-                doc_key,
-                None,
-                source,
-                false,
-            );
             let character_label = ui.add(
                 group,
                 Label::new("Equipment").bounds(
-                    ITEM_PREVIEW_CHARACTER_X,
+                    character_x,
                     ITEM_PREVIEW_LABEL_Y,
-                    150,
+                    ITEM_CHARACTER_VIEWPORT.0,
                     14,
                 ),
             );
             let character_viewport = add_viewport(
                 ui,
                 group,
-                ITEM_PREVIEW_CHARACTER_X,
+                character_x,
                 ITEM_PREVIEW_VIEW_Y,
                 ITEM_CHARACTER_VIEWPORT.0,
                 ITEM_CHARACTER_VIEWPORT.1,
@@ -432,12 +445,7 @@ pub(crate) fn build_preview(
             );
             let direction_label = ui.add(
                 group,
-                Label::new("Direction:").bounds(
-                    ITEM_PREVIEW_DIRECTION_X,
-                    ITEM_PREVIEW_LABEL_Y,
-                    70,
-                    14,
-                ),
+                Label::new("Direction:").bounds(direction_x, ITEM_PREVIEW_LABEL_Y, 70, 14),
             );
             let mut buttons_vec = Vec::with_capacity(4);
             for (index, direction) in Direction::ALL.iter().enumerate() {
@@ -450,12 +458,7 @@ pub(crate) fn build_preview(
                 let button = ui.add(
                     group,
                     Button::new(caption)
-                        .bounds(
-                            ITEM_PREVIEW_DIRECTION_X,
-                            ITEM_PREVIEW_VIEW_Y + index as i32 * 26,
-                            70,
-                            21,
-                        )
+                        .bounds(direction_x, ITEM_PREVIEW_VIEW_Y + index as i32 * 26, 70, 21)
                         .on_click(Msg::Preview(PreviewMsg::ItemDirection {
                             doc: doc_key.clone(),
                             direction: *direction,
@@ -470,10 +473,13 @@ pub(crate) fn build_preview(
             let equipment = project
                 .schema("items")
                 .and_then(|schema| doll_from_item(record, schema));
+            let ground_tile = preview_ground_tile(project, source);
             let preview = ItemPreview {
+                group,
                 icon_viewport,
+                inventory_label,
                 ground_viewport,
-                pillow_viewport,
+                ground_label,
                 character_viewport,
                 character_label,
                 direction_label,
@@ -485,17 +491,24 @@ pub(crate) fn build_preview(
                     equipment,
                     last_inventory: None,
                     last_ground: None,
-                    last_pillow: None,
                     last_character: None,
                 }),
+                ground_tile,
                 source: source.clone(),
             };
             let record_preview = RecordPreview::Item(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + 190)
+            (Some(record_preview), y + ITEM_PREVIEW_GROUP_HEIGHT + 4)
         }
         "spells" => {
-            let group = add_preview_group(ui, scroll, y, 236, "Effect preview");
+            let group = add_preview_group(
+                ui,
+                scroll,
+                y,
+                SPELL_PREVIEW_GROUP_WIDTH,
+                236,
+                "Effect preview",
+            );
             let viewport = add_viewport(
                 ui,
                 group,
@@ -542,6 +555,7 @@ pub(crate) fn build_preview(
             );
             let graphic = graphic_value(project, "spells", record, "gfx024");
             let preview = SpellPreview {
+                group,
                 viewport,
                 play_button,
                 loop_button,
@@ -556,7 +570,7 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Spell(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + 244)
+            (Some(record_preview), y + 240)
         }
         _ => (None, y),
     }
@@ -591,18 +605,28 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         action: state.action,
         frame,
         animate: state.animate,
+        tile: preview.ground_tile,
     };
     if state.last_key.as_ref() == Some(&scene_key) {
         return;
     }
-    let scene = ActorPreview::new(NPC_PREVIEW_WIDTH, NPC_PREVIEW_HEIGHT).npc_scene(
+    let preview_stage = ActorPreview::new(NPC_PREVIEW_WIDTH, NPC_PREVIEW_HEIGHT);
+    let anchor = preview_stage.anchor;
+    let mut sprites = Vec::new();
+    if let Some(tile) = preview.ground_tile {
+        sprites.push(Sprite::new(tile, anchor));
+    }
+    sprites.extend(npc_sprites(
         state.graphic,
         state.direction,
         state.action,
         frame,
+        anchor,
         None,
         &preview.source,
-    );
+    ));
+    let mut scene = preview_stage.scene(sprites);
+    scene.lines.extend(iso_grid_lines(anchor));
     ui[preview.viewport]
         .renderer_mut()
         .set_scene(scene, Camera::identity());
@@ -647,6 +671,17 @@ pub fn compact_inventory_viewport(size: u8) -> (i32, i32) {
         width.min(ITEM_INVENTORY_PANEL.0),
         height.min(ITEM_INVENTORY_PANEL.1),
     )
+}
+
+/// Left edge of the inventory, ground, equipment and direction controls for
+/// an item of `size`, with a fixed gap between neighbours.
+fn item_preview_positions(size: u8) -> (i32, i32, i32, i32) {
+    let (inventory_w, _) = compact_inventory_viewport(size);
+    let inventory_x = ITEM_PREVIEW_INVENTORY_X;
+    let ground_x = inventory_x + inventory_w + ITEM_PREVIEW_GAP;
+    let character_x = ground_x + ITEM_GROUND_VIEWPORT.0 + ITEM_PREVIEW_GAP;
+    let direction_x = character_x + ITEM_CHARACTER_VIEWPORT.0 + ITEM_PREVIEW_GAP;
+    (inventory_x, ground_x, character_x, direction_x)
 }
 
 /// Client-style inventory scene: the inventory panel background, a hover
@@ -698,24 +733,67 @@ pub fn inventory_scene(graphic: i64, size: u8, source: &AppBitmapSource) -> Scen
     scene
 }
 
-/// Ground item preview on a small 2D iso grid with a real ground tile.
-pub fn ground_scene(graphic: i64, source: &AppBitmapSource) -> Scene {
-    let preview = ActorPreview::new(ITEM_GROUND_VIEWPORT.0 as u32, ITEM_GROUND_VIEWPORT.1 as u32);
-    let anchor = preview.anchor;
-    let mut sprites = Vec::new();
-    // Draw a real ground tile (`g`, gfx003 resource `g + 100`,
-    // `docs/rendering/map.md` §3.1); never the pillow (resource 100).
-    let tile = (101..=110u32)
-        .map(|id| BitmapRef::new(3, id))
-        .find(|bitmap| source.size(*bitmap).is_some());
-    if let Some(tile) = tile {
-        sprites.push(Sprite::new(tile, anchor));
+/// Whether `tile` is a single 64x32 ground tile with visible (non-black)
+/// pixels. Animated ground tiles are 256x32 four-frame sheets (`gfx003`
+/// resource 555 for map graphic 455, for example), which must not be drawn
+/// whole as one tile.
+fn is_single_ground_tile(source: &AppBitmapSource, tile: BitmapRef) -> bool {
+    if tile.gfx != 3 || tile.id == 100 || source.size(tile) != Some((64, 32)) {
+        return false;
     }
-    sprites.extend(ground_item_sprites(source, graphic, 1, false, anchor));
-    let mut scene = preview.scene(sprites);
-    // An iso grid around the centre tile: tile `(dx, dy)` has top-left
-    // `anchor + (32*dx - 32*dy, 16*dx + 16*dy)` (`docs/rendering/map.md` §2.2).
+    source.pixels(tile).is_some_and(|image| {
+        image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+    })
+}
+
+/// Picks a real map ground tile for previews: the most common non-zero
+/// single-frame graphic (64x32, not an animated 256x32 sheet) in the ground
+/// layer of all project maps, mapped to gfx003 resource `g + 100`
+/// (`docs/rendering/map.md` §3.1). Never returns the item-slot "pillow"
+/// resource 100; falls back to the first present 64x32 tile 101..=110.
+pub fn preview_ground_tile(project: &Project, source: &AppBitmapSource) -> Option<BitmapRef> {
+    let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
+    for map in project.maps.values() {
+        let Some(layer) = map.graphic_layers.first() else {
+            continue;
+        };
+        for row in &layer.rows {
+            for tile in &row.tiles {
+                if tile.graphic > 0 {
+                    *counts.entry(tile.graphic).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let mut candidates: Vec<(i32, usize)> = counts.into_iter().collect();
+    candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    for (graphic, _) in candidates {
+        let Ok(graphic) = u32::try_from(graphic) else {
+            continue;
+        };
+        let Some(id) = graphic.checked_add(100) else {
+            continue;
+        };
+        let tile = BitmapRef::new(3, id);
+        if is_single_ground_tile(source, tile) {
+            return Some(tile);
+        }
+    }
+    (101..=110u32)
+        .map(|id| BitmapRef::new(3, id))
+        .find(|tile| is_single_ground_tile(source, *tile))
+}
+
+/// Iso grid lines around the centre tile: tile `(dx, dy)` has top-left
+/// `anchor + (32*dx - 32*dy, 16*dx + 16*dy)` (`docs/rendering/map.md` §2.2).
+pub fn iso_grid_lines(anchor: (i32, i32)) -> Vec<Line> {
     let color = [76, 96, 128];
+    let mut lines = Vec::with_capacity(9 * 4);
     for dx in -1..=1 {
         for dy in -1..=1 {
             let x = anchor.0 + 32 * dx - 32 * dy;
@@ -724,40 +802,24 @@ pub fn ground_scene(graphic: i64, source: &AppBitmapSource) -> Scene {
             for edge in 0..4 {
                 let start = corners[edge];
                 let end = corners[(edge + 1) % 4];
-                scene.lines.push(Line::new(start, end, color, 150));
+                lines.push(Line::new(start, end, color, 150));
             }
         }
     }
-    scene
+    lines
 }
 
-/// Locker/chest/trade "pillow" preview: the item's ground graphic centered on
-/// `gfx003` resource 100 (`TileBitmap_ItemSlot`, `Gfxprotection.h:6`,
-/// `SLOT_GFX_FILE 3`, `Gfxprotection.h:142`).
-///
-/// The client draws the slot at the row origin and the item centered at
-/// `(slot_x + 22, slot_y + 8)` from the slot bitmap's top-left in chest, trade
-/// and shop windows (`Gfx_game.cpp:821-840`, `Gfx_game.cpp:1927-1945`,
-/// `Gfx_game.cpp:1728-1745`; locker uses 21,8, `Gfx_game.cpp:1016-1033`).
-pub fn pillow_scene(graphic: i64, source: &AppBitmapSource) -> Scene {
-    let mut scene = Scene::new();
-    scene.clear = Some([30, 30, 38]);
-    let center = (ITEM_PILLOW_VIEWPORT.0 / 2, ITEM_PILLOW_VIEWPORT.1 / 2);
-    let pillow_origin = (
-        center.0 - ITEM_SLOT_ITEM_ANCHOR.0,
-        center.1 - ITEM_SLOT_ITEM_ANCHOR.1,
-    );
-    let pillow = BitmapRef::new(3, ITEM_SLOT_RESOURCE);
-    if source.size(pillow).is_some() {
-        scene.sprites.push(Sprite::new(pillow, pillow_origin));
+/// Ground item preview on a small 2D iso grid with a real ground tile.
+pub fn ground_scene(graphic: i64, tile: Option<BitmapRef>, source: &AppBitmapSource) -> Scene {
+    let preview = ActorPreview::new(ITEM_GROUND_VIEWPORT.0 as u32, ITEM_GROUND_VIEWPORT.1 as u32);
+    let anchor = preview.anchor;
+    let mut sprites = Vec::new();
+    if let Some(tile) = tile {
+        sprites.push(Sprite::new(tile, anchor));
     }
-    // `ground_item_sprites` centers the item on `tile_anchor + (32, 16)`, so
-    // pass the corresponding anchor to center the item on the pillow's client
-    // item anchor (`pillow_origin + ITEM_SLOT_ITEM_ANCHOR` = `center`).
-    let item_anchor = (center.0 - 32, center.1 - 16);
-    scene
-        .sprites
-        .extend(ground_item_sprites(source, graphic, 1, false, item_anchor));
+    sprites.extend(ground_item_sprites(source, graphic, 1, false, anchor));
+    let mut scene = preview.scene(sprites);
+    scene.lines.extend(iso_grid_lines(anchor));
     scene
 }
 
@@ -801,31 +863,52 @@ fn refresh_item(
     if state.last_inventory.as_ref() != Some(&inventory_key) {
         let scene = inventory_scene(graphic, size, &preview.source);
         let (width, height) = compact_inventory_viewport(size);
-        ui[preview.icon_viewport].set_bounds(
-            ITEM_PREVIEW_INVENTORY_X,
-            ITEM_PREVIEW_VIEW_Y,
-            width,
-            height,
+        let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size);
+        ui[preview.icon_viewport].set_bounds(inventory_x, ITEM_PREVIEW_VIEW_Y, width, height);
+        ui[preview.inventory_label].set_bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, width, 14);
+        ui[preview.ground_label].set_bounds(
+            ground_x,
+            ITEM_PREVIEW_LABEL_Y,
+            ITEM_GROUND_VIEWPORT.0,
+            14,
         );
+        ui[preview.ground_viewport].set_bounds(
+            ground_x,
+            ITEM_PREVIEW_VIEW_Y,
+            ITEM_GROUND_VIEWPORT.0,
+            ITEM_GROUND_VIEWPORT.1,
+        );
+        ui[preview.character_label].set_bounds(
+            character_x,
+            ITEM_PREVIEW_LABEL_Y,
+            ITEM_CHARACTER_VIEWPORT.0,
+            14,
+        );
+        ui[preview.character_viewport].set_bounds(
+            character_x,
+            ITEM_PREVIEW_VIEW_Y,
+            ITEM_CHARACTER_VIEWPORT.0,
+            ITEM_CHARACTER_VIEWPORT.1,
+        );
+        ui[preview.direction_label].set_bounds(direction_x, ITEM_PREVIEW_LABEL_Y, 70, 14);
+        for (index, button) in preview.direction_buttons.iter().enumerate() {
+            ui[*button].set_bounds(direction_x, ITEM_PREVIEW_VIEW_Y + index as i32 * 26, 70, 21);
+        }
         ui[preview.icon_viewport]
             .renderer_mut()
             .set_scene(scene, Camera::identity());
         state.last_inventory = Some(inventory_key);
     }
-    let ground_key = IconSceneKey { graphic };
+    let ground_key = IconSceneKey {
+        graphic,
+        tile: preview.ground_tile,
+    };
     if state.last_ground.as_ref() != Some(&ground_key) {
-        let scene = ground_scene(graphic, &preview.source);
+        let scene = ground_scene(graphic, preview.ground_tile, &preview.source);
         ui[preview.ground_viewport]
             .renderer_mut()
             .set_scene(scene, Camera::identity());
-        state.last_ground = Some(ground_key.clone());
-    }
-    if state.last_pillow.as_ref() != Some(&ground_key) {
-        let scene = pillow_scene(graphic, &preview.source);
-        ui[preview.pillow_viewport]
-            .renderer_mut()
-            .set_scene(scene, Camera::identity());
-        state.last_pillow = Some(ground_key);
+        state.last_ground = Some(ground_key);
     }
     let visible = equipment.is_some();
     if ui[preview.character_viewport].is_visible() != visible {
@@ -926,6 +1009,244 @@ fn refresh_spell(
         ui[preview.play_button].set_checked(false);
     } else if ui[preview.viewport].is_animating() != state.playing {
         ui[preview.viewport].set_animating(state.playing);
+    }
+}
+
+impl RecordPreview {
+    /// The preview group box in the record header.
+    pub fn group(&self) -> Handle<GroupBox> {
+        match self {
+            Self::Npc(preview) => preview.group,
+            Self::Item(preview) => preview.group,
+            Self::Spell(preview) => preview.group,
+        }
+    }
+
+    /// Width of the preview group for this table.
+    pub fn group_width(&self) -> i32 {
+        match self {
+            Self::Npc(_) => NPC_PREVIEW_GROUP_WIDTH,
+            Self::Item(_) => ITEM_PREVIEW_GROUP_WIDTH,
+            Self::Spell(_) => SPELL_PREVIEW_GROUP_WIDTH,
+        }
+    }
+
+    /// Width of the preview host scroll box (group plus its left/right margin).
+    pub fn host_width(&self) -> i32 {
+        self.group_width() + 2 * GROUP_X
+    }
+
+    /// Collects preview controls that lie outside their group's inner rect
+    /// (inset by `margin`). Hidden controls (for example the equipment
+    /// preview of a non-equipment item) are skipped.
+    pub fn layout_violations(&self, ui: &Ui<Msg>, margin: i32, violations: &mut Vec<String>) {
+        let Some(group) = ui.widget_rect(self.group()) else {
+            return;
+        };
+        match self {
+            Self::Npc(preview) => {
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "npc viewport",
+                    preview.viewport,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "npc direction label",
+                    preview.direction_label,
+                    violations,
+                );
+                for (index, button) in preview.direction_buttons.iter().enumerate() {
+                    check_preview_control(
+                        ui,
+                        group,
+                        margin,
+                        &format!("npc direction button {index}"),
+                        *button,
+                        violations,
+                    );
+                }
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "npc action label",
+                    preview.action_label,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "npc action combo",
+                    preview.action_combo,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "npc animate button",
+                    preview.animate_button,
+                    violations,
+                );
+            }
+            Self::Item(preview) => {
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item inventory label",
+                    preview.inventory_label,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item inventory viewport",
+                    preview.icon_viewport,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item ground label",
+                    preview.ground_label,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item ground viewport",
+                    preview.ground_viewport,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item equipment label",
+                    preview.character_label,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item equipment viewport",
+                    preview.character_viewport,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "item direction label",
+                    preview.direction_label,
+                    violations,
+                );
+                for (index, button) in preview.direction_buttons.iter().enumerate() {
+                    check_preview_control(
+                        ui,
+                        group,
+                        margin,
+                        &format!("item direction button {index}"),
+                        *button,
+                        violations,
+                    );
+                }
+            }
+            Self::Spell(preview) => {
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "spell viewport",
+                    preview.viewport,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "spell play button",
+                    preview.play_button,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "spell loop button",
+                    preview.loop_button,
+                    violations,
+                );
+            }
+        }
+    }
+
+    /// Reports preview labels whose text is wider than the label rectangle.
+    pub fn readability_violations(&self, ui: &Ui<Msg>, violations: &mut Vec<String>) {
+        let check = |name: &str, label: Handle<Label>, violations: &mut Vec<String>| {
+            if let Some(rect) = ui.widget_rect(label) {
+                let needed = ui.text_size(ui[label].caption(), false).width;
+                if rect.width < needed {
+                    violations.push(format!(
+                        "preview {name} label is {} px, needs {needed}: {:?}",
+                        rect.width, rect
+                    ));
+                }
+            }
+        };
+        match self {
+            Self::Npc(preview) => {
+                check("npc direction", preview.direction_label, violations);
+                check("npc action", preview.action_label, violations);
+            }
+            Self::Item(preview) => {
+                check("item inventory", preview.inventory_label, violations);
+                check("item ground", preview.ground_label, violations);
+                check("item equipment", preview.character_label, violations);
+                check("item direction", preview.direction_label, violations);
+            }
+            Self::Spell(_) => {}
+        }
+    }
+}
+
+fn check_preview_control<W: bevel::Widget<Msg>>(
+    ui: &Ui<Msg>,
+    group: bevel::Rect,
+    margin: i32,
+    name: &str,
+    handle: Handle<W>,
+    violations: &mut Vec<String>,
+) {
+    let Some(rect) = ui.widget_rect(handle) else {
+        return;
+    };
+    let inner = bevel::Rect::new(
+        group.x + margin,
+        group.y + margin,
+        group.width - 2 * margin,
+        group.height - 2 * margin,
+    );
+    if rect.x < inner.x
+        || rect.y < inner.y
+        || rect.right() > inner.right()
+        || rect.bottom() > inner.bottom()
+    {
+        violations.push(format!(
+            "preview {name}: {rect:?} outside group inner {inner:?}"
+        ));
     }
 }
 

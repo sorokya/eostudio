@@ -75,6 +75,8 @@ struct RawField {
     order: Option<Spanned<i64>>,
     #[serde(default)]
     unit: Option<Spanned<String>>,
+    #[serde(default)]
+    widget: Option<Spanned<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -609,6 +611,7 @@ impl<'a> Validator<'a> {
                     help: raw.help.as_ref().map(|value| value.get_ref().clone()),
                     order: raw.order.as_ref().map(|value| *value.get_ref()),
                     unit: raw.unit.as_ref().map(|value| value.get_ref().clone()),
+                    widget: raw.widget.as_ref().map(|value| value.get_ref().clone()),
                 },
                 default,
                 span: Some(raw.name.span()),

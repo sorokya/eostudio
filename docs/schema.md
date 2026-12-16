@@ -50,7 +50,8 @@ Each `[[fields]]` table has:
 | `reserved` | `true` hides the field in the editor and preserves it across round trips (unknown/private bytes and fixed constant bytes). Default `false`. |
 | `roles` | Optional list of roles connecting the field to app features. |
 | `ref` | Optional reference target: `"<table>"` or polymorphic `{ by = "<field>", map = { "<EnumValue>" = "<table>", ... } }`. |
-| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor tab, help text, display order, unit). `tab` overrides `group` as the record editor tab caption; the special value `"Header"` pins a field in the header strip beside the preview. On a list field, `help` is shown as the tab's explanation above the grid and as the empty-state description, and `tab` names the list's own tab. |
+| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor tab, help text, display order, unit). `tab` overrides `group` as the record editor tab caption; the special value `"Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their tab. On a list field, `help` is shown as the tab's explanation above the grid and as the empty-state description, and `tab` names the list's own tab. |
+| `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
 
 Counts and byte lengths are **not** record fields: they are layout-only `length`

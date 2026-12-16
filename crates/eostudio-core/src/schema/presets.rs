@@ -72,6 +72,27 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
     }
 }
 
+/// Upgrades a per-project schema file that is still byte-for-byte the built-in
+/// preset from before the M4.6 R1 NPC editor changes. A file the user has
+/// edited does not match and is left untouched.
+pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Option<String> {
+    if table != "npcs" {
+        return None;
+    }
+    let (current, legacy) = match preset {
+        "0.3.x" => (
+            include_str!("../../presets/0.3.x/npcs.toml"),
+            include_str!("../../presets/legacy/0.3.x/npcs.toml"),
+        ),
+        "0.0.28" => (
+            include_str!("../../presets/0.0.28/npcs.toml"),
+            include_str!("../../presets/legacy/0.0.28/npcs.toml"),
+        ),
+        _ => return None,
+    };
+    (source == legacy).then(|| current.to_owned())
+}
+
 /// Loads every schema of a built-in preset in canonical table order.
 ///
 /// The embedded files are checked by the crate's tests. An unknown preset name

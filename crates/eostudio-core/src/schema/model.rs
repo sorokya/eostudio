@@ -327,6 +327,9 @@ pub struct EditorHints {
     pub help: Option<String>,
     pub order: Option<i64>,
     pub unit: Option<String>,
+    /// Optional editor widget override. `"checkbox"` draws an int field as a
+    /// checkbox: any non-zero value is checked, and toggling writes 1 or 0.
+    pub widget: Option<String>,
 }
 
 /// A default value for a field, already checked against the field's type.
