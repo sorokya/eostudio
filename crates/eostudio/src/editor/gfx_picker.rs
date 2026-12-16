@@ -11,11 +11,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    BorderStyle, Button, Edit, FormId, Handle, Image, ImageList, Label, ListItem, ListView,
-    ListViewStyle, ModalResult, Tooltip, Ui,
+    Anchors, BorderStyle, Button, Edit, FormId, Handle, Image, ImageList, Label, LinkLabel,
+    ListItem, ListView, ListViewStyle, ModalResult, ScrollBox, Tooltip, Ui,
 };
+use eostudio::thumbs::{ThumbKey, ThumbService};
 use eostudio_core::edit::{self, FieldPath};
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_usage::MapUsageCache;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
@@ -32,8 +34,19 @@ use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
 use eostudio_egf::png::decode_png;
 
 pub const PICKER_WIDTH: i32 = 560;
-pub const PICKER_HEIGHT: i32 = 460;
-pub const PICKER_LIST_HEIGHT: i32 = 346;
+pub const PICKER_HEIGHT: i32 = 560;
+const PICKER_MARGIN: i32 = 12;
+const PICKER_FILTER_TOP: i32 = 36;
+const PICKER_USED_GAP: i32 = 8;
+const PICKER_USED_LABEL_HEIGHT: i32 = 14;
+const PICKER_USED_LABEL_GAP: i32 = 4;
+/// Fixed Used-by list height: about four 20 px link rows, scrolling beyond.
+const PICKER_USED_HEIGHT: i32 = 88;
+const PICKER_BUTTON_GAP: i32 = 10;
+const PICKER_BUTTON_WIDTH: i32 = 80;
+const PICKER_BUTTON_HEIGHT: i32 = 23;
+const PICKER_BUTTON_SPACING: i32 = 8;
+const PICKER_BOTTOM_MARGIN: i32 = 12;
 
 #[derive(Debug, Clone)]
 struct PickerEntry {
@@ -92,7 +105,15 @@ pub struct GfxPicker {
     pub list: Handle<ListView<Msg>>,
     #[allow(dead_code)]
     pub filter_edit: Handle<Edit<Msg>>,
+    #[allow(dead_code)] // asserted by layout tests
+    pub ok_button: Handle<Button<Msg>>,
+    #[allow(dead_code)] // asserted by layout tests
+    pub cancel_button: Handle<Button<Msg>>,
     pub used_label: Handle<Label>,
+    pub used_scroll: Handle<ScrollBox>,
+    pub usage_links: Vec<Handle<LinkLabel<Msg>>>,
+    pub(crate) used_link_icons: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
+    used_for: Option<usize>,
     pub doc: DocKey,
     pub path: FieldPath,
     entries: Vec<PickerEntry>,
@@ -126,12 +147,12 @@ impl GfxPicker {
             || format!("#{}", entry.value).contains(query)
             || entry.usage.iter().any(|usage| {
                 usage.name.to_lowercase().contains(query)
-                    || usage.key.to_lowercase().contains(query)
+                    || usage.key.as_str().to_lowercase().contains(query)
                     || usage.table.to_lowercase().contains(query)
             })
     }
 
-    fn rebuild_rows(&mut self, ui: &mut Ui<Msg>) {
+    fn rebuild_rows(&mut self, ui: &mut Ui<Msg>, project: &Project, thumbs: Option<&ThumbService>) {
         let query = self.filter.trim().to_lowercase();
         self.visible = (0..self.entries.len())
             .filter(|index| self.entry_matches(*index, &query))
@@ -174,16 +195,47 @@ impl GfxPicker {
         } else {
             ui[self.list].select(None);
         }
-        self.update_used_label(ui);
+        self.sync_used_links(ui, project, thumbs);
     }
 
-    fn update_used_label(&self, ui: &mut Ui<Msg>) {
-        let index = self.hovered.or(self.selected);
-        let text = match index.and_then(|index| self.entries.get(index)) {
-            Some(entry) => format!("Used by: {}", gfx_doc::usage_summary(&entry.usage)),
-            None => "Used by: (no entry selected)".to_owned(),
-        };
-        ui[self.used_label].set_caption(text);
+    fn sync_used_links(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        thumbs: Option<&ThumbService>,
+    ) {
+        let target = self.hovered.or(self.selected);
+        if self.used_for == target {
+            return;
+        }
+        for link in self.usage_links.drain(..) {
+            ui.remove(link);
+        }
+        self.used_link_icons.clear();
+        match target.and_then(|index| self.entries.get(index)) {
+            Some(entry) if !entry.usage.is_empty() => {
+                ui[self.used_label].set_caption("Used by:");
+                ui[self.used_scroll].set_visible(true);
+                let widgets = gfx_doc::populate_usage_links(
+                    ui,
+                    self.used_scroll,
+                    project,
+                    &entry.usage,
+                    thumbs,
+                );
+                self.usage_links = widgets.links;
+                self.used_link_icons = widgets.icons;
+            }
+            Some(_) => {
+                ui[self.used_label].set_caption("Used by: (not used by any record)");
+                ui[self.used_scroll].set_visible(false);
+            }
+            None => {
+                ui[self.used_label].set_caption("Used by: (no entry selected)");
+                ui[self.used_scroll].set_visible(false);
+            }
+        }
+        self.used_for = target;
     }
 
     fn selected_value(&self) -> Option<u32> {
@@ -203,6 +255,19 @@ fn library_for_doll_slot(slot: EquipSlot) -> Option<SheetKind> {
     })
 }
 
+/// Fixed-dialog frame overhead (border and caption) around the form client.
+fn dialog_chrome(ui: &Ui<Msg>) -> (i32, i32) {
+    let metrics = ui.theme_metrics();
+    let border = metrics.fixed_border_width.max(0);
+    let caption = if metrics.fixed_caption_height > 0 {
+        metrics.fixed_caption_height
+    } else {
+        metrics.caption_height
+    };
+    // Classic fixed dialogs also draw the one-pixel client separator.
+    (2 * border, 2 * border + caption + 1)
+}
+
 /// Builds and opens the picker for one graphic role field.
 #[allow(clippy::too_many_arguments)]
 pub fn open_picker(
@@ -210,6 +275,8 @@ pub fn open_picker(
     owner: FormId,
     project: &Project,
     source: Option<&AppBitmapSource>,
+    thumbs: Option<&ThumbService>,
+    map_usage: &mut MapUsageCache,
     doc: DocKey,
     path: FieldPath,
     target: &eostudio_core::edit::RecordRef,
@@ -226,7 +293,7 @@ pub fn open_picker(
     match role {
         Role::Graphic(Some(file)) => {
             let ids = project.gfx_ids(&file);
-            let usage_map = gfx_doc::usage_map(project, &file);
+            let usage_map = gfx_doc::usage_map(project, &file, map_usage);
             for entry in gfx_lib::group_entries(&file, &ids) {
                 entries.push(PickerEntry {
                     value: entry.id,
@@ -258,7 +325,7 @@ pub fn open_picker(
             let mut seen = std::collections::BTreeMap::<u32, PickerEntry>::new();
             for file in &files {
                 let ids = project.gfx_ids(file);
-                let usage_map = gfx_doc::usage_map(project, file);
+                let usage_map = gfx_doc::usage_map(project, file, map_usage);
                 for entry in gfx_lib::group_entries(file, &ids) {
                     let usage = usage_map.get(&entry.id).cloned().unwrap_or_default();
                     match seen.get_mut(&entry.id) {
@@ -312,24 +379,50 @@ pub fn open_picker(
     let initial_selected = current_value
         .and_then(|value| entries.iter().position(|entry| entry.value == value))
         .or_else(|| (!entries.is_empty()).then_some(0));
+    // Fit inside the owner window on smaller desktops; the grid is the
+    // flexible area between the filter row and the fixed Used-by/buttons.
+    let (chrome_width, chrome_height) = dialog_chrome(ui);
+    let owner_rect = ui.form_rect(owner);
+    let available_width = owner_rect.map_or(PICKER_WIDTH, |rect| rect.width - 16);
+    let available_height = owner_rect.map_or(PICKER_HEIGHT, |rect| rect.height - 16);
+    let picker_width = PICKER_WIDTH.min(available_width).max(360);
+    let picker_height = PICKER_HEIGHT.min(available_height).max(260);
+    let client_width = picker_width - chrome_width;
+    let client_height = picker_height - chrome_height;
+    let grid_width = client_width - 2 * PICKER_MARGIN;
+    let buttons_y = client_height - PICKER_BOTTOM_MARGIN - PICKER_BUTTON_HEIGHT;
+    let cancel_x = client_width - PICKER_MARGIN - PICKER_BUTTON_WIDTH;
+    let ok_x = cancel_x - PICKER_BUTTON_SPACING - PICKER_BUTTON_WIDTH;
+    let used_scroll_y = buttons_y - PICKER_BUTTON_GAP - PICKER_USED_HEIGHT;
+    let used_label_y = used_scroll_y - PICKER_USED_LABEL_GAP - PICKER_USED_LABEL_HEIGHT;
+    let grid_height = (used_label_y - PICKER_USED_GAP - PICKER_FILTER_TOP).max(40);
     let mut form = ui
         .form()
         .caption(title)
-        .size(PICKER_WIDTH, PICKER_HEIGHT)
+        .size(picker_width, picker_height)
         .border(BorderStyle::Dialog)
-        .modal(owner)
-        .centered()
-        .on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
+        .modal(owner);
+    form = match owner_rect {
+        Some(rect) => form.position(
+            (rect.x + (rect.width - picker_width) / 2).max(0),
+            (rect.y + (rect.height - picker_height) / 2).max(0),
+        ),
+        None => form.centered(),
+    };
+    let mut form = form.on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
     let form_id = form.id();
     form.add(
         Label::new("&Filter:")
             .show_accel_char(false)
-            .bounds(12, 12, 54, 14),
+            .bounds(12, 12, 54, 14)
+            .anchors(Anchors::LEFT | Anchors::TOP),
     );
+    let filter_width = (client_width - 68 - PICKER_MARGIN).clamp(120, 360);
     let filter_edit = form.add(
         Edit::new("")
             .hint("Filter by id or by a record using it")
-            .bounds(68, 8, 360, 21)
+            .bounds(68, 8, filter_width, 21)
+            .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
     );
     let list = form.add(
@@ -341,7 +434,8 @@ pub fn open_picker(
                 gfx_doc::GFX_THUMB_SIZE,
                 gfx_doc::GFX_THUMB_SIZE,
             ))
-            .bounds(12, 36, PICKER_WIDTH - 24, PICKER_LIST_HEIGHT)
+            .bounds(PICKER_MARGIN, PICKER_FILTER_TOP, grid_width, grid_height)
+            .anchors(Anchors::ALL)
             .on_change(|row| match row {
                 Some(row) => Msg::Gfx(GfxMsg::PickerSelect(row)),
                 None => Msg::Gfx(GfxMsg::PickerSelect(usize::MAX)),
@@ -361,23 +455,40 @@ pub fn open_picker(
     // Focus the grid so the preselected cell draws the active selection
     // highlight; Enter on the grid keeps activating the selected cell (OK).
     form.ui().focus(list);
-    let used_label = form.add(Label::new("").show_accel_char(false).bounds(
-        12,
-        388,
-        PICKER_WIDTH - 24,
-        18,
-    ));
-    form.add(
+    let used_label = form.add(
+        Label::new("Used by:")
+            .show_accel_char(false)
+            .bounds(
+                PICKER_MARGIN,
+                used_label_y,
+                grid_width,
+                PICKER_USED_LABEL_HEIGHT,
+            )
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
+    );
+    let used_scroll = form.add(
+        ScrollBox::new()
+            .bounds(PICKER_MARGIN, used_scroll_y, grid_width, PICKER_USED_HEIGHT)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
+    );
+    let ok_button = form.add(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(PICKER_WIDTH - 188, PICKER_HEIGHT - 82, 80, 23),
+            .bounds(ok_x, buttons_y, PICKER_BUTTON_WIDTH, PICKER_BUTTON_HEIGHT)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
-    form.add(
+    let cancel_button = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(PICKER_WIDTH - 100, PICKER_HEIGHT - 82, 80, 23),
+            .bounds(
+                cancel_x,
+                buttons_y,
+                PICKER_BUTTON_WIDTH,
+                PICKER_BUTTON_HEIGHT,
+            )
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let mut images = ImageList::new(gfx_doc::GFX_THUMB_SIZE, gfx_doc::GFX_THUMB_SIZE);
     let mut image_indices = HashMap::new();
@@ -399,7 +510,13 @@ pub fn open_picker(
         form: form_id,
         list,
         filter_edit,
+        ok_button,
+        cancel_button,
         used_label,
+        used_scroll,
+        usage_links: Vec::new(),
+        used_link_icons: Vec::new(),
+        used_for: None,
         doc,
         path,
         entries,
@@ -412,7 +529,7 @@ pub fn open_picker(
         filter: String::new(),
     };
     ui[picker_for_list.list].set_images(picker_for_list.images.clone());
-    picker_for_list.rebuild_rows(ui);
+    picker_for_list.rebuild_rows(ui, project, thumbs);
     if let Some(selected) = picker_for_list.selected
         && let Some(row) = picker_for_list
             .visible
@@ -422,8 +539,8 @@ pub fn open_picker(
         gfx_doc::center_grid_selection(
             ui,
             picker_for_list.list,
-            PICKER_WIDTH - 24,
-            PICKER_LIST_HEIGHT,
+            grid_width,
+            grid_height,
             picker_for_list.visible.len(),
             row,
         );
@@ -438,14 +555,14 @@ impl App {
             GfxMsg::PickerFilter(text) => {
                 if let Some(picker) = self.gfx_picker.as_mut() {
                     picker.filter = text;
-                    picker.rebuild_rows(ui);
                 }
+                self.rebuild_gfx_picker_rows(ui);
             }
             GfxMsg::PickerHover(row) => {
                 if let Some(picker) = self.gfx_picker.as_mut() {
                     picker.hovered = row.and_then(|row| picker.visible.get(row).copied());
-                    picker.update_used_label(ui);
                 }
+                self.sync_gfx_picker_used(ui);
             }
             GfxMsg::PickerSelect(row) => {
                 if let Some(picker) = self.gfx_picker.as_mut() {
@@ -455,8 +572,8 @@ impl App {
                     } else {
                         picker.visible.get(row).copied()
                     };
-                    picker.update_used_label(ui);
                 }
+                self.sync_gfx_picker_used(ui);
             }
             GfxMsg::PickerActivate(row) => {
                 if let Some(picker) = self.gfx_picker.as_mut() {
@@ -465,11 +582,14 @@ impl App {
                     }
                     picker.hovered = None;
                     picker.selected = picker.visible.get(row).copied();
-                    picker.update_used_label(ui);
                 }
+                self.sync_gfx_picker_used(ui);
                 self.finish_gfx_picker(ui, ModalResult::Ok);
             }
             GfxMsg::PickerResult(result) => self.finish_gfx_picker(ui, result),
+            GfxMsg::OpenMapTile { map, tile } => {
+                self.open_map_at(ui, &map, Some(tile));
+            }
             GfxMsg::PathChanged(text) => {
                 if let Some(dialog) = self.gfx_dialog.as_mut() {
                     dialog.path = text;
@@ -487,8 +607,15 @@ impl App {
                 // Clone the project is too costly; borrow split by taking the
                 // source clone (cheap, Arc) and using open's project.
                 let source = source.clone();
-                let handled =
-                    gfx_doc::handle_message(ui, &mut self.documents, project, &source, &other);
+                let thumbs = self.ref_ui.service();
+                let handled = gfx_doc::handle_message(
+                    ui,
+                    &mut self.documents,
+                    project,
+                    &source,
+                    thumbs,
+                    &other,
+                );
                 if !handled {
                     // Resource actions need mutable project access; handle them
                     // separately below.
@@ -497,6 +624,28 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn rebuild_gfx_picker_rows(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = &open.project;
+        let thumbs = self.ref_ui.service();
+        if let Some(picker) = self.gfx_picker.as_mut() {
+            picker.rebuild_rows(ui, project, thumbs);
+        }
+    }
+
+    fn sync_gfx_picker_used(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = &open.project;
+        let thumbs = self.ref_ui.service();
+        if let Some(picker) = self.gfx_picker.as_mut() {
+            picker.sync_used_links(ui, project, thumbs);
         }
     }
 
@@ -547,6 +696,8 @@ impl App {
             self.form,
             &open.project,
             self.bitmaps.as_ref(),
+            self.ref_ui.service(),
+            &mut self.gfx_usage_cache,
             doc,
             path,
             &target,
@@ -845,6 +996,15 @@ pub struct GfxDialog {
     pub doc: DocKey,
     pub action: crate::msg::GfxResourceAction,
     pub path: String,
+}
+
+/// Applies a finished record-icon thumbnail to matching picker used-by links.
+pub fn apply_thumb_ready(ui: &mut Ui<Msg>, picker: &mut GfxPicker, key: &ThumbKey, image: &Image) {
+    for (handle, icon_key) in &picker.used_link_icons {
+        if icon_key == key {
+            ui[*handle].set_image(Some(image.clone()));
+        }
+    }
 }
 
 fn decode_gfx_image(bytes: &[u8]) -> Result<(Rgba8Image, BitmapFormat), String> {

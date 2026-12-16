@@ -188,6 +188,9 @@ pub struct Project {
     pub load_notes: Vec<String>,
     /// Raw schema source bytes, keyed by table name.
     pub schema_files: IndexMap<String, Vec<u8>>,
+    /// Monotonic model revision, bumped on every project mutation so derived
+    /// caches (for example the map usage index) can invalidate lazily.
+    revision: u64,
     dirty: Dirty,
 }
 
@@ -250,6 +253,7 @@ impl Project {
             formulas: Formulas::defaults(),
             load_notes: Vec::new(),
             schema_files,
+            revision: 0,
             dirty,
         })
     }
@@ -261,6 +265,15 @@ impl Project {
     /// Whether the project has unsaved additions, changes or deletions.
     pub fn is_dirty(&self) -> bool {
         !self.dirty.is_empty()
+    }
+
+    /// Monotonic revision changed by every model mutation.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// The schemas attached to `owner_table`, in schema order.
@@ -277,6 +290,7 @@ impl Project {
     }
 
     pub fn mark_manifest_dirty(&mut self) {
+        self.touch();
         self.dirty.manifest = true;
     }
 
@@ -301,10 +315,12 @@ impl Project {
     }
 
     pub fn mark_lock_dirty(&mut self) {
+        self.touch();
         self.dirty.lock = true;
     }
 
     pub fn mark_formulas_dirty(&mut self) {
+        self.touch();
         self.dirty.formulas = true;
     }
 
@@ -312,25 +328,30 @@ impl Project {
     pub fn set_formula(&mut self, field: &FormulaField, expr: String) -> Option<String> {
         let old = self.formulas.set(field, expr)?;
         self.dirty.formulas = true;
+        self.touch();
         Some(old)
     }
 
     pub fn mark_schema_dirty(&mut self, table: &str) {
+        self.touch();
         self.dirty.schemas.insert(table.to_owned());
     }
 
     pub fn mark_record_dirty(&mut self, table: &str, key: &Key) {
+        self.touch();
         let item = (table.to_owned(), key.clone());
         self.dirty.deleted_records.remove(&item);
         self.dirty.records.insert(item);
     }
 
     pub fn mark_map_dirty(&mut self, key: &Key) {
+        self.touch();
         self.dirty.deleted_maps.remove(key);
         self.dirty.maps.insert(key.clone());
     }
 
     pub fn mark_quest_dirty(&mut self, key: &Key) {
+        self.touch();
         // Remove any stale deletion for this key's current dialect.
         self.dirty
             .deleted_quests
@@ -339,17 +360,20 @@ impl Project {
     }
 
     pub fn mark_passthrough_dirty(&mut self, relative: &str) {
+        self.touch();
         self.dirty.deleted_passthrough.remove(relative);
         self.dirty.passthrough.insert(relative.to_owned());
     }
 
     pub fn mark_client_file_dirty(&mut self, relative: &str) {
+        self.touch();
         self.dirty.deleted_client_files.remove(relative);
         self.dirty.client_files.insert(relative.to_owned());
     }
 
     /// Marks every item in the project dirty (useful after direct field edits).
     pub fn mark_all_dirty(&mut self) {
+        self.touch();
         self.dirty.manifest = true;
         self.dirty.lock = true;
         self.dirty.formulas = true;
@@ -410,6 +434,7 @@ impl Project {
             let item = (table.to_owned(), key.clone());
             self.dirty.records.remove(&item);
             self.dirty.deleted_records.insert(item);
+            self.touch();
             let attached_tables: Vec<String> = self
                 .attached_schemas(table)
                 .into_iter()
@@ -476,6 +501,7 @@ impl Project {
         if removed.is_some() {
             self.dirty.maps.remove(key);
             self.dirty.deleted_maps.insert(key.clone());
+            self.touch();
         }
         removed
     }
@@ -491,6 +517,7 @@ impl Project {
             self.dirty.quests.remove(key);
             let path = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
             self.dirty.deleted_quests.insert(path);
+            self.touch();
         }
         removed
     }
@@ -505,6 +532,7 @@ impl Project {
         if removed.is_some() {
             self.dirty.passthrough.remove(relative);
             self.dirty.deleted_passthrough.insert(relative.to_owned());
+            self.touch();
         }
         removed
     }
@@ -521,6 +549,7 @@ impl Project {
         if removed.is_some() {
             self.dirty.client_files.remove(relative);
             self.dirty.deleted_client_files.insert(relative.to_owned());
+            self.touch();
         }
         removed
     }
@@ -899,6 +928,7 @@ impl Project {
             formulas,
             load_notes,
             schema_files,
+            revision: 0,
             dirty,
         })
     }

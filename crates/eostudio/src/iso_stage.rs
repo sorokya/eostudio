@@ -19,7 +19,7 @@
 //! item-slot pillow, never a ground tile, so it is excluded.
 
 use eostudio_core::project::Project;
-use eostudio_render::{BitmapRef, BitmapSource, Line, Scene, Sprite};
+use eostudio_render::{BitmapRef, BitmapSource, IRect, Line, Scene, Sprite};
 
 /// The map-tiles graphics library number (`GfxLibrary_MapTiles = 3`).
 pub const MAP_TILES_GFX: u16 = 3;
@@ -175,19 +175,46 @@ pub fn iso_stage(
     width: i32,
     height: i32,
 ) -> IsoStage {
+    iso_stage_with_tile(source, ground.map(|tile| (tile, None)), width, height)
+}
+
+/// Like [`iso_stage`], but tiles an explicit tile bitmap and optional frame
+/// crop across the isometric lattice. Used by the Map Tiles preview so the
+/// selected tile (including an animated sheet's current frame) repeats over
+/// the whole preview (`docs/rendering/map.md` §1.1, §6.1).
+pub fn iso_stage_with_tile(
+    source: &dyn BitmapSource,
+    tile: Option<(BitmapRef, Option<IRect>)>,
+    width: i32,
+    height: i32,
+) -> IsoStage {
     let anchor = stage_anchor(width, height);
     let mut scene = Scene::new();
-    if let Some(tile) = ground
-        && let Some(image) = source.pixels(tile)
+    if let Some((bitmap, src_rect)) = tile
+        && let Some(image) = source.pixels(bitmap)
     {
+        let (x0, y0, x1, y1) = match src_rect {
+            Some(rect) => {
+                let left = rect.x.max(0) as u32;
+                let top = rect.y.max(0) as u32;
+                let right = rect.right().max(0).min(image.width as i32) as u32;
+                let bottom = rect.bottom().max(0).min(image.height as i32) as u32;
+                (left, top, right, bottom)
+            }
+            None => (0, 0, image.width, image.height),
+        };
         let mut sum = [0u64; 3];
         let mut count = 0u64;
-        for pixel in image.pixels.as_chunks::<4>().0 {
-            if pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0 {
-                sum[0] += u64::from(pixel[0]);
-                sum[1] += u64::from(pixel[1]);
-                sum[2] += u64::from(pixel[2]);
-                count += 1;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if let Some(pixel) = image.pixel(x, y)
+                    && (pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+                {
+                    sum[0] += u64::from(pixel[0]);
+                    sum[1] += u64::from(pixel[1]);
+                    sum[2] += u64::from(pixel[2]);
+                    count += 1;
+                }
             }
         }
         if count > 0 {
@@ -199,11 +226,17 @@ pub fn iso_stage(
         }
     }
     let origins = visible_tile_origins(anchor, width, height);
-    if let Some(tile) = ground
+    if let Some((tile, src_rect)) = tile
         && source.size(tile).is_some()
     {
         for &(x, y) in &origins {
-            scene.sprites.push(Sprite::new(tile, (x, y)));
+            scene.sprites.push(Sprite {
+                src: tile,
+                src_rect,
+                dst: (x, y),
+                flip_x: false,
+                blend: eostudio_render::Blend::Keyed,
+            });
         }
     }
     let draw_edge = |scene: &mut Scene, start: (i32, i32), end: (i32, i32), color, alpha| {
@@ -231,7 +264,7 @@ pub fn iso_stage(
     IsoStage {
         scene,
         anchor,
-        ground,
+        ground: tile.map(|(bitmap, _)| bitmap),
     }
 }
 

@@ -11,23 +11,29 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, Bevel, Button, ComboBox, ComboStyle, DockHost, DockPanel, Edit, Handle, Image,
-    ImageList, ImageView, Label, ListItem, ListView, ListViewStyle, MouseKind, Panel, Point,
-    Tooltip, Ui, Viewport,
+    ImageList, ImageView, Label, LinkLabel, ListItem, ListView, ListViewStyle, MouseKind, Panel,
+    Point, ScrollBox, Tooltip, Ui, Viewport,
 };
+use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
+use eostudio_core::index::Source;
+use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing, npc_frame_for,
+    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing,
+    npc_frame_for,
 };
 
 use crate::bitmap_source::AppBitmapSource;
-use crate::documents::DocKey;
+use crate::documents::{DocKey, Document};
 use crate::gfx_preview;
 use crate::iso_stage;
-use crate::msg::{GfxMsg, Msg};
+use crate::msg::{EditorMsg, GfxMsg, Msg};
+use eostudio::table_icons::table_icon;
 
 pub const GFX_PREVIEW_SIZE: (i32, i32) = (220, 200);
 pub const GFX_THUMB_SIZE: u32 = crate::gfx_preview::THUMBNAIL_CELL;
@@ -60,12 +66,32 @@ impl GfxDocKind {
     }
 }
 
-/// One record that uses a graphics entry.
+/// One record or map that uses a graphics entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GfxUsage {
     pub table: String,
-    pub key: String,
+    pub key: Key,
     pub name: String,
+    /// First row-major map tile for map layer usages (`table == "maps"`).
+    pub position: Option<(i32, i32)>,
+}
+
+impl GfxUsage {
+    /// The link text: the record/map name, plus the first tile for maps.
+    pub fn label(&self) -> String {
+        match self.position {
+            Some((x, y)) => format!("{} ({x}, {y})", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// The source record for a non-map usage.
+    pub fn record_source(&self) -> Option<Source> {
+        (self.table != "maps").then(|| Source::Record {
+            table: self.table.clone(),
+            key: self.key.clone(),
+        })
+    }
 }
 
 /// Shared state for graphics-document row tooltips (`ListView::tooltip_for`):
@@ -125,7 +151,13 @@ pub struct GfxDocument {
     /// opaque black background instead of the scene viewport.
     pub image_preview: Option<Handle<ImageView>>,
     pub info: Handle<Label>,
-    pub used_by: Handle<Label>,
+    pub used_by: Handle<Panel>,
+    pub used_by_heading: Handle<Label>,
+    pub used_by_scroll: Handle<ScrollBox>,
+    pub used_by_empty: Handle<Label>,
+    pub usage_links: Vec<Handle<LinkLabel<Msg>>>,
+    pub(crate) usage_link_icons: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
+    pub(crate) usage_links_for: Option<usize>,
     pub direction_label: Handle<Label>,
     pub direction_buttons: [Handle<Button<Msg>>; 4],
     pub action_label: Handle<Label>,
@@ -177,12 +209,15 @@ struct SyncedControls {
 }
 
 /// Builds a graphics library document panel and its state.
+#[allow(clippy::too_many_arguments)]
 pub fn build_gfx_document(
     ui: &mut Ui<Msg>,
     dock: Handle<DockHost<Msg>>,
     file: &str,
     project: &Project,
     source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    map_usage: &mut MapUsageCache,
 ) -> (Handle<DockPanel>, GfxDocument) {
     let title = project.gfx_display_name(file);
     let doc_key = DocKey::Gfx(file.to_owned());
@@ -246,18 +281,19 @@ pub fn build_gfx_document(
     }
 
     let kind = GfxDocKind::for_library(file);
-    let iso_ground = matches!(
+    let iso_ground = (matches!(
         kind,
         GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies | GfxDocKind::Effect
-    )
+    ) || gfx_usage::library_map_layers(file).is_some())
     .then(|| iso_stage::ground_tile(project, source))
     .flatten();
     let ids = project.gfx_ids(file);
     let body_skins = gfx_preview::body_skins(source);
     let entries = gfx_lib::group_entries_with_body_skins(file, &ids, body_skins);
+    let map_index = gfx_usage::library_map_layers(file).map(|_| map_usage.get(project));
     let usage: Vec<Vec<GfxUsage>> = entries
         .iter()
-        .map(|entry| records_using(project, file, entry.id))
+        .map(|entry| records_using_indexed(project, file, entry.id, map_index))
         .collect();
     let tooltip_model = Arc::new(Mutex::new(GfxDocTooltipModel {
         file: file.to_owned(),
@@ -514,9 +550,22 @@ pub fn build_gfx_document(
     );
     let used_by = ui.add(
         detail,
-        Label::new("")
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(10, 246, 420, 184),
+    );
+    let used_by_heading = ui.add(
+        used_by,
+        Label::new("Used by:")
             .show_accel_char(false)
-            .bounds(10, 242, 420, 60),
+            .bounds(0, 0, 420, 14),
+    );
+    let used_by_scroll = ui.add(used_by, ScrollBox::new().bounds(0, 18, 420, 162));
+    let used_by_empty = ui.add(
+        used_by,
+        Label::new("(not used by any record)")
+            .show_accel_char(false)
+            .bounds(0, 20, 420, 14),
     );
 
     let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
@@ -542,6 +591,12 @@ pub fn build_gfx_document(
         image_preview: Some(image_preview),
         info,
         used_by,
+        used_by_heading,
+        used_by_scroll,
+        used_by_empty,
+        usage_links: Vec::new(),
+        usage_link_icons: Vec::new(),
+        usage_links_for: None,
         direction_label,
         direction_buttons,
         action_label,
@@ -573,7 +628,7 @@ pub fn build_gfx_document(
     ui[document.list].set_images(document.images.clone());
     document.selected = (!document.entries.is_empty()).then_some(0);
     refresh_list(ui, &mut document);
-    refresh_document(ui, &mut document, project, source);
+    refresh_document(ui, &mut document, project, source, thumbs);
     (panel, document)
 }
 
@@ -620,8 +675,8 @@ fn entry_matches(document: &GfxDocument, entry_index: usize, query: &str) -> boo
         return true;
     }
     document.usage[entry_index].iter().any(|usage| {
-        usage.name.to_lowercase().contains(query)
-            || usage.key.to_lowercase().contains(query)
+        usage.label().to_lowercase().contains(query)
+            || usage.key.as_str().to_lowercase().contains(query)
             || usage.table.to_lowercase().contains(query)
     })
 }
@@ -889,6 +944,57 @@ fn character_frame(document: &GfxDocument) -> u8 {
     }
 }
 
+/// Selected map-layer bitmap dimensions and library, for animation checks.
+fn map_layer_selected_bitmap(
+    document: &GfxDocument,
+    source: &AppBitmapSource,
+    entry: &GfxEntry,
+) -> Option<(String, u32, u32)> {
+    let number = gfx_lib::library_number(&document.file)?;
+    let gfx = u16::try_from(number).ok()?;
+    let resource = entry.primary_resource(&document.file)?;
+    let (width, height) = source.size(BitmapRef::new(gfx, resource))?;
+    Some((document.file.clone(), width, height))
+}
+
+/// Whether the selected entry's sheet width marks it animated in the client:
+/// tiles animate at width `>= 250`, walls at `>= 120` (`docs/rendering/map.md`
+/// §6.1, `Gfx_tile.cpp:69-70`, `Gfx_wall.cpp:69-70`).
+fn map_layer_selected_animated(document: &GfxDocument, source: &AppBitmapSource) -> bool {
+    if !document.animate {
+        return false;
+    }
+    let Some(entry) = document
+        .selected
+        .and_then(|index| document.entries.get(index))
+    else {
+        return false;
+    };
+    let Some((file, width, _height)) = map_layer_selected_bitmap(document, source, entry) else {
+        return false;
+    };
+    match file.as_str() {
+        "gfx003" => Clock::tile_is_animated(width),
+        "gfx006" => Clock::wall_is_animated(width),
+        _ => false,
+    }
+}
+
+/// Current `map->tile_frame` for an animated map tile or wall sheet; `(0,
+/// false)` when the selected entry is not animated or animation is paused.
+fn map_layer_frame(document: &GfxDocument, source: &AppBitmapSource) -> (u8, bool) {
+    if !map_layer_selected_animated(document, source) {
+        return (0, false);
+    }
+    let file = document.file.as_str();
+    let frame = if file == "gfx006" {
+        document.clock.map_wall_frame()
+    } else {
+        document.clock.map_tile_frame()
+    };
+    (frame, true)
+}
+
 fn effect_frame(document: &GfxDocument, graphic: i64) -> u32 {
     if graphic <= 0 {
         return 0;
@@ -945,6 +1051,7 @@ fn rebuild_entries(
     }
     document.entries = entries;
     document.usage = usage;
+    document.usage_links_for = None;
     document.images = images;
     document.image_indices = image_indices;
     ui[document.list].set_images(document.images.clone());
@@ -962,6 +1069,7 @@ pub fn refresh_document(
     document: &mut GfxDocument,
     project: &Project,
     source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
 ) {
     sync_controls(ui, document);
     let bodies = document.kind == GfxDocKind::Bodies;
@@ -973,7 +1081,15 @@ pub fn refresh_document(
         .filter(|index| *index < document.entries.len())
     else {
         ui[document.info].set_caption("No entries match the filter");
-        ui[document.used_by].set_caption("");
+        ui[document.used_by_heading].set_caption("Used by:");
+        ui[document.used_by_scroll].set_visible(false);
+        ui[document.used_by_empty].set_visible(false);
+        clear_usage_links(
+            ui,
+            &mut document.usage_links,
+            &mut document.usage_link_icons,
+        );
+        document.usage_links_for = None;
         let animating = false;
         ui[document.preview].set_animating(animating);
         ui[document.preview]
@@ -1018,20 +1134,8 @@ pub fn refresh_document(
         }
     };
     ui[document.info].set_caption(info_caption);
-    let used_by = &document.usage[entry_index];
-    let used_text = if used_by.is_empty() {
-        "Used by: (no records)".to_owned()
-    } else {
-        let names: Vec<String> = used_by
-            .iter()
-            .take(12)
-            .map(|usage| format!("{} {}", usage.name, usage.key))
-            .collect();
-        let more = if used_by.len() > 12 { " \u{2026}" } else { "" };
-        format!("Used by: {}{}", names.join(", "), more)
-    };
     if !bodies {
-        ui[document.used_by].set_caption(used_text);
+        sync_usage_links(ui, document, project, entry_index, thumbs);
     }
 
     // Interface libraries are standalone artwork drawn unkeyed on an opaque
@@ -1082,7 +1186,11 @@ pub fn refresh_document(
             }
             (0, frame, document.playing)
         }
-        GfxDocKind::MapItem | GfxDocKind::Icons | GfxDocKind::Static => (0, 0, false),
+        GfxDocKind::Static => {
+            let (frame, animating) = map_layer_frame(document, source);
+            (frame, 0, animating)
+        }
+        GfxDocKind::MapItem | GfxDocKind::Icons => (0, 0, false),
     };
     let scene = gfx_preview::entry_preview_scene(
         source,
@@ -1112,9 +1220,10 @@ pub fn refresh_document(
 /// to an open graphics document.
 pub fn handle_message(
     ui: &mut Ui<Msg>,
-    documents: &mut [crate::documents::Document],
+    documents: &mut [Document],
     project: &Project,
     source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
     message: &GfxMsg,
 ) -> bool {
     let Some(doc_key) = message.doc() else {
@@ -1131,7 +1240,7 @@ pub fn handle_message(
         GfxMsg::DocFilter { text, .. } => {
             document.filter = text.clone();
             refresh_list(ui, document);
-            refresh_document(ui, document, project, source);
+            refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocGridHover { row, .. } => {
             let _ = row;
@@ -1140,7 +1249,7 @@ pub fn handle_message(
         GfxMsg::DocPreviewHover { hovered, .. } => {
             if document.preview_hovered != *hovered {
                 document.preview_hovered = *hovered;
-                refresh_document(ui, document, project, source);
+                refresh_document(ui, document, project, source, thumbs);
             }
         }
         GfxMsg::DocSelect { row, .. } => {
@@ -1182,11 +1291,11 @@ pub fn handle_message(
                     document.top_band = actual;
                 }
             }
-            refresh_document(ui, document, project, source);
+            refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocDirection { direction, .. } => {
             document.direction = *direction;
-            refresh_document(ui, document, project, source);
+            refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocAction { row, .. } => match document.kind {
             GfxDocKind::Npc => {
@@ -1196,7 +1305,7 @@ pub fn handle_message(
                     _ => NpcAction::Stand,
                 };
                 document.clock = Clock::default();
-                refresh_document(ui, document, project, source);
+                refresh_document(ui, document, project, source, thumbs);
             }
             GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => {
                 document.character_action = match row {
@@ -1209,14 +1318,14 @@ pub fn handle_message(
                     _ => CharacterAction::Stand,
                 };
                 document.clock = Clock::default();
-                refresh_document(ui, document, project, source);
+                refresh_document(ui, document, project, source, thumbs);
             }
             _ => {}
         },
         GfxMsg::DocGender { male, .. } => {
             if document.kind == GfxDocKind::Bodies {
                 document.male = *male;
-                refresh_document(ui, document, project, source);
+                refresh_document(ui, document, project, source, thumbs);
             }
         }
         GfxMsg::DocResources { raw, .. } => {
@@ -1231,33 +1340,34 @@ pub fn handle_message(
                     .and_then(|id| document.entries.iter().position(|entry| entry.id == id))
                     .or_else(|| (!document.entries.is_empty()).then_some(0));
                 refresh_list(ui, document);
-                refresh_document(ui, document, project, source);
+                refresh_document(ui, document, project, source, thumbs);
             }
         }
         GfxMsg::DocAnimate { animate, .. } => {
             document.animate = *animate;
-            refresh_document(ui, document, project, source);
+            refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocPlay { playing, .. } => {
             document.playing = *playing;
             if *playing {
                 document.clock = Clock::default();
             }
-            refresh_document(ui, document, project, source);
+            refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocLoop { looping, .. } => {
             document.looping = *looping;
-            refresh_document(ui, document, project, source);
+            refresh_document(ui, document, project, source, thumbs);
         }
         GfxMsg::DocFrame { since, .. } => {
             let active = match document.kind {
                 GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => document.animate,
                 GfxDocKind::Effect => document.playing,
+                GfxDocKind::Static => map_layer_selected_animated(document, source),
                 _ => false,
             };
             if active {
                 document.clock.advance_elapsed(*since);
-                refresh_document(ui, document, project, source);
+                refresh_document(ui, document, project, source, thumbs);
             }
         }
         _ => return false,
@@ -1266,10 +1376,30 @@ pub fn handle_message(
 }
 
 /// Records using graphic value `value` in the given library, found purely by
-/// schema roles (`graphic:<file>` and `doll_graphic`).
+/// schema roles (`graphic:<file>` and `doll_graphic`), plus maps for the map
+/// layer libraries (`docs/rendering/map.md` §1.1).
 pub fn records_using(project: &Project, file: &str, value: u32) -> Vec<GfxUsage> {
+    records_using_indexed(project, file, value, None)
+}
+
+fn records_using_indexed(
+    project: &Project,
+    file: &str,
+    value: u32,
+    map_index: Option<&MapUsageIndex>,
+) -> Vec<GfxUsage> {
     let mut out = Vec::new();
-    let doll_kind = gfx_lib::paperdoll_slot(file);
+    if let Some(index) = map_index {
+        for use_entry in index.usage(file, value) {
+            out.push(GfxUsage {
+                table: "maps".to_owned(),
+                key: use_entry.map.clone(),
+                name: use_entry.name.clone(),
+                position: Some((use_entry.x, use_entry.y)),
+            });
+        }
+    }
+    let doll_kind = gfx_usage::library_equipment_slot(file);
     for (table, records) in &project.tables {
         let Some(schema) = project.schema(table) else {
             continue;
@@ -1308,8 +1438,9 @@ pub fn records_using(project: &Project, file: &str, value: u32) -> Vec<GfxUsage>
                     .unwrap_or_else(|| key.as_str().to_owned());
                 out.push(GfxUsage {
                     table: table.clone(),
-                    key: key.as_str().to_owned(),
+                    key: key.clone(),
                     name,
+                    position: None,
                 });
             }
         }
@@ -1317,7 +1448,8 @@ pub fn records_using(project: &Project, file: &str, value: u32) -> Vec<GfxUsage>
     out.sort_by(|left, right| {
         left.table
             .cmp(&right.table)
-            .then_with(|| left.key.cmp(&right.key))
+            .then_with(|| left.key.as_str().cmp(right.key.as_str()))
+            .then_with(|| left.position.cmp(&right.position))
     });
     out
 }
@@ -1330,49 +1462,170 @@ fn item_slot_matches(
     let Some(kind) = doll_kind else {
         return false;
     };
-    let Some(field) = schema
-        .fields
-        .iter()
-        .find(|field| field.role(&Role::EquipSlot) || field.role(&Role::ItemType))
-    else {
-        return false;
-    };
-    let Some(Value::Enum(slot_name)) = record.get(&field.name) else {
-        return false;
-    };
-    matches!(
-        (kind, slot_name.as_str()),
-        (SheetKind::Hat, "Hat")
-            | (SheetKind::Boots, "Boots")
-            | (SheetKind::Armor, "Armor")
-            | (SheetKind::Weapon, "Weapon")
-            | (SheetKind::Shield, "Shield")
-    )
+    // The client draws only Weapon, Shield, Armor, Hat and Boots from an
+    // item's `spec1` doll graphic, and both gendered libraries of a pair use
+    // the same raw value (`K/Sys_players.cpp:542-549`; see `gfx_usage.rs`).
+    gfx_usage::item_slot_kind_for_record(schema, record) == Some(kind)
 }
 
-/// A quick summary used by the graphics document and pickers.
+/// A quick summary used by graphics tooltips.
 pub fn usage_summary(usage: &[GfxUsage]) -> String {
     if usage.is_empty() {
         "(not used by any record)".to_owned()
     } else {
         usage
             .iter()
-            .map(|entry| entry.name.as_str())
+            .map(GfxUsage::label)
             .collect::<Vec<_>>()
             .join(", ")
     }
 }
 
 /// Builds a map from graphics values to the records using them, for pickers.
-pub fn usage_map(project: &Project, file: &str) -> BTreeMap<u32, Vec<GfxUsage>> {
+pub fn usage_map(
+    project: &Project,
+    file: &str,
+    map_usage: &mut MapUsageCache,
+) -> BTreeMap<u32, Vec<GfxUsage>> {
     let ids = project.gfx_ids(file);
     let entries = gfx_lib::group_entries(file, &ids);
+    let map_index = gfx_usage::library_map_layers(file).map(|_| map_usage.get(project));
     let mut map = BTreeMap::new();
     for entry in entries {
-        let usage = records_using(project, file, entry.id);
+        let usage = records_using_indexed(project, file, entry.id, map_index);
         if !usage.is_empty() {
             map.insert(entry.id, usage);
         }
     }
     map
+}
+
+const USAGE_ROW_HEIGHT: i32 = 20;
+
+fn clear_usage_links(
+    ui: &mut Ui<Msg>,
+    links: &mut Vec<Handle<LinkLabel<Msg>>>,
+    icons: &mut Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
+) {
+    for link in links.drain(..) {
+        ui.remove(link);
+    }
+    icons.clear();
+}
+
+fn sync_usage_links(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    project: &Project,
+    entry_index: usize,
+    thumbs: Option<&ThumbService>,
+) {
+    if document.usage_links_for == Some(entry_index) {
+        return;
+    }
+    clear_usage_links(
+        ui,
+        &mut document.usage_links,
+        &mut document.usage_link_icons,
+    );
+    let usage = document.usage.get(entry_index).cloned().unwrap_or_default();
+    ui[document.used_by_heading].set_caption("Used by:");
+    if usage.is_empty() {
+        ui[document.used_by_scroll].set_visible(false);
+        ui[document.used_by_empty].set_visible(true);
+    } else {
+        ui[document.used_by_empty].set_visible(false);
+        ui[document.used_by_scroll].set_visible(true);
+        let widgets = populate_usage_links(ui, document.used_by_scroll, project, &usage, thumbs);
+        document.usage_links = widgets.links;
+        document.usage_link_icons = widgets.icons;
+    }
+    document.usage_links_for = Some(entry_index);
+}
+
+/// Link widgets created for one used-by list; icons still awaiting their
+/// asynchronous 16x16 thumbnail carry their thumbnail key.
+pub(crate) struct UsageLinkWidgets {
+    pub links: Vec<Handle<LinkLabel<Msg>>>,
+    pub icons: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
+}
+
+/// Adds one `LinkLabel` per usage (with the record's 16x16 icon) to `parent`.
+pub(crate) fn populate_usage_links(
+    ui: &mut Ui<Msg>,
+    parent: Handle<ScrollBox>,
+    project: &Project,
+    usage: &[GfxUsage],
+    thumbs: Option<&ThumbService>,
+) -> UsageLinkWidgets {
+    let mut links = Vec::with_capacity(usage.len());
+    let mut icons = Vec::new();
+    for (row, usage) in usage.iter().enumerate() {
+        let message = match usage.position {
+            Some((x, y)) => Msg::Gfx(GfxMsg::OpenMapTile {
+                map: usage.key.clone(),
+                tile: (x, y),
+            }),
+            None => match usage.record_source() {
+                Some(source) => Msg::Editor(EditorMsg::OpenSource { source }),
+                None => continue,
+            },
+        };
+        let (image, icon_key) = usage_icon(project, usage, thumbs);
+        let link = ui.add(
+            parent,
+            LinkLabel::new(usage.label())
+                .image(image)
+                .bounds(4, 4 + row as i32 * USAGE_ROW_HEIGHT, 10, 15)
+                .on_click(message),
+        );
+        links.push(link);
+        if let Some(key) = icon_key {
+            icons.push((link, key));
+        }
+    }
+    UsageLinkWidgets { links, icons }
+}
+
+fn usage_icon(
+    project: &Project,
+    usage: &GfxUsage,
+    thumbs: Option<&ThumbService>,
+) -> (Image, Option<ThumbKey>) {
+    if usage.table == "maps" {
+        return (table_icon("maps"), None);
+    }
+    let table = usage.table.as_str();
+    let record = project
+        .tables
+        .get(table)
+        .and_then(|records| records.get(&usage.key));
+    let key = record.and_then(|record| record_icon(project, table, record));
+    let image = match &key {
+        Some(key) => thumbs
+            .and_then(|service| service.request(key.clone()))
+            .unwrap_or_else(|| table_icon(table)),
+        None => table_icon(table),
+    };
+    (image, key)
+}
+
+/// Applies a finished record-icon thumbnail to matching graphics-document
+/// used-by links.
+pub fn apply_thumb_ready(
+    ui: &mut Ui<Msg>,
+    documents: &mut [Document],
+    key: &ThumbKey,
+    image: &Image,
+) {
+    for document in documents {
+        let Some(gfx) = document.gfx.as_mut() else {
+            continue;
+        };
+        for (handle, icon_key) in &gfx.usage_link_icons {
+            if icon_key == key {
+                ui[*handle].set_image(Some(image.clone()));
+            }
+        }
+    }
 }

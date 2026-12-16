@@ -9,13 +9,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::testing::Harness;
 use bevel::{
-    Button, Canvas, ColorRole, Grid, Handle, Key as InputKey, Key as BevelKey, Modifiers,
+    Button, Canvas, ColorRole, Grid, Handle, Key as InputKey, Key as BevelKey, Label, Modifiers,
     MouseButton, Point, ScrollBox, TextColor,
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::combat::{EquipSlot, ItemStats, NpcStats, SpellStats};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::gfx_lib;
+use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
@@ -24,7 +25,7 @@ use eostudio_core::schema::{Role, Schema};
 use eostudio_core::validate::{self, Location, Problem, Severity};
 use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
-use eostudio_render::{BitmapRef, BitmapSource, Clock, Direction};
+use eostudio_render::{BitmapRef, BitmapSource, Blend, Clock, Direction};
 
 use crate::app::{App, set_startup_path_for_test};
 use crate::documents::{DocKey, document_title};
@@ -7025,6 +7026,21 @@ fn f7_hover_tree_record(
     (node, point)
 }
 
+fn picker_used_signature(h: &mut Harness<App>, picker_used: Handle<Label>) -> String {
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h
+        .app()
+        .gfx_picker
+        .as_ref()
+        .expect("picker open")
+        .usage_links
+        .clone();
+    let captions: Vec<String> = links
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    format!("{}|{}", h.ui()[picker_used].caption(), captions.join("|"))
+}
+
 #[test]
 fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
     let _guard = lock();
@@ -7189,7 +7205,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         .save_png(&scratch.join("f7-picker.png"))
         .expect("save f7-picker.png");
 
-    let initial_used = h.ui()[picker_used].caption().to_owned();
+    let initial_used = picker_used_signature(&mut h, picker_used);
     let list_rect = h.widget_rect(picker_list).expect("picker list visible");
     let mut hovered_change = None;
     'scan: for y in (0..list_rect.height).step_by(8) {
@@ -7204,9 +7220,9 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
                 continue;
             };
             h.pointer_move(Point::new(list_rect.x + x, list_rect.y + y));
-            let caption = h.ui()[picker_used].caption().to_owned();
-            if caption != initial_used {
-                hovered_change = Some((row, caption));
+            let signature = picker_used_signature(&mut h, picker_used);
+            if signature != initial_used {
+                hovered_change = Some((row, signature));
                 break 'scan;
             }
         }
@@ -7215,9 +7231,9 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         hovered_change.is_some(),
         "hovering a picker row updates Used by from {initial_used:?}"
     );
-    let (hovered_row, hovered_caption) = hovered_change.unwrap();
+    let (hovered_row, _hovered_signature) = hovered_change.unwrap();
     assert_eq!(h.ui()[picker_list].hovered_row(), Some(hovered_row));
-    assert!(hovered_caption.starts_with("Used by: "));
+    assert!(h.ui()[picker_used].caption().starts_with("Used by:"));
     h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
 
     // 3. Graphics documents: 64x64 hat thumbnails have non-trivial opaque
@@ -9488,4 +9504,843 @@ fn m46_r1_unmodified_old_schema_upgrades_on_load() {
             Some("My Boss")
         );
     }
+}
+
+fn g2_find_item_with_type(project: &Project, slot: &str) -> Option<(Key, String, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("items")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["items"][key];
+        let is_type = matches!(record.get("type"), Some(Value::Enum(name)) if name == slot);
+        if !is_type {
+            continue;
+        }
+        let Some(Value::Int(spec)) = record.get("spec1") else {
+            continue;
+        };
+        if *spec <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *spec));
+    }
+    None
+}
+
+fn g2_find_item_with_graphic(project: &Project) -> Option<(Key, String, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("items")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["items"][key];
+        let Some(Value::Int(graphic)) = record.get("graphic_id") else {
+            continue;
+        };
+        if *graphic <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *graphic));
+    }
+    None
+}
+
+fn g2_find_npc_with_graphic(project: &Project) -> Option<(Key, String, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("npcs")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["npcs"][key];
+        let Some(Value::Int(graphic)) = record.get("graphic_id") else {
+            continue;
+        };
+        if *graphic <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *graphic));
+    }
+    None
+}
+
+fn g2_find_spell_with_graphics(project: &Project) -> Option<(Key, String, i64, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("spells")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["spells"][key];
+        let (Some(Value::Int(icon)), Some(Value::Int(graphic))) =
+            (record.get("icon_id"), record.get("graphic_id"))
+        else {
+            continue;
+        };
+        if *icon <= 0 || *graphic <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *icon, *graphic));
+    }
+    None
+}
+
+fn g2_map_name(project: &Project, key: &Key) -> String {
+    let map = &project.maps[key];
+    let trimmed = map.header.name.trim();
+    if trimmed.is_empty() {
+        key.as_str().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Independent scan of the map graphic layers for `resource`: one entry per
+/// map at the first row-major tile, sorted by map key.
+fn g2_expected_map_usage(
+    project: &Project,
+    file: &str,
+    resource: u32,
+) -> Vec<(Key, String, i32, i32)> {
+    let layers = gfx_usage::library_map_layers(file).expect("map library");
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    let mut out = Vec::new();
+    for key in keys {
+        let map = &project.maps[key];
+        let mut best: Option<(i32, i32)> = None;
+        for &layer in layers {
+            for row in &map.graphic_layers[layer].rows {
+                for tile in &row.tiles {
+                    if tile.graphic < 1
+                        || i64::from(tile.graphic) + gfx_usage::MAP_RESOURCE_OFFSET
+                            != i64::from(resource)
+                    {
+                        continue;
+                    }
+                    let position = (tile.x, row.y);
+                    if best.is_none_or(|old| (position.1, position.0) < (old.1, old.0)) {
+                        best = Some(position);
+                    }
+                }
+            }
+        }
+        if let Some((x, y)) = best {
+            out.push((key.clone(), g2_map_name(project, key), x, y));
+        }
+    }
+    out
+}
+
+fn g2_assert_picker_buttons_inside(h: &Harness<App>) {
+    let picker = h.app().gfx_picker.as_ref().expect("picker open");
+    let client = h.form_client_rect(picker.form).expect("picker client rect");
+    let ok = h.widget_rect(picker.ok_button).expect("OK button visible");
+    let cancel = h
+        .widget_rect(picker.cancel_button)
+        .expect("Cancel button visible");
+    for (name, rect) in [("OK", ok), ("Cancel", cancel)] {
+        assert!(
+            rect.x >= client.x
+                && rect.y >= client.y
+                && rect.right() <= client.right()
+                && rect.bottom() <= client.bottom(),
+            "{name} button {rect:?} must lie inside dialog client {client:?}"
+        );
+    }
+    let used = h
+        .widget_rect(picker.used_scroll)
+        .expect("used-by scroll box visible");
+    assert_eq!(used.height, 88, "used-by list keeps a fixed ~4-row height");
+}
+
+fn g2_wait_usage_icons(h: &mut Harness<App>, keys: &[ThumbKey]) {
+    if keys.is_empty() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready = h
+            .app()
+            .ref_ui
+            .service
+            .as_ref()
+            .is_some_and(|service| keys.iter().all(|key| service.get(key).is_some()));
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for usage link icon thumbnails"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    // Drain the ThumbReady messages into the link widgets.
+    while h.wait_for_message(Duration::from_millis(20)) {}
+}
+
+#[test]
+fn m46_g2_usage_records_links_and_screenshots() {
+    let _guard = lock();
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g2-usage") else {
+        eprintln!("skipping M4.6 G2 usage test: test data is missing");
+        return;
+    };
+
+    // Every gendered paperdoll pair lists the same equipment item for its doll graphic.
+    let pairs = [
+        ("Boots", "gfx011", "gfx012"),
+        ("Armor", "gfx013", "gfx014"),
+        ("Hat", "gfx015", "gfx016"),
+        ("Weapon", "gfx017", "gfx018"),
+        ("Shield", "gfx019", "gfx020"),
+    ];
+    let mut armor_item = None;
+    for (slot, male, female) in pairs {
+        let (key, name, value) = g2_find_item_with_type(&project, slot)
+            .unwrap_or_else(|| panic!("test data has a {slot} item with a doll graphic"));
+        for file in [male, female] {
+            let usage = crate::gfx_doc::records_using(&project, file, value as u32);
+            assert!(
+                usage.iter().any(|entry| entry.table == "items"
+                    && entry.key == key
+                    && entry.name == name
+                    && entry.position.is_none()),
+                "{slot} {name} ({key}) spec1 {value} is missing from {file}: {usage:?}"
+            );
+            assert!(
+                usage
+                    .iter()
+                    .all(|entry| entry.name != key.as_str() || entry.name == name),
+                "usage names must not append raw keys: {usage:?}"
+            );
+        }
+        if slot == "Armor" {
+            armor_item = Some((key, name, value));
+        }
+    }
+    let (armor_key, armor_name, armor_value) = armor_item.expect("armour item");
+
+    // Non-actor equipment types store a doll graphic in the server player record
+    // but never draw an actor layer (`K/Sys_players.cpp:542-549`).
+    for slot in [
+        "Gloves",
+        "Accessory",
+        "Belt",
+        "Necklace",
+        "Ring",
+        "Armlet",
+        "Bracer",
+    ] {
+        if let Some((key, name, value)) = g2_find_item_with_type(&project, slot) {
+            for (_, male, female) in pairs {
+                for file in [male, female] {
+                    let usage = crate::gfx_doc::records_using(&project, file, value as u32);
+                    assert!(
+                        !usage.iter().any(|entry| entry.key == key),
+                        "{slot} {name} must not be listed under {file}: {usage:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Hair is character data (`hair_style`), not any item's doll graphic.
+    for file in ["gfx009", "gfx010"] {
+        let ids = project.gfx_ids(file);
+        let mut max_id = 0u32;
+        for resource in ids {
+            if let Some(id) = gfx_lib::entry_id_for_resource(file, resource) {
+                max_id = max_id.max(id);
+            }
+        }
+        for value in 1..=max_id {
+            let usage = crate::gfx_doc::records_using(&project, file, value);
+            assert!(
+                usage.is_empty(),
+                "{file} #{value} is used by characters, not records: {usage:?}"
+            );
+        }
+    }
+
+    // NPC graphics, item icons/ground and spell icons/effects.
+    let (npc_key, npc_name, npc_graphic) =
+        g2_find_npc_with_graphic(&project).expect("an NPC with a graphic");
+    let usage = crate::gfx_doc::records_using(&project, "gfx021", npc_graphic as u32);
+    assert!(
+        usage
+            .iter()
+            .any(|entry| entry.table == "npcs" && entry.key == npc_key && entry.name == npc_name),
+        "NPC {npc_name} graphic {npc_graphic} in gfx021: {usage:?}"
+    );
+
+    let (item_key, item_name, item_graphic) =
+        g2_find_item_with_graphic(&project).expect("an item with a graphic");
+    let usage = crate::gfx_doc::records_using(&project, "gfx023", item_graphic as u32);
+    assert!(
+        usage.iter().any(|entry| entry.table == "items"
+            && entry.key == item_key
+            && entry.name == item_name),
+        "item {item_name} graphic {item_graphic} in gfx023: {usage:?}"
+    );
+
+    let (spell_key, spell_name, icon, effect) =
+        g2_find_spell_with_graphics(&project).expect("a spell with icon and effect");
+    let usage = crate::gfx_doc::records_using(&project, "gfx025", icon as u32);
+    assert!(
+        usage.iter().any(|entry| entry.table == "spells"
+            && entry.key == spell_key
+            && entry.name == spell_name),
+        "spell {spell_name} icon {icon} in gfx025: {usage:?}"
+    );
+    let usage = crate::gfx_doc::records_using(&project, "gfx024", effect as u32);
+    assert!(
+        usage.iter().any(|entry| entry.table == "spells"
+            && entry.key == spell_key
+            && entry.name == spell_name),
+        "spell {spell_name} effect {effect} in gfx024: {usage:?}"
+    );
+
+    // Female Armor document: the armour item's doll graphic is a real link,
+    // styled like a reference field (16x16 icon + name, no raw key).
+    let armor_doc = DocKey::Gfx("gfx014".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
+    h.render();
+    let armor_row = {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .expect("female armor document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == armor_value as u32)
+            .expect("armour doll graphic sheet is present")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: armor_doc.clone(),
+        row: armor_row,
+    }));
+    h.render();
+    let (used_by, link_handles, link_icons) = {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .expect("female armor document");
+        (
+            gfx.used_by,
+            gfx.usage_links.clone(),
+            gfx.usage_link_icons
+                .iter()
+                .map(|(_, key)| key.clone())
+                .collect::<Vec<ThumbKey>>(),
+        )
+    };
+    let link_captions: Vec<String> = link_handles
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        h.ui()[used_by].is_visible(),
+        "Used by panel is visible for armor"
+    );
+    assert!(
+        link_captions.iter().any(|caption| caption == &armor_name),
+        "armor item {armor_name} is a Used by link: {link_captions:?}"
+    );
+    assert!(
+        link_captions
+            .iter()
+            .all(|caption| !caption.contains(armor_key.as_str())),
+        "Used by links show names, not raw keys: {link_captions:?}"
+    );
+    assert!(
+        link_icons.len() == link_captions.len(),
+        "every record link has a 16x16 thumbnail key"
+    );
+    g2_wait_usage_icons(&mut h, &link_icons);
+    h.render();
+    save_app_screenshot(&mut h, "m46-g2-female-armor-usedby.png");
+
+    // Clicking the armour link opens its record editor.
+    let armor_link = link_handles
+        .iter()
+        .zip(link_captions.iter())
+        .find_map(|(link, caption)| (caption == &armor_name).then_some(*link))
+        .expect("armour item link handle");
+    h.click_widget(armor_link);
+    h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".to_owned(),
+                    key: armor_key.clone(),
+                }
+        }),
+        "clicking the Used by link opens the item editor"
+    );
+
+    // Smart picker Used by area: same real links with icons.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: armor_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: item_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    h.render();
+    let (picker_link_handles, picker_icons) = {
+        let picker = h
+            .app()
+            .gfx_picker
+            .as_ref()
+            .expect("doll graphic picker open");
+        (
+            picker.usage_links.clone(),
+            picker
+                .used_link_icons
+                .iter()
+                .map(|(_, key)| key.clone())
+                .collect::<Vec<ThumbKey>>(),
+        )
+    };
+    let picker_links: Vec<String> = picker_link_handles
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        picker_links.iter().any(|caption| caption == &armor_name),
+        "picker Used by lists the armour item link: {picker_links:?}"
+    );
+    assert!(
+        picker_links
+            .iter()
+            .all(|caption| !caption.contains(armor_key.as_str())),
+        "picker Used by links show names, not raw keys: {picker_links:?}"
+    );
+    g2_wait_usage_icons(&mut h, &picker_icons);
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    save_app_screenshot(&mut h, "m46-g2-picker-usedby.png");
+
+    // The dialog fits smaller windows and resizing keeps the grid flexible
+    // while the fixed Used-by list and buttons stay inside the client rect.
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+    assert!(h.app().gfx_picker.is_none());
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 640, 480);
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: item_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    let (small_picker_form, small_list_height, picker_rect, owner_rect) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        let list = h.widget_rect(picker.list).expect("picker grid visible");
+        let picker_rect = h.form_rect(picker.form).expect("picker dialog rect");
+        let owner_rect = h.form_rect(main_form).expect("main window rect");
+        (picker.form, list.height, picker_rect, owner_rect)
+    };
+    assert!(
+        picker_rect.x >= owner_rect.x
+            && picker_rect.y >= owner_rect.y
+            && picker_rect.right() <= owner_rect.right()
+            && picker_rect.bottom() <= owner_rect.bottom(),
+        "picker {picker_rect:?} fits inside the smaller main window {owner_rect:?}"
+    );
+    assert!(
+        small_list_height > 0 && small_list_height < 345,
+        "grid shrinks to stay the flexible area: {small_list_height}"
+    );
+    let picker_width = picker_rect.width;
+    h.ui().set_form_size(small_picker_form, picker_width, 340);
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    let resized_list_height = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        h.widget_rect(picker.list)
+            .expect("picker grid visible")
+            .height
+    };
+    assert!(
+        resized_list_height > 0 && resized_list_height < small_list_height,
+        "resizing the dialog gives the grid the extra/freed height: {resized_list_height} vs {small_list_height}"
+    );
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+    h.ui().set_form_size(main_form, 1100, 720);
+    h.render();
+}
+
+#[test]
+fn m46_g2_map_usage_index_cache_links_and_screenshot() {
+    let _guard = lock();
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g2-maps") else {
+        eprintln!("skipping M4.6 G2 map usage test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+
+    // Full index build time on the real maps (target < 200 ms).
+    let start = Instant::now();
+    let index = MapUsageIndex::build(&project);
+    let build_time = start.elapsed();
+    eprintln!(
+        "M4.6 G2 map usage index: {} resources from {} maps in {:.1} ms",
+        index.resource_count(),
+        project.maps.len(),
+        build_time.as_secs_f64() * 1000.0
+    );
+    assert!(
+        build_time < Duration::from_millis(200),
+        "map usage index build took {build_time:?}, target < 200 ms"
+    );
+
+    // Cached per project revision.
+    let mut cache = MapUsageCache::new();
+    assert!(!cache.is_built());
+    let _ = cache.get(&project);
+    assert!(cache.is_built());
+    assert!(cache.is_cached_for(&project));
+    let cached_start = Instant::now();
+    let _ = cache.get(&project);
+    let cached_time = cached_start.elapsed();
+    assert!(
+        cached_time < Duration::from_millis(1),
+        "cached lookup is immediate: {cached_time:?}"
+    );
+    let mut changed = (*project).clone();
+    let first_map_key = changed.maps.keys().next().cloned().expect("a map");
+    let revision = changed.revision();
+    assert!(changed.map_mut(&first_map_key).is_some());
+    assert!(changed.revision() > revision, "map_mut bumps the revision");
+    assert!(!cache.is_cached_for(&changed));
+    let _ = cache.get(&changed);
+    assert!(cache.is_cached_for(&changed));
+
+    // Independent check of one gfx003 Map Tiles resource: first row-major
+    // occurrence per map, sorted by map key. Skip fill tiles so the check only
+    // scans explicit layer entries.
+    let tile_resource = (1..=900u32)
+        .find(|resource| {
+            let usage = index.usage("gfx003", *resource);
+            usage.len() >= 2
+                && source.size(BitmapRef::new(3, *resource)) == Some((64, 32))
+                && usage.iter().all(|entry| {
+                    project.maps[&entry.map].header.fill_tile + 100 != *resource as i32
+                })
+        })
+        .expect("a gfx003 tile used by several maps");
+    let expected = g2_expected_map_usage(&project, "gfx003", tile_resource);
+    let indexed: Vec<(Key, String, i32, i32)> = index
+        .usage("gfx003", tile_resource)
+        .iter()
+        .map(|entry| (entry.map.clone(), entry.name.clone(), entry.x, entry.y))
+        .collect();
+    assert_eq!(
+        indexed, expected,
+        "gfx003 #{tile_resource} map usage is the first row-major tile per map"
+    );
+    assert!(expected.len() >= 2);
+    let (expected_map, expected_name, expected_x, expected_y) = expected[0].clone();
+    assert_eq!(expected_name, g2_map_name(&project, &expected_map));
+
+    // Also verify a gfx004 object resource and every map layer library family.
+    let object_resource =
+        g2_index_usage_first(&project, &index, "gfx004").expect("a used gfx004 resource");
+    let object_expected = g2_expected_map_usage(&project, "gfx004", object_resource);
+    let object_indexed: Vec<(Key, String, i32, i32)> = index
+        .usage("gfx004", object_resource)
+        .iter()
+        .map(|entry| (entry.map.clone(), entry.name.clone(), entry.x, entry.y))
+        .collect();
+    assert_eq!(object_indexed, object_expected);
+    for file in ["gfx003", "gfx004", "gfx005", "gfx006", "gfx007", "gfx022"] {
+        assert!(
+            g2_index_usage_first(&project, &index, file).is_some(),
+            "{file} has map layer usages"
+        );
+    }
+
+    // Fill tiles: a map's header fill tile counts at its first ground cell.
+    let fill_map = {
+        let mut keys: Vec<&Key> = project.maps.keys().collect();
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        keys.into_iter().find(|key| {
+            let map = &project.maps[*key];
+            map.header.fill_tile >= 1
+                && map.graphic_layers[0]
+                    .rows
+                    .iter()
+                    .all(|row| row.y != 0 || row.tiles.iter().all(|tile| tile.x != 0))
+        })
+    };
+    if let Some(fill_key) = fill_map {
+        let fill_resource = (project.maps[fill_key].header.fill_tile + 100) as u32;
+        let usage = index.usage("gfx003", fill_resource);
+        assert!(
+            usage
+                .iter()
+                .any(|entry| &entry.map == fill_key && entry.x == 0 && entry.y == 0),
+            "fill tile of {} maps to ground (0,0): {usage:?}",
+            project.maps[fill_key].header.name
+        );
+    }
+
+    // Open Map Tiles, select the used tile, save the screenshot, and follow its
+    // first map link: the map document opens centred on and selecting the tile.
+    let tile_doc = DocKey::Gfx("gfx003".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
+    h.render();
+    let tile_row = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == tile_resource)
+            .expect("tile resource row")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: tile_doc.clone(),
+        row: tile_row,
+    }));
+    h.render();
+    {
+        let preview = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document")
+            .preview;
+        let scene = h.ui()[preview].renderer().scene();
+        let tile_bitmap = BitmapRef::new(3, tile_resource);
+        assert!(
+            scene.sprites.len() > 1,
+            "selected Map Tile is tiled across the iso preview"
+        );
+        assert!(
+            scene.sprites.iter().all(|sprite| sprite.src == tile_bitmap),
+            "every preview tile is the selected resource"
+        );
+        assert!(
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.dst == crate::iso_stage::stage_anchor(220, 200)),
+            "one copy sits on the centre tile"
+        );
+        assert!(!scene.lines.is_empty(), "iso grid lines overlay the tiles");
+    }
+    let (map_link, map_link_handles, map_icons) = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        let link = *gfx.usage_links.first().expect("map usage link");
+        (
+            link,
+            gfx.usage_links.clone(),
+            gfx.usage_link_icons
+                .iter()
+                .map(|(_, key)| key.clone())
+                .collect::<Vec<ThumbKey>>(),
+        )
+    };
+    let map_captions: Vec<String> = map_link_handles
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    let expected_caption = format!("{expected_name} ({expected_x}, {expected_y})");
+    assert_eq!(
+        map_captions.first().map(String::as_str),
+        Some(expected_caption.as_str()),
+        "first map link caption shows name and first tile: {map_captions:?}"
+    );
+    assert!(
+        map_captions
+            .iter()
+            .all(|caption| !caption.contains(expected_map.as_str())
+                || expected_name.contains(expected_map.as_str())),
+        "map links show names, not raw map keys: {map_captions:?}"
+    );
+    let _ = map_icons;
+    h.render();
+    save_app_screenshot(&mut h, "m46-g2-tile-maps.png");
+
+    h.click_widget(map_link);
+    h.render();
+    let map_doc_key = DocKey::Map(expected_map.clone());
+    let map_document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == map_doc_key)
+        .and_then(|document| document.map.as_ref())
+        .expect("map link opens the map document");
+    assert_eq!(
+        map_document.center,
+        (expected_x, expected_y),
+        "map opens centred on the tile from the usage link"
+    );
+    assert_eq!(
+        map_document.highlight,
+        Some((expected_x, expected_y)),
+        "the tile is highlighted/selected on open"
+    );
+
+    // Animated 256x32 tile sheets draw the current map tile frame quarter and
+    // animate through the four frames.
+    let animated_resource = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|resource| source.size(BitmapRef::new(3, *resource)) == Some((256, 32)))
+        .expect("an animated 4-frame gfx003 tile sheet");
+    h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
+    h.render();
+    let animated_row = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == animated_resource)
+            .expect("animated tile row")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: tile_doc.clone(),
+        row: animated_row,
+    }));
+    h.render();
+    let preview = h.app().documents[doc_index(&h, &tile_doc)]
+        .gfx
+        .as_ref()
+        .expect("map tiles document")
+        .preview;
+    let animated_bitmap = BitmapRef::new(3, animated_resource);
+    let frame0 = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        frame0.sprites.len() > 1
+            && frame0
+                .sprites
+                .iter()
+                .all(|sprite| sprite.src == animated_bitmap
+                    && sprite.src_rect == Some(eostudio_render::IRect::new(0, 0, 64, 32))),
+        "animated tile frame 0 is the first 64x32 quarter tiled on the grid"
+    );
+    assert!(
+        h.ui()[preview].is_animating(),
+        "animated tile preview runs its frame clock"
+    );
+    h.send(Msg::Gfx(GfxMsg::DocFrame {
+        doc: tile_doc.clone(),
+        since: Duration::from_millis(600),
+    }));
+    h.render();
+    let frame1 = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        frame1
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src == animated_bitmap
+                && sprite.src_rect == Some(eostudio_render::IRect::new(64, 0, 64, 32))),
+        "600 ms advances the tile sheet to its second quarter"
+    );
+    assert_ne!(frame0, frame1);
+
+    // Other map libraries draw the selected graphic on the iso stage at the
+    // map renderer's centre-tile anchor for that layer.
+    let anchor = crate::iso_stage::stage_anchor(220, 200);
+    for (file, gfx_num) in [
+        ("gfx004", 4u16),
+        ("gfx005", 5),
+        ("gfx006", 6),
+        ("gfx007", 7),
+        ("gfx022", 22),
+    ] {
+        let doc = DocKey::Gfx(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        h.render();
+        let row = {
+            let gfx = h.app().documents[doc_index(&h, &doc)]
+                .gfx
+                .as_ref()
+                .expect("map layer document");
+            gfx.visible
+                .iter()
+                .position(|index| {
+                    let id = gfx.entries[*index].id;
+                    source
+                        .size(BitmapRef::new(gfx_num, id))
+                        .is_some_and(|(width, height)| {
+                            (8..=512).contains(&width) && (8..=512).contains(&height)
+                        })
+                })
+                .expect("map layer entry with a bitmap")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row,
+        }));
+        h.render();
+        let (entry_id, preview, iso_ground) = {
+            let gfx = h.app().documents[doc_index(&h, &doc)]
+                .gfx
+                .as_ref()
+                .expect("map layer document");
+            (
+                gfx.entries[gfx.selected.expect("selected map layer entry")].id,
+                gfx.preview,
+                gfx.iso_ground,
+            )
+        };
+        let bitmap = BitmapRef::new(gfx_num, entry_id);
+        let (width, height) = source.size(bitmap).expect("selected bitmap size");
+        let expected_dst = match file {
+            "gfx004" | "gfx005" => (
+                anchor.0 + 30 - width as i32 / 2,
+                anchor.1 + 30 - height as i32,
+            ),
+            "gfx006" => (anchor.0, anchor.1 + 31 - height as i32),
+            "gfx007" => (anchor.0, anchor.1 - 64),
+            "gfx022" => (anchor.0 - 24, anchor.1 - 12),
+            _ => unreachable!(),
+        };
+        assert!(iso_ground.is_some(), "{file} preview has an iso ground");
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "{file} preview draws the iso grid");
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == bitmap)
+            .unwrap_or_else(|| panic!("{file} preview draws the selected graphic"));
+        assert_eq!(sprite.dst, expected_dst, "{file} anchor");
+        let expected_blend = if file == "gfx022" {
+            Blend::Alpha(48)
+        } else {
+            Blend::Keyed
+        };
+        assert_eq!(sprite.blend, expected_blend, "{file} blend");
+    }
+}
+
+fn g2_index_usage_first(project: &Project, index: &MapUsageIndex, file: &str) -> Option<u32> {
+    gfx_lib::group_entries(file, &project.gfx_ids(file))
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|resource| !index.usage(file, *resource).is_empty())
 }
