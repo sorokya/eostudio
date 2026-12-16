@@ -911,23 +911,25 @@ illustrative, not yet accepted syntax.
    `vanilla.rs:250-261`; `M0-survey.md:122-123`); add them to the map schema
    only when their layouts are surveyed separately.
 
-### 5.3 Open questions
+### 5.3 Decisions (user, 2026-12-16)
 
-- Should semantic ranges be declared on fields (e.g. `talk.rate` 0..100,
-  `drops.rate` 0..64000, `stat_group` 0..3, map coordinates 0..252) or on
-  roles/enums? Current model has only field `min`/`max` plus enum values, and
-  the preset test currently enforces capacity bounds; M5 needs a decision.
-  This affects whether a user can set a field to a value valid in another
-  target format but invalid in vanilla (`docs/schema.md:278-287`).
+- **Ranges:** presets declare the game's real min/max for a field wherever the game defines
+  one, clamped to what the encoding can hold (`min(game max, encoding max)`). Where the game
+  defines no narrower range, the bounds are the encoding's capacity. Validation enforces
+  them. (Applied to the presets by M4.9 task J.)
+- **Schema changes change the files.** The project schema is the file format: adding a field
+  to a schema (for example a new field on NPC spawns) also adds it to that schema's layout, so
+  exports write it at the position the schema defines, in the EMF as in the pubs. Extra
+  fields are not dropped or stored in sidecars. Only formats whose meaning is fixed outside
+  the project (EOSERV INI keys, SQL) can still report a loss for a field they have no place for.
+
+### 5.4 Open questions
+
 - Should the map schema use the existing nested-array layout (with local
   length items) or add an explicit `row_sparse` encoding? Both can round-trip
   EMF; a shorthand improves schema readability and error messages but adds a
   new layout AST node. M7 should pick one and make the schema editor render
   it cleanly.
-- How should project-only extra map entity fields be exported when they have
-  no EMF encoding: drop with a loss entry, store in a sidecar/project file,
-  or require the layout to bind them to reserved bytes? This needs a policy
-  before M7 adds custom entity metadata (`M4.9.md:17-21`, `62-68`).
 - Should EOSERV INI import/export beyond `formulas.ini` be added in M5/M7, or
   remain a later import/export task? DESIGN lists EOSERV INI files as an
   import/export target, but today only `eoserv_formulas.rs` converts
