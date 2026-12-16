@@ -29,7 +29,7 @@ use eostudio_core::schema::{FieldRef, Role};
 use crate::app::App;
 use crate::documents::{DocKey, Document};
 use crate::editor::record::{self, FieldBinding};
-use crate::msg::{EditorMsg, Msg, RefMsg};
+use crate::msg::{EditorMsg, FormulaMsg, FormulaPick, Msg, RefMsg};
 use crate::shell::status;
 
 const NAME_X: i32 = 20;
@@ -526,6 +526,8 @@ pub struct PickerSession {
     pub doc: DocKey,
     pub path: FieldPath,
     pub entries: Vec<PickerEntry>,
+    /// Set when the reusable picker was opened by the Formulas document.
+    pub formula_pick: Option<FormulaPick>,
 }
 
 /// The reusable table picker backed by one form-level `PickList`.
@@ -572,7 +574,48 @@ impl RecordPicker {
         if let Some(filter) = filter {
             ui[self.pick].set_filter(filter);
         }
-        self.session = Some(PickerSession { doc, path, entries });
+        self.session = Some(PickerSession {
+            doc,
+            path,
+            entries,
+            formula_pick: None,
+        });
+    }
+
+    /// Opens the same picker for a Formulas-document choice (class/item/NPC).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_formula(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        doc: DocKey,
+        pick: FormulaPick,
+        table: &str,
+        current: Option<&Key>,
+        anchor: Rect,
+        filter: Option<String>,
+    ) {
+        let (entries, rows) = build_picker_rows(project, table, service);
+        let selected = current.and_then(|key| {
+            entries
+                .iter()
+                .position(|entry| entry.key.as_ref() == Some(key))
+        });
+        ui[self.pick].set_rows(rows);
+        ui.open_pick_list(self.pick, anchor);
+        if let Some(index) = selected {
+            ui[self.pick].select(Some(index));
+        }
+        if let Some(filter) = filter {
+            ui[self.pick].set_filter(filter);
+        }
+        self.session = Some(PickerSession {
+            doc,
+            path: FieldPath::default(),
+            entries,
+            formula_pick: Some(pick),
+        });
     }
 
     /// Takes the active session after a pick or cancel.
@@ -804,6 +847,18 @@ impl App {
                 let Some(entry) = session.entries.get(index) else {
                     return;
                 };
+                if let Some(pick) = session.formula_pick {
+                    let key = entry.key.clone();
+                    self.handle_formula_message(
+                        ui,
+                        FormulaMsg::Picked {
+                            doc: session.doc,
+                            pick,
+                            key,
+                        },
+                    );
+                    return;
+                }
                 let value = match &entry.key {
                     Some(key) => Value::Ref(RefValue::Key(key.clone())),
                     None => Value::Ref(RefValue::None),
@@ -821,6 +876,9 @@ impl App {
                 let Some(session) = self.ref_ui.picker.take_session() else {
                     return;
                 };
+                if session.formula_pick.is_some() {
+                    return;
+                }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 if let Some(grid_path) = grid_path {
                     self.focus_grid_for_doc(ui, &session.doc, &grid_path);

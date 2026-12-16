@@ -10,6 +10,7 @@ use std::fmt;
 
 use thiserror::Error;
 
+use crate::formulas::FormulaField;
 pub use crate::index::FieldPath;
 use crate::index::RefIndex;
 use crate::keys::Key;
@@ -75,6 +76,12 @@ pub enum Command {
         from: usize,
         to: usize,
     },
+    /// Replace one formula expression in `formulas.toml`.
+    SetFormula {
+        field: FormulaField,
+        old: String,
+        new: String,
+    },
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
 }
@@ -87,6 +94,7 @@ impl Command {
             | Self::InsertListItem { target, .. }
             | Self::RemoveListItem { target, .. }
             | Self::MoveListItem { target, .. } => Some(target),
+            Self::SetFormula { .. } => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
     }
@@ -206,6 +214,16 @@ impl Command {
                 }
                 Ok(())
             }
+            Self::SetFormula { field, .. } => {
+                if project.formulas.get(field).is_some() {
+                    Ok(())
+                } else {
+                    Err(EditError::InvalidValue {
+                        path: field.to_string(),
+                        reason: "unknown formula".to_owned(),
+                    })
+                }
+            }
             Self::Composite(commands) => {
                 for command in commands {
                     command.validate(project)?;
@@ -263,6 +281,16 @@ impl Command {
                     to: *to,
                 },
             ),
+            Self::SetFormula { field, new, .. } => {
+                if project.set_formula(field, new.clone()).is_some() {
+                    Ok(())
+                } else {
+                    Err(EditError::InvalidValue {
+                        path: field.to_string(),
+                        reason: "unknown formula".to_owned(),
+                    })
+                }
+            }
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
@@ -328,6 +356,16 @@ impl Command {
                     to: *from,
                 },
             ),
+            Self::SetFormula { field, old, .. } => {
+                if project.set_formula(field, old.clone()).is_some() {
+                    Ok(())
+                } else {
+                    Err(EditError::InvalidValue {
+                        path: field.to_string(),
+                        reason: "unknown formula".to_owned(),
+                    })
+                }
+            }
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {
@@ -1166,6 +1204,30 @@ impl UndoStack {
         };
         if !last.coalesce {
             return false;
+        }
+        if let (
+            Command::SetFormula {
+                field: last_field,
+                old: last_old,
+                new: last_new,
+            },
+            Command::SetFormula { field, old, new },
+        ) = (&mut last.command, command)
+        {
+            if last_field != field || last_new != old {
+                return false;
+            }
+            if last_old == new {
+                self.entries.pop();
+                self.cursor = self.entries.len();
+                return true;
+            }
+            *last_new = new.clone();
+            let id = self.next_id;
+            self.next_id += 1;
+            last.id = id;
+            self.cursor = self.entries.len();
+            return true;
         }
         let (
             Command::SetValue {

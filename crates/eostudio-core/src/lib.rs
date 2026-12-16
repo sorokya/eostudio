@@ -1,8 +1,12 @@
 //! Model, keys, references, project load/save (TOML), id lock, reference index, validation,
 //! edit commands (undo). No I/O beyond `std::fs` behind a trait. wasm-clean.
 
+pub mod combat;
 pub mod drops;
 pub mod edit;
+pub mod eoserv_formulas;
+pub mod formula;
+pub mod formulas;
 pub mod gfx_ids;
 pub mod idlock;
 pub mod index;

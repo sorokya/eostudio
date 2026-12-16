@@ -58,6 +58,8 @@ impl Row {
 #[derive(Debug, Clone, Default)]
 struct Model {
     sections: Vec<Section>,
+    /// Standalone top-level nodes that open a document directly (Formulas).
+    extra_roots: Vec<Row>,
 }
 
 /// Image indices of the original generic table icons in the thumbnail `ImageList`.
@@ -322,6 +324,11 @@ impl ProjectTreeState {
                 }
             }
         }
+        for row in &self.model.extra_roots {
+            if row.thumb.as_ref() == Some(&key) {
+                nodes.push(row.node_key.clone());
+            }
+        }
         for node_key in nodes {
             if let Some(node) = ui[tree_handle].find(&node_key) {
                 ui[tree_handle].set_node_image(node, index);
@@ -338,7 +345,7 @@ impl ProjectTreeState {
 
     /// Rebuilds the TreeView roots/children from the model and current filter.
     fn refresh_tree(&mut self, ui: &mut Ui<Msg>, tree_handle: &mut Handle<TreeView<Msg>>) {
-        if self.model.sections.is_empty() {
+        if self.model.sections.is_empty() && self.model.extra_roots.is_empty() {
             show_no_project(ui, *tree_handle);
             return;
         }
@@ -373,6 +380,13 @@ impl ProjectTreeState {
             };
             plan.push((section_index, rows, expanded));
         }
+        let extra_roots: Vec<Row> = self
+            .model
+            .extra_roots
+            .iter()
+            .filter(|row| !filtering || row.matches(&query))
+            .cloned()
+            .collect();
 
         // Collect the thumbnails needed by the rows that will be materialised now.
         let mut seen = HashSet::new();
@@ -389,6 +403,14 @@ impl ProjectTreeState {
                 {
                     needed.push(thumb.clone());
                 }
+            }
+        }
+        for row in &extra_roots {
+            if let Some(thumb) = &row.thumb
+                && !self.thumb_indices.contains_key(thumb)
+                && seen.insert(thumb.clone())
+            {
+                needed.push(thumb.clone());
             }
         }
         if !needed.is_empty() {
@@ -446,6 +468,15 @@ impl ProjectTreeState {
                 tree.set_children(root, children);
                 tree.expand(root);
             }
+        }
+        for row in &extra_roots {
+            let mut node = TreeNode::new(&row.caption)
+                .key(&row.node_key)
+                .image(self.generics.default);
+            if let Some(detail) = row.id_text.as_deref() {
+                node = node.detail(detail);
+            }
+            tree.add_root(node);
         }
         if let Some(key) = selected_key
             && let Some(node) = tree.find(&key)
@@ -663,6 +694,14 @@ fn build_model(project: &Project) -> Model {
                 rows: help_rows.into_iter().map(|(_, row)| row).collect(),
             },
         ],
+        extra_roots: vec![Row {
+            node_key: "formulas".to_owned(),
+            caption: "Formulas".to_owned(),
+            lower_name: "formulas".to_owned(),
+            lower_key: "formulas".to_owned(),
+            id_text: None,
+            thumb: None,
+        }],
     }
 }
 
@@ -678,6 +717,8 @@ fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
         Some(DocKey::Map(Key::new(key).ok()?))
     } else if let Some(key) = node_key.strip_prefix("quest:") {
         Some(DocKey::Quest(Key::new(key).ok()?))
+    } else if node_key == "formulas" {
+        Some(DocKey::Formulas)
     } else {
         node_key
             .strip_prefix("gfx:")
@@ -923,6 +964,7 @@ mod tests {
         );
         assert_eq!(doc_key_for_node("table:items"), None);
         assert_eq!(doc_key_for_node("string:strings/dat001.toml"), None);
+        assert_eq!(doc_key_for_node("formulas"), Some(DocKey::Formulas));
     }
 
     #[test]

@@ -31,6 +31,7 @@ use std::collections::BTreeSet;
 use indexmap::IndexMap;
 use thiserror::Error;
 
+use crate::formulas::{FORMULAS_FILE, FormulaField, Formulas, FormulasError};
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map::ProjectMap;
@@ -102,6 +103,8 @@ pub enum ProjectError {
     Manifest(#[from] ManifestError),
     #[error("invalid ids.lock.toml: {0}")]
     IdLock(#[from] idlock::IdLockError),
+    #[error("invalid formulas.toml: {0}")]
+    Formulas(#[from] FormulasError),
     #[error("invalid UTF-8 in {path}: {message}")]
     Utf8 { path: String, message: String },
     #[error("schema error in {path}:\n{message}")]
@@ -133,6 +136,7 @@ struct Dirty {
     deleted_gfx_pngs: BTreeSet<(String, u32)>,
     lock: bool,
     manifest: bool,
+    formulas: bool,
 }
 
 impl Dirty {
@@ -154,6 +158,7 @@ impl Dirty {
             && self.deleted_gfx_pngs.is_empty()
             && !self.lock
             && !self.manifest
+            && !self.formulas
     }
 }
 
@@ -176,6 +181,8 @@ pub struct Project {
     /// Lazy graphics store: metadata loaded at project load, PNG bytes on demand.
     pub graphics: GraphicsStore,
     pub lock: IdLock,
+    /// Project formulas and class stat groups (`formulas.toml`).
+    pub formulas: Formulas,
     /// Notes from `Project::load` for the Output pane (for example a one-time
     /// note that legacy trailing `eof` pub records were dropped).
     pub load_notes: Vec<String>,
@@ -225,6 +232,7 @@ impl Project {
         let dirty = Dirty {
             manifest: true,
             lock: true,
+            formulas: true,
             schemas: schemas_dirty,
             ..Dirty::default()
         };
@@ -239,6 +247,7 @@ impl Project {
             client_files: IndexMap::new(),
             graphics: GraphicsStore::default(),
             lock: IdLock::new(),
+            formulas: Formulas::defaults(),
             load_notes: Vec::new(),
             schema_files,
             dirty,
@@ -273,6 +282,17 @@ impl Project {
 
     pub fn mark_lock_dirty(&mut self) {
         self.dirty.lock = true;
+    }
+
+    pub fn mark_formulas_dirty(&mut self) {
+        self.dirty.formulas = true;
+    }
+
+    /// Replaces one formula expression and marks `formulas.toml` dirty.
+    pub fn set_formula(&mut self, field: &FormulaField, expr: String) -> Option<String> {
+        let old = self.formulas.set(field, expr)?;
+        self.dirty.formulas = true;
+        Some(old)
     }
 
     pub fn mark_schema_dirty(&mut self, table: &str) {
@@ -312,6 +332,7 @@ impl Project {
     pub fn mark_all_dirty(&mut self) {
         self.dirty.manifest = true;
         self.dirty.lock = true;
+        self.dirty.formulas = true;
         for table in self.schema_files.keys() {
             self.dirty.schemas.insert(table.clone());
         }
@@ -731,6 +752,15 @@ impl Project {
         // and lock here, preserving it in the manifest pub metadata so export
         // still writes the original bytes back.
         let mut dirty = Dirty::default();
+        let formulas_path = join(root, FORMULAS_FILE);
+        let formulas = if fs.exists(&formulas_path)? {
+            let bytes = fs.read(&formulas_path)?;
+            let text = utf8(&formulas_path, &bytes)?;
+            Formulas::from_toml(&text)?
+        } else {
+            dirty.formulas = true;
+            Formulas::defaults()
+        };
         let mut migrated_tables: Vec<String> = Vec::new();
         for schema in schemas.values() {
             if schema.attach_to.is_some()
@@ -821,6 +851,7 @@ impl Project {
             client_files,
             graphics,
             lock,
+            formulas,
             load_notes,
             schema_files,
             dirty,
@@ -848,6 +879,10 @@ impl Project {
         if dirty.lock {
             let text = self.lock.to_toml();
             write_if_changed(fs, &join(root, LOCK_FILE), text.as_bytes())?;
+        }
+        if dirty.formulas {
+            let text = self.formulas.to_toml();
+            write_if_changed(fs, &join(root, FORMULAS_FILE), text.as_bytes())?;
         }
 
         for (table, key) in &dirty.records {
@@ -1331,6 +1366,14 @@ pub fn create_project_files_with_lfs(
         &join(root, GITATTRIBUTES_FILE),
         project_gitattributes_with_lfs(lfs).as_bytes(),
     )?;
+    let formulas_path = join(root, FORMULAS_FILE);
+    if !fs.exists(&formulas_path)? {
+        write_if_changed(
+            fs,
+            &formulas_path,
+            Formulas::defaults().to_toml().as_bytes(),
+        )?;
+    }
     let lock_path = join(root, LOCK_FILE);
     if !fs.exists(&lock_path)? {
         write_if_changed(fs, &lock_path, IdLock::new().to_toml().as_bytes())?;

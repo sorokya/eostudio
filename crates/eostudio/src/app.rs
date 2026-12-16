@@ -193,6 +193,7 @@ impl App {
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
+            Msg::Formula(message) => self.handle_formula_message(ui, message),
         }
     }
 
@@ -335,6 +336,7 @@ impl App {
             DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
             _ => None,
         };
+        let is_formula = self.documents[index].formula.is_some();
         let mut error = None;
         {
             let Some(open) = self.open.as_mut() else {
@@ -364,6 +366,9 @@ impl App {
             let panel = document.panel;
             let dirty = document.dirty;
             ui.set_panel_dirty(panel, dirty);
+            if is_formula && let Some(formula_doc) = document.formula.as_mut() {
+                crate::formula_doc::refresh_formula_doc(ui, formula_doc, &open.project);
+            }
         }
         if let Some(error) = error {
             status::set_message(ui, self.status, format!("Revert failed: {error}"));
@@ -712,6 +717,28 @@ impl App {
             return;
         }
 
+        if key == DocKey::Formulas {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let title = document_title(Some(&open.project), &key);
+            let id = key.panel_id();
+            let scroll = ScrollBox::new();
+            let (panel, scroll) =
+                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), scroll);
+            let formula =
+                crate::formula_doc::build_formula_document(ui, scroll, key.clone(), &open.project);
+            self.documents
+                .push(Document::new(key.clone(), panel, None, None, Some(formula)));
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            status::set_message(ui, self.status, format!("Opened {title}"));
+            return;
+        }
+
         let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
         let id = key.panel_id();
         let target = self
@@ -748,7 +775,7 @@ impl App {
             (panel, None)
         };
         self.documents
-            .push(Document::new(key.clone(), panel, editor, None));
+            .push(Document::new(key.clone(), panel, editor, None, None));
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
         self.refresh_window_menu(ui);
@@ -783,6 +810,8 @@ impl App {
             record_editor::focus_first_field(ui, editor);
         } else if let Some(map) = document.map.as_ref() {
             ui.focus(map.viewport);
+        } else if let Some(formula) = document.formula.as_ref() {
+            ui.focus(formula.expression_edit);
         }
     }
 
@@ -864,6 +893,8 @@ impl App {
                 if let Some(editor) = document.editor.as_mut() {
                     record_editor::sync_nested_selection(ui, editor);
                     record_editor::refresh_record_editor(ui, editor, &open.project, service);
+                } else if let Some(formula) = document.formula.as_mut() {
+                    crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
                 }
                 status::set_message(
                     ui,
@@ -943,7 +974,7 @@ impl App {
         }
     }
 
-    fn execute_command(
+    pub(crate) fn execute_command(
         &mut self,
         ui: &mut Ui<Msg>,
         key: &DocKey,
@@ -1549,8 +1580,13 @@ impl App {
         let title = document_title(Some(&open.project), &doc_key);
         let (panel, map_doc) =
             map_doc::build_map_document(ui, self.dock, key, &open.project, source, tile, tile);
-        self.documents
-            .push(Document::new(doc_key.clone(), panel, None, Some(map_doc)));
+        self.documents.push(Document::new(
+            doc_key.clone(),
+            panel,
+            None,
+            Some(map_doc),
+            None,
+        ));
         ui.activate_panel(panel);
         self.focus_document(ui, &doc_key);
         self.refresh_window_menu(ui);

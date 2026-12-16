@@ -10,6 +10,7 @@ folder.
 
 ```text
 eostudio.toml              manifest (this document)
+formulas.toml              project formulas and class stat groups (M4.5 F6)
 schema/<table>.toml        record schemas copied from a preset
 ids.lock.toml              key -> numeric id lock, per table
 items/<key>.toml           records, one file per key
@@ -33,6 +34,11 @@ passthrough/client/<path>  client files kept verbatim under their original path
 .gitignore
 .gitattributes             ids.lock.toml merge=eostudio-ids
 ```
+
+`formulas.toml` holds the project's named combat/progression formulas and
+class stat groups (`docs/combat.md`); when missing from an older project it is
+created with the original-server defaults on the next save. It is canonical
+TOML with a stable formula order.
 
 `new` also runs `git init` and sets the local `merge.eostudio-ids.name` /
 `merge.eostudio-ids.driver` config entries when `git` is on `PATH`; otherwise

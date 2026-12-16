@@ -6,6 +6,7 @@ mod bitmap_source;
 mod dialogs;
 mod documents;
 mod editor;
+mod formula_doc;
 mod map_doc;
 mod msg;
 mod settings;

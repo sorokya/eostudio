@@ -1,4 +1,6 @@
 use super::*;
+use crate::edit::{Command, RecordRef};
+use crate::formulas::{FormulaField, Formulas};
 use crate::keys::Key;
 use crate::record::Value;
 use crate::schema::presets;
@@ -41,6 +43,63 @@ fn fresh_project_round_trips_through_memory_fs_and_second_save_writes_nothing() 
         writes_after_first,
         "load -> save must not rewrite any file"
     );
+}
+
+#[test]
+fn formulas_toml_is_created_with_defaults_canonical_and_set_formula_undoes() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Formula Project", "0.3.x").unwrap();
+    project.save(&fs, "proj").unwrap();
+    let path = "proj/formulas.toml";
+    assert!(fs.exists(path).unwrap());
+    let bytes = fs.read(path).unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text, Formulas::defaults().to_toml());
+    assert!(text.contains("[formulas.hit_rate]"));
+    assert!(text.contains("[stat_groups.0]"));
+
+    // Save again does not rewrite the canonical file.
+    let writes = fs.write_count();
+    let mut loaded = Project::load(&fs, "proj").unwrap();
+    assert!(!loaded.is_dirty());
+    loaded.save(&fs, "proj").unwrap();
+    assert_eq!(fs.write_count(), writes);
+
+    // Editing through the command stack marks the document dirty and undoes.
+    let field = FormulaField::Named("hit_rate".into());
+    let old = loaded.formulas.get(&field).unwrap().to_owned();
+    let mut refs = crate::index::RefIndex::build(&loaded);
+    let command = Command::SetFormula {
+        field: field.clone(),
+        old: old.clone(),
+        new: "accuracy + 1".into(),
+    };
+    command.validate(&loaded).unwrap();
+    command.apply(&mut loaded, &mut refs).unwrap();
+    assert_eq!(loaded.formulas.get(&field), Some("accuracy + 1"));
+    assert!(loaded.is_dirty());
+    command.revert(&mut loaded, &mut refs).unwrap();
+    assert_eq!(loaded.formulas.get(&field), Some(old.as_str()));
+
+    // A project missing formulas.toml loads defaults and writes them on save.
+    fs.remove_file(path).unwrap();
+    let mut legacy = Project::load(&fs, "proj").unwrap();
+    assert!(legacy.is_dirty());
+    assert_eq!(legacy.formulas, Formulas::defaults());
+    legacy.save(&fs, "proj").unwrap();
+    assert!(fs.exists(path).unwrap());
+    let again = Project::load(&fs, "proj").unwrap();
+    assert!(!again.is_dirty());
+    assert_eq!(again.formulas, Formulas::defaults());
+
+    // Unknown formula fields are rejected by command validation.
+    let bad = Command::SetFormula {
+        field: FormulaField::Named("nope".into()),
+        old: String::new(),
+        new: "1".into(),
+    };
+    assert!(bad.validate(&again).is_err());
+    let _ = RecordRef::new("items", Key::new("x").unwrap());
 }
 
 #[test]
@@ -169,6 +228,10 @@ fn new_project_files_include_schema_manifest_and_git_metadata() {
         );
     }
     assert!(fs.exists("fresh/ids.lock.toml").unwrap());
+    assert_eq!(
+        fs.read("fresh/formulas.toml").unwrap(),
+        Formulas::defaults().to_toml().as_bytes()
+    );
     let loaded = Project::load(&fs, "fresh").unwrap();
     assert_eq!(loaded.manifest, manifest);
     assert_eq!(loaded.tables["items"].len(), 0);

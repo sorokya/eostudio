@@ -31,8 +31,8 @@ use crate::editor::record::FieldBinding;
 use crate::editor::ref_field::RefField;
 use crate::map_doc::{self, LayerGroup};
 use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, MapMsg, MenuMsg, Msg, PreviewMsg, ProblemAction,
-    ProblemsMsg, TreeAction, TreeMsg, ViewMsg,
+    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, FormulaPick, MapMsg, MenuMsg, Msg, PreviewMsg,
+    ProblemAction, ProblemsMsg, TreeAction, TreeMsg, ViewMsg,
 };
 use crate::settings::{self, RECENT_LIMIT, Settings};
 
@@ -425,6 +425,7 @@ fn project_tree_expands_filters_and_opens_record() {
             "table:graphics",
             "table:strings",
             "table:help",
+            "formulas",
         ]
     );
     let root_captions: Vec<String> = roots
@@ -644,6 +645,351 @@ fn project_tree_expands_filters_and_opens_record() {
         node_key: "record:items:wooden_protector".to_owned(),
     }));
     assert_eq!(h.clipboard(), "wooden_protector");
+}
+
+#[test]
+fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping formulas_document_edit_error_fix_undo_save_and_simulator_snapshot: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("formulas");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let form = h.app().form;
+    let status = h.app().status;
+    let doc = DocKey::Formulas;
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let doc_id = doc.panel_id();
+    assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
+    assert_eq!(
+        document_title(h.app().open.as_ref().map(|open| &open.project), &doc),
+        "Formulas"
+    );
+
+    let (expr_edit, err_label, result_label, var_grid) = {
+        let formula = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.formula.as_ref())
+            .expect("formulas document");
+        assert!(formula.items.len() >= 40);
+        assert_eq!(
+            formula.items[formula.selected].0,
+            eostudio_core::formulas::FormulaField::Named("damage".into())
+        );
+        (
+            formula.expression_edit,
+            formula.error_label,
+            formula.result_label,
+            formula.variables_grid,
+        )
+    };
+    assert_eq!(h.ui()[var_grid].rows(), 4);
+    let initial_result = h.ui()[result_label].caption().to_owned();
+    assert!(
+        initial_result.starts_with("Result: "),
+        "result: {initial_result}"
+    );
+
+    // Select hit_rate so all three variables fit in the screenshot.
+    let hit_rate_row = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.formula.as_ref())
+        .and_then(|formula| {
+            formula
+                .items
+                .iter()
+                .position(|(field, _)| field.to_string() == "hit_rate")
+        })
+        .expect("hit_rate item");
+    h.send(Msg::Formula(FormulaMsg::Select {
+        doc: doc.clone(),
+        row: hit_rate_row,
+    }));
+    assert_eq!(h.ui()[result_label].caption(), "Result: 66");
+
+    // Typing an invalid expression shows a live parse error in red.
+    h.focus_widget(expr_edit);
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    h.press_key(InputKey::End, Modifiers::SHIFT);
+    h.type_text("accuracy <");
+    assert!(
+        h.ui()[err_label].is_visible(),
+        "parse error should be visible"
+    );
+    let error_text = h.ui()[err_label].caption().to_owned();
+    assert!(error_text.contains("Parse error"), "{error_text}");
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            open.project
+                .formulas
+                .get(&eostudio_core::formulas::FormulaField::Named(
+                    "hit_rate".into()
+                )),
+            Some("accuracy <")
+        );
+    }
+
+    // Fixing it clears the error and evaluates.
+    h.press_key(InputKey::Home, Modifiers::NONE);
+    h.press_key(InputKey::End, Modifiers::SHIFT);
+    h.type_text("accuracy + 1");
+    assert!(!h.ui()[err_label].is_visible());
+    assert_eq!(h.ui()[result_label].caption(), "Result: 9");
+    assert_eq!(
+        h.ui()[dock].is_panel_dirty(&doc_id),
+        Some(true),
+        "the formula edit dirties the document"
+    );
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            open.project
+                .formulas
+                .get(&eostudio_core::formulas::FormulaField::Named(
+                    "hit_rate".into()
+                )),
+            Some("accuracy + 1")
+        );
+    }
+
+    // Undo reverts the typing burst; redo brings the fixed expression back.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(
+            open.project
+                .formulas
+                .get(&eostudio_core::formulas::FormulaField::Named(
+                    "hit_rate".into()
+                ))
+                .unwrap()
+                .contains("target_evade"),
+            "undo should restore the default hit_rate expression"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Redo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            open.project
+                .formulas
+                .get(&eostudio_core::formulas::FormulaField::Named(
+                    "hit_rate".into()
+                )),
+            Some("accuracy + 1")
+        );
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+
+    // Save writes formulas.toml with the edited expression.
+    h.send(Msg::Menu(MenuMsg::Save));
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    let saved = fs::read_to_string(project_dir.join("formulas.toml"))
+        .expect("formulas.toml was written by save");
+    assert!(saved.contains("accuracy + 1"), "{saved}");
+    assert!(saved.contains("[formulas.hit_rate]"), "{saved}");
+
+    // Reset to default button restores the original expression.
+    let reset_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.reset_button)
+        .unwrap();
+    h.click_widget(reset_button);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .formulas
+            .get(&eostudio_core::formulas::FormulaField::Named(
+                "hit_rate".into()
+            ))
+            .unwrap()
+            .contains("target_evade")
+    );
+
+    // Pick a real class, weapon, armor and fightable NPC from the imported test data.
+    let (class_key, weapon_key, armor_key, npc_key) = {
+        let project = &h.app().open.as_ref().unwrap().project;
+        let class_key = project
+            .tables
+            .get("classes")
+            .and_then(|table| table.keys().next().cloned())
+            .expect("a class in test data");
+        let mut weapon_key = None;
+        let mut armor_key = None;
+        if let Some(items) = project.tables.get("items") {
+            for (key, record) in items {
+                let stats = eostudio_core::combat::ItemStats::from_record(project, None, record);
+                if weapon_key.is_none() && stats.item_type == 10 {
+                    weapon_key = Some(key.clone());
+                }
+                if armor_key.is_none() && stats.item_type == 12 {
+                    armor_key = Some(key.clone());
+                }
+                if weapon_key.is_some() && armor_key.is_some() {
+                    break;
+                }
+            }
+        }
+        let weapon_key = weapon_key.expect("a weapon in test data");
+        let npcs = project.tables.get("npcs").expect("npcs table");
+        let fightable = |record: &Record| {
+            let npc = eostudio_core::combat::NpcStats::from_record(project, None, record);
+            (1..=5).contains(&npc.npc_type).then_some(npc.experience)
+        };
+        let npc_key = npcs
+            .iter()
+            .find_map(|(key, record)| {
+                fightable(record)
+                    .filter(|experience| *experience > 0)
+                    .map(|_| key.clone())
+            })
+            .or_else(|| {
+                npcs.iter()
+                    .find_map(|(key, record)| fightable(record).map(|_| key.clone()))
+            })
+            .expect("a fightable NPC in test data");
+        (class_key, weapon_key, armor_key, npc_key)
+    };
+    for (pick, key) in [
+        (FormulaPick::Class, Some(class_key.clone())),
+        (FormulaPick::Weapon, Some(weapon_key.clone())),
+        (FormulaPick::Armor, armor_key.clone()),
+        (FormulaPick::Defender, Some(npc_key.clone())),
+    ] {
+        h.send(Msg::Formula(FormulaMsg::Picked {
+            doc: doc.clone(),
+            pick,
+            key,
+        }));
+    }
+    // The class picker uses the existing reusable record picker.
+    let class_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.class_button)
+        .unwrap();
+    let pick_list = h.app().ref_ui.picker.pick_list();
+    h.click_widget(class_button);
+    assert!(
+        h.ui()[pick_list].is_open(),
+        "class picker reuses the record picker"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick_list].is_open());
+
+    // Run 5000 rounds with seed 12345 and check the result table/histogram state.
+    let run_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.run_button)
+        .unwrap();
+    for (msg, value) in [("rounds", 5000), ("seed", 12_345), ("party", 1)] {
+        match msg {
+            "rounds" => h.send(Msg::Formula(FormulaMsg::SimRounds {
+                doc: doc.clone(),
+                value,
+            })),
+            "seed" => h.send(Msg::Formula(FormulaMsg::SimSeed {
+                doc: doc.clone(),
+                value,
+            })),
+            _ => h.send(Msg::Formula(FormulaMsg::SimParty {
+                doc: doc.clone(),
+                value,
+            })),
+        }
+    }
+    h.click_widget(run_button);
+    let (result_grid, result) = {
+        let formula = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.formula.as_ref())
+            .expect("formulas document");
+        let result = formula.last_result.clone().expect("simulator result");
+        assert!(result.hits > 0);
+        assert!(result.damage_avg > 0.0);
+        assert!(result.histogram.len() > 1);
+        assert_eq!(result.rounds, 5000);
+        assert_eq!(result.seed, 12_345);
+        (formula.result_grid, result)
+    };
+    assert!(h.ui()[result_grid].rows() >= 5);
+    assert!(
+        h.ui()[result_grid].cell(0, 0).contains("Hit chance"),
+        "result table shows hit chance"
+    );
+    // Class/weapon/NPC labels show real names.
+    let (class_button, weapon_button, defender_button) = {
+        let formula = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.formula.as_ref())
+            .unwrap();
+        (
+            formula.class_button,
+            formula.weapon_button,
+            formula.defender_button,
+        )
+    };
+    let captions = [
+        h.ui()[class_button].caption().to_owned(),
+        h.ui()[weapon_button].caption().to_owned(),
+        h.ui()[defender_button].caption().to_owned(),
+    ];
+    assert!(captions[0].starts_with("Class: ") && captions[0] != "Class: (none)");
+    assert!(captions[1].starts_with("Weapon: ") && captions[1] != "Weapon: (none)");
+    assert!(captions[2].starts_with("NPC: ") && captions[2] != "NPC: (none)");
+    assert!(result.exp_per_kill >= 0);
+
+    let _ = (form, status);
+
+    // Render the required screenshot with the formula selected and simulator results.
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/f6-formulas.png");
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).expect("create scratch snapshot directory");
+    }
+    h.render()
+        .save_png(snapshot)
+        .expect("save Formulas document snapshot");
 }
 
 #[test]

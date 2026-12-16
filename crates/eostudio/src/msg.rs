@@ -7,6 +7,7 @@ use bevel::{DockPanelState, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Re
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
+use eostudio_core::keys::Key;
 use eostudio_core::validate::{Problem, Severity};
 use eostudio_render::{Direction, NpcAction};
 
@@ -31,6 +32,74 @@ pub enum Msg {
     Ref(RefMsg),
     Map(MapMsg),
     Preview(PreviewMsg),
+    Formula(FormulaMsg),
+}
+
+/// Which formula-document picker opened the reusable record picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FormulaPick {
+    Class,
+    Weapon,
+    Armor,
+    Defender,
+}
+
+/// Events from the Formulas document (formula editor, sample variables and simulator).
+#[derive(Debug, Clone)]
+pub enum FormulaMsg {
+    Select {
+        doc: DocKey,
+        row: usize,
+    },
+    ExpressionChanged {
+        doc: DocKey,
+        text: String,
+    },
+    ResetDefault {
+        doc: DocKey,
+    },
+    VariableEdited {
+        doc: DocKey,
+        row: usize,
+        text: String,
+    },
+    Pick {
+        doc: DocKey,
+        pick: FormulaPick,
+    },
+    Picked {
+        doc: DocKey,
+        pick: FormulaPick,
+        key: Option<Key>,
+    },
+    SimLevel {
+        doc: DocKey,
+        value: i32,
+    },
+    AutoStats {
+        doc: DocKey,
+        enabled: bool,
+    },
+    BaseStat {
+        doc: DocKey,
+        index: usize,
+        value: i32,
+    },
+    SimRounds {
+        doc: DocKey,
+        value: i32,
+    },
+    SimSeed {
+        doc: DocKey,
+        value: i32,
+    },
+    SimParty {
+        doc: DocKey,
+        value: i32,
+    },
+    Run {
+        doc: DocKey,
+    },
 }
 
 /// Events from a read-only map document.

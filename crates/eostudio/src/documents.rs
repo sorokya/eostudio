@@ -9,6 +9,7 @@ use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
 
 use crate::editor::record::RecordEditor;
+use crate::formula_doc::FormulaDoc;
 use crate::map_doc::MapDocument;
 
 /// What a document tab is for.
@@ -19,6 +20,7 @@ pub enum DocKey {
     Map(Key),
     Quest(Key),
     Gfx(String),
+    Formulas,
 }
 
 impl DocKey {
@@ -29,6 +31,7 @@ impl DocKey {
             Self::Map(key) => format!("map:{key}"),
             Self::Quest(key) => format!("quest:{key}"),
             Self::Gfx(file) => format!("gfx:{file}"),
+            Self::Formulas => "formulas".to_owned(),
         }
     }
 }
@@ -51,6 +54,8 @@ pub struct Document {
     pub editor: Option<RecordEditor>,
     /// The viewport state for a map document.
     pub map: Option<MapDocument>,
+    /// The widgets and simulator state for the Formulas document.
+    pub formula: Option<FormulaDoc>,
 }
 
 impl Document {
@@ -59,6 +64,7 @@ impl Document {
         panel: Handle<DockPanel>,
         editor: Option<RecordEditor>,
         map: Option<MapDocument>,
+        formula: Option<FormulaDoc>,
     ) -> Self {
         let undo = UndoStack::new();
         let save_point = undo.save_point();
@@ -72,6 +78,7 @@ impl Document {
             save_cursor: 0,
             editor,
             map,
+            formula,
         }
     }
 }
@@ -89,6 +96,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .unwrap_or_else(|| key.to_string()),
         DocKey::Quest(key) => key.to_string(),
         DocKey::Gfx(file) => file.clone(),
+        DocKey::Formulas => "Formulas".to_owned(),
     }
 }
 
@@ -121,5 +129,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         DocKey::Gfx(file) => {
             format!("gfx/{file}\n\nGraphics browsing arrives in a later milestone.")
         }
+        DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
     }
 }
