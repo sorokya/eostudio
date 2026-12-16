@@ -116,6 +116,16 @@ pub fn bitmap_thumbnail(
     })
 }
 
+/// Number of character-body skins in the project's `gfx008` `StandSheet`
+/// (resource 101): rows = bitmap height / 58 (`docs/rendering/actors.md`
+/// §2.2). Falls back to the 0.3.29K maximum when the bitmap is unavailable.
+pub fn body_skins(source: &AppBitmapSource) -> u32 {
+    let height = source
+        .size(BitmapRef::new(8, 101))
+        .map_or(0, |(_, height)| height);
+    gfx_lib::body_skin_count(height)
+}
+
 /// The keyed representative image of a graphics library entry at source
 /// resolution.
 pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry) -> Option<Rgba8> {
@@ -310,6 +320,18 @@ fn effect_best_frame(source: &AppBitmapSource, gfx: u16, entry: &GfxEntry) -> Op
     best.map(|(_, image)| image)
 }
 
+/// The paperdoll frame is 68 px wide and blitted centred on the tile at
+/// `screen_x` (`Gfx_global_sprites.cpp:1118-1134`), but the composited body
+/// layers are centred at local x ≈ 43 (`Sys_players.cpp:621`: stand body at
+/// x offset 34 plus half its 18 px crop), 9 px right of the frame centre 34.
+/// Shift preview characters left by that difference so the visible body is
+/// centred on the centre tile diamond.
+const CHARACTER_STAGE_SHIFT_X: i32 = -9;
+
+fn character_stage_anchor(stage_anchor: (i32, i32)) -> (i32, i32) {
+    (stage_anchor.0 + CHARACTER_STAGE_SHIFT_X, stage_anchor.1)
+}
+
 /// Scene for a paperdoll sheet on a default character of the library's gender,
 /// drawn over the isometric preview stage.
 #[allow(clippy::too_many_arguments)]
@@ -343,16 +365,16 @@ pub fn paperdoll_scene(
         SheetKind::Shield => equipment.shield = doll(EquipSlot::Shield),
         _ => {}
     }
-    let stage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
-    let sprites = character_sprites(
+    let stage = build_iso_stage(source, iso_ground, 220, 200);
+    let sparse = character_sprites(
         appearance,
         equipment,
         direction,
         action,
         frame,
-        stage.anchor,
+        character_stage_anchor(stage.anchor),
     );
-    iso_stage::with_sprites(stage, sprites)
+    iso_stage::with_sprites(stage, sparse)
 }
 
 /// Scene for one character-body skin (`gfx008` resources 101–109), drawn over
@@ -373,42 +395,68 @@ pub fn body_scene(
         hair_style: 0,
         hair_color: 0,
     };
-    let stage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+    let stage = build_iso_stage(source, iso_ground, 220, 200);
     let sprites = character_sprites(
         appearance,
         Equipment::none(),
         direction,
         action,
         frame,
-        stage.anchor,
+        character_stage_anchor(stage.anchor),
     );
     iso_stage::with_sprites(stage, sprites)
 }
 
 /// The client's spell/skill panel cell for one `gfx025` icon
-/// (`docs/rendering/effects.md` §2.4): the skills panel background
-/// (`gfx002` resource 162, `PanelBackground_Skills`, `Gfx_interface.h:77`),
-/// the hovered slot frame from `control_sheet` (`gfx002` resource 127,
-/// state 1 at source `(49, 442)-(91, 478)`, `Gfx_interface.cpp:696-704`), and
-/// the icon at panel-relative `(105, 11)` (`Gfx_interface.cpp:2306-2321`).
-/// Hovering selects frame 1 of the icon sheet (`GetIconRect(1)`).
-pub fn spell_icon_scene(
-    source: &AppBitmapSource,
-    entry: &GfxEntry,
-    hovered: bool,
-    width: i32,
-    height: i32,
-) -> Scene {
+/// (`docs/rendering/effects.md` §2.4): a clean 2x excerpt of the skills panel
+/// around a grid cell (`gfx002` resource 162, `PanelBackground_Skills`,
+/// `Gfx_interface.h:77`), the hovered slot frame from `control_sheet`
+/// (`gfx002` resource 127, state 1 at source `(49, 442)-(91, 478)`,
+/// `Gfx_interface.cpp:696-704`), and the icon at panel-relative `(105, 11)`
+/// offset by one cell (`Gfx_interface.cpp:2306-2321`). Hovering selects
+/// frame 1 of the icon sheet (`GetIconRect(1)`).
+///
+/// The returned scene is in a 110×100 view-space so the preview renders it at
+/// 2× with nearest-neighbour sampling (`Camera` zoom 200%), filling the
+/// 220×200 viewport with the panel excerpt and no black bands.
+pub fn spell_icon_scene(source: &AppBitmapSource, entry: &GfxEntry, hovered: bool) -> Scene {
+    const VIEW_W: i32 = 110;
+    const VIEW_H: i32 = 100;
+    const CELL_W: i32 = 45;
+    const CELL_H: i32 = 52;
+    const COL: i32 = 4;
+    const ROW: i32 = 1;
+    const CROP_W: i32 = 96;
+    const CROP_H: i32 = 80;
+    const ICON_SHIFT: (i32, i32) = (105, 11);
+    const SLOT_SHIFT: (i32, i32) = (101, 9);
+    let icon_panel = (ICON_SHIFT.0 + CELL_W * COL, ICON_SHIFT.1 + CELL_H * ROW);
+    let slot_panel = (SLOT_SHIFT.0 + CELL_W * COL, SLOT_SHIFT.1 + CELL_H * ROW);
+    let cell_center = (icon_panel.0 + 17, icon_panel.1 + 16);
+    let crop = IRect::new(
+        cell_center.0 - CROP_W / 2,
+        cell_center.1 - CROP_H / 2,
+        CROP_W,
+        CROP_H,
+    );
+    let crop_dst = ((VIEW_W - CROP_W) / 2, (VIEW_H - CROP_H) / 2);
+
     let mut scene = Scene::new();
-    // Panel background black pixels are paint, so keying them against an
-    // opaque black clear keeps them black.
-    scene.clear = Some([0, 0, 0]);
     let panel = BitmapRef::new(2, 162);
-    // Cell centre in panel space: slot frame `(101, 9)` 42×36, icon
-    // `(105, 11)` 34×32; centre it in the preview.
-    let panel_origin = (width / 2 - 122, height / 2 - 27);
-    if source.size(panel).is_some() {
-        scene.sprites.push(Sprite::new(panel, panel_origin));
+    // Keep the margins around the excerpt the panel's own brown instead of
+    // showing the viewport clear colour as a black band.
+    if let Some(raw_panel) = source.pixels(panel) {
+        let sample = raw_panel
+            .pixel(crop.x as u32 + 3, crop.y as u32 + 3)
+            .unwrap_or([112, 79, 43, 255]);
+        scene.clear = Some([sample[0], sample[1], sample[2]]);
+        scene.sprites.push(Sprite {
+            src: panel,
+            src_rect: Some(crop),
+            dst: crop_dst,
+            flip_x: false,
+            blend: eostudio_render::Blend::Keyed,
+        });
     }
     let Some(resource) = entry
         .primary_resource("gfx025")
@@ -423,7 +471,10 @@ pub fn spell_icon_scene(
             scene.sprites.push(Sprite {
                 src: slot,
                 src_rect: Some(IRect::new(49, 442, 42, 36)),
-                dst: (panel_origin.0 + 101, panel_origin.1 + 9),
+                dst: (
+                    crop_dst.0 + (slot_panel.0 - crop.x),
+                    crop_dst.1 + (slot_panel.1 - crop.y),
+                ),
                 flip_x: false,
                 blend: eostudio_render::Blend::Keyed,
             });
@@ -439,7 +490,10 @@ pub fn spell_icon_scene(
                 rect.width as i32,
                 rect.height as i32,
             )),
-            dst: (panel_origin.0 + 105, panel_origin.1 + 11),
+            dst: (
+                crop_dst.0 + (icon_panel.0 - crop.x),
+                crop_dst.1 + (icon_panel.1 - crop.y),
+            ),
             flip_x: false,
             blend: eostudio_render::Blend::Keyed,
         });
@@ -464,7 +518,7 @@ pub fn entry_preview_scene(
 ) -> Option<Scene> {
     match gfx_lib::library_info(file)?.layout {
         gfx_lib::LibraryLayout::Sheets(SheetKind::Npc) => {
-            let stage: IsoStage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+            let stage: IsoStage = build_iso_stage(source, iso_ground, 220, 200);
             let sprites = npc_sprites(
                 i64::from(entry.id),
                 direction,
@@ -526,7 +580,7 @@ pub fn entry_preview_scene(
             Some(scene)
         }
         gfx_lib::LibraryLayout::Sheets(SheetKind::Effect) => {
-            let stage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
             let mut sprites = Vec::new();
             for layer in EffectLayer::ALL {
                 sprites.extend(effect_sprites(
@@ -562,7 +616,7 @@ pub fn entry_preview_scene(
             ))
         }
         gfx_lib::LibraryLayout::OffsetResources { .. } => {
-            Some(spell_icon_scene(source, entry, hovered, 220, 200))
+            Some(spell_icon_scene(source, entry, hovered))
         }
         _ => {
             let resource = entry.primary_resource(file)?;

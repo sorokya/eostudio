@@ -519,6 +519,11 @@ Sheet bitmap sizes in the 0.3.29K client (`K/Gfx_global_sprites.cpp:41-80`):
 | `ranged_attack_sheet` | 100 x 696 | 2 x 2 x 25; 12 x 58 |
 | `face_sheet` | 143 x 336 | 2 genders x 12 skins x 14 |
 | `kind_sheet` | 96 x 129 | 4 columns x 24, 3 rows x 43 |
+
+EO Studio lists one `gfx008` Character Bodies entry per skin row present in the
+loaded `StandSheet` (`rows = height / 58`): the older client art is 406 px tall
+(7 skins) and 0.3.29K is 696 px tall (12 skins; `docs/rendering/actors.md` §2.2,
+`Gfx_global_sprites.cpp:115-132`). Skins 8, 9 and 11 add the kind-sheet layer.
 | `translucent_buffer` | 68 x 84 | one player frame |
 
 `GetHeadRect(g, skin)` is `left=36*g, top=58*skin, right=left+15, bottom=top+16` with `skin` clamped to 11; `GetHeadAndNeckRect` adds 6 to bottom for gender 0, 4 for gender 1 (`K/Gfx_global_sprites.cpp:277-298`), used by the barber style grid (`K/Gfx_barber.cpp:126-127`).

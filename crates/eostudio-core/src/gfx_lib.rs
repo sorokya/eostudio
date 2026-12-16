@@ -116,9 +116,23 @@ impl LibraryInfo {
     }
 }
 
-/// Number of character-body skins in `gfx008` (`docs/rendering/actors.md`
-/// §2.2: 12 skins x 58 px stand-sheet rows).
+/// Maximum number of character-body skins in `gfx008` (`docs/rendering/actors.md`
+/// §2.2: 12 skins x 58 px stand-sheet rows in 0.3.29K).
 pub const BODY_SKIN_COUNT: u32 = 12;
+
+/// Height of one skin row in `gfx008`'s `StandSheet` (`docs/rendering/actors.md`
+/// §2.2, `Gfx_global_sprites.cpp:115-132`).
+pub const BODY_SKIN_HEIGHT: u32 = 58;
+
+/// Number of skins actually present in a `StandSheet` bitmap:
+/// `rows = height / 58` (`docs/rendering/actors.md` §2.2). Older client art
+/// has 7 rows (406 px), 0.3.29K has 12 (696 px).
+pub fn body_skin_count(stand_sheet_height: u32) -> u32 {
+    if stand_sheet_height == 0 {
+        return BODY_SKIN_COUNT;
+    }
+    (stand_sheet_height / BODY_SKIN_HEIGHT).clamp(1, BODY_SKIN_COUNT)
+}
 
 /// The raw action-sheet resources of `gfx008`: `StandSheet` 101 through
 /// `FaceSheet` 108 and `KindSheet` 109 (`Gfxprotection.h:87-98`,
@@ -407,6 +421,16 @@ pub fn entry_id_for_resource(file: &str, resource_id: u32) -> Option<u32> {
 /// stored bitmap are omitted. For resource libraries every stored resource is
 /// one entry.
 pub fn group_entries(file: &str, resource_ids: &[u32]) -> Vec<GfxEntry> {
+    group_entries_with_body_skins(file, resource_ids, BODY_SKIN_COUNT)
+}
+
+/// Like [`group_entries`], but uses the actual `gfx008` `StandSheet` row count
+/// (`body_skins`) for Character Bodies.
+pub fn group_entries_with_body_skins(
+    file: &str,
+    resource_ids: &[u32],
+    body_skins: u32,
+) -> Vec<GfxEntry> {
     let layout = library_info(file).map(|info| info.layout);
     match layout {
         Some(LibraryLayout::Sheets(_)) => {
@@ -451,7 +475,7 @@ pub fn group_entries(file: &str, resource_ids: &[u32]) -> Vec<GfxEntry> {
             if !resource_ids.iter().any(|id| BODY_SHEETS.contains(id)) {
                 return Vec::new();
             }
-            (0..BODY_SKIN_COUNT)
+            (0..body_skins.min(BODY_SKIN_COUNT))
                 .map(|skin| GfxEntry {
                     id: skin,
                     resources: Vec::new(),
@@ -595,6 +619,11 @@ mod tests {
         assert_eq!(resources[1].primary_resource("gfx008"), Some(101));
         assert_eq!(entry_id_for_resource("gfx008", 101), None);
         assert!(group_entries("gfx008", &[1]).is_empty());
+        assert_eq!(body_skin_count(406), 7);
+        assert_eq!(body_skin_count(696), 12);
+        let seven = group_entries_with_body_skins("gfx008", &raw, body_skin_count(406));
+        assert_eq!(seven.len(), 7);
+        assert_eq!(seven.last().unwrap().id, 6);
     }
 
     #[test]

@@ -7359,6 +7359,101 @@ fn g1_import_project(
     Some((h, temp, hooks, project))
 }
 
+fn g1_character_pixels(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    ground: Option<BitmapRef>,
+) -> Vec<(u32, u32)> {
+    let stage_scene = crate::iso_stage::iso_stage(source, ground, 220, 200).scene;
+    let full =
+        eostudio_render::rasterise(scene, source, 220, 200, eostudio_render::Camera::identity());
+    let base = eostudio_render::rasterise(
+        &stage_scene,
+        source,
+        220,
+        200,
+        eostudio_render::Camera::identity(),
+    );
+    let mut pixels = Vec::new();
+    for y in 0..200u32 {
+        for x in 0..220u32 {
+            let at = ((y * 220 + x) * 4) as usize;
+            if full.pixels[at..at + 4] != base.pixels[at..at + 4] {
+                pixels.push((x, y));
+            }
+        }
+    }
+    pixels
+}
+
+fn assert_character_on_centre_tile(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    ground: Option<BitmapRef>,
+    label: &str,
+) {
+    let pixels = g1_character_pixels(scene, source, ground);
+    assert!(!pixels.is_empty(), "{label}: preview has character pixels");
+    let min_x = pixels.iter().map(|(x, _)| *x).min().unwrap();
+    let max_x = pixels.iter().map(|(x, _)| *x).max().unwrap();
+    let max_y = pixels.iter().map(|(_, y)| *y).max().unwrap();
+    let anchor = crate::iso_stage::stage_anchor(220, 200);
+    let centre = (anchor.0 + 32, anchor.1 + 16);
+    let mid_x = (min_x + max_x) as f32 / 2.0;
+    assert!(
+        (mid_x - centre.0 as f32).abs() <= 2.0,
+        "{label}: character bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
+    );
+    let lowest: Vec<u32> = pixels
+        .iter()
+        .filter(|(_, y)| *y == max_y)
+        .map(|(x, _)| *x)
+        .collect();
+    for x in &lowest {
+        let dx = (*x as i32 - centre.0).abs();
+        let dy = (max_y as i32 - centre.1).abs();
+        assert!(
+            dx + 2 * dy <= 33,
+            "{label}: lowest character pixel ({x}, {max_y}) is outside the centre diamond"
+        );
+    }
+    assert!(
+        abs_diff_i32(max_y as i32, centre.1) <= 16,
+        "{label}: lowest row {max_y} lies inside the centre diamond vertically"
+    );
+}
+
+fn abs_diff_i32(left: i32, right: i32) -> i32 {
+    (left - right).abs()
+}
+
+fn assert_iso_fills_view(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    label: &str,
+) {
+    let image =
+        eostudio_render::rasterise(scene, source, 220, 200, eostudio_render::Camera::identity());
+    let clear = scene.clear.unwrap_or([0, 0, 0]);
+    let mut coords = Vec::new();
+    for y in 0..200u32 {
+        for x in 0..220u32 {
+            let at = ((y * 220 + x) * 4) as usize;
+            if image.pixels[at] == clear[0]
+                && image.pixels[at + 1] == clear[1]
+                && image.pixels[at + 2] == clear[2]
+            {
+                coords.push((x, y));
+            }
+        }
+    }
+    assert!(
+        coords.is_empty(),
+        "{label}: iso ground covers the whole viewport; first clear pixels {:?}",
+        &coords[..coords.len().min(12)]
+    );
+}
+
 #[test]
 fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     let _guard = lock();
@@ -7444,9 +7539,17 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         band <= top + page / 2 + 1,
         "selected cell is centred (band {band}, top {top}, page {page})"
     );
+    assert!(
+        h.has_focus(picker_list),
+        "picker grid has keyboard focus so the selection draws active"
+    );
     save_app_screenshot(&mut h, "m46-g1-picker-preselect.png");
-    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.press_key(InputKey::Enter, Modifiers::NONE);
     h.render();
+    assert!(
+        h.app().gfx_picker.is_none(),
+        "Enter activates the focused grid selection and closes with OK"
+    );
 
     // 2 & 3. Female Armor: animation action stays selected across many frames
     // and the preview is anchored on the iso stage.
@@ -7512,6 +7615,10 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             "rendered preview is the Walk equipment scene"
         );
     }
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: armor_doc.clone(),
+        row: 2,
+    }));
     let armor_scene = h.ui()[armor_preview].renderer().scene().clone();
     let ground = crate::iso_stage::ground_tile(&project, &source).expect("real ground tile");
     assert_ne!(ground.id, crate::iso_stage::PILLOW_RESOURCE);
@@ -7527,6 +7634,8 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         }),
         "real ground tile sits on the centre tile"
     );
+    assert_iso_fills_view(&armor_scene, &source, "Female Armor");
+    assert_character_on_centre_tile(&armor_scene, &source, Some(ground), "Female Armor");
     save_app_screenshot(&mut h, "m46-g1-female-armor.png");
 
     // NPC sheet: iso backdrop, anchored NPC and stable action selection.
@@ -7652,6 +7761,11 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         row: 0,
     }));
     h.render();
+    {
+        let scene = h.ui()[npc_preview].renderer().scene().clone();
+        assert_iso_fills_view(&scene, &source, "NPC sheet");
+        assert_character_on_centre_tile(&scene, &source, Some(ground), "NPC sheet");
+    }
     save_app_screenshot(&mut h, "m46-g1-npc-sheet.png");
 
     // Effects also render over the iso stage.
@@ -7674,6 +7788,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .iter()
             .any(|sprite| sprite.src == ground)
     );
+    assert_iso_fills_view(&effect_scene, &source, "Effects");
 
     // 4. Spell Icons: renamed, first frame only in thumbnails, client cell
     // preview with the client's hover frame switch.
@@ -7704,12 +7819,28 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     if raw_icon.width > 34 {
         assert_ne!(keyed.width, raw_icon.width, "thumbnail crops frame 0");
     }
+    assert_eq!(
+        h.ui()[icon_preview].renderer().camera().zoom_percent(),
+        200,
+        "spell icon panel excerpt is shown at 2x nearest-neighbour"
+    );
     let normal_scene = h.ui()[icon_preview].renderer().scene().clone();
+    let panel = normal_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src == BitmapRef::new(2, 162))
+        .expect("spell panel background excerpt");
+    let panel_rect = panel.src_rect.expect("cropped panel excerpt");
     assert!(
-        normal_scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src == BitmapRef::new(2, 162))
+        panel_rect.x >= 0
+            && panel_rect.y >= 0
+            && panel_rect.right() <= 485
+            && panel_rect.bottom() <= 119,
+        "panel excerpt stays inside the client panel: {panel_rect:?}"
+    );
+    assert!(
+        normal_scene.clear.is_some_and(|clear| clear != [0, 0, 0]),
+        "panel excerpt margins use the panel background colour, not black"
     );
     assert!(normal_scene.sprites.iter().any(|sprite| {
         sprite.src == BitmapRef::new(25, icon_resource)
@@ -7865,28 +7996,46 @@ fn m46_g1_character_bodies_and_screenshot() {
         .and_then(|node| h.ui()[tree].caption(*node))
         .unwrap_or_default();
     assert_eq!(
-        caption, "Character Bodies (12 skins)",
+        caption, "Character Bodies (7 skins)",
         "tree caption: {caption}"
     );
 
     let doc_key = DocKey::Gfx("gfx008".to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
     h.render();
-    let (list, preview, combo, gender_combo) = {
+    let (list, preview, combo, gender_combo, bodies_used_by) = {
         let gfx = h.app().documents[doc_index(&h, &doc_key)]
             .gfx
             .as_ref()
             .expect("bodies document");
         assert_eq!(gfx.kind, crate::gfx_doc::GfxDocKind::Bodies);
-        assert_eq!(gfx.entries.len(), 12, "12 skin entries");
+        assert_eq!(gfx.body_skins, 7, "StandSheet height 406 / 58 = 7 skins");
+        assert_eq!(gfx.entries.len(), 7, "only existing skins are listed");
         assert_eq!(
             gfx.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
-            (0..12).collect::<Vec<_>>()
+            (0..7).collect::<Vec<_>>()
         );
-        (gfx.list, gfx.preview, gfx.action_combo, gfx.gender_combo)
+        (
+            gfx.list,
+            gfx.preview,
+            gfx.action_combo,
+            gfx.gender_combo,
+            gfx.used_by,
+        )
     };
+    assert!(
+        !h.ui()[bodies_used_by].is_visible(),
+        "Used by is hidden for character bodies"
+    );
     assert_eq!(h.ui()[list].item(0).caption(), "Skin 0");
-    assert_eq!(h.ui()[list].item(11).caption(), "Skin 11");
+    assert_eq!(h.ui()[list].item(6).caption(), "Skin 6");
+    let gender_rect = h
+        .widget_rect(gender_combo)
+        .expect("bodies gender combo visible");
+    assert!(
+        gender_rect.width >= 72 && gender_rect.x + gender_rect.width <= 1090,
+        "gender drop-down is fully inside the preview controls: {gender_rect:?}"
+    );
 
     // Every action previews on the iso stage with its body sheet crop.
     let actions = [
@@ -7966,24 +8115,35 @@ fn m46_g1_character_bodies_and_screenshot() {
     let male_scene = h.ui()[preview].renderer().scene().clone();
     assert_ne!(down_scene, male_scene, "male and female bodies differ");
 
-    // Kind skins include the kind layer from resource 109.
-    h.send(Msg::Gfx(GfxMsg::DocSelect {
-        doc: doc_key.clone(),
-        row: 8,
-    }));
-    let kind_scene = h.ui()[preview].renderer().scene().clone();
-    assert!(
-        kind_scene
-            .sprites
-            .iter()
-            .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
-        "kind skin 8 draws the kind sheet layer"
+    // Kind skins (0.3.29K skins 8, 9, 11) include the kind layer from
+    // resource 109; older art has only rows 0..6.
+    for kind_skin in [8u32, 9, 11] {
+        let kind_scene = crate::gfx_preview::body_scene(
+            &source,
+            Some(ground),
+            kind_skin,
+            false,
+            Direction::Down,
+            eostudio_render::CharacterAction::Stand,
+            0,
+        );
+        assert!(
+            kind_scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
+            "kind skin {kind_skin} draws the kind sheet layer"
+        );
+    }
+    let normal_scene = crate::gfx_preview::body_scene(
+        &source,
+        Some(ground),
+        0,
+        false,
+        Direction::Down,
+        eostudio_render::CharacterAction::Stand,
+        0,
     );
-    h.send(Msg::Gfx(GfxMsg::DocSelect {
-        doc: doc_key.clone(),
-        row: 0,
-    }));
-    let normal_scene = h.ui()[preview].renderer().scene().clone();
     assert!(
         !normal_scene
             .sprites
@@ -8052,7 +8212,7 @@ fn m46_g1_character_bodies_and_screenshot() {
             .unwrap()
             .entries
             .len(),
-        12
+        7
     );
 
     // Screenshot with a skin selected and a non-default action/gender.
@@ -8062,16 +8222,15 @@ fn m46_g1_character_bodies_and_screenshot() {
     }));
     h.send(Msg::Gfx(GfxMsg::DocAction {
         doc: doc_key.clone(),
-        row: 1,
+        row: 2,
     }));
     h.send(Msg::Gfx(GfxMsg::DocGender {
         doc: doc_key.clone(),
         male: true,
     }));
-    h.send(Msg::Gfx(GfxMsg::DocFrame {
-        doc: doc_key.clone(),
-        since: Duration::from_millis(120),
-    }));
     h.render();
+    let bodies_scene = h.ui()[preview].renderer().scene().clone();
+    assert_iso_fills_view(&bodies_scene, &source, "Character Bodies");
+    assert_character_on_centre_tile(&bodies_scene, &source, Some(ground), "Character Bodies");
     save_app_screenshot(&mut h, "m46-g1-bodies.png");
 }

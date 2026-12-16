@@ -332,7 +332,6 @@ pub fn open_picker(
             .bounds(68, 8, 360, 21)
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
     );
-    form.ui().focus(filter_edit);
     let list = form.add(
         ListView::new()
             .style(ListViewStyle::LargeIcon)
@@ -359,6 +358,9 @@ pub fn open_picker(
             })
             .on_activate(|row| Msg::Gfx(GfxMsg::PickerActivate(row))),
     );
+    // Focus the grid so the preselected cell draws the active selection
+    // highlight; Enter on the grid keeps activating the selected cell (OK).
+    form.ui().focus(list);
     let used_label = form.add(Label::new("").show_accel_char(false).bounds(
         12,
         388,

@@ -1,10 +1,8 @@
 //! Reusable isometric preview stage for graphics documents.
 //!
-//! The item editor's ground preview established the look: a real ground tile
-//! under the centred tile diamond plus the iso grid lines from
-//! `docs/rendering/map.md` §2.2. This module builds the same stage for every
-//! actor/effect preview in a graphics library document, anchored the way the
-//! map renderer places actors on the centre tile:
+//! The stage fills the whole preview viewport with the real ground tile
+//! repeated on the isometric lattice, draws the iso grid lines over it, and
+//! anchors actors/effects on the centre tile the way the map renderer does:
 //!
 //! - tile top-left: `(32*x - 32*y + 278, 16*x + 16*y + 134)`
 //!   (`TMainForm.cpp:1589-1594`, `docs/rendering/map.md` §2.2);
@@ -33,6 +31,9 @@ pub const GROUND_TILE_SIZE: (u32, u32) = (64, 32);
 /// Grid line colour used by the preview stage (muted blue-grey).
 const GRID_COLOR: [u8; 3] = [76, 96, 128];
 const GRID_ALPHA: u8 = 150;
+/// Subtle outline colour for the centre tile.
+const CENTRE_COLOR: [u8; 3] = [196, 206, 148];
+const CENTRE_ALPHA: u8 = 210;
 
 /// The screen anchor (top-left of the centre tile's 64×32 diamond) for a
 /// preview `width` × `height` pixels, matching `ActorPreview::new`.
@@ -40,8 +41,8 @@ pub const fn stage_anchor(width: i32, height: i32) -> (i32, i32) {
     (width / 2 - 32, height / 2 - 16)
 }
 
-/// A built isometric stage: the scene (clear colour, ground tile, grid lines)
-/// and the centre tile's top-left anchor, the origin actor builders take.
+/// A built isometric stage: the scene (tiled ground and grid lines) and the
+/// centre tile's top-left anchor, the origin actor builders take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsoStage {
     pub scene: Scene,
@@ -86,63 +87,131 @@ pub fn ground_tile(project: &Project, source: &dyn BitmapSource) -> Option<Bitma
             ids.push(id);
         }
     }
-    ids.into_iter().find_map(|id| {
+    let mut candidates: Vec<BitmapRef> = Vec::new();
+    for id in ids {
         if id == PILLOW_RESOURCE {
-            return None;
+            continue;
         }
         let reference = BitmapRef::new(MAP_TILES_GFX, id);
         if source.size(reference) != Some(GROUND_TILE_SIZE) {
-            return None;
+            continue;
         }
-        let image = source.pixels(reference)?;
-        image
+        let Some(image) = source.pixels(reference) else {
+            continue;
+        };
+        if image
             .pixels
             .as_chunks::<4>()
             .0
             .iter()
-            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
-            .then_some(reference)
-    })
+            .all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
+        {
+            continue;
+        }
+        let has_black = image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0);
+        if !has_black {
+            return Some(reference);
+        }
+        candidates.push(reference);
+    }
+    candidates.into_iter().next()
 }
 
-/// Builds the isometric stage for a `width` × `height` preview with
-/// `width_tiles` × `height_tiles` of iso grid lines around the centre tile.
+/// The lattice positions of every 64×32 ground tile whose footprint
+/// intersects the `width` × `height` viewport, sorted in map row order.
+fn visible_tile_origins(anchor: (i32, i32), width: i32, height: i32) -> Vec<(i32, i32)> {
+    // Tile `(dx, dy)` has top-left `anchor + (32*(dx-dy), 16*(dx+dy))`.
+    let u_min = (-(anchor.0 + 64)).div_euclid(32);
+    let u_max = (width - anchor.0).div_euclid(32);
+    let v_min = (-(anchor.1 + 32)).div_euclid(16);
+    let v_max = (height - anchor.1).div_euclid(16);
+    let mut origins = Vec::new();
+    for v in v_min..=v_max {
+        for u in u_min..=u_max {
+            if (u + v).rem_euclid(2) != 0 {
+                continue;
+            }
+            let dx = (u + v) / 2;
+            let dy = (v - u) / 2;
+            let x = anchor.0 + 32 * (dx - dy);
+            let y = anchor.1 + 16 * (dx + dy);
+            if x + 64 > 0 && x < width && y + 32 > 0 && y < height {
+                origins.push((dy, dx, x, y));
+            }
+        }
+    }
+    origins.sort_by_key(|&(dy, dx, _, _)| (dy, dx));
+    origins.into_iter().map(|(_, _, x, y)| (x, y)).collect()
+}
+
+/// Builds the isometric stage for a `width` × `height` preview.
 ///
-/// The centre tile is drawn with `ground` when supplied; the grid is centred
-/// on the same tile, with each diamond at
-/// `anchor + (32*dx - 32*dy, 16*dx + 16*dy)` (`docs/rendering/map.md` §2.2).
+/// Every ground-tile diamond intersecting the viewport is drawn, so there is
+/// no empty/black background; grid lines are drawn over the ground and the
+/// centre tile gets a subtle brighter outline.
 pub fn iso_stage(
     source: &dyn BitmapSource,
     ground: Option<BitmapRef>,
-    width_tiles: i32,
-    height_tiles: i32,
     width: i32,
     height: i32,
 ) -> IsoStage {
     let anchor = stage_anchor(width, height);
     let mut scene = Scene::new();
     if let Some(tile) = ground
-        && source.size(tile).is_some()
+        && let Some(image) = source.pixels(tile)
     {
-        scene.sprites.push(Sprite::new(tile, anchor));
-    }
-    let width_tiles = width_tiles.max(1);
-    let height_tiles = height_tiles.max(1);
-    let x0 = -(width_tiles / 2);
-    let y0 = -(height_tiles / 2);
-    for dy in y0..y0 + height_tiles {
-        for dx in x0..x0 + width_tiles {
-            let x = anchor.0 + 32 * dx - 32 * dy;
-            let y = anchor.1 + 16 * dx + 16 * dy;
-            let corners = [(x + 32, y), (x + 64, y + 16), (x + 32, y + 32), (x, y + 16)];
-            for edge in 0..4 {
-                let start = corners[edge];
-                let end = corners[(edge + 1) % 4];
-                scene
-                    .lines
-                    .push(Line::new(start, end, GRID_COLOR, GRID_ALPHA));
+        let mut sum = [0u64; 3];
+        let mut count = 0u64;
+        for pixel in image.pixels.as_chunks::<4>().0 {
+            if pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0 {
+                sum[0] += u64::from(pixel[0]);
+                sum[1] += u64::from(pixel[1]);
+                sum[2] += u64::from(pixel[2]);
+                count += 1;
             }
         }
+        if count > 0 {
+            scene.clear = Some([
+                sum[0].checked_div(count).unwrap_or(0) as u8,
+                sum[1].checked_div(count).unwrap_or(0) as u8,
+                sum[2].checked_div(count).unwrap_or(0) as u8,
+            ]);
+        }
+    }
+    let origins = visible_tile_origins(anchor, width, height);
+    if let Some(tile) = ground
+        && source.size(tile).is_some()
+    {
+        for &(x, y) in &origins {
+            scene.sprites.push(Sprite::new(tile, (x, y)));
+        }
+    }
+    let draw_edge = |scene: &mut Scene, start: (i32, i32), end: (i32, i32), color, alpha| {
+        scene.lines.push(Line::new(start, end, color, alpha));
+    };
+    for &(x, y) in &origins {
+        let top = (x + 32, y);
+        let right = (x + 64, y + 16);
+        let bottom = (x + 32, y + 32);
+        let left = (x, y + 16);
+        // Each lattice edge is shared: draw the top-left and top-right edges
+        // of every tile so every edge is covered once.
+        draw_edge(&mut scene, top, left, GRID_COLOR, GRID_ALPHA);
+        draw_edge(&mut scene, top, right, GRID_COLOR, GRID_ALPHA);
+        let _ = bottom;
+    }
+    // Subtle outline around the centre tile.
+    let top = (anchor.0 + 32, anchor.1);
+    let right = (anchor.0 + 64, anchor.1 + 16);
+    let bottom = (anchor.0 + 32, anchor.1 + 32);
+    let left = (anchor.0, anchor.1 + 16);
+    for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
+        draw_edge(&mut scene, start, end, CENTRE_COLOR, CENTRE_ALPHA);
     }
     IsoStage {
         scene,

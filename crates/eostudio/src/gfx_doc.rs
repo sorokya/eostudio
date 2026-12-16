@@ -148,6 +148,8 @@ pub struct GfxDocument {
     pub male: bool,
     /// Character-body raw bitmap view.
     pub resources_mode: bool,
+    /// Skins present in `gfx008`'s `StandSheet` (rows = height / 58).
+    pub body_skins: u32,
     /// Spell icon preview hover (shows the client's frame 1).
     pub preview_hovered: bool,
     /// Last scroll band observed for the grid (to avoid bevel's band/item
@@ -251,7 +253,8 @@ pub fn build_gfx_document(
     .then(|| iso_stage::ground_tile(project, source))
     .flatten();
     let ids = project.gfx_ids(file);
-    let entries = gfx_lib::group_entries(file, &ids);
+    let body_skins = gfx_preview::body_skins(source);
+    let entries = gfx_lib::group_entries_with_body_skins(file, &ids, body_skins);
     let usage: Vec<Vec<GfxUsage>> = entries
         .iter()
         .map(|entry| records_using(project, file, entry.id))
@@ -436,7 +439,7 @@ pub fn build_gfx_document(
         detail,
         Label::new("Gender:")
             .show_accel_char(false)
-            .bounds(400, 12, 70, 14),
+            .bounds(244, 158, 70, 14),
     );
     let gender_combo = ui.add(
         detail,
@@ -444,7 +447,7 @@ pub fn build_gfx_document(
             .style(ComboStyle::DropDownList)
             .items(["Female", "Male"])
             .selected(0)
-            .bounds(400, 30, 100, 21)
+            .bounds(244, 174, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |row| {
@@ -558,6 +561,7 @@ pub fn build_gfx_document(
         character_action: CharacterAction::Stand,
         male: false,
         resources_mode: false,
+        body_skins,
         preview_hovered: false,
         top_band: 0,
         animate: true,
@@ -917,7 +921,7 @@ fn rebuild_entries(
     let entries = if document.resources_mode {
         gfx_lib::group_resources(&ids)
     } else {
-        gfx_lib::group_entries(&document.file, &ids)
+        gfx_lib::group_entries_with_body_skins(&document.file, &ids, document.body_skins)
     };
     let usage: Vec<Vec<GfxUsage>> = entries
         .iter()
@@ -960,6 +964,10 @@ pub fn refresh_document(
     source: &AppBitmapSource,
 ) {
     sync_controls(ui, document);
+    let bodies = document.kind == GfxDocKind::Bodies;
+    if ui[document.used_by].is_visible() == bodies {
+        ui[document.used_by].set_visible(!bodies);
+    }
     let Some(entry_index) = document
         .selected
         .filter(|index| *index < document.entries.len())
@@ -990,7 +998,7 @@ pub fn refresh_document(
             "{} skin #{} \u{00b7} {} skins",
             project.gfx_display_name(&document.file),
             entry.id,
-            gfx_lib::BODY_SKIN_COUNT
+            document.body_skins
         ),
         _ => {
             let kind_label = match layout {
@@ -1022,7 +1030,9 @@ pub fn refresh_document(
         let more = if used_by.len() > 12 { " \u{2026}" } else { "" };
         format!("Used by: {}{}", names.join(", "), more)
     };
-    ui[document.used_by].set_caption(used_text);
+    if !bodies {
+        ui[document.used_by].set_caption(used_text);
+    }
 
     // Interface libraries are standalone artwork drawn unkeyed on an opaque
     // black background, not scenes with black as transparency.
@@ -1088,9 +1098,11 @@ pub fn refresh_document(
         document.preview_hovered,
     )
     .unwrap_or_default();
-    ui[document.preview]
-        .renderer_mut()
-        .set_scene(scene, eostudio_render::Camera::identity());
+    let camera = match document.kind {
+        GfxDocKind::Icons => eostudio_render::Camera::with_zoom_percent(0, 0, 200),
+        _ => eostudio_render::Camera::identity(),
+    };
+    ui[document.preview].renderer_mut().set_scene(scene, camera);
     if ui[document.preview].is_animating() != animating {
         ui[document.preview].set_animating(animating);
     }
