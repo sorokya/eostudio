@@ -280,6 +280,26 @@ impl Project {
         self.dirty.manifest = true;
     }
 
+    /// The display name of one graphics library (`gfx015` -> "Male Hats" or
+    /// the project's override).
+    pub fn gfx_display_name(&self, file: &str) -> String {
+        self.manifest.gfx_name(file)
+    }
+
+    /// Sets a graphics library name override and marks the manifest dirty.
+    /// Returns whether the stored name changed.
+    pub fn set_gfx_name(&mut self, number: u32, name: Option<&str>) -> bool {
+        let before = self.manifest.gfx_name_override(number).map(str::to_owned);
+        self.manifest.set_gfx_name(number, name);
+        let after = self.manifest.gfx_name_override(number).map(str::to_owned);
+        if before != after {
+            self.mark_manifest_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn mark_lock_dirty(&mut self) {
         self.dirty.lock = true;
     }

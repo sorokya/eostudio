@@ -58,6 +58,10 @@ pub struct Manifest {
     pub target_game_version: String,
     /// Export targets (empty until M12).
     pub targets: BTreeMap<String, toml::Value>,
+    /// Project-defined graphics library names, keyed by the client library
+    /// number (`1` = `gfx001`). Only names that differ from the client enum
+    /// default are stored (`docs/project.md`).
+    pub gfx_names: BTreeMap<u32, String>,
     /// Per binary pub file source path (for example `pub/dat001.eif`).
     pub files: BTreeMap<String, BinaryFileMeta>,
 }
@@ -75,8 +79,40 @@ impl Manifest {
             preset: preset.into(),
             target_game_version: target_game_version.into(),
             targets: BTreeMap::new(),
+            gfx_names: BTreeMap::new(),
             files: BTreeMap::new(),
         }
+    }
+
+    /// The display name of a graphics library file: the project's override
+    /// when one is set, else the client enum name, else the file stem.
+    pub fn gfx_name(&self, file: &str) -> String {
+        if let Some(number) = crate::gfx_lib::library_number(file)
+            && let Some(name) = self.gfx_names.get(&number)
+            && !name.is_empty()
+        {
+            return name.clone();
+        }
+        crate::gfx_lib::library_name_or_file(file).to_owned()
+    }
+
+    /// Sets (or clears) a library name override. Names that equal the default
+    /// or are empty are removed so the manifest stays canonical.
+    pub fn set_gfx_name(&mut self, number: u32, name: Option<&str>) {
+        let trimmed = name.map(str::trim).filter(|name| !name.is_empty());
+        match trimmed {
+            Some(name) if crate::gfx_lib::default_name_for_number(number) != Some(name) => {
+                self.gfx_names.insert(number, name.to_owned());
+            }
+            _ => {
+                self.gfx_names.remove(&number);
+            }
+        }
+    }
+
+    /// Whether a library name differs from its default.
+    pub fn gfx_name_override(&self, number: u32) -> Option<&str> {
+        self.gfx_names.get(&number).map(String::as_str)
     }
 
     /// Parses and validates a manifest.
@@ -110,12 +146,28 @@ impl Manifest {
                 )
             })
             .collect();
+        let mut gfx_names = BTreeMap::new();
+        if let Some(gfx) = raw.gfx {
+            for (key, name) in gfx.names {
+                let number = key.parse::<u32>().map_err(|_| {
+                    ManifestError::Toml(format!("invalid [gfx.names] library id `{key}`"))
+                })?;
+                let trimmed = name.trim();
+                if trimmed.is_empty()
+                    || crate::gfx_lib::default_name_for_number(number) == Some(trimmed)
+                {
+                    continue;
+                }
+                gfx_names.insert(number, trimmed.to_owned());
+            }
+        }
         Ok(Self {
             format_version: raw.format_version,
             name: raw.name,
             preset: raw.preset,
             target_game_version: raw.target_game_version,
             targets: raw.targets,
+            gfx_names,
             files,
         })
     }
@@ -144,6 +196,15 @@ impl Manifest {
             out.push_str(" = ");
             out.push_str(&value.to_string());
             out.push('\n');
+        }
+        if !self.gfx_names.is_empty() {
+            out.push_str("\n[gfx.names]\n");
+            for (number, name) in &self.gfx_names {
+                out.push_str(&number.to_string());
+                out.push_str(" = ");
+                emit_string(&mut out, name);
+                out.push('\n');
+            }
         }
         for (path, meta) in &self.files {
             out.push('\n');
@@ -248,7 +309,16 @@ struct RawManifest {
     #[serde(default)]
     targets: BTreeMap<String, toml::Value>,
     #[serde(default)]
+    gfx: Option<RawGfx>,
+    #[serde(default)]
     files: BTreeMap<String, RawFileMeta>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGfx {
+    #[serde(default)]
+    names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -356,6 +426,35 @@ mod tests {
             Manifest::from_toml(&bad_target),
             Err(ManifestError::InvalidTargetGameVersion { .. })
         ));
+    }
+
+    #[test]
+    fn gfx_names_default_to_the_client_enum_and_round_trip() {
+        let mut manifest = Manifest::new("Named", "0.3.x", "0.3.x");
+        assert_eq!(manifest.gfx_name("gfx015"), "Male Hats");
+        assert_eq!(manifest.gfx_name("gfx026"), "Visual Documents");
+        assert_eq!(manifest.gfx_name("gfx999"), "gfx999");
+
+        manifest.set_gfx_name(1, Some("Menu Interface"));
+        assert_eq!(
+            manifest.gfx_name_override(1),
+            None,
+            "the default name is not stored"
+        );
+        manifest.set_gfx_name(15, Some("My Hats"));
+        assert_eq!(manifest.gfx_name("gfx015"), "My Hats");
+        assert_eq!(manifest.gfx_name_override(15), Some("My Hats"));
+
+        let text = manifest.to_toml();
+        assert!(text.contains("[gfx.names]\n15 = \"My Hats\"\n"), "{text}");
+        let parsed = Manifest::from_toml(&text).expect("parse manifest");
+        assert_eq!(parsed, manifest);
+        assert_eq!(parsed.to_toml(), text);
+        // The old manifest without [gfx.names] still parses cleanly.
+        let old = "format_version = 1\nname = \"Old\"\npreset = \"0.3.x\"\ntarget_game_version = \"0.3.x\"\n\n[targets]\n";
+        let parsed = Manifest::from_toml(old).expect("old manifest");
+        assert!(parsed.gfx_names.is_empty());
+        assert_eq!(parsed.gfx_name("gfx003"), "Map Tiles");
     }
 
     #[test]

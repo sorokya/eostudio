@@ -10,7 +10,7 @@ use bevel::{
     Memo, MessageButtons, MessageIcon, ModalResult, PickList, ScrollBars, ScrollBox, StatusBar,
     ToolBar, TreeView, Ui,
 };
-use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
+use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
@@ -21,12 +21,14 @@ use crate::art;
 use crate::bitmap_source::AppBitmapSource;
 use crate::dialogs;
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
+use crate::editor::gfx_picker::{GfxDialog, GfxPicker};
 use crate::editor::preview;
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
 use crate::editor::ref_field::{self, RefUi};
+use crate::gfx_doc;
 use crate::map_doc;
 use crate::msg::{
-    CommandMsg, DockMsg, DocumentMsg, EditorMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
+    CommandMsg, DockMsg, DocumentMsg, EditorMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
     PreviewMsg, ProjectMsg, ViewMsg,
 };
 use crate::settings::Settings;
@@ -84,6 +86,12 @@ pub struct App {
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
+    /// Project-level undo history for manifest edits (graphics library names).
+    pub(crate) shell_undo: UndoStack,
+    pub(crate) gfx_picker: Option<GfxPicker>,
+    pub(crate) gfx_dialog: Option<GfxDialog>,
+    pub(crate) rename_gfx_number: Option<u32>,
+    pub(crate) rename_gfx_text: String,
 }
 
 impl Application for App {
@@ -149,6 +157,11 @@ impl Application for App {
             pending_close: None,
             map_pick,
             map_pick_targets: Vec::new(),
+            shell_undo: UndoStack::new(),
+            gfx_picker: None,
+            gfx_dialog: None,
+            rename_gfx_number: None,
+            rename_gfx_text: String::new(),
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -194,6 +207,7 @@ impl App {
             Msg::Map(message) => self.handle_map_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
+            Msg::Gfx(message) => self.handle_gfx_message(ui, message),
         }
     }
 
@@ -735,7 +749,35 @@ impl App {
             self.refresh_window_menu(ui);
             self.refresh_commands(ui);
             self.sync_caption(ui);
-            status::set_message(ui, self.status, format!("Opened {title}"));
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
+
+        if let DocKey::Gfx(file) = &key {
+            let file = file.clone();
+            let (panel, gfx) = {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                gfx_doc::build_gfx_document(ui, self.dock, &file, &open.project, source)
+            };
+            let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.gfx = Some(gfx);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
             return;
         }
 
@@ -812,6 +854,8 @@ impl App {
             ui.focus(map.viewport);
         } else if let Some(formula) = document.formula.as_ref() {
             ui.focus(formula.expression_edit);
+        } else if let Some(gfx) = document.gfx.as_ref() {
+            ui.focus(gfx.list);
         }
     }
 
@@ -858,16 +902,53 @@ impl App {
     }
 
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
-        let Some(active) = ui[self.dock].active_document_id().map(str::to_owned) else {
-            status::set_message(ui, self.status, "No active document");
-            return;
+        let active_index = ui[self.dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .and_then(|active| {
+                self.documents
+                    .iter()
+                    .position(|document| document.open && document.key.panel_id() == active)
+            });
+        let use_shell = match active_index {
+            None => true,
+            Some(index) => matches!(self.documents[index].key, DocKey::Gfx(_)),
         };
-        let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| document.open && document.key.panel_id() == active)
-        else {
-            status::set_message(ui, self.status, "No active document");
+        if use_shell {
+            let Some(open) = self.open.as_mut() else {
+                status::set_message(ui, self.status, "No project open");
+                return;
+            };
+            let result = if undo {
+                self.shell_undo.undo(&mut open.project, &mut open.refs)
+            } else {
+                self.shell_undo.redo(&mut open.project, &mut open.refs)
+            };
+            match result {
+                Ok(true) => {
+                    self.refresh_after_shell_edit(ui);
+                    status::set_message(
+                        ui,
+                        self.status,
+                        if undo { "Undid edit" } else { "Redid edit" },
+                    );
+                }
+                Ok(false) => status::set_message(
+                    ui,
+                    self.status,
+                    if undo {
+                        "Nothing to undo"
+                    } else {
+                        "Nothing to redo"
+                    },
+                ),
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                }
+            }
+            return;
+        }
+        let Some(index) = active_index else {
             return;
         };
         let changed = match &self.documents[index].key {
@@ -1059,6 +1140,58 @@ impl App {
         }
         self.refresh_fields_for_doc(ui, key);
         ok
+    }
+
+    /// Applies a project-wide command (a manifest rename) on the shell undo
+    /// stack. Edits are undoable even when no document tab is active.
+    pub(crate) fn execute_project_command(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        command: Command,
+    ) -> Result<(), String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("No project open".to_owned());
+        };
+        command
+            .validate(&open.project)
+            .map_err(|error| format!("Invalid value: {error}"))?;
+        command
+            .apply(&mut open.project, &mut open.refs)
+            .map_err(|error| format!("Edit failed: {error}"))?;
+        self.shell_undo.push(command, false);
+        self.refresh_commands(ui);
+        Ok(())
+    }
+
+    /// Refreshes the tree and open graphics document titles after a shell
+    /// undo/redo. Renames are the only shell-level commands today.
+    pub(crate) fn refresh_after_shell_edit(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(open) = self.open.as_ref() {
+            let model = crate::shell::project_tree::build_model_for_app(&open.project);
+            self.tree.update_model(ui, &mut self.project_tree, model);
+            for document in &self.documents {
+                if let DocKey::Gfx(file) = &document.key {
+                    let title = open.project.gfx_display_name(file);
+                    ui.set_panel_title(document.panel, title.as_str());
+                }
+            }
+        }
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+    }
+
+    /// Rebuilds an open graphics document from the current project model.
+    pub(crate) fn refresh_gfx_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == key)
+        else {
+            return;
+        };
+        let document = self.documents.remove(index);
+        ui.remove_panel(document.panel);
+        self.open_document(key.clone(), ui);
     }
 
     fn refresh_after_selection(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
@@ -1466,6 +1599,9 @@ impl App {
                 if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
                     self.editor_move_row(ui, doc, path, delta);
                 }
+            }
+            EditorMsg::OpenGfxPicker { doc, path } => {
+                self.handle_gfx_message(ui, GfxMsg::OpenPicker { doc, path });
             }
             EditorMsg::OpenRef { doc, path } => {
                 let result = {
@@ -2093,9 +2229,13 @@ impl App {
                 .iter()
                 .find(|document| document.open && document.key.panel_id() == id)
         });
-        let (can_undo, can_redo) = active_document
-            .map(|document| (document.undo.can_undo(), document.undo.can_redo()))
-            .unwrap_or((false, false));
+        let (can_undo, can_redo) = match active_document {
+            None => (self.shell_undo.can_undo(), self.shell_undo.can_redo()),
+            Some(document) if matches!(document.key, DocKey::Gfx(_)) => {
+                (self.shell_undo.can_undo(), self.shell_undo.can_redo())
+            }
+            Some(document) => (document.undo.can_undo(), document.undo.can_redo()),
+        };
         menus::set_edit_commands(ui, self.form, can_undo, can_redo);
         let map_state = active_document
             .and_then(|document| document.map.as_ref())

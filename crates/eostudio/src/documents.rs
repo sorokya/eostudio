@@ -10,6 +10,7 @@ use eostudio_core::schema::Role;
 
 use crate::editor::record::RecordEditor;
 use crate::formula_doc::FormulaDoc;
+use crate::gfx_doc::GfxDocument;
 use crate::map_doc::MapDocument;
 
 /// What a document tab is for.
@@ -56,6 +57,8 @@ pub struct Document {
     pub map: Option<MapDocument>,
     /// The widgets and simulator state for the Formulas document.
     pub formula: Option<FormulaDoc>,
+    /// The state of a graphics library document.
+    pub gfx: Option<GfxDocument>,
 }
 
 impl Document {
@@ -79,6 +82,7 @@ impl Document {
             editor,
             map,
             formula,
+            gfx: None,
         }
     }
 }
@@ -95,7 +99,9 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| key.to_string()),
         DocKey::Quest(key) => key.to_string(),
-        DocKey::Gfx(file) => file.clone(),
+        DocKey::Gfx(file) => project
+            .map(|project| project.gfx_display_name(file))
+            .unwrap_or_else(|| file.clone()),
         DocKey::Formulas => "Formulas".to_owned(),
     }
 }
@@ -127,7 +133,10 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             format!("quests/{key}\n\nQuest editing arrives in a later milestone.")
         }
         DocKey::Gfx(file) => {
-            format!("gfx/{file}\n\nGraphics browsing arrives in a later milestone.")
+            let name = project
+                .map(|project| project.gfx_display_name(file))
+                .unwrap_or_else(|| file.clone());
+            format!("gfx/{file}\n{name}\n\nGraphics browsing arrives in a later milestone.")
         }
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
     }

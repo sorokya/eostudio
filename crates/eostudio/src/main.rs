@@ -7,12 +7,15 @@ mod dialogs;
 mod documents;
 mod editor;
 mod formula_doc;
+mod gfx_doc;
+mod gfx_preview;
 mod map_doc;
 mod msg;
 mod settings;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod tooltips;
 
 fn main() -> Result<(), bevel::Error> {
     bevel::run::<app::App>()

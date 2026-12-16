@@ -12,10 +12,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bevel::{
-    Align, Edit, Handle, Image, ImageList, KeyEvent, Menu, MenuItem, NodeId, Point, TreeNode,
-    TreeView, Ui,
+    Align, Edit, Handle, Image, ImageList, KeyEvent, Label, Menu, MenuItem, NodeId, Point,
+    TreeNode, TreeView, Ui,
 };
+use bevel::{BorderStyle, Button, ModalResult};
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
+use eostudio_core::edit::Command;
+use eostudio_core::gfx_lib;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::Value;
@@ -56,7 +59,7 @@ impl Row {
 }
 
 #[derive(Debug, Clone, Default)]
-struct Model {
+pub(crate) struct Model {
     sections: Vec<Section>,
     /// Standalone top-level nodes that open a document directly (Formulas).
     extra_roots: Vec<Row>,
@@ -145,6 +148,7 @@ fn tree_widget(images: ImageList) -> TreeView<Msg> {
         .align(Align::Client)
         .on_expand(|node| Msg::Tree(TreeMsg::Expand(node)))
         .on_collapse(|node| Msg::Tree(TreeMsg::Collapse(node)))
+        .on_change(|node| Msg::Tree(TreeMsg::Selected(node)))
         .on_activate(|node| Msg::Tree(TreeMsg::Activate(node)))
 }
 
@@ -257,6 +261,18 @@ impl ProjectTreeState {
     #[cfg(test)]
     pub(crate) fn filter_text(&self) -> &str {
         &self.filter
+    }
+
+    /// Replaces the app-side model (for example after a library rename)
+    /// without dropping expansion or filter state.
+    pub(crate) fn update_model(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        model: Model,
+    ) {
+        self.model = model;
+        self.refresh_tree(ui, tree_handle);
     }
 
     fn load(
@@ -535,6 +551,11 @@ fn row_from(
     }
 }
 
+/// Builds the app-side model for a project (used after a manifest rename).
+pub(crate) fn build_model_for_app(project: &Project) -> Model {
+    build_model(project)
+}
+
 fn build_model(project: &Project) -> Model {
     let table_section = |table: &'static str, title: &'static str, id: &'static str| -> Section {
         let mut entries: Vec<(Option<u32>, String, Row)> = Vec::new();
@@ -622,12 +643,23 @@ fn build_model(project: &Project) -> Model {
 
     let mut gfx_rows: Vec<(String, Row)> = Vec::new();
     for (file, gfx) in &project.graphics.files {
-        let count = gfx.bitmaps.len();
-        let caption = format!("{file} ({})", format_count(count));
+        let ids: Vec<u32> = gfx.bitmaps.keys().copied().collect();
+        let is_sheet = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
+        let count = if is_sheet {
+            gfx_lib::group_entries(file, &ids).len()
+        } else {
+            gfx.bitmaps.len()
+        };
+        let name = project.gfx_display_name(file);
+        let caption = if is_sheet {
+            format!("{name} ({} sheets)", format_count(count))
+        } else {
+            format!("{name} ({})", format_count(count))
+        };
         let row = Row {
             node_key: format!("gfx:{file}"),
             caption,
-            lower_name: file.to_lowercase(),
+            lower_name: format!("{name} {file}").to_lowercase(),
             lower_key: file.to_lowercase(),
             id_text: None,
             thumb: None,
@@ -826,6 +858,41 @@ impl App {
             TreeMsg::ContextAction { action, node_key } => {
                 self.tree_context_action(ui, action, &node_key);
             }
+            TreeMsg::Selected(node) => {
+                let key = node.and_then(|node| self.tree.key_of(ui, self.project_tree, node));
+                let hint = key
+                    .as_deref()
+                    .and_then(|key| {
+                        let open = self.open.as_ref()?;
+                        if let Some(rest) = key.strip_prefix("record:") {
+                            let (table, key) = rest.split_once(':')?;
+                            let key = Key::new(key).ok()?;
+                            Some(crate::tooltips::record_tooltip(
+                                &open.project,
+                                Some(&open.refs),
+                                table,
+                                &key,
+                            ))
+                        } else {
+                            key.strip_prefix("gfx:").map(|file| {
+                                format!(
+                                    "{}\n{} \u{00b7} {} resources",
+                                    open.project.gfx_display_name(file),
+                                    file,
+                                    open.project.gfx_ids(file).len()
+                                )
+                            })
+                        }
+                    })
+                    .unwrap_or_default();
+                ui[self.project_tree].set_hint(hint);
+            }
+            TreeMsg::RenameGfxText(text) => {
+                self.rename_gfx_text = text;
+            }
+            TreeMsg::RenameGfxResult(result) => {
+                self.finish_rename_gfx(ui, result);
+            }
             TreeMsg::ThumbReady(ready) => {
                 let key = ready.into_key();
                 if self.tree.pending.remove(&key) {
@@ -868,6 +935,7 @@ impl App {
         ui[tree_handle].select(Some(node));
 
         let is_record = node_key.starts_with("record:");
+        let is_gfx = node_key.starts_with("gfx:");
         let is_openable = doc_key_for_node(&node_key).is_some();
         if !is_record && !is_openable {
             return;
@@ -892,6 +960,9 @@ impl App {
                     TreeAction::RenameKey,
                     false,
                 ));
+        }
+        if is_gfx {
+            menu = menu.item(action_item("&Rename\u{2026}", TreeAction::RenameGfx, true));
         }
         menu = menu
             .separator()
@@ -924,6 +995,92 @@ impl App {
             TreeAction::RenameKey => {
                 status::set_message(ui, self.status, "Rename Key is not available yet");
             }
+            TreeAction::RenameGfx => {
+                if let Some(file) = node_key.strip_prefix("gfx:") {
+                    self.show_rename_gfx_dialog(ui, file);
+                }
+            }
+        }
+    }
+
+    fn show_rename_gfx_dialog(&mut self, ui: &mut Ui<Msg>, file: &str) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(number) = gfx_lib::library_number(file) else {
+            status::set_message(ui, self.status, "This graphics file has no library number");
+            return;
+        };
+        let current = open.project.gfx_display_name(file);
+        self.rename_gfx_number = Some(number);
+        self.rename_gfx_text = current.clone();
+        let mut form = ui
+            .form()
+            .caption(format!("Rename {current}"))
+            .size(420, 132)
+            .border(BorderStyle::Dialog)
+            .modal(self.form)
+            .centered()
+            .on_result(|result| Msg::Tree(TreeMsg::RenameGfxResult(result)));
+        form.add(
+            Label::new("Library &name:")
+                .show_accel_char(false)
+                .bounds(12, 12, 160, 14),
+        );
+        let edit = form.add(
+            Edit::new(current)
+                .bounds(12, 30, 396, 21)
+                .on_change(|text| Msg::Tree(TreeMsg::RenameGfxText(text))),
+        );
+        form.ui().focus(edit);
+        form.add(
+            Button::new("&OK")
+                .default(true)
+                .modal_result(ModalResult::Ok)
+                .bounds(248, 84, 75, 23),
+        );
+        form.add(
+            Button::new("Cancel")
+                .cancel(true)
+                .modal_result(ModalResult::Cancel)
+                .bounds(332, 84, 75, 23),
+        );
+    }
+
+    fn finish_rename_gfx(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(number) = self.rename_gfx_number.take() else {
+            return;
+        };
+        if result != ModalResult::Ok {
+            return;
+        }
+        let new_name = self.rename_gfx_text.trim().to_owned();
+        let old = self
+            .open
+            .as_ref()
+            .and_then(|open| open.project.manifest.gfx_name_override(number))
+            .map(str::to_owned);
+        let new = (!new_name.is_empty()).then_some(new_name.as_str());
+        if new == old.as_deref() {
+            return;
+        }
+        let command = Command::SetGfxName {
+            number,
+            old,
+            new: new.map(str::to_owned),
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(()) => {
+                let file = format!("gfx{number:03}");
+                let title = self
+                    .open
+                    .as_ref()
+                    .map(|open| open.project.gfx_display_name(&file))
+                    .unwrap_or_else(|| file.clone());
+                self.refresh_after_shell_edit(ui);
+                self.log_output(ui, format!("Renamed {file} to {title}"));
+            }
+            Err(error) => status::set_message(ui, self.status, error),
         }
     }
 }

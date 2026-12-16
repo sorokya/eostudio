@@ -33,6 +33,7 @@ pub enum Msg {
     Map(MapMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
+    Gfx(GfxMsg),
 }
 
 /// Which formula-document picker opened the reusable record picker.
@@ -100,6 +101,78 @@ pub enum FormulaMsg {
     Run {
         doc: DocKey,
     },
+}
+
+/// Resource-level graphics actions in a graphics document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GfxResourceAction {
+    Add,
+    Replace,
+    Remove,
+    Export,
+}
+
+/// Events from graphics documents and the smart graphic picker (M4.5 F4).
+#[derive(Debug, Clone)]
+pub enum GfxMsg {
+    /// Open the smart picker for a `graphic:<file>` or `doll_graphic` field.
+    OpenPicker { doc: DocKey, path: FieldPath },
+    /// The picker's filter box changed.
+    PickerFilter(String),
+    /// A picker row was selected.
+    PickerSelect(usize),
+    /// A picker row was activated (double click / Enter).
+    PickerActivate(usize),
+    /// The picker dialog closed with OK/Cancel.
+    PickerResult(ModalResult),
+    /// The graphics document filter changed.
+    DocFilter { doc: DocKey, text: String },
+    /// A graphics entry row was selected.
+    DocSelect { doc: DocKey, row: usize },
+    /// Direction control in the graphics document.
+    DocDirection { doc: DocKey, direction: Direction },
+    /// Action combo in the graphics document.
+    DocAction { doc: DocKey, row: usize },
+    /// Animate toggle in the graphics document.
+    DocAnimate { doc: DocKey, animate: bool },
+    /// Effect play toggle.
+    DocPlay { doc: DocKey, playing: bool },
+    /// Effect loop toggle.
+    DocLoop { doc: DocKey, looping: bool },
+    /// An animation frame arrived for a graphics document preview.
+    DocFrame { doc: DocKey, since: Duration },
+    /// A resource-level action (add/replace/remove/export).
+    DocResourceAction {
+        doc: DocKey,
+        action: GfxResourceAction,
+    },
+    /// A resource-action dialog's path field changed.
+    PathChanged(String),
+    /// A resource-action dialog closed.
+    PathResult(ModalResult),
+}
+
+impl GfxMsg {
+    pub fn doc(&self) -> Option<&DocKey> {
+        match self {
+            Self::OpenPicker { doc, .. }
+            | Self::DocFilter { doc, .. }
+            | Self::DocSelect { doc, .. }
+            | Self::DocDirection { doc, .. }
+            | Self::DocAction { doc, .. }
+            | Self::DocAnimate { doc, .. }
+            | Self::DocPlay { doc, .. }
+            | Self::DocLoop { doc, .. }
+            | Self::DocFrame { doc, .. }
+            | Self::DocResourceAction { doc, .. } => Some(doc),
+            Self::PickerFilter(_)
+            | Self::PickerSelect(_)
+            | Self::PickerActivate(_)
+            | Self::PickerResult(_)
+            | Self::PathChanged(_)
+            | Self::PathResult(_) => None,
+        }
+    }
 }
 
 /// Events from a read-only map document.
@@ -401,6 +474,8 @@ pub enum EditorMsg {
     OpenRef { doc: DocKey, path: FieldPath },
     /// Open the source record of a "Used by" row.
     OpenSource { source: Source },
+    /// Open the smart graphic picker for a graphic/doll graphic field.
+    OpenGfxPicker { doc: DocKey, path: FieldPath },
     /// A grid cell selection moved; nested grids under `path` follow `row`.
     GridSelected {
         doc: DocKey,
@@ -441,6 +516,9 @@ pub enum TreeMsg {
         action: TreeAction,
         node_key: String,
     },
+    Selected(Option<NodeId>),
+    RenameGfxText(String),
+    RenameGfxResult(ModalResult),
     ThumbReady(ThumbReady),
 }
 
@@ -494,5 +572,6 @@ pub enum TreeAction {
     Duplicate,
     Delete,
     RenameKey,
+    RenameGfx,
     CopyKey,
 }

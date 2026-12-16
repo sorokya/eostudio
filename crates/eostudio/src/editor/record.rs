@@ -158,6 +158,9 @@ pub struct RecordEditor {
     /// Field paths in the order their widgets were created (the schema's order).
     pub field_order: Vec<FieldPath>,
     pub grids: BTreeMap<FieldPath, GridBinding>,
+    /// The "..." smart graphic picker button for each `graphic:<file>` or
+    /// `doll_graphic` field.
+    pub gfx_picker_buttons: BTreeMap<FieldPath, Handle<Button<Msg>>>,
     /// NPC, item or spell preview panel when the table has one.
     pub preview: Option<RecordPreview>,
 }
@@ -230,6 +233,7 @@ pub fn build_record_editor(
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
+        gfx_picker_buttons: BTreeMap::new(),
         preview: None,
     };
     let mut y = 8i32;
@@ -427,7 +431,31 @@ fn add_group(
                     let widget = ui.add(group, widget);
                     bind_field(editor, path.clone(), FieldBinding::IntEdit { widget });
                 }
-                add_unit(ui, group, unit.as_deref(), offset);
+                let has_gfx_picker = field
+                    .roles
+                    .iter()
+                    .any(|role| matches!(role, Role::Graphic(Some(_)) | Role::DollGraphic));
+                if has_gfx_picker {
+                    let button = ui.add(
+                        group,
+                        Button::new("\u{2026}")
+                            .hint("Choose a graphic")
+                            .bounds(INPUT_X + INPUT_WIDTH + 4, offset, 22, 21)
+                            .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
+                                doc: doc_key.clone(),
+                                path: path.clone(),
+                            })),
+                    );
+                    editor.gfx_picker_buttons.insert(path.clone(), button);
+                    if let Some(unit) = unit.as_deref() {
+                        ui.add(
+                            group,
+                            Label::new(unit).bounds(INPUT_X + INPUT_WIDTH + 30, offset + 3, 80, 14),
+                        );
+                    }
+                } else {
+                    add_unit(ui, group, unit.as_deref(), offset);
+                }
                 offset += ROW_HEIGHT;
             }
             (FieldType::String { max_length }, _) => {

@@ -82,6 +82,12 @@ pub enum Command {
         old: String,
         new: String,
     },
+    /// Rename a graphics library in the project manifest (`[gfx.names]`).
+    SetGfxName {
+        number: u32,
+        old: Option<String>,
+        new: Option<String>,
+    },
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
 }
@@ -95,6 +101,7 @@ impl Command {
             | Self::RemoveListItem { target, .. }
             | Self::MoveListItem { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
+            Self::SetGfxName { .. } => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
     }
@@ -224,6 +231,7 @@ impl Command {
                     })
                 }
             }
+            Self::SetGfxName { .. } => Ok(()),
             Self::Composite(commands) => {
                 for command in commands {
                     command.validate(project)?;
@@ -290,6 +298,10 @@ impl Command {
                         reason: "unknown formula".to_owned(),
                     })
                 }
+            }
+            Self::SetGfxName { number, new, .. } => {
+                project.set_gfx_name(*number, new.as_deref());
+                Ok(())
             }
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().enumerate() {
@@ -365,6 +377,10 @@ impl Command {
                         reason: "unknown formula".to_owned(),
                     })
                 }
+            }
+            Self::SetGfxName { number, old, .. } => {
+                project.set_gfx_name(*number, old.as_deref());
+                Ok(())
             }
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().rev().enumerate() {
