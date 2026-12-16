@@ -140,6 +140,7 @@ fn base_images() -> (ImageList, GenericIcons) {
 #[derive(Debug, Clone)]
 enum NodeTooltipSource {
     Record { table: String, key: Key },
+    Map { key: Key },
     Gfx { file: String },
 }
 
@@ -227,6 +228,10 @@ impl TreeTooltipContext {
                     None => tooltip,
                 })
             }
+            NodeTooltipSource::Map { key } => {
+                let project = self.project.as_ref()?.upgrade()?;
+                Some(Tooltip::new(crate::tooltips::map_tooltip(&project, &key)))
+            }
             NodeTooltipSource::Gfx { file } => {
                 let project = self.project.as_ref()?.upgrade()?;
                 Some(Tooltip::new(format!(
@@ -245,6 +250,10 @@ fn node_tooltip_source(node_key: &str) -> Option<NodeTooltipSource> {
         let (table, key) = rest.split_once(':')?;
         Some(NodeTooltipSource::Record {
             table: table.to_owned(),
+            key: Key::new(key).ok()?,
+        })
+    } else if let Some(key) = node_key.strip_prefix("map:") {
+        Some(NodeTooltipSource::Map {
             key: Key::new(key).ok()?,
         })
     } else {
@@ -1142,6 +1151,20 @@ impl App {
         };
         ui[tree_handle].select(Some(node));
 
+        if node_key.starts_with("table:") {
+            let action_item = |caption: &str, action: TreeAction| {
+                MenuItem::new(caption).on_click(Msg::Tree(TreeMsg::ContextAction {
+                    action,
+                    node_key: node_key.clone(),
+                }))
+            };
+            let menu = Menu::new()
+                .item(action_item("&Expand all", TreeAction::ExpandAll))
+                .item(action_item("&Collapse all", TreeAction::CollapseAll));
+            ui.popup_menu(self.form, menu, point);
+            return;
+        }
+
         let is_record = node_key.starts_with("record:");
         let is_gfx = node_key.starts_with("gfx:");
         let is_openable = doc_key_for_node(&node_key).is_some();
@@ -1195,6 +1218,24 @@ impl App {
                 if let Some(doc) = doc_key_for_node(node_key) {
                     self.open_document(doc, ui);
                 }
+            }
+            TreeAction::ExpandAll | TreeAction::CollapseAll => {
+                if matches!(action, TreeAction::ExpandAll) {
+                    self.tree.expanded = self
+                        .tree
+                        .model
+                        .sections
+                        .iter()
+                        .map(|section| section.id.to_owned())
+                        .collect();
+                } else {
+                    self.tree.expanded.clear();
+                }
+                if !self.tree.filter.is_empty() {
+                    self.tree.filter.clear();
+                    ui[self.tree.filter_edit].set_text("");
+                }
+                self.tree.refresh_tree(ui, &mut self.project_tree);
             }
             TreeAction::Simulate => {
                 if let Some((table, key)) = node_key

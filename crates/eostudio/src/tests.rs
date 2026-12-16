@@ -14313,3 +14313,547 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
         save_app_screenshot(&mut h, shot);
     }
 }
+
+// ---------------------------------------------------------------------------
+// M4.7 W1: shell layout, welcome page, Problems columns, dialogs, tree, tooltips
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m47_w1_welcome_open_dialog_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w1_welcome_open_dialog_and_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping m47_w1_welcome_open_dialog_and_screenshots: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("m47-w1-welcome");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut settings = Settings::default();
+    settings.add_recent("/projects/example/other-project");
+    settings.add_recent(&project_dir.to_string_lossy());
+    settings.save().expect("seed recent projects");
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+
+    assert!(h.app().open.is_none());
+    assert!(
+        h.app().welcome_panel.is_some(),
+        "the welcome page is shown when no project is open"
+    );
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h.widgets::<bevel::LinkLabel<Msg>>();
+    let captions: Vec<String> = links
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        captions.iter().any(|caption| caption.contains("project")),
+        "welcome page lists recent projects: {captions:?}"
+    );
+    let buttons: Vec<Handle<Button<Msg>>> = h.widgets::<Button<Msg>>();
+    let mut disabled = Vec::new();
+    for button in &buttons {
+        if !h.ui()[*button].is_enabled() {
+            disabled.push(h.ui()[*button].caption().replace('&', ""));
+        }
+    }
+    assert!(
+        disabled
+            .iter()
+            .any(|caption| caption.contains("New Project")),
+        "welcome page has a greyed New Project entry: {disabled:?}"
+    );
+    assert!(
+        disabled.iter().any(|caption| caption.contains("Import")),
+        "welcome page has a greyed Import entry: {disabled:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-welcome.png");
+
+    // Open Project dialog: Browse… uses bevel's FileDialog; recent list is populated.
+    h.send(Msg::Menu(MenuMsg::OpenProject));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().open_dialog, "Open Project dialog is open");
+    let lists: Vec<Handle<bevel::ListView<Msg>>> = h.widgets::<bevel::ListView<Msg>>();
+    assert!(
+        lists.iter().any(|list| h.ui()[*list].len() == 2),
+        "Open Project dialog lists the two recent projects"
+    );
+    save_app_screenshot(&mut h, "m47-w1-open-dialog.png");
+
+    let browse = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| h.ui()[*button].caption().contains("Browse"))
+        .expect("Browse button in the Open Project dialog");
+    h.click_widget(browse);
+    let _ = h.render();
+    assert!(
+        h.app().open_file_dialog.is_some(),
+        "Browse… opens bevel's Open FileDialog"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.wait_for_message(Duration::from_millis(100));
+    assert!(
+        h.app().open_dialog,
+        "cancelling Browse keeps Open Project open"
+    );
+    assert!(h.app().open_file_dialog.is_none());
+
+    // Choosing eostudio.toml fills the edit with its containing project folder.
+    let manifest = project_dir.join("eostudio.toml");
+    h.send(Msg::Project(crate::msg::ProjectMsg::OpenFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: manifest.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    assert_eq!(
+        h.app().open_dialog_path.trim(),
+        project_dir.to_string_lossy(),
+        "picking eostudio.toml normalizes to the project folder"
+    );
+    let edit = h.app().open_dialog_edit.expect("dialog edit handle");
+    assert_eq!(h.ui()[edit].text(), project_dir.to_string_lossy());
+
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(!h.app().open_dialog, "Esc closes the Open Project dialog");
+
+    // Clicking a recent-project link opens that project and removes the welcome page.
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h.widgets::<bevel::LinkLabel<Msg>>();
+    let recent_link = links
+        .into_iter()
+        .find(|link| h.ui()[*link].caption().contains("m47-w1-welcome"))
+        .expect("recent project link");
+    h.click_widget(recent_link);
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "clicking a recent project opens it"
+        );
+    }
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_none());
+}
+
+#[test]
+fn m47_w1_problems_tree_tooltips_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w1_problems_tree_tooltips_and_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping m47_w1_problems_tree_tooltips_and_screenshots: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("m47-w1-shell");
+    let config_1600 = temp.path.join("config-1600");
+    let config_900 = temp.path.join("config-900");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config_1600).expect("create config-1600");
+    fs::create_dir_all(&config_900).expect("create config-900");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+
+    let hooks = TestHooks::set(Some(config_1600.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    // Problems dock defaults to about 120 px and the editor gets the freed height.
+    let dock = h.app().dock;
+    let layout = h.ui().dock_layout(dock).expect("dock layout");
+    assert_eq!(
+        layout.sizes.bottom,
+        crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT,
+        "default Problems dock height is ~120 px"
+    );
+    save_app_screenshot(&mut h, "m47-w1-problems-1600.png");
+
+    // Location shows the display name plus coordinates, never paths or repeated paths.
+    let view = h.app().problem_state.view.clone();
+    assert!(!view.is_empty(), "the test project has validation problems");
+    for row in view.iter() {
+        assert!(
+            !row.location.contains("maps/") && !row.location.contains("warps["),
+            "Location column is a display name, not a path: {:?}",
+            row.location
+        );
+        assert!(
+            row.location.len() < 90,
+            "Location stays compact: {:?}",
+            row.location
+        );
+    }
+    let map_row = view
+        .iter()
+        .find(|row| {
+            matches!(
+                &row.problem.location,
+                Location::Map {
+                    x: Some(_),
+                    y: Some(_),
+                    ..
+                }
+            )
+        })
+        .expect("a map problem with coordinates");
+    let Location::Map { key: map_key, .. } = &map_row.problem.location else {
+        unreachable!()
+    };
+    let map_name = crate::tooltips::display_name(&project, "maps", map_key);
+    assert!(
+        map_row.location.starts_with(&map_name) && map_row.location.ends_with(')'),
+        "map location {:?} starts with {map_name:?} and ends with coordinates",
+        map_row.location
+    );
+
+    // Hovering a Problems row shows the full location and message in its tooltip.
+    let list = h.app().problems_list;
+    let rect = h.widget_rect(list).expect("Problems list visible");
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    let mut row_point = None;
+    for dy in 0..rect.height {
+        if h.ui()[list].hit_test(Point::new(80, dy), font.as_ref(), &metrics) == Some(0) {
+            row_point = Some(Point::new(rect.x + 80, rect.y + dy));
+            break;
+        }
+    }
+    let row_point = row_point.expect("first Problems row visible");
+    h.pointer_move(row_point);
+    h.run_timers_after(Duration::from_millis(700));
+    let _ = h.render();
+    let row_tip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        row_tip.contains("Location:"),
+        "row tooltip has location: {row_tip}"
+    );
+    assert!(
+        row_tip.contains("Message:"),
+        "row tooltip has message: {row_tip}"
+    );
+    h.pointer_leave();
+    let _ = h.render();
+
+    // Item editor at 1600x900 shows the larger editor area under the 120 px dock.
+    let item_key = m47_v1_find_by_enum(&project, "items", "type", "Weapon")
+        .or_else(|| m47_v1_sorted_keys(&project, "items").first().cloned())
+        .expect("a weapon item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = m47_v1_select_tab(&mut h, &item_doc, "General");
+    let _ = h.render();
+    let editor_height = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("item editor");
+        h.widget_rect(editor.root)
+            .expect("editor root visible")
+            .height
+    };
+    assert!(
+        editor_height > 520,
+        "editor area gets the freed height: {editor_height}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-item-editor-1600.png");
+
+    // Map node tooltip: name, size, warp/NPC/item counts.
+    let map_key = find_town_map(&project).expect("a town map");
+    m47_v1_tree_set_filter(&mut h, map_key.as_str());
+    let tree = h.app().project_tree;
+    let map_node = h.ui()[tree]
+        .find(&format!("map:{}", map_key.as_str()))
+        .expect("map tree node");
+    let map_point = m47_v1_tree_point(&mut h, map_node).expect("map node visible");
+    let map_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(map_node)
+        .expect("map tooltip");
+    let map_text = map_tip.lines().join("\n");
+    assert!(map_text.contains("Size:"), "{map_text}");
+    assert!(map_text.contains("Warps:"), "{map_text}");
+    assert!(map_text.contains("NPC spawns:"), "{map_text}");
+    assert!(map_text.contains("Items:"), "{map_text}");
+    h.pointer_move(map_point);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "map tooltip is shown");
+    save_app_screenshot(&mut h, "m47-w1-map-tree-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+    m47_v1_tree_clear_filter(&mut h);
+
+    // Table node context menu: Expand all / Collapse all.
+    let table_node = h.ui()[tree].find("table:items").expect("Items table node");
+    let table_point = m47_v1_tree_point(&mut h, table_node).expect("table node visible");
+    h.right_click(table_point);
+    let _ = h.render();
+    let menu_items = h.menu_items();
+    assert!(
+        menu_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").contains("Expand all")),
+        "table context menu has Expand all: {menu_items:?}"
+    );
+    assert!(
+        menu_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").contains("Collapse all")),
+        "table context menu has Collapse all: {menu_items:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-table-context-menu.png");
+    m47_v1_close_menus(&mut h);
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::ExpandAll,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui()[tree]
+            .find("table:items")
+            .is_some_and(|node| h.ui()[tree].is_expanded(node)),
+        "Expand all opens the table"
+    );
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::CollapseAll,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(
+        !h.ui()[tree]
+            .find("table:items")
+            .is_some_and(|node| h.ui()[tree].is_expanded(node)),
+        "Collapse all closes the table"
+    );
+
+    // Item tooltip: library name instead of raw graphic id, no zero Used by line.
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let item_tip_key = f7_find_graphic_record(&project, &source, "items");
+    let item_name = f7_record_name(&project, "items", &item_tip_key);
+    let item_filter = unique_name_filter(&item_name, &goto_haystacks(&project))
+        .unwrap_or_else(|| item_tip_key.as_str().to_owned());
+    m47_v1_tree_set_filter(&mut h, &item_filter);
+    let item_node = h.ui()[tree]
+        .find(&format!("record:items:{}", item_tip_key.as_str()))
+        .expect("item tree node");
+    let item_point = m47_v1_tree_point(&mut h, item_node).expect("item node visible");
+    let item_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(item_node)
+        .expect("item tooltip");
+    let item_text = item_tip.lines().join("\n");
+    assert!(!item_text.contains("Used by: 0"), "{item_text}");
+    let graphic_line = item_tip
+        .lines()
+        .iter()
+        .find(|line| line.starts_with("Graphic:"))
+        .unwrap_or_else(|| panic!("item tooltip has a Graphic line: {item_text}"));
+    let graphic_library = graphic_line
+        .strip_prefix("Graphic:")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or("");
+    assert!(
+        !graphic_library.is_empty() && !graphic_library.chars().all(|ch| ch.is_ascii_digit()),
+        "Graphic line names its library: {graphic_line}"
+    );
+    h.pointer_move(item_point);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "item tooltip is shown");
+    save_app_screenshot(&mut h, "m47-w1-item-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+    m47_v1_tree_clear_filter(&mut h);
+
+    // NPC tooltip: quest names not raw keys, graphic library names, no zero Used by.
+    let quest_npc = project.tables.get("npcs").and_then(|npcs| {
+        m47_v1_sorted_keys(&project, "npcs")
+            .into_iter()
+            .find_map(|key| {
+                let record = npcs.get(&key)?;
+                if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == "Quest") {
+                    return None;
+                }
+                let Some(Value::Ref(RefValue::Key(quest_key))) = record.get("behavior_id") else {
+                    return None;
+                };
+                project
+                    .quests
+                    .contains_key(quest_key)
+                    .then_some((key, quest_key.clone()))
+            })
+    });
+    let npc_key = quest_npc
+        .as_ref()
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| {
+            m46_find_shop_npc(&project)
+                .or_else(|| m46_find_monster_with_drops(&project))
+                .unwrap_or_else(|| f7_find_graphic_record(&project, &source, "npcs"))
+        });
+    let npc_name = f7_record_name(&project, "npcs", &npc_key);
+    let npc_filter = unique_name_filter(&npc_name, &goto_haystacks(&project))
+        .unwrap_or_else(|| npc_key.as_str().to_owned());
+    m47_v1_tree_set_filter(&mut h, &npc_filter);
+    let npc_node = h.ui()[tree]
+        .find(&format!("record:npcs:{}", npc_key.as_str()))
+        .unwrap_or_else(|| panic!("NPC tree node for {npc_key}"));
+    let npc_point = m47_v1_tree_point(&mut h, npc_node).expect("NPC node visible");
+    let npc_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(npc_node)
+        .expect("NPC tooltip");
+    let npc_text = npc_tip.lines().join("\n");
+    assert!(!npc_text.contains("Used by: 0"), "{npc_text}");
+    assert!(!npc_text.contains("Quest: quest_"), "{npc_text}");
+    if let Some((_, quest_key)) = &quest_npc {
+        let quest_name = crate::tooltips::quest_display_name(&project, quest_key);
+        assert!(
+            npc_text.contains(&format!("Quest: {quest_name}")),
+            "NPC tooltip shows the quest's name: {npc_text}"
+        );
+    }
+    h.pointer_move(npc_point);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "NPC tooltip is shown");
+    save_app_screenshot(&mut h, "m47-w1-npc-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+    m47_v1_tree_clear_filter(&mut h);
+
+    // Collapsing Problems frees the editor height; expanding restores it.
+    let item_editor_root = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("item editor");
+        editor.root
+    };
+    let before = h.widget_rect(item_editor_root).expect("editor root").height;
+    let collapse = h.app().problem_state.collapse_button;
+    h.click_widget(collapse);
+    let _ = h.render();
+    assert!(
+        h.app().problem_state.collapsed,
+        "Collapse collapses Problems to its title bar"
+    );
+    assert_eq!(
+        h.ui()[dock].panel_state(crate::shell::dock::PROBLEMS_ID),
+        Some(bevel::DockPanelState::Docked),
+        "the collapsed Problems dock keeps its title bar"
+    );
+    let collapsed_height = h.widget_rect(item_editor_root).expect("editor root").height;
+    assert!(
+        collapsed_height > before + 40,
+        "collapsed Problems frees editor height: {before} -> {collapsed_height}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-problems-collapsed.png");
+    h.send(Msg::Problems(ProblemsMsg::ToggleCollapsed));
+    let _ = h.render();
+    assert!(!h.app().problem_state.collapsed);
+    assert_eq!(
+        h.ui()[dock].panel_state(crate::shell::dock::PROBLEMS_ID),
+        Some(bevel::DockPanelState::Docked)
+    );
+
+    // A changed Problems height is remembered in settings and restored on startup.
+    if let Some(mut layout) = h.ui().dock_layout(dock) {
+        layout.sizes.bottom = 152;
+        h.ui().apply_dock_layout(dock, &layout);
+    }
+    h.send(Msg::Dock(crate::msg::DockMsg::LayoutChanged));
+    let _ = h.render();
+    assert_eq!(h.app().settings.problems_dock_height, Some(152));
+    assert_eq!(
+        Settings::load().problems_dock_height,
+        Some(152),
+        "Problems height persisted in settings"
+    );
+    drop(h);
+    drop(hooks);
+
+    // 900x700: Message column stays visible; Problems pane screenshot.
+    let hooks = TestHooks::set(Some(config_900), Some(project_dir));
+    let mut h = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 900, 700);
+    let _ = h.render();
+    let _ = h.render();
+    let list = h.app().problems_list;
+    let rect = h
+        .widget_rect(list)
+        .expect("Problems list visible at 900x700");
+    let columns: Vec<i32> = h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.get_width())
+        .collect();
+    assert_eq!(columns.len(), 4);
+    assert!(
+        columns.iter().sum::<i32>() <= rect.width,
+        "Problems columns fit without horizontal scrolling at 900x700: {columns:?} in {}",
+        rect.width
+    );
+    let message_start: i32 = columns[0] + columns[1] + columns[2];
+    assert!(
+        message_start + 120 < rect.width,
+        "Message column is visible at 900x700: {columns:?} in {}",
+        rect.width
+    );
+    assert!(
+        rect.height >= 48,
+        "Problems list shows about three rows: {rect:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-problems-900.png");
+
+    // The restored height from the other config shouldn't leak; fresh config uses 120.
+    let dock = h.app().dock;
+    let layout = h.ui().dock_layout(dock).expect("900 dock layout");
+    assert_eq!(
+        layout.sizes.bottom,
+        crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT
+    );
+    drop(h);
+    drop(hooks);
+}

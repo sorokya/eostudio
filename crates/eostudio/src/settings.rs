@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::map_doc::MapViewState;
 
 /// Maximum number of recent projects remembered.
-pub const RECENT_LIMIT: usize = 8;
+pub const RECENT_LIMIT: usize = 10;
+
+/// Default height of the Problems dock in logical pixels: title bar, filter row, three
+/// report rows and bevel's bottom tab strip.
+pub const PROBLEMS_DOCK_DEFAULT_HEIGHT: i32 = 140;
 
 const SETTINGS_FILE: &str = "settings.toml";
 const APP_DIR: &str = "eostudio";
@@ -23,6 +27,9 @@ pub struct Settings {
     /// The dock host's saved layout as RON text (`DockLayout::save`).
     #[serde(default)]
     pub dock_layout: Option<String>,
+    /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
+    #[serde(default)]
+    pub problems_dock_height: Option<i32>,
     /// App-wide map viewer toggles (grid, specs, overlays, layer groups,
     /// animation), shared across maps and sessions.
     #[serde(default)]
@@ -53,7 +60,7 @@ impl Settings {
         fs::write(&path, text).map_err(|error| error.to_string())
     }
 
-    /// Records `path` as the most recent project, deduplicated and capped at 8 entries.
+    /// Records `path` as the most recent project, deduplicated and capped at 10 entries.
     pub fn add_recent(&mut self, path: &str) {
         if path.is_empty() {
             return;

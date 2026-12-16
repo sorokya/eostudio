@@ -7,3 +7,4 @@ pub mod problems;
 pub mod project_tree;
 pub mod status;
 pub mod toolbar;
+pub mod welcome;

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use bevel::{
-    Application, Bevel, CommandBarStyle, DockHost, DockLayout, DockPanel, Font, FormId, Handle,
-    ListView, Memo, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
+    Application, Bevel, CommandBarStyle, DockHost, DockLayout, DockPanel, Edit, Font, FormId,
+    Handle, ListView, Memo, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
     ScrollBox, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
@@ -35,7 +35,7 @@ use crate::msg::{
 };
 use crate::settings::Settings;
 use crate::shell::project_tree::{self, ProjectTreeState};
-use crate::shell::{dock, goto, menus, problems, status, toolbar};
+use crate::shell::{dock, goto, menus, problems, status, toolbar, welcome};
 use crate::sim_panel::SimState;
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
@@ -105,6 +105,11 @@ pub struct App {
     pub(crate) next_load_token: u64,
     pub(crate) open_dialog: bool,
     pub(crate) open_dialog_path: String,
+    pub(crate) open_dialog_form: Option<FormId>,
+    pub(crate) open_dialog_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
+    /// The Welcome document shown while no project is open.
+    pub(crate) welcome_panel: Option<Handle<DockPanel>>,
     pub(crate) ref_ui: RefUi,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
@@ -189,6 +194,10 @@ impl Application for App {
             next_load_token: 1,
             open_dialog: false,
             open_dialog_path: String::new(),
+            open_dialog_form: None,
+            open_dialog_edit: None,
+            open_file_dialog: None,
+            welcome_panel: None,
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
             pending_close: None,
@@ -212,6 +221,9 @@ impl Application for App {
         {
             ui.apply_dock_layout(app.dock, &layout);
         }
+        if let Some(height) = app.settings.problems_dock_height {
+            dock::set_bottom_height(ui, app.dock, height);
+        }
 
         app.refresh_problems_ui(ui);
         app.refresh_view_checks(ui);
@@ -222,6 +234,8 @@ impl Application for App {
 
         if let Some(path) = startup_path() {
             app.open_project(ui, path);
+        } else {
+            app.show_welcome(ui);
         }
         app
     }
@@ -462,14 +476,52 @@ impl App {
     fn handle_project(&mut self, ui: &mut Ui<Msg>, message: ProjectMsg) {
         match message {
             ProjectMsg::OpenDialogPath(path) => self.open_dialog_path = path,
+            ProjectMsg::OpenDialogBrowse => self.show_browse_dialog(ui),
+            ProjectMsg::OpenDialogRecent(index) => {
+                self.select_recent_dialog_path(ui, index);
+            }
+            ProjectMsg::OpenDialogRecentActivate(index) => {
+                let Some(path) = self.select_recent_dialog_path(ui, index) else {
+                    return;
+                };
+                if let Some(form) = self.open_dialog_form.take() {
+                    ui.close(form);
+                }
+                self.open_dialog = false;
+                self.open_dialog_edit = None;
+                self.open_file_dialog = None;
+                self.open_project(ui, PathBuf::from(path));
+            }
             ProjectMsg::OpenDialogResult(result) => {
                 self.open_dialog = false;
+                self.open_dialog_form = None;
+                self.open_dialog_edit = None;
+                self.open_file_dialog = None;
                 if result == ModalResult::Ok {
                     let path = self.open_dialog_path.trim().to_owned();
                     if path.is_empty() {
                         status::set_message(ui, self.status, "No project folder entered");
                     } else {
-                        self.open_project(ui, PathBuf::from(path));
+                        let root = dialogs::project_root_from_path(PathBuf::from(path));
+                        self.open_project(ui, root);
+                    }
+                }
+            }
+            ProjectMsg::OpenFileDialogAction(action) => {
+                if let Some(dialog) = self.open_file_dialog.as_mut() {
+                    dialog.handle(action, ui);
+                }
+            }
+            ProjectMsg::OpenFileDialogResult(result) => {
+                self.open_file_dialog = None;
+                if let bevel::FileDialogResult::Open { path, .. } = result {
+                    let root = dialogs::project_root_from_path(PathBuf::from(path));
+                    let text = root.to_string_lossy().into_owned();
+                    self.open_dialog_path = text.clone();
+                    if let Some(edit) = self.open_dialog_edit
+                        && let Some(widget) = ui.get(edit)
+                    {
+                        widget.set_text(text);
                     }
                 }
             }
@@ -624,7 +676,48 @@ impl App {
             .unwrap_or_default();
         self.open_dialog_path = initial.clone();
         self.open_dialog = true;
-        dialogs::show_open_project_dialog(ui, self.form, &initial);
+        let dialog = dialogs::show_open_project_dialog(
+            ui,
+            self.form,
+            &initial,
+            &self.settings.recent_projects,
+        );
+        self.open_dialog_form = Some(dialog.form);
+        self.open_dialog_edit = Some(dialog.edit);
+    }
+
+    fn show_browse_dialog(&mut self, ui: &mut Ui<Msg>) {
+        if self.open_file_dialog.is_some() {
+            return;
+        }
+        let owner = self.open_dialog_form.unwrap_or(self.form);
+        let initial = self.open_dialog_path.clone();
+        self.open_file_dialog = Some(dialogs::show_browse_project_dialog(ui, owner, &initial));
+    }
+
+    fn select_recent_dialog_path(&mut self, ui: &mut Ui<Msg>, index: usize) -> Option<String> {
+        let path = self.settings.recent_projects.get(index)?.clone();
+        self.open_dialog_path = path.clone();
+        if let Some(edit) = self.open_dialog_edit
+            && let Some(widget) = ui.get(edit)
+        {
+            widget.set_text(path.clone());
+        }
+        Some(path)
+    }
+
+    fn show_welcome(&mut self, ui: &mut Ui<Msg>) {
+        if self.open.is_some() || self.welcome_panel.is_some() {
+            return;
+        }
+        let panel = welcome::show_welcome(ui, self.dock, &self.settings.recent_projects);
+        self.welcome_panel = Some(panel);
+    }
+
+    fn close_welcome(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(panel) = self.welcome_panel.take() {
+            ui.remove_panel(panel);
+        }
     }
 
     fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
@@ -680,6 +773,7 @@ impl App {
     }
 
     fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
+        self.close_welcome(ui);
         self.discard_documents(ui);
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
@@ -719,6 +813,7 @@ impl App {
     }
 
     fn report_open_error(&mut self, ui: &mut Ui<Msg>, path: &Path, error: &str) {
+        self.show_welcome(ui);
         status::set_message(ui, self.status, "Failed to open project");
         self.log_output(ui, format!("Failed to open {}: {error}", path.display()));
         let text = format!("Could not open project:\n{}\n\n{error}", path.display());
@@ -796,6 +891,7 @@ impl App {
         self.refresh_commands(ui);
         self.refresh_window_menu(ui);
         self.sync_caption(ui);
+        self.show_welcome(ui);
     }
 
     fn validate_project(&mut self, ui: &mut Ui<Msg>) {
@@ -2595,14 +2691,18 @@ impl App {
         }
         ui.apply_dock_layout(self.dock, &layout);
         self.settings.dock_layout = None;
+        self.settings.problems_dock_height = None;
         self.save_settings(ui);
         self.refresh_view_checks(ui);
         status::set_message(ui, self.status, "Layout reset");
     }
 
-    fn persist_layout(&mut self, ui: &mut Ui<Msg>) {
-        if let Some(text) = ui.save_dock_layout(self.dock) {
-            self.settings.dock_layout = Some(text);
+    pub(crate) fn persist_layout(&mut self, ui: &mut Ui<Msg>) {
+        if !self.problem_state.collapsed
+            && let Some(layout) = ui.dock_layout(self.dock)
+        {
+            self.settings.problems_dock_height = Some(layout.sizes.bottom);
+            self.settings.dock_layout = Some(layout.save());
         }
         self.save_settings(ui);
     }
@@ -2642,8 +2742,11 @@ impl App {
     }
 
     fn exit(&mut self, ui: &mut Ui<Msg>) {
-        if let Some(text) = ui.save_dock_layout(self.dock) {
-            self.settings.dock_layout = Some(text);
+        if !self.problem_state.collapsed
+            && let Some(layout) = ui.dock_layout(self.dock)
+        {
+            self.settings.problems_dock_height = Some(layout.sizes.bottom);
+            self.settings.dock_layout = Some(layout.save());
         }
         let result = self.settings.save();
         if let Err(error) = result {
@@ -2698,7 +2801,7 @@ impl App {
         menus::set_map_view_checks(ui, self.form, grid, specs);
     }
 
-    fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {
         for (kind, id) in [
             (PanelKind::Project, dock::PROJECT_ID),
             (PanelKind::Problems, dock::PROBLEMS_ID),
