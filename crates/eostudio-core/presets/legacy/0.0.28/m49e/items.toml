@@ -1,0 +1,947 @@
+# Item records (EIF), preset 0.0.28.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:84-153, checked
+# against eo-verity server/src/game/Itemvalues.cpp:45-110 and the 0.3.29K
+# client loaders client/game-0.3.29k/Itemvalues.cpp:128-205.
+# Item type behaviour: server eo-verity server/src/game/Packets.cpp:2535-2765
+# (use), 3085-3210 (equip requirements and bonuses), 8478-8860 (equipment
+# bonuses), Itemvalues.cpp:202-336; client/game-0.3.29k/Ctrl_inventory.cpp:192-700,
+# Ctrl_tooltip.cpp:108-438, Packetproces.cpp:1130-1285, Ctrl_game.cpp:211-212.
+table = "items"
+description = "Items: equipment, consumables and special items."
+
+# eo-protocol/xml/pub/protocol.xml:3-11.
+[enums.Element]
+None = 0
+Light = 1
+Dark = 2
+Earth = 3
+Wind = 4
+Water = 5
+Fire = 6
+
+# eo-protocol/xml/pub/protocol.xml:13-52.
+[enums.ItemType]
+General = 0
+Reserved1 = 1
+Currency = 2
+Heal = 3
+Teleport = 4
+Reserved5 = 5
+ExpReward = 6
+Reserved7 = 7
+Reserved8 = 8
+Key = 9
+Weapon = 10
+Shield = 11
+Armor = 12
+Hat = 13
+Boots = 14
+Gloves = 15
+Accessory = 16
+Belt = 17
+Necklace = 18
+Ring = 19
+Armlet = 20
+Bracer = 21
+Alcohol = 22
+EffectPotion = 23
+HairDye = 24
+CureCurse = 25
+Reserved26 = 26
+Reserved27 = 27
+Reserved28 = 28
+Reserved29 = 29
+
+# eo-protocol/xml/pub/protocol.xml:54-61.
+[enums.ItemSubtype]
+None = 0
+Ranged = 1
+Arrows = 2
+Wings = 3
+Reserved4 = 4
+
+# eo-protocol/xml/pub/protocol.xml:63-70.
+[enums.ItemSpecial]
+Normal = 0
+Rare = 1
+Legendary = 2
+Unique = 3
+Lore = 4
+Cursed = 5
+
+# eo-protocol/xml/pub/protocol.xml:72-82.
+[enums.ItemSize]
+Size1x1 = 0
+Size1x2 = 1
+Size1x3 = 2
+Size1x4 = 3
+Size2x1 = 4
+Size2x2 = 5
+Size2x3 = 6
+Size2x4 = 7
+
+[groups.Stats]
+help = "Stat bonuses while the item is equipped, or HP and TP restored when a healing item is used."
+
+[groups.Bonuses]
+help = "Bonus stat points added to the character while the item is equipped."
+
+[groups.Resistances]
+help = "Resistance numbers shown in the extended item tooltip; they do not affect combat."
+
+[groups.Equipment]
+help = "Values that depend on the item's type: the worn graphic, teleport destination, effect, element and weight."
+
+[groups.Requirements]
+help = "Minimum values needed to equip the item or use a scroll. 0 means no requirement."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "Item name shown in inventory, tooltips, shops, ground labels and chat. Names can repeat because the game identifies items by number."
+order = 1
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx023"]
+label = "Graphic"
+group = "General"
+tab = "Header"
+help = "Item graphic number used for the ground icon and the inventory icon. 0 draws nothing; typical values are 1-240."
+order = 2
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "ItemType"
+default = "General"
+roles = ["item_type", "equip_slot"]
+label = "Type"
+group = "General"
+tab = "Header"
+help = "Item category that decides what using or equipping the item does and which other settings are used: General, Currency, Heal, Teleport, Transformation, ExpReward, SkillBook, VisualDocument, Key, the wearables Weapon to Bracer, Alcohol, EffectPotion, HairDye, CureCurse, and the extra Buff, Debuff, TitleCertificate and HairTool types."
+order = 3
+
+# eo-verity server/src/game/Packets.cpp:9143-9145;
+# client/game-0.3.29k/Ctrl_game.cpp:211-212.
+[[fields]]
+name = "subtype"
+type = "enum"
+enum = "ItemSubtype"
+default = "None"
+applies = { field = "type", values = ["Weapon", "Shield"] }
+label = "Subtype"
+group = "General"
+tab = "General"
+help = "Extra item class for ranged combat: 1 marks a ranged weapon (a bow) and requires arrows (subtype 2) in the shield slot to attack; 2 marks arrows; 3 is wings and 4 is reserved. Only weapon subtype 1 and shield subtype 2 affect combat."
+order = 4
+
+# eo-verity server/src/game/Packets.cpp:2785, 3186, 3324, 4162;
+# client/game-0.3.29k/Ctrl_tooltip.cpp:136-140, 173-178.
+[[fields]]
+name = "special"
+type = "enum"
+enum = "ItemSpecial"
+default = "Normal"
+label = "Special"
+group = "General"
+tab = "General"
+help = "Item rarity flag that colours the name and sets special rules: 0 normal, 1 rare, 2 legendary, 3 unique, 4 lore (cannot be dropped, traded or put in a chest), 5 cursed (cannot be unequipped until a cure-curse item is used). Values 1-3 only change the name colour."
+order = 5
+
+# eo-verity server/src/game/Packets.cpp:2678-2714 (Heal), 8481-8853 (wearable bonuses);
+# client/game-0.3.29k/Ctrl_tooltip.cpp:198-204, 269-276.
+[[fields]]
+name = "hp"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Heal", "Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "HP"
+unit = "hp"
+group = "Stats"
+tab = "Stats"
+help = "HP restored when a healing item is used, or maximum HP bonus while equipment is worn. 0 means none; healing potions typically restore 50-1000."
+order = 6
+[[fields.cases]]
+when = { field = "type", values = ["Heal"] }
+label = "HP"
+unit = "hp"
+help = "HP restored when this item is used, up to the character's maximum HP; 0 restores no HP. Typical potions restore 50-1000."
+[[fields.cases]]
+when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "HP bonus"
+unit = "hp"
+help = "Maximum HP bonus added while this item is equipped; 0 means no bonus."
+
+# eo-verity server/src/game/Packets.cpp:2678-2714 (Heal), 8481-8853 (wearable bonuses);
+# client/game-0.3.29k/Ctrl_tooltip.cpp:198-204, 269-276.
+[[fields]]
+name = "tp"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Heal", "Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "TP"
+unit = "tp"
+group = "Stats"
+tab = "Stats"
+help = "TP restored when a healing item is used, or maximum TP bonus while equipment is worn. 0 means none."
+order = 7
+[[fields.cases]]
+when = { field = "type", values = ["Heal"] }
+label = "TP"
+unit = "tp"
+help = "TP restored when this item is used, up to the character's maximum TP; 0 restores no TP."
+[[fields.cases]]
+when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "TP bonus"
+unit = "tp"
+help = "Maximum TP bonus added while this item is equipped; 0 means no bonus."
+
+# eo-verity server/src/game/Packets.cpp:3114-3130, 8481-8853.
+[[fields]]
+name = "min_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Minimum damage"
+group = "Stats"
+tab = "Stats"
+help = "Minimum damage added to the wearer's attacks while equipped; pair it with maximum damage. 0 means no bonus."
+order = 8
+
+[[fields]]
+name = "max_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Maximum damage"
+group = "Stats"
+tab = "Stats"
+help = "Maximum damage added to the wearer's attacks while equipped; keep it at least as high as the minimum damage. 0 means no bonus."
+order = 9
+
+[[fields]]
+name = "accuracy"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Accuracy"
+group = "Stats"
+tab = "Stats"
+help = "Accuracy added while equipped and compared with the target's evade to decide hits. Typical 0-200."
+order = 10
+
+[[fields]]
+name = "evade"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Evade"
+group = "Stats"
+tab = "Stats"
+help = "Evasion added while equipped and compared with an attacker's accuracy. Typical 0-200."
+order = 11
+
+[[fields]]
+name = "armor"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Armor"
+group = "Stats"
+tab = "Stats"
+help = "Armor added while equipped; it reduces incoming physical damage. Typical 0-200."
+order = 12
+
+# eo-verity server/src/game/Itemvalues.cpp:154; client/game-0.3.29k/Ctrl_tooltip.cpp:284-299.
+[[fields]]
+name = "return_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Return damage"
+group = "Stats"
+tab = "Stats"
+help = "Shown as return damage in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 for normal items."
+order = 13
+
+[[fields]]
+name = "str"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stats.str"]
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "STR bonus"
+group = "Bonuses"
+tab = "Stats"
+help = "Strength bonus added to the character while this item is equipped; shown in the tooltip as a strength increase. Typical 0-50."
+order = 14
+
+[[fields]]
+name = "intl"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stats.intl"]
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "INT bonus"
+group = "Bonuses"
+tab = "Stats"
+help = "Intelligence bonus added to the character while this item is equipped; shown in the tooltip as an intelligence increase. Typical 0-50."
+order = 15
+
+[[fields]]
+name = "wis"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stats.wis"]
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "WIS bonus"
+group = "Bonuses"
+tab = "Stats"
+help = "Wisdom bonus added to the character while this item is equipped; shown in the tooltip as a wisdom increase. Typical 0-50."
+order = 16
+
+[[fields]]
+name = "agi"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stats.agi"]
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "AGI bonus"
+group = "Bonuses"
+tab = "Stats"
+help = "Agility bonus added to the character while this item is equipped; shown in the tooltip as an agility increase. Typical 0-50."
+order = 17
+
+[[fields]]
+name = "con"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stats.con"]
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "CON bonus"
+group = "Bonuses"
+tab = "Stats"
+help = "Constitution bonus added to the character while this item is equipped; shown in the tooltip as a constitution increase. Typical 0-50."
+order = 18
+
+[[fields]]
+name = "cha"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stats.cha"]
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "CHA bonus"
+group = "Bonuses"
+tab = "Stats"
+help = "Charisma bonus added to the character while this item is equipped; shown in the tooltip as a charisma increase. Typical 0-50."
+order = 19
+
+# eo-verity server/src/game/Itemvalues.cpp:148-153;
+# client/game-0.3.29k/Ctrl_tooltip.cpp:334-368.
+[[fields]]
+name = "light_resistance"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Light resistance"
+group = "Resistances"
+tab = "Stats"
+help = "Light resistance shown in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 unless the tooltip line is wanted."
+order = 20
+
+[[fields]]
+name = "dark_resistance"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Dark resistance"
+group = "Resistances"
+tab = "Stats"
+help = "Dark resistance shown in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 unless the tooltip line is wanted."
+order = 21
+
+[[fields]]
+name = "earth_resistance"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Earth resistance"
+group = "Resistances"
+tab = "Stats"
+help = "Earth resistance shown in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 unless the tooltip line is wanted."
+order = 22
+
+[[fields]]
+name = "air_resistance"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Air resistance"
+group = "Resistances"
+tab = "Stats"
+help = "Air resistance shown in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 unless the tooltip line is wanted."
+order = 23
+
+[[fields]]
+name = "water_resistance"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Water resistance"
+group = "Resistances"
+tab = "Stats"
+help = "Water resistance shown in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 unless the tooltip line is wanted."
+order = 24
+
+[[fields]]
+name = "fire_resistance"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Fire resistance"
+group = "Resistances"
+tab = "Stats"
+help = "Fire resistance shown in the extended item tooltip only; it has no effect in combat in the standard game. Leave 0 unless the tooltip line is wanted."
+order = 25
+
+# eo-verity server/src/game/Packets.cpp:2606-2660, 2716-2765, 8481-8853;
+# Itemvalues.cpp:202-267; client Ctrl_inventory.cpp:192-300, Packetproces.cpp:1173-1280.
+[[fields]]
+name = "spec1"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+applies = { field = "type", values = ["Teleport", "ExpReward", "EffectPotion", "HairDye", "Alcohol", "Key", "Reserved5", "Reserved7", "Reserved8", "Reserved29", "Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+roles = ["doll_graphic"]
+label = "Special value"
+group = "Equipment"
+tab = "General"
+help = "Type-dependent value; the selected item type decides what it means."
+order = 37
+[[fields.cases]]
+when = { field = "type", values = ["Teleport"] }
+label = "Map"
+ref = "maps"
+help = "Map the scroll teleports to. Use map 0 with X and Y both 0 to send the player to their home inn; any other missing map does nothing."
+[[fields.cases]]
+when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Doll graphic"
+help = "Graphic number used to draw this item on the character's paperdoll while equipped; 0 draws nothing."
+[[fields.cases]]
+when = { field = "type", values = ["ExpReward"] }
+label = "Experience"
+unit = "exp"
+help = "Experience points granted when the item is used; level-ups and stat gains apply immediately."
+[[fields.cases]]
+when = { field = "type", values = ["EffectPotion"] }
+label = "Effect"
+help = "Effect number played on the character when the potion is used (0-239); larger values play nothing."
+[[fields.cases]]
+when = { field = "type", values = ["HairDye"] }
+label = "Hair colour"
+help = "Hair colour number applied when the dye is used (0-252)."
+[[fields.cases]]
+when = { field = "type", values = ["Key"] }
+label = "Key number"
+help = "Key number matched against locked doors, chests and warps; 0 opens no lock."
+[[fields.cases]]
+when = { field = "type", values = ["Reserved5"] }
+label = "Skin"
+help = "Skin the character takes on when the item is used; using it while already that skin does nothing."
+[[fields.cases]]
+when = { field = "type", values = ["Reserved7"] }
+label = "Spell"
+ref = "spells"
+help = "Spell learned when the book is used; using it when the spell is already known does nothing."
+[[fields.cases]]
+when = { field = "type", values = ["Reserved8"] }
+label = "Document"
+help = "Document number opened in the visual document viewer when the item is used."
+[[fields.cases]]
+when = { field = "type", values = ["Reserved29"] }
+label = "Hair style"
+help = "Hair style applied when the tool is used; 0 or the current hair style does nothing."
+[[fields.cases]]
+when = { field = "type", values = ["Alcohol"] }
+label = "Drunk time"
+help = "How long the player stays drunk: 10 ticks per unit plus a 100-tick base; while drunk, chat text is garbled."
+
+# eo-verity server/src/game/Itemvalues.cpp:230-242, 269-279, 202-212;
+# client/game-0.3.29k/Ctrl_inventory.cpp:424-445, Ctrl_tooltip.cpp:166-171.
+[[fields]]
+name = "spec2"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Teleport", "Armor"] }
+label = "Special 2"
+group = "Equipment"
+tab = "General"
+help = "Type-dependent secondary value; the selected item type decides what it means."
+order = 38
+[[fields.cases]]
+when = { field = "type", values = ["Teleport"] }
+label = "X"
+help = "Destination X tile on the target map; with map 0 and Y 0 the scroll goes to the player's home inn instead."
+[[fields.cases]]
+when = { field = "type", values = ["Armor"] }
+label = "Gender"
+widget = "choice"
+labels = ["Female", "Male"]
+help = "Which gender can wear this armour: 0 for female, 1 for male. A character of the other gender cannot equip it."
+
+# eo-verity server/src/game/Itemvalues.cpp:230-242;
+# client/game-0.3.29k/Itemvalues.cpp:183.
+[[fields]]
+name = "spec3"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Teleport"] }
+label = "Special 3"
+group = "Equipment"
+tab = "General"
+help = "Type-dependent third value; only teleport scrolls use it."
+order = 39
+[[fields.cases]]
+when = { field = "type", values = ["Teleport"] }
+label = "Y"
+help = "Destination Y tile on the target map."
+
+# eo-verity server/src/game/Packets.cpp:3094-3095, 2726-2732;
+# client/game-0.3.29k/Ctrl_inventory.cpp:337-342, Ctrl_tooltip.cpp:376-382.
+# The short encoding can carry 0-64008; validation still caps levels at the
+# project level cap (formulas.toml max_level, default 253).
+[[fields]]
+name = "level_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Teleport", "Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Level requirement"
+unit = "level"
+group = "Requirements"
+tab = "General"
+help = "Minimum character level needed to equip this item or use a teleport scroll; 0 means no requirement."
+order = 29
+[[fields.cases]]
+when = { field = "type", values = ["Teleport"] }
+label = "Level requirement"
+unit = "level"
+help = "Minimum character level needed to read this teleport scroll; 0 means no requirement. A lower-level character cannot use the scroll and gets it back."
+[[fields.cases]]
+when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Level requirement"
+unit = "level"
+help = "Minimum character level needed to equip this item; 0 means no requirement. A lower-level character cannot equip it."
+
+# eo-verity server/src/game/Packets.cpp:3088-3093; Classvalues.cpp:119-131;
+# client/game-0.3.29k/Ctrl_inventory.cpp:325-335.
+[[fields]]
+name = "class_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "classes"
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Class requirement"
+group = "Requirements"
+tab = "General"
+help = "Class id required to equip this item; 0 means any class, and descendant classes also qualify. A character of another class cannot equip it."
+order = 30
+
+# eo-verity server/src/game/Packets.cpp:3096-3107;
+# client/game-0.3.29k/Ctrl_inventory.cpp:346-364.
+# The aligned field at name_end+42 is used; the 0.0.28 server reads one byte
+# early, which EO Studio does not emulate (docs/schema.md).
+[[fields]]
+name = "str_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "STR requirement"
+group = "Requirements"
+tab = "General"
+help = "Minimum strength after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
+order = 31
+
+[[fields]]
+name = "int_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "INT requirement"
+group = "Requirements"
+tab = "General"
+help = "Minimum intelligence after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
+order = 32
+
+[[fields]]
+name = "wis_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "WIS requirement"
+group = "Requirements"
+tab = "General"
+help = "Minimum wisdom after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
+order = 33
+
+[[fields]]
+name = "agi_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "AGI requirement"
+group = "Requirements"
+tab = "General"
+help = "Minimum agility after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
+order = 34
+
+[[fields]]
+name = "con_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "CON requirement"
+group = "Requirements"
+tab = "General"
+help = "Minimum constitution after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
+order = 35
+
+[[fields]]
+name = "cha_requirement"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "CHA requirement"
+group = "Requirements"
+tab = "General"
+help = "Minimum charisma after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
+order = 36
+
+# eo-verity server/src/game/Itemvalues.cpp:215-228; Packets.cpp:3113-3114,
+# 9183-9205, 9320-9346; client/game-0.3.29k/Ctrl_tooltip.cpp:132-133, 252-268.
+[[fields]]
+name = "element"
+type = "enum"
+enum = "Element"
+default = "None"
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Element"
+group = "Equipment"
+tab = "General"
+help = "Element of the item: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). While equipped it gives elemental power or resistance for that element; a weapon's element is used for its attacks. An element icon and tooltip line are shown."
+order = 40
+
+[[fields]]
+name = "element_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+label = "Element damage"
+group = "Equipment"
+tab = "General"
+help = "Elemental power for the item's element: added to the wearer's element totals while equipped and shown as elemental damage in the extended tooltip. 0 means none; typical 0-100."
+order = 41
+
+# eo-verity server/src/game/Itemvalues.cpp:326-336; Packets.cpp:9089-9091,
+# 9511-9512; client/game-0.3.29k/Ctrl_inventory.cpp:872-878, 1915-1937.
+[[fields]]
+name = "weight"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Weight"
+group = "Equipment"
+tab = "General"
+help = "Weight of one item. Carried weight is checked when picking up, buying, selling, storing and moving items; the game shows the total weight and blocks attacking or casting when carrying more than 2 over the maximum. Typical 1-200."
+order = 42
+
+# eo-verity server/src/game/Itemvalue.h:85; client/game-0.3.29k/Ctrl_tooltip.cpp:237-249.
+[[fields]]
+name = "reserved_weapon_target_area"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (weapon target area)"
+group = "Reserved"
+help = "Reserved value with no effect in game. Leave it as imported."
+order = 40
+
+# eo-verity server/src/game/Itemvalues.cpp:165; client/game-0.3.29k/Ctrl_inventory.cpp:760-810.
+[[fields]]
+name = "size"
+type = "enum"
+enum = "ItemSize"
+default = "Size1x1"
+label = "Inventory size"
+group = "General"
+tab = "General"
+help = "Inventory grid footprint: 0 is 1x1, 1 is 1x2, 2 is 1x3, 3 is 1x4, 4 is 2x1, 5 is 2x2, 6 is 2x3 and 7 is 2x4. Also used to place items in chests, lockers and notification popups; most small items use 0."
+order = 43
+[layouts.vanilla.header]
+magic = "EIF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "subtype"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "special"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "hp"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "min_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "max_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "accuracy"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "evade"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "armor"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "return_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "str"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "intl"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "wis"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "agi"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "con"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "cha"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "light_resistance"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "dark_resistance"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "earth_resistance"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "air_resistance"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "water_resistance"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "fire_resistance"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "spec1"
+encoding = "three"
+
+[[layouts.vanilla.items]]
+field = "spec2"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "spec3"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "level_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "class_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "str_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "int_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "wis_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "agi_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "con_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cha_requirement"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "element_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "weight"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_weapon_target_area"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "size"
+encoding = "char"

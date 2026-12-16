@@ -54,6 +54,8 @@ pub const UNREACHABLE_DROP: &str = "unreachable-drop";
 pub const ORPHAN_ATTACHED: &str = "orphan-attached";
 /// The stable code for a level value above the project's level cap.
 pub const LEVEL_ABOVE_CAP: &str = "level-above-cap";
+/// The stable code for a coordinate triple pointing outside its map's bounds.
+pub const COORD_OFF_MAP: &str = "coord-off-map";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -72,6 +74,7 @@ pub const CODE_NAMES: &[&str] = &[
     UNREACHABLE_DROP,
     ORPHAN_ATTACHED,
     LEVEL_ABOVE_CAP,
+    COORD_OFF_MAP,
 ];
 
 /// The severity of a validation problem.
@@ -600,6 +603,91 @@ fn validate_fields(
             continue;
         }
         validate_type_value(project, schema, origin, &field.ty, value, &path, problems);
+    }
+    if prefix.as_str().is_empty() {
+        validate_coord_triples(project, schema, origin, record, problems);
+    }
+}
+
+/// Warns when a record's map/x/y coordinate triple points outside the
+/// referenced map's bounds. The triple and its roles come from the schema
+/// (`Schema::coord_triples`), including roles set by a matching case.
+fn validate_coord_triples(
+    project: &Project,
+    schema: &Schema,
+    origin: &Origin,
+    record: &Record,
+    problems: &mut Vec<Problem>,
+) {
+    for triple in schema.coord_triples(record) {
+        let Some(map_value) = record.get(&triple.map.name) else {
+            continue;
+        };
+        let Some(table) = coord_reference_table(schema, triple.map, record) else {
+            continue;
+        };
+        if table != "maps" {
+            continue;
+        }
+        let Some(map_key) = resolve_ref_key(project, &table, map_value) else {
+            continue;
+        };
+        let Some(map) = project.maps.get(&map_key) else {
+            continue;
+        };
+        let x = record_int(record, &triple.x.name).unwrap_or(0);
+        let y = record_int(record, &triple.y.name).unwrap_or(0);
+        if !map_in_bounds(map, x as i32, y as i32) {
+            let path = FieldPath::new(triple.map.name.clone());
+            push(
+                problems,
+                Severity::Warning,
+                COORD_OFF_MAP,
+                origin.location(&path),
+                format!(
+                    "coordinate ({x},{y}) is outside `{map_key}` bounds 0..={}, 0..={}",
+                    map.header.width, map.header.height
+                ),
+            );
+        }
+    }
+}
+
+fn coord_reference_table(schema: &Schema, field: &Field, record: &Record) -> Option<String> {
+    let presentation = field.presentation_for(record);
+    match presentation.reference? {
+        FieldRef::Table(table) => Some(table),
+        FieldRef::Polymorphic { by, map } => {
+            let by_field = schema.field(&by)?;
+            let FieldType::Enum { name } = &by_field.ty else {
+                return None;
+            };
+            let variant = match record.get(&by)? {
+                Value::Enum(variant) => variant.clone(),
+                Value::Int(value) => schema.enum_def(name)?.variant(*value)?.to_owned(),
+                _ => return None,
+            };
+            map.get(&variant).cloned()
+        }
+    }
+}
+
+fn resolve_ref_key(project: &Project, table: &str, value: &Value) -> Option<Key> {
+    match value {
+        Value::Ref(RefValue::Key(key)) => Some(key.clone()),
+        Value::Ref(RefValue::Dangling(id)) => project.lock.table(table)?.key_of(*id).cloned(),
+        Value::Int(id) if *id > 0 => {
+            let id = u32::try_from(*id).ok()?;
+            project.lock.table(table)?.key_of(id).cloned()
+        }
+        _ => None,
+    }
+}
+
+fn record_int(record: &Record, name: &str) -> Option<i64> {
+    match record.get(name)? {
+        Value::Int(value) => Some(*value),
+        _ => None,
     }
 }
 
@@ -2345,6 +2433,110 @@ mod tests {
             assert!(problem.message.contains("100"), "{}", problem.message);
             assert!(!problem.message.contains("252"), "{}", problem.message);
         }
+    }
+
+    #[test]
+    fn coordinate_triple_outside_map_bounds_is_a_warning() {
+        let mut project = project();
+        project.insert_map(key("test_map"), empty_map(10, 10));
+
+        let inn_schema = project.schema("inns").unwrap().clone();
+        let mut out_of_bounds = blank_record(&inn_schema);
+        out_of_bounds.insert("name".to_owned(), Value::Str("Far Inn".to_owned()));
+        out_of_bounds.insert(
+            "spawn_map".to_owned(),
+            Value::Ref(RefValue::Key(key("test_map"))),
+        );
+        out_of_bounds.insert("spawn_x".to_owned(), Value::Int(11));
+        out_of_bounds.insert("spawn_y".to_owned(), Value::Int(2));
+        project.insert_record("inns", key("far_inn"), out_of_bounds);
+
+        // The inclusive stored bounds width/height are valid.
+        let mut in_bounds = blank_record(&inn_schema);
+        in_bounds.insert("name".to_owned(), Value::Str("Edge Inn".to_owned()));
+        in_bounds.insert(
+            "spawn_map".to_owned(),
+            Value::Ref(RefValue::Key(key("test_map"))),
+        );
+        in_bounds.insert("spawn_x".to_owned(), Value::Int(10));
+        in_bounds.insert("spawn_y".to_owned(), Value::Int(10));
+        project.insert_record("inns", key("edge_inn"), in_bounds);
+
+        // Coordinate roles set by a Teleport case resolve the same way.
+        let item_schema = project.schema("items").unwrap().clone();
+        let mut scroll = blank_record(&item_schema);
+        scroll.insert("name".to_owned(), Value::Str("Far Scroll".to_owned()));
+        scroll.insert("type".to_owned(), Value::Enum("Teleport".to_owned()));
+        scroll.insert(
+            "spec1".to_owned(),
+            Value::Ref(RefValue::Key(key("test_map"))),
+        );
+        scroll.insert("spec2".to_owned(), Value::Int(4));
+        scroll.insert("spec3".to_owned(), Value::Int(12));
+        project.insert_record("items", key("far_scroll"), scroll);
+
+        let found = problems(&project);
+        let warnings: Vec<&Problem> = found
+            .iter()
+            .filter(|problem| problem.code == COORD_OFF_MAP)
+            .collect();
+        assert_eq!(warnings.len(), 2, "{found:#?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|problem| problem.severity == Severity::Warning)
+        );
+        let inn_warning = warnings
+            .iter()
+            .find(|problem| {
+                matches!(
+                    &problem.location,
+                    Location::Record { table, key: record_key, .. }
+                        if table == "inns" && record_key == &key("far_inn")
+                )
+            })
+            .expect("inn coordinate warning");
+        assert_eq!(
+            inn_warning.location,
+            Location::Record {
+                table: "inns".into(),
+                key: key("far_inn"),
+                path: FieldPath::new("spawn_map"),
+            }
+        );
+        assert!(
+            inn_warning.message.contains("(11,2)"),
+            "{}",
+            inn_warning.message
+        );
+        assert!(
+            inn_warning.message.contains("test_map"),
+            "{}",
+            inn_warning.message
+        );
+        let item_warning = warnings
+            .iter()
+            .find(|problem| {
+                matches!(
+                    &problem.location,
+                    Location::Record { table, key: record_key, .. }
+                        if table == "items" && record_key == &key("far_scroll")
+                )
+            })
+            .expect("item coordinate warning");
+        assert_eq!(
+            item_warning.location,
+            Location::Record {
+                table: "items".into(),
+                key: key("far_scroll"),
+                path: FieldPath::new("spec1"),
+            }
+        );
+        assert!(
+            item_warning.message.contains("(4,12)"),
+            "{}",
+            item_warning.message
+        );
     }
 
     #[test]

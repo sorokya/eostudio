@@ -96,6 +96,7 @@ group = "Graphics"
 tab = "General"
 help = "Spell icon number used in spell and skill panels, hotkeys and notifications; typical values are 1-100."
 order = 3
+tooltip = true
 
 [[fields]]
 name = "graphic_id"
@@ -109,6 +110,7 @@ group = "Graphics"
 tab = "General"
 help = "Spell effect graphic number played when the spell casts; 0 shows no effect, typical values are 1-50."
 order = 4
+tooltip = true
 
 [[fields]]
 name = "tp_cost"
@@ -122,6 +124,7 @@ group = "Cost"
 tab = "General"
 help = "TP (mana) spent when the spell is cast; the cast is refused if the caster has less. 0 is free; typical 5-100."
 order = 5
+tooltip = true
 
 [[fields]]
 name = "sp_cost"
@@ -135,6 +138,7 @@ group = "Cost"
 tab = "General"
 help = "Stamina cost shown in the tooltip and subtracted when the spell resolves; the standard game does not enforce it. Typical 0-50."
 order = 6
+tooltip = true
 
 [[fields]]
 name = "cast_time"
@@ -147,6 +151,7 @@ group = "Cost"
 tab = "General"
 help = "Cast time in cast units: each unit makes casting take 4 ticks in the game window and about 0.30 seconds. 0 is instant; typical 1-10."
 order = 7
+tooltip = true
 
 [[fields]]
 name = "nature"
@@ -182,6 +187,7 @@ group = "General"
 tab = "General"
 help = "Spell behaviour: Heal (0) restores HP, Attack (1) deals damage, Bard (2) opens the musician window and Discover (3) shows the target's elemental weakness."
 order = 10
+tooltip = true
 
 # eo-verity server/src/game/Skillvalues.cpp:175-186; Packets.cpp:9662-9684,
 # 9779-9805; client Ctrl_tooltip.cpp:468-471, 520-535.
@@ -190,11 +196,13 @@ name = "element"
 type = "enum"
 enum = "Element"
 default = "None"
+applies = { field = "type", values = ["Attack"] }
 label = "Element"
 group = "Combat"
 tab = "Combat"
 help = "Element of the spell: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). Attack spells use it for damage; an element icon and elemental damage line are shown."
 order = 11
+tooltip = true
 
 [[fields]]
 name = "element_power"
@@ -202,11 +210,13 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+applies = { field = "type", values = ["Attack"] }
 label = "Element power"
 group = "Combat"
 tab = "Combat"
 help = "Elemental power added when an attack spell of this element hits and shown in attack-spell tooltips. Typical 0-100."
 order = 12
+tooltip = true
 
 # eo-verity client/game-0.3.29k/Ctrl_spells.cpp:854, Sys_mouse.cpp:3026-3028, 3048-3050.
 [[fields]]
@@ -232,6 +242,7 @@ group = "Targeting"
 tab = "General"
 help = "How the spell is aimed: Normal (0, selected target), Self (1, the caster), Reserved2 (2, still asks for a target) or Group (3, the caster's party). Normal, self and group casts are handled accordingly."
 order = 14
+tooltip = true
 
 [[fields]]
 name = "target_time"
@@ -275,11 +286,13 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+applies = { field = "type", values = ["Attack"] }
 label = "Minimum damage"
 group = "Combat"
 tab = "Combat"
 help = "Minimum damage added to the caster's damage for attack spells; the tooltip shows the range from minimum to maximum. Typical 5-500."
 order = 18
+tooltip = true
 
 [[fields]]
 name = "max_damage"
@@ -287,11 +300,13 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+applies = { field = "type", values = ["Attack"] }
 label = "Maximum damage"
 group = "Combat"
 tab = "Combat"
 help = "Maximum damage added to the caster's damage for attack spells; keep it at least as high as the minimum damage. Typical 10-800."
 order = 19
+tooltip = true
 
 [[fields]]
 name = "accuracy"
@@ -299,11 +314,13 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+applies = { field = "type", values = ["Attack"] }
 label = "Accuracy"
 group = "Combat"
 tab = "Combat"
 help = "Shown as accuracy in the extended spell tooltip only; it has no effect in combat. Leave 0 for normal spells."
 order = 20
+tooltip = true
 
 [[fields]]
 name = "evade"
@@ -347,12 +364,14 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+applies = { field = "type", values = ["Heal"] }
 label = "HP heal"
 unit = "hp"
 group = "Healing"
 tab = "General"
 help = "HP restored by a Heal spell to the target, the caster or each party member; group heals need at least 1. Typical 50-1000."
 order = 24
+tooltip = true
 
 [[fields]]
 name = "tp_heal"
@@ -360,12 +379,14 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+applies = { field = "type", values = ["Heal"] }
 label = "TP heal"
 unit = "tp"
 group = "Healing"
 tab = "General"
 help = "Stored with the spell but has no effect in game. Leave 0."
 order = 25
+tooltip = true
 
 [[fields]]
 name = "sp_heal"
@@ -373,12 +394,14 @@ type = "int"
 min = 0
 max = 252
 default = 0
+applies = { field = "type", values = ["Heal"] }
 label = "SP heal"
 unit = "sp"
 group = "Healing"
 tab = "General"
 help = "Stored with the spell but has no effect in game. Leave 0."
 order = 26
+tooltip = true
 
 [[fields]]
 name = "str"

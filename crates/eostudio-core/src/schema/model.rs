@@ -124,6 +124,69 @@ impl Schema {
             _ => false,
         }
     }
+
+    /// Resolves the coordinate triples in effect for `record`: every
+    /// `coord_map` role paired with the `coord_x` and `coord_y` of the same
+    /// optional group. Roles come from the matching case when it sets them,
+    /// otherwise from the field's base roles.
+    pub fn coord_triples<'a>(&'a self, record: &Record) -> Vec<CoordTriple<'a>> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Kind {
+            Map,
+            X,
+            Y,
+        }
+        let mut entries: Vec<(Kind, Option<&'a str>, &'a Field)> = Vec::new();
+        for field in &self.fields {
+            for role in field.roles_for(record) {
+                match role {
+                    Role::CoordMap(group) => entries.push((Kind::Map, group.as_deref(), field)),
+                    Role::CoordX(group) => entries.push((Kind::X, group.as_deref(), field)),
+                    Role::CoordY(group) => entries.push((Kind::Y, group.as_deref(), field)),
+                    _ => {}
+                }
+            }
+        }
+        let mut triples = Vec::new();
+        for (kind, group, field) in &entries {
+            if *kind != Kind::Map {
+                continue;
+            }
+            let x = entries
+                .iter()
+                .find(|(candidate_kind, candidate_group, _)| {
+                    *candidate_kind == Kind::X && *candidate_group == *group
+                })
+                .map(|(_, _, candidate)| *candidate);
+            let y = entries
+                .iter()
+                .find(|(candidate_kind, candidate_group, _)| {
+                    *candidate_kind == Kind::Y && *candidate_group == *group
+                })
+                .map(|(_, _, candidate)| *candidate);
+            if let (Some(x), Some(y)) = (x, y) {
+                triples.push(CoordTriple {
+                    group: *group,
+                    map: field,
+                    x,
+                    y,
+                });
+            }
+        }
+        triples
+    }
+}
+
+/// A resolved map/x/y coordinate triple for one record (M4.9).
+///
+/// `group` is the optional `coord_map:<group>` name shared by the three
+/// fields. Triples are returned in schema field order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoordTriple<'a> {
+    pub group: Option<&'a str>,
+    pub map: &'a Field,
+    pub x: &'a Field,
+    pub y: &'a Field,
 }
 
 /// An attached table stored inside records of the owning table.
@@ -201,6 +264,28 @@ impl Field {
         self.roles.iter().any(|role| role == wanted)
     }
 
+    /// The first `[[fields.cases]]` entry whose `when` condition matches
+    /// `record`, if any.
+    pub fn matching_case(&self, record: &Record) -> Option<&FieldCase> {
+        self.hints.cases.iter().find(|case| {
+            record
+                .get(&case.when.field)
+                .is_some_and(|value| case.when.matches(value))
+        })
+    }
+
+    /// The roles in effect for `field` on `record`: the matching case's roles
+    /// when it sets them, otherwise the field's base roles.
+    pub fn roles_for(&self, record: &Record) -> &[Role] {
+        match self
+            .matching_case(record)
+            .and_then(|case| case.roles.as_deref())
+        {
+            Some(roles) => roles,
+            None => &self.roles,
+        }
+    }
+
     /// Whether this field is used by the given record. A field without an
     /// `applies` condition is used by every record; otherwise the condition
     /// field's value in `record` must match one of the condition values.
@@ -215,7 +300,7 @@ impl Field {
 
     /// Resolves the editor presentation of this field for a record: the base
     /// hints, with the first matching `[[fields.cases]]` overriding label,
-    /// help, unit, reference, widget and labels.
+    /// help, unit, reference, widget, labels and roles.
     pub fn presentation_for(&self, record: &Record) -> FieldPresentation {
         let mut presentation = FieldPresentation {
             label: self.hints.label.clone(),
@@ -224,12 +309,9 @@ impl Field {
             reference: self.reference.clone(),
             widget: self.hints.widget.clone(),
             labels: self.hints.labels.clone(),
+            roles: self.roles_for(record).to_vec(),
         };
-        let Some(case) = self.hints.cases.iter().find(|case| {
-            record
-                .get(&case.when.field)
-                .is_some_and(|value| case.when.matches(value))
-        }) else {
+        let Some(case) = self.matching_case(record) else {
             return presentation;
         };
         if let Some(label) = &case.label {
@@ -309,6 +391,13 @@ pub enum Role {
     /// used on the actor instead of the record icon (`docs/rendering/actors.md`
     /// §0.2, `K/Itemvalues.cpp:181`, `S/Packets.cpp:8486,8564,8642,8668,8694`).
     DollGraphic,
+    /// Map field of a coordinate triple (`coord_map` or `coord_map:<group>`).
+    /// The optional group pairs several triples on one record.
+    CoordMap(Option<String>),
+    /// X tile field paired with a `coord_map` of the same group.
+    CoordX(Option<String>),
+    /// Y tile field paired with a `coord_map` of the same group.
+    CoordY(Option<String>),
     Owner,
     /// The field holds the record's own numeric id (for example a shop's
     /// behaviour id). Such a field is omitted from record TOML; the id lock
@@ -368,6 +457,12 @@ pub const ROLE_NAMES: &[&str] = &[
     "item_type",
     "equip_slot",
     "doll_graphic",
+    "coord_map",
+    "coord_x",
+    "coord_y",
+    "coord_map:<group>",
+    "coord_x:<group>",
+    "coord_y:<group>",
     "owner",
     "id",
     "drop_rate",
@@ -391,6 +486,9 @@ impl Role {
             "item_type" => Some(Self::ItemType),
             "equip_slot" => Some(Self::EquipSlot),
             "doll_graphic" => Some(Self::DollGraphic),
+            "coord_map" => Some(Self::CoordMap(None)),
+            "coord_x" => Some(Self::CoordX(None)),
+            "coord_y" => Some(Self::CoordY(None)),
             "owner" => Some(Self::Owner),
             "id" => Some(Self::Id),
             "drop_rate" => Some(Self::DropRate),
@@ -403,6 +501,15 @@ impl Role {
                 }
                 if let Some(stat) = source.strip_prefix("stats.") {
                     return Stat::parse(stat).map(Self::Stat);
+                }
+                if let Some(group) = source.strip_prefix("coord_map:") {
+                    return (!group.is_empty()).then(|| Self::CoordMap(Some(group.to_owned())));
+                }
+                if let Some(group) = source.strip_prefix("coord_x:") {
+                    return (!group.is_empty()).then(|| Self::CoordX(Some(group.to_owned())));
+                }
+                if let Some(group) = source.strip_prefix("coord_y:") {
+                    return (!group.is_empty()).then(|| Self::CoordY(Some(group.to_owned())));
                 }
                 None
             }
@@ -422,6 +529,12 @@ impl fmt::Display for Role {
             Self::ItemType => f.write_str("item_type"),
             Self::EquipSlot => f.write_str("equip_slot"),
             Self::DollGraphic => f.write_str("doll_graphic"),
+            Self::CoordMap(None) => f.write_str("coord_map"),
+            Self::CoordMap(Some(group)) => write!(f, "coord_map:{group}"),
+            Self::CoordX(None) => f.write_str("coord_x"),
+            Self::CoordX(Some(group)) => write!(f, "coord_x:{group}"),
+            Self::CoordY(None) => f.write_str("coord_y"),
+            Self::CoordY(Some(group)) => write!(f, "coord_y:{group}"),
             Self::Owner => f.write_str("owner"),
             Self::Id => f.write_str("id"),
             Self::DropRate => f.write_str("drop_rate"),
@@ -502,6 +615,8 @@ pub struct FieldCase {
     pub widget: Option<String>,
     /// Choice labels override; empty means inherit the field's labels.
     pub labels: Vec<String>,
+    /// Role override; `None` inherits the field's base roles.
+    pub roles: Option<Vec<Role>>,
 }
 
 /// A reference from a field to another table.
@@ -537,6 +652,8 @@ pub struct EditorHints {
     /// Optional condition on another field of the record. When it does not
     /// match, the field is disabled in the editor and its value is kept.
     pub applies: Option<Condition>,
+    /// Show this field in generated record tooltips (M4.9).
+    pub tooltip: bool,
     /// Conditional presentation overrides; the first matching case wins.
     pub cases: Vec<FieldCase>,
 }
@@ -551,6 +668,8 @@ pub struct FieldPresentation {
     pub reference: Option<FieldRef>,
     pub widget: Option<String>,
     pub labels: Vec<String>,
+    /// Roles in effect for the record (case roles override base roles).
+    pub roles: Vec<Role>,
 }
 
 /// Section-level hints for one `group` name, from `[groups.<Name>]`.

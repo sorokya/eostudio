@@ -47,6 +47,7 @@ group = "Requirements"
 tab = "Header"
 help = "Minimum character level the trainer is meant for. The standard game stores it but does not enforce it; leave 0 unless a custom ruleset enforces it."
 order = 3
+tooltip = true
 
 [[fields]]
 name = "max_level"
@@ -59,6 +60,7 @@ group = "Requirements"
 tab = "Header"
 help = "Maximum character level the trainer is meant for. The standard game stores it but does not enforce it; leave 252 unless a custom ruleset enforces it."
 order = 4
+tooltip = true
 
 [[fields]]
 name = "class_requirement"
@@ -73,6 +75,7 @@ group = "Requirements"
 tab = "Header"
 help = "Class the trainer is meant for. The standard game stores it but does not enforce it; 0 means no class restriction."
 order = 5
+tooltip = true
 
 # eo-verity server/src/game/Learnvalues.cpp:166-186; Packets.cpp:5555-5595;
 # client/game-0.3.29k/Ctrl_learn.cpp:102-133, Packetproces.cpp:4350-4377.
@@ -84,6 +87,7 @@ max_items = 64008
 default = []
 help = "Spells this trainer teaches; each row sets its own price and requirements."
 order = 6
+tooltip = true
 label = "Skills"
 group = "Skills"
 tab = "General"

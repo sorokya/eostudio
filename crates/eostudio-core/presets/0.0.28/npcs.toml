@@ -78,6 +78,7 @@ group = "General"
 tab = "Header"
 help = "NPC sprite number; valid sprite numbers are 1-240 and 0 draws nothing."
 order = 2
+tooltip = true
 
 [[fields]]
 name = "race"
@@ -107,6 +108,7 @@ group = "General"
 tab = "General"
 help = "0 is a normal NPC; 1 marks a boss with one rank icon; 2 or more marks a boss with two rank icons. A boss is treated as the map boss, alerts its children when hit and kills them when it dies. Values above 2 look the same as 2 and are kept until changed."
 order = 6
+tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:300; Mapcontrol.cpp:357-396, 930-933;
 # Npccontrol.cpp:73-74, 86-87; client/game-0.3.29k/Gfx_interface.cpp:2851-2853.
@@ -138,6 +140,7 @@ group = "General"
 tab = "General"
 help = "NPC behaviour category: Friendly (0), Passive (1), Aggressive (2, attacks players on sight), Reserved3 (3), Reserved4 (4), Reserved5 (5), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). Which types can be fought is set by the schema's combat flag (by default types 1-5: Passive, Aggressive, Reserved3, Reserved4 and Reserved5); the game interface cannot click-target Reserved3. The type selects what clicking the NPC opens and which other settings are used."
 order = 3
+tooltip = true
 
 # Polymorphic target: eo-verity server/src/game/Packets.cpp:3593-3599 (shop),
 # 3999-4008 (inn), 5441-5444 (quest), 5688-5694 (trainer);
@@ -158,6 +161,7 @@ group = "General"
 tab = "General"
 help = "Extra value used by some NPC types; it selects the shop, inn, trainer, quest or kill-steal rule."
 order = 4
+tooltip = true
 [[fields.cases]]
 when = { field = "type", values = ["Shop"] }
 label = "Shop"
@@ -199,6 +203,7 @@ group = "Stats"
 tab = "Combat"
 help = "Maximum hit points when spawned. Values below 1 are treated as 1 in combat, so use at least 1; typical 50-5000."
 order = 8
+tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:304; client Ctrl_memo.cpp:361.
 [[fields]]
@@ -214,6 +219,7 @@ group = "Stats"
 tab = "Combat"
 help = "TP stored with the NPC; it is shown in the NPC memo only and is not used in combat. Usually 0."
 order = 9
+tooltip = true
 
 [[fields]]
 name = "min_damage"
@@ -227,6 +233,7 @@ group = "Stats"
 tab = "Combat"
 help = "Minimum melee damage dealt per hit; combat rolls between the minimum and maximum against the target's armor. Typical 1-100."
 order = 10
+tooltip = true
 
 [[fields]]
 name = "max_damage"
@@ -240,6 +247,7 @@ group = "Stats"
 tab = "Combat"
 help = "Maximum melee damage dealt per hit; keep it at least as high as the minimum damage. Typical 5-200."
 order = 11
+tooltip = true
 
 [[fields]]
 name = "accuracy"
@@ -253,6 +261,7 @@ group = "Stats"
 tab = "Combat"
 help = "Accuracy compared with the target player's evasion to decide whether the NPC's attacks hit. Typical 10-200."
 order = 12
+tooltip = true
 
 [[fields]]
 name = "evade"
@@ -266,6 +275,7 @@ group = "Stats"
 tab = "Combat"
 help = "Evasion compared with an attacker's accuracy to decide whether the NPC is hit. Typical 0-100."
 order = 13
+tooltip = true
 
 [[fields]]
 name = "armor"
@@ -279,6 +289,7 @@ group = "Stats"
 tab = "Combat"
 help = "Armor that reduces incoming physical damage. Typical 0-100."
 order = 14
+tooltip = true
 
 [[fields]]
 name = "return_damage"
@@ -306,6 +317,7 @@ group = "Combat"
 tab = "Combat"
 help = "Element shown beside the NPC's name and used by the Discover spell: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). It does not change damage; use element weakness for that."
 order = 16
+tooltip = true
 
 [[fields]]
 name = "element_damage"
@@ -319,6 +331,7 @@ group = "Combat"
 tab = "Combat"
 help = "Stored with the NPC but has no effect in combat. Leave 0."
 order = 17
+tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:313; Mapcontrol.cpp:939-943;
 # Npccontrol.cpp:425-449; Packets.cpp:9320-9345.
@@ -333,6 +346,7 @@ group = "Combat"
 tab = "Combat"
 help = "Element the NPC attacks with and is weak to: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). It changes both outgoing attacks and incoming hits, and the Discover spell displays it. 0 disables the elemental bonus."
 order = 18
+tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:314; Mapcontrol.cpp:942-943;
 # Npccontrol.cpp:431-448; Packets.cpp:9322-9345.
@@ -348,6 +362,7 @@ group = "Combat"
 tab = "Combat"
 help = "Power paired with the weakness element for both outgoing NPC attacks and incoming hits; 0 disables the bonus. Typical 0-100."
 order = 19
+tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:315; client Ctrl_memo.cpp:353.
 [[fields]]
@@ -363,6 +378,7 @@ group = "Combat"
 tab = "Combat"
 help = "Level shown in the NPC memo; it does not affect combat. Typical 1-100."
 order = 20
+tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:316, 338-349; client Ctrl_memo.cpp:358.
 [[fields]]
@@ -378,6 +394,7 @@ group = "Combat"
 tab = "Combat"
 help = "Experience awarded to the killer and their party when this NPC dies. Typical 5-1000."
 order = 21
+tooltip = true
 [layouts.vanilla.header]
 magic = "ENF"
 

@@ -149,6 +149,10 @@ struct RawFieldCase {
     widget: Option<Spanned<String>>,
     #[serde(default)]
     labels: Vec<Spanned<String>>,
+    #[serde(default)]
+    role: Option<Spanned<String>>,
+    #[serde(default)]
+    roles: Vec<Spanned<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +203,8 @@ struct RawField {
     labels: Vec<Spanned<String>>,
     #[serde(default)]
     applies: Option<Spanned<RawCondition>>,
+    #[serde(default)]
+    tooltip: Option<Spanned<bool>>,
     #[serde(default)]
     cases: Vec<Spanned<RawFieldCase>>,
 }
@@ -831,6 +837,7 @@ impl<'a> Validator<'a> {
                         .map(|value| value.get_ref().clone())
                         .collect(),
                     applies: None,
+                    tooltip: raw.tooltip.as_ref().is_some_and(|value| *value.get_ref()),
                     cases: Vec::new(),
                 },
                 default,
@@ -885,6 +892,34 @@ impl<'a> Validator<'a> {
                         &format!("{case_path}.ref"),
                     )
                 });
+                let mut case_roles = Vec::new();
+                let mut has_case_roles = false;
+                if let Some(role) = &raw_case.role {
+                    has_case_roles = true;
+                    match Role::parse(role.get_ref()) {
+                        Some(role) => case_roles.push(role),
+                        None => self.error(
+                            role.span(),
+                            format!("{case_path}.role"),
+                            SchemaErrorKind::UnknownRole {
+                                role: role.get_ref().clone(),
+                            },
+                        ),
+                    }
+                }
+                for (role_index, role_span) in raw_case.roles.iter().enumerate() {
+                    has_case_roles = true;
+                    match Role::parse(role_span.get_ref()) {
+                        Some(role) => case_roles.push(role),
+                        None => self.error(
+                            role_span.span(),
+                            format!("{case_path}.roles[{role_index}]"),
+                            SchemaErrorKind::UnknownRole {
+                                role: role_span.get_ref().clone(),
+                            },
+                        ),
+                    }
+                }
                 cases.push(FieldCase {
                     when,
                     label: raw_case.label.as_ref().map(|value| value.get_ref().clone()),
@@ -900,6 +935,7 @@ impl<'a> Validator<'a> {
                         .iter()
                         .map(|value| value.get_ref().clone())
                         .collect(),
+                    roles: has_case_roles.then_some(case_roles),
                 });
             }
             if let Some(field) = fields.get_mut(index) {
