@@ -1,6 +1,8 @@
 //! Per-user settings (recent projects and the saved dock layout), stored in the OS config
 //! directory and never inside a project (DESIGN.md §6.1, M3 A1).
 
+#[cfg(test)]
+use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 
@@ -77,10 +79,8 @@ fn settings_path() -> Option<PathBuf> {
 
 fn config_dir() -> Option<PathBuf> {
     #[cfg(test)]
-    if let Ok(guard) = TEST_CONFIG_DIR.lock()
-        && let Some(dir) = guard.as_ref()
-    {
-        return Some(dir.clone());
+    if let Some(dir) = test_config_dir() {
+        return Some(dir);
     }
     #[cfg(target_os = "windows")]
     {
@@ -111,12 +111,18 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-static TEST_CONFIG_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+thread_local! {
+    /// Per-thread override so app tests in parallel isolate their settings files.
+    static TEST_CONFIG_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn test_config_dir() -> Option<PathBuf> {
+    TEST_CONFIG_DIR.with(|dir| dir.borrow().clone())
+}
 
 /// Redirects [`Settings::load`]/[`Settings::save`] to a temporary directory in tests.
 #[cfg(test)]
 pub(crate) fn set_config_dir_for_test(dir: Option<PathBuf>) {
-    if let Ok(mut guard) = TEST_CONFIG_DIR.lock() {
-        *guard = dir;
-    }
+    TEST_CONFIG_DIR.with(|slot| *slot.borrow_mut() = dir);
 }

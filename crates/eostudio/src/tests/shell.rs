@@ -1,0 +1,1610 @@
+use super::harness::*;
+
+#[test]
+fn opens_imported_project_lists_problems_and_opens_document() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping opens_imported_project_lists_problems_and_opens_document: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+
+    let form = h.app().form;
+    let caption = h
+        .ui()
+        .form_caption(form)
+        .expect("the main form has a caption")
+        .to_owned();
+    assert_eq!(caption, "EO Studio \u{2014} A1 Test Project");
+
+    let (expected_len, load_ms, doc) = {
+        let app = h.app();
+        let open = app.open.as_ref().expect("project should be open");
+        assert_eq!(open.project.manifest.name, "A1 Test Project");
+        let refs = RefIndex::build(&open.project);
+        let expected = validate::validate(&open.project, &refs);
+        assert_eq!(open.problems, expected, "stored problems match validate()");
+        assert_eq!(
+            app.output_lines
+                .iter()
+                .filter(|line| line.starts_with("Loaded project in "))
+                .count(),
+            1,
+            "the Output pane logs the load time"
+        );
+        let (table, key, name) = first_record_with_name(&open.project);
+        let doc_key = DocKey::Record { table, key };
+        assert_eq!(
+            document_title(Some(&open.project), &doc_key),
+            name,
+            "the document title is the record's name"
+        );
+        (expected.len(), open.load_ms, doc_key)
+    };
+
+    let problems_list = h.app().problems_list;
+    let list_len = h.ui()[problems_list].len();
+    let columns: Vec<String> = h.ui()[problems_list]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    assert_eq!(columns, ["Severity", "Code", "Location", "Message"]);
+    assert_eq!(
+        list_len, expected_len,
+        "Problems lists one row per validate() finding"
+    );
+
+    let status = h.app().status;
+    let expected_status = format!("Loaded project in {load_ms} ms");
+    assert_eq!(h.ui()[status].text(0), Some(expected_status.as_str()));
+    assert_eq!(h.ui()[status].text(2), Some("A1 Test Project"));
+
+    eprintln!(
+        "project open took {load_ms} ms ({} build)",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+    if !cfg!(debug_assertions) {
+        assert!(
+            load_ms < 1000,
+            "project open took {load_ms} ms, over the 1 s release budget"
+        );
+    }
+
+    // Open a placeholder document through the public message path and check the tab.
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let (panel, dock, doc_id, title) = {
+        let app = h.app();
+        assert_eq!(app.documents.len(), 1);
+        let document = &app.documents[0];
+        assert!(document.open);
+        assert_eq!(document.key, doc);
+        (
+            document.panel,
+            app.dock,
+            doc.panel_id(),
+            document_title(app.open.as_ref().map(|open| open.project.as_ref()), &doc),
+        )
+    };
+    assert_eq!(h.ui()[panel].title(), title);
+    let order: Vec<String> = h.ui()[dock]
+        .document_order()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(order, vec![doc_id.clone()]);
+    assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
+
+    // Window → Close All Documents destroys the panel; reopening builds it fresh.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    assert!(
+        h.app().documents.is_empty(),
+        "closed documents are removed, not hidden"
+    );
+    assert!(h.ui()[dock].document_order().is_empty());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    assert_eq!(h.app().documents.len(), 1);
+    assert!(h.app().documents[0].open);
+    assert_eq!(h.ui()[dock].document_order(), vec![doc_id.as_str()]);
+
+    // View toggles a panel and persists the layout; Reset Layout restores the default and
+    // clears the saved custom layout.
+    let output_id = crate::shell::dock::OUTPUT_ID;
+    let output_panel = h.app().output_panel;
+    h.send(Msg::View(crate::msg::ViewMsg::TogglePanel(
+        crate::msg::PanelKind::Output,
+    )));
+    assert_eq!(h.ui()[dock].is_panel_closed(output_id), Some(true));
+    assert!(h.app().settings.dock_layout.is_some());
+    h.send(Msg::View(crate::msg::ViewMsg::ResetLayout));
+    assert_eq!(h.ui()[dock].is_panel_closed(output_id), Some(false));
+    assert!(h.app().settings.dock_layout.is_none());
+    // Reset keeps the open tool panels usable and the project open.
+    assert!(h.app().open.is_some());
+    assert_eq!(h.app().output_panel, output_panel);
+}
+
+#[test]
+fn project_tree_expands_filters_and_opens_record() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping project_tree_expands_filters_and_opens_record: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping project_tree_expands_filters_and_opens_record: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("tree");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_tree_test_project(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(10)),
+            "project load did not deliver a message"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "project load timed out"
+        );
+    }
+
+    // The top-level sections are in the fixed order.
+    let tree = h.app().project_tree;
+    let roots = h.ui()[tree].roots().to_vec();
+    let root_keys: Vec<String> = roots
+        .iter()
+        .map(|node| h.ui()[tree].key(*node).expect("root key").to_owned())
+        .collect();
+    assert_eq!(
+        root_keys,
+        [
+            "table:items",
+            "table:npcs",
+            "table:spells",
+            "table:classes",
+            "table:shops",
+            "table:inns",
+            "table:skill_masters",
+            "table:maps",
+            "table:quests",
+            "table:graphics",
+            "table:strings",
+            "table:help",
+            "formulas",
+        ]
+    );
+    let root_captions: Vec<String> = roots
+        .iter()
+        .map(|node| {
+            h.ui()[tree]
+                .caption(*node)
+                .expect("root caption")
+                .to_owned()
+        })
+        .collect();
+    let item_count = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .tables
+        .get("items")
+        .unwrap()
+        .len();
+    assert_eq!(root_captions[0], format!("Items ({item_count})"));
+    let gfx_root_index = root_keys
+        .iter()
+        .position(|key| key == "table:graphics")
+        .unwrap();
+    assert_eq!(root_captions[gfx_root_index], "Graphics (25)");
+
+    // Expand Items with the keyboard (Right on the selected root). Children are
+    // created lazily on that first expand.
+    let items_node = h.ui()[tree].find("table:items").expect("Items root");
+    assert!(h.ui()[tree].children(items_node).is_none());
+    h.focus_widget(tree);
+    h.ui()[tree].select(Some(items_node));
+    h.press_key(BevelKey::Right, Modifiers::NONE);
+
+    let tree = h.app().project_tree;
+    let items_node = h.ui()[tree].find("table:items").expect("Items root");
+    let children = h.ui()[tree]
+        .children(items_node)
+        .expect("Items children loaded")
+        .to_vec();
+    let expected = first_item_rows(&h.app().open.as_ref().unwrap().project, 5);
+    let got: Vec<(String, String)> = children
+        .iter()
+        .take(5)
+        .map(|node| {
+            (
+                h.ui()[tree].caption(*node).expect("row caption").to_owned(),
+                h.ui()[tree].detail(*node).unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(got, expected);
+    assert_eq!(got[0], ("Gold".to_owned(), "#1".to_owned()));
+    assert_eq!(got[1], ("small Health Potion".to_owned(), "#2".to_owned()));
+    assert_eq!(got[2], ("small Mana Potion".to_owned(), "#3".to_owned()));
+
+    // Select a row that still has its generic icon when one exists, so we can prove the
+    // later swap keeps the expansion and selection without rebuilding the tree. Fast
+    // parallel builds can deliver all of the requested thumbnails while the expand key
+    // event settles; in that case the row icon is already the loaded thumbnail.
+    let pending_row = children
+        .iter()
+        .copied()
+        .find(|&node| h.ui()[tree].node_image(node) == Some(0));
+    let swap_row = pending_row.unwrap_or(children[0]);
+    let generic_icon = h.ui()[tree].node_image(swap_row).expect("row icon");
+    if pending_row.is_some() {
+        assert_eq!(generic_icon, 0, "generic table icon index");
+    }
+    h.ui()[tree].select(Some(swap_row));
+
+    // Wait for every requested item thumbnail; icons swap in place in the existing tree.
+    let thumb_deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while h.app().tree.pending_count() > 0 {
+        assert!(
+            std::time::Instant::now() < thumb_deadline,
+            "timed out waiting for ThumbReady messages"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(200));
+    }
+    assert!(
+        h.app().tree.loaded_icon_count() > 0,
+        "arrived thumbnails should be in the tree's image list"
+    );
+    let tree = h.app().project_tree;
+    let items_node = h.ui()[tree].find("table:items").expect("Items root");
+    assert!(h.ui()[tree].is_expanded(items_node));
+    assert_eq!(
+        h.ui()[tree].selection(),
+        Some(swap_row),
+        "selection survives thumbnail swaps"
+    );
+    let thumb_icon = h.ui()[tree].node_image(swap_row).expect("swapped row icon");
+    assert_ne!(thumb_icon, 0, "the row icon is not the generic table icon");
+    if pending_row.is_some() {
+        assert_ne!(
+            thumb_icon, generic_icon,
+            "the row icon swapped to its thumbnail"
+        );
+    }
+    let first_row_caption = h.ui()[tree]
+        .children(items_node)
+        .and_then(|children| children.first().copied())
+        .and_then(|node| h.ui()[tree].caption(node).map(str::to_owned));
+    assert_eq!(first_row_caption.as_deref(), Some("Gold"));
+    let first_row_detail = h.ui()[tree]
+        .children(items_node)
+        .and_then(|children| children.first().copied())
+        .and_then(|node| h.ui()[tree].detail(node).map(str::to_owned));
+    assert_eq!(first_row_detail.as_deref(), Some("#1"));
+
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a8-tree.png");
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).expect("create snapshot directory");
+    }
+    h.render()
+        .save_png(snapshot)
+        .expect("save the expanded project tree snapshot");
+
+    // Typing in the filter box filters rows across all tables, case-insensitively
+    // over name, key and id, and expands tables with matches.
+    let filter = h.app().tree.filter_edit();
+    h.focus_widget(filter);
+    let query = "wooden";
+    let mut timings = Vec::new();
+    for ch in query.chars() {
+        h.press_key(BevelKey::Char(ch), Modifiers::NONE);
+        timings.push(h.app().tree.last_filter_us());
+    }
+    eprintln!(
+        "project filter timings for {query:?} (debug={}): {:?} us per keystroke",
+        cfg!(debug_assertions),
+        timings
+    );
+    let tree = h.app().project_tree;
+    let visible = h.ui()[tree].visible_nodes();
+    let visible_keys: Vec<String> = visible
+        .iter()
+        .map(|node| h.ui()[tree].key(*node).expect("node key").to_owned())
+        .collect();
+    assert_eq!(
+        visible_keys,
+        [
+            "table:items",
+            "record:items:wooden_protector",
+            "record:items:wooden_protector_2",
+        ]
+    );
+    let visible_captions: Vec<String> = visible
+        .iter()
+        .map(|node| {
+            h.ui()[tree]
+                .caption(*node)
+                .expect("node caption")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        visible_captions,
+        [
+            format!("Items ({item_count})"),
+            "Wooden Protector".to_owned(),
+            "Wooden Protector".to_owned(),
+        ]
+    );
+    let visible_details: Vec<String> = visible
+        .iter()
+        .skip(1)
+        .map(|node| h.ui()[tree].detail(*node).unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(visible_details, ["#56", "#432"]);
+
+    // A broad one-letter query is the worst case; time it too, then Esc clears.
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    assert_eq!(h.app().tree.filter_text(), "");
+    assert_eq!(h.ui()[filter].text(), "");
+    h.send(Msg::Tree(TreeMsg::FilterChanged("a".to_owned())));
+    eprintln!(
+        "project filter broad query \"a\" (debug={}): {} us",
+        cfg!(debug_assertions),
+        h.app().tree.last_filter_us()
+    );
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    assert_eq!(h.app().tree.filter_text(), "");
+    let tree = h.app().project_tree;
+    let visible = h.ui()[tree].visible_nodes();
+    assert!(
+        visible.len() > 100,
+        "clearing the filter restores the expanded Items children"
+    );
+
+    // Enter on a selected row opens its placeholder document tab.
+    let row = h.ui()[tree]
+        .find("record:items:wooden_protector")
+        .expect("selected item row");
+    h.ui()[tree].select(Some(row));
+    h.focus_widget(tree);
+    h.press_key(BevelKey::Enter, Modifiers::NONE);
+    let expected_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: Key::new("wooden_protector").expect("key"),
+    };
+    assert_eq!(h.app().documents.len(), 1);
+    let document = &h.app().documents[0];
+    assert!(document.open);
+    assert_eq!(document.key, expected_doc);
+    let dock = h.app().dock;
+    let expected_id = expected_doc.panel_id();
+    let order: Vec<String> = h.ui()[dock]
+        .document_order()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(order, vec![expected_id.clone()]);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(expected_id.as_str())
+    );
+
+    // Copy Key puts the record key on the clipboard.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::CopyKey,
+        node_key: "record:items:wooden_protector".to_owned(),
+    }));
+    assert_eq!(h.clipboard(), "wooden_protector");
+}
+
+#[test]
+fn recent_projects_are_capped_and_persist() {
+    let temp = TempDir::new("settings");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config");
+    let _hooks = TestHooks::set(Some(config), None);
+
+    let mut settings = Settings::default();
+    for index in 0..10 {
+        settings.add_recent(&format!("/projects/project-{index}"));
+    }
+    assert_eq!(settings.recent_projects.len(), RECENT_LIMIT);
+    assert_eq!(settings.recent_projects[0], "/projects/project-9");
+    assert_eq!(settings.recent_projects[7], "/projects/project-2");
+
+    settings.add_recent("/projects/project-5");
+    assert_eq!(settings.recent_projects.len(), RECENT_LIMIT);
+    assert_eq!(settings.recent_projects[0], "/projects/project-5");
+    assert_eq!(
+        settings
+            .recent_projects
+            .iter()
+            .filter(|entry| *entry == "/projects/project-5")
+            .count(),
+        1
+    );
+
+    settings.dock_layout = Some("(panels: [])".to_owned());
+    settings.map_view.show_iso_grid = true;
+    settings.map_view.show_specs = true;
+    settings.map_view.layers[3] = false;
+    settings.map_view.show_npcs = false;
+    settings.save().expect("save settings");
+    let loaded = Settings::load();
+    assert_eq!(loaded, settings);
+    assert!(loaded.map_view.show_iso_grid);
+    assert!(loaded.map_view.show_specs);
+    assert!(!loaded.map_view.layers[3]);
+    assert!(!loaded.map_view.show_npcs);
+}
+
+#[test]
+fn problems_incremental_edits_focus_and_goto_picker() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping problems_incremental_edits_focus_and_goto_picker: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping problems_incremental_edits_focus_and_goto_picker: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("a6-problems-goto");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_tree_test_project(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(10)),
+            "project load did not deliver a message"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "project load timed out"
+        );
+    }
+
+    // The Problems count equals validate() after load: 41 errors and 4 info.
+    let (expected, validate_us, full_validate_us, names_by_key) = {
+        let open = h.app().open.as_ref().expect("project open");
+        let refs = RefIndex::build(&open.project);
+        let start = Instant::now();
+        let expected = validate::validate(&open.project, &refs);
+        let full_validate_us = start.elapsed().as_micros();
+        let items = open.project.tables.get("items").expect("items table");
+        let mut names_by_key: Vec<(Key, String)> = Vec::new();
+        if let Some(schema) = open.project.schema("items") {
+            let name_field = schema
+                .fields
+                .iter()
+                .find(|field| field.role(&Role::Name))
+                .expect("name role");
+            for (key, record) in items {
+                if let Some(Value::Str(name)) = record.get(&name_field.name) {
+                    names_by_key.push((key.clone(), name.clone()));
+                }
+            }
+        }
+        (expected, open.validate_ms, full_validate_us, names_by_key)
+    };
+    eprintln!(
+        "full validate on test project ({} build): {} us (load measured {} ms)",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        full_validate_us,
+        validate_us
+    );
+    {
+        let app = h.app();
+        assert_eq!(
+            app.problem_state.all, expected,
+            "loaded problems match validate()"
+        );
+        assert_eq!(app.problems_list, app.problem_state.list);
+    }
+    let list = h.app().problems_list;
+    assert_eq!(h.ui()[list].len(), expected.len());
+    let columns: Vec<String> = h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    assert_eq!(columns, ["Severity", "Code", "Location", "Message"]);
+    let counts_with =
+        |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
+    assert_eq!(counts_with(Severity::Error), 41);
+    assert_eq!(counts_with(Severity::Warning), 0);
+    assert_eq!(counts_with(Severity::Info), 4);
+    eprintln!(
+        "loaded problems: {} total ({} errors, {} warnings, {} info)",
+        expected.len(),
+        counts_with(Severity::Error),
+        counts_with(Severity::Warning),
+        counts_with(Severity::Info)
+    );
+
+    // The severity filters are real toggle buttons; no "[x]" caption prefixes.
+    let (error_button, warning_button, info_button) = {
+        let state = &h.app().problem_state;
+        (state.error_button, state.warning_button, state.info_button)
+    };
+    assert_eq!(h.ui()[error_button].caption(), "Errors (41)");
+    assert_eq!(h.ui()[warning_button].caption(), "Warnings (0)");
+    assert_eq!(h.ui()[info_button].caption(), "Info (4)");
+    assert!(h.ui()[error_button].is_checked());
+    assert!(h.ui()[warning_button].is_checked());
+    assert!(h.ui()[info_button].is_checked());
+    // Snapshot the Problems panel with severity icons and pressed filter toggles.
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a8-problems.png"))
+        .expect("save Problems snapshot");
+    // Clicking a toggle hides that severity; clicking again restores it.
+    let total_rows = h.ui()[list].len();
+    h.click_widget(info_button);
+    assert!(!h.ui()[info_button].is_checked());
+    assert_eq!(h.ui()[list].len(), total_rows - 4);
+    h.click_widget(info_button);
+    assert!(h.ui()[info_button].is_checked());
+    assert_eq!(h.ui()[list].len(), total_rows);
+
+    // A map problem opens the map document now that A9 replaced the placeholder.
+    let map_row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| matches!(entry.problem.location, Location::Map { .. }))
+        .expect("a map problem in the imported test project");
+    let map_message = h.app().problem_state.view[map_row].problem.message.clone();
+    let map_location = h.app().problem_state.view[map_row].problem.location.clone();
+    h.send(Msg::Problems(ProblemsMsg::Activate(map_row)));
+    let Location::Map {
+        key: expected_map, ..
+    } = map_location
+    else {
+        unreachable!()
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Map(expected_map.clone())),
+        "activating a map problem opens its map document"
+    );
+    h.send(Msg::Problems(ProblemsMsg::ContextAction {
+        row: map_row,
+        action: ProblemAction::CopyMessage,
+    }));
+    assert_eq!(h.clipboard(), map_message);
+
+    // Find a reference field whose current key resolves to an existing record (so its
+    // "Go to" button is enabled and focusable), then set it to a dangling id through the
+    // app's normal edit Command path.
+    let (target_table, target_key, class_path, old_ref_value) = {
+        let open = h.app().open.as_ref().expect("project open");
+        let exists = |table: &str, key: &Key| match table {
+            "maps" => open.project.maps.contains_key(key),
+            "quests" => open.project.quests.contains_key(key),
+            _ => open
+                .project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(key)),
+        };
+        let mut chosen = None;
+        for (table, field_name) in [
+            ("items", "class_requirement"),
+            ("npcs", "behavior_id"),
+            ("shops", "class_requirement"),
+        ] {
+            let Some(records) = open.project.tables.get(table) else {
+                continue;
+            };
+            let path = FieldPath::new(field_name);
+            let mut keys: Vec<Key> = records.keys().cloned().collect();
+            keys.sort();
+            for key in keys {
+                let target = RecordRef::new(table, key.clone());
+                let Ok(old) = edit::value_at(&open.project, &target, &path) else {
+                    continue;
+                };
+                let Ok(Some(info)) = edit::reference_info(&open.project, &target, &path) else {
+                    continue;
+                };
+                if let (Value::Ref(RefValue::Key(ref_value)), Some(target_table)) =
+                    (&info.value, info.table.as_deref())
+                    && exists(target_table, ref_value)
+                {
+                    chosen = Some((table.to_owned(), key, path, old));
+                    break;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        chosen.expect("a record with a live reference field")
+    };
+    let target_doc = DocKey::Record {
+        table: target_table.clone(),
+        key: target_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(target_doc.clone())));
+    let (ref_focus, panel_id) = {
+        let app = h.app();
+        let document = app
+            .documents
+            .iter()
+            .find(|document| document.key == target_doc)
+            .expect("target item document");
+        let editor = document.editor.as_ref().expect("item editor");
+        let focus = match editor.fields.get(&class_path) {
+            Some(FieldBinding::Ref { field }) => field.focus,
+            other => panic!("class reference binding: {other:?}"),
+        };
+        (focus, target_doc.panel_id())
+    };
+    let before_count = h.app().problem_state.all.len();
+
+    let command = Command::SetValue {
+        target: RecordRef::new(&target_table, target_key.clone()),
+        path: class_path.clone(),
+        old: old_ref_value.clone(),
+        new: Value::Ref(RefValue::Dangling(12345)),
+    };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: target_doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    assert_eq!(
+        h.app().problem_state.all.len(),
+        before_count,
+        "validation waits for the debounce timer"
+    );
+    h.run_timers_after(Duration::from_millis(300));
+    let after_edit_count = h.app().problem_state.all.len();
+    let incremental_us = h.app().problem_state.last_incremental_us;
+    eprintln!(
+        "incremental validate per edit ({} build): {} us (problems {} -> {})",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        incremental_us,
+        before_count,
+        after_edit_count
+    );
+    let dangling_problem = Problem {
+        severity: Severity::Error,
+        code: validate::DANGLING_REF,
+        location: Location::Record {
+            table: target_table.clone(),
+            key: target_key.clone(),
+            path: class_path.clone(),
+        },
+        message: String::new(),
+    };
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let refs = RefIndex::build(&open.project);
+        let full = validate::validate(&open.project, &refs);
+        assert_eq!(
+            h.app().problem_state.all,
+            full,
+            "incremental result equals full validate()"
+        );
+        let found = full
+            .iter()
+            .find(|problem| {
+                problem.code == validate::DANGLING_REF
+                    && problem.location == dangling_problem.location
+            })
+            .expect("setting a dangling id adds dangling-ref");
+        assert!(found.message.contains("12345"));
+        assert!(h.app().problem_state.all.iter().any(|problem| {
+            problem.code == validate::DANGLING_REF && problem.location == dangling_problem.location
+        }));
+    }
+    // Status bar counts follow the updated panel.
+    let expected_summary = crate::shell::status::problem_summary(&h.app().problem_state.all);
+    let status = h.app().status;
+    assert_eq!(h.ui()[status].text(1), Some(expected_summary.as_str()));
+
+    // Double-click the dangling-ref problem row: it opens the target record document and
+    // focuses its Class requirement reference field.
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| {
+            entry.problem.code == validate::DANGLING_REF
+                && entry.problem.location == dangling_problem.location
+        })
+        .expect("dangling-ref row in the view");
+    h.render();
+    h.ui()[list].select(Some(row));
+    h.render();
+    let rect = h.widget_rect(list).expect("Problems list is visible");
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    let mut click_y = None;
+    for dy in 0..rect.height {
+        if h.ui()[list].hit_test(Point::new(40, dy), font.as_ref(), &metrics) == Some(row) {
+            click_y = Some(dy);
+            break;
+        }
+    }
+    let click_y = click_y.expect("dangling-ref row is visible after select");
+    h.double_click(Point::new(rect.x + 40, rect.y + click_y));
+    let dock = h.app().dock;
+    assert_eq!(h.ui()[dock].active_document_id(), Some(panel_id.as_str()));
+    assert!(
+        h.has_focus(ref_focus),
+        "double-clicking the problem focuses the broken reference field"
+    );
+
+    // Undo restores the reference; after the debounce the dangling-ref problem disappears.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.run_timers_after(Duration::from_millis(300));
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let refs = RefIndex::build(&open.project);
+        let full = validate::validate(&open.project, &refs);
+        assert_eq!(h.app().problem_state.all, full);
+        assert!(
+            !h.app().problem_state.all.iter().any(|problem| {
+                problem.code == validate::DANGLING_REF
+                    && problem.location == dangling_problem.location
+            }),
+            "undo removes the dangling-ref problem"
+        );
+        let target = RecordRef::new(&target_table, target_key.clone());
+        assert_eq!(
+            edit::value_at(&open.project, &target, &class_path).unwrap(),
+            old_ref_value
+        );
+    }
+
+    // Go to anything (Ctrl+,): type a known unique item name and press Enter.
+    let name_counts: BTreeMap<String, usize> = {
+        let mut counts = BTreeMap::new();
+        for (_, name) in &names_by_key {
+            *counts.entry(name.clone()).or_insert(0) += 1;
+        }
+        counts
+    };
+    let unique_item = names_by_key
+        .iter()
+        .find(|(_, name)| !name.is_empty() && name_counts.get(name) == Some(&1))
+        .cloned()
+        .expect("a unique item name");
+    let (unique_key, unique_name) = unique_item;
+    let goto_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: unique_key.clone(),
+    };
+    let entry_count = h.app().goto_state.entries.len();
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    assert!(h.app().goto_state.open, "Ctrl+, opens Go to anything");
+    let pick = h.app().goto_state.pick;
+    assert!(h.ui()[pick].is_open());
+    let mut filter_timings = Vec::new();
+    for ch in unique_name.chars() {
+        h.type_text(&ch.to_string());
+        filter_timings.push(h.app().goto_state.last_filter_us);
+    }
+    eprintln!(
+        "go-to filter per keystroke over {entry_count} entries ({} build), query {:?}: {:?} us",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        unique_name,
+        filter_timings
+    );
+    assert_eq!(h.ui()[pick].filter(), unique_name);
+    let selected_index = h.ui()[pick].selected().expect("a selected match");
+    let selected_entry = h.app().goto_state.shown[selected_index];
+    assert_eq!(h.app().goto_state.entries[selected_entry].doc, goto_doc);
+    // Wait briefly for the matched row's thumbnail so the snapshot shows the icon.
+    let thumb_deadline = Instant::now() + Duration::from_secs(10);
+    while !h.app().goto_state.pending_thumbs.is_empty() && Instant::now() < thumb_deadline {
+        if !h.wait_for_message(Duration::from_millis(200)) {
+            break;
+        }
+    }
+    h.render()
+        .save_png(&scratch.join("a6-goto.png"))
+        .expect("save Go to snapshot");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open(), "picking closes the picker");
+    assert!(!h.app().goto_state.open);
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == goto_doc)
+        .expect("picked item document opens");
+    assert!(document.open);
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(goto_doc.panel_id().as_str())
+    );
+}
+
+#[test]
+fn f5_problem_focus_switches_editor_tab_and_shows_help() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F5 problem focus test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F5 problem focus test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f5-problem-tab");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = item_for_ref_test(&project);
+    let mut record = project
+        .tables
+        .get("items")
+        .and_then(|items| items.get(&item_key))
+        .expect("item record")
+        .clone();
+    record.insert(
+        "class_requirement".to_owned(),
+        Value::Ref(RefValue::Key(Key::new("missing_class").expect("key"))),
+    );
+    project.insert_record("items", item_key.clone(), record);
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save broken project");
+    drop(project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| {
+            matches!(
+                &entry.problem.location,
+                Location::Record { table, key, path }
+                    if table == "items" && *key == item_key && path.as_str() == "class_requirement"
+            )
+        })
+        .expect("missing-ref problem on the item's class_requirement");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row)));
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    };
+    let _ = h.render();
+    let (active, field, title, body) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("item document opened by the problem");
+        let editor = document.editor.as_ref().expect("item editor");
+        let field = ref_field_binding(h.app(), &doc, &FieldPath::new("class_requirement"));
+        let (title, body) = editor.help_text();
+        (editor.active_tab_caption(), field, title, body)
+    };
+    assert_eq!(active, "General", "problem focus switches tabs");
+    assert!(h.has_focus(field.focus), "the problem field takes focus");
+    assert_eq!(title, "Class requirement");
+    assert!(
+        body.contains("Class id required") || body.contains("class id"),
+        "problem field help: {body}"
+    );
+}
+
+#[test]
+fn closing_dirty_document_prompts_cancel_no_and_yes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping closing_dirty_document_prompts_cancel_no_and_yes: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping closing_dirty_document_prompts_cancel_no_and_yes: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("a8-close");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = npc_with_drops(&initial_project).expect("a test NPC with drops");
+    let target = RecordRef::new("npcs", npc_key.clone());
+    let name_path = FieldPath::new("name");
+    let old_name = match edit::value_at(&initial_project, &target, &name_path).unwrap() {
+        Value::Str(name) => name,
+        other => panic!("npc name is a string: {other:?}"),
+    };
+    let new_name = format!("{old_name} edited");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let doc_id = doc.panel_id();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: name_path.clone(),
+        value: new_name.clone(),
+        coalesce: false,
+    }));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+
+    // Cancel keeps the dirty document open.
+    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    assert!(
+        h.find::<Button<Msg>>("Yes").is_some(),
+        "closing a dirty document asks whether to save"
+    );
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a8-close.png"))
+        .expect("save the close prompt snapshot");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(h.app().documents.iter().any(|document| document.key == doc));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &name_path).unwrap(),
+        Value::Str(new_name.clone())
+    );
+
+    // No reverts the unsaved edits and destroys the document panel.
+    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    assert!(h.find::<Button<Msg>>("Yes").is_some());
+    h.press_key(InputKey::Char('n'), Modifiers::NONE);
+    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "No closes the document"
+    );
+    assert!(h.ui()[dock].document_order().is_empty());
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &name_path).unwrap(),
+        Value::Str(old_name.clone()),
+        "No reverts the document's unsaved edits"
+    );
+    let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read saved NPC file");
+    assert!(!text.contains(&new_name), "No does not write the file");
+
+    // Reopening builds the document fresh; Yes saves and destroys the panel.
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    assert!(h.app().documents.iter().any(|document| document.key == doc));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: name_path.clone(),
+        value: new_name.clone(),
+        coalesce: false,
+    }));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    assert!(h.find::<Button<Msg>>("Yes").is_some());
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "Yes closes the document"
+    );
+    assert!(h.ui()[dock].document_order().is_empty());
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read saved NPC file");
+    assert!(text.contains(&new_name), "Yes saves the project: {text}");
+}
+
+// ---------------------------------------------------------------------------
+// M4.7 W1: shell layout, welcome page, Problems columns, dialogs, tree, tooltips
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m47_w1_welcome_open_dialog_and_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w1_welcome_open_dialog_and_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping m47_w1_welcome_open_dialog_and_screenshots: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("m47-w1-welcome");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut settings = Settings::default();
+    settings.add_recent("/projects/example/other-project");
+    settings.add_recent(&project_dir.to_string_lossy());
+    settings.save().expect("seed recent projects");
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+
+    assert!(h.app().open.is_none());
+    assert!(
+        h.app().welcome_panel.is_some(),
+        "the welcome page is shown when no project is open"
+    );
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h.widgets::<bevel::LinkLabel<Msg>>();
+    let captions: Vec<String> = links
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        captions.iter().any(|caption| caption.contains("project")),
+        "welcome page lists recent projects: {captions:?}"
+    );
+    let buttons: Vec<Handle<Button<Msg>>> = h.widgets::<Button<Msg>>();
+    let mut disabled = Vec::new();
+    for button in &buttons {
+        if !h.ui()[*button].is_enabled() {
+            disabled.push(h.ui()[*button].caption().replace('&', ""));
+        }
+    }
+    assert!(
+        disabled
+            .iter()
+            .any(|caption| caption.contains("New Project")),
+        "welcome page has a greyed New Project entry: {disabled:?}"
+    );
+    assert!(
+        disabled.iter().any(|caption| caption.contains("Import")),
+        "welcome page has a greyed Import entry: {disabled:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-welcome.png");
+
+    // Open Project dialog: Browse… uses bevel's FileDialog; recent list is populated.
+    h.send(Msg::Menu(MenuMsg::OpenProject));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().open_dialog, "Open Project dialog is open");
+    let lists: Vec<Handle<bevel::ListView<Msg>>> = h.widgets::<bevel::ListView<Msg>>();
+    assert!(
+        lists.iter().any(|list| h.ui()[*list].len() == 2),
+        "Open Project dialog lists the two recent projects"
+    );
+    save_app_screenshot(&mut h, "m47-w1-open-dialog.png");
+
+    let browse = h
+        .widgets::<Button<Msg>>()
+        .into_iter()
+        .find(|button| h.ui()[*button].caption().contains("Browse"))
+        .expect("Browse button in the Open Project dialog");
+    h.click_widget(browse);
+    let _ = h.render();
+    assert!(
+        h.app().open_file_dialog.is_some(),
+        "Browse… opens bevel's Open FileDialog"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    let _ = h.wait_for_message(Duration::from_millis(100));
+    assert!(
+        h.app().open_dialog,
+        "cancelling Browse keeps Open Project open"
+    );
+    assert!(h.app().open_file_dialog.is_none());
+
+    // Choosing eostudio.toml fills the edit with its containing project folder.
+    let manifest = project_dir.join("eostudio.toml");
+    h.send(Msg::Project(crate::msg::ProjectMsg::OpenFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: manifest.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    assert_eq!(
+        h.app().open_dialog_path.trim(),
+        project_dir.to_string_lossy(),
+        "picking eostudio.toml normalizes to the project folder"
+    );
+    let edit = h.app().open_dialog_edit.expect("dialog edit handle");
+    assert_eq!(h.ui()[edit].text(), project_dir.to_string_lossy());
+
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(!h.app().open_dialog, "Esc closes the Open Project dialog");
+
+    // Clicking a recent-project link opens that project and removes the welcome page.
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h.widgets::<bevel::LinkLabel<Msg>>();
+    let recent_link = links
+        .into_iter()
+        .find(|link| h.ui()[*link].caption().contains("m47-w1-welcome"))
+        .expect("recent project link");
+    h.click_widget(recent_link);
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "clicking a recent project opens it"
+        );
+    }
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_none());
+}
+
+#[test]
+fn m47_w1_problems_tree_tooltips_and_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w1_problems_tree_tooltips_and_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping m47_w1_problems_tree_tooltips_and_screenshots: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("m47-w1-shell");
+    let config_1600 = temp.path.join("config-1600");
+    let config_900 = temp.path.join("config-900");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config_1600).expect("create config-1600");
+    fs::create_dir_all(&config_900).expect("create config-900");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+
+    let hooks = TestHooks::set(Some(config_1600.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    // Problems dock defaults to about 120 px and the editor gets the freed height.
+    let dock = h.app().dock;
+    let layout = h.ui().dock_layout(dock).expect("dock layout");
+    assert_eq!(
+        layout.sizes.bottom,
+        crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT,
+        "default Problems dock height is ~120 px"
+    );
+    save_app_screenshot(&mut h, "m47-w1-problems-1600.png");
+
+    // Location shows the display name plus coordinates, never paths or repeated paths.
+    let view = h.app().problem_state.view.clone();
+    assert!(!view.is_empty(), "the test project has validation problems");
+    for row in view.iter() {
+        assert!(
+            !row.location.contains("maps/") && !row.location.contains("warps["),
+            "Location column is a display name, not a path: {:?}",
+            row.location
+        );
+        assert!(
+            row.location.len() < 90,
+            "Location stays compact: {:?}",
+            row.location
+        );
+    }
+    let map_row = view
+        .iter()
+        .find(|row| {
+            matches!(
+                &row.problem.location,
+                Location::Map {
+                    x: Some(_),
+                    y: Some(_),
+                    ..
+                }
+            )
+        })
+        .expect("a map problem with coordinates");
+    let Location::Map { key: map_key, .. } = &map_row.problem.location else {
+        unreachable!()
+    };
+    let map_name = crate::tooltips::display_name(&project, "maps", map_key);
+    assert!(
+        map_row.location.starts_with(&map_name) && map_row.location.ends_with(')'),
+        "map location {:?} starts with {map_name:?} and ends with coordinates",
+        map_row.location
+    );
+
+    // Hovering a Problems row shows the full location and message in its tooltip.
+    let list = h.app().problems_list;
+    let rect = h.widget_rect(list).expect("Problems list visible");
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    let mut row_point = None;
+    for dy in 0..rect.height {
+        if h.ui()[list].hit_test(Point::new(80, dy), font.as_ref(), &metrics) == Some(0) {
+            row_point = Some(Point::new(rect.x + 80, rect.y + dy));
+            break;
+        }
+    }
+    let row_point = row_point.expect("first Problems row visible");
+    h.pointer_move(row_point);
+    h.run_timers_after(Duration::from_millis(700));
+    let _ = h.render();
+    let row_tip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        row_tip.contains("Location:"),
+        "row tooltip has location: {row_tip}"
+    );
+    assert!(
+        row_tip.contains("Message:"),
+        "row tooltip has message: {row_tip}"
+    );
+    h.pointer_leave();
+    let _ = h.render();
+
+    // Item editor at 1600x900 shows the larger editor area under the 120 px dock.
+    let item_key = m47_v1_find_by_enum(&project, "items", "type", "Weapon")
+        .or_else(|| m47_v1_sorted_keys(&project, "items").first().cloned())
+        .expect("a weapon item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = m47_v1_select_tab(&mut h, &item_doc, "General");
+    let _ = h.render();
+    let editor_height = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("item editor");
+        h.widget_rect(editor.root)
+            .expect("editor root visible")
+            .height
+    };
+    assert!(
+        editor_height > 520,
+        "editor area gets the freed height: {editor_height}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-item-editor-1600.png");
+
+    // Map node tooltip: name, size, warp/NPC/item counts.
+    let map_key = find_town_map(&project).expect("a town map");
+    m47_v1_tree_set_filter(&mut h, map_key.as_str());
+    let tree = h.app().project_tree;
+    let map_node = h.ui()[tree]
+        .find(&format!("map:{}", map_key.as_str()))
+        .expect("map tree node");
+    let map_point = m47_v1_tree_point(&mut h, map_node).expect("map node visible");
+    let map_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(map_node)
+        .expect("map tooltip");
+    let map_text = map_tip.lines().join("\n");
+    assert!(map_text.contains("Size:"), "{map_text}");
+    assert!(map_text.contains("Warps:"), "{map_text}");
+    assert!(map_text.contains("NPC spawns:"), "{map_text}");
+    assert!(map_text.contains("Items:"), "{map_text}");
+    h.pointer_move(map_point);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "map tooltip is shown");
+    save_app_screenshot(&mut h, "m47-w1-map-tree-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+    m47_v1_tree_clear_filter(&mut h);
+
+    // Table node context menu: Expand all / Collapse all.
+    let table_node = h.ui()[tree].find("table:items").expect("Items table node");
+    let table_point = m47_v1_tree_point(&mut h, table_node).expect("table node visible");
+    h.right_click(table_point);
+    let _ = h.render();
+    let menu_items = h.menu_items();
+    assert!(
+        menu_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").contains("Expand all")),
+        "table context menu has Expand all: {menu_items:?}"
+    );
+    assert!(
+        menu_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").contains("Collapse all")),
+        "table context menu has Collapse all: {menu_items:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-table-context-menu.png");
+    m47_v1_close_menus(&mut h);
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::ExpandAll,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui()[tree]
+            .find("table:items")
+            .is_some_and(|node| h.ui()[tree].is_expanded(node)),
+        "Expand all opens the table"
+    );
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::CollapseAll,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(
+        !h.ui()[tree]
+            .find("table:items")
+            .is_some_and(|node| h.ui()[tree].is_expanded(node)),
+        "Collapse all closes the table"
+    );
+
+    // Item tooltip: library name instead of raw graphic id, no zero Used by line.
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let item_tip_key = f7_find_graphic_record(&project, &source, "items");
+    let item_name = f7_record_name(&project, "items", &item_tip_key);
+    let item_filter = unique_name_filter(&item_name, &goto_haystacks(&project))
+        .unwrap_or_else(|| item_tip_key.as_str().to_owned());
+    m47_v1_tree_set_filter(&mut h, &item_filter);
+    let item_node = h.ui()[tree]
+        .find(&format!("record:items:{}", item_tip_key.as_str()))
+        .expect("item tree node");
+    let item_point = m47_v1_tree_point(&mut h, item_node).expect("item node visible");
+    let item_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(item_node)
+        .expect("item tooltip");
+    let item_text = item_tip.lines().join("\n");
+    assert!(!item_text.contains("Used by: 0"), "{item_text}");
+    let graphic_line = item_tip
+        .lines()
+        .iter()
+        .find(|line| line.starts_with("Graphic:"))
+        .unwrap_or_else(|| panic!("item tooltip has a Graphic line: {item_text}"));
+    let graphic_library = graphic_line
+        .strip_prefix("Graphic:")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or("");
+    assert!(
+        !graphic_library.is_empty() && !graphic_library.chars().all(|ch| ch.is_ascii_digit()),
+        "Graphic line names its library: {graphic_line}"
+    );
+    h.pointer_move(item_point);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "item tooltip is shown");
+    save_app_screenshot(&mut h, "m47-w1-item-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+    m47_v1_tree_clear_filter(&mut h);
+
+    // NPC tooltip: quest names not raw keys, graphic library names, no zero Used by.
+    let quest_npc = project.tables.get("npcs").and_then(|npcs| {
+        m47_v1_sorted_keys(&project, "npcs")
+            .into_iter()
+            .find_map(|key| {
+                let record = npcs.get(&key)?;
+                if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == "Quest") {
+                    return None;
+                }
+                let Some(Value::Ref(RefValue::Key(quest_key))) = record.get("behavior_id") else {
+                    return None;
+                };
+                project
+                    .quests
+                    .contains_key(quest_key)
+                    .then_some((key, quest_key.clone()))
+            })
+    });
+    let npc_key = quest_npc
+        .as_ref()
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| {
+            m46_find_shop_npc(&project)
+                .or_else(|| m46_find_monster_with_drops(&project))
+                .unwrap_or_else(|| f7_find_graphic_record(&project, &source, "npcs"))
+        });
+    let npc_name = f7_record_name(&project, "npcs", &npc_key);
+    let npc_filter = unique_name_filter(&npc_name, &goto_haystacks(&project))
+        .unwrap_or_else(|| npc_key.as_str().to_owned());
+    m47_v1_tree_set_filter(&mut h, &npc_filter);
+    let npc_node = h.ui()[tree]
+        .find(&format!("record:npcs:{}", npc_key.as_str()))
+        .unwrap_or_else(|| panic!("NPC tree node for {npc_key}"));
+    let npc_point = m47_v1_tree_point(&mut h, npc_node).expect("NPC node visible");
+    let npc_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(npc_node)
+        .expect("NPC tooltip");
+    let npc_text = npc_tip.lines().join("\n");
+    assert!(!npc_text.contains("Used by: 0"), "{npc_text}");
+    assert!(!npc_text.contains("Quest: quest_"), "{npc_text}");
+    if let Some((_, quest_key)) = &quest_npc {
+        let quest_name = crate::tooltips::quest_display_name(&project, quest_key);
+        assert!(
+            npc_text.contains(&format!("Quest: {quest_name}")),
+            "NPC tooltip shows the quest's name: {npc_text}"
+        );
+    }
+    h.pointer_move(npc_point);
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "NPC tooltip is shown");
+    save_app_screenshot(&mut h, "m47-w1-npc-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+    m47_v1_tree_clear_filter(&mut h);
+
+    // Collapsing Problems frees the editor height; expanding restores it.
+    let item_editor_root = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("item editor");
+        editor.root
+    };
+    let before = h.widget_rect(item_editor_root).expect("editor root").height;
+    let collapse = h.app().problem_state.collapse_button;
+    h.click_widget(collapse);
+    let _ = h.render();
+    assert!(
+        h.app().problem_state.collapsed,
+        "Collapse collapses Problems to its title bar"
+    );
+    assert_eq!(
+        h.ui()[dock].panel_state(crate::shell::dock::PROBLEMS_ID),
+        Some(bevel::DockPanelState::Docked),
+        "the collapsed Problems dock keeps its title bar"
+    );
+    let collapsed_height = h.widget_rect(item_editor_root).expect("editor root").height;
+    assert!(
+        collapsed_height > before + 40,
+        "collapsed Problems frees editor height: {before} -> {collapsed_height}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-problems-collapsed.png");
+    h.send(Msg::Problems(ProblemsMsg::ToggleCollapsed));
+    let _ = h.render();
+    assert!(!h.app().problem_state.collapsed);
+    assert_eq!(
+        h.ui()[dock].panel_state(crate::shell::dock::PROBLEMS_ID),
+        Some(bevel::DockPanelState::Docked)
+    );
+
+    // A changed Problems height is remembered in settings and restored on startup.
+    if let Some(mut layout) = h.ui().dock_layout(dock) {
+        layout.sizes.bottom = 152;
+        h.ui().apply_dock_layout(dock, &layout);
+    }
+    h.send(Msg::Dock(crate::msg::DockMsg::LayoutChanged));
+    let _ = h.render();
+    assert_eq!(h.app().settings.problems_dock_height, Some(152));
+    assert_eq!(
+        Settings::load().problems_dock_height,
+        Some(152),
+        "Problems height persisted in settings"
+    );
+    drop(h);
+    drop(hooks);
+
+    // 900x700: Message column stays visible; Problems pane screenshot.
+    let hooks = TestHooks::set(Some(config_900), Some(project_dir));
+    let mut h = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 900, 700);
+    let _ = h.render();
+    let _ = h.render();
+    let list = h.app().problems_list;
+    let rect = h
+        .widget_rect(list)
+        .expect("Problems list visible at 900x700");
+    let columns: Vec<i32> = h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.get_width())
+        .collect();
+    assert_eq!(columns.len(), 4);
+    assert!(
+        columns.iter().sum::<i32>() <= rect.width,
+        "Problems columns fit without horizontal scrolling at 900x700: {columns:?} in {}",
+        rect.width
+    );
+    let message_start: i32 = columns[0] + columns[1] + columns[2];
+    assert!(
+        message_start + 120 < rect.width,
+        "Message column is visible at 900x700: {columns:?} in {}",
+        rect.width
+    );
+    assert!(
+        rect.height >= 48,
+        "Problems list shows about three rows: {rect:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w1-problems-900.png");
+
+    // The restored height from the other config shouldn't leak; fresh config uses 120.
+    let dock = h.app().dock;
+    let layout = h.ui().dock_layout(dock).expect("900 dock layout");
+    assert_eq!(
+        layout.sizes.bottom,
+        crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT
+    );
+    drop(h);
+    drop(hooks);
+}

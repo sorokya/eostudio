@@ -1,0 +1,2086 @@
+//! Shared test harness, fixtures and helpers for the app test modules.
+//!
+//! The old single-file suite serialised every app test with `TEST_LOCK` because
+//! two pieces of process-wide test state were global: the settings config
+//! directory (`settings::set_config_dir_for_test`) and the startup project path
+//! (`app::set_startup_path_for_test`). Both are now per-thread overrides in
+//! `settings.rs` and `app.rs`, so each libtest worker thread is isolated.
+//!
+//! Everything else is safe to run in parallel: `TempDir` names include the
+//! process id, a timestamp and an atomic counter; `save_app_screenshot` writes
+//! distinct file names into the shared scratchpad directory; and bevel's
+//! headless `Harness` creates its own renderer/GPU context (its process-wide
+//! caches are immutable `OnceLock`s or atomics). No global test lock is needed.
+//! If a future test introduces shared mutable process-wide state, add a narrow
+//! lock here instead of serialising the whole suite.
+
+pub(super) use std::collections::{BTreeMap, BTreeSet};
+pub(super) use std::fs;
+pub(super) use std::path::{Path, PathBuf};
+pub(super) use std::sync::atomic::{AtomicU64, Ordering};
+pub(super) use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub(super) use bevel::testing::Harness;
+pub(super) use bevel::{
+    Button, Canvas, ColorRole, Grid, Handle, Key as InputKey, Key as BevelKey, Label, Modifiers,
+    MouseButton, Point, ScrollBox, TextColor,
+};
+pub(super) use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
+pub(super) use eostudio_core::combat::{EquipSlot, EquipSlotKind, ItemStats, NpcStats, SpellStats};
+pub(super) use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
+pub(super) use eostudio_core::gfx_lib;
+pub(super) use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
+pub(super) use eostudio_core::index::RefIndex;
+pub(super) use eostudio_core::keys::Key;
+pub(super) use eostudio_core::project::{NativeFs, Project};
+pub(super) use eostudio_core::record::{Record, RefValue, Value, record_to_toml};
+pub(super) use eostudio_core::schema::{FieldType, Role, Schema};
+pub(super) use eostudio_core::validate::{self, Location, Problem, Severity};
+pub(super) use eostudio_formats::client::{self, ClientFile};
+pub(super) use eostudio_formats::vanilla::{self, VanillaFile};
+pub(super) use eostudio_render::{BitmapRef, BitmapSource, Blend, Clock, Direction};
+
+pub(super) use crate::app::{App, set_startup_path_for_test};
+pub(super) use crate::documents::{DocKey, document_title};
+pub(super) use crate::editor::preview::RecordPreview;
+pub(super) use crate::editor::record::FieldBinding;
+pub(super) use crate::editor::ref_field::RefField;
+pub(super) use crate::map_doc::{self, LayerGroup};
+pub(super) use crate::msg::{
+    CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, FormulaPick, GfxMsg, HelpMsg, MapMsg, MenuMsg,
+    Msg, PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, SimMsg, TreeAction, TreeMsg,
+    ViewMsg,
+};
+pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
+
+pub(super) static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+pub(super) struct TempDir {
+    pub(super) path: PathBuf,
+}
+
+impl TempDir {
+    pub(super) fn new(label: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let counter = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "eostudio-a1-{label}-{}-{nanos}-{counter}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("create temp test directory");
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Restores the test hooks when a test ends, even on panic.
+pub(super) struct TestHooks;
+
+impl TestHooks {
+    pub(super) fn set(config_dir: Option<PathBuf>, startup_path: Option<PathBuf>) -> Self {
+        settings::set_config_dir_for_test(config_dir);
+        set_startup_path_for_test(startup_path);
+        Self
+    }
+}
+
+impl Drop for TestHooks {
+    fn drop(&mut self) {
+        settings::set_config_dir_for_test(None);
+        set_startup_path_for_test(None);
+    }
+}
+
+pub(super) fn read_tree(root: &Path) -> Vec<VanillaFile> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<VanillaFile>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .expect("read directory")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("path is under the root")
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let bytes = fs::read(&path).expect("read test data file");
+                out.push(VanillaFile {
+                    path: relative,
+                    bytes,
+                });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort_by(|left, right| left.path.cmp(&right.path));
+    out
+}
+
+pub(super) fn import_test_project(server: &Path, project_dir: &Path) {
+    let files = read_tree(server);
+    let mut project =
+        Project::from_preset("0.0.28", "A1 Test Project", "0.0.28").expect("create preset");
+    vanilla::import(&files, &mut project).expect("import vanilla server test data");
+    let root = project_dir.to_string_lossy().into_owned();
+    project
+        .save(&NativeFs, &root)
+        .expect("save imported project");
+}
+
+pub(super) fn read_client_tree(root: &Path) -> Vec<ClientFile> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<ClientFile>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .expect("read directory")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("path is under the root")
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let bytes = fs::read(&path).expect("read test client file");
+                out.push(ClientFile {
+                    path: relative,
+                    bytes,
+                });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort_by(|left, right| left.path.cmp(&right.path));
+    out
+}
+
+pub(super) fn import_tree_test_project(server: &Path, client_dir: &Path, project_dir: &Path) {
+    let vanillas = read_tree(server);
+    let clients = read_client_tree(client_dir);
+    let mut project =
+        Project::from_preset("0.0.28", "A3 Tree Test Project", "0.0.28").expect("create preset");
+    vanilla::import(&vanillas, &mut project).expect("import vanilla server test data");
+    client::import(&clients, &mut project).expect("import vanilla client test data");
+    let root = project_dir.to_string_lossy().into_owned();
+    project
+        .save(&NativeFs, &root)
+        .expect("save imported project");
+}
+
+pub(super) fn first_item_rows(project: &Project, count: usize) -> Vec<(String, String)> {
+    let schema = project.schema("items").expect("items schema");
+    let name_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .expect("items name role");
+    let lock = project.lock.table("items").expect("items id lock");
+    let mut records: Vec<(u32, String, String)> = project
+        .tables
+        .get("items")
+        .expect("items table")
+        .iter()
+        .map(|(key, record)| {
+            let id = lock.id_of(key).expect("item has a locked id");
+            let name = match record.get(&name_field.name) {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            (id, name, format!("#{id}"))
+        })
+        .collect();
+    records.sort_by_key(|(id, _, _)| *id);
+    records
+        .into_iter()
+        .take(count)
+        .map(|(_, caption, detail)| (caption, detail))
+        .collect()
+}
+
+pub(super) fn first_record_with_name(project: &Project) -> (String, Key, String) {
+    for (table, records) in &project.tables {
+        let Some(schema) = project.schema(table) else {
+            continue;
+        };
+        let Some(name_field) = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&eostudio_core::schema::Role::Name))
+        else {
+            continue;
+        };
+        for (key, record) in records {
+            if let Some(eostudio_core::record::Value::Str(name)) = record.get(&name_field.name)
+                && !name.is_empty()
+            {
+                return (table.clone(), key.clone(), name.clone());
+            }
+        }
+    }
+    panic!("the imported test project has no named record");
+}
+
+pub(super) fn import_test_project_with_client(
+    server: &Path,
+    client_dir: &Path,
+    project_dir: &Path,
+) -> Project {
+    let files = read_tree(server);
+    let mut project =
+        Project::from_preset("0.0.28", "A4 Test Project", "0.0.28").expect("create preset");
+    vanilla::import(&files, &mut project).expect("import vanilla server test data");
+    let client_files: Vec<ClientFile> = read_tree(client_dir)
+        .into_iter()
+        .map(|file| ClientFile {
+            path: file.path,
+            bytes: file.bytes,
+        })
+        .collect();
+    client::import(&client_files, &mut project).expect("import vanilla client test data");
+    let root = project_dir.to_string_lossy().into_owned();
+    project
+        .save(&NativeFs, &root)
+        .expect("save imported project");
+    project
+}
+
+pub(super) fn tree_contents(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    read_tree(root)
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect()
+}
+
+pub(super) fn npc_with_drops(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let drop_records = project.attached.get("drops")?;
+    for key in npcs.keys() {
+        let has_drops = drop_records
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("drops"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        if has_drops {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+pub(super) fn goto_haystacks(project: &Project) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    for (table, records) in &project.tables {
+        let schema = project.schema(table);
+        let name_field = schema
+            .and_then(|schema| schema.fields.iter().find(|field| field.role(&Role::Name)))
+            .map(|field| field.name.clone());
+        let lock = project.lock.table(table);
+        for (key, record) in records {
+            let name = name_field
+                .as_ref()
+                .and_then(|field| record.get(field))
+                .and_then(|value| match value {
+                    Value::Str(name) if !name.trim().is_empty() => Some(name.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| key.as_str().to_owned());
+            let mut haystacks = vec![name.to_lowercase(), key.as_str().to_lowercase()];
+            if let Some(id) = lock.as_ref().and_then(|lock| lock.id_of(key)) {
+                haystacks.push(id.to_string());
+                haystacks.push(format!("#{id}"));
+            }
+            out.push(haystacks);
+        }
+    }
+    let lock = project.lock.table("maps");
+    for (key, map) in &project.maps {
+        let trimmed = map.header.name.trim();
+        let name = if trimmed.is_empty() {
+            key.as_str().to_owned()
+        } else {
+            trimmed.to_owned()
+        };
+        let mut haystacks = vec![name.to_lowercase(), key.as_str().to_lowercase()];
+        if let Some(id) = lock.as_ref().and_then(|lock| lock.id_of(key)) {
+            haystacks.push(id.to_string());
+            haystacks.push(format!("#{id}"));
+        }
+        out.push(haystacks);
+    }
+    out
+}
+
+pub(super) fn unique_name_filter(name: &str, haystacks: &[Vec<String>]) -> Option<String> {
+    let chars: Vec<char> = name.trim().chars().collect();
+    for length in 1..=chars.len() {
+        let candidate: String = chars[..length].iter().collect::<String>().to_lowercase();
+        let matches = haystacks
+            .iter()
+            .filter(|entry| entry.iter().any(|text| text.contains(&candidate)))
+            .count();
+        if matches == 1 {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub(super) fn npc_with_drops_and_goto_filter(project: &Project) -> Option<(Key, String, String)> {
+    let npcs = project.tables.get("npcs")?;
+    let drop_records = project.attached.get("drops")?;
+    let schema = project.schema("npcs")?;
+    let name_field = schema.fields.iter().find(|field| field.role(&Role::Name))?;
+    let haystacks = goto_haystacks(project);
+    for (key, record) in npcs {
+        let has_drops = drop_records
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("drops"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        if !has_drops {
+            continue;
+        }
+        let Some(Value::Str(name)) = record.get(&name_field.name) else {
+            continue;
+        };
+        if name.trim().is_empty() {
+            continue;
+        }
+        if let Some(filter) = unique_name_filter(name, &haystacks) {
+            return Some((key.clone(), name.clone(), filter));
+        }
+    }
+    None
+}
+
+pub(super) fn scroll_field_into_view(
+    h: &mut Harness<App>,
+    scroll: bevel::Handle<ScrollBox>,
+    target: bevel::Handle<Canvas<Msg>>,
+) {
+    let (scroll_rect, target_rect) = {
+        let Some(scroll_rect) = h.widget_rect(scroll) else {
+            return;
+        };
+        let Some(target_rect) = h.widget_rect(target) else {
+            return;
+        };
+        (scroll_rect, target_rect)
+    };
+    let current = h.ui()[scroll].position().y;
+    let new_y = current + (target_rect.y - scroll_rect.y) - 8;
+    h.ui()[scroll].scroll_to(Point::new(0, new_y.max(0)));
+    let _ = h.render();
+}
+
+pub(super) fn select_doc_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) {
+    let index = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("open record editor");
+        editor
+            .tab_captions()
+            .iter()
+            .position(|tab| tab == caption)
+            .unwrap_or_else(|| panic!("tab {caption:?} exists"))
+    };
+    h.send(Msg::Editor(EditorMsg::TabSelected {
+        doc: doc.clone(),
+        index,
+    }));
+    let _ = h.render();
+}
+
+/// Moves the user keyboard focus with Tab until `widget` has it (no timers involved).
+pub(super) fn focus_with_tab<W: bevel::Widget<Msg>>(h: &mut Harness<App>, widget: Handle<W>) {
+    let mut tabs = 0;
+    while !h.has_focus(widget) && tabs < 200 {
+        h.press_key(BevelKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(
+        h.has_focus(widget),
+        "Tab should reach the widget (stopped after {tabs} tabs)"
+    );
+}
+
+pub(super) fn doc_tab_scroll(
+    h: &Harness<App>,
+    doc: &DocKey,
+    caption: &str,
+) -> bevel::Handle<ScrollBox> {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.tab_scroll(caption))
+        .unwrap_or_else(|| panic!("tab {caption:?} scroll"))
+}
+
+pub(super) fn ref_field_binding(app: &App, doc: &DocKey, path: &FieldPath) -> RefField {
+    let document = app
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .expect("open document");
+    let editor = document.editor.as_ref().expect("record editor");
+    match editor.fields.get(path) {
+        Some(FieldBinding::Ref { field }) => field.clone(),
+        other => panic!("expected ref binding at {path}: {other:?}"),
+    }
+}
+
+pub(super) fn class_names_by_id(project: &Project) -> Vec<(Key, String)> {
+    let Some(classes) = project.tables.get("classes") else {
+        return Vec::new();
+    };
+    let Some(lock) = project.lock.table("classes") else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(Option<u32>, Key, String)> = classes
+        .iter()
+        .map(|(key, record)| {
+            let name = match record.get("name") {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            (lock.id_of(key), key.clone(), name)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.0
+            .unwrap_or(u32::MAX)
+            .cmp(&right.0.unwrap_or(u32::MAX))
+            .then_with(|| left.1.as_str().cmp(right.1.as_str()))
+    });
+    rows.into_iter().map(|(_, key, name)| (key, name)).collect()
+}
+
+pub(super) fn unique_class_target(project: &Project) -> (Key, String, usize) {
+    let classes = class_names_by_id(project);
+    for (index, (key, name)) in classes.iter().enumerate() {
+        let lower = name.to_lowercase();
+        if lower.chars().count() >= 2
+            && classes
+                .iter()
+                .filter(|(_, other)| other.to_lowercase().contains(&lower))
+                .count()
+                == 1
+        {
+            return (key.clone(), name.clone(), index + 1);
+        }
+    }
+    let (key, name) = classes
+        .into_iter()
+        .next()
+        .expect("the test data has classes");
+    (key, name, 1)
+}
+
+pub(super) fn item_for_ref_test(project: &Project) -> Key {
+    let items = project.tables.get("items").expect("items table");
+    let classes = project.tables.get("classes").expect("classes table");
+    for (key, record) in items {
+        if let Some(Value::Ref(RefValue::Key(target))) = record.get("class_requirement")
+            && classes.contains_key(target)
+            && matches!(record.get("name"), Some(Value::Str(name)) if !name.trim().is_empty())
+        {
+            return key.clone();
+        }
+    }
+    items
+        .iter()
+        .find(|(_, record)| matches!(record.get("name"), Some(Value::Str(name)) if !name.trim().is_empty()))
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| items.keys().next().expect("the test data has items").clone())
+}
+
+pub(super) fn records_by_id(project: &Project, table: &str) -> Vec<(Key, String)> {
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let lock = project.lock.table(table);
+    let mut rows: Vec<(Option<u32>, Key, String)> = records
+        .iter()
+        .map(|(key, record)| {
+            let name = match project
+                .schema(table)
+                .and_then(|schema| schema.fields.iter().find(|field| field.role(&Role::Name)))
+                .and_then(|field| record.get(&field.name))
+            {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            let id = lock.and_then(|lock| lock.id_of(key));
+            (id, key.clone(), name)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.0
+            .unwrap_or(u32::MAX)
+            .cmp(&right.0.unwrap_or(u32::MAX))
+            .then_with(|| left.1.as_str().cmp(right.1.as_str()))
+    });
+    rows.into_iter().map(|(_, key, name)| (key, name)).collect()
+}
+
+pub(super) fn npc_graphic_for(project: &Project, key: &Key) -> Option<i64> {
+    let schema = project.schema("npcs")?;
+    let field = schema.fields.iter().find(|field| {
+        field
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx021"))
+    })?;
+    let record = project.tables.get("npcs")?.get(key)?;
+    match record.get(&field.name) {
+        Some(Value::Int(graphic)) => Some(*graphic),
+        _ => None,
+    }
+}
+
+pub(super) fn npc_sprite_visible(
+    source: &crate::bitmap_source::AppBitmapSource,
+    project: &Project,
+    key: &Key,
+) -> bool {
+    let Some(graphic) = npc_graphic_for(project, key) else {
+        return false;
+    };
+    let scene = eostudio_render::ActorPreview::new(150, 150).npc_scene(
+        graphic,
+        Direction::Down,
+        eostudio_render::NpcAction::Stand,
+        0,
+        None,
+        source,
+    );
+    !scene.sprites.is_empty()
+        && scene.sprites.iter().any(|sprite| {
+            source.pixels(sprite.src).is_some_and(|image| {
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+            })
+        })
+}
+
+pub(super) fn npc_preview_state(h: &mut Harness<App>, doc: &DocKey) -> (usize, bool) {
+    let viewport = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("NPC editor");
+        let Some(RecordPreview::Npc(preview)) = editor.preview.as_ref() else {
+            panic!("NPC preview");
+        };
+        preview.viewport
+    };
+    let scene = h.ui()[viewport].renderer().scene().clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let visible = scene.sprites.iter().any(|sprite| {
+        source.pixels(sprite.src).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        })
+    });
+    (scene.sprites.len(), visible)
+}
+
+pub(super) fn drop_item_icon_keys(project: &Project, target: &RecordRef) -> Vec<Option<ThumbKey>> {
+    let rows = match edit::value_at(project, target, &FieldPath::new("drops[0].drops")) {
+        Ok(Value::List(rows)) => rows,
+        _ => Vec::new(),
+    };
+    rows.iter()
+        .map(|row| {
+            let Value::Struct(record) = row else {
+                return None;
+            };
+            let Some(Value::Ref(RefValue::Key(key))) = record.get("item_id") else {
+                return None;
+            };
+            let record = project.tables.get("items")?.get(key)?;
+            record_icon(project, "items", record).map(|mut icon| {
+                icon.size = ThumbSize::Small16;
+                icon
+            })
+        })
+        .collect()
+}
+
+pub(super) fn unique_item_picker_target(project: &Project, current: &Key) -> PickerTarget {
+    let items = project.tables.get("items").expect("items table");
+    let lock = project.lock.table("items");
+    let mut rows: Vec<(Key, String, String, Option<u32>)> = items
+        .iter()
+        .map(|(key, record)| {
+            let name = match record.get("name") {
+                Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                _ => key.as_str().to_owned(),
+            };
+            let id = lock.as_ref().and_then(|lock| lock.id_of(key));
+            let detail = match id {
+                Some(id) => format!("#{id} \u{00b7} {key}"),
+                None => key.as_str().to_owned(),
+            };
+            let combined = format!("{name} {detail}").to_lowercase();
+            (key.clone(), name, combined, id)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.3
+            .unwrap_or(u32::MAX)
+            .cmp(&right.3.unwrap_or(u32::MAX))
+            .then_with(|| left.0.as_str().cmp(right.0.as_str()))
+    });
+    let mut haystacks: Vec<String> = rows
+        .iter()
+        .map(|(_, _, combined, _)| combined.clone())
+        .collect();
+    haystacks.push("(none)".to_owned());
+    for (key, name, combined, _) in &rows {
+        if key == current {
+            continue;
+        }
+        let trimmed = name.trim();
+        if trimmed.is_empty() || !combined.contains(&trimmed.to_lowercase()) {
+            continue;
+        }
+        let chars: Vec<char> = trimmed.chars().collect();
+        for length in 1..=chars.len() {
+            let candidate: String = chars[..length].iter().collect::<String>().to_lowercase();
+            let count = haystacks
+                .iter()
+                .filter(|hay| hay.contains(&candidate))
+                .count();
+            if count == 1 {
+                return PickerTarget {
+                    key: key.clone(),
+                    name: name.clone(),
+                    filter: candidate,
+                };
+            }
+        }
+    }
+    panic!("the test project has no item with a unique picker filter besides {current}");
+}
+
+pub(super) fn wait_for_grid_icons(
+    h: &mut Harness<App>,
+    grid: Handle<Grid<Msg>>,
+    keys: &[Option<ThumbKey>],
+) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut ready = true;
+        for (row, key) in keys.iter().enumerate() {
+            let Some(key) = key else {
+                continue;
+            };
+            let cached = h
+                .app()
+                .ref_ui
+                .service
+                .as_ref()
+                .and_then(|service| service.get(key));
+            let cell = h.ui()[grid].cell_image(row, 0).cloned();
+            if !matches!((cached, cell), (Some(cached), Some(cell)) if cached == cell) {
+                ready = false;
+                break;
+            }
+        }
+        if ready {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the grid's item thumbnails"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(200));
+    }
+}
+
+pub(super) struct PickerTarget {
+    pub(super) key: Key,
+    pub(super) name: String,
+    pub(super) filter: String,
+}
+
+// ---------------------------------------------------------------------------
+// M4 A9: map document, map previews and record previews
+// ---------------------------------------------------------------------------
+
+pub(super) fn find_map_with_ground(project: &Project) -> Option<Key> {
+    let mut best: Option<(usize, Key)> = None;
+    for (key, map) in &project.maps {
+        let ground = map
+            .graphic_layers
+            .first()
+            .map(|layer| layer.rows.iter().map(|row| row.tiles.len()).sum::<usize>())
+            .unwrap_or(0);
+        let score = ground + map.header.fill_tile.max(0) as usize;
+        if score > 0 && best.as_ref().is_none_or(|(old, _)| score > *old) {
+            best = Some((score, key.clone()));
+        }
+    }
+    best.map(|(_, key)| key)
+}
+
+pub(super) fn find_town_map(project: &Project) -> Option<Key> {
+    let mut best: Option<(bool, usize, Key)> = None;
+    for (key, map) in &project.maps {
+        let warps: usize = map.warp_rows.iter().map(|row| row.tiles.len()).sum();
+        let score = warps * 4 + map.signs.len() * 3 + map.npcs.len() + map.items.len();
+        let preferred = map.header.name.trim().eq_ignore_ascii_case("Aeven");
+        if score > 0
+            && best
+                .as_ref()
+                .is_none_or(|(old_pref, old_score, _)| (preferred, score) > (*old_pref, *old_score))
+        {
+            best = Some((preferred, score, key.clone()));
+        }
+    }
+    best.map(|(_, _, key)| key)
+}
+
+pub(super) type WarpCandidate = (Key, (i32, i32), Key, (i32, i32));
+
+pub(super) fn find_visible_warp(project: &Project) -> Option<WarpCandidate> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    let mut fallback = None;
+    for key in keys {
+        let map = &project.maps[key];
+        for row in &map.warp_rows {
+            for tile in &row.tiles {
+                let RefValue::Key(dest) = &tile.warp.destination_map else {
+                    continue;
+                };
+                if !project.maps.contains_key(dest) {
+                    continue;
+                }
+                let dest_tile = (tile.warp.destination_x, tile.warp.destination_y);
+                if fallback.is_none() {
+                    fallback = Some((key.clone(), (tile.x, row.y), dest.clone(), dest_tile));
+                }
+                if dest == key {
+                    continue;
+                }
+                let center = eostudio_render::map::default_view_center(map);
+                let (origin_x, origin_y) = eostudio_render::tile_to_view(center, (tile.x, row.y));
+                let sx = origin_x + 32;
+                let sy = origin_y + 16;
+                if (40..580).contains(&sx) && (30..270).contains(&sy) {
+                    return Some((key.clone(), (tile.x, row.y), dest.clone(), dest_tile));
+                }
+            }
+        }
+    }
+    fallback
+}
+
+pub(super) fn find_visible_spawn(project: &Project) -> Option<(Key, (i32, i32), Key)> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    let mut fallback = None;
+    for key in keys {
+        let map = &project.maps[key];
+        for spawn in &map.npcs {
+            let RefValue::Key(npc_key) = &spawn.npc else {
+                continue;
+            };
+            if !project
+                .tables
+                .get("npcs")
+                .is_some_and(|npcs| npcs.contains_key(npc_key))
+            {
+                continue;
+            }
+            let tile = (spawn.x, spawn.y);
+            if fallback.is_none() {
+                fallback = Some((key.clone(), tile, npc_key.clone()));
+            }
+            let center = eostudio_render::map::default_view_center(map);
+            let (origin_x, origin_y) = eostudio_render::tile_to_view(center, tile);
+            let sx = origin_x + 32;
+            let sy = origin_y + 16;
+            if (40..580).contains(&sx) && (30..270).contains(&sy) {
+                return Some((key.clone(), tile, npc_key.clone()));
+            }
+        }
+    }
+    fallback
+}
+
+pub(super) fn scan_npc_with_graphic(project: &Project) -> Option<(Key, i64)> {
+    let schema = project.schema("npcs")?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx021"))
+        })?
+        .name
+        .clone();
+    let mut keys: Vec<&Key> = project.tables.get("npcs")?.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    for key in keys {
+        let record = project.tables.get("npcs")?.get(key)?;
+        if let Some(Value::Int(graphic)) = record.get(&field)
+            && (1..=240).contains(graphic)
+        {
+            return Some((key.clone(), *graphic));
+        }
+    }
+    None
+}
+
+pub(super) fn scan_equipment_item(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+) -> Option<Key> {
+    let schema = project.schema("items")?;
+    let mut keys: Vec<&Key> = project.tables.get("items")?.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    for key in keys {
+        let record = project.tables.get("items")?.get(key)?;
+        let Some(slot) = project
+            .item_paperdoll(record)
+            .and_then(eostudio_render::EquipSlot::from_sheet_kind)
+        else {
+            continue;
+        };
+        let Some(doll) = eostudio_render::doll_from_item(record, schema, slot) else {
+            continue;
+        };
+        let mut equipment = eostudio_render::Equipment::none();
+        match doll.slot {
+            Some(eostudio_render::EquipSlot::Weapon) => equipment.weapon = Some(doll),
+            Some(eostudio_render::EquipSlot::Shield) => equipment.shield = Some(doll),
+            Some(eostudio_render::EquipSlot::Armor) => equipment.armor = Some(doll),
+            Some(eostudio_render::EquipSlot::Hat) => equipment.hat = Some(doll),
+            Some(eostudio_render::EquipSlot::Boots) => equipment.boots = Some(doll),
+            None => {}
+        }
+        let sprites = eostudio_render::character_sprites(
+            eostudio_render::Appearance::default(),
+            equipment,
+            eostudio_render::Direction::Down,
+            eostudio_render::CharacterAction::Stand,
+            0,
+            (0, 0),
+        );
+        if sprites
+            .iter()
+            .any(|sprite| source.size(sprite.src).is_some())
+        {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+pub(super) fn scan_spell_with_effect(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+) -> Option<Key> {
+    let schema = project.schema("spells")?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx024"))
+        })?
+        .name
+        .clone();
+    let mut keys: Vec<&Key> = project.tables.get("spells")?.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    for key in keys {
+        let record = project.tables.get("spells")?.get(key)?;
+        if let Some(Value::Int(graphic)) = record.get(&field)
+            && (1..=34).contains(graphic)
+        {
+            let scene =
+                eostudio_render::effects::effect_preview_scene(*graphic, 0, 220, 200, source);
+            if scene
+                .sprites
+                .iter()
+                .any(|sprite| source.size(sprite.src).is_some())
+            {
+                return Some(key.clone());
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn find_stacked_spawn_tile(project: &Project) -> Option<(Key, (i32, i32), usize)> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    let mut best: Option<(Key, (i32, i32), usize)> = None;
+    for key in keys {
+        let map = &project.maps[key];
+        let mut counts: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+        for spawn in &map.npcs {
+            *counts.entry((spawn.x, spawn.y)).or_insert(0) += 1;
+        }
+        for (tile, count) in counts {
+            if count >= 3 && best.as_ref().is_none_or(|(_, _, old)| count > *old) {
+                best = Some((key.clone(), tile, count));
+            }
+        }
+    }
+    best
+}
+
+pub(super) fn find_chest_object_tile(project: &Project) -> Option<(Key, (i32, i32), i32)> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let map = &project.maps[key];
+        for row in &map.tile_spec_rows {
+            for tile in &row.tiles {
+                if tile.tile_spec != 9 {
+                    continue;
+                }
+                let graphic = map.graphic_layers[1]
+                    .rows
+                    .iter()
+                    .find(|graphic_row| graphic_row.y == row.y)
+                    .and_then(|graphic_row| {
+                        graphic_row
+                            .tiles
+                            .iter()
+                            .find(|entry| entry.x == tile.x)
+                            .map(|entry| entry.graphic)
+                    })
+                    .unwrap_or(0);
+                if graphic > 0 {
+                    return Some((key.clone(), (tile.x, row.y), graphic));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Saves the app render to `<scratchpad>/<name>.png` for review.
+///
+/// Add new app tests to the matching area module under `crates/eostudio/src/tests/`
+/// (for example `maps.rs`, `npcs.rs`, `schema_driven_m49.rs`), never to the old
+/// single file, and keep screenshot names unique because tests run in parallel.
+pub(super) fn save_app_screenshot(h: &mut Harness<App>, name: &str) {
+    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(dir).expect("create scratchpad directory");
+    h.render()
+        .save_png(&dir.join(name))
+        .unwrap_or_else(|error| panic!("save {name}: {error}"));
+}
+
+pub(super) fn h_rect(
+    h: &Harness<App>,
+    viewport: Handle<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>,
+) -> bevel::Rect {
+    h.widget_rect(viewport).expect("map viewport visible")
+}
+
+pub(super) fn doc_index(h: &Harness<App>, doc: &DocKey) -> usize {
+    h.app()
+        .documents
+        .iter()
+        .position(|document| &document.key == doc)
+        .expect("document open")
+}
+
+pub(super) fn f7_record_name(project: &Project, table: &str, key: &Key) -> String {
+    let Some(schema) = project.schema(table) else {
+        return key.as_str().to_owned();
+    };
+    let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name)) else {
+        return key.as_str().to_owned();
+    };
+    let Some(record) = project.tables.get(table).and_then(|table| table.get(key)) else {
+        return key.as_str().to_owned();
+    };
+    match record.get(&field.name) {
+        Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+        _ => key.as_str().to_owned(),
+    }
+}
+
+pub(super) fn f7_find_graphic_record(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    table: &str,
+) -> Key {
+    let records = project.tables.get(table).expect("record table");
+    let mut keys: Vec<&Key> = records.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    keys.into_iter()
+        .find(|key| {
+            let Some(spec) = crate::tooltips::record_image_spec(project, source, table, key) else {
+                return false;
+            };
+            source.pixels(spec.bitmap).is_some_and(|image| {
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+            })
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("a {table} record with a visible graphic"))
+}
+
+pub(super) fn f7_tree_node_point(
+    h: &mut Harness<App>,
+    tree: Handle<bevel::TreeView<Msg>>,
+    target: bevel::NodeId,
+) -> Point {
+    let rect = h.widget_rect(tree).expect("project tree visible");
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (0..rect.width).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Point::new(rect.x + x, rect.y + y);
+            }
+        }
+    }
+    panic!("tree node is not visible in the tree viewport");
+}
+
+pub(super) fn f7_hover_tree_record(
+    h: &mut Harness<App>,
+    project: &Project,
+    table: &str,
+    key: &Key,
+) -> (bevel::NodeId, Point) {
+    let name = f7_record_name(project, table, key);
+    let haystacks = goto_haystacks(project);
+    let filter = unique_name_filter(&name, &haystacks).unwrap_or_else(|| key.as_str().to_owned());
+    h.send(Msg::Tree(TreeMsg::FilterChanged(filter)));
+    let tree = h.app().project_tree;
+    let node_key = format!("record:{table}:{}", key.as_str());
+    let node = h.ui()[tree]
+        .find(&node_key)
+        .unwrap_or_else(|| panic!("tree row for {node_key} after filtering"));
+    let point = f7_tree_node_point(h, tree, node);
+    (node, point)
+}
+
+pub(super) fn picker_used_signature(h: &mut Harness<App>, picker_used: Handle<Label>) -> String {
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h
+        .app()
+        .gfx_picker
+        .as_ref()
+        .expect("picker open")
+        .usage_links
+        .clone();
+    let captions: Vec<String> = links
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    format!("{}|{}", h.ui()[picker_used].caption(), captions.join("|"))
+}
+
+pub(super) fn m46_find_shop_npc(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let mut keys: Vec<&Key> = npcs.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &npcs[key];
+        if !matches!(record.get("type"), Some(Value::Enum(value)) if value == "Shop") {
+            continue;
+        }
+        if let Some(Value::Ref(RefValue::Key(shop_key))) = record.get("behavior_id")
+            && project
+                .tables
+                .get("shops")
+                .is_some_and(|shops| shops.contains_key(shop_key))
+        {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+pub(super) fn m46_find_monster_with_drops(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let drops = project.attached.get("drops")?;
+    let mut keys: Vec<&Key> = npcs.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &npcs[key];
+        let combat = matches!(
+            record.get("type"),
+            Some(Value::Enum(value))
+                if matches!(
+                    value.as_str(),
+                    "Passive" | "Aggressive" | "Reserved3" | "Reserved4" | "Reserved5"
+                )
+        );
+        if !combat {
+            continue;
+        }
+        let has_drops = drops.get(key).into_iter().flatten().any(
+            |record| matches!(record.get("drops"), Some(Value::List(rows)) if !rows.is_empty()),
+        );
+        if has_drops {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+pub(super) fn m46_find_heal_spell(project: &Project) -> Option<Key> {
+    let spells = project.tables.get("spells")?;
+    let mut keys: Vec<&Key> = spells.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    keys.into_iter()
+        .find(|key| {
+            let record = &spells[*key];
+            matches!(record.get("type"), Some(Value::Enum(value)) if value == "Heal")
+                && matches!(record.get("hp_heal"), Some(Value::Int(value)) if *value > 0)
+        })
+        .cloned()
+}
+
+pub(super) fn m46_show_tooltip(
+    h: &mut Harness<App>,
+    project: &Project,
+    table: &str,
+    key: &Key,
+) -> Vec<String> {
+    let (node, point) = f7_hover_tree_record(h, project, table, key);
+    let tip = h
+        .app()
+        .tree
+        .tooltip_for_node(node)
+        .expect("tree tooltip content");
+    let lines = tip.lines().to_vec();
+    h.pointer_move(point);
+    h.run_timers_after(Duration::from_millis(700));
+    assert!(h.ui().has_tooltip(), "tooltip shown for {table}/{key}");
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(lines.join("\n").as_str()),
+        "hovered tooltip text for {table}/{key}"
+    );
+    lines
+}
+
+pub(super) fn g1_import_project(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, std::sync::Arc<Project>)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    Some((h, temp, hooks, project))
+}
+
+pub(super) fn g1_character_pixels(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    ground: Option<BitmapRef>,
+    width: u32,
+    height: u32,
+) -> Vec<(u32, u32)> {
+    let stage_scene =
+        crate::iso_stage::iso_stage(source, ground, width as i32, height as i32).scene;
+    let full = eostudio_render::rasterise(
+        scene,
+        source,
+        width,
+        height,
+        eostudio_render::Camera::identity(),
+    );
+    let base = eostudio_render::rasterise(
+        &stage_scene,
+        source,
+        width,
+        height,
+        eostudio_render::Camera::identity(),
+    );
+    let mut pixels = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
+            if full.pixels[at..at + 4] != base.pixels[at..at + 4] {
+                pixels.push((x, y));
+            }
+        }
+    }
+    pixels
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CentreTileAnchor {
+    /// Characters and NPCs stand on the tile, feet at the bottom of their art.
+    Feet,
+    /// Ground items are drawn centred on the tile diamond.
+    Centred,
+}
+
+pub(super) fn assert_character_on_centre_tile(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    ground: Option<BitmapRef>,
+    width: u32,
+    height: u32,
+    anchor_kind: CentreTileAnchor,
+    label: &str,
+) {
+    let pixels = g1_character_pixels(scene, source, ground, width, height);
+    assert!(!pixels.is_empty(), "{label}: preview has character pixels");
+    let min_x = pixels.iter().map(|(x, _)| *x).min().unwrap();
+    let max_x = pixels.iter().map(|(x, _)| *x).max().unwrap();
+    let min_y = pixels.iter().map(|(_, y)| *y).min().unwrap();
+    let max_y = pixels.iter().map(|(_, y)| *y).max().unwrap();
+    let anchor = crate::iso_stage::stage_anchor(width as i32, height as i32);
+    let centre = (anchor.0 + 32, anchor.1 + 16);
+    let mid_x = (min_x + max_x) as f32 / 2.0;
+    let mid_y = (min_y + max_y) as f32 / 2.0;
+    match anchor_kind {
+        CentreTileAnchor::Feet => {
+            let lowest: Vec<u32> = pixels
+                .iter()
+                .filter(|(_, y)| *y == max_y)
+                .map(|(x, _)| *x)
+                .collect();
+            let feet_min = *lowest.iter().min().unwrap();
+            let feet_max = *lowest.iter().max().unwrap();
+            let feet_mid = (feet_min + feet_max) as f32 / 2.0;
+            assert!(
+                (feet_mid - centre.0 as f32).abs() <= 4.0,
+                "{label}: character feet x {feet_min}..={feet_max} centred at {feet_mid},          centre tile diamond at {centre:?}"
+            );
+            for x in &lowest {
+                let dx = (*x as i32 - centre.0).abs();
+                let dy = (max_y as i32 - centre.1).abs();
+                assert!(
+                    dx + 2 * dy <= 33,
+                    "{label}: lowest character pixel ({x}, {max_y}) is outside the centre diamond"
+                );
+            }
+            assert!(
+                abs_diff_i32(max_y as i32, centre.1) <= 16,
+                "{label}: lowest row {max_y} lies inside the centre diamond vertically"
+            );
+        }
+        CentreTileAnchor::Centred => {
+            assert!(
+                (mid_x - centre.0 as f32).abs() <= 4.0,
+                "{label}: ground item bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
+            );
+            assert!(
+                (mid_y - centre.1 as f32).abs() <= 4.0,
+                "{label}: ground item bbox y {min_y}..={max_y} centred at {mid_y},          centre tile diamond at {centre:?}"
+            );
+            assert!(
+                min_x as i32 <= centre.0
+                    && max_x as i32 >= centre.0
+                    && min_y as i32 <= centre.1
+                    && max_y as i32 >= centre.1,
+                "{label}: ground item bbox x {min_x}..={max_x} y {min_y}..={max_y} does not cover centre tile {centre:?}"
+            );
+        }
+    }
+}
+
+pub(super) fn abs_diff_i32(left: i32, right: i32) -> i32 {
+    (left - right).abs()
+}
+
+pub(super) fn assert_iso_fills_view(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    width: u32,
+    height: u32,
+    label: &str,
+) {
+    let image = eostudio_render::rasterise(
+        scene,
+        source,
+        width,
+        height,
+        eostudio_render::Camera::identity(),
+    );
+    let clear = scene.clear.unwrap_or([0, 0, 0]);
+    let mut coords = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
+            if image.pixels[at] == clear[0]
+                && image.pixels[at + 1] == clear[1]
+                && image.pixels[at + 2] == clear[2]
+            {
+                coords.push((x, y));
+            }
+        }
+    }
+    assert!(
+        coords.is_empty(),
+        "{label}: iso ground covers the whole viewport; first clear pixels {:?}",
+        &coords[..coords.len().min(12)]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// M4.6 R1: record editor fixes
+// ---------------------------------------------------------------------------
+
+pub(super) fn m46_item_for_screenshot(project: &Project) -> Key {
+    if let Some(items) = project.tables.get("items") {
+        for (key, record) in items {
+            if matches!(record.get("type"), Some(Value::Enum(variant)) if variant == "Weapon")
+                && matches!(record.get("graphic_id"), Some(Value::Int(value)) if *value > 0)
+                && matches!(record.get("name"), Some(Value::Str(name)) if !name.trim().is_empty())
+            {
+                return key.clone();
+            }
+        }
+    }
+    item_for_ref_test(project)
+}
+
+pub(super) fn m46_npc_with_graphic(project: &Project, graphic: i64) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    npcs.iter().find_map(|(key, record)| {
+        matches!(record.get("graphic_id"), Some(Value::Int(value)) if *value == graphic)
+            .then(|| key.clone())
+    })
+}
+
+pub(super) fn g2_find_item_with_type(project: &Project, slot: &str) -> Option<(Key, String, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("items")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["items"][key];
+        let is_type = matches!(record.get("type"), Some(Value::Enum(name)) if name == slot);
+        if !is_type {
+            continue;
+        }
+        let Some(Value::Int(spec)) = record.get("spec1") else {
+            continue;
+        };
+        if *spec <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *spec));
+    }
+    None
+}
+
+pub(super) fn g2_find_item_with_graphic(project: &Project) -> Option<(Key, String, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("items")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["items"][key];
+        let Some(Value::Int(graphic)) = record.get("graphic_id") else {
+            continue;
+        };
+        if *graphic <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *graphic));
+    }
+    None
+}
+
+pub(super) fn g2_find_npc_with_graphic(project: &Project) -> Option<(Key, String, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("npcs")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["npcs"][key];
+        let Some(Value::Int(graphic)) = record.get("graphic_id") else {
+            continue;
+        };
+        if *graphic <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *graphic));
+    }
+    None
+}
+
+pub(super) fn g2_find_spell_with_graphics(project: &Project) -> Option<(Key, String, i64, i64)> {
+    let mut keys: Vec<&Key> = project.tables.get("spells")?.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &project.tables["spells"][key];
+        let (Some(Value::Int(icon)), Some(Value::Int(graphic))) =
+            (record.get("icon_id"), record.get("graphic_id"))
+        else {
+            continue;
+        };
+        if *icon <= 0 || *graphic <= 0 {
+            continue;
+        }
+        let name = match record.get("name") {
+            Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+            _ => key.as_str().to_owned(),
+        };
+        return Some((key.clone(), name, *icon, *graphic));
+    }
+    None
+}
+
+pub(super) fn g2_map_name(project: &Project, key: &Key) -> String {
+    let map = &project.maps[key];
+    let trimmed = map.header.name.trim();
+    if trimmed.is_empty() {
+        key.as_str().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Independent scan of the map graphic layers for `resource`: one entry per
+/// map at the first row-major tile, sorted by map key.
+pub(super) fn g2_expected_map_usage(
+    project: &Project,
+    file: &str,
+    resource: u32,
+) -> Vec<(Key, String, i32, i32)> {
+    let layers = gfx_usage::library_map_layers(file).expect("map library");
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    let mut out = Vec::new();
+    for key in keys {
+        let map = &project.maps[key];
+        let mut best: Option<(i32, i32)> = None;
+        for &layer in layers {
+            for row in &map.graphic_layers[layer].rows {
+                for tile in &row.tiles {
+                    if tile.graphic < 1
+                        || i64::from(tile.graphic) + gfx_usage::MAP_RESOURCE_OFFSET
+                            != i64::from(resource)
+                    {
+                        continue;
+                    }
+                    let position = (tile.x, row.y);
+                    if best.is_none_or(|old| (position.1, position.0) < (old.1, old.0)) {
+                        best = Some(position);
+                    }
+                }
+            }
+        }
+        if let Some((x, y)) = best {
+            out.push((key.clone(), g2_map_name(project, key), x, y));
+        }
+    }
+    out
+}
+
+pub(super) fn g2_assert_picker_buttons_inside(h: &Harness<App>) {
+    let picker = h.app().gfx_picker.as_ref().expect("picker open");
+    let client = h.form_client_rect(picker.form).expect("picker client rect");
+    let ok = h.widget_rect(picker.ok_button).expect("OK button visible");
+    let cancel = h
+        .widget_rect(picker.cancel_button)
+        .expect("Cancel button visible");
+    for (name, rect) in [("OK", ok), ("Cancel", cancel)] {
+        assert!(
+            rect.x >= client.x
+                && rect.y >= client.y
+                && rect.right() <= client.right()
+                && rect.bottom() <= client.bottom(),
+            "{name} button {rect:?} must lie inside dialog client {client:?}"
+        );
+    }
+    let used = h
+        .widget_rect(picker.used_scroll)
+        .expect("used-by scroll box visible");
+    assert_eq!(used.height, 88, "used-by list keeps a fixed ~4-row height");
+}
+
+pub(super) fn g2_wait_usage_icons(h: &mut Harness<App>, keys: &[ThumbKey]) {
+    if keys.is_empty() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready = h
+            .app()
+            .ref_ui
+            .service
+            .as_ref()
+            .is_some_and(|service| keys.iter().all(|key| service.get(key).is_some()));
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for usage link icon thumbnails"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    // Drain the ThumbReady messages into the link widgets.
+    while h.wait_for_message(Duration::from_millis(20)) {}
+}
+
+pub(super) fn g2_index_usage_first(
+    project: &Project,
+    index: &MapUsageIndex,
+    file: &str,
+) -> Option<u32> {
+    gfx_lib::group_entries(file, &project.gfx_ids(file))
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|resource| !index.usage(file, *resource).is_empty())
+}
+
+pub(super) fn u1_find_npc_with_drops_and_talk(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let drops = project.attached.get("drops")?;
+    let talk = project.attached.get("talk")?;
+    for key in npcs.keys() {
+        let has_drops = drops
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("drops"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        let has_talk = talk
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("messages"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        if has_drops && has_talk {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+pub(super) fn u1_find_skill_master(project: &Project) -> Option<(Key, usize)> {
+    let masters = project.tables.get("skill_masters")?;
+    for (key, record) in masters {
+        let Some(Value::List(rows)) = record.get("skills") else {
+            continue;
+        };
+        for (index, row) in rows.iter().enumerate() {
+            if let Value::Struct(skill) = row
+                && matches!(skill.get("skill_id"), Some(Value::Ref(RefValue::Key(_))))
+            {
+                return Some((key.clone(), index));
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn u1_find_shop_with_trades_and_crafts(project: &Project) -> Option<(Key, usize)> {
+    let shops = project.tables.get("shops")?;
+    for (key, record) in shops {
+        let trades_nonempty =
+            matches!(record.get("trades"), Some(Value::List(rows)) if !rows.is_empty());
+        let Some(Value::List(crafts)) = record.get("crafts") else {
+            continue;
+        };
+        if !trades_nonempty {
+            continue;
+        }
+        for (index, craft) in crafts.iter().enumerate() {
+            let Value::Struct(craft) = craft else {
+                continue;
+            };
+            let Some(Value::List(ingredients)) = craft.get("ingredients") else {
+                continue;
+            };
+            if ingredients.len() >= 4
+                && ingredients.iter().any(|ingredient| match ingredient {
+                    Value::Struct(row) => {
+                        matches!(row.get("item_id"), Some(Value::Ref(RefValue::Key(_))))
+                            && matches!(row.get("amount"), Some(Value::Int(value)) if *value > 0)
+                    }
+                    _ => false,
+                })
+            {
+                return Some((key.clone(), index));
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn u1_find_inn_with_map(project: &Project) -> Option<Key> {
+    let inns = project.tables.get("inns")?;
+    for (key, record) in inns {
+        if let Some(Value::Ref(RefValue::Key(map_key))) = record.get("spawn_map")
+            && project.maps.contains_key(map_key)
+        {
+            return Some(key.clone());
+        }
+    }
+    inns.keys().next().cloned()
+}
+
+pub(super) fn u1_assert_skill_master_layout(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    label: &str,
+) -> (i32, i32) {
+    let _ = h.render();
+    let _ = h.render();
+    let editor = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("skill master editor")
+        .clone();
+    assert!(
+        editor.tab_captions().is_empty(),
+        "{label}: skill master has no tabs: {:?}",
+        editor.tab_captions()
+    );
+    let scroll = editor.scroll;
+    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[scroll].position().y,
+        0,
+        "{label}: skill master does not need vertical scrolling"
+    );
+    let scroll_rect = h.widget_rect(scroll).expect("master scroll visible");
+    let md = editor
+        .master_details
+        .get(&FieldPath::new("skills"))
+        .expect("skills master-detail ui");
+    let detail_group = md.detail_group;
+    let detail_rect = h.widget_rect(detail_group).expect("detail group visible");
+    assert!(
+        detail_rect.y >= scroll_rect.y && detail_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: detail pane {detail_rect:?} inside scroll client {scroll_rect:?}"
+    );
+    let list_grid = md.list_grid;
+    let grid_rect = h.widget_rect(list_grid).expect("skills grid visible");
+    assert!(
+        grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: skills grid {grid_rect:?} inside scroll client {scroll_rect:?}"
+    );
+    assert!(
+        grid_rect.height >= 130,
+        "{label}: skills list is large ({} px tall)",
+        grid_rect.height
+    );
+    for cell in &md.detail_cells {
+        let label_rect = h.widget_rect(cell.label).expect("detail label visible");
+        assert!(
+            label_rect.x >= detail_rect.x
+                && label_rect.y >= detail_rect.y
+                && label_rect.right() <= detail_rect.right()
+                && label_rect.bottom() <= detail_rect.bottom(),
+            "{label}: detail label {:?} outside detail pane {detail_rect:?}",
+            label_rect
+        );
+        if let Some(binding) = editor.fields.get(&cell.path) {
+            match binding {
+                crate::editor::record::FieldBinding::IntSpin { widget } => {
+                    let rect = h.widget_rect(*widget).expect("detail field visible");
+                    assert!(
+                        rect.x >= detail_rect.x
+                            && rect.y >= detail_rect.y
+                            && rect.right() <= detail_rect.right()
+                            && rect.bottom() <= detail_rect.bottom(),
+                        "{label}: detail field {:?} outside detail pane {detail_rect:?}",
+                        rect
+                    );
+                }
+                crate::editor::record::FieldBinding::IntEdit { widget } => {
+                    let rect = h.widget_rect(*widget).expect("detail field visible");
+                    assert!(
+                        rect.x >= detail_rect.x
+                            && rect.y >= detail_rect.y
+                            && rect.right() <= detail_rect.right()
+                            && rect.bottom() <= detail_rect.bottom(),
+                        "{label}: detail field {:?} outside detail pane {detail_rect:?}",
+                        rect
+                    );
+                }
+                crate::editor::record::FieldBinding::Ref { field } => {
+                    for (name, rect) in [
+                        ("focus", h.widget_rect(field.focus)),
+                        ("drop", h.widget_rect(field.drop)),
+                    ] {
+                        let rect = rect.expect("detail ref visible");
+                        assert!(
+                            rect.x >= detail_rect.x
+                                && rect.y >= detail_rect.y
+                                && rect.right() <= detail_rect.right()
+                                && rect.bottom() <= detail_rect.bottom(),
+                            "{label}: detail ref {name} {rect:?} outside detail pane {detail_rect:?}"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let requires_button = md
+        .detail_lists
+        .iter()
+        .find(|list| list.field.name == "skill_requirements")
+        .map(|list| list.button)
+        .expect("Required spells button");
+    let button_rect = h
+        .widget_rect(requires_button)
+        .expect("Required spells button visible");
+    assert!(
+        button_rect.y >= detail_rect.y
+            && button_rect.bottom() <= detail_rect.bottom()
+            && button_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: Required spells button {button_rect:?} inside detail pane {detail_rect:?}"
+    );
+    assert!(
+        h.ui()[requires_button]
+            .caption()
+            .starts_with("Required spells\u{2026} ("),
+        "{label}: Required spells button shows a count: {}",
+        h.ui()[requires_button].caption()
+    );
+    (grid_rect.width, grid_rect.height)
+}
+
+pub(super) fn m47_v1_close_menus(h: &mut Harness<App>) {
+    let mut guard = 0;
+    while !h.menu_items().is_empty() && guard < 6 {
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        guard += 1;
+    }
+}
+
+pub(super) fn m47_v1_sorted_keys(project: &Project, table: &str) -> Vec<Key> {
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<Key> = records.keys().cloned().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    keys
+}
+
+pub(super) fn m47_v1_find_by_enum(
+    project: &Project,
+    table: &str,
+    field: &str,
+    variant: &str,
+) -> Option<Key> {
+    let records = project.tables.get(table)?;
+    m47_v1_sorted_keys(project, table).into_iter().find(|key| {
+        matches!(
+            records.get(key).and_then(|record| record.get(field)),
+            Some(Value::Enum(value)) if value == variant
+        )
+    })
+}
+
+pub(super) fn m47_v1_npc_has_attachment(
+    project: &Project,
+    key: &Key,
+    attachment: &str,
+    list_field: &str,
+) -> bool {
+    project
+        .attached
+        .get(attachment)
+        .and_then(|owners| owners.get(key))
+        .and_then(|records| records.first())
+        .and_then(|record| record.get(list_field))
+        .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()))
+}
+
+pub(super) fn m47_v1_find_npc_by_type(project: &Project, variant: &str) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let matches: Vec<Key> = m47_v1_sorted_keys(project, "npcs")
+        .into_iter()
+        .filter(|key| {
+            matches!(
+                npcs.get(key).and_then(|record| record.get("type")),
+                Some(Value::Enum(value)) if value == variant
+            )
+        })
+        .collect();
+    matches
+        .iter()
+        .find(|key| {
+            m47_v1_npc_has_attachment(project, key, "drops", "drops")
+                && m47_v1_npc_has_attachment(project, key, "talk", "messages")
+        })
+        .or_else(|| {
+            matches
+                .iter()
+                .find(|key| m47_v1_npc_has_attachment(project, key, "drops", "drops"))
+        })
+        .or_else(|| {
+            matches
+                .iter()
+                .find(|key| m47_v1_npc_has_attachment(project, key, "talk", "messages"))
+        })
+        .or_else(|| matches.first())
+        .cloned()
+}
+
+pub(super) fn m47_v1_open_record(h: &mut Harness<App>, table: &str, key: &Key) -> DocKey {
+    let doc = DocKey::Record {
+        table: table.to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    doc
+}
+
+pub(super) fn m47_v1_select_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) -> bool {
+    let Some(index) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| {
+            editor
+                .tab_captions()
+                .iter()
+                .position(|candidate| candidate == caption)
+        })
+    else {
+        return false;
+    };
+    h.send(Msg::Editor(EditorMsg::TabSelected {
+        doc: doc.clone(),
+        index,
+    }));
+    let _ = h.render();
+    true
+}
+
+pub(super) fn m47_v1_tree_clear_filter(h: &mut Harness<App>) {
+    h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
+    let _ = h.render();
+}
+
+pub(super) fn m47_v1_tree_set_filter(h: &mut Harness<App>, query: &str) {
+    h.send(Msg::Tree(TreeMsg::FilterChanged(query.to_owned())));
+    let _ = h.render();
+}
+
+pub(super) fn m47_v1_tree_point(h: &mut Harness<App>, target: bevel::NodeId) -> Option<Point> {
+    let tree = h.app().project_tree;
+    let rect = h.widget_rect(tree)?;
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (0..rect.width).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn m47_v1_open_map(h: &mut Harness<App>, key: &Key) -> DocKey {
+    let doc = DocKey::Map(key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    doc
+}
+
+pub(super) fn m47_v1_map_doc<'a>(
+    h: &'a Harness<App>,
+    doc: &DocKey,
+) -> Option<&'a crate::map_doc::MapDocument> {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.map.as_ref())
+}
+
+pub(super) fn m47_v1_map_tile_point(
+    h: &Harness<App>,
+    doc: &DocKey,
+    tile: (i32, i32),
+) -> Option<(Point, bevel::Rect)> {
+    let map = m47_v1_map_doc(h, doc)?;
+    let rect = h.widget_rect(map.viewport)?;
+    let (sx, sy) = map.tile_screen_point(tile);
+    Some((Point::new(rect.x + sx, rect.y + sy), rect))
+}
+
+pub(super) fn m47_v1_open_gfx(h: &mut Harness<App>, file: &str) -> DocKey {
+    let doc = DocKey::Gfx(file.to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    for _ in 0..4 {
+        if !h.wait_for_message(Duration::from_millis(30)) {
+            break;
+        }
+    }
+    let _ = h.render();
+    if let Some(gfx) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        && gfx.selected.is_none()
+        && !gfx.visible.is_empty()
+    {
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row: 0,
+        }));
+        let _ = h.render();
+    }
+    doc
+}
+
+pub(super) fn m47_v1_close_all_docs(h: &mut Harness<App>) {
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+}
+
+// ---------------------------------------------------------------------------
+// M4.7 W2: compact record editors, graphic thumbnails, drops grid, spell stage
+// ---------------------------------------------------------------------------
+
+pub(super) fn w2_editor(h: &Harness<App>, doc: &DocKey) -> crate::editor::record::RecordEditor {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("record editor")
+        .clone()
+}
+
+pub(super) fn w2_settle_thumbs(h: &mut Harness<App>) {
+    for _ in 0..20 {
+        if !h.wait_for_message(Duration::from_millis(30)) {
+            break;
+        }
+    }
+}
+
+pub(super) fn w2_close_all(h: &mut Harness<App>) {
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+}
+
+pub(super) fn w2_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
+    if let Some(scroll) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .map(|editor| editor.scroll)
+    {
+        h.ui()[scroll].scroll_to(Point::new(0, 0));
+        let _ = h.render();
+    }
+}
+
+pub(super) fn m48_c_leaf_screen_point(
+    h: &Harness<App>,
+    doc: &DocKey,
+    tile: (i32, i32),
+    position: usize,
+    total: usize,
+) -> Option<Point> {
+    let map = m47_v1_map_doc(h, doc)?;
+    let rect = h.widget_rect(map.viewport)?;
+    let (sx, sy) = map.tile_screen_point(tile);
+    let offset = eostudio_render::map::stack_offset(position, total);
+    let zoom = f64::from(map.zoom.max(1)) / 100.0;
+    Some(Point::new(
+        rect.x + sx + (f64::from(offset.0) * zoom).round() as i32,
+        rect.y + sy + (f64::from(offset.1) * zoom).round() as i32,
+    ))
+}
+
+/// Audits a record editor's layout and readability; shared by the screenshot/edit suites.
+pub(super) fn assert_editor_audits(h: &mut Harness<App>, doc: &DocKey, label: &str) {
+    let editor = w2_editor(h, doc);
+    let violations = editor.layout_violations(h.ui(), 4);
+    assert!(
+        violations.is_empty(),
+        "{label}: layout violations: {violations:#?}"
+    );
+    let readability = editor.readability_violations(h.ui(), 120);
+    assert!(
+        readability.is_empty(),
+        "{label}: readability violations: {readability:#?}"
+    );
+}
