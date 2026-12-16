@@ -10887,8 +10887,9 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         });
     assert!(child_is_checkbox, "child stays a checkbox");
 
-    // 3. Used by is a collapsible bottom section, not a tab.
-    let (used_by_button, npc_scroll) = {
+    // 3. References live in the Record panel as a scrollable link list, not
+    // as a bottom toggle or a tab.
+    let (references_panel, references_heading, reference_count, record_group) = {
         let editor = h
             .app()
             .documents
@@ -10896,24 +10897,32 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .find(|document| document.key == npc_doc)
             .and_then(|document| document.editor.as_ref())
             .expect("NPC editor");
-        (editor.used_by_button, editor.scroll)
+        (
+            editor.references.panel,
+            editor.references.heading,
+            editor.references.count,
+            editor.record_group(),
+        )
     };
-    h.ui()[npc_scroll].scroll_to(Point::new(0, 1000));
-    let _ = h.render();
-    h.click_widget(used_by_button);
-    let _ = h.render();
-    let expanded = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == npc_doc)
-        .and_then(|document| document.editor.as_ref())
-        .expect("NPC editor")
-        .used_by_expanded
-        .get();
-    assert!(expanded, "Used by section expands");
-    h.click_widget(used_by_button);
-    let _ = h.render();
+    assert!(reference_count > 0, "the NPC has references");
+    assert!(
+        h.ui()[references_heading]
+            .caption()
+            .starts_with(&format!("Referenced by ({reference_count})")),
+        "references heading counts the sites: {}",
+        h.ui()[references_heading].caption()
+    );
+    let references_rect = h
+        .widget_rect(references_panel)
+        .expect("references panel visible");
+    let record_group_rect = h.widget_rect(record_group).expect("Record group visible");
+    assert!(
+        references_rect.x >= record_group_rect.x
+            && references_rect.right() <= record_group_rect.right()
+            && references_rect.y >= record_group_rect.y
+            && references_rect.bottom() <= record_group_rect.bottom(),
+        "references list sits inside the Record panel: {references_rect:?} in {record_group_rect:?}"
+    );
 
     // 4. Item / NPC / spell / class screenshots and section layout.
     let item_doc = DocKey::Record {
@@ -11891,34 +11900,23 @@ fn m47_v1_used_by_shot(
     what: &str,
     description: &str,
 ) -> bool {
-    let Some((scroll, expanded)) = h
+    let Some(editor) = h
         .app()
         .documents
         .iter()
         .find(|document| &document.key == doc)
         .and_then(|document| document.editor.as_ref())
-        .map(|editor| (editor.scroll, editor.used_by_expanded.get()))
     else {
         return false;
     };
-    if !expanded {
-        h.send(Msg::Editor(EditorMsg::ToggleUsedBy { doc: doc.clone() }));
-        let _ = h.render();
-    }
-    let _ = h.render();
-    h.ui()[scroll].scroll_to(Point::new(0, 100_000));
-    let _ = h.render();
+    let scroll = editor.scroll;
     let _ = h.render();
     tour.shot(
         h,
         area,
         what,
-        &format!("{description} — Used-by section expanded at the bottom of the page."),
+        &format!("{description} — References list in the Record panel."),
     );
-    if !expanded {
-        h.send(Msg::Editor(EditorMsg::ToggleUsedBy { doc: doc.clone() }));
-        let _ = h.render();
-    }
     h.ui()[scroll].scroll_to(Point::new(0, 0));
     let _ = h.render();
     true
@@ -15113,13 +15111,18 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     let _ = h.render();
     let npc_editor = w2_editor(&h, &npc_doc);
     assert!(npc_editor.help_expanded.get(), "help expands again");
-    let used_by_button = npc_editor.used_by_button;
-    let used_by_panel = npc_editor.used_by_panel;
-    let used_rect = h.widget_rect(used_by_button).expect("Used by toggle");
-    let panel_rect = h.widget_rect(used_by_panel).expect("Used by panel");
+    let references_panel = npc_editor.references.panel;
+    let references_rect = h
+        .widget_rect(references_panel)
+        .expect("NPC references panel");
+    let record_rect = h
+        .widget_rect(npc_editor.record_group())
+        .expect("NPC Record group");
     assert!(
-        used_rect.width <= 150 && used_rect.right() < panel_rect.right() - 100,
-        "Used by toggle is compact and left-aligned: {used_rect:?} in {panel_rect:?}"
+        references_rect.x >= record_rect.x
+            && references_rect.right() <= record_rect.right()
+            && references_rect.bottom() <= record_rect.bottom(),
+        "references list sits in the Record panel: {references_rect:?} in {record_rect:?}"
     );
     w2_scroll_top(&mut h, &npc_doc);
     save_app_screenshot(&mut h, "m47-w2-npc-general.png");
@@ -15407,17 +15410,18 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
             );
         }
     }
-    let master_used_by = master_editor.used_by_button;
-    let master_used_panel = master_editor.used_by_panel;
-    let master_used_rect = h
-        .widget_rect(master_used_by)
-        .expect("master Used by toggle");
-    let master_panel_rect = h
-        .widget_rect(master_used_panel)
-        .expect("master Used by panel");
+    let master_references = master_editor.references.panel;
+    let master_references_rect = h
+        .widget_rect(master_references)
+        .expect("skill master references panel");
+    let master_record_rect = h
+        .widget_rect(master_editor.record_group())
+        .expect("skill master Record group");
     assert!(
-        master_used_rect.width <= 150 && master_used_rect.right() < master_panel_rect.right() - 100,
-        "skill master Used by toggle is compact: {master_used_rect:?} in {master_panel_rect:?}"
+        master_references_rect.x >= master_record_rect.x
+            && master_references_rect.right() <= master_record_rect.right()
+            && master_references_rect.bottom() <= master_record_rect.bottom(),
+        "skill master references list sits in the Record panel: {master_references_rect:?} in {master_record_rect:?}"
     );
     save_app_screenshot(&mut h, "m47-w2-skill-master.png");
 
@@ -15815,4 +15819,402 @@ fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
         crate::gfx_preview::image_has_visible_pixels(&thumbnail),
         "fallback thumbnail has visible opaque pixels"
     );
+}
+
+// ---------------------------------------------------------------------------
+// M4.8 B1: references in the Record panel, encoding ranges
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m48_b1_references_in_record_panel_and_encoding_ranges() {
+    use crate::editor::record::{FieldBinding, compact_range_bound};
+
+    assert_eq!(compact_range_bound(0), "0");
+    assert_eq!(compact_range_bound(64_008), "64008");
+    assert_eq!(compact_range_bound(16_194_276), "16.2M");
+    assert_eq!(compact_range_bound(4_097_152_080), "4.1B");
+
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m48_b1: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m48_b1: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m48-b1");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = m46_item_for_screenshot(&initial);
+    let class_key = m47_v1_sorted_keys(&initial, "classes")
+        .into_iter()
+        .next()
+        .expect("a class");
+    let (shop_key, _) = u1_find_shop_with_trades_and_crafts(&initial)
+        .or_else(|| {
+            initial.tables.get("shops").and_then(|shops| {
+                shops
+                    .iter()
+                    .find(|(_, record)| {
+                        matches!(record.get("crafts"), Some(Value::List(rows)) if !rows.is_empty())
+                    })
+                    .map(|(key, _)| (key.clone(), 0))
+            })
+        })
+        .expect("a shop with crafts");
+    let inn_key = u1_find_inn_with_map(&initial).expect("an inn with a map");
+    let fallback_spell_key = initial
+        .tables
+        .get("spells")
+        .and_then(|spells| spells.keys().next().cloned())
+        .expect("a spell");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let (project, refs, source) = {
+        let open = h.app().open.as_ref().expect("open project");
+        (
+            open.project.clone(),
+            open.refs.clone(),
+            h.app().bitmaps.clone().expect("bitmap source"),
+        )
+    };
+    let spell_key = scan_spell_with_effect(&project, &source).unwrap_or(fallback_spell_key);
+
+    // Pick an NPC with a few references for the General screenshot and the NPC
+    // with the most references for the scrolling-list screenshot.
+    let npc_keys = m47_v1_sorted_keys(&project, "npcs");
+    let npc_refs: Vec<(usize, Key)> = npc_keys
+        .iter()
+        .map(|key| (refs.count_refs_to("npcs", key), key.clone()))
+        .collect();
+    let many_npc = npc_refs
+        .iter()
+        .max_by_key(|(count, _)| *count)
+        .cloned()
+        .expect("an NPC");
+    let npc_key = npc_refs
+        .iter()
+        .filter(|(count, _)| (1..=4).contains(count))
+        .max_by_key(|(count, _)| *count)
+        .or_else(|| {
+            npc_refs
+                .iter()
+                .filter(|(count, _)| *count > 0)
+                .min_by_key(|(count, _)| *count)
+        })
+        .cloned()
+        .unwrap_or_else(|| many_npc.clone())
+        .1;
+    assert!(
+        many_npc.0 > 4,
+        "test data has an NPC with a scrolling reference list: {many_npc:?}"
+    );
+
+    let assert_audits = |h: &mut Harness<App>, doc: &DocKey, label: &str| {
+        let editor = w2_editor(h, doc);
+        let violations = editor.layout_violations(h.ui(), 4);
+        assert!(
+            violations.is_empty(),
+            "{label}: layout violations: {violations:#?}"
+        );
+        let readability = editor.readability_violations(h.ui(), 120);
+        assert!(
+            readability.is_empty(),
+            "{label}: readability violations: {readability:#?}"
+        );
+    };
+
+    // 1. Item General at 1600x900: dim encoding ranges + string max length.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &item_doc, "General");
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &item_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &item_doc, "item General 1600");
+    {
+        let editor = w2_editor(&h, &item_doc);
+        let name_range = editor
+            .range_label(&FieldPath::new("name"))
+            .expect("name max");
+        assert_eq!(h.ui()[name_range].caption(), "max 252");
+        let Some(FieldBinding::Str { widget }) = editor.fields.get(&FieldPath::new("name")) else {
+            panic!("item name is a string edit");
+        };
+        assert!(
+            h.ui()[*widget].hint_text().contains("Max length 252"),
+            "name tooltip has max length: {}",
+            h.ui()[*widget].hint_text()
+        );
+        let graphic_range = editor
+            .range_label(&FieldPath::new("graphic_id"))
+            .expect("graphic range");
+        assert_eq!(h.ui()[graphic_range].caption(), "0\u{2013}64008");
+        let Some(FieldBinding::IntSpin { widget }) =
+            editor.fields.get(&FieldPath::new("graphic_id"))
+        else {
+            panic!("item graphic is a spin edit");
+        };
+        assert!(
+            h.ui()[*widget].hint_text().contains("Range 0\u{2013}64008"),
+            "graphic tooltip has the range: {}",
+            h.ui()[*widget].hint_text()
+        );
+        let special_range = editor
+            .range_label(&FieldPath::new("spec1"))
+            .expect("spec1 range");
+        assert_eq!(h.ui()[special_range].caption(), "0\u{2013}16.2M");
+        let Some(FieldBinding::IntSpin { widget }) = editor.fields.get(&FieldPath::new("spec1"))
+        else {
+            panic!("item spec1 is a spin edit");
+        };
+        assert!(
+            h.ui()[*widget]
+                .hint_text()
+                .contains("Range 0\u{2013}16194276"),
+            "spec1 tooltip keeps the full range: {}",
+            h.ui()[*widget].hint_text()
+        );
+        assert!(!editor.references.links.is_empty(), "item has references");
+        let list_rect = h
+            .widget_rect(editor.references.scroll)
+            .expect("item references list");
+        let group_rect = h
+            .widget_rect(editor.record_group())
+            .expect("item Record group");
+        assert!(
+            list_rect.x >= group_rect.x
+                && list_rect.right() <= group_rect.right()
+                && list_rect.bottom() <= group_rect.bottom(),
+            "item references list fits in the Record panel: {list_rect:?} in {group_rect:?}"
+        );
+    }
+    save_app_screenshot(&mut h, "m48-b-item-general.png");
+
+    // 2. NPC General with its references list at 1600x900.
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &npc_doc, "General");
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &npc_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &npc_doc, "NPC General 1600");
+    {
+        let editor = w2_editor(&h, &npc_doc);
+        assert!(
+            editor.references.count >= 1,
+            "NPC General has references listed"
+        );
+        assert!(h.ui()[editor.references.scroll].is_visible());
+        assert!(!h.ui()[editor.references.empty].is_visible());
+        assert!(
+            h.ui()[editor.references.heading]
+                .caption()
+                .starts_with("Referenced by ("),
+            "heading: {}",
+            h.ui()[editor.references.heading].caption()
+        );
+    }
+    save_app_screenshot(&mut h, "m48-b-npc-general.png");
+
+    // 3. Spell General at 1600x900.
+    let spell_doc = DocKey::Record {
+        table: "spells".to_owned(),
+        key: spell_key,
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &spell_doc, "General");
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &spell_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &spell_doc, "spell General 1600");
+    save_app_screenshot(&mut h, "m48-b-spell-general.png");
+
+    // 4. Class, 5. Inn and 6. Shop General at 1600x900.
+    let class_doc = DocKey::Record {
+        table: "classes".to_owned(),
+        key: class_key,
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(class_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &class_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &class_doc, "class 1600");
+    save_app_screenshot(&mut h, "m48-b-class.png");
+
+    let inn_doc = DocKey::Record {
+        table: "inns".to_owned(),
+        key: inn_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &inn_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &inn_doc, "inn 1600");
+    {
+        let editor = w2_editor(&h, &inn_doc);
+        assert_eq!(editor.references.count, 0, "Wanderer has no references");
+        assert!(h.ui()[editor.references.empty].is_visible());
+        assert_eq!(h.ui()[editor.references.empty].caption(), "Not referenced");
+        assert!(!h.ui()[editor.references.scroll].is_visible());
+    }
+    save_app_screenshot(&mut h, "m48-b-inn.png");
+
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &shop_doc, "General");
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &shop_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &shop_doc, "shop General 1600");
+    save_app_screenshot(&mut h, "m48-b-shop-general.png");
+
+    // 7. A record with many references: the list scrolls and a link opens the
+    // referencing record or map.
+    let many_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: many_npc.1.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(many_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &many_doc, "General");
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &many_doc);
+    let _ = h.render();
+    assert_audits(&mut h, &many_doc, "many references 1600");
+    let (references_scroll, first_link, reference_count) = {
+        let editor = w2_editor(&h, &many_doc);
+        assert_eq!(editor.references.count, many_npc.0);
+        assert_eq!(editor.references.links.len(), many_npc.0);
+        assert!(
+            h.ui()[editor.references.heading]
+                .caption()
+                .contains(&format!("({})", many_npc.0)),
+            "heading count: {}",
+            h.ui()[editor.references.heading].caption()
+        );
+        let first_link = *editor.references.links.first().expect("a reference link");
+        (
+            editor.references.scroll,
+            first_link,
+            editor.references.count,
+        )
+    };
+    assert!(reference_count > 4, "list has more than four references");
+    save_app_screenshot(&mut h, "m48-b-many-references.png");
+    h.ui()[references_scroll].scroll_to(Point::new(0, 1000));
+    let _ = h.render();
+    assert!(
+        h.ui()[references_scroll].position().y > 0,
+        "many-reference list scrolls vertically"
+    );
+    h.ui()[references_scroll].scroll_to(Point::new(0, 0));
+    let _ = h.render();
+    let before = h.app().documents.len();
+    h.click_widget(first_link);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.len() > before,
+        "clicking a reference link opens the referencing record or map"
+    );
+
+    // 8. 900x700: item and NPC General screenshots plus audits for all six
+    // record editors.
+    drop(h);
+    set_startup_path_for_test(Some(project_dir.clone()));
+    let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while small.app().open.is_none() {
+        assert!(
+            small.wait_for_message(Duration::from_secs(30)),
+            "small project load did not deliver a message"
+        );
+    }
+    let small_form = small.app().form;
+    small.ui().set_form_size(small_form, 900, 700);
+    let _ = small.render();
+    let _ = small.render();
+    let all_docs = [
+        ("item", item_doc.clone()),
+        ("npc", npc_doc.clone()),
+        ("spell", spell_doc.clone()),
+        ("class", class_doc.clone()),
+        ("inn", inn_doc.clone()),
+        ("shop", shop_doc.clone()),
+    ];
+    for (label, doc) in &all_docs {
+        w2_close_all(&mut small);
+        small.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = small.render();
+        let _ = small.render();
+        if w2_editor(&small, doc)
+            .tab_captions()
+            .iter()
+            .any(|caption| caption == "General")
+        {
+            select_doc_tab(&mut small, doc, "General");
+        }
+        w2_settle_thumbs(&mut small);
+        w2_scroll_top(&mut small, doc);
+        let _ = small.render();
+        let editor = w2_editor(&small, doc);
+        let violations = editor.layout_violations(small.ui(), 4);
+        assert!(
+            violations.is_empty(),
+            "900 {label}: layout violations: {violations:#?}"
+        );
+        let readability = editor.readability_violations(small.ui(), 120);
+        assert!(
+            readability.is_empty(),
+            "900 {label}: readability violations: {readability:#?}"
+        );
+        match *label {
+            "item" => save_app_screenshot(&mut small, "m48-b-item-900.png"),
+            "npc" => save_app_screenshot(&mut small, "m48-b-npc-900.png"),
+            _ => {}
+        }
+    }
+    drop(small);
 }

@@ -594,6 +594,7 @@ pub enum EditorMsg {
     /// The form focus moved to another widget (Tab, click, arrow key or accelerator).
     FocusChanged { new: Option<WidgetId> },
     /// Show or hide the bottom "Used by" section.
+    #[allow(dead_code)]
     ToggleUsedBy { doc: DocKey },
     /// Collapse or expand the compact bottom help strip.
     ToggleHelp { doc: DocKey },
