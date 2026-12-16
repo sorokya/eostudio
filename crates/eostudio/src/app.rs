@@ -45,11 +45,35 @@ const WINDOW_HEIGHT: i32 = 720;
 #[derive(Debug, Clone)]
 pub struct OpenProject {
     pub path: PathBuf,
-    pub project: Project,
-    pub refs: RefIndex,
+    pub project: Arc<Project>,
+    pub refs: Arc<RefIndex>,
     pub problems: Vec<Problem>,
     pub load_ms: u64,
     pub validate_ms: u64,
+}
+
+/// Runs one project/ref mutation and reattaches fresh weak handles for the tree
+/// tooltip context. `TreeTooltipContext` holds weak pointers: `Arc::make_mut`
+/// can move the value to a new allocation (disassociating older weak pointers),
+/// so every mutation must route through here. Detaching before `make_mut` also
+/// makes the edit in place instead of cloning the whole project.
+fn edit_project_fields<R>(
+    open: &mut Option<OpenProject>,
+    tree: &ProjectTreeState,
+    bitmaps: &Option<AppBitmapSource>,
+    edit: impl FnOnce(&mut Project, &mut RefIndex) -> R,
+) -> Option<R> {
+    let result = {
+        let open = open.as_mut()?;
+        tree.detach_tooltip_project();
+        let project = Arc::make_mut(&mut open.project);
+        let refs = Arc::make_mut(&mut open.refs);
+        edit(project, refs)
+    };
+    if let Some(open) = open.as_ref() {
+        tree.attach_tooltip_project(&open.project, &open.refs, bitmaps.clone());
+    }
+    Some(result)
 }
 
 /// The application shell state.
@@ -126,7 +150,7 @@ impl Application for App {
         let ref_picker = form.add(ref_field::picker_widget());
         let chrome = dock::build(&mut form);
         let default_layout = chrome.default_layout;
-        let tree = ProjectTreeState::new(chrome.project_filter);
+        let tree = ProjectTreeState::new(chrome.project_filter, chrome.tree_tooltip_context);
         let problems_list = chrome.problems_list;
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
         let goto_pick = form.add(goto::build_pick_list());
@@ -197,6 +221,15 @@ impl Application for App {
 }
 
 impl App {
+    /// Routes one project mutation through `edit_project_fields`, keeping the
+    /// tree tooltip context's weak project/ref handles valid.
+    pub(crate) fn edit_project<R>(
+        &mut self,
+        edit: impl FnOnce(&mut Project, &mut RefIndex) -> R,
+    ) -> Option<R> {
+        edit_project_fields(&mut self.open, &self.tree, &self.bitmaps, edit)
+    }
+
     fn handle_message(&mut self, message: Msg, ui: &mut Ui<Msg>) {
         match message {
             Msg::Menu(message) => self.handle_menu(ui, message),
@@ -279,7 +312,8 @@ impl App {
         {
             let key = self.documents[index].key.clone();
             if self.documents[index].dirty {
-                let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
+                let title =
+                    document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
                 self.pending_close = Some(key);
                 ui.message_box(
                     self.form,
@@ -361,29 +395,42 @@ impl App {
         let is_formula = self.documents[index].formula.is_some();
         let mut error = None;
         {
-            let Some(open) = self.open.as_mut() else {
+            let document = &mut self.documents[index];
+            let target_cursor = document.save_cursor;
+            let reverted = edit_project_fields(
+                &mut self.open,
+                &self.tree,
+                &self.bitmaps,
+                |project, refs| {
+                    while !document.undo.is_clean_at(document.save_point) {
+                        let cursor = document.undo.cursor();
+                        let step = if cursor > target_cursor {
+                            document.undo.undo(project, refs)
+                        } else if cursor < target_cursor {
+                            document.undo.redo(project, refs)
+                        } else {
+                            break;
+                        };
+                        match step {
+                            Ok(true) => {}
+                            Ok(false) => break,
+                            Err(failure) => {
+                                error = Some(failure.to_string());
+                                break;
+                            }
+                        }
+                    }
+                },
+            );
+            if reverted.is_none() {
+                return;
+            }
+        }
+        {
+            let Some(open) = self.open.as_ref() else {
                 return;
             };
             let document = &mut self.documents[index];
-            let target_cursor = document.save_cursor;
-            while !document.undo.is_clean_at(document.save_point) {
-                let cursor = document.undo.cursor();
-                let step = if cursor > target_cursor {
-                    document.undo.undo(&mut open.project, &mut open.refs)
-                } else if cursor < target_cursor {
-                    document.undo.redo(&mut open.project, &mut open.refs)
-                } else {
-                    break;
-                };
-                match step {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(failure) => {
-                        error = Some(failure.to_string());
-                        break;
-                    }
-                }
-            }
             document.dirty = !document.undo.is_clean_at(document.save_point);
             let panel = document.panel;
             let dirty = document.dirty;
@@ -593,8 +640,8 @@ impl App {
                     let load_ms = elapsed.min(u128::from(u64::MAX)) as u64;
                     Ok(Box::new(OpenProject {
                         path: loaded_path.clone(),
-                        project,
-                        refs,
+                        project: Arc::new(project),
+                        refs: Arc::new(refs),
                         problems,
                         load_ms,
                         validate_ms,
@@ -611,9 +658,8 @@ impl App {
         self.load_task = Some(task);
     }
 
-    fn finish_open_project(&mut self, ui: &mut Ui<Msg>, mut open: OpenProject) {
+    fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.discard_documents(ui);
-        let notes = std::mem::take(&mut open.project.load_notes);
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
         let load_ms = open.load_ms;
@@ -621,6 +667,12 @@ impl App {
         let path = open.path.to_string_lossy().into_owned();
         self.open = Some(open);
         self.bitmaps = Some(AppBitmapSource::new(Arc::new(NativeFs), path.clone()));
+        // The notes are taken after the new project is installed, and via the
+        // shared edit helper so the tooltip context is reattached to the new
+        // allocation before `tree_project_loaded` installs it for the tree.
+        let notes = self
+            .edit_project(|project, _| std::mem::take(&mut project.load_notes))
+            .unwrap_or_default();
         self.ref_project_loaded(ui);
 
         self.tree_project_loaded(ui);
@@ -658,15 +710,17 @@ impl App {
     }
 
     fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
-        let result = {
-            let Some(open) = self.open.as_mut() else {
-                return false;
-            };
-            let root = open.path.to_string_lossy().into_owned();
-            open.project
-                .save(&NativeFs, &root)
-                .map_err(|error| error.to_string())
+        let Some(root) = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+        else {
+            return false;
         };
+        let Some(result) = self.edit_project(|project, _| project.save(&NativeFs, &root)) else {
+            return false;
+        };
+        let result = result.map_err(|error| error.to_string());
         match result {
             Ok(()) => {
                 for document in &mut self.documents {
@@ -774,7 +828,7 @@ impl App {
                 };
                 gfx_doc::build_gfx_document(ui, self.dock, &file, &open.project, source)
             };
-            let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
+            let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
             let mut document = Document::new(key.clone(), panel, None, None, None);
             document.gfx = Some(gfx);
             self.documents.push(document);
@@ -789,7 +843,7 @@ impl App {
             return;
         }
 
-        let title = document_title(self.open.as_ref().map(|open| &open.project), &key);
+        let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
         let id = key.panel_id();
         let target = self
             .open
@@ -819,7 +873,7 @@ impl App {
             }
             (panel, Some(editor))
         } else {
-            let project = self.open.as_ref().map(|open| &open.project);
+            let project = self.open.as_ref().map(|open| open.project.as_ref());
             let text = placeholder_text(project, &key, &title);
             let body = Memo::new(text)
                 .read_only(true)
@@ -953,14 +1007,21 @@ impl App {
             Some(index) => matches!(self.documents[index].key, DocKey::Gfx(_)),
         };
         if use_shell {
-            let Some(open) = self.open.as_mut() else {
+            let shell_undo = &mut self.shell_undo;
+            let Some(result) = edit_project_fields(
+                &mut self.open,
+                &self.tree,
+                &self.bitmaps,
+                |project, refs| {
+                    if undo {
+                        shell_undo.undo(project, refs)
+                    } else {
+                        shell_undo.redo(project, refs)
+                    }
+                },
+            ) else {
                 status::set_message(ui, self.status, "No project open");
                 return;
-            };
-            let result = if undo {
-                self.shell_undo.undo(&mut open.project, &mut open.refs)
-            } else {
-                self.shell_undo.redo(&mut open.project, &mut open.refs)
             };
             match result {
                 Ok(true) => {
@@ -993,27 +1054,42 @@ impl App {
             DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
             _ => None,
         };
-        let Some(open) = self.open.as_mut() else {
-            return;
+        let result = {
+            let document = &mut self.documents[index];
+            edit_project_fields(
+                &mut self.open,
+                &self.tree,
+                &self.bitmaps,
+                |project, refs| {
+                    if undo {
+                        document.undo.undo(project, refs)
+                    } else {
+                        document.undo.redo(project, refs)
+                    }
+                },
+            )
         };
-        let document = &mut self.documents[index];
-        let result = if undo {
-            document.undo.undo(&mut open.project, &mut open.refs)
-        } else {
-            document.undo.redo(&mut open.project, &mut open.refs)
+        let Some(result) = result else {
+            return;
         };
         match result {
             Ok(true) => {
-                document.dirty = !document.undo.is_clean_at(document.save_point);
-                let panel = document.panel;
-                let dirty = document.dirty;
-                ui.set_panel_dirty(panel, dirty);
                 let service = self.ref_ui.service();
-                if let Some(editor) = document.editor.as_mut() {
-                    record_editor::sync_nested_selection(ui, editor);
-                    record_editor::refresh_record_editor(ui, editor, &open.project, service);
-                } else if let Some(formula) = document.formula.as_mut() {
-                    crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
+                {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    let document = &mut self.documents[index];
+                    document.dirty = !document.undo.is_clean_at(document.save_point);
+                    let panel = document.panel;
+                    let dirty = document.dirty;
+                    ui.set_panel_dirty(panel, dirty);
+                    if let Some(editor) = document.editor.as_mut() {
+                        record_editor::sync_nested_selection(ui, editor);
+                        record_editor::refresh_record_editor(ui, editor, &open.project, service);
+                    } else if let Some(formula) = document.formula.as_mut() {
+                        crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
+                    }
                 }
                 status::set_message(
                     ui,
@@ -1107,16 +1183,19 @@ impl App {
         else {
             return Err("Document is not open".to_owned());
         };
-        let Some(open) = self.open.as_mut() else {
+        let changed = command.target().cloned();
+        {
+            let Some(open) = self.open.as_ref() else {
+                return Err("No project open".to_owned());
+            };
+            command
+                .validate(&open.project)
+                .map_err(|error| format!("Invalid value: {error}"))?;
+        }
+        let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
             return Err("No project open".to_owned());
         };
-        let changed = command.target().cloned();
-        command
-            .validate(&open.project)
-            .map_err(|error| format!("Invalid value: {error}"))?;
-        command
-            .apply(&mut open.project, &mut open.refs)
-            .map_err(|error| format!("Edit failed: {error}"))?;
+        applied.map_err(|error| format!("Edit failed: {error}"))?;
         let document = &mut self.documents[index];
         document.undo.push(command, coalesce);
         document.dirty = !document.undo.is_clean_at(document.save_point);
@@ -1187,15 +1266,18 @@ impl App {
         ui: &mut Ui<Msg>,
         command: Command,
     ) -> Result<(), String> {
-        let Some(open) = self.open.as_mut() else {
+        {
+            let Some(open) = self.open.as_ref() else {
+                return Err("No project open".to_owned());
+            };
+            command
+                .validate(&open.project)
+                .map_err(|error| format!("Invalid value: {error}"))?;
+        }
+        let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
             return Err("No project open".to_owned());
         };
-        command
-            .validate(&open.project)
-            .map_err(|error| format!("Invalid value: {error}"))?;
-        command
-            .apply(&mut open.project, &mut open.refs)
-            .map_err(|error| format!("Edit failed: {error}"))?;
+        applied.map_err(|error| format!("Edit failed: {error}"))?;
         self.shell_undo.push(command, false);
         self.refresh_commands(ui);
         Ok(())
@@ -1789,7 +1871,10 @@ impl App {
             }
             self.focus_document(ui, &doc_key);
             self.refresh_commands(ui);
-            let title = document_title(self.open.as_ref().map(|open| &open.project), &doc_key);
+            let title = document_title(
+                self.open.as_ref().map(|open| open.project.as_ref()),
+                &doc_key,
+            );
             status::set_message(ui, self.status, format!("Opened {title}"));
             return;
         }
@@ -2305,7 +2390,7 @@ impl App {
     }
 
     fn refresh_window_menu(&self, ui: &mut Ui<Msg>) {
-        let project = self.open.as_ref().map(|open| &open.project);
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
         let documents: Vec<(DocKey, String)> = self
             .documents
             .iter()

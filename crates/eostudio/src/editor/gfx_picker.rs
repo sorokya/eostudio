@@ -8,12 +8,13 @@
 //! chosen value goes through the normal per-document edits and undo stack.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use bevel::{
-    BorderStyle, Button, Edit, FormId, Handle, ImageList, Label, ListItem, ListView, ListViewStyle,
-    ModalResult, Ui,
+    BorderStyle, Button, Edit, FormId, Handle, Image, ImageList, Label, ListItem, ListView,
+    ListViewStyle, ModalResult, Tooltip, Ui,
 };
-use eostudio_core::edit::FieldPath;
+use eostudio_core::edit::{self, FieldPath};
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::Value;
@@ -37,7 +38,51 @@ pub const PICKER_HEIGHT: i32 = 460;
 struct PickerEntry {
     value: u32,
     file: String,
+    resources: Vec<u32>,
     usage: Vec<GfxUsage>,
+}
+
+/// Shared state for the picker list's lazy `tooltip_for`: each row's full-size
+/// graphic and the records using it, with decoded tooltip images cached.
+#[derive(Debug)]
+struct PickerTooltipModel {
+    entries: Vec<PickerEntry>,
+    visible: Vec<usize>,
+    names: HashMap<String, String>,
+    source: Option<AppBitmapSource>,
+    images: HashMap<(String, u32), Option<Image>>,
+}
+
+impl PickerTooltipModel {
+    fn tooltip(&mut self, row: usize) -> Option<Tooltip> {
+        let entry_index = *self.visible.get(row)?;
+        let entry = self.entries.get(entry_index)?.clone();
+        let name = self
+            .names
+            .get(&entry.file)
+            .map(String::as_str)
+            .unwrap_or(entry.file.as_str());
+        let used = gfx_doc::usage_summary(&entry.usage);
+        let mut tooltip = Tooltip::new(format!("{name} #{}\nUsed by: {used}", entry.value));
+        if let Some(source) = self.source.as_ref() {
+            let key = (entry.file.clone(), entry.value);
+            let image = if let Some(cached) = self.images.get(&key) {
+                cached.clone()
+            } else {
+                let gfx_entry = GfxEntry {
+                    id: entry.value,
+                    resources: entry.resources.clone(),
+                };
+                let image = gfx_preview::entry_full_image(source, &entry.file, &gfx_entry);
+                self.images.insert(key, image.clone());
+                image
+            };
+            if let Some(image) = image {
+                tooltip = tooltip.image(image);
+            }
+        }
+        Some(tooltip)
+    }
 }
 
 /// One open picker dialog.
@@ -52,9 +97,10 @@ pub struct GfxPicker {
     entries: Vec<PickerEntry>,
     visible: Vec<usize>,
     selected: Option<usize>,
-    #[allow(dead_code)]
+    hovered: Option<usize>,
     images: ImageList,
     image_indices: HashMap<usize, usize>,
+    tooltip_model: Arc<Mutex<PickerTooltipModel>>,
     filter: String,
 }
 
@@ -95,6 +141,15 @@ impl GfxPicker {
         {
             self.selected = self.visible.first().copied();
         }
+        if self
+            .hovered
+            .is_some_and(|index| !self.visible.contains(&index))
+        {
+            self.hovered = None;
+        }
+        if let Ok(mut model) = self.tooltip_model.lock() {
+            model.visible = self.visible.clone();
+        }
         let items: Vec<ListItem> = self
             .visible
             .iter()
@@ -122,7 +177,8 @@ impl GfxPicker {
     }
 
     fn update_used_label(&self, ui: &mut Ui<Msg>) {
-        let text = match self.selected.and_then(|index| self.entries.get(index)) {
+        let index = self.hovered.or(self.selected);
+        let text = match index.and_then(|index| self.entries.get(index)) {
             Some(entry) => format!("Used by: {}", gfx_doc::usage_summary(&entry.usage)),
             None => "Used by: (no entry selected)".to_owned(),
         };
@@ -158,6 +214,12 @@ pub fn open_picker(
     target: &eostudio_core::edit::RecordRef,
     role: Role,
 ) -> Option<GfxPicker> {
+    let current_value = edit::value_at(project, target, &path)
+        .ok()
+        .and_then(|value| match value {
+            Value::Int(raw) => u32::try_from(raw).ok(),
+            _ => None,
+        });
     let mut entries: Vec<PickerEntry> = Vec::new();
     let library_files: Vec<String>;
     match role {
@@ -168,6 +230,7 @@ pub fn open_picker(
                 entries.push(PickerEntry {
                     value: entry.id,
                     file: file.clone(),
+                    resources: entry.resources,
                     usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
                 });
             }
@@ -211,6 +274,7 @@ pub fn open_picker(
                                 PickerEntry {
                                     value: entry.id,
                                     file: file.clone(),
+                                    resources: entry.resources,
                                     usage,
                                 },
                             );
@@ -226,23 +290,6 @@ pub fn open_picker(
     if entries.is_empty() {
         return None;
     }
-    let mut images = ImageList::new(gfx_doc::GFX_THUMB_SIZE, gfx_doc::GFX_THUMB_SIZE);
-    let mut image_indices = HashMap::new();
-    if let Some(source) = source {
-        for (index, entry) in entries.iter().enumerate() {
-            let gfx_entry = GfxEntry {
-                id: entry.value,
-                resources: gfx_lib::entry_resources(&entry.file, entry.value),
-            };
-            if let Some(image) =
-                gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry)
-            {
-                let image_index = images.push(image);
-                image_indices.insert(index, image_index);
-            }
-        }
-    }
-
     let title = match library_files.first() {
         Some(file) if library_files.len() == 1 => {
             format!("Choose {}", project.gfx_display_name(file))
@@ -250,6 +297,20 @@ pub fn open_picker(
         Some(file) => format!("Choose {} graphic", project.gfx_display_name(file)),
         None => "Choose graphic".to_owned(),
     };
+    let names: HashMap<String, String> = library_files
+        .iter()
+        .map(|file| (file.clone(), project.gfx_display_name(file)))
+        .collect();
+    let tooltip_model = Arc::new(Mutex::new(PickerTooltipModel {
+        entries: entries.clone(),
+        visible: Vec::new(),
+        names,
+        source: source.cloned(),
+        images: HashMap::new(),
+    }));
+    let initial_selected = current_value
+        .and_then(|value| entries.iter().position(|entry| entry.value == value))
+        .or_else(|| (!entries.is_empty()).then_some(0));
     let mut form = ui
         .form()
         .caption(title)
@@ -271,37 +332,38 @@ pub fn open_picker(
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
     );
     form.ui().focus(filter_edit);
-    let mut picker_for_list = GfxPicker {
-        form: form_id,
-        list: form.add(
-            ListView::new()
-                .style(ListViewStyle::LargeIcon)
-                .show_header(false)
-                .images(images.clone())
-                .bounds(12, 36, PICKER_WIDTH - 24, 346)
-                .on_change(|row| match row {
-                    Some(row) => Msg::Gfx(GfxMsg::PickerSelect(row)),
-                    None => Msg::Gfx(GfxMsg::PickerSelect(usize::MAX)),
-                })
-                .on_activate(|row| Msg::Gfx(GfxMsg::PickerActivate(row))),
-        ),
-        filter_edit,
-        used_label: form.add(Label::new("").show_accel_char(false).bounds(
-            12,
-            388,
-            PICKER_WIDTH - 24,
-            18,
-        )),
-        doc,
-        path,
-        entries,
-        visible: Vec::new(),
-        selected: None,
-        images,
-        image_indices,
-        filter: String::new(),
-    };
-    picker_for_list.selected = (!picker_for_list.entries.is_empty()).then_some(0);
+    let list = form.add(
+        ListView::new()
+            .style(ListViewStyle::LargeIcon)
+            .show_header(false)
+            .hide_selection(false)
+            .images(ImageList::new(
+                gfx_doc::GFX_THUMB_SIZE,
+                gfx_doc::GFX_THUMB_SIZE,
+            ))
+            .bounds(12, 36, PICKER_WIDTH - 24, 346)
+            .on_change(|row| match row {
+                Some(row) => Msg::Gfx(GfxMsg::PickerSelect(row)),
+                None => Msg::Gfx(GfxMsg::PickerSelect(usize::MAX)),
+            })
+            .on_hover(|row| Msg::Gfx(GfxMsg::PickerHover(row)))
+            .tooltip_for({
+                let model = tooltip_model.clone();
+                move |row| {
+                    let mut model = model
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    model.tooltip(row)
+                }
+            })
+            .on_activate(|row| Msg::Gfx(GfxMsg::PickerActivate(row))),
+    );
+    let used_label = form.add(Label::new("").show_accel_char(false).bounds(
+        12,
+        388,
+        PICKER_WIDTH - 24,
+        18,
+    ));
     form.add(
         Button::new("&OK")
             .default(true)
@@ -314,6 +376,39 @@ pub fn open_picker(
             .modal_result(ModalResult::Cancel)
             .bounds(PICKER_WIDTH - 100, PICKER_HEIGHT - 82, 80, 23),
     );
+    let mut images = ImageList::new(gfx_doc::GFX_THUMB_SIZE, gfx_doc::GFX_THUMB_SIZE);
+    let mut image_indices = HashMap::new();
+    if let Some(source) = source {
+        for (index, entry) in entries.iter().enumerate() {
+            let gfx_entry = GfxEntry {
+                id: entry.value,
+                resources: entry.resources.clone(),
+            };
+            if let Some(image) =
+                gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry)
+            {
+                let image_index = images.push(image);
+                image_indices.insert(index, image_index);
+            }
+        }
+    }
+    let mut picker_for_list = GfxPicker {
+        form: form_id,
+        list,
+        filter_edit,
+        used_label,
+        doc,
+        path,
+        entries,
+        visible: Vec::new(),
+        selected: initial_selected,
+        hovered: None,
+        images,
+        image_indices,
+        tooltip_model,
+        filter: String::new(),
+    };
+    ui[picker_for_list.list].set_images(picker_for_list.images.clone());
     picker_for_list.rebuild_rows(ui);
     Some(picker_for_list)
 }
@@ -328,8 +423,15 @@ impl App {
                     picker.rebuild_rows(ui);
                 }
             }
+            GfxMsg::PickerHover(row) => {
+                if let Some(picker) = self.gfx_picker.as_mut() {
+                    picker.hovered = row.and_then(|row| picker.visible.get(row).copied());
+                    picker.update_used_label(ui);
+                }
+            }
             GfxMsg::PickerSelect(row) => {
                 if let Some(picker) = self.gfx_picker.as_mut() {
+                    picker.hovered = None;
                     picker.selected = if row == usize::MAX {
                         None
                     } else {
@@ -343,6 +445,7 @@ impl App {
                     if row == usize::MAX {
                         return;
                     }
+                    picker.hovered = None;
                     picker.selected = picker.visible.get(row).copied();
                     picker.update_used_label(ui);
                 }
@@ -482,10 +585,12 @@ impl App {
         };
         match action {
             crate::msg::GfxResourceAction::Remove => {
-                let Some(open) = self.open.as_mut() else {
+                let Some(removed) =
+                    self.edit_project(|project, _| project.gfx_remove_bitmap(&file, resource))
+                else {
                     return;
                 };
-                if open.project.gfx_remove_bitmap(&file, resource) {
+                if removed {
                     self.tree_project_loaded(ui);
                     self.refresh_gfx_doc(ui, doc);
                     status::set_message(
@@ -582,13 +687,12 @@ impl App {
                 };
                 match decode_gfx_image(&bytes) {
                     Ok((image, format)) => {
-                        let Some(open) = self.open.as_mut() else {
+                        let Some(result) = self.edit_project(|project, _| {
+                            project.gfx_insert_image(&file, resource, &image, format)
+                        }) else {
                             return;
                         };
-                        if let Err(error) = open
-                            .project
-                            .gfx_insert_image(&file, resource, &image, format)
-                        {
+                        if let Err(error) = result {
                             status::set_message(
                                 ui,
                                 self.status,
@@ -620,14 +724,14 @@ impl App {
                 };
                 match decode_gfx_image(&bytes) {
                     Ok((image, format)) => {
-                        let Some(open) = self.open.as_mut() else {
+                        let Some((resource, result)) = self.edit_project(|project, _| {
+                            let resource = next_free_resource(project, &file);
+                            let result = project.gfx_insert_image(&file, resource, &image, format);
+                            (resource, result)
+                        }) else {
                             return;
                         };
-                        let resource = next_free_resource(&open.project, &file);
-                        if let Err(error) = open
-                            .project
-                            .gfx_insert_image(&file, resource, &image, format)
-                        {
+                        if let Err(error) = result {
                             status::set_message(
                                 ui,
                                 self.status,

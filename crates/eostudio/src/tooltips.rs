@@ -1,16 +1,24 @@
-//! Project tree tooltip text (M4.5 F4).
+//! Project tree tooltip content (M4.5 F4/F7a).
 //!
-//! bevel's tooltip is text-only and its `TreeView` exposes one widget-level
-//! hint with no per-node hover event (`docs/bevel-gaps.md`), so the app keeps
-//! the record details as a reusable string builder here and logs the gap for
-//! the image hover popup.
-#![allow(dead_code)]
+//! bevel's rich `Tooltip` supports an optional picture above or beside text
+//! lines, and `TreeView::tooltip_for` evaluates a node's tooltip lazily on
+//! hover. The app builds the key record details here and resolves the record's
+//! full-size graphic (item inventory icon, NPC standing frame, spell icon)
+//! through the schema `graphic:<file>` roles; the tree context caches decoded
+//! images.
 
+use eostudio_core::gfx_ids;
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::Value;
 use eostudio_core::schema::{Role, Schema};
+use eostudio_render::BitmapSource;
+use eostudio_render::effect_timing;
+use eostudio_render::effects::record_icon_bitmap;
+
+use crate::bitmap_source::AppBitmapSource;
+use crate::gfx_preview::{self, ImageSpec};
 
 /// Key details for a record, used by a project tree tooltip.
 pub fn record_tooltip(
@@ -140,6 +148,7 @@ fn field_label(field: &eostudio_core::schema::Field) -> String {
 }
 
 /// The graphic field role on a record schema, if any.
+#[allow(dead_code)]
 pub fn record_graphic_role(schema: &Schema) -> Option<&Role> {
     schema.fields.iter().find_map(|field| {
         field
@@ -147,6 +156,70 @@ pub fn record_graphic_role(schema: &Schema) -> Option<&Role> {
             .iter()
             .find(|role| matches!(role, Role::Graphic(Some(_))))
     })
+}
+
+/// The full-size image spec for a record, or `None` when the table has no
+/// graphic role (classes, shops, inns and skill masters have none).
+///
+/// Items resolve to their inventory icon (`gfx023`), NPCs to their standing
+/// frame (`gfx021`, down direction), spells to their `gfx025` icon frame and
+/// effect graphics to the first frame of their base layer.
+pub fn record_image_spec(
+    project: &Project,
+    source: &AppBitmapSource,
+    table: &str,
+    key: &Key,
+) -> Option<ImageSpec> {
+    let schema = project.schema(table)?;
+    let record = project.tables.get(table)?.get(key)?;
+    for field in &schema.fields {
+        let Some(file) = field.roles.iter().find_map(|role| match role {
+            Role::Graphic(Some(file)) => Some(file.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(Value::Int(raw)) = record.get(&field.name) else {
+            continue;
+        };
+        let Some((bitmap, rect)) = record_icon_bitmap(file, *raw) else {
+            continue;
+        };
+        let mut crop = rect.map(|rect| (rect.x, rect.y, rect.width, rect.height));
+        if file == gfx_ids::GFX_EFFECTS
+            && crop.is_none()
+            && let Ok(effect_id) = u8::try_from(*raw - 1)
+            && let Some(timing) = effect_timing(effect_id)
+            && let Some((width, height)) = source.size(bitmap)
+            && let Some(frame) =
+                gfx_ids::effect_frame_rect(width, height, u32::from(timing.frames.max(1)), 0)
+        {
+            crop = Some((
+                frame.x as i32,
+                frame.y as i32,
+                frame.width as i32,
+                frame.height as i32,
+            ));
+        }
+        return Some(ImageSpec {
+            bitmap,
+            crop,
+            key_pixel: false,
+        });
+    }
+    None
+}
+
+/// The full-size keyed image for a record's graphic, if it has one.
+#[allow(dead_code)]
+pub fn record_full_image(
+    project: &Project,
+    source: &AppBitmapSource,
+    table: &str,
+    key: &Key,
+) -> Option<bevel::Image> {
+    let spec = record_image_spec(project, source, table, key)?;
+    gfx_preview::full_image(&spec, source)
 }
 
 #[cfg(test)]

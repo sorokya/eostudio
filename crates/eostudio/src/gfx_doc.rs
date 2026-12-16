@@ -7,10 +7,11 @@
 //! map item icon/ground pairs and static tile/object bitmaps.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Align, Bevel, Button, ComboBox, ComboStyle, DockHost, DockPanel, Edit, Handle, ImageList,
-    Label, ListItem, ListView, ListViewStyle, Panel, Ui, Viewport,
+    Align, Bevel, Button, ComboBox, ComboStyle, DockHost, DockPanel, Edit, Handle, Image,
+    ImageList, Label, ListItem, ListView, ListViewStyle, Panel, Tooltip, Ui, Viewport,
 };
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::Project;
@@ -27,7 +28,7 @@ use crate::gfx_preview;
 use crate::msg::{GfxMsg, Msg};
 
 pub const GFX_PREVIEW_SIZE: (i32, i32) = (220, 200);
-pub const GFX_THUMB_SIZE: u32 = 32;
+pub const GFX_THUMB_SIZE: u32 = crate::gfx_preview::THUMBNAIL_CELL;
 
 /// What kind of preview a graphics library needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,42 @@ pub struct GfxUsage {
     pub name: String,
 }
 
+/// Shared state for graphics-document row tooltips (`ListView::tooltip_for`):
+/// the full-size frame and records using each entry, decoded lazily and cached.
+#[derive(Debug)]
+struct GfxDocTooltipModel {
+    file: String,
+    display_name: String,
+    entries: Vec<GfxEntry>,
+    usage: Vec<Vec<GfxUsage>>,
+    visible: Vec<usize>,
+    source: AppBitmapSource,
+    images: HashMap<u32, Option<Image>>,
+}
+
+impl GfxDocTooltipModel {
+    fn tooltip(&mut self, row: usize) -> Option<Tooltip> {
+        let entry_index = *self.visible.get(row)?;
+        let entry = self.entries.get(entry_index)?.clone();
+        let used = usage_summary(self.usage.get(entry_index).map_or(&[], Vec::as_slice));
+        let mut tooltip = Tooltip::new(format!(
+            "{} #{}\nUsed by: {used}",
+            self.display_name, entry.id
+        ));
+        let image = if let Some(cached) = self.images.get(&entry.id) {
+            cached.clone()
+        } else {
+            let image = gfx_preview::entry_full_image(&self.source, &self.file, &entry);
+            self.images.insert(entry.id, image.clone());
+            image
+        };
+        if let Some(image) = image {
+            tooltip = tooltip.image(image);
+        }
+        Some(tooltip)
+    }
+}
+
 /// A graphics library document's state.
 #[derive(Debug)]
 pub struct GfxDocument {
@@ -88,9 +125,9 @@ pub struct GfxDocument {
     pub animate_button: Handle<Button<Msg>>,
     pub play_button: Handle<Button<Msg>>,
     pub loop_button: Handle<Button<Msg>>,
-    #[allow(dead_code)]
     pub images: ImageList,
     pub image_indices: HashMap<u32, usize>,
+    tooltip_model: Arc<Mutex<GfxDocTooltipModel>>,
     pub direction: Direction,
     pub npc_action: NpcAction,
     pub character_action: CharacterAction,
@@ -172,18 +209,19 @@ pub fn build_gfx_document(
     let kind = GfxDocKind::for_library(file);
     let ids = project.gfx_ids(file);
     let entries = gfx_lib::group_entries(file, &ids);
-    let usage = entries
+    let usage: Vec<Vec<GfxUsage>> = entries
         .iter()
         .map(|entry| records_using(project, file, entry.id))
         .collect();
-    let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
-    let mut image_indices = HashMap::new();
-    for entry in &entries {
-        if let Some(image) = gfx_preview::entry_thumbnail(project, source, file, entry) {
-            let index = images.push(image);
-            image_indices.insert(entry.id, index);
-        }
-    }
+    let tooltip_model = Arc::new(Mutex::new(GfxDocTooltipModel {
+        file: file.to_owned(),
+        display_name: project.gfx_display_name(file),
+        entries: entries.clone(),
+        usage: usage.clone(),
+        visible: Vec::new(),
+        source: source.clone(),
+        images: HashMap::new(),
+    }));
 
     let body = ui.add(
         content,
@@ -197,9 +235,18 @@ pub fn build_gfx_document(
         ListView::new()
             .style(ListViewStyle::LargeIcon)
             .show_header(false)
-            .images(images.clone())
+            .images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
             .align(Align::Left)
             .bounds(0, 0, 360, 0)
+            .tooltip_for({
+                let model = tooltip_model.clone();
+                move |row| {
+                    let mut model = model
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    model.tooltip(row)
+                }
+            })
             .on_change({
                 let doc = doc_key.clone();
                 move |row| {
@@ -356,6 +403,15 @@ pub fn build_gfx_document(
             .bounds(10, 242, 420, 60),
     );
 
+    let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
+    let mut image_indices = HashMap::new();
+    for entry in &entries {
+        if let Some(image) = gfx_preview::entry_thumbnail(project, source, file, entry) {
+            let index = images.push(image);
+            image_indices.insert(entry.id, index);
+        }
+    }
+
     let mut document = GfxDocument {
         file: file.to_owned(),
         kind,
@@ -377,6 +433,7 @@ pub fn build_gfx_document(
         loop_button,
         images,
         image_indices,
+        tooltip_model,
         direction: Direction::Down,
         npc_action: NpcAction::Stand,
         character_action: CharacterAction::Stand,
@@ -385,6 +442,7 @@ pub fn build_gfx_document(
         looping: true,
         clock: Clock::default(),
     };
+    ui[document.list].set_images(document.images.clone());
     document.selected = (!document.entries.is_empty()).then_some(0);
     refresh_list(ui, &mut document);
     refresh_document(ui, &mut document, project, source);
@@ -437,6 +495,9 @@ pub fn refresh_list(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
         .filter(|index| *index < document.entries.len());
     if selected_entry.is_none_or(|index| !document.visible.contains(&index)) {
         document.selected = document.visible.first().copied();
+    }
+    if let Ok(mut model) = document.tooltip_model.lock() {
+        model.visible = document.visible.clone();
     }
     ui[document.list].set_items(list_items(document));
     if let Some(selected) = document.selected
