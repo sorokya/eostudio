@@ -40,13 +40,19 @@ Lawyer = 13
 Trainer = 14
 Quest = 15
 
+# Fightable NPC types: eo-verity server/src/game/Packets.cpp:9229-9230 (melee)
+# and 9739 (spells) treat type > NpcType_Friendly (0) && type < NpcType_Shop (6),
+# i.e. types 1-5, as attackable.
+[enum_flags.NpcType]
+combat = ["Passive", "Aggressive", "Reserved3", "Reserved4", "Reserved5"]
+
 [groups.Stats]
 help = "Combat values for fightable NPCs; friendly and service NPCs do not use them."
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 
 [groups.Combat]
 help = "Element, level and experience for fightable NPCs."
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 
 [[fields]]
 name = "name"
@@ -130,7 +136,7 @@ roles = ["npc_type"]
 label = "Type"
 group = "General"
 tab = "General"
-help = "NPC behaviour category: Friendly (0), Passive (1, attackable), Aggressive (2, attacks players on sight), Reserved3 (3, untargetable), Reserved4 (4) and Reserved5 (5) (attackable monster types), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). The type selects what clicking the NPC opens and which other settings are used."
+help = "NPC behaviour category: Friendly (0), Passive (1), Aggressive (2, attacks players on sight), Reserved3 (3), Reserved4 (4), Reserved5 (5), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). Which types can be fought is set by the schema's combat flag (by default types 1-5: Passive, Aggressive, Reserved3, Reserved4 and Reserved5); the game interface cannot click-target Reserved3. The type selects what clicking the NPC opens and which other settings are used."
 order = 3
 
 # Polymorphic target: eo-verity server/src/game/Packets.cpp:3593-3599 (shop),
@@ -186,7 +192,7 @@ type = "int"
 min = 0
 max = 16194276
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "HP"
 unit = "hp"
 group = "Stats"
@@ -201,7 +207,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "TP"
 unit = "tp"
 group = "Stats"
@@ -215,7 +221,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Minimum damage"
 group = "Stats"
 tab = "Combat"
@@ -228,7 +234,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Maximum damage"
 group = "Stats"
 tab = "Combat"
@@ -241,7 +247,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Accuracy"
 group = "Stats"
 tab = "Combat"
@@ -254,7 +260,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Evade"
 group = "Stats"
 tab = "Combat"
@@ -267,7 +273,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Armor"
 group = "Stats"
 tab = "Combat"
@@ -280,7 +286,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Return damage"
 group = "Stats"
 tab = "Combat"
@@ -294,7 +300,7 @@ name = "element"
 type = "enum"
 enum = "Element"
 default = "None"
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Element"
 group = "Combat"
 tab = "Combat"
@@ -307,7 +313,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Element damage"
 group = "Combat"
 tab = "Combat"
@@ -321,7 +327,7 @@ name = "element_weakness"
 type = "enum"
 enum = "Element"
 default = "None"
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Element weakness"
 group = "Combat"
 tab = "Combat"
@@ -336,7 +342,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Element weakness damage"
 group = "Combat"
 tab = "Combat"
@@ -350,7 +356,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Level"
 unit = "level"
 group = "Combat"
@@ -365,7 +371,7 @@ type = "int"
 min = 0
 max = 16194276
 default = 0
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 label = "Experience"
 unit = "exp"
 group = "Combat"

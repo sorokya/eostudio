@@ -1,0 +1,485 @@
+# NPC records (ENF), preset 0.0.28.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:155-211, checked
+# against eo-verity server/src/game/Npcvalues.cpp:32-108 and the 0.3.29K
+# client loaders client/game-0.3.29k/Npcvalues.cpp:149-190.
+# Fightable types: server eo-verity server/src/game/Packets.cpp:9229-9230 and
+# 9739 accept npc types 1-5; client/game-0.3.29k/Sys_mouse.cpp:3178-3183
+# allows clicks on Passive, Aggressive, Monster4 and Monster5, while type 3
+# is Untargetable.
+# Kill-steal protection: reoserv src/map/map/character/attack.rs:195-205 and
+# cast_spell.rs:449 (M4.8 findings).
+table = "npcs"
+description = "NPCs: monsters, townsfolk, shops, inns, trainers and quest NPCs."
+
+# eo-protocol/xml/pub/protocol.xml:3-11.
+[enums.Element]
+None = 0
+Light = 1
+Dark = 2
+Earth = 3
+Wind = 4
+Water = 5
+Fire = 6
+
+# eo-protocol/xml/pub/protocol.xml:155-176.
+[enums.NpcType]
+Friendly = 0
+Passive = 1
+Aggressive = 2
+Reserved3 = 3
+Reserved4 = 4
+Reserved5 = 5
+Shop = 6
+Inn = 7
+Reserved8 = 8
+Bank = 9
+Barber = 10
+Guild = 11
+Priest = 12
+Lawyer = 13
+Trainer = 14
+Quest = 15
+
+[groups.Stats]
+help = "Combat values for fightable NPCs; friendly and service NPCs do not use them."
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+
+[groups.Combat]
+help = "Element, level and experience for fightable NPCs."
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "NPC name shown in hover labels, talk balloons, chat and the NPC memo."
+order = 1
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx021"]
+label = "Graphic"
+group = "General"
+tab = "Header"
+help = "NPC sprite number; valid sprite numbers are 1-240 and 0 draws nothing."
+order = 2
+
+[[fields]]
+name = "race"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Race"
+group = "General"
+tab = "General"
+help = "Stored with the NPC but has no effect in game. Leave 0."
+order = 5
+
+# eo-verity server/src/game/Npcvalues.cpp:299; Mapcontrol.cpp:357-396, 932;
+# Npccontrol.cpp:86-87; client/game-0.3.29k/Ctrl_bossbar.cpp:84-95,
+# Gfx_interface.cpp:2855-2859, Mapprotection.cpp:203-205.
+[[fields]]
+name = "boss"
+type = "int"
+min = 0
+max = 64008
+default = 0
+widget = "choice"
+labels = ["None", "Boss", "Boss (second rank icon)"]
+label = "Boss"
+group = "General"
+tab = "General"
+help = "0 is a normal NPC; 1 marks a boss with one rank icon; 2 or more marks a boss with two rank icons. A boss is treated as the map boss, alerts its children when hit and kills them when it dies. Values above 2 look the same as 2 and are kept until changed."
+order = 6
+
+# eo-verity server/src/game/Npcvalues.cpp:300; Mapcontrol.cpp:357-396, 930-933;
+# Npccontrol.cpp:73-74, 86-87; client/game-0.3.29k/Gfx_interface.cpp:2851-2853.
+[[fields]]
+name = "child"
+type = "int"
+min = 0
+max = 64008
+default = 0
+widget = "checkbox"
+label = "Child"
+group = "General"
+tab = "General"
+help = "Non-zero marks a boss child or minion: it waits to respawn while its boss is dead, turns aggressive when the boss is hit and dies when the boss dies. A child marker is also shown on the minimap. Toggling writes 1 when checked and 0 when unchecked."
+order = 7
+
+# eo-verity server/src/game/Npcvalues.cpp:301; Mapcontrol.cpp:925-929;
+# Packets.cpp:3593-3596, 3871-3873, 3999-4000, 4074-4077, 5441-5442,
+# 5688-5689, 6023-6024; client/game-0.3.29k/Sys_mouse.cpp:3147-3183,
+# Gfx_interface.cpp:2849-2883.
+[[fields]]
+name = "type"
+type = "enum"
+enum = "NpcType"
+default = "Friendly"
+roles = ["npc_type"]
+label = "Type"
+group = "General"
+tab = "General"
+help = "NPC behaviour category: Friendly (0), Passive (1, attackable), Aggressive (2, attacks players on sight), Reserved3 (3, untargetable), Reserved4 (4) and Reserved5 (5) (attackable monster types), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). The type selects what clicking the NPC opens and which other settings are used."
+order = 3
+
+# Polymorphic target: eo-verity server/src/game/Packets.cpp:3593-3599 (shop),
+# 3999-4008 (inn), 5441-5444 (quest), 5688-5694 (trainer);
+# client/game-0.3.29k/Sys_mouse.cpp:3147-3183.
+# Kill-steal protection: reoserv src/map/map/character/attack.rs:195-205,
+# cast_spell.rs:449.
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["behavior_id", "ref"]
+ref = { by = "type", map = { Shop = "shops", Inn = "inns", Trainer = "skill_masters", Quest = "quests" } }
+applies = { field = "type", values = ["Shop", "Inn", "Trainer", "Quest", "Passive", "Aggressive"] }
+label = "Behaviour id"
+group = "General"
+tab = "General"
+help = "Extra value used by some NPC types; it selects the shop, inn, trainer, quest or kill-steal rule."
+order = 4
+[[fields.cases]]
+when = { field = "type", values = ["Shop"] }
+label = "Shop"
+ref = "shops"
+help = "Shop opened when this NPC is clicked; pick the shop it uses."
+[[fields.cases]]
+when = { field = "type", values = ["Inn"] }
+label = "Inn"
+ref = "inns"
+help = "Inn opened when this NPC is clicked; pick the inn it uses."
+[[fields.cases]]
+when = { field = "type", values = ["Trainer"] }
+label = "Skill master"
+ref = "skill_masters"
+help = "Skill master this trainer teaches from; pick the trainer it uses."
+[[fields.cases]]
+when = { field = "type", values = ["Quest"] }
+label = "Quest"
+ref = "quests"
+help = "Quest number run by this NPC; it must match the quest's number."
+[[fields.cases]]
+when = { field = "type", values = ["Passive", "Aggressive"] }
+label = "Kill-steal protection"
+widget = "choice"
+labels = ["Protected", "Unprotected"]
+help = "0 = Protected: only the first attacker and that attacker's party can damage this NPC. Any other value = Unprotected: anyone can attack it. Values above 1 are kept and behave like Unprotected until changed."
+
+# eo-verity server/src/game/Npcvalues.cpp:303, 317-318; client Npcvalues.cpp:167.
+[[fields]]
+name = "hp"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "HP"
+unit = "hp"
+group = "Stats"
+tab = "Combat"
+help = "Maximum hit points when spawned. Values below 1 are treated as 1 in combat, so use at least 1; typical 50-5000."
+order = 8
+
+# eo-verity server/src/game/Npcvalues.cpp:304; client Ctrl_memo.cpp:361.
+[[fields]]
+name = "tp"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "TP"
+unit = "tp"
+group = "Stats"
+tab = "Combat"
+help = "TP stored with the NPC; it is shown in the NPC memo only and is not used in combat. Usually 0."
+order = 9
+
+[[fields]]
+name = "min_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Minimum damage"
+group = "Stats"
+tab = "Combat"
+help = "Minimum melee damage dealt per hit; combat rolls between the minimum and maximum against the target's armor. Typical 1-100."
+order = 10
+
+[[fields]]
+name = "max_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Maximum damage"
+group = "Stats"
+tab = "Combat"
+help = "Maximum melee damage dealt per hit; keep it at least as high as the minimum damage. Typical 5-200."
+order = 11
+
+[[fields]]
+name = "accuracy"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Accuracy"
+group = "Stats"
+tab = "Combat"
+help = "Accuracy compared with the target player's evasion to decide whether the NPC's attacks hit. Typical 10-200."
+order = 12
+
+[[fields]]
+name = "evade"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Evade"
+group = "Stats"
+tab = "Combat"
+help = "Evasion compared with an attacker's accuracy to decide whether the NPC is hit. Typical 0-100."
+order = 13
+
+[[fields]]
+name = "armor"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Armor"
+group = "Stats"
+tab = "Combat"
+help = "Armor that reduces incoming physical damage. Typical 0-100."
+order = 14
+
+[[fields]]
+name = "return_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Return damage"
+group = "Stats"
+tab = "Combat"
+help = "Stored with the NPC but has no effect in combat or in the interface. Leave 0."
+order = 15
+
+# eo-verity server/src/game/Npcvalues.cpp:311; client Npcvalues.cpp:175,
+# Sys_npcs.cpp:519-520.
+[[fields]]
+name = "element"
+type = "enum"
+enum = "Element"
+default = "None"
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Element"
+group = "Combat"
+tab = "Combat"
+help = "Element shown beside the NPC's name and used by the Discover spell: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). It does not change damage; use element weakness for that."
+order = 16
+
+[[fields]]
+name = "element_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Element damage"
+group = "Combat"
+tab = "Combat"
+help = "Stored with the NPC but has no effect in combat. Leave 0."
+order = 17
+
+# eo-verity server/src/game/Npcvalues.cpp:313; Mapcontrol.cpp:939-943;
+# Npccontrol.cpp:425-449; Packets.cpp:9320-9345.
+[[fields]]
+name = "element_weakness"
+type = "enum"
+enum = "Element"
+default = "None"
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Element weakness"
+group = "Combat"
+tab = "Combat"
+help = "Element the NPC attacks with and is weak to: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). It changes both outgoing attacks and incoming hits, and the Discover spell displays it. 0 disables the elemental bonus."
+order = 18
+
+# eo-verity server/src/game/Npcvalues.cpp:314; Mapcontrol.cpp:942-943;
+# Npccontrol.cpp:431-448; Packets.cpp:9322-9345.
+[[fields]]
+name = "element_weakness_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Element weakness damage"
+group = "Combat"
+tab = "Combat"
+help = "Power paired with the weakness element for both outgoing NPC attacks and incoming hits; 0 disables the bonus. Typical 0-100."
+order = 19
+
+# eo-verity server/src/game/Npcvalues.cpp:315; client Ctrl_memo.cpp:353.
+[[fields]]
+name = "level"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Level"
+unit = "level"
+group = "Combat"
+tab = "Combat"
+help = "Level shown in the NPC memo; it does not affect combat. Typical 1-100."
+order = 20
+
+# eo-verity server/src/game/Npcvalues.cpp:316, 338-349; client Ctrl_memo.cpp:358.
+[[fields]]
+name = "experience"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+label = "Experience"
+unit = "exp"
+group = "Combat"
+tab = "Combat"
+help = "Experience awarded to the killer and their party when this NPC dies. Typical 5-1000."
+order = 21
+[layouts.vanilla.header]
+magic = "ENF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "race"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "boss"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "child"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "hp"
+encoding = "three"
+
+[[layouts.vanilla.items]]
+field = "tp"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "min_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "max_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "accuracy"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "evade"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "armor"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "return_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "element"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element_weakness"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "element_weakness_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "experience"
+encoding = "three"

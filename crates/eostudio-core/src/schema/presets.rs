@@ -73,12 +73,16 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
 }
 
 /// Upgrades a per-project schema file that is still byte-for-byte a built-in
-/// preset from before the M4.8 (type-aware presentation and help) or earlier
-/// M4.7/M4.6 changes. A file the user has edited does not match and is left
-/// untouched, except that a modified `skill_masters` copy still using the
-/// pre-M4.7 INT/WIS layout order gets that order fixed.
+/// preset from before the M4.9 (enum flags and flag conditions), M4.8
+/// (type-aware presentation and help) or earlier M4.7/M4.6 changes. A file
+/// the user has edited does not match and is left untouched, except that a
+/// modified `skill_masters` copy still using the pre-M4.7 INT/WIS layout order
+/// gets that order fixed.
 pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Option<String> {
     let current = current_source(preset, table)?;
+    if source == current {
+        return None;
+    }
     let legacy = legacy_sources(preset, table)?;
     if legacy.contains(&source) {
         return Some(current.to_owned());
@@ -89,6 +93,20 @@ pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Opt
         return rewrite_skill_master_vanilla_layout(source);
     }
     None
+}
+
+/// Whether `source` is byte-for-byte one of the built-in preset copies
+/// (current or any legacy snapshot) for this preset and table.
+pub(crate) fn is_unmodified_source(preset: &str, table: &str, source: &str) -> bool {
+    current_source(preset, table) == Some(source)
+        || legacy_sources(preset, table).is_some_and(|sources| sources.contains(&source))
+}
+
+/// Older built-in preset sources for `table`, newest first, used as a
+/// compatibility fallback when a newer attached schema cannot validate
+/// against a customised owner schema.
+pub(crate) fn older_sources(preset: &str, table: &str) -> Vec<&'static str> {
+    legacy_sources(preset, table).unwrap_or_default()
 }
 
 fn current_source(preset: &str, table: &str) -> Option<&'static str> {
@@ -154,6 +172,48 @@ fn current_source(preset: &str, table: &str) -> Option<&'static str> {
 fn legacy_sources(preset: &str, table: &str) -> Option<Vec<&'static str>> {
     macro_rules! legacy_table {
         ($version:literal) => {{
+            let m48 = match table {
+                "items" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m48/items.toml"
+                )),
+                "npcs" => {
+                    include_str!(concat!("../../presets/legacy/", $version, "/m48/npcs.toml"))
+                }
+                "spells" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m48/spells.toml"
+                )),
+                "classes" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m48/classes.toml"
+                )),
+                "shops" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m48/shops.toml"
+                )),
+                "skill_masters" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m48/skill_masters.toml"
+                )),
+                "drops" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m48/drops.toml"
+                )),
+                "inns" => {
+                    include_str!(concat!("../../presets/legacy/", $version, "/m48/inns.toml"))
+                }
+                "talk" => {
+                    include_str!(concat!("../../presets/legacy/", $version, "/m48/talk.toml"))
+                }
+                _ => return None,
+            };
             let m47 = match table {
                 "items" => include_str!(concat!(
                     "../../presets/legacy/",
@@ -196,7 +256,7 @@ fn legacy_sources(preset: &str, table: &str) -> Option<Vec<&'static str>> {
                 }
                 _ => return None,
             };
-            let mut legacy = vec![m47];
+            let mut legacy = vec![m48, m47];
             match table {
                 "items" => legacy.push(include_str!(concat!(
                     "../../presets/legacy/",

@@ -1809,15 +1809,26 @@ fn preset_npc_type_rules_match_the_sources() {
         "level",
         "experience",
     ];
+    assert!(
+        npcs.enum_has_flag("NpcType", "Reserved3", "combat"),
+        "the default combat flag includes types 1-5"
+    );
+    assert!(!npcs.enum_has_flag("NpcType", "Friendly", "combat"));
     for field_name in combat_fields {
         let field = npcs.field(field_name).expect(field_name);
-        for ty in ["Passive", "Aggressive", "Reserved4", "Reserved5"] {
+        for ty in [
+            "Passive",
+            "Aggressive",
+            "Reserved3",
+            "Reserved4",
+            "Reserved5",
+        ] {
             assert!(
                 field.applies_to(&record(ty)),
                 "{field_name} applies to {ty}"
             );
         }
-        for ty in ["Friendly", "Reserved3", "Shop", "Inn", "Trainer", "Quest"] {
+        for ty in ["Friendly", "Shop", "Inn", "Trainer", "Quest"] {
             assert!(
                 !field.applies_to(&record(ty)),
                 "{field_name} does not apply to {ty}"
@@ -1851,6 +1862,7 @@ fn preset_npc_type_rules_match_the_sources() {
     let drop_field = drops.field("drops").expect("drops field");
     assert!(drop_field.applies_to(&record("Passive")));
     assert!(drop_field.applies_to(&record("Aggressive")));
+    assert!(drop_field.applies_to(&record("Reserved3")));
     assert!(drop_field.applies_to(&record("Reserved5")));
     assert!(!drop_field.applies_to(&record("Shop")));
     assert!(
@@ -2194,13 +2206,15 @@ fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
 }
 
 #[test]
-fn legacy_m47_snapshots_upgrade_to_current_presets() {
-    macro_rules! legacy_m47 {
-        ($version:literal, $table:literal) => {
+fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
+    macro_rules! legacy_snapshot {
+        ($version:literal, $milestone:literal, $table:literal) => {
             include_str!(concat!(
                 "../../presets/legacy/",
                 $version,
-                "/m47/",
+                "/",
+                $milestone,
+                "/",
                 $table,
                 ".toml"
             ))
@@ -2209,32 +2223,66 @@ fn legacy_m47_snapshots_upgrade_to_current_presets() {
     for &preset in super::presets::preset_names() {
         let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
         for (table, source) in current {
-            let legacy = match (preset, table) {
-                ("0.3.x", "items") => legacy_m47!("0.3.x", "items"),
-                ("0.3.x", "npcs") => legacy_m47!("0.3.x", "npcs"),
-                ("0.3.x", "spells") => legacy_m47!("0.3.x", "spells"),
-                ("0.3.x", "classes") => legacy_m47!("0.3.x", "classes"),
-                ("0.3.x", "shops") => legacy_m47!("0.3.x", "shops"),
-                ("0.3.x", "skill_masters") => legacy_m47!("0.3.x", "skill_masters"),
-                ("0.3.x", "drops") => legacy_m47!("0.3.x", "drops"),
-                ("0.3.x", "inns") => legacy_m47!("0.3.x", "inns"),
-                ("0.3.x", "talk") => legacy_m47!("0.3.x", "talk"),
-                ("0.0.28", "items") => legacy_m47!("0.0.28", "items"),
-                ("0.0.28", "npcs") => legacy_m47!("0.0.28", "npcs"),
-                ("0.0.28", "spells") => legacy_m47!("0.0.28", "spells"),
-                ("0.0.28", "classes") => legacy_m47!("0.0.28", "classes"),
-                ("0.0.28", "shops") => legacy_m47!("0.0.28", "shops"),
-                ("0.0.28", "skill_masters") => legacy_m47!("0.0.28", "skill_masters"),
-                ("0.0.28", "drops") => legacy_m47!("0.0.28", "drops"),
-                ("0.0.28", "inns") => legacy_m47!("0.0.28", "inns"),
-                ("0.0.28", "talk") => legacy_m47!("0.0.28", "talk"),
+            let m47 = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m47", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m47", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "m47", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "m47", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "m47", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "m47", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "m47", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "m47", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "m47", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "m47", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "m47", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "m47", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "m47", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "m47", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "m47", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "m47", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "m47", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m47", "talk"),
                 other => panic!("missing m47 snapshot for {other:?}"),
             };
+            let m48 = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m48", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m48", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "m48", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "m48", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "m48", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "m48", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "m48", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "m48", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "m48", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "m48", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "m48", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "m48", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "m48", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "m48", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "m48", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "m48", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "m48", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m48", "talk"),
+                other => panic!("missing m48 snapshot for {other:?}"),
+            };
             assert_eq!(
-                super::presets::upgrade_unmodified_schema(preset, table, legacy).as_deref(),
+                super::presets::upgrade_unmodified_schema(preset, table, m47).as_deref(),
                 Some(source),
                 "{preset} {table} m47 snapshot upgrades to the current preset"
             );
+            if m48 == source {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m48),
+                    None,
+                    "{preset} {table} unchanged m48 snapshot equals the current preset"
+                );
+            } else {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m48).as_deref(),
+                    Some(source),
+                    "{preset} {table} m48 snapshot upgrades to the current preset"
+                );
+            }
             assert_eq!(
                 super::presets::upgrade_unmodified_schema(preset, table, source),
                 None,
@@ -2248,4 +2296,384 @@ fn legacy_m47_snapshots_upgrade_to_current_presets() {
             );
         }
     }
+}
+
+#[test]
+fn enum_flags_parse_and_conditions_test_them_in_applies_cases_and_groups() {
+    let source = r#"
+table = "npcs"
+
+[enums.NpcType]
+Friendly = 0
+Passive = 1
+Aggressive = 2
+Reserved3 = 3
+Reserved4 = 4
+Reserved5 = 5
+Shop = 6
+
+[enum_flags.NpcType]
+combat = ["Passive", "Aggressive", "Reserved3"]
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "NpcType"
+default = "Friendly"
+
+[[fields]]
+name = "hp"
+type = "int"
+min = 0
+max = 100
+default = 0
+applies = { field = "type", flag = "combat" }
+
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 100
+default = 0
+applies = { field = "type", flag = "combat" }
+[[fields.cases]]
+when = { field = "type", flag = "combat" }
+label = "Kill-steal protection"
+widget = "choice"
+labels = ["Protected", "Unprotected"]
+
+[groups.Combat]
+help = "Fightable types."
+applies = { field = "type", flag = "combat" }
+"#;
+    let schema = parse(source, &["npcs"]).expect("flag schema");
+    let definition = schema.enum_def("NpcType").expect("NpcType");
+    assert_eq!(
+        definition.flag("combat").expect("combat flag"),
+        ["Passive", "Aggressive", "Reserved3"]
+    );
+    assert!(schema.enum_has_flag("NpcType", "Reserved3", "combat"));
+    assert!(!schema.enum_has_flag("NpcType", "Friendly", "combat"));
+    assert!(!schema.enum_has_flag("NpcType", "Reserved4", "combat"));
+    assert!(!schema.enum_has_flag("Missing", "Passive", "combat"));
+
+    let record = |ty: &str| {
+        crate::record::Record::from_iter([(
+            "type".to_owned(),
+            crate::record::Value::Enum(ty.to_owned()),
+        )])
+    };
+    let hp = schema.field("hp").expect("hp");
+    let applies = hp.hints.applies.as_ref().expect("flag applies");
+    assert_eq!(applies.field, "type");
+    assert_eq!(applies.flag.as_deref(), Some("combat"));
+    assert_eq!(
+        applies.values,
+        vec![
+            ConditionValue::Label("Passive".to_owned()),
+            ConditionValue::Label("Aggressive".to_owned()),
+            ConditionValue::Label("Reserved3".to_owned()),
+        ]
+    );
+    assert!(hp.applies_to(&record("Reserved3")));
+    assert!(!hp.applies_to(&record("Friendly")));
+    assert!(!hp.applies_to(&record("Reserved4")));
+    assert!(schema.field_has_flag(
+        schema.field("type").expect("type"),
+        &record("Passive"),
+        "combat"
+    ));
+
+    let behavior = schema.field("behavior_id").expect("behavior");
+    assert_eq!(
+        behavior
+            .presentation_for(&record("Aggressive"))
+            .label
+            .as_deref(),
+        Some("Kill-steal protection")
+    );
+    assert_eq!(
+        behavior.presentation_for(&record("Shop")).label,
+        behavior.hints.label
+    );
+    let group = schema.group("Combat").expect("Combat");
+    assert!(group.applies_to(&record("Passive")));
+    assert!(!group.applies_to(&record("Shop")));
+
+    let canonical = schema.to_toml();
+    assert!(canonical.contains("[enum_flags.NpcType]"), "{canonical}");
+    assert!(
+        canonical.contains("combat = [\"Passive\", \"Aggressive\", \"Reserved3\"]"),
+        "{canonical}"
+    );
+    assert!(
+        canonical.contains("applies = { field = \"type\", flag = \"combat\" }"),
+        "{canonical}"
+    );
+    assert!(
+        canonical.contains("when = { field = \"type\", flag = \"combat\" }"),
+        "{canonical}"
+    );
+}
+
+#[test]
+fn attached_schema_flag_conditions_resolve_against_the_owner_enum_flags() {
+    let owner_source = r#"
+table = "npcs"
+
+[enums.NpcType]
+Friendly = 0
+Passive = 1
+Reserved3 = 3
+Shop = 6
+
+[enum_flags.NpcType]
+combat = ["Passive", "Reserved3"]
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "NpcType"
+default = "Friendly"
+"#;
+    let owner = parse(owner_source, &["npcs", "drops"]).expect("owner");
+    let attached_source = r#"
+table = "drops"
+attach_to = "npcs"
+owner_field = "npc_id"
+
+[[fields]]
+name = "npc_id"
+type = "int"
+min = 0
+max = 100
+
+[[fields]]
+name = "drops"
+type = "int"
+min = 0
+max = 100
+applies = { field = "type", flag = "combat" }
+"#;
+    let drops = Schema::parse_with_owner("drops.toml", attached_source, &["npcs", "drops"], &owner)
+        .expect("attached schema uses owner flags");
+    let record = |ty: &str| {
+        crate::record::Record::from_iter([(
+            "type".to_owned(),
+            crate::record::Value::Enum(ty.to_owned()),
+        )])
+    };
+    let field = drops.field("drops").expect("drops");
+    assert!(field.applies_to(&record("Reserved3")));
+    assert!(!field.applies_to(&record("Friendly")));
+
+    let bad = attached_source.replace("flag = \"combat\"", "flag = \"missing\"");
+    let errors = Schema::parse_with_owner("drops.toml", &bad, &["npcs", "drops"], &owner)
+        .expect_err("unknown owner flag is rejected");
+    assert!(has_kind(&errors, "condition_flag_unknown"), "{errors:?}");
+}
+
+#[test]
+fn enum_flag_and_flag_condition_validation_reports_spans_and_paths() {
+    let unknown_enum = r#"
+table = "npcs"
+
+[enums.NpcType]
+Passive = 1
+
+[enum_flags.Missing]
+combat = ["Passive"]
+"#;
+    let errs = errors(unknown_enum, &["npcs"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "unknown_enum")
+        .expect("unknown enum flag table error");
+    assert_eq!(error.path, "enum_flags.Missing");
+    assert!(error.line.is_some() && error.column.is_some(), "{error:?}");
+
+    let unknown_label = r#"
+table = "npcs"
+
+[enums.NpcType]
+Passive = 1
+Aggressive = 2
+
+[enum_flags.NpcType]
+combat = ["Passive", "Missing"]
+"#;
+    let errs = errors(unknown_label, &["npcs"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "enum_flag_unknown_value")
+        .expect("unknown flag label error");
+    assert_eq!(error.path, "enum_flags.NpcType.combat[1]");
+    assert_eq!(error.line, Some(9));
+    assert!(error.column.is_some(), "{error:?}");
+
+    let unknown_condition_flag = r#"
+table = "npcs"
+
+[enums.NpcType]
+Passive = 1
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "NpcType"
+default = "Passive"
+
+[[fields]]
+name = "hp"
+type = "int"
+min = 0
+max = 10
+applies = { field = "type", flag = "missing" }
+"#;
+    let errs = errors(unknown_condition_flag, &["npcs"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "condition_flag_unknown")
+        .expect("unknown condition flag error");
+    assert_eq!(error.path, "fields.hp.applies.flag");
+    assert!(error.line.is_some(), "{error:?}");
+
+    let flag_on_int = r#"
+table = "npcs"
+
+[[fields]]
+name = "level"
+type = "int"
+min = 0
+max = 10
+
+[[fields]]
+name = "hp"
+type = "int"
+min = 0
+max = 10
+applies = { field = "level", flag = "combat" }
+"#;
+    let errs = errors(flag_on_int, &["npcs"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "condition_flag_not_enum")
+        .expect("flag on int field error");
+    assert_eq!(error.path, "fields.hp.applies.flag");
+
+    let both = unknown_condition_flag.replace(
+        "applies = { field = \"type\", flag = \"missing\" }",
+        "applies = { field = \"type\", flag = \"missing\", values = [\"Passive\"] }",
+    );
+    let errs = errors(&both, &["npcs"]);
+    assert!(has_kind(&errs, "condition_invalid"), "{errs:?}");
+
+    let bad_case = unknown_condition_flag.replace(
+        "applies = { field = \"type\", flag = \"missing\" }",
+        "applies = { field = \"type\", flag = \"missing\" }\n[[fields.cases]]\nwhen = { field = \"type\", flag = \"missing\" }",
+    );
+    let errs = errors(&bad_case, &["npcs"]);
+    assert!(
+        errs.iter()
+            .any(|error| error.kind.name() == "condition_flag_unknown"
+                && error.path == "fields.hp.cases[0].when.flag"),
+        "{errs:?}"
+    );
+
+    let bad_group = unknown_condition_flag.replace(
+        "[[fields]]\nname = \"hp\"\ntype = \"int\"\nmin = 0\nmax = 10\napplies = { field = \"type\", flag = \"missing\" }",
+        "[groups.Flagged]\napplies = { field = \"type\", flag = \"missing\" }",
+    );
+    let errs = errors(&bad_group, &["npcs"]);
+    assert!(
+        errs.iter()
+            .any(|error| error.kind.name() == "condition_flag_unknown"
+                && error.path == "groups.Flagged.applies.flag"),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn schema_canonical_toml_round_trips_presets_and_docs_example() {
+    fn clear_field_spans(fields: &mut [Field]) {
+        for field in fields {
+            field.span = None;
+            match &mut field.ty {
+                FieldType::Struct(nested) => clear_field_spans(nested),
+                FieldType::List { item, .. } => {
+                    if let FieldType::Struct(nested) = item.as_mut() {
+                        clear_field_spans(nested);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn clear_layout_spans(items: &mut [LayoutItem]) {
+        for item in items {
+            item.span = None;
+            match &mut item.encoding {
+                Encoding::Array { items, .. } | Encoding::Struct { items } => {
+                    clear_layout_spans(items);
+                }
+                _ => {}
+            }
+        }
+    }
+    fn normalized(mut schema: Schema) -> Schema {
+        clear_field_spans(&mut schema.fields);
+        for layout in schema.layouts.values_mut() {
+            clear_layout_spans(&mut layout.items);
+        }
+        schema
+    }
+
+    let known = &[
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "skill_masters",
+        "drops",
+        "inns",
+        "talk",
+        "maps",
+        "quests",
+    ];
+    for preset in super::presets::preset_names() {
+        let schemas = super::presets::load(preset);
+        for schema in schemas {
+            let canonical = schema.to_toml();
+            let file = format!("schema/{}.toml", schema.table);
+            let reparsed = match &schema.attach_to {
+                Some(attachment) => {
+                    let owner = super::presets::load(preset)
+                        .into_iter()
+                        .find(|candidate| candidate.table == attachment.table)
+                        .expect("owner schema");
+                    Schema::parse_with_owner(&file, &canonical, known, &owner)
+                        .expect("canonical attached schema parses")
+                }
+                None => Schema::parse(&file, &canonical, known).expect("canonical schema parses"),
+            };
+            assert_eq!(
+                reparsed.to_toml(),
+                canonical,
+                "{preset} {} canonical TOML is stable",
+                schema.table
+            );
+            assert_eq!(
+                normalized(reparsed),
+                normalized(schema.clone()),
+                "{preset} {} round-trips through canonical TOML",
+                schema.table
+            );
+        }
+    }
+    let shops = Schema::parse("shops.toml", SHOPS_TOML, KNOWN_TABLES).expect("shops");
+    let canonical = shops.to_toml();
+    let reparsed = Schema::parse("shops.toml", &canonical, KNOWN_TABLES).expect("canonical shops");
+    assert_eq!(reparsed.to_toml(), canonical);
+    assert_eq!(normalized(reparsed), normalized(shops));
 }

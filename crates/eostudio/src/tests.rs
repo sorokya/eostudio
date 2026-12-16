@@ -867,7 +867,7 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
         let npcs = project.tables.get("npcs").expect("npcs table");
         let fightable = |record: &Record| {
             let npc = eostudio_core::combat::NpcStats::from_record(project, None, record);
-            (1..=5).contains(&npc.npc_type).then_some(npc.experience)
+            project.npc_is_fightable(record).then_some(npc.experience)
         };
         let npc_key = npcs
             .iter()
@@ -1074,7 +1074,7 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
         .flat_map(|npcs| npcs.iter())
         .find_map(|(key, record)| {
             let npc = NpcStats::from_record(&initial_project, None, record);
-            ((1..=5).contains(&npc.npc_type) && !npc.name.trim().is_empty())
+            (initial_project.npc_is_fightable(record) && !npc.name.trim().is_empty())
                 .then(|| (key.clone(), npc.name.trim().to_owned()))
         })
         .expect("a fightable NPC in test data");
@@ -13508,7 +13508,7 @@ fn m47_v1_screenshot_tour() {
         .and_then(|npcs| {
             npcs.iter().find_map(|(key, record)| {
                 let npc = NpcStats::from_record(&project, None, record);
-                ((1..=5).contains(&npc.npc_type) && !npc.name.trim().is_empty())
+                (project.npc_is_fightable(record) && !npc.name.trim().is_empty())
                     .then(|| key.clone())
             })
         })
@@ -17562,4 +17562,182 @@ fn m48_d_skill_master_references_and_screenshots() {
     let _ = u1_assert_skill_master_layout(&mut small, &small_doc, "900x700 m48-d");
     save_app_screenshot(&mut small, "m48-d-skill-master-900.png");
     drop(small);
+}
+
+// ---------------------------------------------------------------------------
+// M4.9 E: schema combat flag drives NPC editor applies and simulator picker
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
+    let _guard = lock();
+    let temp = TempDir::new("m49-e-combat-flag");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create test config directory");
+
+    fn build_project(dir: &std::path::Path, schema_override: Option<&str>) {
+        fs::create_dir_all(dir).expect("create project dir");
+        let root = dir.to_string_lossy().into_owned();
+        let mut project =
+            Project::from_preset("0.3.x", "Combat Flag Test", "0.3.x").expect("preset");
+        let schema = project.schema("npcs").expect("npcs schema").clone();
+        for (key, name, npc_type) in [
+            ("passive_test", "Passive Test", "Passive"),
+            ("reserved3_test", "Reserved3 Test", "Reserved3"),
+            ("friendly_test", "Friendly Test", "Friendly"),
+        ] {
+            let mut record = eostudio_core::project::blank_record(&schema);
+            record.insert("name".into(), Value::Str(name.into()));
+            record.insert("graphic_id".into(), Value::Int(1));
+            record.insert("type".into(), Value::Enum(npc_type.into()));
+            record.insert("hp".into(), Value::Int(10));
+            record.insert("level".into(), Value::Int(1));
+            project.insert_record("npcs", Key::new(key).expect("key"), record);
+        }
+        project.save(&NativeFs, &root).expect("save project");
+        if let Some(source) = schema_override {
+            fs::write(dir.join("schema/npcs.toml"), source).expect("install custom schema");
+        }
+    }
+
+    fn open_reserved3_editor(h: &mut Harness<App>) -> (DocKey, bool, bool, bool) {
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: Key::new("reserved3_test").expect("key"),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let editor = w2_editor(h, &doc);
+        let hp_enabled = match editor.fields.get(&FieldPath::new("hp")) {
+            Some(FieldBinding::IntSpin { widget }) => h.ui()[*widget].is_enabled(),
+            other => panic!("hp binding: {other:?}"),
+        };
+        let combat_tab = editor
+            .tab_layouts
+            .iter()
+            .find(|tab| tab.caption == "Combat")
+            .expect("Combat tab");
+        let combat_enabled = combat_tab.enabled.get();
+        let combat_collapsed = combat_tab
+            .sections
+            .iter()
+            .any(|section| section.collapsed.get());
+        (doc, hp_enabled, combat_enabled, combat_collapsed)
+    }
+
+    fn defender_picker_keys(h: &mut Harness<App>) -> Vec<String> {
+        let sim_doc = DocKey::Simulator;
+        h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        h.send(Msg::Sim(SimMsg::Pick {
+            owner: sim_doc.clone(),
+            pick: FormulaPick::Defender,
+        }));
+        let _ = h.render();
+        let pick = h.app().ref_ui.picker.pick_list();
+        assert!(h.ui()[pick].is_open(), "defender picker opens");
+        let mut keys: Vec<String> = h
+            .app()
+            .ref_ui
+            .picker
+            .entries()
+            .expect("defender picker entries")
+            .iter()
+            .filter_map(|entry| entry.key.as_ref().map(|key| key.as_str().to_owned()))
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    let preset_npcs = include_str!("../../eostudio-core/presets/0.3.x/npcs.toml");
+    assert!(
+        preset_npcs.contains(
+            "combat = [\"Passive\", \"Aggressive\", \"Reserved3\", \"Reserved4\", \"Reserved5\"]"
+        ),
+        "preset NpcType combat flag lists types 1-5"
+    );
+    let custom_npcs = preset_npcs.replace(
+        "combat = [\"Passive\", \"Aggressive\", \"Reserved3\", \"Reserved4\", \"Reserved5\"]",
+        "combat = [\"Passive\", \"Aggressive\", \"Reserved4\", \"Reserved5\"]",
+    );
+    assert_ne!(custom_npcs, preset_npcs, "custom edit removes Reserved3");
+
+    // Default preset: Reserved3 is fightable, Friendly is not.
+    let default_dir = temp.path.join("default");
+    build_project(&default_dir, None);
+    let _hooks = TestHooks::set(Some(config.clone()), Some(default_dir));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let (reserved3_doc, hp_enabled, combat_enabled, _collapsed) = open_reserved3_editor(&mut h);
+    assert!(
+        hp_enabled,
+        "Reserved3 combat HP is enabled by the preset flag"
+    );
+    assert!(
+        combat_enabled,
+        "Reserved3 Combat tab is enabled by the preset flag"
+    );
+    select_doc_tab(&mut h, &reserved3_doc, "Combat");
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &reserved3_doc);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m49-e-npc-reserved3-combat.png");
+
+    let listed = defender_picker_keys(&mut h);
+    assert_eq!(
+        listed,
+        vec!["passive_test".to_owned(), "reserved3_test".to_owned()],
+        "default Combat Simulator NPC picker lists only fightable types"
+    );
+    save_app_screenshot(&mut h, "m49-e-sim-npc-picker.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    drop(h);
+
+    // Custom schema removing Reserved3 from `combat`: editor fields and
+    // simulator picker both drop it.
+    let custom_dir = temp.path.join("custom");
+    build_project(&custom_dir, Some(&custom_npcs));
+    set_startup_path_for_test(Some(custom_dir));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let (_reserved3_doc, hp_enabled, combat_enabled, whose) = open_reserved3_editor(&mut h);
+    assert!(
+        !hp_enabled,
+        "Reserved3 HP is disabled after removing it from the combat flag"
+    );
+    assert!(
+        !combat_enabled,
+        "Reserved3 Combat tab is disabled after removing it from the combat flag"
+    );
+    assert!(
+        whose,
+        "Reserved3 Combat sections collapse when no field applies"
+    );
+    let listed = defender_picker_keys(&mut h);
+    assert_eq!(
+        listed,
+        vec!["passive_test".to_owned()],
+        "custom combat flag filters Reserved3 out of the simulator NPC picker"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    drop(h);
+    set_startup_path_for_test(None);
 }

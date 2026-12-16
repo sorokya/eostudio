@@ -15,6 +15,8 @@ use super::model::{
     Layout, LayoutItem, LengthPrefix, Role, ScalarEncoding, Schema, StringLength,
 };
 
+type RawEnumFlags = IndexMap<String, Spanned<IndexMap<String, Spanned<Vec<Spanned<String>>>>>>;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSchema {
@@ -27,6 +29,8 @@ struct RawSchema {
     owner_field: Option<Spanned<String>>,
     #[serde(default)]
     enums: IndexMap<String, Spanned<IndexMap<String, Spanned<i64>>>>,
+    #[serde(default)]
+    enum_flags: RawEnumFlags,
     #[serde(default)]
     fields: Vec<Spanned<RawField>>,
     #[serde(default)]
@@ -47,7 +51,8 @@ struct RawGroup {
 #[derive(Debug, Clone)]
 struct RawCondition {
     field: Spanned<String>,
-    values: Vec<Spanned<RawConditionValue>>,
+    values: Option<Vec<Spanned<RawConditionValue>>>,
+    flag: Option<Spanned<String>>,
 }
 
 impl<'de> Deserialize<'de> for RawCondition {
@@ -59,12 +64,16 @@ impl<'de> Deserialize<'de> for RawCondition {
         #[serde(deny_unknown_fields)]
         struct RawConditionTable {
             field: Spanned<String>,
-            values: Vec<Spanned<RawConditionValue>>,
+            #[serde(default)]
+            values: Option<Vec<Spanned<RawConditionValue>>>,
+            #[serde(default)]
+            flag: Option<Spanned<String>>,
         }
         let table = RawConditionTable::deserialize(deserializer)?;
         Ok(RawCondition {
             field: table.field,
             values: table.values,
+            flag: table.flag,
         })
     }
 }
@@ -552,7 +561,46 @@ impl<'a> Validator<'a> {
             for (variant, value) in spanned_values.into_inner() {
                 values.insert(variant, value.into_inner());
             }
-            enums.insert(name, EnumDef { values });
+            enums.insert(
+                name,
+                EnumDef {
+                    values,
+                    flags: IndexMap::new(),
+                },
+            );
+        }
+        for (enum_name, spanned_flags) in raw.enum_flags {
+            let flags_span = spanned_flags.span();
+            let Some(definition) = enums.get_mut(&enum_name) else {
+                self.error(
+                    flags_span,
+                    format!("enum_flags.{enum_name}"),
+                    SchemaErrorKind::UnknownEnum {
+                        name: enum_name.clone(),
+                    },
+                );
+                continue;
+            };
+            for (flag_name, labels) in spanned_flags.into_inner() {
+                let mut members = Vec::new();
+                for (index, label) in labels.into_inner().into_iter().enumerate() {
+                    let label_text = label.get_ref().clone();
+                    if definition.values.contains_key(&label_text) {
+                        members.push(label_text);
+                    } else {
+                        self.error(
+                            label.span(),
+                            format!("enum_flags.{enum_name}.{flag_name}[{index}]"),
+                            SchemaErrorKind::EnumFlagUnknownValue {
+                                enum_name: enum_name.clone(),
+                                flag: flag_name.clone(),
+                                value: label_text,
+                            },
+                        );
+                    }
+                }
+                definition.flags.insert(flag_name, members);
+            }
         }
 
         let fields = self.build_fields(&raw.fields, "fields", &enums);
@@ -902,7 +950,56 @@ impl<'a> Validator<'a> {
                     }
                 },
             };
-        if raw.values.is_empty() {
+        if let Some(flag) = &raw.flag {
+            if raw.values.is_some() {
+                self.error(
+                    span,
+                    path,
+                    SchemaErrorKind::ConditionInvalid {
+                        field: field_name,
+                        message: "condition takes either `values` or `flag`, not both".to_owned(),
+                    },
+                );
+                return None;
+            }
+            let flag_name = flag.get_ref().clone();
+            return match &field_ty {
+                FieldType::Enum { name } => {
+                    let definition = condition_enums.get(name)?;
+                    let Some(members) = definition.flag(&flag_name) else {
+                        self.error(
+                            flag.span(),
+                            format!("{path}.flag"),
+                            SchemaErrorKind::ConditionFlagUnknown {
+                                field: field_name,
+                                enum_name: name.clone(),
+                                flag: flag_name,
+                            },
+                        );
+                        return None;
+                    };
+                    Some(Condition {
+                        field: field_name,
+                        values: members.iter().cloned().map(ConditionValue::Label).collect(),
+                        flag: Some(flag_name),
+                    })
+                }
+                other => {
+                    self.error(
+                        flag.span(),
+                        format!("{path}.flag"),
+                        SchemaErrorKind::ConditionFlagNotEnum {
+                            field: field_name,
+                            field_type: other.kind_name().to_owned(),
+                            flag: flag_name,
+                        },
+                    );
+                    None
+                }
+            };
+        }
+        let raw_values = raw.values.as_ref();
+        if raw_values.is_none_or(Vec::is_empty) {
             self.error(
                 span,
                 path,
@@ -912,11 +1009,12 @@ impl<'a> Validator<'a> {
             );
             return None;
         }
+        let raw_values = raw_values.expect("non-empty values checked above");
         let mut values = Vec::new();
         match &field_ty {
             FieldType::Enum { name } => {
                 let definition = condition_enums.get(name)?;
-                for (index, value) in raw.values.iter().enumerate() {
+                for (index, value) in raw_values.iter().enumerate() {
                     let value_path = format!("{path}.values[{index}]");
                     match value.get_ref() {
                         RawConditionValue::Label(label) => {
@@ -953,7 +1051,7 @@ impl<'a> Validator<'a> {
                 }
             }
             FieldType::Int { min, max } => {
-                for (index, value) in raw.values.iter().enumerate() {
+                for (index, value) in raw_values.iter().enumerate() {
                     let value_path = format!("{path}.values[{index}]");
                     match value.get_ref() {
                         RawConditionValue::Int(number) => {
@@ -1000,6 +1098,7 @@ impl<'a> Validator<'a> {
         Some(Condition {
             field: field_name,
             values,
+            flag: None,
         })
     }
 
