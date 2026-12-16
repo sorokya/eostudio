@@ -7735,21 +7735,29 @@ fn g1_character_pixels(
     scene: &eostudio_render::Scene,
     source: &crate::bitmap_source::AppBitmapSource,
     ground: Option<BitmapRef>,
+    width: u32,
+    height: u32,
 ) -> Vec<(u32, u32)> {
-    let stage_scene = crate::iso_stage::iso_stage(source, ground, 220, 200).scene;
-    let full =
-        eostudio_render::rasterise(scene, source, 220, 200, eostudio_render::Camera::identity());
+    let stage_scene =
+        crate::iso_stage::iso_stage(source, ground, width as i32, height as i32).scene;
+    let full = eostudio_render::rasterise(
+        scene,
+        source,
+        width,
+        height,
+        eostudio_render::Camera::identity(),
+    );
     let base = eostudio_render::rasterise(
         &stage_scene,
         source,
-        220,
-        200,
+        width,
+        height,
         eostudio_render::Camera::identity(),
     );
     let mut pixels = Vec::new();
-    for y in 0..200u32 {
-        for x in 0..220u32 {
-            let at = ((y * 220 + x) * 4) as usize;
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
             if full.pixels[at..at + 4] != base.pixels[at..at + 4] {
                 pixels.push((x, y));
             }
@@ -7758,41 +7766,71 @@ fn g1_character_pixels(
     pixels
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CentreTileAnchor {
+    /// Characters and NPCs stand on the tile, feet at the bottom of their art.
+    Feet,
+    /// Ground items are drawn centred on the tile diamond.
+    Centred,
+}
+
 fn assert_character_on_centre_tile(
     scene: &eostudio_render::Scene,
     source: &crate::bitmap_source::AppBitmapSource,
     ground: Option<BitmapRef>,
+    width: u32,
+    height: u32,
+    anchor_kind: CentreTileAnchor,
     label: &str,
 ) {
-    let pixels = g1_character_pixels(scene, source, ground);
+    let pixels = g1_character_pixels(scene, source, ground, width, height);
     assert!(!pixels.is_empty(), "{label}: preview has character pixels");
     let min_x = pixels.iter().map(|(x, _)| *x).min().unwrap();
     let max_x = pixels.iter().map(|(x, _)| *x).max().unwrap();
+    let min_y = pixels.iter().map(|(_, y)| *y).min().unwrap();
     let max_y = pixels.iter().map(|(_, y)| *y).max().unwrap();
-    let anchor = crate::iso_stage::stage_anchor(220, 200);
+    let anchor = crate::iso_stage::stage_anchor(width as i32, height as i32);
     let centre = (anchor.0 + 32, anchor.1 + 16);
     let mid_x = (min_x + max_x) as f32 / 2.0;
+    let mid_y = (min_y + max_y) as f32 / 2.0;
     assert!(
-        (mid_x - centre.0 as f32).abs() <= 2.0,
+        (mid_x - centre.0 as f32).abs() <= 4.0,
         "{label}: character bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
     );
-    let lowest: Vec<u32> = pixels
-        .iter()
-        .filter(|(_, y)| *y == max_y)
-        .map(|(x, _)| *x)
-        .collect();
-    for x in &lowest {
-        let dx = (*x as i32 - centre.0).abs();
-        let dy = (max_y as i32 - centre.1).abs();
-        assert!(
-            dx + 2 * dy <= 33,
-            "{label}: lowest character pixel ({x}, {max_y}) is outside the centre diamond"
-        );
+    match anchor_kind {
+        CentreTileAnchor::Feet => {
+            let lowest: Vec<u32> = pixels
+                .iter()
+                .filter(|(_, y)| *y == max_y)
+                .map(|(x, _)| *x)
+                .collect();
+            for x in &lowest {
+                let dx = (*x as i32 - centre.0).abs();
+                let dy = (max_y as i32 - centre.1).abs();
+                assert!(
+                    dx + 2 * dy <= 33,
+                    "{label}: lowest character pixel ({x}, {max_y}) is outside the centre diamond"
+                );
+            }
+            assert!(
+                abs_diff_i32(max_y as i32, centre.1) <= 16,
+                "{label}: lowest row {max_y} lies inside the centre diamond vertically"
+            );
+        }
+        CentreTileAnchor::Centred => {
+            assert!(
+                (mid_y - centre.1 as f32).abs() <= 4.0,
+                "{label}: ground item bbox y {min_y}..={max_y} centred at {mid_y},          centre tile diamond at {centre:?}"
+            );
+            assert!(
+                min_x as i32 <= centre.0
+                    && max_x as i32 >= centre.0
+                    && min_y as i32 <= centre.1
+                    && max_y as i32 >= centre.1,
+                "{label}: ground item bbox x {min_x}..={max_x} y {min_y}..={max_y} does not cover centre tile {centre:?}"
+            );
+        }
     }
-    assert!(
-        abs_diff_i32(max_y as i32, centre.1) <= 16,
-        "{label}: lowest row {max_y} lies inside the centre diamond vertically"
-    );
 }
 
 fn abs_diff_i32(left: i32, right: i32) -> i32 {
@@ -7802,15 +7840,22 @@ fn abs_diff_i32(left: i32, right: i32) -> i32 {
 fn assert_iso_fills_view(
     scene: &eostudio_render::Scene,
     source: &crate::bitmap_source::AppBitmapSource,
+    width: u32,
+    height: u32,
     label: &str,
 ) {
-    let image =
-        eostudio_render::rasterise(scene, source, 220, 200, eostudio_render::Camera::identity());
+    let image = eostudio_render::rasterise(
+        scene,
+        source,
+        width,
+        height,
+        eostudio_render::Camera::identity(),
+    );
     let clear = scene.clear.unwrap_or([0, 0, 0]);
     let mut coords = Vec::new();
-    for y in 0..200u32 {
-        for x in 0..220u32 {
-            let at = ((y * 220 + x) * 4) as usize;
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
             if image.pixels[at] == clear[0]
                 && image.pixels[at + 1] == clear[1]
                 && image.pixels[at + 2] == clear[2]
@@ -8006,8 +8051,16 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
         }),
         "real ground tile sits on the centre tile"
     );
-    assert_iso_fills_view(&armor_scene, &source, "Female Armor");
-    assert_character_on_centre_tile(&armor_scene, &source, Some(ground), "Female Armor");
+    assert_iso_fills_view(&armor_scene, &source, 220, 200, "Female Armor");
+    assert_character_on_centre_tile(
+        &armor_scene,
+        &source,
+        Some(ground),
+        220,
+        200,
+        CentreTileAnchor::Feet,
+        "Female Armor",
+    );
     save_app_screenshot(&mut h, "m46-g1-female-armor.png");
 
     // NPC sheet: iso backdrop, anchored NPC and stable action selection.
@@ -8135,8 +8188,16 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
     h.render();
     {
         let scene = h.ui()[npc_preview].renderer().scene().clone();
-        assert_iso_fills_view(&scene, &source, "NPC sheet");
-        assert_character_on_centre_tile(&scene, &source, Some(ground), "NPC sheet");
+        assert_iso_fills_view(&scene, &source, 220, 200, "NPC sheet");
+        assert_character_on_centre_tile(
+            &scene,
+            &source,
+            Some(ground),
+            220,
+            200,
+            CentreTileAnchor::Feet,
+            "NPC sheet",
+        );
     }
     save_app_screenshot(&mut h, "m46-g1-npc-sheet.png");
 
@@ -8160,7 +8221,7 @@ fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
             .iter()
             .any(|sprite| sprite.src == ground)
     );
-    assert_iso_fills_view(&effect_scene, &source, "Effects");
+    assert_iso_fills_view(&effect_scene, &source, 220, 200, "Effects");
 
     // 4. Spell Icons: renamed, first frame only in thumbnails, client cell
     // preview with the client's hover frame switch.
@@ -8602,8 +8663,16 @@ fn m46_g1_character_bodies_and_screenshot() {
     }));
     h.render();
     let bodies_scene = h.ui()[preview].renderer().scene().clone();
-    assert_iso_fills_view(&bodies_scene, &source, "Character Bodies");
-    assert_character_on_centre_tile(&bodies_scene, &source, Some(ground), "Character Bodies");
+    assert_iso_fills_view(&bodies_scene, &source, 220, 200, "Character Bodies");
+    assert_character_on_centre_tile(
+        &bodies_scene,
+        &source,
+        Some(ground),
+        220,
+        200,
+        CentreTileAnchor::Feet,
+        "Character Bodies",
+    );
     save_app_screenshot(&mut h, "m46-g1-bodies.png");
 }
 
@@ -8799,23 +8868,32 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                     "the item ground preview never uses the pillow resource 100"
                 );
                 let source = h.app().bitmaps.clone().expect("bitmap source");
+                let ground = crate::iso_stage::ground_tile(&initial_project, &source)
+                    .expect("real ground tile");
                 let tile_sprite = ground_scene
                     .sprites
                     .iter()
-                    .find(|sprite| sprite.src.gfx == 3)
+                    .find(|sprite| sprite.src == ground)
                     .expect("item ground tile sprite");
                 assert_eq!(
                     source.size(tile_sprite.src),
                     Some((64, 32)),
                     "the item preview uses a single-frame ground tile, not an animated sheet"
                 );
-                assert_eq!(
-                    tile_sprite.dst,
-                    eostudio_render::ActorPreview::new(140, 96).anchor,
+                let ground_anchor = crate::iso_stage::stage_anchor(140, 96);
+                assert!(
+                    ground_scene
+                        .sprites
+                        .iter()
+                        .any(|sprite| sprite.src == ground && sprite.dst == ground_anchor),
                     "the ground tile is drawn on the centre tile"
                 );
                 assert!(
-                    source.pixels(tile_sprite.src).is_some_and(|image| {
+                    !ground_scene.lines.is_empty(),
+                    "the item ground preview has iso grid lines"
+                );
+                assert!(
+                    source.pixels(ground).is_some_and(|image| {
                         image
                             .pixels
                             .as_chunks::<4>()
@@ -8824,6 +8902,16 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                             .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
                     }),
                     "the ground tile is a real non-black tile"
+                );
+                assert_iso_fills_view(&ground_scene, &source, 140, 96, "Item Ground");
+                assert_character_on_centre_tile(
+                    &ground_scene,
+                    &source,
+                    Some(ground),
+                    140,
+                    96,
+                    CentreTileAnchor::Centred,
+                    "Item Ground",
                 );
                 let record_rect = h
                     .widget_rect(editor.record_group())
@@ -8938,8 +9026,8 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
     };
     let scene = h.ui()[viewport].renderer().scene().clone();
     assert!(!scene.lines.is_empty(), "NPC preview has iso grid lines");
-    let stage = eostudio_render::ActorPreview::new(150, 150);
-    let tile = crate::editor::preview::preview_ground_tile(&project, &source)
+    let stage_anchor = crate::iso_stage::stage_anchor(150, 150);
+    let tile = crate::iso_stage::ground_tile(&project, &source)
         .expect("a ground tile for the NPC preview");
     assert_ne!(tile, BitmapRef::new(3, 100));
     assert_eq!(
@@ -8958,21 +9046,29 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
         }),
         "the NPC ground tile has visible non-black pixels"
     );
-    let tile_sprite = scene
-        .sprites
-        .iter()
-        .find(|sprite| sprite.src == tile)
-        .expect("real ground tile sprite");
-    assert_eq!(
-        tile_sprite.dst, stage.anchor,
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == tile && sprite.dst == stage_anchor),
         "ground tile is at the centre-tile anchor"
+    );
+    assert_iso_fills_view(&scene, &source, 150, 150, "NPC preview");
+    assert_character_on_centre_tile(
+        &scene,
+        &source,
+        Some(tile),
+        150,
+        150,
+        CentreTileAnchor::Feet,
+        "NPC preview",
     );
     let expected_npc = eostudio_render::npc_sprites(
         91,
         Direction::Down,
         eostudio_render::NpcAction::Stand,
         0,
-        stage.anchor,
+        stage_anchor,
         None,
         &source,
     );

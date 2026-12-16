@@ -8,7 +8,6 @@
 //! `SceneViewport` over the app's shared `AppBitmapSource`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 
 use bevel::{
     Anchors, Button, ComboBox, ComboStyle, GroupBox, Handle, Label, ScrollBox, Ui, Viewport,
@@ -22,13 +21,14 @@ use eostudio_render::effects::{effect_preview_scene, ground_item_sprites, invent
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
     ActorPreview, Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock,
-    Direction, DollGraphic, EquipSlot, Equipment, Gender, IRect, Line, NpcAction, Scene, Sprite,
+    Direction, DollGraphic, EquipSlot, Equipment, Gender, IRect, NpcAction, Scene, Sprite,
     doll_from_item, effect_timing, npc_frame_for, npc_sprites,
 };
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::editor::record::GROUP_X;
+use crate::iso_stage;
 use crate::msg::{Msg, PreviewMsg, PreviewPart};
 
 pub const NPC_PREVIEW_WIDTH: u32 = 150;
@@ -349,7 +349,7 @@ pub(crate) fn build_preview(
                     }),
             );
             let graphic = graphic_value(project, "npcs", record, "gfx021");
-            let ground_tile = preview_ground_tile(project, source);
+            let ground_tile = iso_stage::ground_tile(project, source);
             let preview = NpcPreview {
                 group,
                 viewport,
@@ -473,7 +473,7 @@ pub(crate) fn build_preview(
             let equipment = project
                 .schema("items")
                 .and_then(|schema| doll_from_item(record, schema));
-            let ground_tile = preview_ground_tile(project, source);
+            let ground_tile = iso_stage::ground_tile(project, source);
             let preview = ItemPreview {
                 group,
                 icon_viewport,
@@ -610,13 +610,14 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
     if state.last_key.as_ref() == Some(&scene_key) {
         return;
     }
-    let preview_stage = ActorPreview::new(NPC_PREVIEW_WIDTH, NPC_PREVIEW_HEIGHT);
-    let anchor = preview_stage.anchor;
-    let mut sprites = Vec::new();
-    if let Some(tile) = preview.ground_tile {
-        sprites.push(Sprite::new(tile, anchor));
-    }
-    sprites.extend(npc_sprites(
+    let stage = iso_stage::iso_stage(
+        &preview.source,
+        preview.ground_tile,
+        NPC_PREVIEW_WIDTH as i32,
+        NPC_PREVIEW_HEIGHT as i32,
+    );
+    let anchor = stage.anchor;
+    let sprites = npc_sprites(
         state.graphic,
         state.direction,
         state.action,
@@ -624,9 +625,8 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         anchor,
         None,
         &preview.source,
-    ));
-    let mut scene = preview_stage.scene(sprites);
-    scene.lines.extend(iso_grid_lines(anchor));
+    );
+    let scene = iso_stage::with_sprites(stage, sprites);
     ui[preview.viewport]
         .renderer_mut()
         .set_scene(scene, Camera::identity());
@@ -733,96 +733,6 @@ pub fn inventory_scene(graphic: i64, size: u8, source: &AppBitmapSource) -> Scen
     scene
 }
 
-/// Whether `tile` is a single 64x32 ground tile with visible (non-black)
-/// pixels. Animated ground tiles are 256x32 four-frame sheets (`gfx003`
-/// resource 555 for map graphic 455, for example), which must not be drawn
-/// whole as one tile.
-fn is_single_ground_tile(source: &AppBitmapSource, tile: BitmapRef) -> bool {
-    if tile.gfx != 3 || tile.id == 100 || source.size(tile) != Some((64, 32)) {
-        return false;
-    }
-    source.pixels(tile).is_some_and(|image| {
-        image
-            .pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
-    })
-}
-
-/// Picks a real map ground tile for previews: the most common non-zero
-/// single-frame graphic (64x32, not an animated 256x32 sheet) in the ground
-/// layer of all project maps, mapped to gfx003 resource `g + 100`
-/// (`docs/rendering/map.md` §3.1). Never returns the item-slot "pillow"
-/// resource 100; falls back to the first present 64x32 tile 101..=110.
-pub fn preview_ground_tile(project: &Project, source: &AppBitmapSource) -> Option<BitmapRef> {
-    let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
-    for map in project.maps.values() {
-        let Some(layer) = map.graphic_layers.first() else {
-            continue;
-        };
-        for row in &layer.rows {
-            for tile in &row.tiles {
-                if tile.graphic > 0 {
-                    *counts.entry(tile.graphic).or_insert(0) += 1;
-                }
-            }
-        }
-    }
-    let mut candidates: Vec<(i32, usize)> = counts.into_iter().collect();
-    candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    for (graphic, _) in candidates {
-        let Ok(graphic) = u32::try_from(graphic) else {
-            continue;
-        };
-        let Some(id) = graphic.checked_add(100) else {
-            continue;
-        };
-        let tile = BitmapRef::new(3, id);
-        if is_single_ground_tile(source, tile) {
-            return Some(tile);
-        }
-    }
-    (101..=110u32)
-        .map(|id| BitmapRef::new(3, id))
-        .find(|tile| is_single_ground_tile(source, *tile))
-}
-
-/// Iso grid lines around the centre tile: tile `(dx, dy)` has top-left
-/// `anchor + (32*dx - 32*dy, 16*dx + 16*dy)` (`docs/rendering/map.md` §2.2).
-pub fn iso_grid_lines(anchor: (i32, i32)) -> Vec<Line> {
-    let color = [76, 96, 128];
-    let mut lines = Vec::with_capacity(9 * 4);
-    for dx in -1..=1 {
-        for dy in -1..=1 {
-            let x = anchor.0 + 32 * dx - 32 * dy;
-            let y = anchor.1 + 16 * dx + 16 * dy;
-            let corners = [(x + 32, y), (x + 64, y + 16), (x + 32, y + 32), (x, y + 16)];
-            for edge in 0..4 {
-                let start = corners[edge];
-                let end = corners[(edge + 1) % 4];
-                lines.push(Line::new(start, end, color, 150));
-            }
-        }
-    }
-    lines
-}
-
-/// Ground item preview on a small 2D iso grid with a real ground tile.
-pub fn ground_scene(graphic: i64, tile: Option<BitmapRef>, source: &AppBitmapSource) -> Scene {
-    let preview = ActorPreview::new(ITEM_GROUND_VIEWPORT.0 as u32, ITEM_GROUND_VIEWPORT.1 as u32);
-    let anchor = preview.anchor;
-    let mut sprites = Vec::new();
-    if let Some(tile) = tile {
-        sprites.push(Sprite::new(tile, anchor));
-    }
-    sprites.extend(ground_item_sprites(source, graphic, 1, false, anchor));
-    let mut scene = preview.scene(sprites);
-    scene.lines.extend(iso_grid_lines(anchor));
-    scene
-}
-
 fn equipment_with(doll: DollGraphic) -> Equipment {
     let mut equipment = Equipment::none();
     match doll.slot {
@@ -904,7 +814,14 @@ fn refresh_item(
         tile: preview.ground_tile,
     };
     if state.last_ground.as_ref() != Some(&ground_key) {
-        let scene = ground_scene(graphic, preview.ground_tile, &preview.source);
+        let stage = iso_stage::iso_stage(
+            &preview.source,
+            preview.ground_tile,
+            ITEM_GROUND_VIEWPORT.0,
+            ITEM_GROUND_VIEWPORT.1,
+        );
+        let sprites = ground_item_sprites(&preview.source, graphic, 1, false, stage.anchor);
+        let scene = iso_stage::with_sprites(stage, sprites);
         ui[preview.ground_viewport]
             .renderer_mut()
             .set_scene(scene, Camera::identity());

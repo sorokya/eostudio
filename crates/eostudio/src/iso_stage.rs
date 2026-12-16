@@ -50,11 +50,40 @@ pub struct IsoStage {
     pub ground: Option<BitmapRef>,
 }
 
-/// Picks a real ground tile for previews: the most common non-zero ground
-/// graphic in the project's maps, sorted by frequency then graphic id. Falls
-/// back to the first usable 64×32 `gfx003` bitmap other than the pillow when
-/// no map has ground data. Returns `None` if no candidate has a decoded
-/// bitmap.
+/// Whether `tile` is a usable preview ground tile: a single-frame 64×32
+/// `gfx003` bitmap with visible (non-black) pixels. Animated ground tiles are
+/// 256×32 four-frame sheets (`gfx003` resource 555 for map graphic 455, for
+/// example), which must not be drawn whole as one tile; resource 100 is the
+/// item-slot pillow, never ground.
+fn is_usable_ground_tile(source: &dyn BitmapSource, tile: BitmapRef) -> Option<bool> {
+    if tile.gfx != MAP_TILES_GFX
+        || tile.id == PILLOW_RESOURCE
+        || source.size(tile) != Some(GROUND_TILE_SIZE)
+    {
+        return None;
+    }
+    let image = source.pixels(tile)?;
+    let pixels = image.pixels.as_chunks::<4>().0;
+    let mut visible = false;
+    let mut has_black = false;
+    for pixel in pixels {
+        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            has_black = true;
+        } else {
+            visible = true;
+        }
+    }
+    visible.then_some(has_black)
+}
+
+/// Picks a real map ground tile for previews: the most common non-zero
+/// ground graphic in the project's maps, mapped to `gfx003` resource `g + 100`
+/// (`docs/rendering/map.md` §3.1), sorted by frequency then graphic id. Only
+/// single-frame 64×32 tiles with visible non-black pixels are accepted, never
+/// the item-slot pillow resource 100. Prefers a tile without black pixels when
+/// one exists. Falls back to the project's other `gfx003` tiles (then 101..=110)
+/// when no map has a usable ground tile. Returns `None` if no candidate has a
+/// decoded bitmap.
 pub fn ground_tile(project: &Project, source: &dyn BitmapSource) -> Option<BitmapRef> {
     let mut counts: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
     for map in project.maps.values() {
@@ -87,39 +116,25 @@ pub fn ground_tile(project: &Project, source: &dyn BitmapSource) -> Option<Bitma
             ids.push(id);
         }
     }
-    let mut candidates: Vec<BitmapRef> = Vec::new();
+    for id in 101..=110u32 {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let mut with_black: Option<BitmapRef> = None;
     for id in ids {
-        if id == PILLOW_RESOURCE {
-            continue;
-        }
         let reference = BitmapRef::new(MAP_TILES_GFX, id);
-        if source.size(reference) != Some(GROUND_TILE_SIZE) {
-            continue;
-        }
-        let Some(image) = source.pixels(reference) else {
+        let Some(has_black) = is_usable_ground_tile(source, reference) else {
             continue;
         };
-        if image
-            .pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
-        {
-            continue;
-        }
-        let has_black = image
-            .pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0);
         if !has_black {
             return Some(reference);
         }
-        candidates.push(reference);
+        if with_black.is_none() {
+            with_black = Some(reference);
+        }
     }
-    candidates.into_iter().next()
+    with_black
 }
 
 /// The lattice positions of every 64×32 ground tile whose footprint
