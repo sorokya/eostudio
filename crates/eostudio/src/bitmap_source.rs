@@ -61,8 +61,8 @@ pub fn synthetic_bitmap(r: BitmapRef) -> Option<Arc<Rgba8>> {
                 let id = SPEC_MARKER_BASE + spec as u32;
                 map.insert(id, Arc::new(spec_art(spec)));
             }
-            // Stack count badges (7..=999; below the threshold none is drawn).
-            for count in 7..=999u32 {
+            // Stack count badges (2..=999; singles never show a badge).
+            for count in 2..=999u32 {
                 map.insert(STACK_BADGE_BASE + count, Arc::new(badge_art(count)));
             }
             map

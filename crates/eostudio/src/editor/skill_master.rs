@@ -9,8 +9,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use bevel::{
-    BorderStyle, Button, FormId, Grid, GridColumn, Handle, Image, Label, ModalResult, PickList,
-    PickRow, SpinEdit, Ui,
+    BorderStyle, Button, ColorRole, FormId, Grid, GridColumn, Handle, Image, Label, ModalResult,
+    PickList, PickRow, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
@@ -23,7 +23,7 @@ use eostudio_core::schema::{Field, FieldType, Role, Schema};
 use crate::documents::DocKey;
 use crate::editor::record::{self, ComputedColumn, FieldBinding, GridColumnSpec};
 use crate::editor::ref_field::{self, RefField, RefPath};
-use crate::msg::{EditorMsg, Msg};
+use crate::msg::{EditorMsg, Msg, RefMsg};
 
 const DETAIL_ROW_HEIGHT: i32 = 26;
 const DETAIL_TOP: i32 = 20;
@@ -35,6 +35,8 @@ const LIST_BUTTON_WIDTH: i32 = 70;
 const LIST_BUTTON_GAP: i32 = 6;
 const DETAIL_LEFT_MARGIN: i32 = 8;
 const DETAIL_GROUP_TOP: i32 = 22;
+const DETAIL_HELP: &str =
+    "What a character needs before this master will teach the selected skill.";
 
 #[derive(Debug, Clone)]
 pub(crate) enum DetailControl {
@@ -85,6 +87,7 @@ pub struct SkillMasterUi {
     pub list_grid: Handle<Grid<Msg>>,
     pub list_buttons: Vec<Handle<Button<Msg>>>,
     pub detail_group: Handle<bevel::GroupBox>,
+    pub detail_help: Handle<Label>,
     pub detail_top: Vec<DetailCell>,
     pub detail_stats: Vec<DetailCell>,
     pub selected_row: Rc<Cell<usize>>,
@@ -238,6 +241,44 @@ pub(crate) fn build(
         .row_select(true)
         .row_resize(false)
         .indicator(false)
+        .on_edit({
+            let doc = doc_key.clone();
+            move |row, col, text| {
+                Msg::Editor(EditorMsg::Cell {
+                    doc: doc.clone(),
+                    path: FieldPath::new("skills"),
+                    row,
+                    col,
+                    text,
+                })
+            }
+        })
+        .on_app_edit({
+            let doc = doc_key.clone();
+            move |row, col, anchor| {
+                Msg::Ref(RefMsg::OpenGridPicker {
+                    doc: doc.clone(),
+                    path: FieldPath::new("skills"),
+                    row,
+                    col,
+                    anchor,
+                    filter: None,
+                })
+            }
+        })
+        .on_app_edit_text({
+            let doc = doc_key.clone();
+            move |row, col, anchor, text| {
+                Msg::Ref(RefMsg::OpenGridPicker {
+                    doc: doc.clone(),
+                    path: FieldPath::new("skills"),
+                    row,
+                    col,
+                    anchor,
+                    filter: Some(text),
+                })
+            }
+        })
         .on_select({
             let doc = doc_key.clone();
             move |row, _col| {
@@ -327,7 +368,15 @@ pub(crate) fn build(
     // Detail pane group and widgets for the selected skill row.
     let detail_group = ui.add(
         container,
-        bevel::GroupBox::new("Skill details").bounds(0, 0, 340, 300),
+        bevel::GroupBox::new("Skill requirements").bounds(0, 0, 340, 300),
+    );
+    let detail_help = ui.add(
+        detail_group,
+        Label::new(DETAIL_HELP)
+            .word_wrap(true)
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(DETAIL_LEFT_MARGIN, DETAIL_TOP, 300, 28),
     );
     let initial_row = row_from_record(record, 0);
     let mut detail_top = Vec::new();
@@ -340,7 +389,10 @@ pub(crate) fn build(
         "price",
     ];
     for field in &fields {
-        if matches!(field.ty, FieldType::List { .. }) || hidden_detail_field(field) {
+        if field.name == "skill_id"
+            || matches!(field.ty, FieldType::List { .. })
+            || hidden_detail_field(field)
+        {
             continue;
         }
         let is_top = top_names.contains(&field.name.as_str());
@@ -462,6 +514,7 @@ pub(crate) fn build(
         list_grid,
         list_buttons,
         detail_group,
+        detail_help,
         detail_top,
         detail_stats,
         selected_row: selected,
@@ -477,8 +530,11 @@ fn hidden_detail_field(field: &Field) -> bool {
 }
 
 /// Sizes the six skills columns from their header captions and cell text
-/// (including the reference icon and drop button), then gives the Spell
-/// column all remaining width so no header clips at narrow window sizes.
+/// (including the reference icon and drop button). The Spell column never
+/// shrinks below about twelve characters; the smaller numeric/class columns
+/// stay compact, and Spell takes any spare width. If all columns cannot fit,
+/// the grid keeps the full Requires text visible and scrolls horizontally for
+/// the final count column.
 fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32) {
     if ui[grid].columns().len() != 6 {
         return;
@@ -490,6 +546,8 @@ fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32)
         .collect();
     let rows = ui[grid].rows();
     let mut widths = [0i32; 6];
+    let mut widest_spell_text = 0;
+    let mut widest_spell_chars = 0usize;
     for (col, caption) in captions.iter().enumerate() {
         // Header text is inset 6 px left and 7 px right in the theme; add 1
         // px so the ellipsize measurement never drops a trailing glyph.
@@ -500,19 +558,34 @@ fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32)
             if text.is_empty() {
                 continue;
             }
+            let text_width = ui.text_size(&text, false).width;
+            if col == 0 && text_width >= widest_spell_text {
+                widest_spell_text = text_width;
+                widest_spell_chars = text.chars().count();
+            }
             // Cells have 4 px padding each side; reference columns also
             // reserve 16+4 px for the icon and 17 px for the app-edit drop
             // button (`bevel/src/widgets/grid.rs` CELL_PADDING, IMAGE_GAP,
             // DROP_BUTTON_WIDTH).
             let decoration = if matches!(col, 0 | 2) { 8 + 20 + 17 } else { 8 };
-            cell_width = cell_width.max(ui.text_size(&text, false).width + decoration);
+            cell_width = cell_width.max(text_width + decoration);
         }
         widths[col] = header_width.max(cell_width);
     }
+    // The Spell column fits at least about twelve characters of a typical
+    // spell name, and Requires fits its longest summary ("INT 8, WIS 10").
+    let spell_decoration = 8 + 20 + 17;
+    let spell_min_text = if widest_spell_chars >= 2 {
+        (widest_spell_text * 12 + widest_spell_chars as i32 - 1) / widest_spell_chars as i32
+    } else {
+        ui.text_size("nnnnnnnnnnnn", false).width
+    };
+    widths[0] = widths[0].max(spell_decoration + spell_min_text);
+    widths[4] = widths[4].max(ui.text_size("INT 8, WIS 10", false).width + 8);
     let border = ui.theme_metrics().field_border.max(0) * 2;
     let usable = (grid_width - border).max(160);
     let fixed: i32 = widths[1..].iter().sum();
-    if fixed + 44 <= usable {
+    if fixed + widths[0] <= usable {
         widths[0] = usable - fixed;
     }
     for (col, width) in widths.into_iter().enumerate() {
@@ -520,6 +593,25 @@ fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32)
             ui[grid].set_column_width(col, width);
         }
     }
+}
+
+fn wrapped_text_height(ui: &mut Ui<Msg>, text: &str, width: i32) -> i32 {
+    let space = ui.text_size(" ", false).width.max(1);
+    let width = width.max(20);
+    let mut lines = 1i32;
+    let mut line_width = 0;
+    for word in text.split_whitespace() {
+        let word_width = ui.text_size(word, false).width;
+        if line_width > 0 && line_width + space + word_width > width {
+            lines += 1;
+            line_width = 0;
+        }
+        if line_width > 0 {
+            line_width += space;
+        }
+        line_width += word_width;
+    }
+    lines * 13
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -573,6 +665,7 @@ pub(crate) fn layout(
     let list_grid = sm.list_grid;
     let list_buttons = sm.list_buttons.clone();
     let detail_group = sm.detail_group;
+    let detail_help = sm.detail_help;
     let detail_top = sm.detail_top.clone();
     let detail_stats = sm.detail_stats.clone();
     let requires_button = sm.requires_button;
@@ -642,7 +735,9 @@ pub(crate) fn layout(
         .max()
         .unwrap_or(70)
         .max(58);
-    let mut y = DETAIL_TOP;
+    let help_height = wrapped_text_height(ui, DETAIL_HELP, inner_width);
+    ui[detail_help].set_bounds(DETAIL_LEFT_MARGIN, DETAIL_TOP, inner_width, help_height);
+    let mut y = DETAIL_TOP + help_height + 4;
     let find_top = |name: &str| detail_top.iter().find(|cell| cell.field.name == name);
     if let Some(cell) = find_top("skill_id") {
         layout_detail_cell(
@@ -853,7 +948,10 @@ pub(crate) fn refresh_ui(ui: &mut Ui<Msg>, editor: &record::RecordEditor, projec
             }
         }
     }
-    let _ = ui;
+    if let Some(rect) = ui.widget_rect(sm.list_grid) {
+        let grid = sm.list_grid;
+        fit_skill_columns(ui, grid, rect.width);
+    }
 }
 
 fn count_required_spells(record: &Record) -> usize {

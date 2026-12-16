@@ -70,7 +70,7 @@ pub const SPEC_MARKER_BASE: u32 = 200;
 /// Resource id base for synthetic stack count badges (`1000 + count`).
 pub const STACK_BADGE_BASE: u32 = 1000;
 /// Above this many entries on a tile, a stack gets a count badge.
-pub const STACK_BADGE_THRESHOLD: usize = 6;
+pub const STACK_BADGE_THRESHOLD: usize = 1;
 
 /// Visual style of a tile spec in the editor's Specs layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,27 +141,44 @@ pub fn spec_marker_ref(value: i32) -> BitmapRef {
 /// Synthetic bitmap reference for a stack count badge (shown above
 /// [`STACK_BADGE_THRESHOLD`] entries).
 pub fn stack_badge_ref(count: usize) -> BitmapRef {
-    let count = count.clamp(7, 999) as u32;
+    let count = count.clamp(STACK_BADGE_THRESHOLD + 1, 999) as u32;
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
 }
 
-/// Deterministic non-overlapping anchor offset for entry `index` of `count`
-/// stacked entries on one tile. One entry sits on the tile anchor; two or more
-/// fan evenly around a small ellipse, starting at the top and going clockwise.
+/// Eight leaf positions around one tile in view-space pixels, clockwise from
+/// the top. They are the eight neighbouring tile centres widened just enough
+/// that a standing NPC's feet clear the centre tile, its marker and the other
+/// leaves. A single entry stays on the tile anchor; two or more leaves use an
+/// evenly spaced subset of these slots, and further entries use outer rings.
+const LEAF_RING_OFFSETS: [(i32, i32); 8] = [
+    (0, -72),
+    (48, -36),
+    (96, 0),
+    (48, 36),
+    (0, 72),
+    (-48, 36),
+    (-96, 0),
+    (-48, -36),
+];
+
+/// Deterministic non-overlapping leaf offset for entry `index` of `count`
+/// stacked entries on one tile. One entry stays on the tile anchor; two or
+/// more leaf evenly around it, never on the centre tile. Up to eight leaves
+/// use the neighbouring ring, then a second ring further out.
 pub fn stack_offset(index: usize, count: usize) -> (i32, i32) {
     if count <= 1 || index >= count {
         return (0, 0);
     }
-    let count_f = count as f64;
-    // Spread the ring enough that actor sprites stay readable around the tile
-    // while remaining local to the tile's diamond.
-    let radius_x = 16.0 + count_f * 4.0;
-    let radius_y = 8.0 + count_f * 2.0;
-    let angle = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (index as f64) / count_f;
-    (
-        (angle.cos() * radius_x).round() as i32,
-        (angle.sin() * radius_y).round() as i32,
-    )
+    let ring = index / 8;
+    let first = ring * 8;
+    let ring_count = (count - first).min(8);
+    let local = index - first;
+    // Spread a partial ring evenly over the eight slots; rounding to the
+    // nearest slot keeps opposite sides balanced for even counts.
+    let slot = ((local * 8 + ring_count / 2) / ring_count).min(7);
+    let (x, y) = LEAF_RING_OFFSETS[slot];
+    let scale = 1 + ring as i32;
+    (x * scale, y * scale)
 }
 
 /// All stack offsets for `count` entries, in deterministic index order.
@@ -250,6 +267,12 @@ pub struct MapRenderOptions {
     pub show_iso_grid: bool,
     /// Hovered tile the client's `gfx002` resource 124 tile cursor is drawn on.
     pub cursor_tile: Option<(i32, i32)>,
+    /// Whether NPC spawns are visible; stacked spawns leaf around one marker
+    /// only when their layer is on.
+    pub show_npcs: bool,
+    /// Whether ground item spawns are visible; stacked items leaf around one
+    /// marker only when their layer is on.
+    pub show_items: bool,
 }
 
 impl Default for MapRenderOptions {
@@ -263,6 +286,8 @@ impl Default for MapRenderOptions {
             show_specs: false,
             show_iso_grid: false,
             cursor_tile: None,
+            show_npcs: true,
+            show_items: true,
         }
     }
 }
@@ -1004,7 +1029,7 @@ pub fn map_scene(
 
     // Optional editor overlays, after every client layer.
     if options.show_editor_overlays {
-        push_editor_overlays(&mut scene, map, view, scroll_x, scroll_y);
+        push_editor_overlays(&mut scene, map, options, view, scroll_x, scroll_y);
     }
 
     // Editor Specs layer: translucent coloured diamonds with glyphs.
@@ -1149,6 +1174,7 @@ fn push_overlay_and_walls(
 fn push_editor_overlays(
     scene: &mut Scene,
     map: &ProjectMap,
+    options: &MapRenderOptions,
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
@@ -1175,6 +1201,14 @@ fn push_editor_overlays(
             index as u32,
         ));
     }
+    let mut spawn_tiles: std::collections::BTreeMap<(i32, i32), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, spawn) in map.npcs.iter().enumerate() {
+        spawn_tiles
+            .entry((spawn.x, spawn.y))
+            .or_default()
+            .push(index);
+    }
     // One chest marker per chest tile, covering both EMF chest records and
     // chest tile specs without an item record.
     let mut chest_tiles: HashSet<(i32, i32)> = HashSet::new();
@@ -1193,27 +1227,86 @@ fn push_editor_overlays(
     for (index, (x, y)) in chest_tiles.into_iter().enumerate() {
         markers.push((x, y, EditorOverlayKind::Chest, (0, 0), index as u32));
     }
-    // NPC spawn markers fan out with the same deterministic stack layout as
-    // the spawns themselves so multiple spawns on one tile stay visible.
-    let mut spawn_tiles: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        spawn_tiles
-            .entry((spawn.x, spawn.y))
-            .or_default()
-            .push(index);
+    // One NPC spawn marker per spawn tile, drawn on the actual tile. Spawns
+    // sharing the tile leaf around it (see the connector lines below).
+    for ((x, y), indices) in &spawn_tiles {
+        markers.push((
+            *x,
+            *y,
+            EditorOverlayKind::Spawn,
+            (0, 0),
+            indices.first().copied().unwrap_or(0) as u32,
+        ));
     }
-    let mut spawn_tile_list: Vec<((i32, i32), Vec<usize>)> = spawn_tiles.into_iter().collect();
-    spawn_tile_list.sort_by_key(|((x, y), _)| (*y, *x));
-    for ((x, y), indices) in spawn_tile_list {
-        let count = indices.len();
-        for (position, spawn_index) in indices.into_iter().enumerate() {
-            markers.push((
-                x,
-                y,
-                EditorOverlayKind::Spawn,
-                stack_offset(position, count),
-                spawn_index as u32,
-            ));
+    // Thin connector lines from the tile centre to each leafed spawn/item so
+    // it is clear every leaf belongs to that single tile. Offsets match the
+    // map hooks' leaf layout: items first after the visible spawns, then NPCs.
+    let mut item_tiles: std::collections::BTreeMap<(i32, i32), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, item) in map.items.iter().enumerate() {
+        item_tiles.entry((item.x, item.y)).or_default().push(index);
+    }
+    let mut stack_tiles: std::collections::BTreeMap<(i32, i32), (usize, usize)> =
+        std::collections::BTreeMap::new();
+    for ((x, y), indices) in &spawn_tiles {
+        let visible = if options.show_npcs { indices.len() } else { 0 };
+        stack_tiles.entry((*x, *y)).or_insert((0, 0)).0 = visible;
+    }
+    if options.show_items {
+        for ((x, y), indices) in &item_tiles {
+            stack_tiles.entry((*x, *y)).or_insert((0, 0)).1 = indices.len();
+        }
+    }
+    for ((x, y), (spawn_count, item_count)) in stack_tiles {
+        let total = spawn_count + item_count;
+        if total <= 1 {
+            continue;
+        }
+        let origin = tile_origin(scroll_x, scroll_y, x, y);
+        let center = (origin.0 + TILE_WIDTH / 2, origin.1 + TILE_HEIGHT / 2);
+        let spawn_indices = if options.show_npcs {
+            spawn_tiles.get(&(x, y)).map_or(&[][..], Vec::as_slice)
+        } else {
+            &[]
+        };
+        let item_indices = if options.show_items {
+            item_tiles.get(&(x, y)).map_or(&[][..], Vec::as_slice)
+        } else {
+            &[]
+        };
+        for position in 0..total {
+            let is_item = position >= spawn_count;
+            let entry_index = if is_item {
+                item_indices.get(position - spawn_count)
+            } else {
+                spawn_indices.get(position)
+            };
+            let valid = match entry_index {
+                Some(index) if is_item => map.items.get(*index).is_some_and(|item| {
+                    matches!(item.item, eostudio_core::record::RefValue::Key(_))
+                }),
+                Some(index) => map.npcs.get(*index).is_some_and(|spawn| {
+                    matches!(spawn.npc, eostudio_core::record::RefValue::Key(_))
+                }),
+                None => false,
+            };
+            if !valid {
+                continue;
+            }
+            let offset = stack_offset(position, total);
+            let color = if is_item {
+                [255, 236, 158]
+            } else {
+                [216, 255, 196]
+            };
+            // Ground items sit at the shifted tile centre; NPCs are anchored
+            // at their feet (tile origin + (31, 40)).
+            let end = if is_item {
+                (center.0 + offset.0, center.1 + offset.1)
+            } else {
+                (origin.0 + offset.0 + 31, origin.1 + offset.1 + 40)
+            };
+            scene.lines.push(Line::new(center, end, color, 220));
         }
     }
     // Deterministic order: traversal order (y, x), then marker kind.

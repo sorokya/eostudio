@@ -608,6 +608,140 @@ fn stack_layout_offsets_are_deterministic_and_do_not_overlap() {
 }
 
 #[test]
+fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
+    use eostudio_core::keys::Key;
+    use eostudio_core::map::{MapItem, MapSpawn};
+    use eostudio_core::record::RefValue;
+
+    let mut map = empty_map(5, 5, 0);
+    let spawn_ref = RefValue::Key(Key::new("guard").expect("key"));
+    let item_ref = RefValue::Key(Key::new("sword").expect("key"));
+    let stack_tile = (2, 1);
+    for _ in 0..3 {
+        map.npcs.push(MapSpawn {
+            x: stack_tile.0,
+            y: stack_tile.1,
+            npc: spawn_ref.clone(),
+            spawn_type: 0,
+            spawn_time: 0,
+            amount: 1,
+        });
+    }
+    // A single spawn keeps its own marker and gets no connector line.
+    map.npcs.push(MapSpawn {
+        x: 1,
+        y: 2,
+        npc: spawn_ref.clone(),
+        spawn_type: 0,
+        spawn_time: 0,
+        amount: 1,
+    });
+    // Two chest items on one tile leaf around one chest marker.
+    let item_tile = (3, 1);
+    for _ in 0..2 {
+        map.items.push(MapItem {
+            x: item_tile.0,
+            y: item_tile.1,
+            key: 0,
+            chest_slot: 0,
+            item: item_ref.clone(),
+            spawn_time: 0,
+            amount: 1,
+        });
+    }
+    let source = MemoryBitmapSource::new();
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 1000, 1000),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    // Exactly one spawn marker per spawn tile, both at the real tile origin.
+    let spawn_markers: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == EditorOverlayKind::Spawn.marker_ref())
+        .map(|sprite| sprite.dst)
+        .collect();
+    assert_eq!(
+        spawn_markers,
+        vec![
+            tile_to_view((0, 0), stack_tile),
+            tile_to_view((0, 0), (1, 2)),
+        ],
+        "stacked spawns share one marker on the actual tile"
+    );
+    // One chest marker for the two stacked items.
+    let chest_markers: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == EditorOverlayKind::Chest.marker_ref())
+        .map(|sprite| sprite.dst)
+        .collect();
+    assert_eq!(chest_markers, vec![tile_to_view((0, 0), item_tile)]);
+    // Every stacked entry is off the centre tile.
+    for count in [2usize, 3, 6, 8] {
+        assert!(
+            stack_offsets(count).iter().all(|&offset| offset != (0, 0)),
+            "count {count}: stacked leaves never sit on the centre tile"
+        );
+    }
+    // One thin connector line per leafed entry: 3 spawns + 2 items.
+    assert_eq!(scene.lines.len(), 5, "one connector line per leaf");
+    let origin = tile_to_view((0, 0), stack_tile);
+    let center = (origin.0 + 32, origin.1 + 16);
+    for position in 0..3 {
+        let offset = stack_offset(position, 3);
+        assert!(
+            scene.lines.iter().any(|line| {
+                line.start == center
+                    && line.end == (origin.0 + offset.0 + 31, origin.1 + offset.1 + 40)
+                    && line.alpha > 0
+            }),
+            "spawn leaf {position} has a connector line to its feet"
+        );
+    }
+    let item_origin = tile_to_view((0, 0), item_tile);
+    let item_center = (item_origin.0 + 32, item_origin.1 + 16);
+    for position in 0..2 {
+        let offset = stack_offset(position, 2);
+        assert!(
+            scene.lines.iter().any(|line| {
+                line.start == item_center
+                    && line.end == (item_center.0 + offset.0, item_center.1 + offset.1)
+            }),
+            "item leaf {position} has a connector line to the tile centre"
+        );
+    }
+    // Hiding editor overlays hides the markers and connectors.
+    let off = options.clone().with_editor_overlays(false);
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 1000, 1000),
+        &Clock::from_ticks(0),
+        &source,
+        &off,
+        &mut hooks,
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src.gfx != crate::map::EDITOR_MARKER_GFX)
+    );
+    assert!(
+        scene.lines.is_empty(),
+        "overlay connectors hide with markers"
+    );
+}
+
+#[test]
 fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
     let mut map = empty_map(40, 0, 0);
     let kinds = [0i32, 1, 7, 8, 9, 16, 17, 18, 20, 28, 29, 30, 32, 33, 34, 36];
