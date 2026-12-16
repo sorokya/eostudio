@@ -1,8 +1,7 @@
 //! The Formulas document (M4.5 F6): formula list/editor with live sample
-//! evaluation plus the shared combat simulator panel.
+//! evaluation, and a button that opens the Tools > Combat Simulator document.
 
 use std::collections::BTreeMap;
-use std::ops::{Deref, DerefMut};
 
 use bevel::{
     Button, ColorRole, Grid, GridColumn, GroupBox, Handle, Label, ListBox, Memo, ScrollBars,
@@ -14,21 +13,17 @@ use eostudio_core::project::Project;
 
 use crate::app::App;
 use crate::documents::DocKey;
-use crate::msg::{FormulaMsg, Msg, SimMsg};
+use crate::msg::{DocumentMsg, FormulaMsg, Msg, SimMsg};
 use crate::shell::status;
-use crate::sim_panel::{SimPanel, SimPanelOptions, SimState, build_sim_panel, refresh_sim_panel};
-
-#[allow(unused_imports)]
-pub use crate::sim_panel::auto_base_stats;
 
 const CONTENT_X: i32 = 6;
 const LIST_W: i32 = 190;
 const RIGHT_X: i32 = 204;
 const RIGHT_W: i32 = 575;
-const FORMULA_H: i32 = 164;
-const SIM_Y: i32 = 174;
+const FORMULA_H: i32 = 372;
+const LIST_H: i32 = 480;
 
-/// Widgets and simulator state for one open Formulas document.
+/// Widgets and sample-input state for one open Formulas document.
 #[derive(Debug)]
 pub struct FormulaDoc {
     #[allow(dead_code)]
@@ -47,21 +42,9 @@ pub struct FormulaDoc {
     pub result_label: Handle<Label>,
     #[allow(dead_code)]
     pub reset_button: Handle<Button<Msg>>,
-    pub sim: SimPanel,
-}
-
-impl Deref for FormulaDoc {
-    type Target = SimPanel;
-
-    fn deref(&self) -> &Self::Target {
-        &self.sim
-    }
-}
-
-impl DerefMut for FormulaDoc {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.sim
-    }
+    /// Opens (or focuses) the standalone Combat Simulator document.
+    #[allow(dead_code)]
+    pub open_simulator_button: Handle<Button<Msg>>,
 }
 
 /// Builds the Formulas document body into `scroll`.
@@ -90,7 +73,7 @@ pub fn build_formula_document(
         ListBox::new()
             .items(captions)
             .selected(selected)
-            .bounds(CONTENT_X, 24, LIST_W, 380)
+            .bounds(CONTENT_X, 24, LIST_W, LIST_H)
             .on_change({
                 let doc = doc.clone();
                 move |row| {
@@ -111,7 +94,7 @@ pub fn build_formula_document(
         Memo::new("")
             .word_wrap(true)
             .scroll_bars(ScrollBars::Vertical)
-            .bounds(8, 14, 320, 66)
+            .bounds(8, 14, 320, 166)
             .on_change({
                 let doc = doc.clone();
                 move |text| {
@@ -129,7 +112,7 @@ pub fn build_formula_document(
             .show_accel_char(false)
             .word_wrap(true)
             .text_color(ColorRole::ErrorText)
-            .bounds(8, 82, 320, 24)
+            .bounds(8, 184, 320, 24)
             .visible(false),
     );
     let doc_label = ui.add(
@@ -138,14 +121,21 @@ pub fn build_formula_document(
             .auto_size(false)
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(8, 108, 320, 36),
+            .bounds(8, 210, 320, 76),
     );
     let result_label = ui.add(
         formula_group,
         Label::new("Result:")
             .auto_size(false)
             .show_accel_char(false)
-            .bounds(8, 146, 320, 16),
+            .bounds(8, 290, 320, 16),
+    );
+    let open_simulator_button = ui.add(
+        formula_group,
+        Button::new("Open Combat Simulator")
+            .hint("Open the Combat Simulator document from the Tools menu")
+            .bounds(8, 320, 180, 23)
+            .on_click(Msg::Document(DocumentMsg::Open(DocKey::Simulator))),
     );
     ui.add(
         formula_group,
@@ -162,7 +152,7 @@ pub fn build_formula_document(
             .row_select(false)
             .indicator(false)
             .row_height(18)
-            .bounds(338, 17, 225, 99)
+            .bounds(338, 17, 225, 284)
             .on_edit({
                 let doc = doc.clone();
                 move |row, _col, text| {
@@ -177,19 +167,8 @@ pub fn build_formula_document(
     let reset_button = ui.add(
         formula_group,
         Button::new("Reset to default")
-            .bounds(338, 118, 130, 21)
+            .bounds(338, 308, 130, 21)
             .on_click(Msg::Formula(FormulaMsg::ResetDefault { doc: doc.clone() })),
-    );
-
-    let sim = build_sim_panel(
-        ui,
-        scroll,
-        doc,
-        RIGHT_X,
-        SIM_Y,
-        RIGHT_W,
-        SimState::formula_defaults(project),
-        SimPanelOptions::default(),
     );
 
     let mut document = FormulaDoc {
@@ -205,7 +184,7 @@ pub fn build_formula_document(
         sample_inputs: BTreeMap::new(),
         result_label,
         reset_button,
-        sim,
+        open_simulator_button,
     };
     refresh_formula_doc(ui, &mut document, project);
     document
@@ -232,7 +211,7 @@ fn parse_sample_value(text: &str) -> Result<FormulaValue, String> {
         .map_err(|_| format!("`{trimmed}` is not a number or true/false"))
 }
 
-/// Refreshes the formula preview and simulator labels/results from the model.
+/// Refreshes the formula preview and labels from the model.
 pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Project) {
     if doc.items.is_empty() {
         doc.items = project.formulas.items();
@@ -307,8 +286,6 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
             }
         }
     }
-
-    refresh_sim_panel(ui, &mut doc.sim, project);
 }
 
 impl App {

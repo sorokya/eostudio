@@ -883,14 +883,65 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
             .expect("a fightable NPC in test data");
         (class_key, weapon_key, armor_key, npc_key)
     };
+    // The Formulas document has no embedded simulator: its button opens the
+    // standalone Tools > Combat Simulator document.
+    let open_simulator_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.open_simulator_button)
+        .expect("Formulas document has an Open Combat Simulator button");
+    assert_eq!(
+        h.ui()[open_simulator_button].caption(),
+        "Open Combat Simulator"
+    );
+    h.click_widget(open_simulator_button);
+    let _ = h.render();
+    let sim_doc = DocKey::Simulator;
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == sim_doc && document.sim_doc.is_some()),
+        "the button opens the standalone Combat Simulator document"
+    );
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.formula.as_ref())
+            .is_some_and(|formula| {
+                // The formulas doc is still open and active switch works.
+                formula.items.is_empty()
+            }),
+        "Formulas document remains open"
+    );
+    // Selecting the same button again focuses the one simulator document.
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    h.click_widget(open_simulator_button);
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .filter(|document| document.key == sim_doc)
+            .count(),
+        1,
+        "opening the simulator from Formulas reuses one document"
+    );
+
     for (pick, key) in [
         (FormulaPick::Class, Some(class_key.clone())),
         (FormulaPick::Weapon, Some(weapon_key.clone())),
         (FormulaPick::Armor, armor_key.clone()),
         (FormulaPick::Defender, Some(npc_key.clone())),
     ] {
-        h.send(Msg::Formula(FormulaMsg::Picked {
-            doc: doc.clone(),
+        h.send(Msg::Sim(SimMsg::Picked {
+            owner: sim_doc.clone(),
             pick,
             key,
         }));
@@ -900,9 +951,9 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
         .app()
         .documents
         .iter()
-        .find(|document| document.key == doc)
-        .and_then(|document| document.formula.as_ref())
-        .map(|formula| formula.class_button)
+        .find(|document| document.key == sim_doc)
+        .and_then(|document| document.sim_doc.as_ref())
+        .map(|sim| sim.sim.class_button)
         .unwrap();
     let pick_list = h.app().ref_ui.picker.pick_list();
     h.click_widget(class_button);
@@ -918,42 +969,42 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
         .app()
         .documents
         .iter()
-        .find(|document| document.key == doc)
-        .and_then(|document| document.formula.as_ref())
-        .map(|formula| formula.run_button)
+        .find(|document| document.key == sim_doc)
+        .and_then(|document| document.sim_doc.as_ref())
+        .map(|sim| sim.sim.run_button)
         .unwrap();
     for (msg, value) in [("rounds", 5000), ("seed", 12_345), ("party", 1)] {
         match msg {
-            "rounds" => h.send(Msg::Formula(FormulaMsg::SimRounds {
-                doc: doc.clone(),
+            "rounds" => h.send(Msg::Sim(SimMsg::Rounds {
+                owner: sim_doc.clone(),
                 value,
             })),
-            "seed" => h.send(Msg::Formula(FormulaMsg::SimSeed {
-                doc: doc.clone(),
+            "seed" => h.send(Msg::Sim(SimMsg::Seed {
+                owner: sim_doc.clone(),
                 value,
             })),
-            _ => h.send(Msg::Formula(FormulaMsg::SimParty {
-                doc: doc.clone(),
+            _ => h.send(Msg::Sim(SimMsg::Party {
+                owner: sim_doc.clone(),
                 value,
             })),
         }
     }
     h.click_widget(run_button);
     let (result_grid, result) = {
-        let formula = h
+        let sim = h
             .app()
             .documents
             .iter()
-            .find(|document| document.key == doc)
-            .and_then(|document| document.formula.as_ref())
-            .expect("formulas document");
-        let result = formula.last_result.clone().expect("simulator result");
+            .find(|document| document.key == sim_doc)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document");
+        let result = sim.sim.last_result.clone().expect("simulator result");
         assert!(result.hits > 0);
         assert!(result.damage_avg > 0.0);
         assert!(result.histogram.len() > 1);
         assert_eq!(result.rounds, 5000);
         assert_eq!(result.seed, 12_345);
-        (formula.result_grid, result)
+        (sim.sim.result_grid, result)
     };
     assert!(h.ui()[result_grid].rows() >= 5);
     assert!(
@@ -962,18 +1013,15 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
     );
     // Class/weapon/NPC labels show real names.
     let (class_button, weapon_button, defender_button) = {
-        let formula = h
+        let sim = &h
             .app()
             .documents
             .iter()
-            .find(|document| document.key == doc)
-            .and_then(|document| document.formula.as_ref())
-            .unwrap();
-        (
-            formula.class_button,
-            formula.weapon_button,
-            formula.defender_button,
-        )
+            .find(|document| document.key == sim_doc)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document")
+            .sim;
+        (sim.class_button, sim.weapon_button, sim.defender_button)
     };
     let captions = [
         h.ui()[class_button].caption().to_owned(),
@@ -984,6 +1032,9 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
     assert!(captions[1].starts_with("Weapon: ") && captions[1] != "Weapon: (none)");
     assert!(captions[2].starts_with("NPC: ") && captions[2] != "NPC: (none)");
     assert!(result.exp_per_kill >= 0);
+
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
 
     let _ = (form, status);
 
@@ -10305,12 +10356,13 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
             gfx.visible
                 .iter()
                 .position(|index| {
-                    let id = gfx.entries[*index].id;
-                    source
-                        .size(BitmapRef::new(gfx_num, id))
-                        .is_some_and(|(width, height)| {
-                            (8..=512).contains(&width) && (8..=512).contains(&height)
-                        })
+                    let entry = &gfx.entries[*index];
+                    !crate::gfx_preview::entry_is_plain_bitmap(&source, file, entry)
+                        && source.size(BitmapRef::new(gfx_num, entry.id)).is_some_and(
+                            |(width, height)| {
+                                (8..=512).contains(&width) && (8..=512).contains(&height)
+                            },
+                        )
                 })
                 .expect("map layer entry with a bitmap")
         };
@@ -13410,19 +13462,30 @@ fn m47_v1_screenshot_tour() {
         &mut h,
         "formulas",
         "editor",
-        "Formulas document opened from the Formulas tree root: formula list, expression editor, sample variables and live result.",
+        "Formulas document opened from the Formulas tree root: formula list, expression editor, sample variables, live result and the Open Combat Simulator button.",
     );
-    h.send(Msg::Formula(FormulaMsg::Run {
-        doc: DocKey::Formulas,
-    }));
-    let _ = h.render();
-    let _ = h.render();
-    tour.shot(
-        &mut h,
-        "formulas",
-        "simulator-after-run",
-        "Formulas document embedded combat simulator after clicking Run, showing the result grid and histogram.",
-    );
+    if let Some(button) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Formulas)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.open_simulator_button)
+    {
+        h.click_widget(button);
+        let _ = h.render();
+        h.send(Msg::Sim(SimMsg::Run {
+            owner: DocKey::Simulator,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        tour.shot(
+            &mut h,
+            "formulas",
+            "simulator-opened",
+            "The Formulas document's Open Combat Simulator button opens the standalone Combat Simulator document, run with its result grid and histogram.",
+        );
+    }
 
     // Combat Simulator document: one screenshot per mode after Run.
     let sim_npc = project
@@ -13856,4 +13919,397 @@ fn m47_v1_screenshot_tour() {
         tour.skipped.len(),
         M47_V1_TOUR_DIR
     );
+}
+
+#[test]
+fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w3 review fixes: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_w3 review fixes: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-w3");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    // 18. Skill master grid headers and column sizing at 900 and 1600 px.
+    let (master_key, master_row) = u1_find_skill_master(&initial_project)
+        .or_else(|| {
+            m47_v1_sorted_keys(&initial_project, "skill_masters")
+                .into_iter()
+                .next()
+                .map(|key| (key, 0))
+        })
+        .expect("a skill master in the test data");
+    for (width, height, shot) in [
+        (900usize, 700usize, "m47-w3-skill-master-900.png"),
+        (1600, 900, "m47-w3-skill-master-1600.png"),
+    ] {
+        set_startup_path_for_test(Some(project_dir.clone()));
+        let mut sh = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        while sh.app().open.is_none() {
+            assert!(
+                sh.wait_for_message(Duration::from_secs(30)),
+                "project load did not deliver a message"
+            );
+        }
+        let main_form = sh.app().form;
+        sh.ui()
+            .set_form_size(main_form, width as i32, height as i32);
+        let _ = sh.render();
+        let master_doc = m47_v1_open_record(&mut sh, "skill_masters", &master_key);
+        let _ = sh.render();
+        let _ = sh.render();
+        let grid = sh
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+            .expect("skills grid");
+        let captions: Vec<String> = sh.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption().to_owned())
+            .collect();
+        assert_eq!(
+            captions,
+            vec!["Spell", "Lvl", "Class", "Price", "Requires", "Req."],
+            "{width}px: shortened skill grid headers"
+        );
+        let widths: Vec<i32> = sh.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        for (index, caption) in captions.iter().enumerate() {
+            let needed = sh.ui().text_size(caption, false).width + 13;
+            assert!(
+                widths[index] >= needed,
+                "{width}px: header {caption:?} needs {needed}, has {}",
+                widths[index]
+            );
+        }
+        let rows = sh.ui()[grid].rows();
+        let class_width = widths[2];
+        for row in 0..rows {
+            let text = sh.ui()[grid].cell(row, 2);
+            if text.is_empty() {
+                continue;
+            }
+            let needed = sh.ui().text_size(&text, false).width + 8 + 20 + 17;
+            assert!(
+                class_width >= needed,
+                "{width}px: class cell {text:?} needs {needed}, has {class_width}"
+            );
+        }
+        let grid_rect = sh.widget_rect(grid).expect("skills grid visible");
+        let border = sh.ui().theme_metrics().field_border.max(0) * 2;
+        let usable = (grid_rect.width - border).max(160);
+        if width >= 1600 {
+            let fixed: i32 = widths[1..].iter().sum();
+            assert_eq!(
+                widths[0] + fixed,
+                usable,
+                "1600px: Spell column takes all spare width"
+            );
+            assert!(widths[0] > fixed / 2);
+        } else {
+            assert!(
+                widths.iter().sum::<i32>() <= usable + 1,
+                "900px: columns fit without clipping a header: {widths:?} in {usable}"
+            );
+        }
+        let _ = sh.render();
+        save_app_screenshot(&mut sh, shot);
+    }
+
+    set_startup_path_for_test(Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+
+    // 19. Required-spells modal: its picker is anchored under the slot field.
+    let _ = h.render();
+    if let Some(grid) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+        .map(|grid| grid.grid)
+    {
+        h.ui()[grid].select(Some((master_row, 0)));
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: master_doc.clone(),
+            path: FieldPath::new("skills"),
+            row: master_row,
+        }));
+    }
+    let _ = h.render();
+    let requires_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.skill_master.as_ref())
+        .map(|sm| sm.requires_button)
+        .expect("Required spells button");
+    h.click_widget(requires_button);
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::SkillRequirementPick {
+        doc: master_doc.clone(),
+        slot: 0,
+    }));
+    let _ = h.render();
+    let pick_list = {
+        let modal = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.skill_master.as_ref())
+            .and_then(|sm| sm.modal.as_ref())
+            .expect("required-spells modal open")
+            .clone();
+        assert!(
+            h.ui()[modal.pick_list].is_open(),
+            "modal spell picker opened"
+        );
+        modal.pick_list
+    };
+    let anchor = h.ui().popup_anchor(0).expect("modal spell picker anchor");
+    let popup = h.ui().popup_rect(0).expect("modal spell picker popup rect");
+    assert!(
+        anchor.x > 40 && anchor.y > 30,
+        "modal picker anchor is at its slot field, not the window top-left: {anchor:?}"
+    );
+    assert!(
+        popup.x > 30 && popup.y >= anchor.bottom() - 1,
+        "modal picker opens below its slot field: popup {popup:?}, anchor {anchor:?}"
+    );
+    assert!(
+        popup.x <= anchor.x && popup.right() >= anchor.x + 100,
+        "modal picker is horizontally attached to its slot field: popup {popup:?}, anchor {anchor:?}"
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-w3-required-spells-picker.png");
+    h.send(Msg::Editor(EditorMsg::SkillRequirementPickCancelled {
+        doc: master_doc.clone(),
+    }));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::SkillRequirementsResult {
+        doc: master_doc.clone(),
+        row: master_row,
+        result: bevel::ModalResult::Cancel,
+    }));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.skill_master.as_ref())
+            .is_some_and(|sm| sm.modal.is_none()),
+        "modal closed after cancel"
+    );
+    let _ = pick_list;
+
+    // 20. Formulas document: no embedded simulator, an Open Combat Simulator button.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    let _ = h.render();
+    let open_simulator_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Formulas)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.open_simulator_button)
+        .expect("Formulas document");
+    assert_eq!(
+        h.ui()[open_simulator_button].caption(),
+        "Open Combat Simulator"
+    );
+    save_app_screenshot(&mut h, "m47-w3-formulas.png");
+
+    // 21. Simulator heal mode: after Run, no empty damage-histogram prompt.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
+    let _ = h.render();
+    let sim_doc = DocKey::Simulator;
+    h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
+    let _ = h.render();
+    let heal_spell = initial_project
+        .tables
+        .get("spells")
+        .and_then(|spells| {
+            spells.iter().find_map(|(key, record)| {
+                (SpellStats::from_record(&initial_project, None, record).skill_type == 0)
+                    .then(|| key.clone())
+            })
+        })
+        .expect("a heal spell in test data");
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: sim_doc.clone(),
+        row: crate::sim_panel::SimMode::Heal.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Picked {
+        owner: sim_doc.clone(),
+        pick: FormulaPick::Spell,
+        key: Some(heal_spell),
+    }));
+    h.send(Msg::Sim(SimMsg::Run {
+        owner: sim_doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let (has_heal, histogram_canvas, result_grid) = {
+            let sim = &h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == sim_doc)
+                .and_then(|document| document.sim_doc.as_ref())
+                .expect("simulator document")
+                .sim;
+            (
+                sim.last_heal.is_some(),
+                sim.histogram_canvas,
+                sim.result_grid,
+            )
+        };
+        assert!(has_heal, "heal result after Run");
+        assert!(
+            !h.ui()[histogram_canvas].is_visible(),
+            "heal mode hides the damage histogram"
+        );
+        assert!(
+            h.ui()[result_grid].rows() >= 5,
+            "heal result grid shows the healed values"
+        );
+    }
+    save_app_screenshot(&mut h, "m47-w3-sim-heal.png");
+    h.send(Msg::View(ViewMsg::ResetLayout));
+    let _ = h.render();
+
+    // 22. Map Items (gfx023) preview drawn on the isometric stage.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    let items_doc = m47_v1_open_gfx(&mut h, "gfx023");
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let (preview, has_ground) = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == items_doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("gfx023 document");
+            (gfx.preview, gfx.iso_ground.is_some())
+        };
+        assert!(has_ground, "gfx023 preview gets an iso ground");
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "gfx023 preview draws the iso stage grid"
+        );
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 23),
+            "gfx023 preview draws the ground item resource"
+        );
+    }
+    save_app_screenshot(&mut h, "m47-w3-gfx023.png");
+
+    // 23. Resource 1 (copyright bitmap) is a plain bitmap on black, not a stage sprite.
+    for (file, shot) in [
+        ("gfx003", "m47-w3-gfx003-resource1.png"),
+        ("gfx022", "m47-w3-gfx022-resource1.png"),
+    ] {
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        let doc = m47_v1_open_gfx(&mut h, file);
+        let row = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("graphics document");
+            let row = gfx
+                .visible
+                .iter()
+                .position(|entry| gfx.entries[*entry].id == 1)
+                .expect("resource 1 row");
+            let entry = &gfx.entries[gfx.visible[row]];
+            assert!(
+                crate::gfx_preview::entry_is_plain_bitmap(
+                    h.app().bitmaps.as_ref().expect("bitmap source"),
+                    file,
+                    entry
+                ),
+                "{file} resource 1 is a plain bitmap"
+            );
+            row
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row,
+        }));
+        for _ in 0..8 {
+            if !h.wait_for_message(Duration::from_millis(30)) {
+                break;
+            }
+        }
+        let _ = h.render();
+        let (scene_preview, image_preview) = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("graphics document");
+            (gfx.preview, gfx.image_preview.expect("image preview"))
+        };
+        assert!(
+            !h.ui()[scene_preview].is_visible(),
+            "{file} resource 1 hides the iso scene viewport"
+        );
+        assert!(
+            h.ui()[image_preview].is_visible(),
+            "{file} resource 1 shows the plain bitmap preview"
+        );
+        assert!(
+            h.ui()[image_preview].image().is_some(),
+            "{file} plain bitmap preview has an image"
+        );
+        save_app_screenshot(&mut h, shot);
+    }
 }
