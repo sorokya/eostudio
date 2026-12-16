@@ -59,15 +59,17 @@ An all-in-one, source-controlled data studio for Endless Online, built on
 | D22 | A headless CLI (`eostudio-cli`) does everything except editing: import, export, validate, build and round-trip checks. It is the test harness and the CI entry point. |
 | D24 | **One map editing model.** The active layer is selected from a layer list: the nine graphic layers (`ground`, `objects`, `overlay`, `down_wall`, `right_wall`, `roof`, `top`, `shadow`, `overlay2`; shown as Ground, Objects, Overlay, Down Wall, Right Wall, Roof, Top, Shadow, Overlay 2), then Spec and the entity layers Warp, NPC Spawn, Item Spawn, Sign. Each layer has a visibility eye separate from being active. |
 | D25 | A right-hand **Palette / Properties** dock follows the active layer: a graphic layer shows its tile palette (that layer's gfx library, thumbnails, animated tiles); Spec shows the tile-spec list with icons; an entity layer shows its property form as the stamp (Warp: destination map, dest x/y, door, level requirement; NPC Spawn and Item Spawn: lists with + Add; Sign: title and message). |
-| D26 | Entities are painted and erased like tiles. Tools: Brush, Eraser, Fill Bucket, Eye Dropper (picks the tile or the entity's properties at a coordinate into the palette/stamp). No separate select tool. Painting an entity layer always overwrites what is on the tile (a spawn stack is replaced by the stamp's list). Each stroke is one undo command. Warps are never offset automatically. |
+| D26 | Entities are painted and erased like tiles. Tools: Brush, Eraser, Fill Bucket, Eye Dropper (picks the tile or the entity's properties at a coordinate into the palette/stamp), Select (D32). Painting an entity layer always overwrites what is on the tile (a spawn stack is replaced by the stamp's list). Each stroke is one undo command. Warps are never offset automatically. |
 | D27 | Tile context menu (right-click without dragging): switch tool, `Copy <layer>` for every layer with content at that coordinate (D34), follow warp. |
-| D28 | Map docks: **Entity List** (all entities of the map: position, type, description with names; filterable; clicking centres the map) and **Map Properties** (name, type, size, music by name, flags, relog, fill tile, legacy door keys). The map list is the project tree. |
+| D28 | Map docks: **Entity List** (all entities of the map: position, type, description with names; filterable; clicking centres the map) and **Map Properties** (name, type, size, music by name, flags, relog, fill tile, legacy door keys). Music defaults to "Track N"; optional project names live in `music.toml` and are display only (the map stores the number). The map list is the project tree. |
 | D29 | Map controls: pan with right or middle mouse button held and dragged; wheel or two-finger touchpad scroll zooms (including Wayland touchpads); arrow keys do nothing. |
 | D30 | No raw ids anywhere in the map editor: every reference shows icon + name (NPC, item, map `Name (x,y)`, music name). Validation checks data links: a chest item needs a Chest spec under it; doors and chests do not require keys. |
 | D31 | Stacked spawns on one tile draw as one marker with the spawns leafed around it (built in M4.8). |
-| D32 | Rectangle selection and copy/paste between maps remain, but selection is a Shift+drag or context-menu action, not a persistent toolbar tool. A toggleable minimap shows the map and viewport. |
-| D33 | The Brush has a configurable shape: a 5×5 grid of toggleable cells (default only the centre cell, a 1×1 tile). Painting stamps the selected cell pattern centred on the cursor on every layer, including Spec and entity layers. |
+| D32 | The toolbar has a Select tool: it selects an isometric rectangle (a rectangle in map tile coordinates, drawn as an iso diamond/parallelogram on screen); copy/cut/paste between maps works on that selection. A toggleable minimap shows the map and viewport. |
+| D33 | The Brush has a configurable shape: a 5×5 grid of toggleable cells (default only the centre cell, a 1×1 tile). Painting stamps the selected cell pattern centred on the cursor on every layer, including Spec and entity layers. The Eraser uses the same shape. |
 | D34 | The tile context menu lists one `Copy <layer>` entry for every layer with content at that coordinate (each graphic layer, Spec, Warp, NPC Spawn, Item Spawn, Sign). Choosing one switches the active layer to it and selects that content as the current palette entry: the bitmap in the tile palette, the spec in the spec list, or the entity's properties loaded into the stamp form, ready to paint. |
+| D35 | **Cursor preview in edit mode.** While a paint tool is active, the cursor draws a semi-transparent preview of the current stamp at every cell of the brush shape: the selected layer's bitmap, spec graphic, or entity (NPC sprites, item graphics, warp/sign markers) exactly as it will render once placed — same anchoring, offsets and draw order as the real render, lining up pixel for pixel. For the Eraser, the preview is the empty client cursor tile at each brush cell. |
+| D36 | Map variants (`00005christmas.emf` and similar) stay passthrough files for v1; modelling them is a post-v1 idea. |
 
 ## 3. Architecture
 
@@ -129,8 +131,9 @@ maps/<key>.toml            header, warps, spawns, chests, signs, items, doors; l
 gfx/gfxNNN/<resource>.png  one bitmap per resource id; <resource>.meta.toml sidecar when needed
 client/strings/<file>.toml EDF resource string tables
 client/help/<page>.txt     EHF help pages
+music.toml                 optional music track names (display only; the map stores the number)
 passthrough/...            files we keep but do not model (boards dbb001.ebf, dvf001.evf, sfx/mfx/jbox
-                           audio, map variants such as 00005christmas.emf until modelled), copied as they are
+                           audio, map variants such as 00005christmas.emf for v1), copied as they are
 ```
 
 ### 4.2 Keys
@@ -392,25 +395,32 @@ mostly generated; NPCs and shops get custom panels.
   - Sign: title and message.
 - **Painting and erasing** (D26). Entities are painted and erased exactly like tiles. Tools in
   the document toolbar: Brush, Eraser, Fill Bucket, Eye Dropper (picks the tile or the entity's
-  properties at a coordinate into the palette/stamp). There is no separate select tool.
-  Painting an entity layer always overwrites what is on the tile (a spawn stack is replaced by
-  the stamp's list). Each stroke is one undo command. Warps are never offset automatically.
-  The Brush has a configurable shape: a 5×5 grid of toggleable cells (default only the centre
-  cell, a 1×1 tile); painting stamps the selected pattern centred on the cursor on every layer,
-  including Spec and entity layers (D33). Whether the Eraser shares the shape is open (§12).
+  properties at a coordinate into the palette/stamp), Select. Painting an entity layer always
+  overwrites what is on the tile (a spawn stack is replaced by the stamp's list). Each stroke
+  is one undo command. Warps are never offset automatically. The Brush has a configurable
+  shape: a 5×5 grid of toggleable cells (default only the centre cell, a 1×1 tile); painting
+  stamps the selected pattern centred on the cursor on every layer, including Spec and entity
+  layers (D33). The Eraser uses the same shape.
+- **Cursor preview** (D35): while a paint tool is active, the cursor draws a semi-transparent
+  preview of the current stamp at every cell of the brush shape — the selected layer's bitmap,
+  spec graphic, or entity (NPC sprites, item graphics, warp/sign markers) with the same
+  anchoring, offsets and draw order as the real render, pixel-aligned with the result. For the
+  Eraser, the preview is the empty client cursor tile at each brush cell.
 - **Context menu** on a tile (right-click without dragging, D27): switch tool, follow warp, and
   one `Copy <layer>` entry for every layer that has content at that coordinate (each graphic
   layer, Spec, Warp, NPC Spawn, Item Spawn, Sign). Choosing a `Copy <layer>` entry switches the
   active layer to it and selects that content as the current palette entry: the bitmap in the
   tile palette, the spec in the spec list, or the entity's properties loaded into the stamp
   form, ready to paint (D34).
-- **Selection and clipboard** (D32): Shift+drag or the context menu selects a rectangle on the
-  active layer; Ctrl+C/X/V copies and pastes between maps; Esc clears. A minimap toggle shows
-  the map and viewport; clicking it centres the view.
+- **Selection and clipboard** (D32): the Select tool selects an isometric rectangle (a
+  rectangle in map tile coordinates, drawn as an iso diamond/parallelogram on screen);
+  Ctrl+C/X/V copies, cuts and pastes between maps; Esc clears. A minimap toggle shows the map
+  and viewport; clicking it centres the view.
 - **Docks** (D28): Entity List (all entities of the map: position, type, description with
   names; filterable; clicking centres the map) and Map Properties (name, type, size, music as
   a named picker with control, timed effect, ambient sound, flags, relog, fill tile, legacy
-  door keys). The map list is the existing project tree.
+  door keys). Music names default to "Track N"; optional project names live in `music.toml`
+  and are display only (the map stores the number). The map list is the existing project tree.
 - **Controls** (D29): pan with the right or middle mouse button held and dragged; the wheel or
   a two-finger touchpad scroll zooms (must work on Wayland touchpads); arrow keys do nothing.
   The View menu zoom commands remain.
@@ -439,7 +449,7 @@ A bevel `Memo` with:
   types, features the file's dialect does not support (for example `if` in `.oqf`, or more than
   4 arguments), and unreachable states.
 - Go to state (F12), find references, rename state.
-- v2: a read-only state-flow graph.
+- A read-only state-flow graph.
 
 The signature catalogue (`eostudio-quest/catalog.toml`) lists every action and rule: dialects,
 parameters, types (`npc_behavior`, `item`, `map`, `class`, `spell`, `coord_x`, `coord_y`,
@@ -575,38 +585,44 @@ replace, export and drag-drop work with reference warnings, validation, undo and
 
 ### M7 — Map editor
 
-Scope (DESIGN §6.5, D24–D34):
+Scope (DESIGN §6.5, D24–D36):
 - One editing model: active layer list (nine graphic layers, Spec, Warp, NPC Spawn, Item Spawn,
   Sign) with independent visibility eyes; the right-hand Palette / Properties dock follows the
   active layer (tile palettes with thumbnails and animated tiles; spec list with icons; entity
   property forms as stamps, including spawn lists with + Add and Sign title/message).
-- Tools in the document toolbar: Brush, Eraser, Fill Bucket, Eye Dropper; the Brush has a
-  configurable 5×5 shape grid of toggleable cells (default centre cell only, a 1×1 tile) and
-  stamps the selected pattern centred on the cursor on every layer including Spec and entities;
-  entities painted and erased like tiles; painting an entity layer always overwrites the tile's
-  content; each stroke one undo command; no automatic warp-destination offsetting; no separate
-  select tool. Tile context menu: switch tool, follow warp, and one `Copy <layer>` entry per
+- Tools in the document toolbar: Brush, Eraser, Fill Bucket, Eye Dropper, Select; the Brush and
+  Eraser share a configurable 5×5 shape grid of toggleable cells (default centre cell only, a
+  1×1 tile) and stamp/erase the selected pattern centred on the cursor on every layer including
+  Spec and entities; entities painted and erased like tiles; painting an entity layer always
+  overwrites the tile's content; each stroke one undo command; no automatic warp-destination
+  offsetting. Tile context menu: switch tool, follow warp, and one `Copy <layer>` entry per
   layer with content at the coordinate that switches the active layer and selects that content
   in the palette/stamp form (bitmap, spec or entity properties) ready to paint.
+- Cursor preview in edit mode (D35): while a paint tool is active, show a semi-transparent
+  preview of the stamp at every brush cell — bitmap, spec graphic or entity with the real
+  render's anchoring, offsets and draw order, pixel-aligned; the Eraser previews the empty
+  client cursor tile at each brush cell.
 - Docks: Entity List (filterable, named descriptions, click centres) and Map Properties (name,
-  type, size, music by name, flags, relog, fill tile, legacy `[[doors]]` keys). The map list is
-  the project tree.
+  type, size, music named picker defaulting to "Track N" with optional `music.toml` names,
+  flags, relog, fill tile, legacy `[[doors]]` keys). The map list is the project tree.
 - Controls: pan with right or middle mouse held and dragged; wheel/two-finger touchpad scroll
   zooms, including Wayland touchpads; arrow keys do nothing. Keep warp following with
   Back/Forward history, grid/spec toggles, tooltips, client cursor and stacked spawn markers.
 - No raw ids: every reference shows icon + name. Live validation for data links: a chest item
   requires a Chest spec under it; doors and chests do not require keys; bounds/references stay
   checked.
-- Rectangle selection with copy/paste between maps (Shift+drag or context menu, not a
-  persistent tool) and a toggleable minimap. Coordinate picker (M5) is the same viewer in modal
-  mode.
+- Select tool with isometric-rectangle selection (map tile rectangle drawn as an iso
+  diamond/parallelogram) and copy/cut/paste between maps, plus a toggleable minimap. Coordinate
+  picker (M5) is the same viewer in modal mode.
 
-Done when: every layer, spec and entity can be painted with configurable Brush shapes, erased,
-filled, eye-dropped and edited with the palette/stamps and per-stroke undo; `Copy <layer>`
-switches the active layer and loads the palette/spec/stamp; context menu, docks, controls
-(including Wayland touchpad zoom), named references and validation all work;
-selection/copy-paste, minimap, warp history and stacked spawns work; saving edits one map TOML
-file with line-level diffs; tests and `cargo xtask check` pass.
+Done when: every layer, spec and entity can be painted with configurable Brush/Eraser shapes,
+filled, eye-dropped and edited with the palette/stamps and per-stroke undo; cursor previews
+match the placed render pixel for pixel (and the Eraser shows empty cursor tiles); `Copy
+<layer>` switches the active layer and loads the palette/spec/stamp; context menu, docks,
+controls (including Wayland touchpad zoom), named references and validation all work; the
+Select tool's isometric selection and cross-map copy/cut/paste, minimap, warp history and
+stacked spawns work; saving edits one map TOML file with line-level diffs; tests and
+`cargo xtask check` pass.
 
 ### M8 — Quest editor
 
@@ -623,7 +639,7 @@ Scope:
   valid actions/rules, states, typed pickers including quest NPCs, item icons, "Pick on map…"
   for coordinates), signature hints, diagnostics squiggles and Problems entries (unknown
   states, argument count/type, unsupported dialect features, unreachable states), F12 go to
-  state, find references, rename state. Read-only state-flow graph (DESIGN §6.6 v2).
+  state, find references, rename state. Read-only state-flow graph (DESIGN §6.6).
 - Quest tree lifecycle (New, Duplicate, Delete with references, Rename key) and optional quest
   metadata; dialect translation both ways with a loss report, reused by EOSERV export.
 
@@ -699,11 +715,5 @@ all supported server schemas and databases (including `migrate-db`); packaging a
 ## 12. Open questions
 
 - Whether the `compact` id policy should become the default once migrations are proven (§4.3).
-- Map variants (`00005christmas.emf` and similar): model them as map variants or keep them as
-  passthrough files? See `docs/milestones/ROADMAP-REWORK.md`.
-- Where named music track names come from for the map editor's named picker. See
-  `docs/milestones/ROADMAP-REWORK.md`.
-- Whether the Eraser shares the Brush's 5×5 shape grid. See
-  `docs/milestones/ROADMAP-REWORK.md`.
 - Where the 0.0.28 and 0.3.29K rendering differ in ways that matter to a 0.0.28 target. Recorded
   in the M4 spec.

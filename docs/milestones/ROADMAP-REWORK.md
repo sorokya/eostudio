@@ -14,7 +14,7 @@ questions.
 | M8 Quest editor | M8 | Untouched (`eostudio-quest` is a stub). Quest dialect translation moves here from old M9 because it needs the parser. |
 | M9 EOSERV and Deep | M9 | Deep schema layouts and EOSERV formula conversion exist; importers, exporters, round trips and loss reports remain. |
 | M10 Git | M10 | Id-lock merge driver CLI exists (`eostudio-cli merge-ids`); Git panel, diffs, history, branches and file watching remain. |
-| M11 Map editor II | M7 | Merged with Map editor I into one map editor milestone (DESIGN §6.5, D24–D32). |
+| M11 Map editor II | M7 | Merged with Map editor I into one map editor milestone (DESIGN §6.5, D24–D36). |
 | M12 Build and polish | M5/M6/M10/M11 | Dialogs, Settings, targets, Build All, id policies, SQL migrations, packaging and the performance pass are M11; Find is M5; file watching is M10. |
 
 ## What M4.5–M4.8 already delivered
@@ -73,14 +73,18 @@ By old milestone:
   legacy EMF door-key list sits in Map Properties; warp `door` and chest `key` remain
   optional fields in the Warp and Item Spawn stamps.
 
-## Open questions
+## Decisions
 
-1. **Music names:** the map editor's named music picker has no track-name source in the
-   project or client data. Should names come from a built-in catalogue, a project table,
-   or fall back to "Track N"?
-2. **Map variants:** keep `00005christmas.emf` and similar as passthrough files, or model
-   them as map variants in M7?
-3. **Quest state-flow graph:** DESIGN §6.6 marks it v2. Keep it in M8, or defer it past
-   v1?
-4. **Eraser shape:** the Brush stamps a configurable 5×5 cell pattern (DESIGN D33). Should
-   the Eraser share that shape, or erase one tile/edit at a time?
+1. **Eraser shape:** the Eraser uses the same 5×5 shape grid as the Brush (DESIGN D33).
+2. **Cursor preview:** while a paint tool is active, draw a semi-transparent preview of the
+   stamp at every brush cell with the real render's anchoring, offsets and draw order
+   (pixel-aligned); the Eraser previews the empty client cursor tile at each cell (DESIGN
+   D35).
+3. **Music names:** the map picker defaults to "Track N"; optional project names live in
+   `music.toml` (display only; the map stores the number).
+4. **Map variants:** `00005christmas.emf` and similar stay passthrough for v1; modelling
+   them is a post-v1 idea.
+5. **Quest state-flow graph:** included in M8 (no longer v2; DESIGN §6.6).
+6. **Selection:** a separate Select tool in the toolbar selects an isometric rectangle (a
+   rectangle in map tile coordinates, drawn as an iso diamond/parallelogram on screen);
+   copy/cut/paste between maps works on that selection (DESIGN D32).
