@@ -45,22 +45,29 @@ pub const ITEM_INVENTORY_PANEL: (i32, i32) = (485, 119);
 pub const INVENTORY_CELL_SIZE: i32 = 26;
 /// Width of the item preview group: its widest row (inventory, ground,
 /// equipment and direction controls) fits with right and bottom margins.
-pub const ITEM_PREVIEW_GROUP_WIDTH: i32 = 340;
+pub const ITEM_PREVIEW_GROUP_WIDTH: i32 = 422;
 /// Width of the compact NPC preview group.
-pub const NPC_PREVIEW_GROUP_WIDTH: i32 = 296;
+pub const NPC_PREVIEW_GROUP_WIDTH: i32 = 330;
 /// Width of the compact spell preview group.
-pub const SPELL_PREVIEW_GROUP_WIDTH: i32 = 240;
-const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 106;
-const ITEM_PREVIEW_LABEL_Y: i32 = 16;
-const ITEM_PREVIEW_VIEW_Y: i32 = 30;
+pub const SPELL_PREVIEW_GROUP_WIDTH: i32 = 270;
+const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 130;
+const ITEM_PREVIEW_LABEL_Y: i32 = 14;
+const ITEM_PREVIEW_VIEW_Y: i32 = 28;
 const ITEM_PREVIEW_INVENTORY_X: i32 = 10;
 const ITEM_PREVIEW_GAP: i32 = 8;
-const NPC_PREVIEW_GROUP_HEIGHT: i32 = 100;
-const NPC_PREVIEW_VIEW: (i32, i32) = (75, 75);
-const SPELL_PREVIEW_GROUP_HEIGHT: i32 = 118;
+const NPC_PREVIEW_GROUP_HEIGHT: i32 = 130;
+const NPC_PREVIEW_VIEW: (i32, i32) = (110, 110);
+const NPC_PREVIEW_VIEW_X: i32 = 10;
+const NPC_PREVIEW_VIEW_Y: i32 = 14;
+const SPELL_PREVIEW_GROUP_HEIGHT: i32 = 130;
 const SPELL_VIEW_TOP: i32 = 14;
-/// Compact header previews draw their native-resolution scenes at half size.
-const PREVIEW_DISPLAY_ZOOM: u16 = 50;
+const SPELL_VIEW_SIZE: (i32, i32) = (180, 110);
+/// Compact preview viewports crop native 1:1 pixel-art scenes around the
+/// anchored actor/ground tile instead of scaling sprites down.
+const PREVIEW_VIEW_HEIGHT_LIMIT: i32 = 98;
+const ITEM_GROUND_DISPLAY: (i32, i32) = (100, 96);
+const ITEM_CHARACTER_DISPLAY: (i32, i32) = (104, 98);
+const ITEM_INVENTORY_DISPLAY_WIDTH: i32 = 78;
 /// The inventory item grid origin relative to the panel at client `(102, 330)`:
 /// item blits use `(26*grid_x + 114, 26*grid_y + 339)`
 /// (`Gfx_interface.cpp:2481-2483`).
@@ -210,31 +217,46 @@ fn record_for<'a>(project: &'a Project, table: &str, key: &Key) -> Option<&'a Re
     project.tables.get(table)?.get(key)
 }
 
-fn compact_camera() -> Camera {
-    Camera::with_zoom_percent(0, 0, PREVIEW_DISPLAY_ZOOM)
-}
-
-fn half_dimension(value: i32) -> i32 {
-    ((value.max(1) + 1) / 2).max(1)
+fn preview_camera(offset_x: i32, offset_y: i32) -> Camera {
+    Camera::with_zoom_percent(offset_x, offset_y, 100)
 }
 
 fn compact_inventory_display_viewport(size: u8) -> (i32, i32) {
     let (width, height) = compact_inventory_viewport(size);
-    (half_dimension(width), half_dimension(height))
+    (
+        width.min(ITEM_INVENTORY_DISPLAY_WIDTH),
+        height.min(PREVIEW_VIEW_HEIGHT_LIMIT),
+    )
 }
 
 fn display_ground_viewport() -> (i32, i32) {
-    (
-        half_dimension(ITEM_GROUND_VIEWPORT.0),
-        half_dimension(ITEM_GROUND_VIEWPORT.1),
-    )
+    ITEM_GROUND_DISPLAY
 }
 
 fn display_character_viewport() -> (i32, i32) {
-    (
-        half_dimension(ITEM_CHARACTER_VIEWPORT.0),
-        half_dimension(ITEM_CHARACTER_VIEWPORT.1),
-    )
+    ITEM_CHARACTER_DISPLAY
+}
+
+fn inventory_camera() -> Camera {
+    preview_camera(0, 0)
+}
+
+fn ground_camera() -> Camera {
+    let (display_w, _) = display_ground_viewport();
+    preview_camera(((ITEM_GROUND_VIEWPORT.0 - display_w) / 2).max(0), 0)
+}
+
+fn character_camera() -> Camera {
+    let (display_w, _) = display_character_viewport();
+    preview_camera(((ITEM_CHARACTER_VIEWPORT.0 - display_w) / 2).max(0), 0)
+}
+
+fn npc_camera() -> Camera {
+    preview_camera((NPC_PREVIEW_WIDTH as i32 - NPC_PREVIEW_VIEW.0) / 2, 10)
+}
+
+fn spell_camera() -> Camera {
+    preview_camera((SPELL_PREVIEW_WIDTH as i32 - SPELL_VIEW_SIZE.0) / 2, 15)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,8 +333,8 @@ pub(crate) fn build_preview(
             let viewport = add_viewport(
                 ui,
                 group,
-                10,
-                16,
+                NPC_PREVIEW_VIEW_X,
+                NPC_PREVIEW_VIEW_Y,
                 NPC_PREVIEW_VIEW.0,
                 NPC_PREVIEW_VIEW.1,
                 doc_key,
@@ -320,7 +342,7 @@ pub(crate) fn build_preview(
                 source,
                 true,
             );
-            let direction_label = ui.add(group, Label::new("Direction:").bounds(94, 16, 72, 14));
+            let direction_label = ui.add(group, Label::new("Direction:").bounds(126, 14, 72, 14));
             let mut buttons_vec = Vec::with_capacity(4);
             for (index, direction) in Direction::ALL.iter().enumerate() {
                 let caption = match direction {
@@ -335,7 +357,7 @@ pub(crate) fn build_preview(
                     ui.add(
                         group,
                         Button::new(caption)
-                            .bounds(94 + col * 50, 32 + row * 23, 46, 21)
+                            .bounds(126 + col * 50, 30 + row * 23, 46, 21)
                             .on_click(Msg::Preview(PreviewMsg::NpcDirection {
                                 doc: doc_key.clone(),
                                 direction: *direction,
@@ -346,14 +368,14 @@ pub(crate) fn build_preview(
             let direction_buttons: [Handle<Button<Msg>>; 4] = buttons_vec
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("four direction buttons"));
-            let action_label = ui.add(group, Label::new("Action:").bounds(198, 16, 60, 14));
+            let action_label = ui.add(group, Label::new("Action:").bounds(230, 14, 60, 14));
             let action_combo = ui.add(
                 group,
                 ComboBox::new()
                     .style(ComboStyle::DropDownList)
                     .items(["Stand", "Walk", "Attack"])
                     .selected(0)
-                    .bounds(198, 32, 88, 21)
+                    .bounds(230, 30, 88, 21)
                     .on_change({
                         let doc = doc_key.clone();
                         move |row| {
@@ -374,7 +396,7 @@ pub(crate) fn build_preview(
                 Button::new("Animate")
                     .toggle(true)
                     .checked(true)
-                    .bounds(198, 58, 72, 21)
+                    .bounds(230, 56, 72, 21)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |animate| {
@@ -550,8 +572,8 @@ pub(crate) fn build_preview(
                 group,
                 10,
                 SPELL_VIEW_TOP,
-                half_dimension(SPELL_PREVIEW_WIDTH as i32),
-                half_dimension(SPELL_PREVIEW_HEIGHT as i32),
+                SPELL_VIEW_SIZE.0,
+                SPELL_VIEW_SIZE.1,
                 doc_key,
                 Some(PreviewPart::Spell),
                 source,
@@ -562,7 +584,7 @@ pub(crate) fn build_preview(
                 Button::new("Play")
                     .toggle(true)
                     .checked(true)
-                    .bounds(130, 18, 88, 21)
+                    .bounds(198, 18, 60, 21)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |playing| {
@@ -578,7 +600,7 @@ pub(crate) fn build_preview(
                 Button::new("Loop")
                     .toggle(true)
                     .checked(true)
-                    .bounds(130, 44, 88, 21)
+                    .bounds(198, 44, 60, 21)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |looping| {
@@ -667,7 +689,7 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
     let scene = iso_stage::with_sprites(stage, sprites);
     ui[preview.viewport]
         .renderer_mut()
-        .set_scene(scene, compact_camera());
+        .set_scene(scene, npc_camera());
     if ui[preview.viewport].is_animating() != state.animate {
         ui[preview.viewport].set_animating(state.animate);
     }
@@ -840,7 +862,7 @@ fn refresh_item(
         }
         ui[preview.icon_viewport]
             .renderer_mut()
-            .set_scene(scene, compact_camera());
+            .set_scene(scene, inventory_camera());
         state.last_inventory = Some(inventory_key);
     }
     let ground_key = IconSceneKey {
@@ -858,7 +880,7 @@ fn refresh_item(
         let scene = iso_stage::with_sprites(stage, sprites);
         ui[preview.ground_viewport]
             .renderer_mut()
-            .set_scene(scene, compact_camera());
+            .set_scene(scene, ground_camera());
         state.last_ground = Some(ground_key);
     }
     let visible = equipment.is_some();
@@ -899,7 +921,7 @@ fn refresh_item(
         };
         ui[preview.character_viewport]
             .renderer_mut()
-            .set_scene(scene, compact_camera());
+            .set_scene(scene, character_camera());
         state.last_character = Some(char_key);
     }
 }
@@ -989,7 +1011,7 @@ fn refresh_spell(
         let scene = iso_stage::with_sprites(stage, sprites);
         ui[preview.viewport]
             .renderer_mut()
-            .set_scene(scene, compact_camera());
+            .set_scene(scene, spell_camera());
         state.last_key = Some(scene_key);
     }
     if finished && state.playing && !state.looping {

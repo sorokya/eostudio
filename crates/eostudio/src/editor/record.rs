@@ -25,14 +25,16 @@ use bevel::{
     Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
 };
 use eostudio::table_icons::table_icon;
-use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
+use eostudio::thumbs::{ThumbKey, ThumbService, fit_image_height, record_icon};
 use eostudio_core::edit::{self, FieldPath, RecordRef};
+use eostudio_core::gfx_ids;
 use eostudio_core::index::{RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
 use eostudio_render::effects::record_icon_bitmap;
+use eostudio_render::{BitmapSource, effect_timing};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
@@ -72,9 +74,12 @@ const CHECKBOX_INPUT_WIDTH: i32 = 17;
 /// Floor for the compact preview header stack rule so it still stacks at a
 /// 900 px window width and sits beside the Record group at 1100 px (R1 rule).
 const PREVIEW_STACK_MIN_WIDTH: i32 = 800;
-const GRAPHIC_BUTTON_MIN_WIDTH: i32 = 96;
-const GRAPHIC_BUTTON_MAX_WIDTH: i32 = 170;
-const GRAPHIC_BUTTON_PADDING: i32 = 24;
+const GRAPHIC_BUTTON_MIN_WIDTH: i32 = 32;
+const GRAPHIC_BUTTON_MAX_WIDTH: i32 = 180;
+const GRAPHIC_BUTTON_PADDING: i32 = 12;
+const GRAPHIC_BUTTON_HEIGHT: i32 = 40;
+const GRAPHIC_ROW_HEIGHT: i32 = 44;
+const GRAPHIC_THUMBNAIL_MAX_HEIGHT: u32 = 36;
 const NESTED_GRID_HEIGHT: i32 = 140;
 const SECTION_TOP: i32 = 22;
 const SECTION_BOTTOM: i32 = 8;
@@ -246,7 +251,8 @@ pub(crate) struct HintBinding {
 pub(crate) struct GfxFieldBinding {
     pub(crate) button: Handle<Button<Msg>>,
     pub(crate) gfx_file: String,
-    pub(crate) icon_key: RefCell<Option<ThumbKey>>,
+    /// Actual thumbnail image size last set on the button (0,0 before first refresh).
+    pub(crate) image_size: Cell<(i32, i32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -375,6 +381,8 @@ pub struct RecordEditor {
     pub(crate) gfx_fields: BTreeMap<FieldPath, GfxFieldBinding>,
     /// NPC, item or spell preview panel when the table has one.
     pub preview: Option<RecordPreview>,
+    /// Shared bitmap source for synchronous graphic-field thumbnails.
+    pub(crate) bitmaps: Option<AppBitmapSource>,
     pub active_tab: usize,
     /// The text currently shown in the description pane (exposed for tests).
     pub help_title: RefCell<String>,
@@ -1536,7 +1544,7 @@ pub(crate) fn build_scalar_cell(
                                 doc: doc_key.clone(),
                                 path: path.clone(),
                             }))
-                            .bounds(0, 0, GRAPHIC_BUTTON_MIN_WIDTH, 21),
+                            .bounds(0, 0, GRAPHIC_BUTTON_MIN_WIDTH, GRAPHIC_BUTTON_HEIGHT),
                     );
                     editor.gfx_picker_buttons.insert(path.clone(), button);
                     editor.gfx_fields.insert(
@@ -1544,7 +1552,7 @@ pub(crate) fn build_scalar_cell(
                         GfxFieldBinding {
                             button,
                             gfx_file: gfx_file.to_owned(),
-                            icon_key: RefCell::new(None),
+                            image_size: Cell::new((0, 0)),
                         },
                     );
                     picker = Some(button);
@@ -2428,6 +2436,7 @@ pub fn build_record_editor(
         gfx_picker_buttons: BTreeMap::new(),
         gfx_fields: BTreeMap::new(),
         preview: None,
+        bitmaps: bitmaps.cloned(),
         active_tab: 0,
         help_title: RefCell::new(String::new()),
         help_body: RefCell::new(String::new()),
@@ -2478,7 +2487,7 @@ pub fn build_record_editor(
                     project,
                     &record,
                     bitmaps,
-                    GROUP_X,
+                    0,
                 );
                 editor.preview = preview;
                 editor.preview_height = next_y;
@@ -2870,23 +2879,57 @@ fn update_used_by_panels(ui: &mut Ui<Msg>, editor: &RecordEditor) {
     }
 }
 
-fn graphic_button_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
-    if field_graphic_file(&cell.field).is_some() {
-        let caption = cell
-            .picker
-            .map(|picker| ui[picker].caption().to_owned())
-            .unwrap_or_default();
-        (ui.text_size(&caption, false).width + 16 + 4 + GRAPHIC_BUTTON_PADDING)
+fn graphic_button_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    if let Some(gfx) = editor.gfx_fields.get(&cell.path) {
+        let image_width = gfx.image_size.get().0.max(16);
+        (image_width + GRAPHIC_BUTTON_PADDING)
             .clamp(GRAPHIC_BUTTON_MIN_WIDTH, GRAPHIC_BUTTON_MAX_WIDTH)
-    } else {
+    } else if cell.picker.is_some() {
         22
+    } else {
+        0
     }
 }
 
-fn cell_trailing_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
+fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    if editor.gfx_fields.contains_key(&cell.path) {
+        GRAPHIC_BUTTON_HEIGHT
+    } else {
+        21
+    }
+}
+
+fn cell_row_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    if editor.gfx_fields.contains_key(&cell.path) {
+        GRAPHIC_ROW_HEIGHT
+    } else {
+        ROW_HEIGHT
+    }
+}
+
+/// Row heights and the bottom offset of each row's tallest control.
+fn cell_row_metrics(editor: &RecordEditor, cells: &[ScalarCell], cols: usize) -> Vec<(i32, i32)> {
+    let cols = cols.max(1);
+    let rows = cells.len().div_ceil(cols);
+    let mut metrics: Vec<(i32, i32)> = (0..rows).map(|_| (ROW_HEIGHT, 21)).collect();
+    for (index, cell) in cells.iter().enumerate() {
+        let row = index / cols;
+        let height = cell_row_height(editor, cell);
+        if editor.gfx_fields.contains_key(&cell.path) {
+            let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
+            metrics[row] = (height.max(GRAPHIC_ROW_HEIGHT), bottom.max(metrics[row].1));
+        } else {
+            metrics[row].0 = metrics[row].0.max(height);
+        }
+    }
+    metrics
+}
+
+fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+    let _ = ui;
     let mut width = 0;
     if cell.picker.is_some() {
-        width += 4 + graphic_button_width(ui, cell);
+        width += 4 + graphic_button_width(editor, cell);
     }
     if cell.action_link.is_some() {
         width += 4 + LINK_WIDTH;
@@ -2964,7 +3007,7 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
             header_label_width
                 + FIELD_GAP
                 + cell_natural_input_width(editor, cell)
-                + cell_trailing_width(ui, cell)
+                + cell_trailing_width(ui, editor, cell)
         })
         .max()
         .unwrap_or(0);
@@ -2986,19 +3029,43 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     } else {
         HEADER_FIELDS_Y
     };
+    let header_metrics = cell_row_metrics(editor, &header_cells, header_cols);
+    let mut header_tops = Vec::with_capacity(header_metrics.len());
+    let mut cursor_y = fields_y;
+    for &(height, _) in &header_metrics {
+        header_tops.push(cursor_y);
+        cursor_y += height;
+    }
     for (index, cell) in header_cells.iter().enumerate() {
         let col = index % header_cols;
+        let row = index / header_cols;
         let x = TAB_MARGIN + col as i32 * (cell_w + HEADER_COLUMN_GAP);
-        let y = fields_y + (index / header_cols) as i32 * ROW_HEIGHT;
-        layout_scalar_at(ui, editor, cell, x, y, cell_w, header_label_width);
+        let y = header_tops.get(row).copied().unwrap_or(fields_y);
+        let row_height = header_metrics
+            .get(row)
+            .map(|(height, _)| *height)
+            .unwrap_or(ROW_HEIGHT);
+        layout_scalar_at(
+            ui,
+            editor,
+            cell,
+            x,
+            y,
+            cell_w,
+            header_label_width,
+            row_height,
+        );
     }
-    let header_rows = header_cells.len().div_ceil(header_cols) as i32;
     let pad_bottom = if stacked {
         HEADER_PAD_BOTTOM_STACKED
     } else {
         HEADER_PAD_BOTTOM
     };
-    let identity_height = fields_y + (header_rows.saturating_sub(1)) * ROW_HEIGHT + 21 + pad_bottom;
+    let header_bottom = match (header_tops.last(), header_metrics.last()) {
+        (Some(top), Some((_, bottom))) => top + bottom,
+        _ => fields_y + 21,
+    };
+    let identity_height = header_bottom + pad_bottom;
     let (header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else {
@@ -3075,6 +3142,7 @@ fn layout_tab(
             for item in &section.items {
                 match item {
                     TabItem::Scalar(cell) => {
+                        let row_height = cell_row_height(editor, cell);
                         layout_scalar_at(
                             ui,
                             editor,
@@ -3083,8 +3151,9 @@ fn layout_tab(
                             y,
                             available - 2 * FIELD_X,
                             LABEL_WIDTH,
+                            row_height,
                         );
-                        section_height = section_height.max(ROW_HEIGHT);
+                        section_height = section_height.max(row_height);
                     }
                     TabItem::List(cell) => {
                         let bottom =
@@ -3219,7 +3288,7 @@ pub(crate) fn layout_section(
                 label_width
                     + FIELD_GAP
                     + cell_natural_input_width(editor, cell)
-                    + cell_trailing_width(ui, cell)
+                    + cell_trailing_width(ui, editor, cell)
             })
             .max()
             .unwrap_or(0);
@@ -3232,15 +3301,28 @@ pub(crate) fn layout_section(
             cols -= 1;
         }
         let cell_w = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
+        let metrics = cell_row_metrics(editor, &scalars, cols as usize);
+        let mut row_tops = Vec::with_capacity(metrics.len());
+        let mut row_cursor = y;
+        for &(height, _) in &metrics {
+            row_tops.push(row_cursor);
+            row_cursor += height;
+        }
         for (index, cell) in scalars.iter().enumerate() {
             let col = (index as i32) % cols;
-            let row = (index as i32) / cols;
+            let row = (index as i32 / cols) as usize;
             let x = FIELD_X + col * (cell_w + COLUMN_GAP);
-            let cell_y = y + row * ROW_HEIGHT;
-            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width);
+            let cell_y = row_tops.get(row).copied().unwrap_or(y);
+            let row_height = metrics
+                .get(row)
+                .map(|(height, _)| *height)
+                .unwrap_or(ROW_HEIGHT);
+            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width, row_height);
         }
-        let rows = (scalars.len() as i32 + cols - 1) / cols;
-        y = y + (rows - 1) * ROW_HEIGHT + 21;
+        y = match (row_tops.last(), metrics.last()) {
+            (Some(top), Some((_, bottom))) => top + bottom,
+            _ => y + 21,
+        };
         if !lists.is_empty() {
             y += 6;
         }
@@ -3273,6 +3355,7 @@ fn scalar_label_width(ui: &Ui<Msg>, cells: &[ScalarCell], minimum: i32) -> i32 {
         .max(minimum)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn layout_scalar_at(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
@@ -3281,14 +3364,26 @@ fn layout_scalar_at(
     y: i32,
     cell_width: i32,
     label_width: i32,
+    row_height: i32,
 ) {
-    let trailing_width = cell_trailing_width(ui, cell);
+    let trailing_width = cell_trailing_width(ui, editor, cell);
     let available = (cell_width - label_width - FIELD_GAP - trailing_width).max(0);
     let input_x = x + label_width + FIELD_GAP;
     let natural = cell_natural_input_width(editor, cell);
-    let picker_width = graphic_button_width(ui, cell);
+    let picker_width = graphic_button_width(editor, cell);
+    let picker_height = graphic_button_height(editor, cell);
+    let tall_row = row_height > ROW_HEIGHT;
+    let label_dy = if tall_row { (row_height - 14) / 2 } else { 3 };
+    let input_dy = if tall_row { (row_height - 21) / 2 } else { 0 };
+    let check_dy = if tall_row { (row_height - 17) / 2 } else { 2 };
+    let trailing_dy = if tall_row { (row_height - 14) / 2 } else { 3 };
+    let picker_dy = if row_height > picker_height {
+        (row_height - picker_height) / 2
+    } else {
+        0
+    };
 
-    ui[cell.label].set_bounds(x, y + 3, label_width, 14);
+    ui[cell.label].set_bounds(x, y + label_dy, label_width, 14);
 
     let mut input_width = available.min(INPUT_MAX_WIDTH);
     match editor.fields.get(&cell.path) {
@@ -3303,22 +3398,22 @@ fn layout_scalar_at(
     }
     match editor.fields.get_mut(&cell.path) {
         Some(FieldBinding::IntSpin { widget }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::IntEdit { widget }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::Str { widget }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::Bool { widget }) | Some(FieldBinding::Checkbox { widget }) => {
-            ui[*widget].set_bounds(input_x, y + 2, input_width, 17);
+            ui[*widget].set_bounds(input_x, y + check_dy, input_width, 17);
         }
         Some(FieldBinding::Enum { widget, .. }) | Some(FieldBinding::Choice { widget, .. }) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            ui[*widget].set_bounds(input_x, y + input_dy, input_width, 21);
         }
         Some(FieldBinding::Ref { field }) => {
-            field.move_to(ui, input_x, y, input_width);
+            field.move_to(ui, input_x, y + input_dy, input_width);
         }
         None => {}
     }
@@ -3326,22 +3421,22 @@ fn layout_scalar_at(
     let mut trailing_x = input_x + input_width;
     if let Some(picker) = cell.picker {
         trailing_x += 4;
-        ui[picker].set_bounds(trailing_x, y, picker_width, 21);
+        ui[picker].set_bounds(trailing_x, y + picker_dy, picker_width, picker_height);
         trailing_x += picker_width;
     }
     if let Some(link) = cell.action_link {
         trailing_x += 4;
-        ui[link].set_bounds(trailing_x, y + 3, LINK_WIDTH, 15);
+        ui[link].set_bounds(trailing_x, y + trailing_dy, LINK_WIDTH, 15);
         trailing_x += LINK_WIDTH;
     }
     if let Some(unit) = cell.unit {
         trailing_x += 4;
-        ui[unit].set_bounds(trailing_x, y + 3, UNIT_WIDTH, 14);
+        ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
         trailing_x += UNIT_WIDTH;
     }
     if let Some(hint) = cell.hint {
         trailing_x += 4;
-        ui[hint].set_bounds(trailing_x, y + 3, HINT_WIDTH, 14);
+        ui[hint].set_bounds(trailing_x, y + trailing_dy, HINT_WIDTH, 14);
     }
     let _ = (&cell.field, &cell.path);
 }
@@ -4117,19 +4212,45 @@ pub fn apply_grid_thumb_ready(
             }
         }
     }
-    for gfx in editor.gfx_fields.values() {
-        if gfx.icon_key.borrow().as_ref() == Some(key) {
-            ui[gfx.button].set_image(Some(image.clone()));
-        }
-    }
 }
 
-/// Refreshes an inline graphic field's thumbnail and library/resource label.
+/// Keyed thumbnail image for one graphic field value, as used by the gfx
+/// picker (`gfx_preview::bitmap_thumbnail`), fitted to the inline button height.
+fn graphic_field_thumbnail(
+    source: &AppBitmapSource,
+    gfx_file: &str,
+    value: i64,
+) -> Option<bevel::Image> {
+    let (bitmap, rect) = record_icon_bitmap(gfx_file, value)?;
+    let mut crop = rect.map(|rect| {
+        (
+            rect.x.max(0) as u32,
+            rect.y.max(0) as u32,
+            rect.width.max(0) as u32,
+            rect.height.max(0) as u32,
+        )
+    });
+    if gfx_file == gfx_ids::GFX_EFFECTS
+        && crop.is_none()
+        && let Ok(effect_id) = u8::try_from(value - 1)
+        && let Some(timing) = effect_timing(effect_id)
+        && let Some((width, height)) = source.size(bitmap)
+        && let Some(frame) =
+            gfx_ids::effect_frame_rect(width, height, u32::from(timing.frames.max(1)), 0)
+    {
+        crop = Some((frame.x, frame.y, frame.width, frame.height));
+    }
+    let native = crate::gfx_preview::bitmap_thumbnail(source, bitmap, crop, None)?;
+    Some(fit_image_height(native, GRAPHIC_THUMBNAIL_MAX_HEIGHT))
+}
+
+/// Refreshes an inline graphic field's actual resource thumbnail; the library
+/// name is in the button tooltip only and the button has no caption text.
 fn refresh_gfx_fields(
     ui: &mut Ui<Msg>,
     editor: &RecordEditor,
     project: &Project,
-    thumbs: Option<&ThumbService>,
+    _thumbs: Option<&ThumbService>,
     only: Option<&FieldPath>,
 ) {
     let fallback = table_icon(&editor.target.table);
@@ -4141,26 +4262,24 @@ fn refresh_gfx_fields(
             Ok(Value::Int(value)) => value,
             _ => 0,
         };
-        let label = format!("{} #{}", project.gfx_display_name(&gfx.gfx_file), value);
-        if ui[gfx.button].caption() != label {
-            ui[gfx.button].set_caption(label);
+        let hint = format!(
+            "{} graphic \u{2014} click to choose a graphic",
+            project.gfx_display_name(&gfx.gfx_file)
+        );
+        if ui[gfx.button].hint_text() != hint {
+            ui[gfx.button].set_hint(hint);
         }
-        let icon_key = record_icon_bitmap(&gfx.gfx_file, value).map(|(bitmap, _)| ThumbKey {
-            gfx_file: format!("gfx{:03}", bitmap.gfx),
-            resource_id: bitmap.id,
-            size: ThumbSize::Small16,
-        });
-        let changed = *gfx.icon_key.borrow() != icon_key;
-        if changed {
-            *gfx.icon_key.borrow_mut() = icon_key.clone();
-            let image = match (&icon_key, thumbs) {
-                (Some(key), Some(service)) => service
-                    .request(key.clone())
-                    .unwrap_or_else(|| fallback.clone()),
-                _ => fallback.clone(),
-            };
-            ui[gfx.button].set_image(Some(image));
+        if !ui[gfx.button].caption().is_empty() {
+            ui[gfx.button].set_caption("");
         }
+        let image = editor
+            .bitmaps
+            .as_ref()
+            .and_then(|source| graphic_field_thumbnail(source, &gfx.gfx_file, value))
+            .unwrap_or_else(|| fallback.clone());
+        gfx.image_size
+            .set((image.width() as i32, image.height() as i32));
+        ui[gfx.button].set_image(Some(image));
     }
 }
 

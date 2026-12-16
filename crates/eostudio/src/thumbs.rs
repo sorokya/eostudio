@@ -664,6 +664,41 @@ pub fn generic_table_icon(table: &str) -> Image {
     table_icons::table_icon(table)
 }
 
+/// Fits a keyed thumbnail image into `max_height` pixels: images that already
+/// fit are returned unchanged at 1:1, while taller images are downscaled with
+/// nearest-neighbour sampling (preserving aspect ratio, no square padding).
+pub fn fit_image_height(image: Image, max_height: u32) -> Image {
+    let max_height = max_height.max(1);
+    let width = image.width();
+    let height = image.height();
+    if height == 0 || height <= max_height {
+        return image;
+    }
+    let dest_height = max_height;
+    let dest_width = ((u64::from(width) * u64::from(dest_height) * 2 + u64::from(height))
+        / (u64::from(height) * 2))
+        .max(1) as u32;
+    let source = image.rgba();
+    let mut pixels = vec![0u8; (dest_width * dest_height * 4) as usize];
+    for y in 0..dest_height {
+        let sy = ((u64::from(y) * 2 + 1) * u64::from(height) / (u64::from(dest_height) * 2)) as u32;
+        for x in 0..dest_width {
+            let sx =
+                ((u64::from(x) * 2 + 1) * u64::from(width) / (u64::from(dest_width) * 2)) as u32;
+            let from = ((sy * width + sx) * 4) as usize;
+            let to = ((y * dest_width + x) * 4) as usize;
+            if let (Some(src), Some(dst)) = (source.get(from..from + 4), pixels.get_mut(to..to + 4))
+            {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
+    match Image::from_rgba(dest_width, dest_height, pixels) {
+        Ok(fitted) => fitted,
+        Err(_) => image,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1114,6 +1149,25 @@ mod tests {
         assert_eq!(record_icon(&project, "items", &empty), None);
         empty.insert("renamed_art".to_owned(), Value::Ref(RefValue::None));
         assert_eq!(record_icon(&project, "items", &empty), None);
+    }
+
+    #[test]
+    fn fit_image_height_keeps_small_images_1_to_1_and_downscales_tall_ones() {
+        let small = Image::from_rgba(10, 20, vec![7; 10 * 20 * 4]).expect("small image");
+        let same = fit_image_height(small, 36);
+        assert_eq!((same.width(), same.height()), (10, 20));
+
+        let tall = Image::from_rgba(20, 80, vec![9; 20 * 80 * 4]).expect("tall image");
+        let fitted = fit_image_height(tall, 36);
+        assert_eq!((fitted.width(), fitted.height()), (9, 36));
+        assert!(
+            fitted
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [9, 9, 9, 9])
+        );
     }
 
     #[test]

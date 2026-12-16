@@ -14004,21 +14004,24 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .get(&graphic_path)
         .expect("item graphic button");
     let graphic_caption = h.ui()[graphic_button].caption().to_owned();
-    let graphic_value = match project.tables["items"][&item_key].get("graphic_id") {
-        Some(Value::Int(value)) => *value,
-        _ => 0,
-    };
+    let graphic_hint = h.ui()[graphic_button].hint_text().to_owned();
     assert!(
-        graphic_caption.contains("Map Items")
-            && graphic_caption.contains(&format!("#{graphic_value}")),
-        "graphic button label: {graphic_caption:?}"
+        graphic_caption.is_empty() && !graphic_caption.contains('#'),
+        "graphic button shows no raw id text: {graphic_caption:?}"
+    );
+    assert!(
+        graphic_hint.contains("Map Items"),
+        "graphic button tooltip carries the library name: {graphic_hint:?}"
     );
     assert!(
         graphic_editor
             .gfx_fields
             .get(&graphic_path)
-            .is_some_and(|gfx| gfx.icon_key.borrow().is_some()),
-        "item graphic field resolves a thumbnail key"
+            .is_some_and(|gfx| {
+                let (width, height) = gfx.image_size.get();
+                width > 0 && height > 0 && height <= 40
+            }),
+        "item graphic field shows a fitted thumbnail image"
     );
     let graphic_spin = match graphic_editor.fields.get(&graphic_path) {
         Some(FieldBinding::IntSpin { widget }) => *widget,
@@ -14229,9 +14232,11 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .get(&spell_icon_path)
         .expect("spell icon button");
     assert!(
-        h.ui()[spell_icon_button].caption().contains("Spell Icons"),
-        "spell icon label: {:?}",
-        h.ui()[spell_icon_button].caption()
+        h.ui()[spell_icon_button].caption().is_empty()
+            && h.ui()[spell_icon_button]
+                .hint_text()
+                .contains("Spell Icons"),
+        "spell icon thumbnail has no text and names the library in its tooltip"
     );
     let spell_effect_path = FieldPath::new("graphic_id");
     let spell_effect_button = *spell_editor
@@ -14239,9 +14244,9 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
         .get(&spell_effect_path)
         .expect("spell effect button");
     assert!(
-        h.ui()[spell_effect_button].caption().contains("Effects"),
-        "spell effect label: {:?}",
-        h.ui()[spell_effect_button].caption()
+        h.ui()[spell_effect_button].caption().is_empty()
+            && h.ui()[spell_effect_button].hint_text().contains("Effects"),
+        "spell effect thumbnail has no text and names the library in its tooltip"
     );
     w2_settle_thumbs(&mut h);
     save_app_screenshot(&mut h, "m47-w2-spell-general.png");
