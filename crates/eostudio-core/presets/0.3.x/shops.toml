@@ -14,7 +14,7 @@ default = 0
 roles = ["behavior_id", "id"]
 label = "Behaviour id"
 group = "General"
-help = "Numeric id shared with the shop NPC's behaviour id (Shopvalues.cpp:52,275; Packets.cpp:3595-3599)."
+help = "Shop id that must match the Shop NPC's behaviour id; it is also the 1-based record index used by buy, sell and craft lookups, so keep shop ids sequential starting at 1."
 order = 1
 
 [[fields]]
@@ -25,6 +25,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+help = "Shop name shown in the shop window header."
 order = 2
 
 [[fields]]
@@ -36,6 +37,7 @@ default = 0
 label = "Minimum level"
 unit = "level"
 group = "Requirements"
+help = "Stored shop minimum level requirement; the original server never enforces it and the client is not sent it. Set 0 unless a custom server uses it."
 order = 3
 
 [[fields]]
@@ -47,6 +49,7 @@ default = 252
 label = "Maximum level"
 unit = "level"
 group = "Requirements"
+help = "Stored shop maximum level requirement; the original server never enforces it. Set 252 (or 0) unless a custom server uses it."
 order = 4
 
 [[fields]]
@@ -59,6 +62,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Class"
 group = "Requirements"
+help = "Stored shop class requirement; the original server never enforces it. Set 0 for no class restriction unless a custom server uses it."
 order = 5
 
 [[fields]]
@@ -66,14 +70,15 @@ name = "trades"
 type = "list"
 min_items = 0
 max_items = 64008
+help = "List of item trades; each row is offered for buying when buy_price > 0 and for selling when sell_price > 0. Rows with both prices 0 do nothing."
 order = 6
 label = "Trades"
 group = "Trades"
 of = { type = "struct", fields = [
-  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", order = 1 },
-  { name = "buy_price", type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", order = 2 },
-  { name = "sell_price", type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", order = 3 },
-  { name = "max_amount", type = "int", min = 0, max = 252, default = 0, label = "Max amount", order = 4 },
+  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item sold or bought by this trade row.", order = 1 },
+  { name = "buy_price", type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", help = "Gold the player pays for one item when buying; 0 hides the item from the buy list. Multiply by amount bought; typical 1-100000.", order = 2 },
+  { name = "sell_price", type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", help = "Gold the player receives for one item when selling; 0 hides it from the sell list. Multiply by amount sold; typically lower than buy_price.", order = 3 },
+  { name = "max_amount", type = "int", min = 0, max = 252, default = 0, label = "Max amount", help = "Maximum quantity shown in the client buy amount box (1-252); 0 blocks buying through the UI. The server does not enforce it and bans requests over 100, so keep 100 or less.", order = 4 },
 ] }
 
 [[fields]]
@@ -81,14 +86,15 @@ name = "crafts"
 type = "list"
 min_items = 0
 max_items = 252
+help = "List of crafting recipes offered by the shop; each recipe shows a result item and four fixed ingredient slots."
 order = 7
 label = "Crafts"
 group = "Crafts"
 of = { type = "struct", fields = [
-  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Crafted item", order = 1 },
-  { name = "ingredients", type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", of = { type = "struct", fields = [
-    { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Ingredient", order = 1 },
-    { name = "amount", type = "int", min = 0, max = 252, default = 0, label = "Amount", order = 2 },
+  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Crafted item", help = "Item id produced by this recipe (one item per craft).", order = 1 },
+  { name = "ingredients", type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", help = "Exactly four ingredient slots; a slot with item_id 0 or amount 0 is ignored. The player must carry every listed ingredient and all are consumed to make one result.", of = { type = "struct", fields = [
+    { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Ingredient", help = "Item id required by this ingredient slot; 0 means empty slot.", order = 1 },
+    { name = "amount", type = "int", min = 0, max = 252, default = 0, label = "Amount", help = "Number of this ingredient consumed per craft; 0 means empty slot. Typical 1-10.", order = 2 },
   ] } },
 ] }
 

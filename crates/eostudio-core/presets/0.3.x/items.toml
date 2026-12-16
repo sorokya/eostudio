@@ -84,6 +84,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+help = "Item name shown in inventory, tooltips, shops and chat. Names can repeat; the game identifies items by numeric id."
 order = 1
 
 [[fields]]
@@ -95,7 +96,7 @@ default = 0
 roles = ["graphic:gfx023"]
 label = "Graphic"
 group = "General"
-help = "gfx023 item graphic; the client uses 2*graphic_id+99 (ground) and 2*graphic_id+100 (inventory icon) from the raw EIF value (Fileprotection.h:48; Itemvalues.cpp:352-357; Gfx_mapitems.cpp:83,123)."
+help = "gfx023 icon/ground graphic id: the client draws ground items at 2*id+99 and inventory or paperdoll icons at 2*id+100 from the raw id. Use 0 for no graphic; typical ids match the gfx023 sheet."
 order = 2
 
 [[fields]]
@@ -106,7 +107,7 @@ default = "General"
 roles = ["item_type", "equip_slot"]
 label = "Type"
 group = "General"
-help = "Item type; equipment types select the paperdoll slot (eo-protocol protocol.xml:13-52; 0.3.29K Itemvalue.h:10-38)."
+help = "Item category that selects use/equip behaviour and tooltip text. 0-1 general, 2 currency, 3 heal, 4 teleport, 5 transformation, 6 exp reward, 7 skill book, 8 visual document, 9 key, 10-21 equipment (weapon to bracer), 22 alcohol, 23 effect potion, 24 hair dye, 25 cure curse; 26-29 are client-only buff, debuff, title and hair-tool types."
 order = 3
 
 [[fields]]
@@ -116,6 +117,7 @@ enum = "ItemSubtype"
 default = "None"
 label = "Subtype"
 group = "General"
+help = "Extra item class: 1 ranged weapon (needs arrows in the shield slot), 2 arrows, 3 wings, 4 reserved. Only weapon subtype 1 and shield-slot subtype 2 affect combat."
 order = 4
 
 [[fields]]
@@ -125,6 +127,7 @@ enum = "ItemSpecial"
 default = "Normal"
 label = "Special"
 group = "General"
+help = "Item rarity/flag that colours the name and sets special rules. 0 normal, 1 rare, 2 legendary, 3 unique, 4 lore (cannot be dropped, traded or stored in a chest), 5 cursed (cannot be unequipped until a cure-curse item is used); values 1-3 only affect the name colour."
 order = 5
 
 [[fields]]
@@ -136,6 +139,7 @@ default = 0
 label = "HP"
 unit = "hp"
 group = "Stats"
+help = "HP restored when a Heal item (type 3) is used, or max-HP bonus while equipment is worn. 0 means none; typical potions restore 50-1000."
 order = 6
 
 [[fields]]
@@ -147,6 +151,7 @@ default = 0
 label = "TP"
 unit = "tp"
 group = "Stats"
+help = "TP restored when a Heal item (type 3) is used, or max-TP bonus while equipment is worn. 0 means none."
 order = 7
 
 [[fields]]
@@ -157,6 +162,7 @@ max = 64008
 default = 0
 label = "Minimum damage"
 group = "Stats"
+help = "Minimum damage added to an attacker while this item is worn. Typical 0-500; pair it with max_damage."
 order = 8
 
 [[fields]]
@@ -167,6 +173,7 @@ max = 64008
 default = 0
 label = "Maximum damage"
 group = "Stats"
+help = "Maximum damage added to an attacker while this item is worn. Keep at least min_damage; typical weapons 5-500."
 order = 9
 
 [[fields]]
@@ -177,6 +184,7 @@ max = 64008
 default = 0
 label = "Accuracy"
 group = "Stats"
+help = "Accuracy (hit chance) added while equipped and compared with the target's evade. Typical 0-200."
 order = 10
 
 [[fields]]
@@ -187,6 +195,7 @@ max = 64008
 default = 0
 label = "Evade"
 group = "Stats"
+help = "Evasion added while equipped and compared with an attacker's accuracy. Typical 0-200."
 order = 11
 
 [[fields]]
@@ -197,6 +206,7 @@ max = 64008
 default = 0
 label = "Armor"
 group = "Stats"
+help = "Armor added while equipped; it reduces incoming physical damage. Typical 0-200."
 order = 12
 
 [[fields]]
@@ -207,6 +217,7 @@ max = 252
 default = 0
 label = "Return damage"
 group = "Stats"
+help = "Displayed as 'rd' in the extended item tooltip only; the original server does not use it in combat. Keep 0 for normal items."
 order = 13
 
 [[fields]]
@@ -218,6 +229,7 @@ default = 0
 roles = ["stats.str"]
 label = "STR bonus"
 group = "Bonuses"
+help = "STR bonus added to the character's adjusted strength while equipped; the tooltip shows it as 'Xs'. Typical 0-50."
 order = 14
 
 [[fields]]
@@ -229,6 +241,7 @@ default = 0
 roles = ["stats.intl"]
 label = "INT bonus"
 group = "Bonuses"
+help = "INT bonus added to the character's adjusted intelligence while equipped; the tooltip shows it as 'Xi'. Typical 0-50."
 order = 15
 
 [[fields]]
@@ -240,6 +253,7 @@ default = 0
 roles = ["stats.wis"]
 label = "WIS bonus"
 group = "Bonuses"
+help = "WIS bonus added to the character's adjusted wisdom while equipped; the tooltip shows it as 'Xw'. Typical 0-50."
 order = 16
 
 [[fields]]
@@ -251,6 +265,7 @@ default = 0
 roles = ["stats.agi"]
 label = "AGI bonus"
 group = "Bonuses"
+help = "AGI bonus added to the character's adjusted agility while equipped; the tooltip shows it as 'Xa'. Typical 0-50."
 order = 17
 
 [[fields]]
@@ -262,6 +277,7 @@ default = 0
 roles = ["stats.con"]
 label = "CON bonus"
 group = "Bonuses"
+help = "CON bonus added to the character's adjusted constitution while equipped; the tooltip shows it as 'Xc'. Typical 0-50."
 order = 18
 
 [[fields]]
@@ -273,6 +289,7 @@ default = 0
 roles = ["stats.cha"]
 label = "CHA bonus"
 group = "Bonuses"
+help = "CHA bonus added to the character's adjusted charisma while equipped; the tooltip shows it as 'Xch'. Typical 0-50."
 order = 19
 
 [[fields]]
@@ -283,6 +300,7 @@ max = 252
 default = 0
 label = "Light resistance"
 group = "Resistances"
+help = "Light resistance shown as 'Xl' in the extended item tooltip only; neither the original server nor the client applies it in combat. Keep 0 unless you need the tooltip line."
 order = 20
 
 [[fields]]
@@ -293,6 +311,7 @@ max = 252
 default = 0
 label = "Dark resistance"
 group = "Resistances"
+help = "Dark resistance shown as 'Xd' in the extended item tooltip only; neither the original server nor the client applies it in combat. Keep 0 unless you need the tooltip line."
 order = 21
 
 [[fields]]
@@ -303,6 +322,7 @@ max = 252
 default = 0
 label = "Earth resistance"
 group = "Resistances"
+help = "Earth resistance shown as 'Xe' in the extended item tooltip only; neither the original server nor the client applies it in combat. Keep 0 unless you need the tooltip line."
 order = 22
 
 [[fields]]
@@ -313,6 +333,7 @@ max = 252
 default = 0
 label = "Air resistance"
 group = "Resistances"
+help = "Air resistance shown as 'Xa' in the extended item tooltip only; neither the original server nor the client applies it in combat. Keep 0 unless you need the tooltip line."
 order = 23
 
 [[fields]]
@@ -323,6 +344,7 @@ max = 252
 default = 0
 label = "Water resistance"
 group = "Resistances"
+help = "Water resistance shown as 'Xw' in the extended item tooltip only; neither the original server nor the client applies it in combat. Keep 0 unless you need the tooltip line."
 order = 24
 
 [[fields]]
@@ -333,6 +355,7 @@ max = 252
 default = 0
 label = "Fire resistance"
 group = "Resistances"
+help = "Fire resistance shown as 'Xf' in the extended item tooltip only; neither the original server nor the client applies it in combat. Keep 0 unless you need the tooltip line."
 order = 25
 
 [[fields]]
@@ -344,7 +367,7 @@ default = 0
 roles = ["doll_graphic"]
 label = "Special value"
 group = "Special"
-help = "spec_value: scroll map, doll graphic, exp reward, hair colour, effect, key number or alcohol potency by item type (protocol.xml:112-117; Itemvalues.cpp:154)."
+help = "Type-dependent special value: equipment doll graphic for wearables, Teleport scroll map id, ExpReward experience, EffectPotion effect id, HairDye colour, Key number, or client-side skin/spell/document/hair-style id for Transformation, SkillBook, VisualDocument and HairTool. Alcohol also uses it as the client's drunk time; values with no meaning for the type are ignored."
 order = 26
 
 [[fields]]
@@ -355,7 +378,7 @@ max = 252
 default = 0
 label = "Special 2"
 group = "Special"
-help = "spec2: teleport scroll x or armour gender (Itemvalues.cpp:269-279); the 0.3.29K client names it gender (Itemvalues.cpp:182)."
+help = "Secondary special value: X coordinate for a Teleport scroll, or gender for Armor (0 female, 1 male). The 0.3.29K client calls this field gender."
 order = 27
 
 [[fields]]
@@ -366,7 +389,7 @@ max = 252
 default = 0
 label = "Special 3"
 group = "Special"
-help = "spec3: teleport scroll y (protocol.xml:124-129)."
+help = "Teleport scroll Y coordinate; unused by other item types. Set it with spec1 (map) and spec2 (X)."
 order = 28
 
 [[fields]]
@@ -378,6 +401,7 @@ default = 0
 label = "Level requirement"
 unit = "level"
 group = "Requirements"
+help = "Minimum character level to equip this item or read a Teleport scroll. 0 means no level requirement; typical 1-200."
 order = 29
 
 [[fields]]
@@ -390,6 +414,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Class requirement"
 group = "Requirements"
+help = "Class id required to equip; 0 means any class, and descendant classes also qualify. The client refuses the item and the server rejects the equip when the class does not match."
 order = 30
 
 [[fields]]
@@ -400,7 +425,7 @@ max = 64008
 default = 0
 label = "STR requirement"
 group = "Requirements"
-help = "Required strength (aligned field at +42; protocol.xml:132; 0.3.29K Itemvalues.cpp:186)."
+help = "Minimum adjusted STR to equip; the original server reads this field one byte early (misaligned), so its check does not reliably match this value, while the 0.3.29K client reads it aligned. Typical 0-200."
 order = 31
 
 [[fields]]
@@ -411,6 +436,7 @@ max = 64008
 default = 0
 label = "INT requirement"
 group = "Requirements"
+help = "Minimum adjusted INT to equip. 0 means none; typical 0-200."
 order = 32
 
 [[fields]]
@@ -421,6 +447,7 @@ max = 64008
 default = 0
 label = "WIS requirement"
 group = "Requirements"
+help = "Minimum adjusted WIS to equip. 0 means none; typical 0-200."
 order = 33
 
 [[fields]]
@@ -431,6 +458,7 @@ max = 64008
 default = 0
 label = "AGI requirement"
 group = "Requirements"
+help = "Minimum adjusted AGI to equip. 0 means none; typical 0-200."
 order = 34
 
 [[fields]]
@@ -441,6 +469,7 @@ max = 64008
 default = 0
 label = "CON requirement"
 group = "Requirements"
+help = "Minimum adjusted CON to equip. 0 means none; typical 0-200."
 order = 35
 
 [[fields]]
@@ -451,6 +480,7 @@ max = 64008
 default = 0
 label = "CHA requirement"
 group = "Requirements"
+help = "Minimum adjusted CHA to equip. 0 means none; typical 0-200."
 order = 36
 
 [[fields]]
@@ -460,6 +490,7 @@ enum = "Element"
 default = "None"
 label = "Element"
 group = "Combat"
+help = "Element associated with the item: 0 none, 1 light, 2 dark, 3 earth, 4 wind/air, 5 water, 6 fire. On equipment it selects the element pool that receives element_damage and is used as the attack element; the client shows an element icon and tooltip line."
 order = 37
 
 [[fields]]
@@ -470,6 +501,7 @@ max = 252
 default = 0
 label = "Element damage"
 group = "Combat"
+help = "Elemental power for the item's element: added to the wearer's element pool while equipped and shown as elemental damage in the extended tooltip. Typical 0-100."
 order = 38
 
 [[fields]]
@@ -480,6 +512,7 @@ max = 252
 default = 0
 label = "Weight"
 group = "Combat"
+help = "Weight of one item; the client uses it for pickup, shop, chest and locker limits and displays it, while the server tracks total weight and blocks attacking or casting when more than 2 over the maximum. Typical 1-200."
 order = 39
 
 [[fields]]
@@ -491,7 +524,7 @@ default = 0
 reserved = true
 label = "Reserved (weapon target area)"
 group = "Reserved"
-help = "Unnamed char in eo-protocol ('Weapon Target Area' in the official editor, protocol.xml:141-142; Itemvalues.cpp:103 weapon_target_area). No program uses it; the 0.3.29K client displays values 1..5 as an AOE in item tooltips (Ctrl_tooltip.cpp:237-249), and test data stores 0 or 100. Kept hidden for byte identity; see M1 findings and do not rename it aoe_area."
+help = "Reserved hidden byte preserved for byte identity; no server reads it. The 0.3.29K client shows values 1-5 as 'aoe' in item tooltips (2-5 as 3x3 to 9x9); test data uses 0 or 100."
 order = 40
 
 [[fields]]
@@ -501,6 +534,7 @@ enum = "ItemSize"
 default = "Size1x1"
 label = "Inventory size"
 group = "General"
+help = "Inventory grid footprint: 0 is 1x1, 1 is 1x2, 2 is 1x3, 3 is 1x4, 4 is 2x1, 5 is 2x2, 6 is 2x3 and 7 is 2x4. The client uses it to place items in inventory, chest, locker and notification boxes; typical small items use 0."
 order = 41
 
 [layouts.vanilla.header]

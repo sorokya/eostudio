@@ -17,7 +17,7 @@ roles = ["owner", "ref"]
 ref = "npcs"
 label = "NPC"
 group = "General"
-help = "Owning NPC id (Npcvalues.cpp:138; protocol.xml:15)."
+help = "Owner NPC id whose drops this record defines; attached to that NPC."
 order = 1
 
 [[fields]]
@@ -26,14 +26,15 @@ type = "list"
 min_items = 0
 max_items = 64008
 default = []
+help = "Drop rows rolled top to bottom when the NPC spawns; each row's chance is its rate out of 64000 while the NPC's total stays at or under 64000, and the row that crosses 64000 is cut short with later rows never dropping. A selected row with minimum amount 0 yields nothing."
 order = 2
 label = "Drops"
 group = "Drops"
 of = { type = "struct", fields = [
-  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", order = 1 },
-  { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", order = 2 },
-  { name = "max_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Maximum amount", order = 3 },
-  { name = "rate", type = "int", min = 0, max = 64008, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance in 64000 (protocol.xml:8-10; Npcvalues.cpp:266-280). Deep serv_drops.epf stores 1/10000 and scales it in the layout (load_drop_file.rs:82-89).", order = 4 },
+  { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item dropped when this row wins.", order = 1 },
+  { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", help = "Minimum stack size when this row wins; 0 means this row never drops an item. Typical 1.", order = 2 },
+  { name = "max_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Maximum amount", help = "Maximum stack size (inclusive) when this row wins; if it is not above min_amount the amount is exactly min_amount. Typical 1-10.", order = 3 },
+  { name = "rate", type = "int", min = 0, max = 64008, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance out of 64000 that this drop is chosen (19200 = 30%, 640 = 1%, 64000 = 100%). Keep the NPC's total at or under 64000: rows are summed top to bottom, so the row that crosses 64000 is cut short and rows after it never drop.", order = 4 },
 ] }
 
 [layouts.vanilla.header]
