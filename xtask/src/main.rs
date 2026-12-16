@@ -135,6 +135,8 @@ fn check() -> Result<()> {
             "--target",
             WASM_TARGET,
             "-p",
+            "eostudio-render",
+            "-p",
             "eostudio-core",
             "-p",
             "eostudio-egf",

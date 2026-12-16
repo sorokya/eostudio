@@ -578,6 +578,12 @@ version = "0.1.0"
 [[package]]
 name = "eostudio-render"
 version = "0.1.0"
+dependencies = [
+ "eostudio-core",
+ "eostudio-egf",
+ "eostudio-formats",
+ "eostudio-testdata",
+]
 
 [[package]]
 name = "eostudio-testdata"

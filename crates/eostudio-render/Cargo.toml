@@ -9,4 +9,16 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = []
+testing = ["dep:eostudio-core", "dep:eostudio-egf"]
+
 [dependencies]
+eostudio-core = { path = "../eostudio-core", optional = true }
+eostudio-egf = { path = "../eostudio-egf", optional = true }
+
+[dev-dependencies]
+eostudio-core = { path = "../eostudio-core" }
+eostudio-egf = { path = "../eostudio-egf" }
+eostudio-formats = { path = "../eostudio-formats" }
+eostudio-testdata = { path = "../eostudio-testdata" }

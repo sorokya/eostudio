@@ -1,2 +1,26 @@
-//! Client-faithful renderer: texture atlases, sprite batches, map renderer,
-//! character/NPC/item/spell compositors, animation clocks. wgpu; offscreen-testable.
+//! Client-faithful renderer core (M4 R1a).
+//!
+//! This crate implements the shared scene model, the client's 6 ms animation
+//! clock and an exact CPU reference rasteriser for the 0.3.29K client's blend
+//! formulas. GPU rendering lives behind a later `wgpu` feature; the core stays
+//! wasm-clean: no threads, no direct filesystem access and no wall-clock reads.
+//!
+//! Sources for the rules reproduced here are in `docs/rendering/map.md`,
+//! `docs/rendering/actors.md` and `docs/rendering/effects.md` (derived from
+//! `../eo-verity/client/game-0.3.29k`).
+
+pub mod clock;
+pub mod raster;
+pub mod types;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
+pub use clock::{Clock, EffectTiming, effect_timing};
+pub use raster::{RasterStats, rasterise, rasterise_with_stats};
+pub use types::{
+    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Rgba8, Scene, Sprite,
+};
+
+#[cfg(test)]
+mod tests;
