@@ -48,20 +48,24 @@ pub const GROUP_X: i32 = 8;
 pub const GROUP_WIDTH: i32 = 624;
 pub const TWO_COLUMN_MIN_WIDTH: i32 = 900;
 
-const PREVIEW_HOST_WIDTH: i32 = 638;
+pub const PREVIEW_HOST_WIDTH: i32 = preview::PREVIEW_GROUP_WIDTH + 2 * GROUP_X;
+const MIN_IDENTITY_WIDTH: i32 = 110;
+const HEADER_RIGHT_MARGIN: i32 = 8;
 const FALLBACK_WIDTH: i32 = 850;
 const TAB_CONTENT_WIDTH_DELTA: i32 = 30;
 const TAB_MARGIN: i32 = 8;
-const TAB_TOP: i32 = 1;
-const TAB_BOTTOM: i32 = 1;
+const TAB_CONTENT_TOP: i32 = 9;
+const TAB_BOTTOM: i32 = 4;
 const COLUMN_GAP: i32 = 12;
 const ROW_HEIGHT: i32 = 28;
-const LABEL_WIDTH: i32 = 120;
+const LABEL_WIDTH: i32 = 140;
 const INPUT_MAX_WIDTH: i32 = 300;
+const MIN_INPUT_WIDTH: i32 = 24;
 const UNIT_WIDTH: i32 = 42;
 const HINT_WIDTH: i32 = 128;
 const BUTTON_WIDTH: i32 = 70;
-const BUTTON_COLUMN: i32 = 80;
+const BUTTON_GAP: i32 = 8;
+const BUTTON_COLUMN: i32 = BUTTON_WIDTH + BUTTON_GAP;
 const HELP_PANE_HEIGHT: i32 = 58;
 const NESTED_GRID_HEIGHT: i32 = 140;
 const HEADER_FIELDS_Y: i32 = 36;
@@ -82,6 +86,11 @@ pub enum FieldBinding {
         widget: Handle<Edit<Msg>>,
     },
     Bool {
+        widget: Handle<CheckBox<Msg>>,
+    },
+    /// An integer field with the `widget = "checkbox"` hint: checked for any
+    /// non-zero value, writing 1 or 0 only when toggled.
+    Checkbox {
         widget: Handle<CheckBox<Msg>>,
     },
     Enum {
@@ -220,7 +229,6 @@ struct ScalarCell {
     /// The "..." smart graphic picker button for a `graphic:<file>` or
     /// `doll_graphic` field.
     picker: Option<Handle<Button<Msg>>>,
-    is_ref: bool,
 }
 
 /// One nested list (e.g. shop craft ingredients) inside an outer list cell.
@@ -346,6 +354,375 @@ impl RecordEditor {
             .find(|tab| tab.caption == caption)
             .map(|tab| tab.scroll)
     }
+
+    /// Walks every laid-out control (header, preview and the visible tab) and
+    /// reports any that leaves its parent group's inner rect, inset by
+    /// `margin`. Hidden controls (inactive tabs, hidden preview parts) are
+    /// skipped.
+    pub fn layout_violations(&self, ui: &Ui<Msg>, margin: i32) -> Vec<String> {
+        let mut violations = Vec::new();
+        if let (Some(header_rect), Some(group_rect)) = (
+            ui.widget_rect(self.header),
+            ui.widget_rect(self.header_layout.group),
+        ) {
+            audit_rect(
+                &mut violations,
+                "header",
+                "Record group",
+                header_rect,
+                group_rect,
+                0,
+            );
+        }
+        if let Some(preview) = &self.preview {
+            if let Some(host) = self.preview_host
+                && let (Some(host_rect), Some(group_rect)) =
+                    (ui.widget_rect(host), ui.widget_rect(preview.group()))
+            {
+                audit_rect(
+                    &mut violations,
+                    "preview host",
+                    "preview group",
+                    host_rect,
+                    group_rect,
+                    0,
+                );
+            }
+            preview.layout_violations(ui, margin, &mut violations);
+        }
+        if let Some(group_rect) = ui.widget_rect(self.header_layout.group) {
+            audit_control(
+                ui,
+                group_rect,
+                margin,
+                "Record",
+                "key label",
+                self.header_layout.key_label,
+                &mut violations,
+            );
+            for (index, cell) in self.header_layout.cells.iter().enumerate() {
+                audit_scalar_cell(
+                    ui,
+                    group_rect,
+                    margin,
+                    &format!("Record field {index}"),
+                    cell,
+                    &self.fields,
+                    &mut violations,
+                );
+            }
+        }
+        for tab in &self.tab_layouts {
+            let Some(group_rect) = ui.widget_rect(tab.group) else {
+                continue;
+            };
+            for (index, item) in tab.items.iter().enumerate() {
+                match item {
+                    TabItem::Scalar(cell) => audit_scalar_cell(
+                        ui,
+                        group_rect,
+                        margin,
+                        &format!("{} field {index}", tab.caption),
+                        cell,
+                        &self.fields,
+                        &mut violations,
+                    ),
+                    TabItem::List(cell) => audit_list_cell(
+                        ui,
+                        group_rect,
+                        margin,
+                        &tab.caption,
+                        index,
+                        cell,
+                        &mut violations,
+                    ),
+                }
+            }
+        }
+        violations
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn audit_rect(
+    violations: &mut Vec<String>,
+    parent_name: &str,
+    child_name: &str,
+    parent: Rect,
+    child: Rect,
+    margin: i32,
+) {
+    let inner = Rect::new(
+        parent.x + margin,
+        parent.y + margin,
+        parent.width - 2 * margin,
+        parent.height - 2 * margin,
+    );
+    if child.x < inner.x
+        || child.y < inner.y
+        || child.right() > inner.right()
+        || child.bottom() > inner.bottom()
+    {
+        violations.push(format!(
+            "{parent_name} / {child_name}: {child:?} outside inner {inner:?}"
+        ));
+    }
+}
+
+fn audit_control<W: Widget<Msg>>(
+    ui: &Ui<Msg>,
+    parent: Rect,
+    margin: i32,
+    parent_name: &str,
+    child_name: &str,
+    handle: Handle<W>,
+    violations: &mut Vec<String>,
+) {
+    if let Some(child) = ui.widget_rect(handle) {
+        audit_rect(violations, parent_name, child_name, parent, child, margin);
+    }
+}
+
+fn audit_scalar_cell(
+    ui: &Ui<Msg>,
+    group: Rect,
+    margin: i32,
+    parent_name: &str,
+    cell: &ScalarCell,
+    fields: &BTreeMap<FieldPath, FieldBinding>,
+    violations: &mut Vec<String>,
+) {
+    let label = format!("{} label", cell.field.name);
+    audit_control(
+        ui,
+        group,
+        margin,
+        parent_name,
+        &label,
+        cell.label,
+        violations,
+    );
+    if let Some(binding) = fields.get(&cell.path) {
+        match binding {
+            FieldBinding::IntSpin { widget } => audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                &cell.field.name,
+                *widget,
+                violations,
+            ),
+            FieldBinding::IntEdit { widget } => audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                &cell.field.name,
+                *widget,
+                violations,
+            ),
+            FieldBinding::Str { widget } => audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                &cell.field.name,
+                *widget,
+                violations,
+            ),
+            FieldBinding::Bool { widget } | FieldBinding::Checkbox { widget } => audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                &cell.field.name,
+                *widget,
+                violations,
+            ),
+            FieldBinding::Enum { widget, .. } => audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                &cell.field.name,
+                *widget,
+                violations,
+            ),
+            FieldBinding::Ref { field } => {
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    "ref focus",
+                    field.focus,
+                    violations,
+                );
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    "ref link",
+                    field.link,
+                    violations,
+                );
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    "ref id",
+                    field.id,
+                    violations,
+                );
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    "ref drop",
+                    field.drop,
+                    violations,
+                );
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    "ref none",
+                    field.none,
+                    violations,
+                );
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    "ref broken",
+                    field.broken,
+                    violations,
+                );
+            }
+        }
+    }
+    if let Some(picker) = cell.picker {
+        audit_control(ui, group, margin, parent_name, "picker", picker, violations);
+    }
+    if let Some(unit) = cell.unit {
+        audit_control(ui, group, margin, parent_name, "unit", unit, violations);
+    }
+    if let Some(hint) = cell.hint {
+        audit_control(ui, group, margin, parent_name, "hint", hint, violations);
+    }
+}
+
+fn audit_list_cell(
+    ui: &Ui<Msg>,
+    group: Rect,
+    margin: i32,
+    parent_name: &str,
+    index: usize,
+    cell: &ListCell,
+    violations: &mut Vec<String>,
+) {
+    let prefix = format!("list {index}");
+    if let Some(explanation) = cell.explanation {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            &format!("{prefix} explanation"),
+            explanation,
+            violations,
+        );
+    }
+    audit_control(
+        ui,
+        group,
+        margin,
+        parent_name,
+        &format!("{prefix} grid"),
+        cell.grid,
+        violations,
+    );
+    for (button_index, button) in cell.buttons.iter().enumerate() {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            &format!("{prefix} button {button_index}"),
+            *button,
+            violations,
+        );
+    }
+    if let Some(summary) = cell.summary {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            &format!("{prefix} summary"),
+            summary,
+            violations,
+        );
+    }
+    for nested in &cell.nested {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            "nested label",
+            nested.label,
+            violations,
+        );
+        if let Some(explanation) = nested.explanation {
+            audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                "nested explanation",
+                explanation,
+                violations,
+            );
+        }
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            "nested grid",
+            nested.grid,
+            violations,
+        );
+        for button in &nested.buttons {
+            audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                "nested button",
+                *button,
+                violations,
+            );
+        }
+        if let Some(summary) = nested.summary {
+            audit_control(
+                ui,
+                group,
+                margin,
+                parent_name,
+                "nested summary",
+                summary,
+                violations,
+            );
+        }
+    }
 }
 
 /// Humanises a schema field name: `min_amount` becomes `Min amount`.
@@ -375,6 +752,16 @@ fn field_label(field: &Field) -> String {
 
 fn field_help(field: &Field) -> String {
     field.hints.help.clone().unwrap_or_default()
+}
+
+fn field_has_checkbox_widget(field: &Field) -> bool {
+    field.hints.widget.as_deref() == Some("checkbox")
+}
+
+fn ordered_fields(schema: &Schema) -> Vec<Field> {
+    let mut fields: Vec<(usize, Field)> = schema.fields.iter().cloned().enumerate().collect();
+    fields.sort_by_key(|(index, field)| (field.hints.order.unwrap_or(i64::MAX), *index));
+    fields.into_iter().map(|(_, field)| field).collect()
 }
 
 fn hidden_field(field: &Field, attached_owner: bool) -> bool {
@@ -486,6 +873,7 @@ fn binding_id(binding: &FieldBinding) -> WidgetId {
         FieldBinding::IntEdit { widget } => widget.id(),
         FieldBinding::Str { widget } => widget.id(),
         FieldBinding::Bool { widget } => widget.id(),
+        FieldBinding::Checkbox { widget } => widget.id(),
         FieldBinding::Enum { widget, .. } => widget.id(),
         FieldBinding::Ref { field } => field.focus.id(),
     }
@@ -602,15 +990,13 @@ fn build_scalar_cell(
         group,
         Label::new(label_text)
             .hint(help.clone())
-            .bounds(FIELD_X, 0, LABEL_WIDTH, 14),
+            .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
     );
 
-    let mut is_ref = false;
     let mut unit_label = None;
     let mut picker = None;
     match (&field.ty, field.reference.is_some()) {
         (FieldType::Int { .. }, true) => {
-            is_ref = true;
             let field_widget = ref_field::build_ref_field(
                 ui,
                 group,
@@ -639,9 +1025,28 @@ fn build_scalar_cell(
         (FieldType::Int { min, max }, false) => {
             let number = match value {
                 Some(Value::Int(number)) => *number,
+                Some(Value::Bool(flag)) => i64::from(*flag),
                 _ => 0,
             };
-            if *min >= i64::from(i32::MIN) && *max <= i64::from(i32::MAX) {
+            if field_has_checkbox_widget(field) {
+                let widget = CheckBox::new("")
+                    .checked(number != 0)
+                    .hint(help.clone())
+                    .on_change({
+                        let doc = doc_key.clone();
+                        let path = path.clone();
+                        move |value| {
+                            Msg::Editor(EditorMsg::Int {
+                                doc: doc.clone(),
+                                path: path.clone(),
+                                value: i64::from(value),
+                            })
+                        }
+                    })
+                    .bounds(0, 0, INPUT_MAX_WIDTH, 17);
+                let widget = ui.add(group, widget);
+                bind_field(editor, path.clone(), FieldBinding::Checkbox { widget });
+            } else if *min >= i64::from(i32::MIN) && *max <= i64::from(i32::MAX) {
                 let (min_i32, max_i32) = (*min as i32, *max as i32);
                 let widget = SpinEdit::new()
                     .range(min_i32, max_i32)
@@ -836,7 +1241,6 @@ fn build_scalar_cell(
         unit: unit_label,
         hint: hint_handle,
         picker,
-        is_ref,
     }
 }
 
@@ -1389,7 +1793,7 @@ pub fn build_record_editor(
     let identity = ui.add(
         header,
         GroupBox::new("Record")
-            .align(Align::Client)
+            .anchors(Anchors::LEFT | Anchors::TOP)
             .bounds(0, 0, 200, 80),
     );
     let key_label = ui.add(
@@ -1468,8 +1872,8 @@ pub fn build_record_editor(
             .and_then(|records| records.get(&target.key))
             .cloned();
         if let Some(record) = record {
-            let header_fields: Vec<Field> = schema
-                .fields
+            let ordered = ordered_fields(&schema);
+            let header_fields: Vec<Field> = ordered
                 .iter()
                 .filter(|field| !hidden_field(field, false) && tab_is_header(field))
                 .cloned()
@@ -1481,7 +1885,7 @@ pub fn build_record_editor(
                 let host = ui.add(
                     header,
                     ScrollBox::new()
-                        .align(Align::Left)
+                        .anchors(Anchors::LEFT | Anchors::TOP)
                         .bounds(0, 0, PREVIEW_HOST_WIDTH, 200),
                 );
                 let (preview, next_y) = preview::build_preview(
@@ -1522,7 +1926,7 @@ pub fn build_record_editor(
             }
 
             let mut scalar_captions: Vec<String> = Vec::new();
-            for field in &schema.fields {
+            for field in &ordered {
                 if hidden_field(field, false)
                     || tab_is_header(field)
                     || matches!(field.ty, FieldType::List { .. })
@@ -1544,7 +1948,7 @@ pub fn build_record_editor(
                 editor.tab_layouts.push(tab);
             }
 
-            for field in &schema.fields {
+            for field in &ordered {
                 if hidden_field(field, false) || tab_is_header(field) {
                     continue;
                 }
@@ -1838,22 +2242,29 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     let width = width.max(320);
     editor.width.set(width);
 
-    // Header strip: preview at left and identity fields beside it.
-    let preview_w = if editor.preview_height > 0 {
-        PREVIEW_HOST_WIDTH.min(width.saturating_sub(160).max(0))
+    // Header strip: the preview and the identity group sit side by side when
+    // there is room for both; on narrow editors the identity group drops
+    // below the preview so neither leaves the header or overlaps the other.
+    let preview_h = editor.preview_height;
+    let preview_w = if preview_h > 0 {
+        PREVIEW_HOST_WIDTH.min(width)
     } else {
         0
     };
-    let identity_w = (width - preview_w - 4).max(140);
-    let header_cols = if preview_w == 0 && identity_w >= 620 {
+    let stacked = preview_h > 0 && width < preview_w + MIN_IDENTITY_WIDTH + HEADER_RIGHT_MARGIN;
+    let (identity_x, identity_w) = if preview_h > 0 && !stacked {
+        (preview_w, (width - preview_w - HEADER_RIGHT_MARGIN).max(1))
+    } else {
+        (0, (width - HEADER_RIGHT_MARGIN).max(1))
+    };
+    let header_cols = if preview_h == 0 && identity_w >= 620 {
         2
     } else {
         1
     };
     let header_cells = editor.header_layout.cells.clone();
-    let identity_w = (width - preview_w - 4).max(140);
     let cell_w =
-        ((identity_w - 2 * TAB_MARGIN - COLUMN_GAP * (header_cols - 1)) / header_cols).max(120);
+        ((identity_w - 2 * TAB_MARGIN - COLUMN_GAP * (header_cols - 1)) / header_cols).max(1);
     for (index, cell) in header_cells.iter().enumerate() {
         let col = index % header_cols as usize;
         let x = TAB_MARGIN + col as i32 * (cell_w + COLUMN_GAP);
@@ -1862,18 +2273,24 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     }
     let header_rows = (header_cells.len() as i32 + header_cols - 1) / header_cols;
     let identity_height = HEADER_FIELDS_Y + header_rows * ROW_HEIGHT + HEADER_PAD_BOTTOM + 4;
-    let header_height = editor.preview_height.max(identity_height);
+    let (header_height, group_y, group_height) = if stacked {
+        (preview_h + identity_height, preview_h, identity_height)
+    } else {
+        let height = preview_h.max(identity_height);
+        (height, 0, height)
+    };
     let header = editor.header;
     let header_group = editor.header_layout.group;
     let key_label = editor.header_layout.key_label;
     ui[header].set_bounds(0, 0, width, header_height);
-    ui[header_group].set_bounds(0, 0, identity_w, header_height.saturating_sub(2));
-    ui[key_label].set_bounds(FIELD_X, 19, (identity_w - 16).max(60), 14);
+    ui[header_group].set_bounds(identity_x, group_y, identity_w, group_height);
+    ui[key_label].set_bounds(FIELD_X, 19, (identity_w - 2 * FIELD_X).max(20), 14);
     if let Some(preview_host) = editor.preview_host {
-        ui[preview_host].set_bounds(0, 0, preview_w, header_height);
+        let host_height = if stacked { preview_h } else { header_height };
+        ui[preview_host].set_bounds(0, 0, preview_w, host_height);
     }
 
-    let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(260);
+    let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(120);
     let cols = if width >= TWO_COLUMN_MIN_WIDTH { 2 } else { 1 };
     // The visible tab page's scroll box sets the height budget for list tabs.
     // When this runs before the first layout, fall back to the root panel size.
@@ -1910,15 +2327,15 @@ fn layout_tab(
     let Some(tab) = editor.tab_layouts.get(index).cloned() else {
         return;
     };
+    let available = (content_width - 2 * TAB_MARGIN).max(1);
     if let Some(height) = tab.fixed_height {
-        let available = content_width - 2 * TAB_MARGIN;
         for item in &tab.items {
             match item {
                 TabItem::Scalar(cell) => {
-                    layout_scalar_at(ui, editor, cell, TAB_MARGIN, TAB_MARGIN, available);
+                    layout_scalar_at(ui, editor, cell, TAB_MARGIN, TAB_CONTENT_TOP, available);
                 }
                 TabItem::List(cell) => {
-                    layout_list_cell(ui, cell, TAB_MARGIN, TAB_MARGIN, available, None);
+                    layout_list_cell(ui, cell, TAB_MARGIN, TAB_CONTENT_TOP, available, None);
                 }
             }
         }
@@ -1934,9 +2351,9 @@ fn layout_tab(
             TabItem::List(cell) => lists.push(cell.clone()),
         }
     }
-    let mut y = TAB_TOP;
+    let mut y = TAB_CONTENT_TOP;
     if !scalars.is_empty() {
-        let cell_w = ((content_width - 2 * TAB_MARGIN - COLUMN_GAP * (cols - 1)) / cols).max(120);
+        let cell_w = ((available - COLUMN_GAP * (cols - 1)) / cols).max(1);
         for (index, cell) in scalars.iter().enumerate() {
             let col = (index as i32) % cols;
             let row = (index as i32) / cols;
@@ -1950,14 +2367,7 @@ fn layout_tab(
     let single_flat_list = lists.len() == 1 && lists[0].nested.is_empty();
     for cell in &lists {
         let fill_height = single_flat_list.then_some(max_tab_height);
-        y = layout_list_cell(
-            ui,
-            cell,
-            TAB_MARGIN,
-            y,
-            content_width - 2 * TAB_MARGIN,
-            fill_height,
-        );
+        y = layout_list_cell(ui, cell, TAB_MARGIN, y, available, fill_height);
     }
     if editor.sim_tab == Some(index)
         && let Some(sim) = editor.sim.as_ref()
@@ -1977,19 +2387,27 @@ fn layout_scalar_at(
     y: i32,
     cell_width: i32,
 ) {
-    let has_unit = cell.unit.is_some();
-    let has_hint = cell.hint.is_some();
-    let has_picker = cell.picker.is_some();
-    let unit_reserve = if has_unit { UNIT_WIDTH + 8 } else { 0 };
-    let hint_reserve = if has_hint { HINT_WIDTH + 8 } else { 0 };
-    let picker_reserve = if has_picker { 26 } else { 0 };
-    let mut label_width = LABEL_WIDTH.min((cell_width * 2 / 5).max(64));
-    if cell.is_ref {
-        label_width = label_width.min((cell_width - 6 - 302).max(56));
-    }
+    let trailing_width = if cell.picker.is_some() { 4 + 22 } else { 0 }
+        + if cell.unit.is_some() {
+            4 + UNIT_WIDTH
+        } else {
+            0
+        }
+        + if cell.hint.is_some() {
+            4 + HINT_WIDTH
+        } else {
+            0
+        };
     let gap = 6;
-    let available =
-        (cell_width - label_width - gap - unit_reserve - hint_reserve - picker_reserve).max(80);
+    let max_label = (cell_width - gap - trailing_width - MIN_INPUT_WIDTH).max(1);
+    let label_width = if max_label >= LABEL_WIDTH {
+        LABEL_WIDTH
+    } else {
+        let caption = ui[cell.label].caption().to_owned();
+        let measured = ui.text_size(&caption, false).width + 2;
+        measured.min(max_label).max(1)
+    };
+    let available = (cell_width - label_width - gap - trailing_width).max(0);
     let input_width = available.min(INPUT_MAX_WIDTH);
     let input_x = x + label_width + gap;
 
@@ -2005,7 +2423,7 @@ fn layout_scalar_at(
         Some(FieldBinding::Str { widget }) => {
             ui[*widget].set_bounds(input_x, y, input_width, 21);
         }
-        Some(FieldBinding::Bool { widget }) => {
+        Some(FieldBinding::Bool { widget }) | Some(FieldBinding::Checkbox { widget }) => {
             ui[*widget].set_bounds(input_x, y + 2, input_width, 17);
         }
         Some(FieldBinding::Enum { widget, .. }) => {
@@ -2017,19 +2435,30 @@ fn layout_scalar_at(
         None => {}
     }
 
-    let mut trailing_x = input_x + input_width + 6;
+    let mut trailing_x = input_x + input_width;
     if let Some(picker) = cell.picker {
-        ui[picker].set_bounds(input_x + input_width + 4, y, 22, 21);
-        trailing_x = input_x + input_width + 4 + 22 + 4;
+        trailing_x += 4;
+        ui[picker].set_bounds(trailing_x, y, 22, 21);
+        trailing_x += 22;
     }
     if let Some(unit) = cell.unit {
+        trailing_x += 4;
         ui[unit].set_bounds(trailing_x, y + 3, UNIT_WIDTH, 14);
-        trailing_x += UNIT_WIDTH + 4;
+        trailing_x += UNIT_WIDTH;
     }
     if let Some(hint) = cell.hint {
+        trailing_x += 4;
         ui[hint].set_bounds(trailing_x, y + 3, HINT_WIDTH, 14);
     }
     let _ = (&cell.field, &cell.path);
+}
+
+fn buttons_height(count: usize) -> i32 {
+    if count == 0 {
+        0
+    } else {
+        (count as i32 - 1) * 24 + 21
+    }
 }
 
 fn layout_buttons(ui: &mut Ui<Msg>, buttons: &[Handle<Button<Msg>>], x: i32, y: i32) {
@@ -2055,7 +2484,7 @@ fn layout_list_cell(
     }
     let has_buttons = !cell.buttons.is_empty();
     let grid_width = if has_buttons {
-        (width - BUTTON_COLUMN).max(140)
+        (width - BUTTON_COLUMN).max(1)
     } else {
         width
     };
@@ -2066,19 +2495,26 @@ fn layout_list_cell(
         } else {
             1 + TAB_BOTTOM
         };
-        (max_height - cursor - reserve).max(56)
+        (max_height - cursor - reserve).max(24)
     } else {
         grid_height_for_rows(rows)
     };
-    ui[cell.grid].set_bounds(x, cursor, grid_width, grid_height);
+    let grid_y = cursor;
+    ui[cell.grid].set_bounds(x, grid_y, grid_width, grid_height);
     if has_buttons {
-        layout_buttons(ui, &cell.buttons, x + grid_width + 8, cursor);
+        layout_buttons(ui, &cell.buttons, x + grid_width + BUTTON_GAP, grid_y);
     }
-    cursor += grid_height + 1;
+    let mut left_cursor = grid_y + grid_height + 1;
     if let Some(summary) = cell.summary {
-        ui[summary].set_bounds(x, cursor, grid_width, 14);
-        cursor += 15;
+        ui[summary].set_bounds(x, left_cursor, grid_width, 14);
+        left_cursor += 15;
     }
+    let right_bottom = if has_buttons {
+        grid_y + buttons_height(cell.buttons.len())
+    } else {
+        grid_y
+    };
+    cursor = left_cursor.max(right_bottom);
     // Nested lists stay to the left of the outer button column so the hint
     // text, heading and grid can never be painted under Add/Remove/Up/Down.
     let nested_available = if has_buttons { grid_width } else { width };
@@ -2095,21 +2531,28 @@ fn layout_list_cell(
         }
         let nested_buttons = !nested.buttons.is_empty();
         let nested_width = if nested_buttons {
-            (nested_available - BUTTON_COLUMN - 8).max(140)
+            (nested_available - BUTTON_COLUMN).max(1)
         } else {
             nested_available
         };
         let rows = ui[nested.grid].rows();
         let nested_height = (((rows as i32) + 1) * 24 + 4).clamp(56, NESTED_GRID_HEIGHT);
-        ui[nested.grid].set_bounds(x, cursor, nested_width, nested_height);
+        let nested_y = cursor;
+        ui[nested.grid].set_bounds(x, nested_y, nested_width, nested_height);
         if nested_buttons {
-            layout_buttons(ui, &nested.buttons, x + nested_width + 8, cursor);
+            layout_buttons(ui, &nested.buttons, x + nested_width + BUTTON_GAP, nested_y);
         }
-        cursor += nested_height + 1;
+        let mut left_cursor = nested_y + nested_height + 1;
         if let Some(summary) = nested.summary {
-            ui[summary].set_bounds(x, cursor, nested_width, 14);
-            cursor += 15;
+            ui[summary].set_bounds(x, left_cursor, nested_width, 14);
+            left_cursor += 15;
         }
+        let right_bottom = if nested_buttons {
+            nested_y + buttons_height(nested.buttons.len())
+        } else {
+            nested_y
+        };
+        cursor = left_cursor.max(right_bottom);
         let _ = &nested.field_name;
     }
     let _ = (&cell.path, &cell.field);
@@ -2663,6 +3106,7 @@ fn focus_binding(ui: &mut Ui<Msg>, scroll: Option<Handle<ScrollBox>>, binding: &
         FieldBinding::IntEdit { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
         FieldBinding::Str { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
         FieldBinding::Bool { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
+        FieldBinding::Checkbox { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
         FieldBinding::Enum { widget, .. } => focus_widget_maybe_scroll(ui, scroll, *widget),
         FieldBinding::Ref { field } => focus_widget_maybe_scroll(ui, scroll, field.focus),
     }
@@ -2774,6 +3218,16 @@ fn refresh_binding(
             if let Ok(Value::Bool(checked)) = edit::value_at(project, target, path)
                 && ui[*widget].is_checked() != checked
             {
+                ui[*widget].set_checked(checked);
+            }
+        }
+        FieldBinding::Checkbox { widget } => {
+            let checked = match edit::value_at(project, target, path) {
+                Ok(Value::Int(number)) => number != 0,
+                Ok(Value::Bool(flag)) => flag,
+                _ => false,
+            };
+            if ui[*widget].is_checked() != checked {
                 ui[*widget].set_checked(checked);
             }
         }

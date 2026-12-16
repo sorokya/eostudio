@@ -69,7 +69,7 @@ label = "Race"
 group = "General"
 tab = "General"
 help = "Loaded with the NPC record but not used by the original server or the 0.3.29K client; keep 0."
-order = 3
+order = 5
 
 [[fields]]
 name = "boss"
@@ -77,11 +77,12 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+widget = "checkbox"
 label = "Boss"
 group = "General"
 tab = "General"
-help = "Non-zero marks a boss: the client shows a boss health bar and status icon, boss 1 gives one rank icon and boss 2 or more gives two, and the server also controls the boss's children. Typical 0 normal, 1 boss, 2 boss with second rank icon."
-order = 4
+help = "Non-zero marks a boss: the server treats a boss spawn as the map boss and controls its children (S/Mapcontrol.cpp:932, S/Npccontrol.cpp:86-87), and the client shows a boss health bar (K/Ctrl_bossbars.cpp:120-126) and map boss icon (K/Mapprotection.cpp:203-205). Client rank icons: boss 1 draws one, boss 2 or more draws two (K/Ctrl_bossbar.cpp:84-95) and boss 2 or more uses the stronger minimap marker (K/Gfx_interface.cpp:2855-2859). The checkbox checks any non-zero value and writes only 1 or 0 when toggled."
+order = 6
 
 [[fields]]
 name = "child"
@@ -89,11 +90,12 @@ type = "int"
 min = 0
 max = 64008
 default = 0
+widget = "checkbox"
 label = "Child"
 group = "General"
 tab = "General"
-help = "Non-zero marks a boss child/minion: it waits to respawn until its boss is alive, turns hostile when the boss is hit and dies when the boss dies; the client shows a child minimap marker. Typical 0 or 1."
-order = 5
+help = "Non-zero marks a boss child/minion: it waits to respawn until its boss is alive, turns hostile when the boss is hit and dies when the boss dies (server S/Mapcontrol.cpp:357-396, 930-933; S/Npccontrol.cpp:73-74, 86-87); the client shows a child minimap marker (K/Gfx_interface.cpp:2851-2853). The checkbox checks any non-zero value and writes only 1 or 0 when toggled."
+order = 7
 
 [[fields]]
 name = "type"
@@ -102,10 +104,10 @@ enum = "NpcType"
 default = "Friendly"
 roles = ["npc_type"]
 label = "Type"
-group = "Behaviour"
-tab = "Header"
+group = "General"
+tab = "General"
 help = "NPC behaviour category: 0 friendly, 1 passive/attackable, 2 aggressive (auto-attacks), 3-5 monster types (attackable; 3 is untargetable by client click), 6 shop, 7 inn, 9 bank, 10 barber, 11 guild, 12 priest, 13 law, 14 skill trainer, 15 quest. It also selects which behaviour_id table is used and what clicking the NPC opens."
-order = 6
+order = 3
 
 [[fields]]
 name = "behavior_id"
@@ -116,10 +118,10 @@ default = 0
 roles = ["behavior_id", "ref"]
 ref = { by = "type", map = { Shop = "shops", Inn = "inns", Trainer = "skill_masters", Quest = "quests" } }
 label = "Behaviour id"
-group = "Behaviour"
-tab = "Associations"
+group = "General"
+tab = "General"
 help = "Record id used by the type's behaviour: the shop, inn, skill master or quest id. Inn lookups use behaviour_id - 1 as the 0-based record index; other types ignore the field."
-order = 7
+order = 4
 
 [[fields]]
 name = "hp"

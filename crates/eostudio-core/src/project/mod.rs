@@ -564,9 +564,18 @@ impl Project {
 
         let mut schemas = IndexMap::new();
         let mut schema_files = IndexMap::new();
+        let mut upgraded_schemas = Vec::new();
         for (table, path) in schema_entries {
             let bytes = fs.read(&path)?;
             let source = utf8(&path, &bytes)?;
+            let source = match presets::upgrade_unmodified_schema(&manifest.preset, &table, &source)
+            {
+                Some(upgraded) => {
+                    upgraded_schemas.push(table.clone());
+                    upgraded
+                }
+                None => source,
+            };
             let schema = Schema::parse(&path, &source, &known_refs).map_err(|errors| {
                 ProjectError::Schema {
                     path: path.clone(),
@@ -575,7 +584,7 @@ impl Project {
             })?;
             let schema_table = schema.table.clone();
             schemas.insert(table, schema);
-            schema_files.insert(schema_table, bytes);
+            schema_files.insert(schema_table, source.into_bytes());
         }
 
         let lock_path = join(root, LOCK_FILE);
@@ -772,6 +781,9 @@ impl Project {
         // and lock here, preserving it in the manifest pub metadata so export
         // still writes the original bytes back.
         let mut dirty = Dirty::default();
+        for table in &upgraded_schemas {
+            dirty.schemas.insert(table.clone());
+        }
         let formulas_path = join(root, FORMULAS_FILE);
         let formulas = if fs.exists(&formulas_path)? {
             let bytes = fs.read(&formulas_path)?;
@@ -857,6 +869,19 @@ impl Project {
             load_notes.push(format!(
                 "Dropped trailing `eof` export artifact from {} (removed from records and id lock; save to apply)",
                 migrated_tables.join(", ")
+            ));
+        }
+        if !upgraded_schemas.is_empty() {
+            let mut tables = upgraded_schemas.clone();
+            tables.sort();
+            let files = tables
+                .iter()
+                .map(|table| format!("schema/{table}.toml"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            load_notes.push(format!(
+                "Upgraded unmodified {files} from the current {} preset (save to apply)",
+                manifest.preset
             ));
         }
 
