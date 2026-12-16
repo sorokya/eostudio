@@ -38,11 +38,6 @@ use crate::documents::DocKey;
 use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField};
 use crate::msg::{EditorMsg, Msg, RefMsg};
-use crate::sim_panel::{
-    SIM_PANEL_HEIGHT, SimMode, SimPanel, SimPanelOptions, SimState, build_sim_panel, mid_level_npc,
-    place_sim_panel, refresh_sim_panel, run_sim_panel, slot_for_item_type,
-};
-use eostudio_core::combat::{ClassInfo, ItemStats, NpcStats};
 
 pub const GROUP_X: i32 = 8;
 pub const GROUP_WIDTH: i32 = 624;
@@ -296,10 +291,6 @@ pub struct RecordEditor {
     pub gfx_picker_buttons: BTreeMap<FieldPath, Handle<Button<Msg>>>,
     /// NPC, item or spell preview panel when the table has one.
     pub preview: Option<RecordPreview>,
-    /// Combat simulator panel on an NPC's or equipment item's Combat tab.
-    pub sim: Option<SimPanel>,
-    /// Index of the tab hosting `sim`.
-    pub sim_tab: Option<usize>,
     pub active_tab: usize,
     /// The text currently shown in the description pane (exposed for tests).
     pub help_title: RefCell<String>,
@@ -411,7 +402,7 @@ fn field_tab_caption(field: &Field) -> String {
 
 fn tab_rank(table: &str, caption: &str) -> usize {
     let order: &[&str] = match table {
-        "items" => &["General", "Stats", "Requirements", "Equipment", "Combat"],
+        "items" => &["General", "Stats", "Requirements", "Equipment"],
         "npcs" => &["General", "Combat", "Associations", "Drops", "Talk"],
         "spells" => &["General", "Effect", "Combat"],
         "shops" => &["General", "Requirements", "Trades", "Crafts"],
@@ -1346,7 +1337,6 @@ pub fn build_record_editor(
     refs: &RefIndex,
     thumbs: Option<&ThumbService>,
     bitmaps: Option<&AppBitmapSource>,
-    sim_session: &SimState,
 ) -> RecordEditor {
     let header = ui.add(
         root,
@@ -1442,8 +1432,6 @@ pub fn build_record_editor(
         grids: BTreeMap::new(),
         gfx_picker_buttons: BTreeMap::new(),
         preview: None,
-        sim: None,
-        sim_tab: None,
         active_tab: 0,
         help_title: RefCell::new(String::new()),
         help_body: RefCell::new(String::new()),
@@ -1617,83 +1605,6 @@ pub fn build_record_editor(
                         tab.description = "Links this NPC to a shop, inn, skill master or quest through its behaviour id.".to_owned();
                     }
                 }
-            }
-
-            // Attach the shared combat simulator to the NPC Combat tab and to
-            // a dedicated Combat tab on equipment items.
-            let mut state = sim_session.clone();
-            if state
-                .attacker_class
-                .as_ref()
-                .and_then(|key| ClassInfo::from_project(project, key))
-                .is_none()
-            {
-                let defaults = SimState::defaults_for_project(project);
-                state.attacker_class = defaults.attacker_class;
-                if state.equipment.values().all(Option::is_none) {
-                    state.equipment = defaults.equipment;
-                }
-                state.base_stats = defaults.base_stats;
-            }
-            let comparison_item = if target.table == "npcs" {
-                state.defender = Some(target.key.clone());
-                state.mode = SimMode::PlayerMeleeNpc;
-                None
-            } else if target.table == "items" {
-                let stats = ItemStats::from_record(project, Some(target.key.clone()), &record);
-                slot_for_item_type(stats.item_type).map(|slot| {
-                    state.mode = SimMode::PlayerMeleeNpc;
-                    state.equipment.insert(slot, Some(target.key.clone()));
-                    let has_defender = state
-                        .defender
-                        .as_ref()
-                        .and_then(|key| NpcStats::from_project(project, key))
-                        .is_some();
-                    if !has_defender {
-                        state.defender = mid_level_npc(project);
-                    }
-                    (slot, target.key.clone())
-                })
-            } else {
-                None
-            };
-            let wants_sim = target.table == "npcs" || comparison_item.is_some();
-            if wants_sim {
-                let index = if let Some(index) = editor
-                    .tab_layouts
-                    .iter()
-                    .position(|tab| tab.caption == "Combat")
-                {
-                    index
-                } else {
-                    let description = if target.table == "items" {
-                        "Combat simulator with this item equipped on the attacker.".to_owned()
-                    } else {
-                        schema
-                            .description
-                            .clone()
-                            .unwrap_or_else(|| "Combat fields and simulator.".to_owned())
-                    };
-                    let tab = create_tab(ui, pages, doc_key, "Combat", description, false);
-                    let index = editor.tab_layouts.len();
-                    editor.tab_layouts.push(tab);
-                    index
-                };
-                let parent = editor.tab_layouts[index].group;
-                let mut panel = build_sim_panel(
-                    ui,
-                    parent,
-                    doc_key.clone(),
-                    0,
-                    0,
-                    GROUP_WIDTH,
-                    state,
-                    SimPanelOptions { comparison_item },
-                );
-                refresh_sim_panel(ui, &mut panel, project);
-                run_sim_panel(ui, &mut panel, project);
-                editor.sim = Some(panel);
-                editor.sim_tab = Some(index);
             }
         }
 
@@ -1958,12 +1869,6 @@ fn layout_tab(
             content_width - 2 * TAB_MARGIN,
             fill_height,
         );
-    }
-    if editor.sim_tab == Some(index)
-        && let Some(sim) = editor.sim.as_ref()
-    {
-        place_sim_panel(ui, sim, TAB_MARGIN, y, content_width - 2 * TAB_MARGIN);
-        y += SIM_PANEL_HEIGHT + TAB_BOTTOM;
     }
     let height = (y + TAB_BOTTOM).max(60);
     ui[tab.group].set_bounds(0, 0, content_width, height);

@@ -97,8 +97,12 @@ pub enum SimMsg {
     Run {
         owner: DocKey,
     },
-    /// The debounce timer fired: re-run pending editor panels.
+    /// The debounce timer fired: re-run pending simulator panels.
     Debounce,
+    /// The simulator document was resized (its root panel changed size).
+    Resize {
+        owner: DocKey,
+    },
 }
 
 /// Events from the Formulas document (formula editor, sample variables and simulator).
@@ -404,6 +408,7 @@ pub enum MenuMsg {
     Find,
     GoTo,
     Validate,
+    CombatSimulator,
     Unavailable(&'static str),
 }
 
@@ -634,6 +639,7 @@ pub enum GotoMsg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeAction {
     Open,
+    Simulate,
     New,
     Duplicate,
     Delete,

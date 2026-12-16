@@ -13,6 +13,7 @@ mod map_doc;
 mod msg;
 mod settings;
 mod shell;
+mod sim_doc;
 mod sim_panel;
 #[cfg(test)]
 mod tests;

@@ -20,7 +20,7 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
-use eostudio_core::combat::SpellStats;
+use eostudio_core::combat::{ItemStats, SpellStats};
 use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
@@ -535,6 +535,13 @@ pub struct PickerEntry {
     /// `None` for the "(none)" row.
     pub key: Option<Key>,
     pub icon_key: Option<ThumbKey>,
+    /// The row's primary text.
+    #[allow(dead_code)] // read by picker tests
+    pub label: String,
+    /// The row's right-aligned detail text (raw ids for normal record pickers,
+    /// omitted for the simulator's item selectors).
+    #[allow(dead_code)] // read by picker tests
+    pub detail: Option<String>,
 }
 
 /// The state of a picker that is currently open.
@@ -581,7 +588,7 @@ impl RecordPicker {
         anchor: Rect,
         filter: Option<String>,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service, None);
+        let (entries, rows) = build_picker_rows(project, table, service, None, None);
         let selected = current_row(&entries, current);
         ui[self.pick].set_rows(rows);
         ui.open_pick_list(self.pick, anchor);
@@ -613,11 +620,12 @@ impl RecordPicker {
         pick: FormulaPick,
         table: &str,
         spell_type: Option<i32>,
+        item_type: Option<i32>,
         current: Option<&Key>,
         anchor: Rect,
         filter: Option<String>,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service, spell_type);
+        let (entries, rows) = build_picker_rows(project, table, service, spell_type, item_type);
         let selected = current.and_then(|key| {
             entries
                 .iter()
@@ -675,17 +683,25 @@ fn build_picker_rows(
     table: &str,
     service: Option<&ThumbService>,
     spell_type: Option<i32>,
+    item_type: Option<i32>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
     let fallback = table_icon(table);
     let mut entries = vec![PickerEntry {
         key: None,
         icon_key: None,
+        label: "(none)".to_owned(),
+        detail: None,
     }];
     let mut rows = vec![PickRow::new("(none)")];
-    for record in table_records(project, table, spell_type) {
-        let detail = match record.id {
-            Some(id) => format!("#{id} \u{00b7} {}", record.key.as_str()),
-            None => record.key.as_str().to_owned(),
+    for record in table_records(project, table, spell_type, item_type) {
+        let hide_detail = table == "items" && item_type.is_some();
+        let detail = if hide_detail {
+            None
+        } else {
+            Some(match record.id {
+                Some(id) => format!("#{id} \u{00b7} {}", record.key.as_str()),
+                None => record.key.as_str().to_owned(),
+            })
         };
         let image = match (&record.icon_key, service) {
             (Some(key), Some(service)) => service
@@ -693,10 +709,16 @@ fn build_picker_rows(
                 .unwrap_or_else(|| fallback.clone()),
             _ => fallback.clone(),
         };
-        rows.push(PickRow::new(record.name).detail(detail).image(image));
+        let mut row = PickRow::new(record.name.clone()).image(image);
+        if let Some(detail) = &detail {
+            row = row.detail(detail.clone());
+        }
+        rows.push(row);
         entries.push(PickerEntry {
             key: Some(record.key),
             icon_key: record.icon_key,
+            label: record.name,
+            detail,
         });
     }
     (entries, rows)
@@ -709,7 +731,12 @@ struct PickerRecord {
     icon_key: Option<ThumbKey>,
 }
 
-fn table_records(project: &Project, table: &str, spell_type: Option<i32>) -> Vec<PickerRecord> {
+fn table_records(
+    project: &Project,
+    table: &str,
+    spell_type: Option<i32>,
+    item_type: Option<i32>,
+) -> Vec<PickerRecord> {
     let mut out = Vec::new();
     match table {
         "maps" => {
@@ -748,6 +775,14 @@ fn table_records(project: &Project, table: &str, spell_type: Option<i32>) -> Vec
                     if table == "spells"
                         && let Some(wanted) = spell_type
                         && SpellStats::from_record(project, None, record).skill_type != wanted
+                    {
+                        continue;
+                    }
+                    // Equipment slots list only items whose type fits that slot
+                    // (core/combat.rs EquipSlot::item_type, docs/combat.md §1.2).
+                    if table == "items"
+                        && let Some(wanted) = item_type
+                        && ItemStats::from_record(project, None, record).item_type != wanted
                     {
                         continue;
                     }

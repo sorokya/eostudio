@@ -279,6 +279,7 @@ impl App {
             MenuMsg::Find => status::set_message(ui, self.status, "Find is not available yet"),
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
+            MenuMsg::CombatSimulator => self.open_document(DocKey::Simulator, ui),
             MenuMsg::Unavailable(label) => {
                 status::set_message(ui, self.status, format!("{label} is not available yet"));
             }
@@ -672,7 +673,7 @@ impl App {
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
-        self.sim_session = SimState::defaults_for_project(&open.project);
+        self.sim_session = SimState::formula_defaults(&open.project);
         self.open = Some(open);
         self.bitmaps = Some(AppBitmapSource::new(Arc::new(NativeFs), path.clone()));
         // The notes are taken after the new project is installed, and via the
@@ -825,6 +826,29 @@ impl App {
             return;
         }
 
+        if key == DocKey::Simulator {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let title = document_title(Some(&open.project), &key);
+            let state = self.sim_session.clone();
+            let (panel, sim_doc) =
+                crate::sim_doc::build_sim_document(ui, self.dock, &key, &open.project, state);
+            self.sim_session = sim_doc.sim.to_state();
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.sim_doc = Some(sim_doc);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
+
         if let DocKey::Gfx(file) = &key {
             let file = file.clone();
             let (panel, gfx) = {
@@ -861,11 +885,6 @@ impl App {
             let root = Panel::new().bevel_outer(Bevel::None);
             let (panel, root) =
                 ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
-            if target.table == "npcs" {
-                // Remember the last used NPC for the item editor's default defender.
-                self.sim_session.defender = Some(target.key.clone());
-            }
-            let sim_session = self.sim_session.clone();
             let mut editor = {
                 let open = self.open.as_ref().expect("target needs an open project");
                 record_editor::build_record_editor(
@@ -877,7 +896,6 @@ impl App {
                     &open.refs,
                     self.ref_ui.service(),
                     self.bitmaps.as_ref(),
-                    &sim_session,
                 )
             };
             if let Some(caption) = self.remembered_tabs.get(&target.table).cloned()
@@ -954,6 +972,8 @@ impl App {
             ui.focus(map.viewport);
         } else if let Some(formula) = document.formula.as_ref() {
             ui.focus(formula.expression_edit);
+        } else if let Some(sim_doc) = document.sim_doc.as_ref() {
+            ui.focus(sim_doc.sim.class_button);
         } else if let Some(gfx) = document.gfx.as_ref() {
             ui.focus(gfx.list);
         }
@@ -1105,6 +1125,9 @@ impl App {
                     }
                 }
                 self.schedule_sim_run(ui, &doc_key);
+                if matches!(doc_key, DocKey::Formulas) {
+                    self.schedule_sim_run(ui, &DocKey::Simulator);
+                }
                 status::set_message(
                     ui,
                     self.status,
@@ -1210,6 +1233,7 @@ impl App {
             return Err("No project open".to_owned());
         };
         applied.map_err(|error| format!("Edit failed: {error}"))?;
+        let sets_formula = matches!(command, Command::SetFormula { .. });
         let document = &mut self.documents[index];
         document.undo.push(command, coalesce);
         document.dirty = !document.undo.is_clean_at(document.save_point);
@@ -1220,6 +1244,9 @@ impl App {
         self.sync_caption(ui);
         if let Some(changed) = changed {
             self.schedule_validation(ui, Some(changed), false);
+        }
+        if sets_formula {
+            self.schedule_sim_run(ui, &DocKey::Simulator);
         }
         Ok(())
     }

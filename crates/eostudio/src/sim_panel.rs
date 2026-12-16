@@ -178,6 +178,10 @@ pub struct SimPanel {
     #[allow(dead_code)]
     pub owner: DocKey,
     pub group: Handle<GroupBox>,
+    pub attacker_label: Handle<Label>,
+    pub defender_label: Handle<Label>,
+    pub mode_label: Handle<Label>,
+    pub results_label: Handle<Label>,
     pub class_button: Handle<Button<Msg>>,
     pub defender_button: Handle<Button<Msg>>,
     pub mode_combo: Handle<ComboBox<Msg>>,
@@ -187,16 +191,23 @@ pub struct SimPanel {
     pub weapon_button: Handle<Button<Msg>>,
     /// Compatibility alias for the armour slot button (same handle).
     pub armor_button: Handle<Button<Msg>>,
+    pub level_label: Handle<Label>,
     pub level_spin: Handle<SpinEdit<Msg>>,
     pub auto_stats_check: Handle<CheckBox<Msg>>,
+    pub party_label: Handle<Label>,
     pub party_spin: Handle<SpinEdit<Msg>>,
+    pub rounds_label: Handle<Label>,
     pub rounds_spin: Handle<SpinEdit<Msg>>,
+    pub seed_label: Handle<Label>,
     pub seed_spin: Handle<SpinEdit<Msg>>,
+    pub stat_labels: Vec<Handle<Label>>,
     pub base_stat_spins: Vec<Handle<SpinEdit<Msg>>>,
     #[allow(dead_code)]
     pub run_button: Handle<Button<Msg>>,
     pub result_grid: Handle<Grid<Msg>>,
     pub histogram_canvas: Handle<Canvas<Msg>>,
+    pub histogram_w: i32,
+    pub histogram_h: i32,
     pub sim_error_label: Handle<Label>,
     pub comparison_label: Handle<Label>,
     pub attacker_class: Option<Key>,
@@ -259,6 +270,30 @@ impl SimPanel {
             seed: self.seed,
             party_members: self.party_members,
         }
+    }
+
+    /// Applies a remembered/prefilled session state to the panel and clears
+    /// the previous result so the next refresh or run reflects it.
+    pub fn apply_state(&mut self, state: &SimState) {
+        self.attacker_class = state.attacker_class.clone();
+        let mut equipment = BTreeMap::new();
+        for slot in EquipSlot::ALL {
+            equipment.insert(slot, state.equipment.get(&slot).cloned().flatten());
+        }
+        self.equipment = equipment;
+        self.defender = state.defender.clone();
+        self.spell = state.spell.clone();
+        self.mode = state.mode;
+        self.level = state.level;
+        self.auto_stats = state.auto_stats;
+        self.base_stats = state.base_stats;
+        self.rounds = state.rounds;
+        self.seed = state.seed;
+        self.party_members = state.party_members;
+        self.last_result = None;
+        self.last_heal = None;
+        self.last_sim_error = None;
+        self.comparison = None;
     }
 }
 
@@ -399,7 +434,7 @@ pub fn auto_base_stats(level: i32, class: &ClassInfo) -> Stats {
     stats
 }
 
-/// Builds the simulator panel as a `GroupBox` child of `parent`.
+/// Builds the inline simulator panel as a `GroupBox` child of `parent`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sim_panel<P: Container + 'static>(
     ui: &mut Ui<Msg>,
@@ -415,6 +450,33 @@ pub fn build_sim_panel<P: Container + 'static>(
         parent,
         GroupBox::new("Simulator").bounds(x, y, width.max(SIM_GROUP_WIDTH), SIM_PANEL_HEIGHT),
     );
+    add_sim_widgets(ui, group, owner, state, options)
+}
+
+/// Builds the simulator panel used by the standalone Combat Simulator
+/// document; [`layout_sim_document`] positions its sections responsively.
+pub fn build_sim_document_panel<P: Container + 'static>(
+    ui: &mut Ui<Msg>,
+    parent: Handle<P>,
+    owner: DocKey,
+    state: SimState,
+) -> SimPanel {
+    let group = ui.add(
+        parent,
+        GroupBox::new("Combat Simulator").bounds(0, 0, 780, 560),
+    );
+    let mut panel = add_sim_widgets(ui, group, owner, state, SimPanelOptions::default());
+    layout_sim_document(ui, &mut panel, 780, 560);
+    panel
+}
+
+fn add_sim_widgets(
+    ui: &mut Ui<Msg>,
+    group: Handle<GroupBox>,
+    owner: DocKey,
+    state: SimState,
+    options: SimPanelOptions,
+) -> SimPanel {
     let half = SIM_INNER_WIDTH / 2;
     let col1_x = 8;
     let col1_w = half - 12;
@@ -499,7 +561,7 @@ pub fn build_sim_panel<P: Container + 'static>(
 
     // Controls row: level, auto stats, party, rounds, seed and Run.
     let controls_y = 128;
-    ui.add(
+    let level_label = ui.add(
         group,
         Label::new("Level:")
             .auto_size(false)
@@ -537,7 +599,7 @@ pub fn build_sim_panel<P: Container + 'static>(
                 }
             }),
     );
-    ui.add(
+    let party_label = ui.add(
         group,
         Label::new("Party:")
             .auto_size(false)
@@ -560,7 +622,7 @@ pub fn build_sim_panel<P: Container + 'static>(
                 }
             }),
     );
-    ui.add(
+    let rounds_label = ui.add(
         group,
         Label::new("Rounds:")
             .auto_size(false)
@@ -583,7 +645,7 @@ pub fn build_sim_panel<P: Container + 'static>(
                 }
             }),
     );
-    ui.add(
+    let seed_label = ui.add(
         group,
         Label::new("Seed:")
             .auto_size(false)
@@ -615,17 +677,19 @@ pub fn build_sim_panel<P: Container + 'static>(
             })),
     );
 
-    let stat_labels = ["STR", "INT", "WIS", "AGI", "CON", "CHA"];
+    let stat_names = ["STR", "INT", "WIS", "AGI", "CON", "CHA"];
+    let mut stat_labels = Vec::new();
     let mut base_stat_spins = Vec::new();
-    for (index, label) in stat_labels.iter().enumerate() {
+    for (index, label) in stat_names.iter().enumerate() {
         let x = 8 + index as i32 * 90;
-        ui.add(
+        let stat_label = ui.add(
             group,
             Label::new(*label)
                 .auto_size(false)
                 .show_accel_char(false)
                 .bounds(x, 151, 24, 14),
         );
+        stat_labels.push(stat_label);
         let spin = ui.add(
             group,
             SpinEdit::new()
@@ -681,6 +745,43 @@ pub fn build_sim_panel<P: Container + 'static>(
             .visible(false),
     );
 
+    let attacker_label = ui.add(
+        group,
+        Label::new("Attacker")
+            .bold(true)
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(0, 0, 1, 16)
+            .visible(false),
+    );
+    let defender_label = ui.add(
+        group,
+        Label::new("Defender")
+            .bold(true)
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(0, 0, 1, 16)
+            .visible(false),
+    );
+    let mode_label = ui.add(
+        group,
+        Label::new("Mode and rounds")
+            .bold(true)
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(0, 0, 1, 16)
+            .visible(false),
+    );
+    let results_label = ui.add(
+        group,
+        Label::new("Results")
+            .bold(true)
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(0, 0, 1, 16)
+            .visible(false),
+    );
+
     let mut equipment = BTreeMap::new();
     for slot in EquipSlot::ALL {
         let value = state.equipment.get(&slot).cloned().flatten();
@@ -690,6 +791,10 @@ pub fn build_sim_panel<P: Container + 'static>(
     SimPanel {
         owner,
         group,
+        attacker_label,
+        defender_label,
+        mode_label,
+        results_label,
         class_button,
         defender_button,
         mode_combo,
@@ -697,15 +802,22 @@ pub fn build_sim_panel<P: Container + 'static>(
         slot_buttons,
         weapon_button,
         armor_button,
+        level_label,
         level_spin,
         auto_stats_check,
+        party_label,
         party_spin,
+        rounds_label,
         rounds_spin,
+        seed_label,
         seed_spin,
+        stat_labels,
         base_stat_spins,
         run_button,
         result_grid,
         histogram_canvas,
+        histogram_w: HIST_W,
+        histogram_h: HIST_H,
         sim_error_label,
         comparison_label,
         attacker_class: state.attacker_class,
@@ -725,6 +837,190 @@ pub fn build_sim_panel<P: Container + 'static>(
         last_sim_error: None,
         comparison: None,
     }
+}
+
+/// Positions the simulator's sections inside the standalone document: an
+/// attacker column and a defender/mode/rounds column, with the results below
+/// and tailored to the available width and height. Narrow documents stack the
+/// columns and wrap the controls, and short documents scroll.
+pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, height: i32) {
+    const MARGIN: i32 = 10;
+    const GAP: i32 = 14;
+    const HEADER_H: i32 = 16;
+    const HEADER_STEP: i32 = 19;
+    const ROW: i32 = 24;
+    const MIN_RESULTS_H: i32 = 140;
+
+    let avail_w = width.max(340);
+    let avail_h = height.max(240);
+    let inner_w = (avail_w - 2 * MARGIN).max(300);
+    let inner_h = (avail_h - 2 * MARGIN).max(180);
+    let two_cols = inner_w >= 560;
+    let col_w = if two_cols {
+        (inner_w - GAP) / 2
+    } else {
+        inner_w
+    };
+    let left_x = MARGIN;
+    let mut left_y = MARGIN;
+    let mut right_y = MARGIN;
+
+    for label in [
+        panel.attacker_label,
+        panel.defender_label,
+        panel.mode_label,
+        panel.results_label,
+    ] {
+        ui[label].set_visible(true);
+    }
+
+    // Attacker column: class, level/stats, equipment slots.
+    ui[panel.attacker_label].set_bounds(left_x, left_y, col_w, HEADER_H);
+    left_y += HEADER_STEP;
+    ui[panel.class_button].set_bounds(left_x, left_y, col_w, 22);
+    left_y += 27;
+    ui[panel.level_label].set_bounds(left_x, left_y + 3, 38, 14);
+    ui[panel.level_spin].set_bounds(left_x + 42, left_y, 52, 21);
+    ui[panel.auto_stats_check].set_bounds(left_x + 100, left_y + 1, (col_w - 100).max(70), 17);
+    left_y += 27;
+    let stat_cols = if col_w >= 270 {
+        3
+    } else if col_w >= 180 {
+        2
+    } else {
+        1
+    };
+    let stat_rows = (6 + stat_cols - 1) / stat_cols;
+    let stat_gap = 8;
+    let stat_cell = (col_w - (stat_cols - 1) * stat_gap) / stat_cols;
+    for index in 0..6 {
+        let col = index as i32 % stat_cols;
+        let row = index as i32 / stat_cols;
+        let x = left_x + col * (stat_cell + stat_gap);
+        let y = left_y + row * ROW;
+        ui[panel.stat_labels[index]].set_bounds(x, y + 3, 26, 14);
+        ui[panel.base_stat_spins[index]].set_bounds(x + 28, y, (stat_cell - 30).max(36), 21);
+    }
+    left_y += stat_rows * ROW + 2;
+
+    let slot_cols = if col_w >= 200 { 2 } else { 1 };
+    let slot_gap = 6;
+    let slot_w = (col_w - (slot_cols - 1) * slot_gap) / slot_cols;
+    let slot_buttons = panel.slot_buttons.clone();
+    for (index, (_, button)) in slot_buttons.iter().enumerate() {
+        let col = index as i32 % slot_cols;
+        let row = index as i32 / slot_cols;
+        ui[*button].set_bounds(
+            left_x + col * (slot_w + slot_gap),
+            left_y + row * ROW,
+            slot_w.max(90),
+            21,
+        );
+    }
+    let slot_rows = (slot_buttons.len() as i32 + slot_cols - 1) / slot_cols;
+    left_y += slot_rows * ROW;
+
+    // Defender column: NPC, spell, mode, rounds and run controls.
+    let right_x = if two_cols {
+        MARGIN + col_w + GAP
+    } else {
+        MARGIN
+    };
+    if !two_cols {
+        right_y = left_y + 10;
+    }
+    ui[panel.defender_label].set_bounds(right_x, right_y, col_w, HEADER_H);
+    right_y += HEADER_STEP;
+    ui[panel.defender_button].set_bounds(right_x, right_y, col_w, 22);
+    right_y += 27;
+    ui[panel.spell_button].set_bounds(right_x, right_y, col_w, 22);
+    right_y += 31;
+    ui[panel.mode_label].set_bounds(right_x, right_y, col_w, HEADER_H);
+    right_y += HEADER_STEP;
+    ui[panel.mode_combo].set_bounds(right_x, right_y, col_w, 21);
+    right_y += 27;
+
+    if col_w >= 360 {
+        ui[panel.party_label].set_bounds(right_x, right_y + 3, 34, 14);
+        ui[panel.party_spin].set_bounds(right_x + 36, right_y, 42, 21);
+        ui[panel.rounds_label].set_bounds(right_x + 86, right_y + 3, 44, 14);
+        ui[panel.rounds_spin].set_bounds(right_x + 132, right_y, 54, 21);
+        ui[panel.seed_label].set_bounds(right_x + 194, right_y + 3, 30, 14);
+        ui[panel.seed_spin].set_bounds(right_x + 226, right_y, 62, 21);
+        ui[panel.run_button].set_bounds(right_x + col_w - 64, right_y, 64, 22);
+        right_y += 28;
+    } else {
+        ui[panel.party_label].set_bounds(right_x, right_y + 3, 34, 14);
+        ui[panel.party_spin].set_bounds(right_x + 36, right_y, 42, 21);
+        let rounds_x = right_x + (col_w / 2).max(108);
+        ui[panel.rounds_label].set_bounds(rounds_x, right_y + 3, 44, 14);
+        ui[panel.rounds_spin].set_bounds(rounds_x + 46, right_y, 54, 21);
+        right_y += ROW + 2;
+        ui[panel.seed_label].set_bounds(right_x, right_y + 3, 30, 14);
+        ui[panel.seed_spin].set_bounds(right_x + 34, right_y, 62, 21);
+        ui[panel.run_button].set_bounds(right_x + col_w - 64, right_y, 64, 22);
+        right_y += 28;
+    }
+    ui[panel.sim_error_label].set_bounds(right_x, right_y, col_w, 14);
+    right_y += 16;
+    let comparison_space = if panel.comparison_item.is_some() {
+        38
+    } else {
+        0
+    };
+    ui[panel.comparison_label].set_bounds(right_x, right_y, col_w, 34);
+    right_y += comparison_space;
+
+    // Results section fills the remaining height (or a minimum that scrolls).
+    let results_top = if two_cols {
+        left_y.max(right_y) + 8
+    } else {
+        right_y + 8
+    };
+    ui[panel.results_label].set_bounds(MARGIN, results_top, inner_w, HEADER_H);
+    let content_y = results_top + HEADER_STEP + 4;
+    let viewport_bottom = MARGIN + inner_h;
+    let two_results = inner_w >= 520;
+    let results_h = if two_results {
+        (viewport_bottom - content_y).max(MIN_RESULTS_H)
+    } else {
+        MIN_RESULTS_H
+    };
+    let grid_w = if two_results {
+        ((inner_w - GAP) * 46 / 100).max(230)
+    } else {
+        inner_w
+    };
+    ui[panel.result_grid].set_bounds(MARGIN, content_y, grid_w, results_h);
+    let hist_x = if two_results {
+        MARGIN + grid_w + GAP
+    } else {
+        MARGIN
+    };
+    let hist_y = if two_results {
+        content_y
+    } else {
+        content_y + results_h + GAP
+    };
+    let hist_w = if two_results {
+        (inner_w - grid_w - GAP).max(180)
+    } else {
+        inner_w
+    };
+    ui[panel.histogram_canvas].set_bounds(hist_x, hist_y, hist_w, results_h);
+    panel.histogram_w = hist_w;
+    panel.histogram_h = results_h;
+
+    let needed_h = content_y
+        + if two_results {
+            MIN_RESULTS_H
+        } else {
+            2 * MIN_RESULTS_H + GAP
+        }
+        + MARGIN;
+    let group_h = avail_h.max(needed_h);
+    ui[panel.group].set_bounds(0, 0, avail_w, group_h);
+    refresh_sim_result(ui, panel);
 }
 
 fn display_name(name: &str, fallback: &str) -> String {
@@ -863,13 +1159,25 @@ fn refresh_sim_result(ui: &mut Ui<Msg>, panel: &SimPanel) {
             vec!["Target".to_owned(), "Player (half HP)".to_owned()],
         ];
         ui[panel.result_grid].set_cells(rows);
-        draw_histogram(ui, panel.histogram_canvas, None);
+        draw_histogram(
+            ui,
+            panel.histogram_canvas,
+            panel.histogram_w,
+            panel.histogram_h,
+            None,
+        );
         return;
     }
 
     let Some(result) = &panel.last_result else {
         ui[panel.result_grid].set_cells(Vec::<Vec<String>>::new());
-        draw_histogram(ui, panel.histogram_canvas, None);
+        draw_histogram(
+            ui,
+            panel.histogram_canvas,
+            panel.histogram_w,
+            panel.histogram_h,
+            None,
+        );
         return;
     };
     let time_label = match panel.mode {
@@ -917,14 +1225,24 @@ fn refresh_sim_result(ui: &mut Ui<Msg>, panel: &SimPanel) {
         ],
     ];
     ui[panel.result_grid].set_cells(rows);
-    draw_histogram(ui, panel.histogram_canvas, Some(&result.histogram));
+    draw_histogram(
+        ui,
+        panel.histogram_canvas,
+        panel.histogram_w,
+        panel.histogram_h,
+        Some(&result.histogram),
+    );
 }
 
 fn draw_histogram(
     ui: &mut Ui<Msg>,
     canvas: Handle<Canvas<Msg>>,
+    width: i32,
+    height: i32,
     histogram: Option<&BTreeMap<i32, u32>>,
 ) {
+    let width = width.max(120);
+    let height = height.max(80);
     let entries: Vec<(i32, u32)> = histogram
         .map(|histogram| {
             histogram
@@ -934,8 +1252,8 @@ fn draw_histogram(
         })
         .unwrap_or_default();
     ui[canvas].draw(move |d| {
-        d.fill_rect(Rect::new(0, 0, HIST_W, HIST_H), Color::rgb(0xffffff));
-        d.frame_rect(Rect::new(0, 0, HIST_W, HIST_H), Color::rgb(0x808080));
+        d.fill_rect(Rect::new(0, 0, width, height), Color::rgb(0xffffff));
+        d.frame_rect(Rect::new(0, 0, width, height), Color::rgb(0x808080));
         d.text(
             Point::new(6, 4),
             "Damage histogram (attacks; 0 = miss)",
@@ -943,16 +1261,16 @@ fn draw_histogram(
         );
         if entries.is_empty() {
             d.text(
-                Point::new(12, 80),
+                Point::new(12, height - 20),
                 "Run the simulator to draw the histogram",
                 Color::rgb(0x666666),
             );
             return;
         }
         let left = 12i32;
-        let right = HIST_W - 8;
+        let right = width - 8;
         let top = 16i32;
-        let bottom = HIST_H - 18;
+        let bottom = height - 18;
         let max_count = entries
             .iter()
             .map(|(_, count)| *count)
@@ -1197,11 +1515,6 @@ pub fn run_sim_panel(ui: &mut Ui<Msg>, panel: &mut SimPanel, project: &Project) 
     refresh_sim_panel(ui, panel, project);
 }
 
-/// Updates the simulator group's bounds inside a record editor tab.
-pub fn place_sim_panel(ui: &mut Ui<Msg>, panel: &SimPanel, x: i32, y: i32, width: i32) {
-    ui[panel.group].set_bounds(x, y, width.max(SIM_GROUP_WIDTH), SIM_PANEL_HEIGHT);
-}
-
 impl App {
     fn sim_panel_ref(&self, owner: &DocKey) -> Option<&SimPanel> {
         let document = self
@@ -1211,13 +1524,13 @@ impl App {
         if let Some(formula) = document.formula.as_ref() {
             return Some(&formula.sim);
         }
-        document.editor.as_ref()?.sim.as_ref()
+        if let Some(sim_doc) = document.sim_doc.as_ref() {
+            return Some(&sim_doc.sim);
+        }
+        None
     }
 
     fn remember_sim_panel(&mut self, owner: &DocKey) {
-        if !matches!(owner, DocKey::Record { .. }) {
-            return;
-        }
         if let Some(state) = self.sim_panel_ref(owner).map(SimPanel::to_state) {
             self.sim_session = state;
         }
@@ -1318,6 +1631,16 @@ impl App {
                 self.after_sim_change(ui, &owner);
             }
             SimMsg::Debounce => self.run_pending_sim_panels(ui),
+            SimMsg::Resize { owner } => {
+                if let Some(sim_doc) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == owner)
+                    .and_then(|document| document.sim_doc.as_mut())
+                {
+                    crate::sim_doc::resize_sim_document(ui, sim_doc);
+                }
+            }
         }
     }
 
@@ -1366,6 +1689,13 @@ impl App {
             FormulaPick::Spell => Some(1),
             _ => None,
         };
+        // Equipment selectors list only items whose type fits the slot.
+        let item_type = match pick {
+            FormulaPick::Weapon => Some(EquipSlot::Weapon.item_type()),
+            FormulaPick::Armor => Some(EquipSlot::Armor.item_type()),
+            FormulaPick::Slot(slot) => Some(slot.item_type()),
+            FormulaPick::Class | FormulaPick::Defender | FormulaPick::Spell => None,
+        };
         let Some(rect) = ui.widget_rect(button) else {
             return;
         };
@@ -1383,21 +1713,17 @@ impl App {
             pick,
             table,
             spell_type,
+            item_type,
             current.as_ref(),
             anchor,
             None,
         );
     }
 
-    /// Schedules a debounced simulator re-run for a record editor after its
-    /// combat fields changed. The timer runs every open pending panel once.
+    /// Schedules a debounced simulator re-run for a document whose panel
+    /// depends on project data that just changed (formula edits, etc.).
     pub(crate) fn schedule_sim_run(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
-        let has_sim = self
-            .documents
-            .iter()
-            .find(|document| &document.key == doc)
-            .and_then(|document| document.editor.as_ref())
-            .is_some_and(|editor| editor.sim.is_some());
+        let has_sim = self.sim_panel_ref(doc).is_some();
         if !has_sim {
             return;
         }
@@ -1424,10 +1750,8 @@ impl App {
                 continue;
             };
             run_sim_panel(ui, panel, project);
-            if matches!(owner, DocKey::Record { .. }) {
-                let state = panel.to_state();
-                self.sim_session = state;
-            }
+            let state = panel.to_state();
+            self.sim_session = state;
         }
     }
 }
@@ -1442,7 +1766,10 @@ fn panel_mut<'a>(
     if let Some(formula) = document.formula.as_mut() {
         return Some(&mut formula.sim);
     }
-    document.editor.as_mut()?.sim.as_mut()
+    if let Some(sim_doc) = document.sim_doc.as_mut() {
+        return Some(&mut sim_doc.sim);
+    }
+    None
 }
 
 #[cfg(test)]

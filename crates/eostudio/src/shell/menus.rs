@@ -14,6 +14,7 @@ pub mod bar {
     pub const EDIT: usize = 1;
     pub const VIEW: usize = 2;
     pub const PROJECT: usize = 3;
+    pub const TOOLS: usize = 6;
     pub const WINDOW: usize = 7;
 }
 
@@ -46,6 +47,11 @@ pub mod view {
 /// Project submenu item indices.
 pub mod project {
     pub const VALIDATE: usize = 0;
+}
+
+/// Tools submenu item indices.
+pub mod tools {
+    pub const COMBAT_SIMULATOR: usize = 0;
 }
 
 fn disabled_item(caption: &str, message: MenuMsg) -> MenuItem<Msg> {
@@ -271,7 +277,14 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         )
         .submenu(
             "&Tools",
-            Menu::new().item(unavailable("&Options...", MenuMsg::Unavailable("Options"))),
+            Menu::new()
+                .item(
+                    MenuItem::new("&Combat Simulator\u{2026}")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::CombatSimulator)),
+                )
+                .separator()
+                .item(unavailable("&Options...", MenuMsg::Unavailable("Options"))),
         )
         .submenu("&Window", window_menu(documents))
         .submenu(
@@ -329,6 +342,14 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
         .and_then(MenuItem::submenu_mut)
         && let Some(item) = items.items_mut().get_mut(edit::GOTO)
+    {
+        item.set_enabled(enabled);
+    }
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::TOOLS))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = items.items_mut().get_mut(tools::COMBAT_SIMULATOR)
     {
         item.set_enabled(enabled);
     }
