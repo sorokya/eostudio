@@ -120,7 +120,25 @@ fn check() -> Result<()> {
             "warnings",
         ],
     )?;
+    cargo_step(
+        "clippy gpu",
+        &[
+            "clippy",
+            "-p",
+            "eostudio-render",
+            "--features",
+            "gpu",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
     cargo_step("test", &["test", "--workspace"])?;
+    cargo_step(
+        "test gpu",
+        &["test", "-p", "eostudio-render", "--features", "gpu"],
+    )?;
 
     const WASM_TARGET: &str = "wasm32-unknown-unknown";
     if !wasm_target_installed(WASM_TARGET)? {

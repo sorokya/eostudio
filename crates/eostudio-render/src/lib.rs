@@ -10,6 +10,8 @@
 //! `../eo-verity/client/game-0.3.29k`).
 
 pub mod clock;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod raster;
 pub mod types;
 
