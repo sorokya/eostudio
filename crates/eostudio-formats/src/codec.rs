@@ -565,7 +565,7 @@ fn decode_encoding(
                     },
                 )
             })?;
-            let FieldType::Int { min, max } = ty else {
+            let FieldType::Int { .. } = ty else {
                 return Err(CodecError::new(
                     start,
                     record_index,
@@ -578,7 +578,6 @@ fn decode_encoding(
                     },
                 ));
             };
-            check_int_bounds(canonical, *min, *max, start, record_index, path)?;
             Ok(Value::Int(canonical))
         }
         Encoding::Length { .. } => Err(CodecError::new(
@@ -845,10 +844,7 @@ fn decode_scalar_encoding(
     };
     let raw = cursor.read_scalar(scalar, record_index, path)?;
     match ty {
-        FieldType::Int { min, max } => {
-            check_int_bounds(raw, *min, *max, start, record_index, path)?;
-            Ok(Value::Int(raw))
-        }
+        FieldType::Int { .. } => Ok(Value::Int(raw)),
         FieldType::Bool => match raw {
             0 => Ok(Value::Bool(false)),
             1 => Ok(Value::Bool(true)),
@@ -896,28 +892,6 @@ fn decode_scalar_encoding(
                 ),
             },
         )),
-    }
-}
-
-fn check_int_bounds(
-    value: i64,
-    min: i64,
-    max: i64,
-    offset: usize,
-    record: Option<usize>,
-    field: &str,
-) -> Result<(), CodecError> {
-    if value < min || value > max {
-        Err(CodecError::new(
-            offset,
-            record,
-            field,
-            CodecErrorKind::OutOfRange {
-                message: format!("value {value} outside {min}..={max}"),
-            },
-        ))
-    } else {
-        Ok(())
     }
 }
 
@@ -1276,7 +1250,7 @@ fn encode_encoding(
             numerator,
             denominator,
         } => {
-            let FieldType::Int { min, max } = ty else {
+            let FieldType::Int { .. } = ty else {
                 return Err(CodecError::new(
                     start,
                     record_index,
@@ -1292,7 +1266,6 @@ fn encode_encoding(
             let Value::Int(canonical) = value else {
                 return Err(type_error(value, "int", start, record_index, path));
             };
-            check_int_bounds(*canonical, *min, *max, start, record_index, path)?;
             let numerator = i128::from(*numerator);
             let denominator = i128::from(*denominator);
             let rounded = (i128::from(*canonical) * numerator + denominator / 2) / denominator;
@@ -1318,11 +1291,10 @@ fn encode_encoding(
                 _ => unreachable!("matched scalar encoding"),
             };
             let number = match ty {
-                FieldType::Int { min, max } => {
+                FieldType::Int { .. } => {
                     let Value::Int(number) = value else {
                         return Err(type_error(value, "int", start, record_index, path));
                     };
-                    check_int_bounds(*number, *min, *max, start, record_index, path)?;
                     *number
                 }
                 FieldType::Bool => match value {

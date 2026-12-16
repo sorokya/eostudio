@@ -350,11 +350,13 @@ tooltip = true
 
 # eo-verity server/src/game/Npcvalues.cpp:314; Mapcontrol.cpp:942-943;
 # Npccontrol.cpp:431-448; Packets.cpp:9322-9345.
+# The element score operands are capped at 100:
+# eo-verity server/src/game/Gamecontrol.cpp:108-114.
 [[fields]]
 name = "element_weakness_damage"
 type = "int"
 min = 0
-max = 64008
+max = 100
 default = 0
 applies = { field = "type", flag = "combat" }
 label = "Element weakness damage"

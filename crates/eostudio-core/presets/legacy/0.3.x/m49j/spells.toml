@@ -1,0 +1,642 @@
+# Spell records (ESF, the spell pub dslNNN.esf), preset 0.3.x.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:236-308, checked
+# against eo-verity server/src/game/Skillvalues.cpp:25-110 and the 0.3.29K
+# client loaders client/game-0.3.29k/Skillvalues.cpp:142-194.
+# Spell behaviour: server Packets.cpp:9505-10008, Skillvalues.cpp:150-250;
+# client Ctrl_spells.cpp:781-930, Ctrl_tooltip.cpp:444-570.
+table = "spells"
+description = "Spells and skills: spell/skill pub records (not the shop ESF)."
+
+# eo-protocol/xml/pub/protocol.xml:3-11.
+[enums.Element]
+None = 0
+Light = 1
+Dark = 2
+Earth = 3
+Wind = 4
+Water = 5
+Fire = 6
+
+# eo-protocol/xml/pub/protocol.xml:236-239.
+[enums.SkillNature]
+Spell = 0
+Skill = 1
+
+# eo-protocol/xml/pub/protocol.xml:241-245, plus Discover = 3 handled by the
+# 0.3.29K client (Ctrl_tooltip.cpp:496-498, Ctrl_spells.cpp:844-845).
+[enums.SkillType]
+Heal = 0
+Attack = 1
+Bard = 2
+Discover = 3
+
+# eo-protocol/xml/pub/protocol.xml:247-251.
+[enums.SkillTargetRestrict]
+Npc = 0
+Friendly = 1
+Opponent = 2
+
+# eo-protocol/xml/pub/protocol.xml:253-258.
+[enums.SkillTargetType]
+Normal = 0
+Self = 1
+Reserved2 = 2
+Group = 3
+
+[groups.Graphics]
+help = "The spell's icon and the effect played when it is cast."
+
+[groups.Cost]
+help = "What the spell costs to cast and how long casting takes."
+
+[groups.Targeting]
+help = "How the spell is aimed and which targets the game allows. The target type chooses normal, self or group casting."
+
+[groups.Combat]
+help = "Element, damage and combat bonuses. Only attack spells use damage and element."
+
+[groups.Healing]
+help = "Health restored by healing spells."
+
+[groups.Bonuses]
+help = "Stat bonuses stored with the spell; they are not applied to character stats in game."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "Spell or skill name shown in spellbooks, hotkeys, trainer lists and tooltips."
+order = 1
+
+[[fields]]
+name = "chant"
+type = "string"
+max_length = 252
+default = ""
+label = "Chant"
+group = "General"
+tab = "Header"
+help = "Words shown above the caster while the spell is cast; may be blank."
+order = 2
+
+[[fields]]
+name = "icon_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx025"]
+label = "Icon"
+group = "Graphics"
+tab = "General"
+help = "Spell icon number used in spell and skill panels, hotkeys and notifications; typical values are 1-100."
+order = 3
+tooltip = true
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx024"]
+label = "Effect graphic"
+group = "Graphics"
+tab = "General"
+help = "Spell effect graphic number played when the spell casts; 0 shows no effect, typical values are 1-50."
+order = 4
+tooltip = true
+
+[[fields]]
+name = "tp_cost"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "TP cost"
+unit = "tp"
+group = "Cost"
+tab = "General"
+help = "TP (mana) spent when the spell is cast; the cast is refused if the caster has less. 0 is free; typical 5-100."
+order = 5
+tooltip = true
+
+[[fields]]
+name = "sp_cost"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "SP cost"
+unit = "sp"
+group = "Cost"
+tab = "General"
+help = "Stamina cost shown in the tooltip and subtracted when the spell resolves; the standard game does not enforce it. Typical 0-50."
+order = 6
+tooltip = true
+
+[[fields]]
+name = "cast_time"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Cast time"
+group = "Cost"
+tab = "General"
+help = "Cast time in cast units: each unit makes casting take 4 ticks in the game window and about 0.30 seconds. 0 is instant; typical 1-10."
+order = 7
+tooltip = true
+
+[[fields]]
+name = "nature"
+type = "enum"
+enum = "SkillNature"
+default = "Spell"
+label = "Nature"
+group = "General"
+tab = "General"
+help = "Spell or skill category used for status messages and tab grouping: Spell (0) or Skill (1)."
+order = 8
+
+[[fields]]
+name = "reserved_esf_constant"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (ESF constant)"
+group = "Reserved"
+help = "Reserved value with no effect in game. Leave it as imported."
+order = 9
+
+# eo-verity server/src/game/Skillvalues.cpp:200-210; client Ctrl_spells.cpp:830-846.
+[[fields]]
+name = "type"
+type = "enum"
+enum = "SkillType"
+default = "Heal"
+label = "Type"
+group = "General"
+tab = "General"
+help = "Spell behaviour: Heal (0) restores HP, Attack (1) deals damage, Bard (2) opens the musician window and Discover (3) shows the target's elemental weakness."
+order = 10
+tooltip = true
+
+# eo-verity server/src/game/Skillvalues.cpp:175-186; Packets.cpp:9662-9684,
+# 9779-9805; client Ctrl_tooltip.cpp:468-471, 520-535.
+[[fields]]
+name = "element"
+type = "enum"
+enum = "Element"
+default = "None"
+applies = { field = "type", values = ["Attack"] }
+label = "Element"
+group = "Combat"
+tab = "Combat"
+help = "Element of the spell: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). Attack spells use it for damage; an element icon and elemental damage line are shown."
+order = 11
+tooltip = true
+
+[[fields]]
+name = "element_power"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Attack"] }
+label = "Element power"
+group = "Combat"
+tab = "Combat"
+help = "Elemental power added when an attack spell of this element hits and shown in attack-spell tooltips. Typical 0-100."
+order = 12
+tooltip = true
+
+# eo-verity client/game-0.3.29k/Ctrl_spells.cpp:854, Sys_mouse.cpp:3026-3028, 3048-3050.
+[[fields]]
+name = "target_restrict"
+type = "enum"
+enum = "SkillTargetRestrict"
+default = "Npc"
+label = "Target restriction"
+group = "Targeting"
+tab = "General"
+help = "Which targets can be picked: Npc (0, NPCs only), Friendly (1, players only) or Opponent (2, both NPCs and players). It is not checked during casting."
+order = 13
+
+# eo-verity server/src/game/Skillvalues.cpp:188-198; Packets.cpp:9567-9575,
+# 9913-9921, 9971-9979; client Ctrl_spells.cpp:847-893.
+[[fields]]
+name = "target_type"
+type = "enum"
+enum = "SkillTargetType"
+default = "Normal"
+label = "Target type"
+group = "Targeting"
+tab = "General"
+help = "How the spell is aimed: Normal (0, selected target), Self (1, the caster), Reserved2 (2, still asks for a target) or Group (3, the caster's party). Normal, self and group casts are handled accordingly."
+order = 14
+tooltip = true
+
+[[fields]]
+name = "target_time"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Target time"
+group = "Targeting"
+tab = "General"
+help = "Stored with the spell but has no effect in game; it was intended as a buff or debuff duration. Leave 0."
+order = 15
+
+[[fields]]
+name = "reserved_skill_range_area"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (skill range area)"
+group = "Reserved"
+help = "Reserved value with no effect in game. Leave it as imported."
+order = 16
+
+[[fields]]
+name = "max_skill_level"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Maximum skill level"
+group = "Combat"
+tab = "Combat"
+help = "Stored with the spell but not read by the game; leave 0 or keep the imported value."
+order = 17
+
+[[fields]]
+name = "min_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Attack"] }
+label = "Minimum damage"
+group = "Combat"
+tab = "Combat"
+help = "Minimum damage added to the caster's damage for attack spells; the tooltip shows the range from minimum to maximum. Typical 5-500."
+order = 18
+tooltip = true
+
+[[fields]]
+name = "max_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Attack"] }
+label = "Maximum damage"
+group = "Combat"
+tab = "Combat"
+help = "Maximum damage added to the caster's damage for attack spells; keep it at least as high as the minimum damage. Typical 10-800."
+order = 19
+tooltip = true
+
+[[fields]]
+name = "accuracy"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Attack"] }
+label = "Accuracy"
+group = "Combat"
+tab = "Combat"
+help = "Shown as accuracy in the extended spell tooltip only; it has no effect in combat. Leave 0 for normal spells."
+order = 20
+tooltip = true
+
+[[fields]]
+name = "evade"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Evade"
+group = "Combat"
+tab = "Combat"
+help = "Shown as evasion in the extended spell tooltip only; it has no effect in combat. Leave 0."
+order = 21
+
+[[fields]]
+name = "armor"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Armor"
+group = "Combat"
+tab = "Combat"
+help = "Shown as armor in the extended spell tooltip only; it has no effect in combat. Leave 0."
+order = 22
+
+[[fields]]
+name = "return_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Return damage"
+group = "Combat"
+tab = "Combat"
+help = "Shown as return damage in the extended spell tooltip only; it has no effect in combat. Leave 0."
+order = 23
+
+[[fields]]
+name = "hp_heal"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Heal"] }
+label = "HP heal"
+unit = "hp"
+group = "Healing"
+tab = "General"
+help = "HP restored by a Heal spell to the target, the caster or each party member; group heals need at least 1. Typical 50-1000."
+order = 24
+tooltip = true
+
+[[fields]]
+name = "tp_heal"
+type = "int"
+min = 0
+max = 64008
+default = 0
+applies = { field = "type", values = ["Heal"] }
+label = "TP heal"
+unit = "tp"
+group = "Healing"
+tab = "General"
+help = "Stored with the spell but has no effect in game. Leave 0."
+order = 25
+tooltip = true
+
+[[fields]]
+name = "sp_heal"
+type = "int"
+min = 0
+max = 252
+default = 0
+applies = { field = "type", values = ["Heal"] }
+label = "SP heal"
+unit = "sp"
+group = "Healing"
+tab = "General"
+help = "Stored with the spell but has no effect in game. Leave 0."
+order = 26
+tooltip = true
+
+[[fields]]
+name = "str"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.str"]
+label = "STR bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Stored with the spell but not applied to the character's strength. Leave 0."
+order = 27
+
+[[fields]]
+name = "intl"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.intl"]
+label = "INT bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Stored with the spell but not applied to the character's intelligence. Leave 0."
+order = 28
+
+[[fields]]
+name = "wis"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.wis"]
+label = "WIS bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Stored with the spell but not applied to the character's wisdom. Leave 0."
+order = 29
+
+[[fields]]
+name = "agi"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.agi"]
+label = "AGI bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Stored with the spell but not applied to the character's agility. Leave 0."
+order = 30
+
+[[fields]]
+name = "con"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.con"]
+label = "CON bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Stored with the spell but not applied to the character's constitution. Leave 0."
+order = 31
+
+[[fields]]
+name = "cha"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.cha"]
+label = "CHA bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Stored with the spell but not applied to the character's charisma. Leave 0."
+order = 32
+[layouts.vanilla.header]
+magic = "ESF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "chant_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "chant"
+encoding = "string"
+length = "chant_length"
+
+[[layouts.vanilla.items]]
+field = "icon_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp_cost"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sp_cost"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cast_time"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "nature"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_esf_constant"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "three"
+
+[[layouts.vanilla.items]]
+field = "element"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "element_power"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "target_restrict"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "target_type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "target_time"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_skill_range_area"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "max_skill_level"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "min_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "max_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "accuracy"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "evade"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "armor"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "return_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "hp_heal"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp_heal"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sp_heal"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "str"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "intl"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "wis"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "agi"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "con"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cha"
+encoding = "short"

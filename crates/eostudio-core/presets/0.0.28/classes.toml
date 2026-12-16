@@ -35,18 +35,20 @@ tab = "General"
 help = "Parent class number used only for requirement checks: a character with this class also qualifies for requirements naming any ancestor. 0 means no parent; stats are not inherited from the parent class."
 order = 2
 
-# eo-verity server/src/game/Packets.cpp:8428-8468.
+# eo-verity server/src/game/Packets.cpp:8428-8468: groups 0-3 select a
+# conversion; group 4 (Peasant) adds no group-derived stats, as in
+# ../etheos/data/formulas.ini:38-66 and the shipped Peasant class.
 [[fields]]
 name = "stat_group"
 type = "int"
 min = 0
-max = 252
+max = 4
 default = 0
 roles = ["stat_group"]
 label = "Stat group"
 group = "General"
 tab = "General"
-help = "Combat stat group (0-3) that selects how strength, intelligence, wisdom, agility and constitution convert into damage, accuracy, evasion and armor; values outside 0-3 add only the class's flat stats and no group bonus. Typical 0-3."
+help = "Combat stat group (0-3, or 4 for Peasant) that selects how strength, intelligence, wisdom, agility and constitution convert into damage, accuracy, evasion and armor; group 4 adds only the class's flat stats and no group bonus. Typical 0-4."
 order = 3
 
 # eo-verity server/src/game/Classvalues.cpp:105-110; Packets.cpp:8413-8419.

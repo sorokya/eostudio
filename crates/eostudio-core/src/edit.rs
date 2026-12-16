@@ -739,34 +739,49 @@ pub fn validate_value(
         && scope.field.reference.is_some()
         && matches!(resolved.ty, FieldType::Int { .. })
     {
-        return validate_reference_value(resolved.ty, value, path.as_str());
+        return validate_reference_value(resolved.schema, resolved.ty, value, path.as_str());
     }
     validate_type(resolved.schema, resolved.ty, value, path)
 }
 
-fn validate_reference_value(ty: &FieldType, value: &Value, path: &str) -> Result<(), EditError> {
+fn validate_reference_value(
+    schema: &Schema,
+    ty: &FieldType,
+    value: &Value,
+    path: &str,
+) -> Result<(), EditError> {
     match value {
         Value::Ref(RefValue::None) | Value::Ref(RefValue::Key(_)) => Ok(()),
         Value::Ref(RefValue::Dangling(id)) => {
             if let FieldType::Int { min, max } = ty {
+                let (capacity_min, capacity_max) =
+                    schema.int_storage_capacity(path).unwrap_or((*min, *max));
                 let number = i64::from(*id);
-                if number < *min || number > *max {
+                if number < capacity_min || number > capacity_max {
                     return Err(EditError::InvalidValue {
                         path: path.to_owned(),
-                        reason: format!("reference id {number} is outside {min}..={max}"),
+                        reason: format!(
+                            "reference id {number} is outside the encoding capacity \
+                             {capacity_min}..={capacity_max}"
+                        ),
                     });
                 }
             }
             Ok(())
         }
         Value::Int(number) => {
-            if let FieldType::Int { min, max } = ty
-                && (*number < *min || *number > *max)
-            {
-                return Err(EditError::InvalidValue {
-                    path: path.to_owned(),
-                    reason: format!("value {number} is outside {min}..={max}"),
-                });
+            if let FieldType::Int { min, max } = ty {
+                let (capacity_min, capacity_max) =
+                    schema.int_storage_capacity(path).unwrap_or((*min, *max));
+                if *number < capacity_min || *number > capacity_max {
+                    return Err(EditError::InvalidValue {
+                        path: path.to_owned(),
+                        reason: format!(
+                            "value {number} is outside the encoding capacity \
+                             {capacity_min}..={capacity_max}"
+                        ),
+                    });
+                }
             }
             Ok(())
         }
@@ -786,10 +801,16 @@ fn validate_type(
     match ty {
         FieldType::Int { min, max } => match value {
             Value::Int(number) => {
-                if *number < *min || *number > *max {
+                let (capacity_min, capacity_max) = schema
+                    .int_storage_capacity(path.as_str())
+                    .unwrap_or((*min, *max));
+                if *number < capacity_min || *number > capacity_max {
                     Err(EditError::InvalidValue {
                         path: path.to_string(),
-                        reason: format!("value {number} is outside {min}..={max}"),
+                        reason: format!(
+                            "value {number} is outside the encoding capacity \
+                             {capacity_min}..={capacity_max}"
+                        ),
                     })
                 } else {
                     Ok(())
@@ -904,7 +925,7 @@ fn validate_field_value(
     path: &FieldPath,
 ) -> Result<(), EditError> {
     if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
-        return validate_reference_value(&field.ty, value, path.as_str());
+        return validate_reference_value(schema, &field.ty, value, path.as_str());
     }
     validate_type(schema, &field.ty, value, path)
 }

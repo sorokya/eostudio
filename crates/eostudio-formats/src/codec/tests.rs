@@ -728,6 +728,30 @@ fn item_str_requirement_round_trips_aligned() {
 }
 
 #[test]
+fn semantic_out_of_range_values_round_trip_byte_identically() {
+    // talk.rate is 0..=100 in game but the char encoding holds 0..=252;
+    // a file value outside the game range must still decode and encode.
+    let schema = load_schema("0.3.x", "talk");
+    let mut record = full_record(&schema);
+    record.insert("npc_id".into(), Value::Int(1));
+    record.insert("rate".into(), Value::Int(200));
+    let header = Header::default();
+    let bytes = encode(&schema, "vanilla", &header, &[record]).expect("encode out-of-range rate");
+    let (decoded_header, decoded) = decode(&schema, "vanilla", &bytes).expect("decode");
+    assert_eq!(decoded[0]["rate"], Value::Int(200));
+    assert_eq!(
+        encode(&schema, "vanilla", &decoded_header, &decoded).expect("re-encode"),
+        bytes
+    );
+
+    // A value beyond the encoding capacity is still rejected.
+    let mut too_wide = full_record(&schema);
+    too_wide.insert("rate".into(), Value::Int(253));
+    let error = encode(&schema, "vanilla", &header, &[too_wide]).expect_err("char capacity");
+    assert!(error.to_string().contains("does not fit char"), "{error}");
+}
+
+#[test]
 fn errors_carry_offset_record_and_field_path() {
     let schema = load_schema("0.3.x", "shops");
     let mut record = full_record(&schema);

@@ -609,11 +609,13 @@ help = "How long the player stays drunk: 10 ticks per unit plus a 100-tick base;
 
 # eo-verity server/src/game/Itemvalues.cpp:230-242, 269-279, 202-212;
 # client/game-0.3.29k/Ctrl_inventory.cpp:424-445, Ctrl_tooltip.cpp:166-171.
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "spec2"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 applies = { field = "type", values = ["Teleport", "Armor"] }
 label = "Special 2"
@@ -635,11 +637,13 @@ help = "Which gender can wear this armour: 0 for female, 1 for male. A character
 
 # eo-verity server/src/game/Itemvalues.cpp:230-242;
 # client/game-0.3.29k/Itemvalues.cpp:183.
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "spec3"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 applies = { field = "type", values = ["Teleport"] }
 label = "Special 3"
@@ -655,13 +659,14 @@ help = "Destination Y tile on the target map."
 
 # eo-verity server/src/game/Packets.cpp:3094-3095, 2726-2732;
 # client/game-0.3.29k/Ctrl_inventory.cpp:337-342, Ctrl_tooltip.cpp:376-382.
-# The short encoding can carry 0-64008; validation still caps levels at the
-# project level cap (formulas.toml max_level, default 253).
+# The game level cap is 253 (M4.7 Q1; the exp table overflows past it:
+# eo-verity server/src/game/Gamecontrol.cpp:18-24, docs/milestones/M4.7.md:7-8).
+# The short encoding can carry more, so the game cap 253 is the bound.
 [[fields]]
 name = "level_requirement"
 type = "int"
 min = 0
-max = 64008
+max = 253
 default = 0
 applies = { field = "type", values = ["Teleport", "Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
 label = "Level requirement"
@@ -803,11 +808,13 @@ help = "Element of the item: None (0), Light (1), Dark (2), Earth (3), Wind (4),
 order = 40
 tooltip = true
 
+# eo-verity server/src/game/Gamecontrol.cpp:108-114 caps the element score
+# operands at 100 (docs/combat.md:1281-1283).
 [[fields]]
 name = "element_damage"
 type = "int"
 min = 0
-max = 252
+max = 100
 default = 0
 applies = { field = "type", flag = "equippable" }
 label = "Element damage"

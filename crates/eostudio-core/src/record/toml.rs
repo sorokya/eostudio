@@ -699,9 +699,9 @@ fn parse_field_value(
     if field.reference.is_some() {
         let target = reference_target_from_raw(field, fields, schema, scope_table);
         if let Some(table) = target {
-            return parse_ref_value(field, raw, &table, source, section, path);
+            return parse_ref_value(field, raw, &table, schema, source, section, path);
         }
-        return parse_int_value(field, raw, source, section, path);
+        return parse_int_value(field, raw, schema, source, section, path);
     }
     parse_type_value(&field.ty, raw, schema, source, section, path, warnings)
 }
@@ -710,6 +710,7 @@ fn parse_ref_value(
     field: &Field,
     raw: &TomlValue,
     _table: &str,
+    schema: &Schema,
     source: &str,
     section: Option<&str>,
     path: &str,
@@ -737,20 +738,22 @@ fn parse_ref_value(
             if *number == 0 {
                 Ok(Value::Ref(RefValue::None))
             } else {
-                if let FieldType::Int { min, max } = &field.ty
-                    && (*number < *min || *number > *max)
-                {
-                    return Err(error_at(
-                        source,
-                        section,
-                        last_path_key(path),
-                        path.to_owned(),
-                        RecordTomlErrorKind::OutOfRange {
-                            value: *number,
-                            min: *min,
-                            max: *max,
-                        },
-                    ));
+                if let FieldType::Int { min, max } = &field.ty {
+                    let (storage_min, storage_max) =
+                        schema.int_storage_capacity(path).unwrap_or((*min, *max));
+                    if *number < storage_min || *number > storage_max {
+                        return Err(error_at(
+                            source,
+                            section,
+                            last_path_key(path),
+                            path.to_owned(),
+                            RecordTomlErrorKind::OutOfRange {
+                                value: *number,
+                                min: storage_min,
+                                max: storage_max,
+                            },
+                        ));
+                    }
                 }
                 match u32::try_from(*number) {
                     Ok(id) => Ok(Value::Ref(RefValue::Dangling(id))),
@@ -782,6 +785,7 @@ fn parse_ref_value(
 fn parse_int_value(
     field: &Field,
     raw: &TomlValue,
+    schema: &Schema,
     source: &str,
     section: Option<&str>,
     path: &str,
@@ -798,20 +802,21 @@ fn parse_int_value(
             },
         ));
     };
-    if let FieldType::Int { min, max } = &field.ty
-        && (*number < *min || *number > *max)
-    {
-        return Err(error_at(
-            source,
-            section,
-            last_path_key(path),
-            path.to_owned(),
-            RecordTomlErrorKind::OutOfRange {
-                value: *number,
-                min: *min,
-                max: *max,
-            },
-        ));
+    if let FieldType::Int { min, max } = &field.ty {
+        let (storage_min, storage_max) = schema.int_storage_capacity(path).unwrap_or((*min, *max));
+        if *number < storage_min || *number > storage_max {
+            return Err(error_at(
+                source,
+                section,
+                last_path_key(path),
+                path.to_owned(),
+                RecordTomlErrorKind::OutOfRange {
+                    value: *number,
+                    min: storage_min,
+                    max: storage_max,
+                },
+            ));
+        }
     }
     Ok(Value::Int(*number))
 }
@@ -831,7 +836,9 @@ fn parse_type_value(
             let TomlValue::Integer(number) = raw else {
                 return Err(wrong_type(raw, "integer", source, section, path));
             };
-            if *number < *min || *number > *max {
+            let (storage_min, storage_max) =
+                schema.int_storage_capacity(path).unwrap_or((*min, *max));
+            if *number < storage_min || *number > storage_max {
                 return Err(error_at(
                     source,
                     section,
@@ -839,8 +846,8 @@ fn parse_type_value(
                     path.to_owned(),
                     RecordTomlErrorKind::OutOfRange {
                         value: *number,
-                        min: *min,
-                        max: *max,
+                        min: storage_min,
+                        max: storage_max,
                     },
                 ));
             }
