@@ -1850,6 +1850,16 @@ impl App {
                     record_editor::toggle_used_by(ui, editor);
                 }
             }
+            EditorMsg::ToggleHelp { doc } => {
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    record_editor::toggle_help(ui, editor);
+                }
+            }
             EditorMsg::ShowOnMap {
                 doc,
                 map_path,

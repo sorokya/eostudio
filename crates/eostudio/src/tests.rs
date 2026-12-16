@@ -3578,7 +3578,10 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
         .expect("a test NPC with drops and a unique Go to name filter");
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
 
-    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    // 900x700 leaves the stacked Combat sections scrolled past the viewport,
+    // so focusing the last field exercises reveal-on-focus after the compact
+    // header/help strip (M4.7 W2).
+    let mut h = Harness::<App>::new(900, 700).expect("a GPU adapter");
     assert!(
         h.wait_for_message(Duration::from_secs(30)),
         "project load did not deliver a message"
@@ -13856,4 +13859,700 @@ fn m47_v1_screenshot_tour() {
         tour.skipped.len(),
         M47_V1_TOUR_DIR
     );
+}
+
+// ---------------------------------------------------------------------------
+// M4.7 W2: compact record editors, graphic thumbnails, drops grid, spell stage
+// ---------------------------------------------------------------------------
+
+fn w2_editor(h: &Harness<App>, doc: &DocKey) -> crate::editor::record::RecordEditor {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("record editor")
+        .clone()
+}
+
+#[test]
+fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w2_record_editors: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_w2_record_editors: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-w2");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = m46_item_for_screenshot(&initial);
+    let npc_key = u1_find_npc_with_drops_and_talk(&initial)
+        .or_else(|| npc_with_drops(&initial))
+        .or_else(|| {
+            initial
+                .tables
+                .get("npcs")
+                .and_then(|t| t.keys().next().cloned())
+        })
+        .expect("an NPC");
+    let class_key = m47_v1_sorted_keys(&initial, "classes")
+        .into_iter()
+        .next()
+        .expect("a class");
+    let (shop_key, craft_index) = u1_find_shop_with_trades_and_crafts(&initial)
+        .or_else(|| {
+            initial.tables.get("shops").and_then(|shops| {
+                shops
+                    .iter()
+                    .find(|(_, record)| {
+                        matches!(record.get("crafts"), Some(Value::List(rows)) if !rows.is_empty())
+                    })
+                    .map(|(key, _)| (key.clone(), 0))
+            })
+        })
+        .expect("a shop with crafts");
+    let inn_key = u1_find_inn_with_map(&initial).expect("an inn with a map");
+    let (master_key, master_row) = u1_find_skill_master(&initial).expect("a skill master");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let spell_key = scan_spell_with_effect(&project, &source)
+        .or_else(|| m47_v1_sorted_keys(&project, "spells").into_iter().next())
+        .expect("a spell");
+
+    // 1. Item General/Stats: compact header preview beside the Record group,
+    // fixed-width spin boxes, growing text, inline graphic thumbnail button.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &item_doc, "General");
+    let _ = h.render();
+    let item_editor = w2_editor(&h, &item_doc);
+    let item_violations = item_editor.layout_violations(h.ui(), 4);
+    assert!(
+        item_violations.is_empty(),
+        "item layout violations: {item_violations:#?}"
+    );
+    let item_readability = item_editor.readability_violations(h.ui(), 120);
+    assert!(
+        item_readability.is_empty(),
+        "item readability violations: {item_readability:#?}"
+    );
+    let item_preview = item_editor.preview.as_ref().expect("item preview");
+    let preview_rect = h
+        .widget_rect(item_preview.group())
+        .expect("item preview group");
+    assert!(
+        preview_rect.height <= 130,
+        "item preview is compact: {preview_rect:?}"
+    );
+    let record_rect = h
+        .widget_rect(item_editor.record_group())
+        .expect("item Record group");
+    assert!(
+        record_rect.x >= preview_rect.right(),
+        "item Record group sits beside the preview: {record_rect:?} vs {preview_rect:?}"
+    );
+    // Every numeric spin box in the editor is compact (80..=110 px) and the
+    // text name box still grows wider.
+    let mut saw_spin = false;
+    for (path, binding) in &item_editor.fields {
+        if let FieldBinding::IntSpin { widget } = binding
+            && let Some(rect) = h.widget_rect(*widget)
+        {
+            saw_spin = true;
+            assert!(
+                (80..=110).contains(&rect.width),
+                "item spin {} width {} is compact",
+                path.as_str(),
+                rect.width
+            );
+        }
+    }
+    assert!(saw_spin, "item editor has compact spin boxes");
+    let name_width = match item_editor.fields.get(&FieldPath::new("name")) {
+        Some(FieldBinding::Str { widget }) => h.widget_rect(*widget).expect("name edit").width,
+        other => panic!("item name binding: {other:?}"),
+    };
+    assert!(name_width > 110, "text input still grows: {name_width}");
+    // Inline graphic field: thumbnail + library/resource label, compact spin
+    // beside it, clicking the label opens the existing graphic picker.
+    let graphic_path = FieldPath::new("graphic_id");
+    let graphic_editor = w2_editor(&h, &item_doc);
+    let graphic_button = *graphic_editor
+        .gfx_picker_buttons
+        .get(&graphic_path)
+        .expect("item graphic button");
+    let graphic_caption = h.ui()[graphic_button].caption().to_owned();
+    let graphic_value = match project.tables["items"][&item_key].get("graphic_id") {
+        Some(Value::Int(value)) => *value,
+        _ => 0,
+    };
+    assert!(
+        graphic_caption.contains("Map Items")
+            && graphic_caption.contains(&format!("#{graphic_value}")),
+        "graphic button label: {graphic_caption:?}"
+    );
+    assert!(
+        graphic_editor
+            .gfx_fields
+            .get(&graphic_path)
+            .is_some_and(|gfx| gfx.icon_key.borrow().is_some()),
+        "item graphic field resolves a thumbnail key"
+    );
+    let graphic_spin = match graphic_editor.fields.get(&graphic_path) {
+        Some(FieldBinding::IntSpin { widget }) => *widget,
+        other => panic!("item graphic spin: {other:?}"),
+    };
+    let graphic_spin_rect = h.widget_rect(graphic_spin).expect("graphic spin");
+    let graphic_button_rect = h.widget_rect(graphic_button).expect("graphic button");
+    assert!(graphic_spin_rect.width <= 110);
+    assert!(
+        graphic_button_rect.x >= graphic_spin_rect.right(),
+        "graphic button sits beside the numeric box: {graphic_button_rect:?} vs {graphic_spin_rect:?}"
+    );
+    let _ = graphic_editor;
+    h.click_widget(graphic_button);
+    let _ = h.render();
+    assert!(
+        h.app().gfx_picker.is_some(),
+        "graphic button opens the gfx picker"
+    );
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &item_doc);
+    save_app_screenshot(&mut h, "m47-w2-item-general.png");
+    select_doc_tab(&mut h, &item_doc, "Stats");
+    w2_scroll_top(&mut h, &item_doc);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-w2-item-stats.png");
+
+    // 2. NPC General: compact header/preview, collapsible help strip, compact
+    // left-aligned Used by toggle, and the Drops grid fills the tab with rows.
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &npc_doc, "General");
+    w2_scroll_top(&mut h, &npc_doc);
+    let npc_editor = w2_editor(&h, &npc_doc);
+    let npc_violations = npc_editor.layout_violations(h.ui(), 4);
+    assert!(
+        npc_violations.is_empty(),
+        "NPC layout violations: {npc_violations:#?}"
+    );
+    let npc_readability = npc_editor.readability_violations(h.ui(), 120);
+    assert!(
+        npc_readability.is_empty(),
+        "NPC readability violations: {npc_readability:#?}"
+    );
+    let npc_preview_rect = h
+        .widget_rect(npc_editor.preview.as_ref().expect("NPC preview").group())
+        .expect("NPC preview group");
+    assert!(
+        npc_preview_rect.height <= 130,
+        "NPC preview is compact: {npc_preview_rect:?}"
+    );
+    let npc_record_rect = h
+        .widget_rect(npc_editor.record_group())
+        .expect("NPC Record group");
+    assert!(npc_record_rect.x >= npc_preview_rect.right());
+    let help_rect = h.widget_rect(npc_editor.help_pane).expect("help strip");
+    assert!(
+        help_rect.height <= 36,
+        "help strip is compact: {help_rect:?}"
+    );
+    assert!(
+        h.ui()[npc_editor.help_body_label].is_visible(),
+        "expanded help shows body"
+    );
+    h.click_widget(npc_editor.help_toggle);
+    let _ = h.render();
+    let npc_collapsed = w2_editor(&h, &npc_doc);
+    assert!(!npc_collapsed.help_expanded.get(), "help collapses");
+    let collapsed_rect = h
+        .widget_rect(npc_collapsed.help_pane)
+        .expect("collapsed help strip");
+    assert!(
+        collapsed_rect.height < help_rect.height,
+        "collapsed help strip shrinks"
+    );
+    assert!(
+        !h.ui()[npc_collapsed.help_body_label].is_visible(),
+        "collapsed help hides body"
+    );
+    h.click_widget(npc_collapsed.help_toggle);
+    let _ = h.render();
+    let npc_editor = w2_editor(&h, &npc_doc);
+    assert!(npc_editor.help_expanded.get(), "help expands again");
+    let used_by_button = npc_editor.used_by_button;
+    let used_by_panel = npc_editor.used_by_panel;
+    let used_rect = h.widget_rect(used_by_button).expect("Used by toggle");
+    let panel_rect = h.widget_rect(used_by_panel).expect("Used by panel");
+    assert!(
+        used_rect.width <= 150 && used_rect.right() < panel_rect.right() - 100,
+        "Used by toggle is compact and left-aligned: {used_rect:?} in {panel_rect:?}"
+    );
+    w2_scroll_top(&mut h, &npc_doc);
+    save_app_screenshot(&mut h, "m47-w2-npc-general.png");
+
+    select_doc_tab(&mut h, &npc_doc, "Drops");
+    let _ = h.render();
+    let _ = h.render();
+    let npc_editor = w2_editor(&h, &npc_doc);
+    let drops_grid = npc_editor
+        .grids
+        .get(&FieldPath::new("drops[0].drops"))
+        .expect("drops grid")
+        .grid;
+    let drops_scroll = npc_editor.tab_scroll("Drops").expect("Drops scroll");
+    let grid_rect = h.widget_rect(drops_grid).expect("drops grid visible");
+    let scroll_rect = h.widget_rect(drops_scroll).expect("Drops scroll visible");
+    assert!(h.ui()[drops_grid].rows() > 0, "drops grid has rows");
+    assert!(
+        grid_rect.height >= 72,
+        "drops grid is tall enough to show rows: {grid_rect:?}"
+    );
+    assert!(
+        grid_rect.bottom() <= scroll_rect.bottom(),
+        "drops grid fits in the Drops tab: {grid_rect:?} in {scroll_rect:?}"
+    );
+    assert!(
+        h.ui()[drops_grid].cell(0, 0) != "(empty slot)",
+        "drops grid first row is visible and populated"
+    );
+    save_app_screenshot(&mut h, "m47-w2-npc-drops.png");
+
+    // 3. Spell General: the effect preview uses the iso stage with a standing
+    // target character (skin 0) and the effect layered over it; graphic fields
+    // have inline thumbnails and labels.
+    let spell_doc = DocKey::Record {
+        table: "spells".to_owned(),
+        key: spell_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &spell_doc, "General");
+    w2_scroll_top(&mut h, &spell_doc);
+    let spell_editor = w2_editor(&h, &spell_doc);
+    let spell_preview_rect = h
+        .widget_rect(
+            spell_editor
+                .preview
+                .as_ref()
+                .expect("spell preview")
+                .group(),
+        )
+        .expect("spell preview group");
+    assert!(
+        spell_preview_rect.height <= 130,
+        "spell preview is compact: {spell_preview_rect:?}"
+    );
+    let spell_violations = spell_editor.layout_violations(h.ui(), 4);
+    assert!(
+        spell_violations.is_empty(),
+        "spell layout violations: {spell_violations:#?}"
+    );
+    let spell_readability = spell_editor.readability_violations(h.ui(), 120);
+    assert!(
+        spell_readability.is_empty(),
+        "spell readability violations: {spell_readability:#?}"
+    );
+    let RecordPreview::Spell(spell_preview) = spell_editor.preview.as_ref().expect("spell preview")
+    else {
+        panic!("spell preview");
+    };
+    let spell_scene = h.ui()[spell_preview.viewport].renderer().scene().clone();
+    assert!(
+        !spell_scene.lines.is_empty(),
+        "spell preview has the iso stage grid"
+    );
+    assert!(
+        spell_scene.sprites.iter().any(|sprite| sprite.src.gfx == 3),
+        "spell preview has iso ground tiles"
+    );
+    assert!(
+        spell_scene.sprites.iter().any(|sprite| sprite.src.gfx == 8),
+        "spell preview draws a target character body"
+    );
+    assert!(
+        spell_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 24),
+        "spell preview plays the effect sprites"
+    );
+    let character_index = spell_scene
+        .sprites
+        .iter()
+        .position(|sprite| sprite.src.gfx == 8)
+        .expect("character sprite");
+    let last_effect_index = spell_scene
+        .sprites
+        .iter()
+        .rposition(|sprite| sprite.src.gfx == 24)
+        .expect("effect sprite");
+    assert!(
+        last_effect_index > character_index,
+        "effect layers draw over the target character"
+    );
+    let spell_icon_path = FieldPath::new("icon_id");
+    let spell_icon_button = *spell_editor
+        .gfx_picker_buttons
+        .get(&spell_icon_path)
+        .expect("spell icon button");
+    assert!(
+        h.ui()[spell_icon_button].caption().contains("Spell Icons"),
+        "spell icon label: {:?}",
+        h.ui()[spell_icon_button].caption()
+    );
+    let spell_effect_path = FieldPath::new("graphic_id");
+    let spell_effect_button = *spell_editor
+        .gfx_picker_buttons
+        .get(&spell_effect_path)
+        .expect("spell effect button");
+    assert!(
+        h.ui()[spell_effect_button].caption().contains("Effects"),
+        "spell effect label: {:?}",
+        h.ui()[spell_effect_button].caption()
+    );
+    w2_settle_thumbs(&mut h);
+    save_app_screenshot(&mut h, "m47-w2-spell-general.png");
+
+    // 4. Class: Stat group is a choice of formula stat groups by name.
+    let class_doc = DocKey::Record {
+        table: "classes".to_owned(),
+        key: class_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(class_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let class_editor = w2_editor(&h, &class_doc);
+    let (stat_combo, stat_labels) = match class_editor.fields.get(&FieldPath::new("stat_group")) {
+        Some(FieldBinding::Choice { widget, labels }) => (*widget, labels.clone()),
+        other => panic!("class stat_group is a choice: {other:?}"),
+    };
+    for expected in ["Melee", "Rogue", "Magic", "Archer", "Peasant"] {
+        assert!(
+            stat_labels.iter().any(|label| label == expected),
+            "stat group {expected:?} in {stat_labels:?}"
+        );
+    }
+    save_app_screenshot(&mut h, "m47-w2-class.png");
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: class_doc.clone(),
+        path: FieldPath::new("stat_group"),
+        value: 2,
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[stat_combo].text(), "Magic");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+
+    // 5. Inn: compact numeric boxes and ref link text no longer overlapping
+    // its icon or the grey id.
+    let inn_doc = DocKey::Record {
+        table: "inns".to_owned(),
+        key: inn_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let inn_editor = w2_editor(&h, &inn_doc);
+    let inn_violations = inn_editor.layout_violations(h.ui(), 4);
+    assert!(
+        inn_violations.is_empty(),
+        "inn layout violations: {inn_violations:#?}"
+    );
+    let inn_readability = inn_editor.readability_violations(h.ui(), 120);
+    assert!(
+        inn_readability.is_empty(),
+        "inn readability violations: {inn_readability:#?}"
+    );
+    for (path, binding) in &inn_editor.fields {
+        if let FieldBinding::IntSpin { widget } = binding
+            && let Some(rect) = h.widget_rect(*widget)
+        {
+            assert!(
+                (80..=110).contains(&rect.width),
+                "inn spin {} width {} is compact",
+                path.as_str(),
+                rect.width
+            );
+        }
+    }
+    let FieldBinding::Ref { field: spawn_ref } = inn_editor
+        .fields
+        .get(&FieldPath::new("spawn_map"))
+        .expect("inn spawn map ref")
+        .clone()
+    else {
+        panic!("spawn_map is a ref");
+    };
+    let link_rect = h.widget_rect(spawn_ref.link).expect("spawn map link");
+    assert!(
+        link_rect.width > 40,
+        "ref link has room for icon + text: {link_rect:?}"
+    );
+    if h.ui()[spawn_ref.id].is_visible() {
+        let id_rect = h.widget_rect(spawn_ref.id).expect("ref id visible");
+        let caption = h.ui()[spawn_ref.link].caption().to_owned();
+        let text_width = h.ui().text_size(&caption, false).width;
+        assert!(
+            id_rect.x >= link_rect.x + 21 + text_width,
+            "ref id does not overlap link text: label {link_rect:?}, caption {caption:?} ({text_width}px), id {id_rect:?}"
+        );
+    }
+    w2_scroll_top(&mut h, &inn_doc);
+    save_app_screenshot(&mut h, "m47-w2-inn.png");
+
+    // 6. Shop General after compact numbers and compact Used by toggle.
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &shop_doc, "General");
+    w2_scroll_top(&mut h, &shop_doc);
+    let shop_editor = w2_editor(&h, &shop_doc);
+    let shop_violations = shop_editor.layout_violations(h.ui(), 4);
+    assert!(
+        shop_violations.is_empty(),
+        "shop layout violations: {shop_violations:#?}"
+    );
+    let shop_readability = shop_editor.readability_violations(h.ui(), 120);
+    assert!(
+        shop_readability.is_empty(),
+        "shop readability violations: {shop_readability:#?}"
+    );
+    save_app_screenshot(&mut h, "m47-w2-shop-general.png");
+    let _ = craft_index;
+
+    // 7. Skill master: ref link (Heal Self) has no icon/text overlap; Used by
+    // toggle is compact left-aligned.
+    let master_doc = DocKey::Record {
+        table: "skill_masters".to_owned(),
+        key: master_key.clone(),
+    };
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(master_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    if let Some(skills_grid) = w2_editor(&h, &master_doc)
+        .grids
+        .get(&FieldPath::new("skills"))
+        .map(|grid| grid.grid)
+    {
+        h.ui()[skills_grid].select(Some((master_row, 0)));
+    }
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: master_doc.clone(),
+        path: FieldPath::new("skills"),
+        row: master_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let master_editor = w2_editor(&h, &master_doc);
+    let skill_path = FieldPath::new(format!("skills[{master_row}].skill_id"));
+    if let Some(FieldBinding::Ref { field: skill_ref }) = master_editor.fields.get(&skill_path) {
+        let link_rect = h.widget_rect(skill_ref.link).expect("skill link");
+        assert!(
+            link_rect.width > 40,
+            "skill ref link has room for icon + text: {link_rect:?}"
+        );
+        if h.ui()[skill_ref.id].is_visible() {
+            let id_rect = h.widget_rect(skill_ref.id).expect("skill ref id");
+            let caption = h.ui()[skill_ref.link].caption().to_owned();
+            let text_width = h.ui().text_size(&caption, false).width;
+            assert!(
+                id_rect.x >= link_rect.x + 21 + text_width,
+                "skill ref id does not overlap link text: {link_rect:?}, {caption:?}, {id_rect:?}"
+            );
+        }
+    }
+    let master_used_by = master_editor.used_by_button;
+    let master_used_panel = master_editor.used_by_panel;
+    let master_used_rect = h
+        .widget_rect(master_used_by)
+        .expect("master Used by toggle");
+    let master_panel_rect = h
+        .widget_rect(master_used_panel)
+        .expect("master Used by panel");
+    assert!(
+        master_used_rect.width <= 150 && master_used_rect.right() < master_panel_rect.right() - 100,
+        "skill master Used by toggle is compact: {master_used_rect:?} in {master_panel_rect:?}"
+    );
+    save_app_screenshot(&mut h, "m47-w2-skill-master.png");
+
+    // 8. Ref picker drop-down: icon + name, dimmed key only (no #id), map
+    // rows show the map name.
+    w2_close_all(&mut h);
+    h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Ref(RefMsg::OpenPicker {
+        doc: inn_doc.clone(),
+        path: FieldPath::new("spawn_map"),
+        filter: None,
+    }));
+    let _ = h.render();
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "map ref picker opens");
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("active ref picker")
+        .to_vec();
+    assert!(entries.len() > 1, "picker lists maps");
+    for entry in entries.iter().skip(1) {
+        let key = entry.key.as_ref().expect("picker record key");
+        assert!(
+            !entry.label.starts_with('#')
+                && entry
+                    .detail
+                    .as_deref()
+                    .is_none_or(|detail| !detail.contains('#')),
+            "picker row has no raw #id: {entry:?}"
+        );
+        assert_eq!(
+            entry.detail.as_deref(),
+            Some(key.as_str()),
+            "picker shows the dimmed key detail: {entry:?}"
+        );
+        let map_name = project
+            .maps
+            .get(key)
+            .map(|map| map.header.name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| key.as_str().to_owned());
+        assert_eq!(entry.label, map_name, "map picker row shows the map name");
+    }
+    save_app_screenshot(&mut h, "m47-w2-ref-picker.png");
+    h.send(Msg::Ref(RefMsg::Cancelled));
+    let _ = h.render();
+
+    // 9. 900x700: item and NPC previews stack under the Record group rule.
+    drop(h);
+    set_startup_path_for_test(Some(project_dir.clone()));
+    let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while small.app().open.is_none() {
+        assert!(
+            small.wait_for_message(Duration::from_secs(30)),
+            "small project load did not deliver a message"
+        );
+    }
+    let small_form = small.app().form;
+    small.ui().set_form_size(small_form, 900, 700);
+    let _ = small.render();
+    let _ = small.render();
+    small.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = small.render();
+    let _ = small.render();
+    select_doc_tab(&mut small, &item_doc, "General");
+    w2_settle_thumbs(&mut small);
+    w2_scroll_top(&mut small, &item_doc);
+    let item_small = w2_editor(&small, &item_doc);
+    let small_preview = small
+        .widget_rect(item_small.preview.as_ref().expect("item preview").group())
+        .expect("item preview group visible");
+    let small_record = small
+        .widget_rect(item_small.record_group())
+        .expect("item Record group");
+    assert!(
+        small_record.y >= small_preview.bottom(),
+        "at 900 px the item Record group stacks under the preview: {small_record:?} vs {small_preview:?}"
+    );
+    let small_violations = item_small.layout_violations(small.ui(), 4);
+    assert!(
+        small_violations.is_empty(),
+        "900 item layout violations: {small_violations:#?}"
+    );
+    let small_readability = item_small.readability_violations(small.ui(), 120);
+    assert!(
+        small_readability.is_empty(),
+        "900 item readability violations: {small_readability:#?}"
+    );
+    let _ = small.render();
+    save_app_screenshot(&mut small, "m47-w2-item-900.png");
+    w2_close_all(&mut small);
+    small.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    let _ = small.render();
+    let _ = small.render();
+    select_doc_tab(&mut small, &npc_doc, "General");
+    w2_scroll_top(&mut small, &npc_doc);
+    let npc_small = w2_editor(&small, &npc_doc);
+    let small_npc_preview = small
+        .widget_rect(npc_small.preview.as_ref().expect("NPC preview").group())
+        .expect("NPC preview group visible");
+    let small_npc_record = small
+        .widget_rect(npc_small.record_group())
+        .expect("NPC Record group");
+    assert!(
+        small_npc_record.y >= small_npc_preview.bottom(),
+        "at 900 px the NPC Record group stacks under the preview: {small_npc_record:?} vs {small_npc_preview:?}"
+    );
+    let _ = small.render();
+    save_app_screenshot(&mut small, "m47-w2-npc-900.png");
+    drop(small);
+}
+
+fn w2_settle_thumbs(h: &mut Harness<App>) {
+    for _ in 0..20 {
+        if !h.wait_for_message(Duration::from_millis(30)) {
+            break;
+        }
+    }
+}
+
+fn w2_close_all(h: &mut Harness<App>) {
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+}
+
+fn w2_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
+    if let Some(scroll) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .map(|editor| editor.scroll)
+    {
+        h.ui()[scroll].scroll_to(Point::new(0, 0));
+        let _ = h.render();
+    }
 }

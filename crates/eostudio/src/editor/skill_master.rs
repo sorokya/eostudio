@@ -491,7 +491,8 @@ fn layout_detail_cell(
     let input_width = (width - label_width - DETAIL_LABEL_GAP).max(40);
     match &cell.control {
         DetailControl::Spin(widget) => {
-            ui[*widget].set_bounds(input_x, y, input_width, 21);
+            let spin_width = input_width.min(record::compact_spin_width(&cell.field));
+            ui[*widget].set_bounds(input_x, y, spin_width, 21);
         }
         DetailControl::Ref(field) => {
             let path = FieldPath::new(format!("skills[{selected_row}].{}", cell.field.name));
@@ -554,7 +555,8 @@ pub(crate) fn layout(
     ui[container].set_bounds(0, 0, content_width, container_height);
     if let Some(used_by) = &used_by {
         ui[used_by.panel].set_bounds(record::TAB_MARGIN, footer_y, available_width, footer_height);
-        ui[used_by.button].set_bounds(8, 4, (available_width - 16).max(40), 21);
+        let toggle_width = record::used_by_button_width(ui, used_by.button);
+        ui[used_by.button].set_bounds(8, 4, toggle_width, 21);
         ui[used_by.scroll].set_bounds(8, 30, (available_width - 16).max(40), 104);
     }
     ui[list_group].set_bounds(record::TAB_MARGIN, body_top, left_width, body_height);
@@ -698,7 +700,8 @@ pub(crate) fn layout(
             let input_width = (stat_width - STAT_LABEL_WIDTH - 2).max(36);
             match &cell.control {
                 DetailControl::Spin(widget) => {
-                    ui[*widget].set_bounds(input_x, cell_y, input_width, 21);
+                    let spin_width = input_width.min(record::compact_spin_width(&cell.field));
+                    ui[*widget].set_bounds(input_x, cell_y, spin_width, 21);
                 }
                 DetailControl::Ref(field) => {
                     let path =

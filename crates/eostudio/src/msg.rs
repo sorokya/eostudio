@@ -589,6 +589,8 @@ pub enum EditorMsg {
     FocusChanged { new: Option<WidgetId> },
     /// Show or hide the bottom "Used by" section.
     ToggleUsedBy { doc: DocKey },
+    /// Collapse or expand the compact bottom help strip.
+    ToggleHelp { doc: DocKey },
     /// Open the map a coordinate field belongs to, centred on (x, y).
     ShowOnMap {
         doc: DocKey,
