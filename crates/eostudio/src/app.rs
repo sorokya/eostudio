@@ -574,6 +574,15 @@ impl App {
                 _ => {}
             }
         }
+        if matches!(action, ViewMsg::ToggleMapGrid | ViewMsg::ToggleMapSpecs)
+            && let Some(view) = self
+                .documents
+                .get(index)
+                .and_then(|document| document.map.as_ref())
+                .map(map_doc::view_state)
+        {
+            self.apply_map_view_change(ui, view);
+        }
         self.refresh_commands(ui);
     }
 
@@ -1901,8 +1910,17 @@ impl App {
         };
         let doc_key = DocKey::Map(key.clone());
         let title = document_title(Some(&open.project), &doc_key);
-        let (panel, map_doc) =
-            map_doc::build_map_document(ui, self.dock, key, &open.project, source, tile, tile);
+        let initial_view = self.settings.map_view.clone();
+        let (panel, map_doc) = map_doc::build_map_document(
+            ui,
+            self.dock,
+            key,
+            &open.project,
+            source,
+            tile,
+            tile,
+            &initial_view,
+        );
         self.documents.push(Document::new(
             doc_key.clone(),
             panel,
@@ -1981,6 +1999,14 @@ impl App {
             }
             _ => {}
         }
+        let view_changed = matches!(
+            &message,
+            MapMsg::ToggleLayer { .. }
+                | MapMsg::ToggleOverlays { .. }
+                | MapMsg::ToggleAnimate { .. }
+                | MapMsg::ToggleGrid { .. }
+                | MapMsg::ToggleSpecs { .. }
+        );
         let doc = match &message {
             MapMsg::Mouse { doc, .. }
             | MapMsg::Key { doc, .. }
@@ -2296,6 +2322,15 @@ impl App {
                 None
             }
         };
+        if view_changed
+            && let Some(view) = self
+                .documents
+                .get(index)
+                .and_then(|document| document.map.as_ref())
+                .map(map_doc::view_state)
+        {
+            self.apply_map_view_change(ui, view);
+        }
         if let Some(tile) = activation {
             self.activate_map_tile(ui, &map_key, tile);
         }
@@ -2364,6 +2399,33 @@ impl App {
     fn persist_layout(&mut self, ui: &mut Ui<Msg>) {
         if let Some(text) = ui.save_dock_layout(self.dock) {
             self.settings.dock_layout = Some(text);
+        }
+        self.save_settings(ui);
+    }
+
+    /// Applies changed map view toggles to every open map document and saves
+    /// them in the user settings so new and navigated maps inherit them.
+    fn apply_map_view_change(&mut self, ui: &mut Ui<Msg>, view: map_doc::MapViewState) {
+        self.settings.map_view = view.clone();
+        {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            for document in &mut self.documents {
+                let DocKey::Map(key) = &document.key else {
+                    continue;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    continue;
+                };
+                let Some(map) = open.project.maps.get(key) else {
+                    continue;
+                };
+                map_doc::apply_view_state(ui, state, map, &open.project, source, &view);
+            }
         }
         self.save_settings(ui);
     }

@@ -1499,9 +1499,17 @@ fn recent_projects_are_capped_and_persist() {
     );
 
     settings.dock_layout = Some("(panels: [])".to_owned());
+    settings.map_view.show_iso_grid = true;
+    settings.map_view.show_specs = true;
+    settings.map_view.layers[3] = false;
+    settings.map_view.show_npcs = false;
     settings.save().expect("save settings");
     let loaded = Settings::load();
     assert_eq!(loaded, settings);
+    assert!(loaded.map_view.show_iso_grid);
+    assert!(loaded.map_view.show_specs);
+    assert!(!loaded.map_view.layers[3]);
+    assert!(!loaded.map_view.show_npcs);
 }
 
 fn import_test_project_with_client(
@@ -7338,4 +7346,307 @@ fn f7a_tree_tooltip_survives_edits_and_undo() {
         h.ui().tooltip_text(),
         Some(after_undo.lines().join("\n").as_str())
     );
+}
+
+// ---------------------------------------------------------------------------
+// M4.6 T1: persistent map view toggles and type-aware tooltips
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m46_map_view_toggles_persist_across_maps_and_settings() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M4.6 map view test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M4.6 map view test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-map-view");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let (source_key, warp_tile, dest_key, _) =
+        find_visible_warp(&project).expect("a warp with an existing destination");
+    assert_ne!(source_key, dest_key, "warp test needs another map");
+
+    let source_doc = DocKey::Map(source_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
+    h.render();
+    let source_index = doc_index(&h, &source_doc);
+    let (grid_button, specs_button) = {
+        let map = h.app().documents[source_index]
+            .map
+            .as_ref()
+            .expect("source map state");
+        (map.grid_button, map.specs_button)
+    };
+    h.click_widget(grid_button);
+    h.click_widget(specs_button);
+    h.render();
+    {
+        let map = h.app().documents[source_index]
+            .map
+            .as_ref()
+            .expect("source map state");
+        assert!(map.show_iso_grid, "grid toggle enabled");
+        assert!(map.show_specs, "specs toggle enabled");
+    }
+    let saved = Settings::load();
+    assert!(
+        saved.map_view.show_iso_grid,
+        "grid toggle saved to the user settings"
+    );
+    assert!(
+        saved.map_view.show_specs,
+        "specs toggle saved to the user settings"
+    );
+    save_app_screenshot(&mut h, "m46-t1-map-toggles.png");
+
+    // Following a warp opens the destination map with both toggles still on.
+    let (viewport, screen_point) = {
+        let map = h.app().documents[source_index]
+            .map
+            .as_ref()
+            .expect("source map state");
+        (map.viewport, map.tile_screen_point(warp_tile))
+    };
+    let rect = h.widget_rect(viewport).expect("map viewport visible");
+    let warp_click = Point::new(rect.x + screen_point.0, rect.y + screen_point.1);
+    assert!(
+        warp_click.x >= rect.x
+            && warp_click.x < rect.right()
+            && warp_click.y >= rect.y
+            && warp_click.y < rect.bottom(),
+        "warp tile is visible in the viewport: {screen_point:?} in {rect:?}"
+    );
+    h.double_click(warp_click);
+    let dest_doc = DocKey::Map(dest_key.clone());
+    let dest_index = doc_index(&h, &dest_doc);
+    {
+        let map = h.app().documents[dest_index]
+            .map
+            .as_ref()
+            .expect("destination map state");
+        assert!(
+            map.show_iso_grid,
+            "grid toggle persists after warp navigation"
+        );
+        assert!(
+            map.show_specs,
+            "specs toggle persists after warp navigation"
+        );
+    }
+
+    // Opening a third map from the Project tree also inherits both toggles.
+    let third_key = project
+        .maps
+        .keys()
+        .find(|key| **key != source_key && **key != dest_key)
+        .cloned()
+        .expect("a third map");
+    let third_doc = DocKey::Map(third_key.clone());
+    let tree = h.app().project_tree;
+    let maps_root = h.ui()[tree].find("table:maps").expect("Maps root");
+    h.send(Msg::Tree(TreeMsg::Expand(maps_root)));
+    let map_node = h.ui()[tree]
+        .find(&format!("map:{}", third_key.as_str()))
+        .expect("third map tree node");
+    h.send(Msg::Tree(TreeMsg::Activate(map_node)));
+    let third_index = doc_index(&h, &third_doc);
+    let third_map = h.app().documents[third_index]
+        .map
+        .as_ref()
+        .expect("third map state");
+    assert!(
+        third_map.show_iso_grid,
+        "grid toggle persists on a map opened from the tree"
+    );
+    assert!(
+        third_map.show_specs,
+        "specs toggle persists on a map opened from the tree"
+    );
+
+    // Changing the toggle in the third map updates the other open map too.
+    let third_grid = third_map.grid_button;
+    h.click_widget(third_grid);
+    assert!(
+        !h.app().documents[third_index]
+            .map
+            .as_ref()
+            .expect("third map state")
+            .show_iso_grid
+    );
+    assert!(
+        !h.app().documents[dest_index]
+            .map
+            .as_ref()
+            .expect("destination map state")
+            .show_iso_grid,
+        "other open map views follow the app-wide toggle"
+    );
+    assert!(
+        h.app().documents[dest_index]
+            .map
+            .as_ref()
+            .expect("destination map state")
+            .show_specs,
+        "specs toggle stays on in other open map views"
+    );
+    let saved = Settings::load();
+    assert!(!saved.map_view.show_iso_grid);
+    assert!(saved.map_view.show_specs);
+}
+
+fn m46_find_shop_npc(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let mut keys: Vec<&Key> = npcs.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &npcs[key];
+        if !matches!(record.get("type"), Some(Value::Enum(value)) if value == "Shop") {
+            continue;
+        }
+        if let Some(Value::Ref(RefValue::Key(shop_key))) = record.get("behavior_id")
+            && project
+                .tables
+                .get("shops")
+                .is_some_and(|shops| shops.contains_key(shop_key))
+        {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+fn m46_find_monster_with_drops(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let drops = project.attached.get("drops")?;
+    let mut keys: Vec<&Key> = npcs.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let record = &npcs[key];
+        let combat = matches!(
+            record.get("type"),
+            Some(Value::Enum(value))
+                if matches!(
+                    value.as_str(),
+                    "Passive" | "Aggressive" | "Reserved3" | "Reserved4" | "Reserved5"
+                )
+        );
+        if !combat {
+            continue;
+        }
+        let has_drops = drops.get(key).into_iter().flatten().any(
+            |record| matches!(record.get("drops"), Some(Value::List(rows)) if !rows.is_empty()),
+        );
+        if has_drops {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+fn m46_find_heal_spell(project: &Project) -> Option<Key> {
+    let spells = project.tables.get("spells")?;
+    let mut keys: Vec<&Key> = spells.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    keys.into_iter()
+        .find(|key| {
+            let record = &spells[*key];
+            matches!(record.get("type"), Some(Value::Enum(value)) if value == "Heal")
+                && matches!(record.get("hp_heal"), Some(Value::Int(value)) if *value > 0)
+        })
+        .cloned()
+}
+
+fn m46_show_tooltip(
+    h: &mut Harness<App>,
+    project: &Project,
+    table: &str,
+    key: &Key,
+) -> Vec<String> {
+    let (node, point) = f7_hover_tree_record(h, project, table, key);
+    let tip = h
+        .app()
+        .tree
+        .tooltip_for_node(node)
+        .expect("tree tooltip content");
+    let lines = tip.lines().to_vec();
+    h.pointer_move(point);
+    h.run_timers_after(Duration::from_millis(700));
+    assert!(h.ui().has_tooltip(), "tooltip shown for {table}/{key}");
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(lines.join("\n").as_str()),
+        "hovered tooltip text for {table}/{key}"
+    );
+    lines
+}
+
+#[test]
+fn m46_tooltip_type_aware_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M4.6 tooltip test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M4.6 tooltip test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-tooltips");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = (*h.app().open.as_ref().unwrap().project).clone();
+
+    let shop_key = m46_find_shop_npc(&project).expect("a shopkeeper NPC");
+    let shop_lines = m46_show_tooltip(&mut h, &project, "npcs", &shop_key);
+    let shop_text = shop_lines.join("\n");
+    assert!(shop_text.contains("Type: Shop"), "{shop_text}");
+    assert!(shop_text.contains("Shop:"), "{shop_text}");
+    assert!(shop_text.contains("Trades:"), "{shop_text}");
+    assert!(!shop_text.contains("Drops"), "{shop_text}");
+    assert!(!shop_text.contains("Damage"), "{shop_text}");
+    h.render();
+    save_app_screenshot(&mut h, "m46-t1-tooltip-shopkeeper.png");
+    h.pointer_leave();
+
+    let monster_key = m46_find_monster_with_drops(&project).expect("a monster NPC with drops");
+    let monster_lines = m46_show_tooltip(&mut h, &project, "npcs", &monster_key);
+    let monster_text = monster_lines.join("\n");
+    assert!(monster_text.contains("Drops:"), "{monster_text}");
+    assert!(monster_text.contains("Damage:"), "{monster_text}");
+    assert!(!monster_text.contains("Shop:"), "{monster_text}");
+    h.render();
+    save_app_screenshot(&mut h, "m46-t1-tooltip-monster.png");
+    h.pointer_leave();
+
+    let heal_key = m46_find_heal_spell(&project).expect("a heal spell");
+    let heal_lines = m46_show_tooltip(&mut h, &project, "spells", &heal_key);
+    let heal_text = heal_lines.join("\n");
+    assert!(heal_text.contains("Type: Heal"), "{heal_text}");
+    assert!(heal_text.contains("Heals:"), "{heal_text}");
+    assert!(!heal_text.contains("Damage"), "{heal_text}");
+    assert!(!heal_text.contains("Attack"), "{heal_text}");
+    h.render();
+    save_app_screenshot(&mut h, "m46-t1-tooltip-heal-spell.png");
+    h.pointer_leave();
 }

@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::map_doc::MapViewState;
+
 /// Maximum number of recent projects remembered.
 pub const RECENT_LIMIT: usize = 8;
 
@@ -21,6 +23,10 @@ pub struct Settings {
     /// The dock host's saved layout as RON text (`DockLayout::save`).
     #[serde(default)]
     pub dock_layout: Option<String>,
+    /// App-wide map viewer toggles (grid, specs, overlays, layer groups,
+    /// animation), shared across maps and sessions.
+    #[serde(default)]
+    pub map_view: MapViewState,
 }
 
 impl Settings {

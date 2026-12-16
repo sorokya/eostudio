@@ -9,6 +9,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use bevel::{
     Align, Bevel, Button, Color, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
     MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Size, StatusBar, StatusPanel,
@@ -49,7 +51,39 @@ pub const FAST_PAN_MULTIPLIER: i32 = 4;
 /// lines for one physical notch, so one notch scrolls 48 px).
 pub const WHEEL_PAN_PX: i32 = 16;
 
-/// The README/task layer groups offered as toolbar toggles.
+/// App-wide map view toggles. These are shared by every open map document
+/// (opening or navigating to a map keeps the current toggles) and persisted
+/// in the user settings file; pan position and zoom remain per document.
+///
+/// `layers` is in the renderer's `LAYER_*` order. `show_npcs` and `show_items`
+/// are separate layer-group toggles (`LayerGroup::Npcs` / `Items`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapViewState {
+    pub layers: [bool; 9],
+    pub show_editor_overlays: bool,
+    pub show_specs: bool,
+    pub show_iso_grid: bool,
+    pub show_npcs: bool,
+    pub show_items: bool,
+    pub animate: bool,
+}
+
+impl Default for MapViewState {
+    fn default() -> Self {
+        Self {
+            layers: [true; 9],
+            show_editor_overlays: true,
+            show_specs: false,
+            show_iso_grid: false,
+            show_npcs: true,
+            show_items: true,
+            animate: true,
+        }
+    }
+}
+
+/// The layer groups offered as toolbar toggles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayerGroup {
     Ground,
@@ -1065,6 +1099,7 @@ pub fn build_map_document(
     source: &AppBitmapSource,
     initial_center: Option<(i32, i32)>,
     highlight: Option<(i32, i32)>,
+    view: &MapViewState,
 ) -> (Handle<DockPanel>, MapDocument) {
     let map = project.maps.get(key);
     let name = map
@@ -1362,13 +1397,13 @@ pub fn build_map_document(
         center,
         zoom,
         viewport_size,
-        layers: [true; 9],
-        show_editor_overlays: true,
-        show_specs: false,
-        show_iso_grid: false,
-        show_npcs: true,
-        show_items: true,
-        animate: true,
+        layers: view.layers,
+        show_editor_overlays: view.show_editor_overlays,
+        show_specs: view.show_specs,
+        show_iso_grid: view.show_iso_grid,
+        show_npcs: view.show_npcs,
+        show_items: view.show_items,
+        animate: view.animate,
         clock: Clock::default(),
         highlight,
         highlight_token: if highlight_present { 1 } else { 0 },
@@ -1400,6 +1435,43 @@ pub fn build_map_document(
     }
     sync_controls(ui, &document);
     (panel, document)
+}
+
+/// Captures a document's current view toggles.
+pub fn view_state(doc: &MapDocument) -> MapViewState {
+    MapViewState {
+        layers: doc.layers,
+        show_editor_overlays: doc.show_editor_overlays,
+        show_specs: doc.show_specs,
+        show_iso_grid: doc.show_iso_grid,
+        show_npcs: doc.show_npcs,
+        show_items: doc.show_items,
+        animate: doc.animate,
+    }
+}
+
+/// Applies app-wide view toggles to a map document, rebuilding its scene and
+/// syncing its toolbar and legend when anything changed.
+pub fn apply_view_state(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    view: &MapViewState,
+) {
+    if &view_state(doc) == view {
+        return;
+    }
+    doc.layers = view.layers;
+    doc.show_editor_overlays = view.show_editor_overlays;
+    doc.show_specs = view.show_specs;
+    doc.show_iso_grid = view.show_iso_grid;
+    doc.show_npcs = view.show_npcs;
+    doc.show_items = view.show_items;
+    doc.animate = view.animate;
+    sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
 }
 
 /// Sets or clears the brief destination-tile highlight, managing its one-shot timer.
