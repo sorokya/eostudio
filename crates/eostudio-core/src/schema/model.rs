@@ -178,6 +178,10 @@ pub enum Role {
     BehaviorId,
     ItemType,
     EquipSlot,
+    /// Equipment doll graphic (raw EIF `spec_value`, EO Studio `spec1`),
+    /// used on the actor instead of the record icon (`docs/rendering/actors.md`
+    /// §0.2, `K/Itemvalues.cpp:181`, `S/Packets.cpp:8486,8564,8642,8668,8694`).
+    DollGraphic,
     Owner,
     /// The field holds the record's own numeric id (for example a shop's
     /// behaviour id). Such a field is omitted from record TOML; the id lock
@@ -236,6 +240,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "behavior_id",
     "item_type",
     "equip_slot",
+    "doll_graphic",
     "owner",
     "id",
     "drop_rate",
@@ -258,6 +263,7 @@ impl Role {
             "behavior_id" => Some(Self::BehaviorId),
             "item_type" => Some(Self::ItemType),
             "equip_slot" => Some(Self::EquipSlot),
+            "doll_graphic" => Some(Self::DollGraphic),
             "owner" => Some(Self::Owner),
             "id" => Some(Self::Id),
             "drop_rate" => Some(Self::DropRate),
@@ -288,6 +294,7 @@ impl fmt::Display for Role {
             Self::BehaviorId => f.write_str("behavior_id"),
             Self::ItemType => f.write_str("item_type"),
             Self::EquipSlot => f.write_str("equip_slot"),
+            Self::DollGraphic => f.write_str("doll_graphic"),
             Self::Owner => f.write_str("owner"),
             Self::Id => f.write_str("id"),
             Self::DropRate => f.write_str("drop_rate"),

@@ -66,6 +66,10 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
   (for example `graphic:gfx023`).
 - `ref` — marks a reference field (the target table is in `ref`).
 - `npc_type`, `behavior_id`, `item_type`, `equip_slot`.
+- `doll_graphic` — the equipment doll graphic used to draw an equipped item
+  on an actor (EIF `spec_value`, EO Studio `spec1`; `docs/rendering/actors.md`
+  §0.2, `K/Itemvalues.cpp:181`). It is distinct from `graphic` (the record
+  icon/ground graphic).
 - `owner` — the field holding an attached record's owning id.
 - `drop_rate` — a drop chance in 1/64000 units, used by validation to sum an
   NPC's drop rates against the 64000 roll.

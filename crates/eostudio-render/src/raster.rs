@@ -115,6 +115,16 @@ fn draw_sprite(
     let src_pixels = &src_image.pixels;
     let dst_stride = image.row_stride();
     let blend = sprite.blend;
+    // The hat layers are pixel-keyed on the source bitmap's (1, 32) pixel
+    // (`docs/rendering/actors.md` §0.1, `K/Gfx_player.cpp:123-159`,
+    // `K/Gfxtransfers.cpp:49-59`).
+    let key = match blend {
+        Blend::PixelKeyed if src_w > 1 && src_h > 32 => {
+            let at = ((32 * src_w as usize) + 1) * 4;
+            [src_pixels[at], src_pixels[at + 1], src_pixels[at + 2]]
+        }
+        Blend::PixelKeyed | Blend::Keyed | Blend::Alpha(_) | Blend::Half => [0, 0, 0],
+    };
 
     let mut dy = dy_start;
     while dy < dy_end {
@@ -143,9 +153,10 @@ fn draw_sprite(
             let s0 = src_pixels[src_at];
             let s1 = src_pixels[src_at + 1];
             let s2 = src_pixels[src_at + 2];
-            if s0 == 0 && s1 == 0 && s2 == 0 {
-                // Pure black is the colour key in every blend mode
-                // (`Gfx_alpha.cpp:2904,3174`, `map.md` §5.1).
+            if s0 == key[0] && s1 == key[1] && s2 == key[2] {
+                // Pure black is the colour key in the normal blend modes
+                // (`Gfx_alpha.cpp:2904,3174`, `map.md` §5.1); `PixelKeyed`
+                // skips the source (1, 32) colour instead.
                 dx += 1;
                 continue;
             }
@@ -175,7 +186,7 @@ fn draw_sprite(
 #[inline]
 fn apply_pixel(dst: &mut [u8], src: [u8; 3], blend: Blend) {
     match blend {
-        Blend::Keyed => {
+        Blend::Keyed | Blend::PixelKeyed => {
             dst[0] = src[0];
             dst[1] = src[1];
             dst[2] = src[2];
