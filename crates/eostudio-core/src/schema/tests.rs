@@ -2244,6 +2244,27 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
                 ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m47", "talk"),
                 other => panic!("missing m47 snapshot for {other:?}"),
             };
+            let m49h = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m49h", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m49h", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "m49h", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "m49h", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "m49h", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "m49h", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "m49h", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "m49h", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "m49h", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "m49h", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "m49h", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "m49h", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "m49h", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "m49h", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "m49h", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "m49h", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "m49h", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m49h", "talk"),
+                other => panic!("missing m49h snapshot for {other:?}"),
+            };
             let m48 = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m48", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m48", "npcs"),
@@ -2270,6 +2291,19 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
                 Some(source),
                 "{preset} {table} m47 snapshot upgrades to the current preset"
             );
+            if m49h == source {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m49h),
+                    None,
+                    "{preset} {table} unchanged m49h snapshot equals the current preset"
+                );
+            } else {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m49h).as_deref(),
+                    Some(source),
+                    "{preset} {table} m49h snapshot upgrades to the current preset"
+                );
+            }
             if m48 == source {
                 assert_eq!(
                     super::presets::upgrade_unmodified_schema(preset, table, m48),
@@ -2676,4 +2710,86 @@ fn schema_canonical_toml_round_trips_presets_and_docs_example() {
     let reparsed = Schema::parse("shops.toml", &canonical, KNOWN_TABLES).expect("canonical shops");
     assert_eq!(reparsed.to_toml(), canonical);
     assert_eq!(normalized(reparsed), normalized(shops));
+}
+
+#[test]
+fn master_detail_hints_and_new_roles_parse_and_round_trip() {
+    let source = r#"
+table = "skill_masters"
+
+[groups.Skills]
+help = "List help."
+detail_label = "Skill requirements"
+detail_help = "What the selected row needs."
+
+[[fields]]
+name = "skills"
+type = "list"
+min_items = 2
+max_items = 2
+label = "Skills"
+widget = "master_detail"
+columns = ["skill_id", "price"]
+group = "Skills"
+of = { type = "struct", fields = [
+  { name = "skill_id", type = "int", min = 0, max = 100, roles = ["ref"], ref = "spells", label = "Spell", short_label = "Spell name" },
+  { name = "price", type = "int", min = 0, max = 100, label = "Price" },
+  { name = "amount", type = "int", min = 0, max = 100, roles = ["amount"], label = "Amount" },
+  { name = "rate", type = "int", min = 0, max = 100, roles = ["talk_rate"], label = "Rate" },
+  { name = "group", type = "int", min = 0, max = 100, roles = ["stat_group"], label = "Group" },
+] }
+
+[[layouts.vanilla.items]]
+field = "skills"
+encoding = "array"
+count = 2
+items = [
+  { field = "skill_id", encoding = "char" },
+  { field = "price", encoding = "char" },
+]
+"#;
+    let schema = Schema::parse(
+        "schema/skill_masters.toml",
+        source,
+        &["skill_masters", "spells"],
+    )
+    .expect("schema parses");
+    let skills = schema.field("skills").expect("skills");
+    assert_eq!(skills.hints.widget.as_deref(), Some("master_detail"));
+    assert_eq!(skills.hints.columns, vec!["skill_id", "price"]);
+    let group = schema.group("Skills").expect("Skills group");
+    assert_eq!(group.detail_label.as_deref(), Some("Skill requirements"));
+    assert_eq!(
+        group.detail_help.as_deref(),
+        Some("What the selected row needs.")
+    );
+    let FieldType::Struct(fields) = (match &skills.ty {
+        FieldType::List { item, .. } => item.as_ref(),
+        _ => panic!("list"),
+    }) else {
+        panic!("struct");
+    };
+    assert_eq!(fields[0].hints.short_label.as_deref(), Some("Spell name"));
+    assert!(fields[2].role(&Role::Amount));
+    assert!(fields[3].role(&Role::TalkRate));
+    assert!(fields[4].role(&Role::StatGroup));
+    let written = schema.to_toml();
+    assert!(written.contains("widget = \"master_detail\""));
+    assert!(written.contains("columns = [\"skill_id\", \"price\"]"));
+    assert!(written.contains("short_label = \"Spell name\""));
+    assert!(written.contains("detail_label = \"Skill requirements\""));
+    assert!(written.contains("detail_help = \"What the selected row needs.\""));
+    let reparsed = Schema::parse(
+        "schema/skill_masters.toml",
+        &written,
+        &["skill_masters", "spells"],
+    )
+    .expect("round trip parses");
+    assert_eq!(written, reparsed.to_toml());
+    assert_eq!(
+        reparsed
+            .group("Skills")
+            .and_then(|group| group.detail_label.clone()),
+        Some("Skill requirements".to_owned())
+    );
 }

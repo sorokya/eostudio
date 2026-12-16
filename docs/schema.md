@@ -90,8 +90,10 @@ Each `[[fields]]` table has:
 | `roles` | Optional list of roles connecting the field to app features. |
 | `ref` | Optional reference target: `"<table>"` or polymorphic `{ by = "<field>", map = { "<EnumValue>" = "<table>", ... } }`. |
 | `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor page, help text, display order, unit). `tab` names the editor page; `group` names the titled section (group box) inside that page, and fields in a page's small sections flow into two columns where width allows. The special `tab = "Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their section. On a list field, `help` is shown as the explanation above the grid and as the empty-state description; `tab` names the list's own page. Help text explains the field's in-game behaviour and never cites source files or line numbers; citations belong in TOML `#` comments. |
-| `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. `"choice"` draws an `int` field as a drop-down over `labels`; label index equals the stored value, and a value above the last label index shows the last label plus a note and is preserved until the user picks another value. |
+| `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. `"choice"` draws an `int` field as a drop-down over `labels`; label index equals the stored value, and a value above the last label index shows the last label plus a note and is preserved until the user picks another value. `"master_detail"` on a list-of-structs field draws a table of chosen columns on the left and a generated form for the selected row on the right: see [Master-detail lists](#master-detail-lists). |
 | `labels` | Optional labels for an `int` field with `widget = "choice"`, e.g. `["None", "Boss", "Boss (second rank icon)"]`. |
+| `short_label` | Optional short caption for a table column (for example `Lvl`); falls back to `label`. |
+| `columns` | Optional names of the struct fields shown as table columns in a `widget = "master_detail"` list, in order. Empty shows every visible struct field. |
 | `applies` | Optional condition `{ field = "<field>", values = [...] }` or `{ field = "<field>", flag = "<flag>" }`; when it does not match the record, the field is disabled in the editor and its value is kept. A field without `applies` is used by every record. |
 | `cases` | Optional array of `[[fields.cases]]` presentation overrides; the first matching case wins. See below. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
@@ -145,8 +147,11 @@ applies = { field = "type", values = ["Passive", "Aggressive"] }
   not set is inherited. Cases never change the stored value or its encoding.
   When a case sets `widget = "choice"`, the choice widget is used instead of
   any reference picker.
-- `[groups.<Name>]` supplies inline section `help` and an optional `applies`
-  condition. `Schema::group(name)` returns its `GroupHints`.
+- `[groups.<Name>]` supplies inline section `help`, an optional `applies`
+  condition, and for a `widget = "master_detail"` list in that group the
+  `detail_label` (detail form title; falls back to the list field `label`) and
+  `detail_help` (inline help above the detail form; falls back to the list
+  field `help`). `Schema::group(name)` returns its `GroupHints`.
 - Helpers on the parsed model: `Condition::matches(&value)` tells whether a
   record value matches a condition; `Field::applies_to(&record)` evaluates the
   field's `applies`; `Field::presentation_for(&record)` returns the resolved
@@ -181,12 +186,20 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
 - `owner` — the field holding an attached record's owning id.
 - `drop_rate` — a drop chance in 1/64000 units, used by validation to sum an
   NPC's drop rates against the 64000 roll.
+- `talk_rate` — an NPC talk-line chance percentage (0–100), shown with a live
+  percentage hint.
+- `amount` — the quantity column of a list-of-structs row, used by nested-list
+  summary cells.
+- `stat_group` — a class's combat stat group selector.
 - `id` — the field holds the record's own numeric id (shop, skill master and inn
   behaviour ids). At most one per table, must be an `int`, and is not allowed in
   attached tables. Such a field is omitted from record TOML; the id lock supplies
   it on export and the importer seeds the lock from it.
 - `stats.str`, `stats.intl`, `stats.wis`, `stats.agi`, `stats.con`,
-  `stats.cha`.
+  `stats.cha` — a character stat field. The item/class combat simulator reads
+  these six stats through their roles and ignores extra schema fields; skill
+  master stat-requirement rows also carry these roles for the compact
+  `Requires` summary column.
 
 Any other role string is an `unknown_role` validation error.
 
@@ -211,6 +224,49 @@ caption carries the reference count), never a tab.
 A list with `min_items == max_items` (for example shop craft `ingredients`,
 four slots) is fixed-size: the editor shows no Add/Remove/Up/Down buttons and
 empty slots read `(empty slot)`.
+
+### Master-detail lists
+
+A list-of-structs field with `widget = "master_detail"` uses the generic
+master-detail presentation instead of a plain row grid:
+
+```toml
+[groups.Skills]
+help = "Spells this trainer teaches; each row sets its own price and requirements."
+detail_label = "Skill requirements"
+detail_help = "What a character needs before this master will teach the selected skill."
+
+[[fields]]
+name = "skills"
+type = "list"
+label = "Skills"
+widget = "master_detail"
+columns = ["skill_id", "level_requirement", "class_requirement", "price"]
+# ...
+```
+
+- The left group is titled with the list field's `label` and shows the table of
+  chosen `columns` (each a struct field name; a field's `short_label` overrides
+  its caption). Reference columns show the target icon and name and support the
+  normal in-cell reference picking (double-click, F2, Alt+Down, typing or the
+  drop button). Add/Remove/Up/Down are shown unless the list has fixed bounds.
+- The right group title comes from the list field's `[groups.<group>]`
+  `detail_label` (falling back to the field `label`) and its help strip from
+  `detail_help`/`help`. The detail form is generated from the schema with the
+  normal field widgets (spin boxes with encoding ranges, text with max length,
+  choice/checkbox widgets, reference pickers, unit labels, help strip,
+  `applies`/`cases`). It shows every visible non-reserved struct field except
+  the first table column (the row's identity, already shown in the table).
+- Computed columns are appended generically: `Requires` with a short non-zero
+  `stats.*` summary when the struct has stat-role fields, and `Req.` counting
+  non-zero slots when the struct has a fixed-count list of primitive references.
+- A fixed-count list (`min_items == max_items`) of primitive references inside
+  the struct (for example four `ref = "spells"` slots) is edited through a
+  compact `Label… (N)` button that opens the generic slot modal; OK applies all
+  slots as one undoable composite edit.
+- Nothing in the presentation is specific to a table or field name: a shop's
+  `trades` list can use the same hint and gets the same table, detail form,
+  extra-field widgets and undo behaviour.
 
 ### References
 
@@ -592,8 +648,8 @@ contain the same nine tables in canonical order: `items`, `npcs`, `spells`,
 and `group` hints group the editors into pages and sections (items: General with
 General/Requirements/Equipment sections and Stats; NPCs: General, Combat, Drops,
 Talk; spells: General with effect sections and Combat; shops: General, Trades,
-Crafts; classes and inns: one untabbed page; skill masters: master-detail with
-the required-spells modal), and every list field carries a designer-facing
+Crafts; classes and inns: one untabbed page; skill masters: the generic
+master-detail list editor with its required-spells slot modal), and every list field carries a designer-facing
 `help` explanation. Every table
 has the `vanilla` layout; `shops`, `skill_masters`, `drops`, `inns` and `talk`
 also have the `deep` layout. `drops` and `talk` set `attach_to = "npcs"`.
@@ -602,11 +658,11 @@ Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
 Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m48/`,
-`presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
-upgraded to the current preset source on load by
-`presets::upgrade_unmodified_schema`; a core test checks every m47 and m48
-snapshot. `Schema::to_toml()` writes a schema back as canonical, deterministic
+copies from earlier milestones (`presets/legacy/<version>/m49h/`,
+`presets/legacy/<version>/m48/`, `presets/legacy/<version>/m47/` and the
+older m46/pre-m46 snapshots) are upgraded to the current preset source on load
+by `presets::upgrade_unmodified_schema`; a core test checks every m47, m48 and
+m49h snapshot. `Schema::to_toml()` writes a schema back as canonical, deterministic
 TOML (stable key order, no comments or spans), and a core test checks that both
 presets and the worked example round-trip through it.
 
