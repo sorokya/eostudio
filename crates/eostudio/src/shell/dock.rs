@@ -9,6 +9,7 @@ use bevel::{
 };
 
 use crate::msg::{DockMsg, Msg, TreeMsg};
+use crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT;
 use crate::shell::problems::{self, ProblemsWidgets};
 use crate::shell::project_tree;
 
@@ -39,7 +40,7 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
                 left: 240,
                 right: 220,
                 top: 160,
-                bottom: 190,
+                bottom: PROBLEMS_DOCK_DEFAULT_HEIGHT,
             })
             .dirty_marker(DirtyMarker::Star)
             .tab_close_buttons(true)
@@ -123,4 +124,23 @@ pub fn set_output_lines(ui: &mut Ui<Msg>, output: Handle<Memo<Msg>>, lines: &[St
     ui[output].set_text(text);
     let end = ui[output].text().len();
     ui[output].set_caret(end);
+}
+
+/// Sets the bottom dock height in the current layout (used on startup to restore the
+/// remembered Problems height). Silent.
+pub(crate) fn set_bottom_height(
+    ui: &mut Ui<Msg>,
+    host: Handle<DockHost<Msg>>,
+    height: i32,
+) -> bool {
+    let Some(mut layout) = ui.dock_layout(host) else {
+        return false;
+    };
+    let height = height.max(40);
+    if layout.sizes.bottom == height {
+        return false;
+    }
+    layout.sizes.bottom = height;
+    ui.apply_dock_layout(host, &layout);
+    true
 }

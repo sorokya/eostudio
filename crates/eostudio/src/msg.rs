@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bevel::{
-    DockPanelState, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size, WidgetId,
+    DockPanelState, FileDialogAction, FileDialogResult, KeyEvent, ModalResult, MouseEvent, NodeId,
+    Point, Rect, Size, WidgetId,
 };
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::combat::EquipSlot;
@@ -441,7 +442,12 @@ pub enum DockMsg {
 #[derive(Debug, Clone)]
 pub enum ProjectMsg {
     OpenDialogPath(String),
+    OpenDialogBrowse,
+    OpenDialogRecent(usize),
+    OpenDialogRecentActivate(usize),
     OpenDialogResult(ModalResult),
+    OpenFileDialogAction(FileDialogAction),
+    OpenFileDialogResult(FileDialogResult),
     Loaded {
         token: u64,
         path: PathBuf,
@@ -653,6 +659,10 @@ pub enum ProblemsMsg {
     ContextMenu { row: usize, point: Point },
     /// A problem row's context menu item was clicked.
     ContextAction { row: usize, action: ProblemAction },
+    /// The Problems panel body was laid out at a new width.
+    PanelResized(i32),
+    /// Collapse the Problems dock to its edge tab or restore it.
+    ToggleCollapsed,
 }
 
 /// Commands in a problem row's context menu.
@@ -677,6 +687,8 @@ pub enum GotoMsg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeAction {
     Open,
+    ExpandAll,
+    CollapseAll,
     Simulate,
     New,
     Duplicate,

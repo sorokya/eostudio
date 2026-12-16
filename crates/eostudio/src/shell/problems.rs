@@ -8,21 +8,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Align, Bevel, Button, Column, Handle, Image, ImageList, ListItem, ListView, Menu, MenuItem,
-    Panel, Point, TimerId, Ui,
+    Align, Bevel, Button, Canvas, Column, Handle, Image, ImageList, LinkLabel, ListItem, ListView,
+    Menu, MenuItem, Panel, Point, TimerId, Tooltip, Ui,
 };
 use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::record::Value;
-use eostudio_core::schema::Role;
 use eostudio_core::validate::{self, Location, Problem, Severity};
 
 use crate::app::App;
 use crate::documents::DocKey;
 use crate::editor::record as record_editor;
 use crate::msg::{Msg, ProblemAction, ProblemsMsg};
-use crate::shell::status;
+use crate::shell::{dock, status};
 
 /// Debounce before re-validating after an edit, undo/redo or save.
 pub const VALIDATE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -32,16 +30,33 @@ pub const SLOW_FULL_VALIDATION_MS: u64 = 50;
 /// Handles to the Problems panel's widgets.
 pub struct ProblemsWidgets {
     pub list: Handle<ListView<Msg>>,
+    pub toolbar_row: Handle<Panel>,
+    pub collapsed_row: Handle<Panel>,
     pub error_button: Handle<Button<Msg>>,
     pub warning_button: Handle<Button<Msg>>,
     pub info_button: Handle<Button<Msg>>,
+    pub collapse_button: Handle<Button<Msg>>,
 }
 
 /// One displayed problem row with its formatted location.
 #[derive(Debug, Clone)]
 pub struct ProblemRow {
     pub problem: Problem,
+    /// Short display name plus position, shown in the Location column.
     pub location: String,
+    /// Full raw location (table path, field path, coordinates), shown in the row tooltip.
+    pub detail: String,
+}
+
+impl ProblemRow {
+    fn tooltip_text(&self) -> String {
+        let mut text = format!("Location: {}", self.location);
+        if self.detail != self.location && !self.detail.is_empty() {
+            text.push_str(&format!("\nPath: {}", self.detail));
+        }
+        text.push_str(&format!("\nMessage: {}", self.problem.message));
+        text
+    }
 }
 
 /// App-side state of the Problems panel.
@@ -50,6 +65,15 @@ pub struct ProblemsState {
     pub error_button: Handle<Button<Msg>>,
     pub warning_button: Handle<Button<Msg>>,
     pub info_button: Handle<Button<Msg>>,
+    pub collapse_button: Handle<Button<Msg>>,
+    pub toolbar_row: Handle<Panel>,
+    pub collapsed_row: Handle<Panel>,
+    /// Whether the Problems dock is collapsed to its title bar.
+    pub collapsed: bool,
+    /// Whether Output was open before Problems collapsed, so expanding restores it.
+    collapsed_output_open: bool,
+    /// Last laid-out body width in logical pixels, updated by the resize probe.
+    pub panel_width: i32,
     /// Every current problem before severity filtering or column sorting.
     pub all: Vec<Problem>,
     /// The filtered, sorted rows currently shown in the virtual list.
@@ -75,6 +99,12 @@ impl ProblemsState {
             error_button: widgets.error_button,
             warning_button: widgets.warning_button,
             info_button: widgets.info_button,
+            collapse_button: widgets.collapse_button,
+            toolbar_row: widgets.toolbar_row,
+            collapsed_row: widgets.collapsed_row,
+            collapsed: false,
+            collapsed_output_open: false,
+            panel_width: 0,
             all: Vec::new(),
             view: Arc::new(Vec::new()),
             show_error: true,
@@ -234,15 +264,29 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 30),
+            .bounds(0, 0, 0, 26),
     );
+    let collapsed_row = ui.add(
+        body,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 20),
+    );
+    ui.add(
+        collapsed_row,
+        LinkLabel::new("Show problems")
+            .bounds(8, 2, 120, 16)
+            .on_click(Msg::Problems(ProblemsMsg::ToggleCollapsed)),
+    );
+    ui[collapsed_row].set_visible(false);
     let error_button = ui.add(
         row,
         Button::new("Errors (0)")
             .image(severity_image(Severity::Error))
             .toggle(true)
             .checked(true)
-            .bounds(4, 3, 140, 23)
+            .bounds(4, 1, 140, 23)
             .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Error, on))),
     );
     let warning_button = ui.add(
@@ -251,7 +295,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .image(severity_image(Severity::Warning))
             .toggle(true)
             .checked(true)
-            .bounds(148, 3, 140, 23)
+            .bounds(148, 1, 140, 23)
             .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Warning, on))),
     );
     let info_button = ui.add(
@@ -260,8 +304,22 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .image(severity_image(Severity::Info))
             .toggle(true)
             .checked(true)
-            .bounds(292, 3, 120, 23)
+            .bounds(292, 1, 120, 23)
             .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Info, on))),
+    );
+    let collapse_button = ui.add(
+        row,
+        Button::new("Collapse")
+            .bounds(416, 1, 84, 23)
+            .on_click(Msg::Problems(ProblemsMsg::ToggleCollapsed)),
+    );
+    // A transparent resize probe under the report list reports body width changes so the
+    // Location and Message columns can share the remaining width.
+    ui.add(
+        body,
+        Canvas::new()
+            .align(Align::Client)
+            .on_resize(|size| Msg::Problems(ProblemsMsg::PanelResized(size.width))),
     );
     let list = ui.add(
         body,
@@ -271,10 +329,10 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .show_header(true)
             .align(Align::Client)
             .small_images(severity_images())
-            .column(Column::new("Severity").width(104))
-            .column(Column::new("Code").width(160))
-            .column(Column::new("Location").width(280))
-            .column(Column::new("Message").width(520))
+            .column(Column::new("Severity").width(88))
+            .column(Column::new("Code").width(132))
+            .column(Column::new("Location").width(170))
+            .column(Column::new("Message").width(360))
             .virtual_rows(0, |_| ListItem::new(""))
             .on_activate(|row| Msg::Problems(ProblemsMsg::Activate(row)))
             .on_column_click(|column| Msg::Problems(ProblemsMsg::SortBy(column)))
@@ -282,70 +340,55 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
     );
     ProblemsWidgets {
         list,
+        toolbar_row: row,
+        collapsed_row,
         error_button,
         warning_button,
         info_button,
+        collapse_button,
     }
+}
+
+/// Column widths for the Problems report: Severity, Code and Location keep compact fixed
+/// widths and Message takes every remaining pixel.
+fn problem_column_widths(total: i32) -> [i32; 4] {
+    let available = (total - 24).max(260);
+    let severity = if available < 560 { 78 } else { 96 };
+    let code = if available < 560 {
+        112
+    } else if available < 900 {
+        132
+    } else {
+        158
+    };
+    let location = ((available * 27) / 100).clamp(130, 240);
+    let message = (available - severity - code - location).max(140);
+    [severity, code, location, message]
 }
 
 fn record_display_name(project: Option<&Project>, table: &str, key: &Key) -> Option<String> {
-    let project = project?;
-    match table {
-        "maps" => Some(
-            project
-                .maps
-                .get(key)
-                .map(|map| {
-                    let name = map.header.name.trim();
-                    if name.is_empty() {
-                        key.to_string()
-                    } else {
-                        name.to_owned()
-                    }
-                })
-                .unwrap_or_else(|| key.to_string()),
-        ),
-        "quests" => Some(key.to_string()),
-        _ => {
-            let schema = project.schema(table)?;
-            let record = project.tables.get(table)?.get(key)?;
-            if let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-                && let Some(Value::Str(name)) = record.get(&field.name)
-                && !name.is_empty()
-            {
-                return Some(name.clone());
-            }
-            Some(key.to_string())
-        }
-    }
+    project.map(|project| crate::tooltips::display_name(project, table, key))
 }
 
 fn location_text(project: Option<&Project>, problem: &Problem) -> String {
-    let base = problem.location.to_string();
-    let (name, key_text) = match &problem.location {
-        Location::Record { table, key, .. } => (
-            record_display_name(project, table, key),
-            Some(key.to_string()),
-        ),
+    match &problem.location {
+        Location::Record { table, key, .. } => {
+            record_display_name(project, table, key).unwrap_or_else(|| key.to_string())
+        }
         Location::Attached {
             owner_table,
             owner_key,
             ..
-        } => (
-            record_display_name(project, owner_table, owner_key),
-            Some(owner_key.to_string()),
-        ),
-        Location::Map { key, .. } => (
-            record_display_name(project, "maps", key),
-            Some(key.to_string()),
-        ),
-        Location::File { .. } => (None, None),
-    };
-    match name {
-        Some(name) if !name.is_empty() && Some(name.as_str()) != key_text.as_deref() => {
-            format!("{base} ({name})")
+        } => record_display_name(project, owner_table, owner_key)
+            .unwrap_or_else(|| owner_key.to_string()),
+        Location::Map { key, x, y, .. } => {
+            let name = record_display_name(project, "maps", key).unwrap_or_else(|| key.to_string());
+            match (x, y) {
+                (Some(x), Some(y)) => format!("{name} ({x},{y})"),
+                _ => name,
+            }
         }
-        _ => base,
+        Location::File { path } => path.clone(),
     }
 }
 
@@ -513,6 +556,14 @@ impl App {
                     }
                 }
             }
+            ProblemsMsg::PanelResized(width) => {
+                self.problem_state.panel_width = width;
+                let list = self.problem_state.list;
+                for (index, width) in problem_column_widths(width).into_iter().enumerate() {
+                    ui[list].set_column_width(index, width);
+                }
+            }
+            ProblemsMsg::ToggleCollapsed => self.toggle_problems_collapsed(ui),
         }
     }
 
@@ -619,6 +670,7 @@ impl App {
             .map(|problem| ProblemRow {
                 problem: problem.clone(),
                 location: location_text(project, problem),
+                detail: problem.location.to_string(),
             })
             .collect();
         sort_rows(
@@ -628,6 +680,14 @@ impl App {
         );
         let view = Arc::new(rows);
         let list = self.problem_state.list;
+        let width = if self.problem_state.panel_width > 0 {
+            self.problem_state.panel_width
+        } else {
+            ui.widget_rect(list).map_or(600, |rect| rect.width)
+        };
+        for (index, width) in problem_column_widths(width).into_iter().enumerate() {
+            ui[list].set_column_width(index, width);
+        }
         let closure_view = view.clone();
         ui[list].set_virtual_rows(view.len(), move |row| {
             let Some(entry) = closure_view.get(row) else {
@@ -638,6 +698,7 @@ impl App {
                 .subitem(entry.problem.code)
                 .subitem(entry.location.clone())
                 .subitem(entry.problem.message.clone())
+                .tooltip(Tooltip::new(entry.tooltip_text()))
         });
         ui[list].set_sort_indicator(Some((
             self.problem_state.sort_column,
@@ -658,6 +719,50 @@ impl App {
         let info_button = self.problem_state.info_button;
         ui[info_button].set_caption(format!("Info ({infos})"));
         ui[info_button].set_checked(self.problem_state.show_info);
+        let collapse_button = self.problem_state.collapse_button;
+        ui[collapse_button].set_caption(if self.problem_state.collapsed {
+            "Expand"
+        } else {
+            "Collapse"
+        });
+    }
+
+    fn toggle_problems_collapsed(&mut self, ui: &mut Ui<Msg>) {
+        let collapse = !self.problem_state.collapsed;
+        let toolbar = self.problem_state.toolbar_row;
+        let collapsed_row = self.problem_state.collapsed_row;
+        let list = self.problem_state.list;
+        if collapse {
+            let output_open = !ui[self.dock]
+                .is_panel_closed(dock::OUTPUT_ID)
+                .unwrap_or(true);
+            self.problem_state.collapsed_output_open = output_open;
+            if output_open {
+                ui.close_panel(self.output_panel);
+            }
+            dock::set_bottom_height(ui, self.dock, 40);
+            ui[toolbar].set_visible(false);
+            ui[list].set_visible(false);
+            ui[collapsed_row].set_visible(true);
+            self.problem_state.collapsed = true;
+        } else {
+            let height = self
+                .settings
+                .problems_dock_height
+                .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+            dock::set_bottom_height(ui, self.dock, height);
+            if self.problem_state.collapsed_output_open {
+                ui.show_panel(self.output_panel);
+                self.problem_state.collapsed_output_open = false;
+            }
+            ui[toolbar].set_visible(true);
+            ui[list].set_visible(true);
+            ui[collapsed_row].set_visible(false);
+            self.problem_state.collapsed = false;
+            ui.activate_panel(self.problems_panel);
+        }
+        self.refresh_view_checks(ui);
+        self.refresh_problem_buttons(ui);
     }
 
     fn sync_problem_status(&mut self, ui: &mut Ui<Msg>) {

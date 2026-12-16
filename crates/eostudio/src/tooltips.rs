@@ -26,7 +26,75 @@ use eostudio_render::effects::record_icon_bitmap;
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::gfx_preview::{self, ImageSpec};
-use crate::map_doc::record_display_name;
+use crate::map_doc::record_display_name as record_display_name_base;
+
+/// Display name of a record key, resolving quests from their source `questname` directive.
+pub fn display_name(project: &Project, table: &str, key: &Key) -> String {
+    if table == "quests" {
+        quest_display_name(project, key)
+    } else {
+        record_display_name_base(project, table, key)
+    }
+}
+
+/// Display name of a quest from its source's `questname "..."` directive, falling back to
+/// the key when the source has no readable name.
+pub fn quest_display_name(project: &Project, key: &Key) -> String {
+    project
+        .quests
+        .get(key)
+        .and_then(|source| quest_name_from_source(&source.text))
+        .unwrap_or_else(|| key.as_str().to_owned())
+}
+
+fn quest_name_from_source(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.len() < "questname".len()
+            || !trimmed[.."questname".len()].eq_ignore_ascii_case("questname")
+        {
+            continue;
+        }
+        let rest = trimmed["questname".len()..].trim_start();
+        let Some(quote) = rest.chars().next().filter(|ch| *ch == '"' || *ch == '\'') else {
+            continue;
+        };
+        let rest = &rest[quote.len_utf8()..];
+        if let Some(end) = rest.find(quote) {
+            let name = rest[..end].trim();
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Tooltip for a map tree node: name, size and entity counts.
+pub fn map_tooltip(project: &Project, key: &Key) -> String {
+    let Some(map) = project.maps.get(key) else {
+        return key.as_str().to_owned();
+    };
+    let trimmed = map.header.name.trim();
+    let name = if trimmed.is_empty() {
+        key.as_str()
+    } else {
+        trimmed
+    };
+    let warps: usize = map.warp_rows.iter().map(|row| row.tiles.len()).sum();
+    [
+        name.to_owned(),
+        format!("Size: {} x {} tiles", map.header.width, map.header.height),
+        format!(
+            "Warps: {} \u{00b7} NPC spawns: {} \u{00b7} Items: {}",
+            warps,
+            map.npcs.len(),
+            map.items.len()
+        ),
+        format!("maps/{key}"),
+    ]
+    .join("\n")
+}
 
 /// Key details for a record, used by a project tree tooltip.
 pub fn record_tooltip(
@@ -35,6 +103,9 @@ pub fn record_tooltip(
     table: &str,
     key: &Key,
 ) -> String {
+    if table == "quests" {
+        return [quest_display_name(project, key), format!("quests/{key}")].join("\n");
+    }
     let Some(schema) = project.schema(table) else {
         return key.as_str().to_owned();
     };
@@ -59,11 +130,11 @@ pub fn record_tooltip(
             _ => None,
         })
         .unwrap_or_else(|| key.as_str().to_owned());
-    let mut lines = vec![name, format!("{table}/{key}")];
+    let mut lines = vec![name];
     match table {
         "items" => item_details(project, schema, record, &mut lines),
         "npcs" => npc_details(project, schema, record, key, &mut lines),
-        "spells" => spell_details(schema, record, &mut lines),
+        "spells" => spell_details(project, schema, record, &mut lines),
         "classes" => {
             for field in ["str", "intl", "wis", "agi", "con", "cha"] {
                 if let Some(text) = field_text(schema, record, field) {
@@ -72,18 +143,99 @@ pub fn record_tooltip(
             }
         }
         _ => {
-            for field in schema.fields.iter().take(6) {
-                if let Some(text) = field_text(schema, record, &field.name) {
+            let mut shown = 0;
+            for field in &schema.fields {
+                if field.role(&Role::Name)
+                    || field.role(&Role::Id)
+                    || field.role(&Role::BehaviorId)
+                    || field.role(&Role::Owner)
+                {
+                    continue;
+                }
+                if let Some(text) = record_field_text(project, schema, record, field) {
                     lines.push(text);
+                    shown += 1;
+                    if shown >= 6 {
+                        break;
+                    }
                 }
             }
         }
     }
     if let Some(refs) = refs {
         let used = refs.refs_to(table, key).len();
-        lines.push(format!("Used by: {used} record(s)"));
+        if used > 0 {
+            lines.push(format!("Used by: {used} record(s)"));
+        }
     }
+    // The record's own identity stays as a trailing line; field values never show raw keys.
+    lines.push(format!("{table}/{key}"));
     lines.join("\n")
+}
+
+/// A tooltip line for a schema field, resolving graphic libraries and references to display
+/// names rather than raw numeric ids or keys.
+fn record_field_text(
+    project: &Project,
+    schema: &Schema,
+    record: &Record,
+    field: &Field,
+) -> Option<String> {
+    let label = field_label(field);
+    if let Some(file) = field.roles.iter().find_map(|role| match role {
+        Role::Graphic(Some(file)) => Some(file.as_str()),
+        _ => None,
+    }) {
+        let value = field_positive(schema, record, &field.name)?;
+        return Some(format!(
+            "{label}: {} {value}",
+            project.gfx_display_name(file)
+        ));
+    }
+    if field.reference.is_some() {
+        let table = target_table_for_field(schema, record, &field.name)?;
+        let value = record.get(&field.name)?;
+        let name = ref_display_name(project, &table, value)?;
+        return Some(format!("{label}: {name}"));
+    }
+    match record.get(&field.name)? {
+        Value::Int(value) => Some(format!("{label}: {value}")),
+        Value::Enum(value) => Some(format!("{label}: {value}")),
+        Value::Str(value) if !value.is_empty() => Some(format!("{label}: {value}")),
+        Value::Bool(value) => Some(format!("{label}: {}", if *value { "Yes" } else { "No" })),
+        _ => None,
+    }
+}
+
+/// Pushes one line per positive `graphic:<file>` role, naming the graphics library.
+fn push_graphic_lines(
+    project: &Project,
+    schema: &Schema,
+    record: &Record,
+    lines: &mut Vec<String>,
+) {
+    let mut first = true;
+    for field in &schema.fields {
+        let Some(file) = field.roles.iter().find_map(|role| match role {
+            Role::Graphic(Some(file)) => Some(file.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(value) = field_positive(schema, record, &field.name) else {
+            continue;
+        };
+        let label = if first {
+            "Graphic".to_owned()
+        } else {
+            field_label(field)
+        };
+        lines.push(format!(
+            "{label}: {} {value}",
+            project.gfx_display_name(file)
+        ));
+        first = false;
+    }
 }
 
 fn field_text(schema: &Schema, record: &Record, name: &str) -> Option<String> {
@@ -182,16 +334,31 @@ fn ref_key(project: &Project, table: &str, value: &Value) -> Option<Key> {
     }
 }
 
-/// Resolves a reference field value to the target record's display name.
+fn record_exists(project: &Project, table: &str, key: &Key) -> bool {
+    match table {
+        "maps" => project.maps.contains_key(key),
+        "quests" => project.quests.contains_key(key),
+        _ => project
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key)),
+    }
+}
+
+/// Resolves a reference field value to the target record's display name. Missing targets
+/// read "(missing record)" rather than exposing a raw key.
 fn ref_display_name(project: &Project, table: &str, value: &Value) -> Option<String> {
     if let Value::Ref(RefValue::None) | Value::Int(0) = value {
         return None;
     }
     if let Some(key) = ref_key(project, table, value) {
-        return Some(record_display_name(project, table, &key));
+        if record_exists(project, table, &key) {
+            return Some(display_name(project, table, &key));
+        }
+        return Some("(missing record)".to_owned());
     }
     match value {
-        Value::Ref(RefValue::Dangling(id)) => Some(format!("#{id}")),
+        Value::Ref(RefValue::Dangling(_)) => Some("(missing record)".to_owned()),
         _ => None,
     }
 }
@@ -199,17 +366,7 @@ fn ref_display_name(project: &Project, table: &str, value: &Value) -> Option<Str
 fn record_name_by_id(project: &Project, table: &str, id: i64) -> Option<String> {
     let id = u32::try_from(id).ok().filter(|id| *id > 0)?;
     let key = project.lock.table(table)?.key_of(id)?;
-    Some(record_display_name(project, table, key))
-}
-
-fn record_graphic_id(schema: &Schema, record: &Record) -> Option<i64> {
-    let field = schema.fields.iter().find(|field| {
-        field
-            .roles
-            .iter()
-            .any(|role| matches!(role, Role::Graphic(Some(_))))
-    })?;
-    field_positive(schema, record, &field.name)
+    record_exists(project, table, key).then(|| display_name(project, table, key))
 }
 
 fn format_damage_range(min: i64, max: i64) -> Option<String> {
@@ -349,9 +506,7 @@ fn item_details(project: &Project, schema: &Schema, record: &Record, lines: &mut
     }
     lines.push(type_line);
 
-    if let Some(graphic) = record_graphic_id(schema, record) {
-        lines.push(format!("Graphic: {graphic}"));
-    }
+    push_graphic_lines(project, schema, record, lines);
     if let Some(weight) = field_positive(schema, record, "weight") {
         lines.push(format!("{}: {weight}", schema_label(schema, "weight")));
     }
@@ -417,9 +572,7 @@ fn item_details(project: &Project, schema: &Schema, record: &Record, lines: &mut
             let x = field_int(schema, record, "spec2").unwrap_or(0);
             let y = field_int(schema, record, "spec3").unwrap_or(0);
             if map_name.is_some() || map_id.is_some() || x > 0 || y > 0 {
-                let destination = map_name
-                    .or_else(|| map_id.map(|id| format!("map #{id}")))
-                    .unwrap_or_else(|| "unknown map".to_owned());
+                let destination = map_name.unwrap_or_else(|| "unknown map".to_owned());
                 lines.push(format!("Teleport: {destination} ({x}, {y})"));
             }
             push_requirements(project, schema, record, lines);
@@ -427,7 +580,7 @@ fn item_details(project: &Project, schema: &Schema, record: &Record, lines: &mut
         Some(9) => {
             // Key: spec1 is the key number matched by chest/door/warp locks.
             if let Some(key_number) = field_positive(schema, record, "spec1") {
-                lines.push(format!("Key: {key_number}"));
+                lines.push(format!("Key number: {key_number}"));
                 let opens = key_opens(project, key_number);
                 if !opens.is_empty() {
                     let mut text = format!(
@@ -458,14 +611,13 @@ fn item_details(project: &Project, schema: &Schema, record: &Record, lines: &mut
         }
         Some(23) => {
             if let Some(effect) = field_positive(schema, record, "spec1") {
-                lines.push(format!("Effect: #{effect}"));
+                lines.push(format!(
+                    "Effect: {} {effect}",
+                    project.gfx_display_name(gfx_ids::GFX_EFFECTS)
+                ));
             }
         }
-        Some(24) => {
-            if let Some(colour) = field_positive(schema, record, "spec1") {
-                lines.push(format!("Hair dye: {colour}"));
-            }
-        }
+        Some(24) => {}
         Some(25) => lines.push("Cures curse".to_owned()),
         Some(5) => {
             if let Some(skin) = field_positive(schema, record, "spec1") {
@@ -475,15 +627,11 @@ fn item_details(project: &Project, schema: &Schema, record: &Record, lines: &mut
         Some(7) => {
             if let Some(spell_id) = field_positive(schema, record, "spec1") {
                 let name = record_name_by_id(project, "spells", spell_id)
-                    .unwrap_or_else(|| format!("#{spell_id}"));
+                    .unwrap_or_else(|| "(missing spell)".to_owned());
                 lines.push(format!("Teaches: {name}"));
             }
         }
-        Some(8) => {
-            if let Some(document) = field_positive(schema, record, "spec1") {
-                lines.push(format!("Document: #{document}"));
-            }
-        }
+        Some(8) => {}
         _ => {}
     }
 }
@@ -564,7 +712,7 @@ fn key_opens(project: &Project, key_number: i64) -> Vec<String> {
     keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     for key in keys {
         let map = &project.maps[key];
-        let map_name = record_display_name(project, "maps", key);
+        let map_name = display_name(project, "maps", key);
         for chest in &map.items {
             if i64::from(chest.key) == key_number {
                 out.push(format!("{map_name} ({}, {})", chest.x, chest.y));
@@ -679,14 +827,14 @@ fn npc_details(
 ) {
     let kind = npc_type_number(schema, record);
     lines.push(format!("Type: {}", npc_type_name(schema, record)));
-    if let Some(graphic) = record_graphic_id(schema, record) {
-        lines.push(format!("Graphic: {graphic}"));
-    }
+    push_graphic_lines(project, schema, record, lines);
     if let Some(boss) = field_positive(schema, record, "boss") {
         lines.push(format!("Boss: {boss}"));
     }
-    if let Some(child) = field_positive(schema, record, "child") {
-        lines.push(format!("Child: {child}"));
+    if let Some(child) = field_positive(schema, record, "child")
+        && let Some(name) = record_name_by_id(project, "npcs", child)
+    {
+        lines.push(format!("Child: {name}"));
     }
 
     // Passive/aggressive/monster types 1-5 carry combat stats and drops
@@ -822,7 +970,7 @@ fn npc_drops_summary(project: &Project, npc_key: &Key) -> Option<String> {
     if let Some((index, chance)) = top
         && let Some(item_key) = &rows[index].0
     {
-        let name = record_display_name(project, "items", item_key);
+        let name = display_name(project, "items", item_key);
         text.push_str(&format!(" ({name} {})", format_chance(chance)));
     }
     Some(text)
@@ -859,12 +1007,10 @@ fn spell_type_name(schema: &Schema, record: &Record) -> String {
     enum_variant(schema, record, "type").unwrap_or_else(|| "Spell".to_owned())
 }
 
-fn spell_details(schema: &Schema, record: &Record, lines: &mut Vec<String>) {
+fn spell_details(project: &Project, schema: &Schema, record: &Record, lines: &mut Vec<String>) {
     let kind = spell_type_number(schema, record);
     lines.push(format!("Type: {}", spell_type_name(schema, record)));
-    if let Some(graphic) = record_graphic_id(schema, record) {
-        lines.push(format!("Graphic: {graphic}"));
-    }
+    push_graphic_lines(project, schema, record, lines);
     if let Some(target_type) = enum_variant(schema, record, "target_type") {
         let mut text = format!("Target: {target_type}");
         if let Some(restrict) = enum_variant(schema, record, "target_restrict")
