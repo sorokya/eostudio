@@ -587,6 +587,29 @@ pub enum EditorMsg {
     Resize { doc: DocKey, width: i32 },
     /// The form focus moved to another widget (Tab, click, arrow key or accelerator).
     FocusChanged { new: Option<WidgetId> },
+    /// Show or hide the bottom "Used by" section.
+    ToggleUsedBy { doc: DocKey },
+    /// Open the map a coordinate field belongs to, centred on (x, y).
+    ShowOnMap {
+        doc: DocKey,
+        map_path: FieldPath,
+        x_path: FieldPath,
+        y_path: FieldPath,
+    },
+    /// Open the required-spells modal for a skill master row.
+    OpenSkillRequirements { doc: DocKey, row: usize },
+    /// Open the modal's spell picker for one of the four slots.
+    SkillRequirementPick { doc: DocKey, slot: usize },
+    /// A spell row was picked in the modal picker.
+    SkillRequirementPicked { doc: DocKey, index: usize },
+    /// The modal picker was dismissed.
+    SkillRequirementPickCancelled { doc: DocKey },
+    /// The required-spells modal closed with OK or Cancel.
+    SkillRequirementsResult {
+        doc: DocKey,
+        row: usize,
+        result: ModalResult,
+    },
 }
 
 /// Project tree events: filter edits, lazy expansion, opening and thumbnails.

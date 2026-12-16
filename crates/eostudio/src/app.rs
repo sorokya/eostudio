@@ -1840,6 +1840,166 @@ impl App {
             EditorMsg::FocusChanged { new } => {
                 self.refresh_help_after_focus(ui, new);
             }
+            EditorMsg::ToggleUsedBy { doc } => {
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    record_editor::toggle_used_by(ui, editor);
+                }
+            }
+            EditorMsg::ShowOnMap {
+                doc,
+                map_path,
+                x_path,
+                y_path,
+            } => {
+                let resolved = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    let Some(editor) = self
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_ref())
+                    else {
+                        return;
+                    };
+                    let map_value = edit::value_at(&open.project, &editor.target, &map_path).ok();
+                    let key = match map_value {
+                        Some(Value::Ref(RefValue::Key(key))) => Some(key),
+                        Some(Value::Int(id)) => u32::try_from(id).ok().and_then(|id| {
+                            open.project
+                                .lock
+                                .table("maps")
+                                .and_then(|lock| lock.key_of(id))
+                                .cloned()
+                        }),
+                        _ => None,
+                    };
+                    let x = match edit::value_at(&open.project, &editor.target, &x_path) {
+                        Ok(Value::Int(value)) => {
+                            value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+                        }
+                        _ => 0,
+                    };
+                    let y = match edit::value_at(&open.project, &editor.target, &y_path) {
+                        Ok(Value::Int(value)) => {
+                            value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+                        }
+                        _ => 0,
+                    };
+                    key.map(|key| (key, x, y))
+                };
+                match resolved {
+                    Some((key, x, y)) => self.open_map_at(ui, &key, Some((x, y))),
+                    None => status::set_message(ui, self.status, "No map is set"),
+                }
+            }
+            EditorMsg::OpenSkillRequirements { doc, row } => {
+                let service = self.ref_ui.service();
+                let owner = self.form;
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                else {
+                    return;
+                };
+                let row = if row == usize::MAX {
+                    editor
+                        .skill_master
+                        .as_ref()
+                        .map_or(usize::MAX, |sm| sm.selected_row.get())
+                } else {
+                    row
+                };
+                if !crate::editor::skill_master::open_requirements_modal(
+                    ui,
+                    owner,
+                    editor,
+                    &open.project,
+                    service,
+                    &doc,
+                    row,
+                ) {
+                    status::set_message(
+                        ui,
+                        self.status,
+                        "The required-spells dialog is already open",
+                    );
+                }
+            }
+            EditorMsg::SkillRequirementPick { doc, slot } => {
+                let service = self.ref_ui.service();
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    crate::editor::skill_master::open_modal_pick(ui, editor, service, slot);
+                }
+            }
+            EditorMsg::SkillRequirementPicked { doc, index } => {
+                let service = self.ref_ui.service();
+                if let Some(editor) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    crate::editor::skill_master::pick_modal_slot(ui, editor, service, index);
+                }
+            }
+            EditorMsg::SkillRequirementPickCancelled { doc } => {
+                if let Some(editor) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                {
+                    crate::editor::skill_master::cancel_modal_pick(ui, editor);
+                }
+            }
+            EditorMsg::SkillRequirementsResult { doc, row, result } => {
+                let command = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    let Some(editor) = self
+                        .documents
+                        .iter_mut()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_mut())
+                    else {
+                        return;
+                    };
+                    crate::editor::skill_master::finish_requirements_modal(
+                        ui,
+                        editor,
+                        &open.project,
+                        row,
+                        result,
+                    )
+                };
+                if let Some(command) = command {
+                    match self.execute_command(ui, &doc, command, false) {
+                        Ok(()) => {
+                            self.refresh_fields_for_doc(ui, &doc);
+                            self.refresh_grid_for_doc(ui, &doc, &FieldPath::new("skills"));
+                        }
+                        Err(message) => status::set_message(ui, self.status, message),
+                    }
+                }
+            }
             EditorMsg::OpenRef { doc, path } => {
                 let result = {
                     let Some(open) = self.open.as_ref() else {

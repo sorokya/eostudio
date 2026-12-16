@@ -31,7 +31,7 @@ use eostudio_core::index::{RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
-use eostudio_core::schema::{Field, FieldType, Role, Schema};
+use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
@@ -39,8 +39,8 @@ use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 
-pub const GROUP_X: i32 = 8;
-pub const GROUP_WIDTH: i32 = 624;
+pub(crate) const GROUP_X: i32 = 8;
+pub(crate) const GROUP_WIDTH: i32 = 624;
 pub const TWO_COLUMN_MIN_WIDTH: i32 = 900;
 
 pub const PREVIEW_HOST_WIDTH: i32 = preview::ITEM_PREVIEW_GROUP_WIDTH + 2 * GROUP_X;
@@ -48,10 +48,10 @@ const MIN_RECORD_WIDTH: i32 = 280;
 const HEADER_RIGHT_MARGIN: i32 = 8;
 const FALLBACK_WIDTH: i32 = 850;
 const TAB_CONTENT_WIDTH_DELTA: i32 = 30;
-const TAB_MARGIN: i32 = 8;
-const TAB_CONTENT_TOP: i32 = 9;
-const TAB_BOTTOM: i32 = 4;
-const COLUMN_GAP: i32 = 12;
+pub(crate) const TAB_MARGIN: i32 = 8;
+pub(crate) const TAB_CONTENT_TOP: i32 = 9;
+pub(crate) const TAB_BOTTOM: i32 = 4;
+pub(crate) const COLUMN_GAP: i32 = 12;
 const HEADER_COLUMN_GAP: i32 = 8;
 const FIELD_GAP: i32 = 6;
 const ROW_HEIGHT: i32 = 28;
@@ -65,6 +65,12 @@ const BUTTON_GAP: i32 = 8;
 const BUTTON_COLUMN: i32 = BUTTON_WIDTH + BUTTON_GAP;
 const HELP_PANE_HEIGHT: i32 = 58;
 const NESTED_GRID_HEIGHT: i32 = 140;
+const SECTION_TOP: i32 = 22;
+const SECTION_BOTTOM: i32 = 8;
+const SECTION_COLUMN_MIN_WIDTH: i32 = 620;
+const USED_BY_ROW_HEIGHT: i32 = 30;
+const USED_BY_LIST_HEIGHT: i32 = 104;
+const LINK_WIDTH: i32 = 86;
 const HEADER_FIELDS_Y: i32 = 36;
 const HEADER_FIELDS_Y_STACKED: i32 = 34;
 const HEADER_PAD_BOTTOM: i32 = 12;
@@ -97,6 +103,11 @@ pub enum FieldBinding {
         schema_table: String,
         enum_name: String,
     },
+    /// An int field with `widget = "choice"` and `labels`: combo index equals value.
+    Choice {
+        widget: Handle<ComboBox<Msg>>,
+        labels: Vec<String>,
+    },
     Ref {
         field: RefField,
     },
@@ -110,6 +121,8 @@ pub struct GridColumnSpec {
     pub label: String,
     pub ty: FieldType,
     pub reference: bool,
+    /// Target table for a primitive list element reference column.
+    pub ref_table: Option<String>,
     /// A computed, read-only hint column (for example drop chance as a percentage).
     pub computed: Option<ComputedColumn>,
 }
@@ -119,6 +132,17 @@ pub struct GridColumnSpec {
 pub enum ComputedColumn {
     /// The percentage chance represented by a schema field with the `drop_rate` role.
     DropRatePercent { field: String },
+    /// Readable summary of a nested list of structs (`3x Wolf Fur, 1x ...`).
+    NestedListSummary {
+        field: String,
+        reference_field: String,
+        amount_field: Option<String>,
+        target_table: String,
+    },
+    /// Short non-zero stat requirement summary (`STR 10, INT 5`).
+    StatRequirementsSummary,
+    /// Number of non-zero prerequisite spell slots.
+    RequiredSpellCount,
 }
 
 /// The outer grid a nested list grid belongs to.
@@ -142,7 +166,7 @@ pub struct NestedListBinding {
 
 /// The grid bound to one list field.
 #[derive(Debug, Clone)]
-pub struct GridBinding {
+pub(crate) struct GridBinding {
     pub grid: Handle<Grid<Msg>>,
     pub path: FieldPath,
     pub schema_table: String,
@@ -193,22 +217,23 @@ fn nested_list_path(outer_path: &FieldPath, field_name: &str, row: usize) -> Fie
 }
 
 /// A small registry entry for a live computed hint beside a field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum HintKind {
     DropRate,
     TalkRate,
+    Choice { labels: Vec<String> },
 }
 
 #[derive(Debug, Clone)]
-struct HintBinding {
+pub(crate) struct HintBinding {
     label: Handle<Label>,
     kind: HintKind,
 }
 
 #[derive(Debug, Clone)]
-struct FieldMeta {
-    label: String,
-    help: String,
+pub(crate) struct FieldMeta {
+    pub(crate) label: String,
+    pub(crate) help: String,
 }
 
 #[derive(Debug, Clone)]
@@ -219,15 +244,17 @@ struct FieldHint {
 
 /// One scalar field's layout handles inside a tab or the header.
 #[derive(Debug, Clone)]
-struct ScalarCell {
-    path: FieldPath,
-    field: Field,
-    label: Handle<Label>,
-    unit: Option<Handle<Label>>,
-    hint: Option<Handle<Label>>,
+pub(crate) struct ScalarCell {
+    pub(crate) path: FieldPath,
+    pub(crate) field: Field,
+    pub(crate) label: Handle<Label>,
+    pub(crate) unit: Option<Handle<Label>>,
+    pub(crate) hint: Option<Handle<Label>>,
     /// The "..." smart graphic picker button for a `graphic:<file>` or
     /// `doll_graphic` field.
-    picker: Option<Handle<Button<Msg>>>,
+    pub(crate) picker: Option<Handle<Button<Msg>>>,
+    /// Optional action link beside the field (inn "Show on map").
+    pub(crate) action_link: Option<Handle<LinkLabel<Msg>>>,
 }
 
 /// One nested list (e.g. shop craft ingredients) inside an outer list cell.
@@ -243,7 +270,7 @@ struct NestedCell {
 
 /// One list field's layout handles inside a tab.
 #[derive(Debug, Clone)]
-struct ListCell {
+pub(crate) struct ListCell {
     path: FieldPath,
     field: Field,
     explanation: Option<Handle<Label>>,
@@ -254,23 +281,38 @@ struct ListCell {
 }
 
 #[derive(Debug, Clone)]
-enum TabItem {
+pub(crate) enum TabItem {
     Scalar(ScalarCell),
     List(ListCell),
 }
 
 #[derive(Debug, Clone)]
-struct TabLayout {
-    caption: String,
-    description: String,
-    sheet: Handle<TabSheet>,
-    scroll: Handle<ScrollBox>,
-    group: Handle<GroupBox>,
-    items: Vec<TabItem>,
-    /// Scalar tabs are reused by caption; list tabs are one per list field.
-    scalar_tab: bool,
-    /// Used by tab content height (links are laid out once).
-    fixed_height: Option<i32>,
+pub(crate) struct SectionLayout {
+    pub(crate) caption: String,
+    pub(crate) group: Handle<GroupBox>,
+    pub(crate) items: Vec<TabItem>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct UsedBySection {
+    pub(crate) panel: Handle<Panel>,
+    pub(crate) button: Handle<Button<Msg>>,
+    pub(crate) scroll: Handle<ScrollBox>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TabLayout {
+    pub(crate) caption: String,
+    pub(crate) description: String,
+    /// `None` for the single no-tab page (classes, inns, skill masters).
+    pub(crate) sheet: Option<Handle<TabSheet>>,
+    pub(crate) scroll: Handle<ScrollBox>,
+    pub(crate) container: Handle<Panel>,
+    pub(crate) sections: Vec<SectionLayout>,
+    /// Collapsible "Used by" section at the bottom of this page.
+    pub(crate) used_by: Option<UsedBySection>,
+    /// Used by fixed-height page content (links are laid out once).
+    pub(crate) fixed_height: Option<i32>,
 }
 
 #[derive(Debug, Clone)]
@@ -288,12 +330,17 @@ pub struct RecordEditor {
     pub scroll: Handle<ScrollBox>,
     #[allow(dead_code)]
     pub root: Handle<Panel>,
-    pub pages: Handle<PageControl<Msg>>,
+    pub pages: Option<Handle<PageControl<Msg>>>,
     pub header: Handle<Panel>,
     pub preview_host: Option<Handle<ScrollBox>>,
     pub help_background: Handle<Canvas<Msg>>,
     pub help_title_label: Handle<Label>,
     pub help_body_label: Handle<Label>,
+    pub used_by_panel: Handle<Panel>,
+    pub used_by_button: Handle<Button<Msg>>,
+    pub used_by_scroll: Handle<ScrollBox>,
+    pub used_by_expanded: Cell<bool>,
+    pub used_by_count: usize,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
     /// Field paths in the order their widgets were created (schema order, header first).
     pub field_order: Vec<FieldPath>,
@@ -310,18 +357,21 @@ pub struct RecordEditor {
     width: Cell<i32>,
     preview_height: i32,
     header_layout: HeaderLayout,
-    tab_layouts: Vec<TabLayout>,
-    hints: BTreeMap<FieldPath, HintBinding>,
-    field_meta: BTreeMap<FieldPath, FieldMeta>,
-    field_tabs: BTreeMap<FieldPath, usize>,
+    pub(crate) tab_layouts: Vec<TabLayout>,
+    pub(crate) hints: BTreeMap<FieldPath, HintBinding>,
+    pub(crate) field_meta: BTreeMap<FieldPath, FieldMeta>,
+    pub(crate) field_tabs: BTreeMap<FieldPath, usize>,
+    pub(crate) skill_master: Option<crate::editor::skill_master::SkillMasterUi>,
 }
 
 #[allow(dead_code)]
 impl RecordEditor {
-    /// Captions of every tab in order (the last is "Used by (N)").
+    /// Captions of every visible tab in order. No-tab editors (classes, inns,
+    /// skill masters) return an empty list because they have one untabbed page.
     pub fn tab_captions(&self) -> Vec<String> {
         self.tab_layouts
             .iter()
+            .filter(|tab| tab.sheet.is_some())
             .map(|tab| tab.caption.clone())
             .collect()
     }
@@ -350,6 +400,11 @@ impl RecordEditor {
             .map(|tab| tab.scroll)
     }
 
+    /// The live hint/note label bound to a field (drop chance, boss choice note).
+    pub fn hint_label(&self, path: &FieldPath) -> Option<Handle<Label>> {
+        self.hints.get(path).map(|hint| hint.label)
+    }
+
     /// The "Record" group box beside (or under) the preview, for tests.
     pub fn record_group(&self) -> Handle<GroupBox> {
         self.header_layout.group
@@ -373,16 +428,18 @@ impl RecordEditor {
             );
         }
         for tab in &self.tab_layouts {
-            for (index, item) in tab.items.iter().enumerate() {
-                if let TabItem::Scalar(cell) = item {
-                    audit_scalar_readability(
-                        ui,
-                        &format!("{} field {index}", tab.caption),
-                        cell,
-                        &self.fields,
-                        min_input_width,
-                        &mut violations,
-                    );
+            for section in &tab.sections {
+                for (index, item) in section.items.iter().enumerate() {
+                    if let TabItem::Scalar(cell) = item {
+                        audit_scalar_readability(
+                            ui,
+                            &format!("{} / {} field {index}", tab.caption, section.caption),
+                            cell,
+                            &self.fields,
+                            min_input_width,
+                            &mut violations,
+                        );
+                    }
                 }
             }
         }
@@ -447,30 +504,83 @@ impl RecordEditor {
             }
         }
         for tab in &self.tab_layouts {
-            let Some(group_rect) = ui.widget_rect(tab.group) else {
+            let Some(container_rect) = ui.widget_rect(tab.container) else {
                 continue;
             };
-            for (index, item) in tab.items.iter().enumerate() {
-                match item {
-                    TabItem::Scalar(cell) => audit_scalar_cell(
-                        ui,
-                        group_rect,
-                        margin,
-                        &format!("{} field {index}", tab.caption),
-                        cell,
-                        &self.fields,
+            for section in &tab.sections {
+                let Some(group_rect) = ui.widget_rect(section.group) else {
+                    continue;
+                };
+                if section.caption.is_empty() {
+                    // The page container itself is still the outer bound.
+                    audit_rect(
                         &mut violations,
-                    ),
-                    TabItem::List(cell) => audit_list_cell(
-                        ui,
-                        group_rect,
-                        margin,
                         &tab.caption,
-                        index,
-                        cell,
+                        "page content",
+                        container_rect,
+                        group_rect,
+                        0,
+                    );
+                } else {
+                    audit_rect(
                         &mut violations,
-                    ),
+                        &tab.caption,
+                        &section.caption,
+                        container_rect,
+                        group_rect,
+                        0,
+                    );
                 }
+                for (index, item) in section.items.iter().enumerate() {
+                    match item {
+                        TabItem::Scalar(cell) => audit_scalar_cell(
+                            ui,
+                            group_rect,
+                            margin,
+                            &format!("{} / {} field {index}", tab.caption, section.caption),
+                            cell,
+                            &self.fields,
+                            &mut violations,
+                        ),
+                        TabItem::List(cell) => audit_list_cell(
+                            ui,
+                            group_rect,
+                            margin,
+                            &format!("{} / {}", tab.caption, section.caption),
+                            index,
+                            cell,
+                            &mut violations,
+                        ),
+                    }
+                }
+            }
+        }
+        for tab in &self.tab_layouts {
+            let Some(used_by) = &tab.used_by else {
+                continue;
+            };
+            let Some(panel_rect) = ui.widget_rect(used_by.panel) else {
+                continue;
+            };
+            audit_control(
+                ui,
+                panel_rect,
+                margin,
+                "Used by",
+                "toggle",
+                used_by.button,
+                &mut violations,
+            );
+            if self.used_by_expanded.get() {
+                audit_control(
+                    ui,
+                    panel_rect,
+                    margin,
+                    "Used by",
+                    "list",
+                    used_by.scroll,
+                    &mut violations,
+                );
             }
         }
         violations
@@ -561,7 +671,7 @@ fn audit_scalar_readability(
                 check_width(&cell.field.name, rect.width, min_input_width);
             }
         }
-        FieldBinding::Enum { widget, .. } => {
+        FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => {
             if let Some(rect) = ui.widget_rect(*widget) {
                 check_width(&cell.field.name, rect.width, min_input_width);
             }
@@ -638,15 +748,17 @@ fn audit_scalar_cell(
                 *widget,
                 violations,
             ),
-            FieldBinding::Enum { widget, .. } => audit_control(
-                ui,
-                group,
-                margin,
-                parent_name,
-                &cell.field.name,
-                *widget,
-                violations,
-            ),
+            FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => {
+                audit_control(
+                    ui,
+                    group,
+                    margin,
+                    parent_name,
+                    &cell.field.name,
+                    *widget,
+                    violations,
+                )
+            }
             FieldBinding::Ref { field } => {
                 audit_control(
                     ui,
@@ -707,6 +819,17 @@ fn audit_scalar_cell(
     }
     if let Some(picker) = cell.picker {
         audit_control(ui, group, margin, parent_name, "picker", picker, violations);
+    }
+    if let Some(link) = cell.action_link {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            "action link",
+            link,
+            violations,
+        );
     }
     if let Some(unit) = cell.unit {
         audit_control(ui, group, margin, parent_name, "unit", unit, violations);
@@ -839,7 +962,7 @@ pub fn humanize_name(name: &str) -> String {
     if out.is_empty() { name.to_owned() } else { out }
 }
 
-fn field_label(field: &Field) -> String {
+pub(crate) fn field_label(field: &Field) -> String {
     field
         .hints
         .label
@@ -854,6 +977,14 @@ fn field_help(field: &Field) -> String {
 
 fn field_has_checkbox_widget(field: &Field) -> bool {
     field.hints.widget.as_deref() == Some("checkbox")
+}
+
+fn field_has_choice_widget(field: &Field) -> bool {
+    field.hints.widget.as_deref() == Some("choice") && !field.hints.labels.is_empty()
+}
+
+fn table_has_no_tabs(table: &str) -> bool {
+    matches!(table, "classes" | "inns" | "skill_masters")
 }
 
 fn ordered_fields(schema: &Schema) -> Vec<Field> {
@@ -880,7 +1011,15 @@ fn scalar_tab_caption(field: &Field) -> String {
         .tab
         .clone()
         .filter(|tab| !tab.is_empty())
-        .or_else(|| field.hints.group.clone().filter(|group| !group.is_empty()))
+        .unwrap_or_else(|| "General".to_owned())
+}
+
+fn field_section_caption(field: &Field) -> String {
+    field
+        .hints
+        .group
+        .clone()
+        .filter(|group| !group.is_empty())
         .unwrap_or_else(|| "General".to_owned())
 }
 
@@ -896,13 +1035,12 @@ fn field_tab_caption(field: &Field) -> String {
 
 fn tab_rank(table: &str, caption: &str) -> usize {
     let order: &[&str] = match table {
-        "items" => &["General", "Stats", "Requirements", "Equipment"],
-        "npcs" => &["General", "Combat", "Associations", "Drops", "Talk"],
-        "spells" => &["General", "Effect", "Combat"],
-        "shops" => &["General", "Requirements", "Trades", "Crafts"],
-        "skill_masters" => &["General", "Requirements", "Spells"],
-        "inns" => &["General", "Spawn", "Sleep", "Alternate spawn", "Questions"],
-        "classes" => &["General", "Stats"],
+        "items" => &["General", "Stats"],
+        "npcs" => &["General", "Combat", "Drops", "Talk"],
+        "spells" => &["General", "Combat"],
+        "shops" => &["General", "Trades", "Crafts"],
+        "classes" => &["General"],
+        "inns" => &["General"],
         "drops" => &["Drops"],
         "talk" => &["Talk"],
         _ => &[],
@@ -929,7 +1067,11 @@ fn drop_rate_field(fields: &[Field]) -> Option<&Field> {
 }
 
 fn hint_kind(schema_table: &str, field: &Field) -> Option<HintKind> {
-    if field.role(&Role::DropRate) {
+    if field_has_choice_widget(field) {
+        Some(HintKind::Choice {
+            labels: field.hints.labels.clone(),
+        })
+    } else if field.role(&Role::DropRate) {
         Some(HintKind::DropRate)
     } else if schema_table == "talk" && field.name == "rate" {
         Some(HintKind::TalkRate)
@@ -942,7 +1084,7 @@ fn format_drop_percent(rate: i64) -> String {
     format!("{:.2}%", rate as f64 * 100.0 / 64_000.0)
 }
 
-fn compute_hint(kind: HintKind, value: Option<&Value>) -> Option<FieldHint> {
+fn compute_hint(kind: &HintKind, value: Option<&Value>) -> Option<FieldHint> {
     let Some(Value::Int(value)) = value else {
         return None;
     };
@@ -962,6 +1104,16 @@ fn compute_hint(kind: HintKind, value: Option<&Value>) -> Option<FieldHint> {
             };
             Some(FieldHint { text, warn })
         }
+        HintKind::Choice { labels } => {
+            if value < 0 || value as usize >= labels.len() {
+                Some(FieldHint {
+                    text: format!("Stored value {value} (preserved)"),
+                    warn: false,
+                })
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -972,7 +1124,7 @@ fn binding_id(binding: &FieldBinding) -> WidgetId {
         FieldBinding::Str { widget } => widget.id(),
         FieldBinding::Bool { widget } => widget.id(),
         FieldBinding::Checkbox { widget } => widget.id(),
-        FieldBinding::Enum { widget, .. } => widget.id(),
+        FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => widget.id(),
         FieldBinding::Ref { field } => field.focus.id(),
     }
 }
@@ -1012,55 +1164,80 @@ fn wrapped_label_height(ui: &Ui<Msg>, text: &str, width: i32) -> i32 {
     (wrap_lines(ui, text, width, false).len() as i32) * 13 + 4
 }
 
-fn create_tab(
-    ui: &mut Ui<Msg>,
-    pages: Handle<PageControl<Msg>>,
-    doc_key: &DocKey,
-    caption: &str,
-    description: String,
-    scalar_tab: bool,
-) -> TabLayout {
-    let sheet = ui.add(pages, TabSheet::new(caption.to_owned()));
-    let scroll = ui.add(
-        sheet,
-        ScrollBox::new().align(Align::Client).bounds(0, 0, 640, 200),
-    );
-    let group = ui.add(scroll, GroupBox::new("").bounds(0, 0, GROUP_WIDTH, 48));
-    let _ = doc_key;
-    TabLayout {
-        caption: caption.to_owned(),
-        description,
-        sheet,
-        scroll,
-        group,
-        items: Vec::new(),
-        scalar_tab,
-        fixed_height: None,
-    }
+#[derive(Debug, Clone)]
+struct SectionSpec {
+    caption: String,
+    fields: Vec<Field>,
 }
 
-fn ensure_scalar_tab(
+#[derive(Debug, Clone)]
+struct PageSpec {
+    caption: String,
+    description: String,
+    scalar_tab: bool,
+    sections: Vec<SectionSpec>,
+}
+
+pub(crate) fn create_page(
     ui: &mut Ui<Msg>,
-    pages: Handle<PageControl<Msg>>,
     doc_key: &DocKey,
     editor: &mut RecordEditor,
     caption: &str,
     description: String,
+    _scalar_tab: bool,
 ) -> usize {
-    if let Some(index) = editor
-        .tab_layouts
-        .iter()
-        .position(|tab| tab.scalar_tab && tab.caption == caption)
-    {
-        return index;
-    }
-    let tab = create_tab(ui, pages, doc_key, caption, description, true);
+    let _ = doc_key;
+    let (sheet, scroll) = if let Some(pages) = editor.pages {
+        let sheet = ui.add(pages, TabSheet::new(caption.to_owned()));
+        let scroll = ui.add(
+            sheet,
+            ScrollBox::new().align(Align::Client).bounds(0, 0, 640, 200),
+        );
+        (Some(sheet), scroll)
+    } else {
+        let root = editor.root;
+        let scroll = ui.add(
+            root,
+            ScrollBox::new().align(Align::Client).bounds(0, 0, 640, 200),
+        );
+        (None, scroll)
+    };
+    let container = ui.add(scroll, Panel::new().bounds(0, 0, GROUP_WIDTH, 48));
     let index = editor.tab_layouts.len();
-    editor.tab_layouts.push(tab);
+    editor.tab_layouts.push(TabLayout {
+        caption: caption.to_owned(),
+        description,
+        sheet,
+        scroll,
+        container,
+        sections: Vec::new(),
+        used_by: None,
+        fixed_height: None,
+    });
     index
 }
 
-fn bind_field(editor: &mut RecordEditor, path: FieldPath, binding: FieldBinding) {
+pub(crate) fn add_section(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    page_index: usize,
+    caption: &str,
+) -> usize {
+    let container = editor.tab_layouts[page_index].container;
+    let group = ui.add(
+        container,
+        GroupBox::new(caption.to_owned()).bounds(0, 0, GROUP_WIDTH, 48),
+    );
+    let section_index = editor.tab_layouts[page_index].sections.len();
+    editor.tab_layouts[page_index].sections.push(SectionLayout {
+        caption: caption.to_owned(),
+        group,
+        items: Vec::new(),
+    });
+    section_index
+}
+
+pub(crate) fn bind_field(editor: &mut RecordEditor, path: FieldPath, binding: FieldBinding) {
     if !editor.fields.contains_key(&path) {
         editor.field_order.push(path.clone());
     }
@@ -1068,7 +1245,7 @@ fn bind_field(editor: &mut RecordEditor, path: FieldPath, binding: FieldBinding)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_scalar_cell(
+pub(crate) fn build_scalar_cell(
     ui: &mut Ui<Msg>,
     group: Handle<GroupBox>,
     doc_key: &DocKey,
@@ -1126,7 +1303,41 @@ fn build_scalar_cell(
                 Some(Value::Bool(flag)) => i64::from(*flag),
                 _ => 0,
             };
-            if field_has_checkbox_widget(field) {
+            if field_has_choice_widget(field) {
+                let labels = field.hints.labels.clone();
+                let selected = if number >= 0 && (number as usize) < labels.len() {
+                    Some(number as usize)
+                } else if !labels.is_empty() {
+                    Some(labels.len() - 1)
+                } else {
+                    None
+                };
+                let mut combo = ComboBox::new()
+                    .style(ComboStyle::DropDownList)
+                    .items(labels.clone())
+                    .hint(help.clone())
+                    .on_change({
+                        let doc = doc_key.clone();
+                        let path = path.clone();
+                        move |row| {
+                            Msg::Editor(EditorMsg::Int {
+                                doc: doc.clone(),
+                                path: path.clone(),
+                                value: row.map(|row| row as i64).unwrap_or(0),
+                            })
+                        }
+                    })
+                    .bounds(0, 0, INPUT_MAX_WIDTH, 21);
+                if let Some(row) = selected {
+                    combo = combo.selected(row);
+                }
+                let widget = ui.add(group, combo);
+                bind_field(
+                    editor,
+                    path.clone(),
+                    FieldBinding::Choice { widget, labels },
+                );
+            } else if field_has_checkbox_widget(field) {
                 let widget = CheckBox::new("")
                     .checked(number != 0)
                     .hint(help.clone())
@@ -1311,6 +1522,27 @@ fn build_scalar_cell(
         (FieldType::List { .. }, _) => {}
     }
 
+    let action_link = if schema_table == "inns" && field.name.ends_with("_map") {
+        let prefix = field.name.trim_end_matches("_map");
+        let x_path = FieldPath::default().field(&format!("{prefix}_x"));
+        let y_path = FieldPath::default().field(&format!("{prefix}_y"));
+        Some(
+            ui.add(
+                group,
+                LinkLabel::new("Show on map")
+                    .bounds(0, 0, LINK_WIDTH, 15)
+                    .on_click(Msg::Editor(EditorMsg::ShowOnMap {
+                        doc: doc_key.clone(),
+                        map_path: path.clone(),
+                        x_path,
+                        y_path,
+                    })),
+            ),
+        )
+    } else {
+        None
+    };
+
     let mut hint_handle = None;
     if let Some(kind) = hint_kind(schema_table, field) {
         let label = ui.add(
@@ -1339,6 +1571,7 @@ fn build_scalar_cell(
         unit: unit_label,
         hint: hint_handle,
         picker,
+        action_link,
     }
 }
 
@@ -1572,7 +1805,7 @@ fn build_list_cell(
     value: Option<&Value>,
     tab_index: usize,
 ) -> ListCell {
-    let (columns, item_fields) = columns_for_item(item);
+    let (columns, item_fields) = columns_for_item(field, item);
     let nested_fields: Vec<Field> = item_fields
         .iter()
         .filter(|field| matches!(field.ty, FieldType::List { .. }))
@@ -1665,7 +1898,7 @@ fn build_list_cell(
             else {
                 continue;
             };
-            let (columns, item_fields) = columns_for_item(inner_item);
+            let (columns, item_fields) = columns_for_item(nested_field, inner_item);
             let nested_fixed = fixed_list_len(&nested_field.ty);
             let list_label = field_label(nested_field);
             let nested_help = field_help(nested_field);
@@ -1793,7 +2026,7 @@ fn enum_items(variants: &[String], value: Option<&Value>) -> (Vec<String>, Optio
     }
 }
 
-fn columns_for_item(item: &FieldType) -> (Vec<GridColumnSpec>, Vec<Field>) {
+fn columns_for_item(list_field: &Field, item: &FieldType) -> (Vec<GridColumnSpec>, Vec<Field>) {
     match item {
         FieldType::Struct(fields) => {
             let item_fields: Vec<Field> = fields
@@ -1801,22 +2034,43 @@ fn columns_for_item(item: &FieldType) -> (Vec<GridColumnSpec>, Vec<Field>) {
                 .filter(|field| !hidden_field(field, false))
                 .cloned()
                 .collect();
-            let mut columns: Vec<GridColumnSpec> = item_fields
-                .iter()
-                .map(|field| GridColumnSpec {
+            let mut columns: Vec<GridColumnSpec> = Vec::new();
+            for field in &item_fields {
+                if let FieldType::List { item: inner, .. } = &field.ty
+                    && let Some((reference_field, amount_field, target_table)) =
+                        nested_list_summary(inner)
+                {
+                    columns.push(GridColumnSpec {
+                        field: None,
+                        label: field_label(field),
+                        ty: field.ty.clone(),
+                        reference: false,
+                        ref_table: None,
+                        computed: Some(ComputedColumn::NestedListSummary {
+                            field: field.name.clone(),
+                            reference_field,
+                            amount_field,
+                            target_table,
+                        }),
+                    });
+                    continue;
+                }
+                columns.push(GridColumnSpec {
                     field: Some(field.clone()),
                     label: field_label(field),
                     ty: field.ty.clone(),
                     reference: field.reference.is_some(),
+                    ref_table: None,
                     computed: None,
-                })
-                .collect();
+                });
+            }
             if let Some(rate_field) = drop_rate_field(&item_fields) {
                 columns.push(GridColumnSpec {
                     field: None,
                     label: "Chance".to_owned(),
                     ty: FieldType::String { max_length: 32 },
                     reference: false,
+                    ref_table: None,
                     computed: Some(ComputedColumn::DropRatePercent {
                         field: rate_field.name.clone(),
                     }),
@@ -1824,17 +2078,47 @@ fn columns_for_item(item: &FieldType) -> (Vec<GridColumnSpec>, Vec<Field>) {
             }
             (columns, item_fields)
         }
-        other => (
-            vec![GridColumnSpec {
-                field: None,
-                label: "Value".to_owned(),
-                ty: other.clone(),
-                reference: false,
-                computed: None,
-            }],
-            Vec::new(),
-        ),
+        other => {
+            let ref_table = match &list_field.element_reference {
+                Some(FieldRef::Table(table)) => Some(table.clone()),
+                _ => None,
+            };
+            let label = if ref_table.is_some() {
+                field_label(list_field)
+            } else {
+                "Value".to_owned()
+            };
+            (
+                vec![GridColumnSpec {
+                    field: None,
+                    label,
+                    ty: other.clone(),
+                    reference: ref_table.is_some(),
+                    ref_table,
+                    computed: None,
+                }],
+                Vec::new(),
+            )
+        }
     }
+}
+
+fn nested_list_summary(inner: &FieldType) -> Option<(String, Option<String>, String)> {
+    let FieldType::Struct(fields) = inner else {
+        return None;
+    };
+    let reference_field = fields
+        .iter()
+        .find(|field| matches!(field.reference, Some(FieldRef::Table(_))))?;
+    let FieldRef::Table(table) = reference_field.reference.as_ref()? else {
+        return None;
+    };
+    let amount_field = fields
+        .iter()
+        .find(|field| field.name == "amount" || field.name.contains("amount"))
+        .filter(|field| matches!(field.ty, FieldType::Int { .. }))
+        .map(|field| field.name.clone());
+    Some((reference_field.name.clone(), amount_field, table.clone()))
 }
 
 /// Builds the generated record editor inside the dock document's root panel.
@@ -1887,6 +2171,32 @@ pub fn build_record_editor(
             .word_wrap(true)
             .bounds(10, 19, FALLBACK_WIDTH - 20, HELP_PANE_HEIGHT - 20),
     );
+    let used_by_panel = ui.add(
+        root,
+        Panel::new().bevel_outer(Bevel::None).visible(false).bounds(
+            0,
+            0,
+            FALLBACK_WIDTH,
+            USED_BY_ROW_HEIGHT,
+        ),
+    );
+    let used_by_button = ui.add(
+        used_by_panel,
+        Button::new("Used by (0) +")
+            .bounds(8, 4, FALLBACK_WIDTH - 16, 21)
+            .on_click(Msg::Editor(EditorMsg::ToggleUsedBy {
+                doc: doc_key.clone(),
+            })),
+    );
+    let used_by_scroll = ui.add(
+        used_by_panel,
+        ScrollBox::new().visible(false).bounds(
+            8,
+            USED_BY_ROW_HEIGHT,
+            FALLBACK_WIDTH - 16,
+            USED_BY_LIST_HEIGHT,
+        ),
+    );
     let identity = ui.add(
         header,
         GroupBox::new("Record")
@@ -1900,18 +2210,22 @@ pub fn build_record_editor(
             .text_color(ColorRole::GrayText)
             .bounds(FIELD_X, 19, 200, 14),
     );
-    let pages = ui.add(
-        root,
-        PageControl::new().align(Align::Client).on_change({
-            let doc = doc_key.clone();
-            move |index| {
-                Msg::Editor(EditorMsg::TabSelected {
-                    doc: doc.clone(),
-                    index,
-                })
-            }
-        }),
-    );
+    let pages = if table_has_no_tabs(&target.table) {
+        None
+    } else {
+        Some(ui.add(
+            root,
+            PageControl::new().align(Align::Client).on_change({
+                let doc = doc_key.clone();
+                move |index| {
+                    Msg::Editor(EditorMsg::TabSelected {
+                        doc: doc.clone(),
+                        index,
+                    })
+                }
+            }),
+        ))
+    };
     let probe_doc = doc_key.clone();
     ui.add(
         root,
@@ -1938,6 +2252,11 @@ pub fn build_record_editor(
         help_background,
         help_title_label,
         help_body_label,
+        used_by_panel,
+        used_by_button,
+        used_by_scroll,
+        used_by_expanded: Cell::new(false),
+        used_by_count: 0,
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
@@ -1957,6 +2276,7 @@ pub fn build_record_editor(
         hints: BTreeMap::new(),
         field_meta: BTreeMap::new(),
         field_tabs: BTreeMap::new(),
+        skill_master: None,
     };
 
     let schema = project.schema(&target.table).cloned();
@@ -2020,36 +2340,31 @@ pub fn build_record_editor(
                 editor.header_layout.cells.push(cell);
             }
 
-            let mut scalar_captions: Vec<String> = Vec::new();
-            for field in &ordered {
-                if hidden_field(field, false)
-                    || tab_is_header(field)
-                    || matches!(field.ty, FieldType::List { .. })
-                {
-                    continue;
-                }
-                let caption = scalar_tab_caption(field);
-                if !scalar_captions.contains(&caption) {
-                    scalar_captions.push(caption);
-                }
-            }
-            scalar_captions.sort_by_key(|caption| tab_rank(&schema.table, caption));
-            for caption in &scalar_captions {
+            if target.table == "skill_masters" {
                 let description = schema
                     .description
                     .clone()
-                    .unwrap_or_else(|| format!("{caption} fields for {}.", schema.table));
-                let tab = create_tab(ui, pages, doc_key, caption, description, true);
-                editor.tab_layouts.push(tab);
-            }
-
-            for field in &ordered {
-                if hidden_field(field, false) || tab_is_header(field) {
-                    continue;
-                }
-                let path = FieldPath::default().field(&field.name);
-                match &field.ty {
-                    FieldType::List { item, .. } => {
+                    .unwrap_or_else(|| format!("General fields for {}.", schema.table));
+                let page_index =
+                    create_page(ui, doc_key, &mut editor, "General", description, true);
+                crate::editor::skill_master::build(
+                    ui,
+                    &mut editor,
+                    doc_key,
+                    project,
+                    &schema,
+                    &record,
+                    page_index,
+                );
+            } else {
+                let table_no_tabs = table_has_no_tabs(&schema.table);
+                let mut scalar_pages: Vec<PageSpec> = Vec::new();
+                let mut list_pages: Vec<PageSpec> = Vec::new();
+                for field in &ordered {
+                    if hidden_field(field, false) || tab_is_header(field) {
+                        continue;
+                    }
+                    if matches!(field.ty, FieldType::List { .. }) && !table_no_tabs {
                         let caption = field_tab_caption(field);
                         let description = field
                             .hints
@@ -2057,63 +2372,120 @@ pub fn build_record_editor(
                             .clone()
                             .or_else(|| schema.description.clone())
                             .unwrap_or_default();
-                        let tab = create_tab(ui, pages, doc_key, &caption, description, false);
-                        let index = editor.tab_layouts.len();
-                        editor.tab_layouts.push(tab);
-                        let group = editor.tab_layouts[index].group;
-                        let value = record.get(&field.name);
-                        let cell = build_list_cell(
-                            ui,
-                            group,
-                            doc_key,
-                            &mut editor,
-                            Some(&schema),
-                            &schema.table,
-                            &path,
-                            field,
-                            item,
-                            value,
-                            index,
-                        );
-                        editor.tab_layouts[index].items.push(TabItem::List(cell));
-                        editor.field_tabs.insert(path, index);
-                    }
-                    _ => {
-                        let caption = scalar_tab_caption(field);
+                        list_pages.push(PageSpec {
+                            caption,
+                            description,
+                            scalar_tab: false,
+                            sections: vec![SectionSpec {
+                                caption: String::new(),
+                                fields: vec![field.clone()],
+                            }],
+                        });
+                    } else {
+                        let caption = if table_no_tabs {
+                            "General".to_owned()
+                        } else {
+                            scalar_tab_caption(field)
+                        };
+                        let section_caption = field_section_caption(field);
                         let description = schema
                             .description
                             .clone()
                             .unwrap_or_else(|| format!("{caption} fields for {}.", schema.table));
-                        let index = ensure_scalar_tab(
-                            ui,
-                            pages,
-                            doc_key,
-                            &mut editor,
-                            &caption,
-                            description,
-                        );
-                        let group = editor.tab_layouts[index].group;
-                        let cell = build_scalar_cell(
-                            ui,
-                            group,
-                            doc_key,
-                            &mut editor,
-                            Some(&schema),
-                            &schema.table,
-                            &FieldPath::default(),
-                            path.clone(),
-                            field,
-                            &record,
-                        );
-                        editor.tab_layouts[index].items.push(TabItem::Scalar(cell));
-                        editor.field_tabs.insert(path, index);
+                        if let Some(page) =
+                            scalar_pages.iter_mut().find(|page| page.caption == caption)
+                        {
+                            if let Some(section) = page
+                                .sections
+                                .iter_mut()
+                                .find(|section| section.caption == section_caption)
+                            {
+                                section.fields.push(field.clone());
+                            } else {
+                                page.sections.push(SectionSpec {
+                                    caption: section_caption,
+                                    fields: vec![field.clone()],
+                                });
+                            }
+                        } else {
+                            scalar_pages.push(PageSpec {
+                                caption,
+                                description,
+                                scalar_tab: true,
+                                sections: vec![SectionSpec {
+                                    caption: section_caption,
+                                    fields: vec![field.clone()],
+                                }],
+                            });
+                        }
                     }
                 }
-            }
-            if target.table == "npcs" {
-                for tab in &mut editor.tab_layouts {
-                    if tab.caption == "Associations" {
-                        tab.description = "Links this NPC to a shop, inn, skill master or quest through its behaviour id.".to_owned();
+                scalar_pages.sort_by_key(|page| tab_rank(&schema.table, &page.caption));
+                for page in &mut scalar_pages {
+                    page.sections.sort_by_key(
+                        |section| {
+                            if section.caption == "General" { 0 } else { 1 }
+                        },
+                    );
+                }
+                let mut page_specs = scalar_pages;
+                page_specs.extend(list_pages);
+                for spec in page_specs {
+                    let page_index = create_page(
+                        ui,
+                        doc_key,
+                        &mut editor,
+                        &spec.caption,
+                        spec.description,
+                        spec.scalar_tab,
+                    );
+                    for section_spec in spec.sections {
+                        let section_index =
+                            add_section(ui, &mut editor, page_index, &section_spec.caption);
+                        let group = editor.tab_layouts[page_index].sections[section_index].group;
+                        for field in section_spec.fields {
+                            let path = FieldPath::default().field(&field.name);
+                            match &field.ty {
+                                FieldType::List { item, .. } => {
+                                    let value = record.get(&field.name);
+                                    let cell = build_list_cell(
+                                        ui,
+                                        group,
+                                        doc_key,
+                                        &mut editor,
+                                        Some(&schema),
+                                        &schema.table,
+                                        &path,
+                                        &field,
+                                        item,
+                                        value,
+                                        page_index,
+                                    );
+                                    editor.tab_layouts[page_index].sections[section_index]
+                                        .items
+                                        .push(TabItem::List(cell));
+                                    editor.field_tabs.insert(path, page_index);
+                                }
+                                _ => {
+                                    let cell = build_scalar_cell(
+                                        ui,
+                                        group,
+                                        doc_key,
+                                        &mut editor,
+                                        Some(&schema),
+                                        &schema.table,
+                                        &FieldPath::default(),
+                                        path.clone(),
+                                        &field,
+                                        &record,
+                                    );
+                                    editor.tab_layouts[page_index].sections[section_index]
+                                        .items
+                                        .push(TabItem::Scalar(cell));
+                                    editor.field_tabs.insert(path, page_index);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2146,10 +2518,9 @@ pub fn build_record_editor(
                 .and_then(|field| field.hints.help.clone())
                 .or_else(|| attached_schema.description.clone())
                 .unwrap_or_default();
-            let tab = create_tab(ui, pages, doc_key, &caption, description, false);
-            let index = editor.tab_layouts.len();
-            editor.tab_layouts.push(tab);
-            let group = editor.tab_layouts[index].group;
+            let page_index = create_page(ui, doc_key, &mut editor, &caption, description, false);
+            let section_index = add_section(ui, &mut editor, page_index, "");
+            let group = editor.tab_layouts[page_index].sections[section_index].group;
             for (row_index, attached_record) in records.iter().enumerate() {
                 let base = FieldPath::new(&attached_schema.table).index(row_index);
                 for field in &attached_schema.fields {
@@ -2171,10 +2542,12 @@ pub fn build_record_editor(
                                 field,
                                 item,
                                 value,
-                                index,
+                                page_index,
                             );
-                            editor.tab_layouts[index].items.push(TabItem::List(cell));
-                            editor.field_tabs.insert(path, index);
+                            editor.tab_layouts[page_index].sections[section_index]
+                                .items
+                                .push(TabItem::List(cell));
+                            editor.field_tabs.insert(path, page_index);
                         }
                         _ => {
                             let cell = build_scalar_cell(
@@ -2189,8 +2562,10 @@ pub fn build_record_editor(
                                 field,
                                 attached_record,
                             );
-                            editor.tab_layouts[index].items.push(TabItem::Scalar(cell));
-                            editor.field_tabs.insert(path, index);
+                            editor.tab_layouts[page_index].sections[section_index]
+                                .items
+                                .push(TabItem::Scalar(cell));
+                            editor.field_tabs.insert(path, page_index);
                         }
                     }
                 }
@@ -2198,7 +2573,14 @@ pub fn build_record_editor(
         }
     }
 
-    add_used_by_tab(ui, pages, doc_key, &mut editor, project, refs, target);
+    if editor.tab_layouts.is_empty() {
+        let description = project
+            .schema(&target.table)
+            .and_then(|schema| schema.description.clone())
+            .unwrap_or_default();
+        create_page(ui, doc_key, &mut editor, "General", description, true);
+    }
+    add_used_by_sections(ui, doc_key, &mut editor, project, refs, target);
 
     if let Some(first) = editor.tab_layouts.first() {
         editor.scroll = first.scroll;
@@ -2208,9 +2590,8 @@ pub fn build_record_editor(
     editor
 }
 
-fn add_used_by_tab(
+fn add_used_by_sections(
     ui: &mut Ui<Msg>,
-    pages: Handle<PageControl<Msg>>,
     doc_key: &DocKey,
     editor: &mut RecordEditor,
     project: &Project,
@@ -2218,47 +2599,108 @@ fn add_used_by_tab(
     target: &RecordRef,
 ) {
     let sites = refs.refs_to(&target.table, &target.key);
-    let caption = format!("Used by ({})", sites.len());
-    let description = "Records, maps and quests that reference this record.".to_owned();
-    let tab = create_tab(ui, pages, doc_key, &caption, description, false);
-    let index = editor.tab_layouts.len();
-    editor.tab_layouts.push(tab);
-    let group = editor.tab_layouts[index].group;
-    let mut offset = FIELD_X + 2;
-    if sites.is_empty() {
-        ui.add(
-            group,
-            Label::new("(not referenced)").bounds(FIELD_X, offset + 3, 300, 14),
+    editor.used_by_count = sites.len();
+    let containers: Vec<Handle<Panel>> =
+        editor.tab_layouts.iter().map(|tab| tab.container).collect();
+    for (tab, container) in editor.tab_layouts.iter_mut().zip(containers) {
+        let panel = ui.add(
+            container,
+            Panel::new()
+                .bevel_outer(Bevel::None)
+                .bounds(0, 0, GROUP_WIDTH, USED_BY_ROW_HEIGHT),
         );
-        offset += 24;
-    } else {
-        for site in sites {
-            let icon_table = match &site.source {
-                Source::Record { table, .. } => table.as_str(),
-                Source::Attached { table, .. } => table.as_str(),
-                Source::Map { .. } => "maps",
-                Source::Quest { .. } => "quests",
-            };
+        let button = ui.add(
+            panel,
+            Button::new(format!("Used by ({}) +", sites.len()))
+                .bounds(8, 4, GROUP_WIDTH - 16, 21)
+                .on_click(Msg::Editor(EditorMsg::ToggleUsedBy {
+                    doc: doc_key.clone(),
+                })),
+        );
+        let scroll = ui.add(
+            panel,
+            ScrollBox::new().visible(false).bounds(
+                8,
+                USED_BY_ROW_HEIGHT,
+                GROUP_WIDTH - 16,
+                USED_BY_LIST_HEIGHT,
+            ),
+        );
+        let mut offset = 2;
+        if sites.is_empty() {
             ui.add(
-                group,
-                LinkLabel::new(format_source_site(project, site))
-                    .image(table_icon(icon_table))
-                    .bounds(FIELD_X, offset + 1, 10, 15)
-                    .on_click(Msg::Editor(EditorMsg::OpenSource {
-                        source: site.source.clone(),
-                    })),
+                scroll,
+                Label::new("(not referenced)")
+                    .show_accel_char(false)
+                    .text_color(ColorRole::GrayText)
+                    .bounds(4, offset + 3, 300, 14),
             );
-            offset += 22;
+        } else {
+            for site in sites {
+                let icon_table = match &site.source {
+                    Source::Record { table, .. } => table.as_str(),
+                    Source::Attached { table, .. } => table.as_str(),
+                    Source::Map { .. } => "maps",
+                    Source::Quest { .. } => "quests",
+                };
+                ui.add(
+                    scroll,
+                    LinkLabel::new(format_source_site(project, site))
+                        .image(table_icon(icon_table))
+                        .bounds(4, offset + 1, 10, 15)
+                        .on_click(Msg::Editor(EditorMsg::OpenSource {
+                            source: site.source.clone(),
+                        })),
+                );
+                offset += 22;
+            }
         }
+        tab.used_by = Some(UsedBySection {
+            panel,
+            button,
+            scroll,
+        });
     }
-    let height = offset + 8;
-    editor.tab_layouts[index].fixed_height = Some(height);
+    if let Some(used_by) = editor
+        .tab_layouts
+        .first()
+        .and_then(|tab| tab.used_by.clone())
+    {
+        editor.used_by_panel = used_by.panel;
+        editor.used_by_button = used_by.button;
+        editor.used_by_scroll = used_by.scroll;
+    }
+}
+
+/// Flips the bottom "Used by" section and reflows the editor.
+pub fn toggle_used_by(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
+    let expanded = !editor.used_by_expanded.get();
+    editor.used_by_expanded.set(expanded);
+    update_used_by_panels(ui, editor);
+    let width = editor.width.get();
+    layout_editor(ui, editor, width);
+}
+
+fn update_used_by_panels(ui: &mut Ui<Msg>, editor: &RecordEditor) {
+    let expanded = editor.used_by_expanded.get();
+    let arrow = if expanded { "-" } else { "+" };
+    let caption = format!("Used by ({}) {arrow}", editor.used_by_count);
+    for tab in &editor.tab_layouts {
+        let Some(used_by) = &tab.used_by else {
+            continue;
+        };
+        ui[used_by.button].set_caption(caption.clone());
+        ui[used_by.scroll].set_visible(expanded);
+    }
 }
 
 fn cell_trailing_width(cell: &ScalarCell) -> i32 {
     let mut width = 0;
     if cell.picker.is_some() {
         width += 4 + 22;
+    }
+    if cell.action_link.is_some() {
+        width += 4 + LINK_WIDTH;
     }
     if cell.unit.is_some() {
         width += 4 + UNIT_WIDTH;
@@ -2361,20 +2803,23 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         ui[preview_host].set_bounds(0, 0, preview_w, host_height);
     }
 
+    update_used_by_panels(ui, editor);
     let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(120);
     let cols = if width >= TWO_COLUMN_MIN_WIDTH { 2 } else { 1 };
     // The visible tab page's scroll box sets the height budget for list tabs.
     // When this runs before the first layout, fall back to the root panel size.
-    let max_tab_height = editor
-        .tab_layouts
-        .get(editor.active_tab)
-        .and_then(|tab| ui.widget_rect(tab.scroll))
-        .filter(|rect| rect.height > 40)
-        .map(|rect| rect.height - 4)
+    let tab_strip = if editor.pages.is_some() { 28 } else { 0 };
+    let max_tab_height = ui
+        .widget_rect(editor.root)
+        .filter(|rect| rect.height > 80)
+        .map(|rect| (rect.height - header_height - HELP_PANE_HEIGHT - tab_strip - 4).max(60))
         .or_else(|| {
-            ui.widget_rect(editor.root)
-                .filter(|rect| rect.height > 80)
-                .map(|rect| (rect.height - header_height - HELP_PANE_HEIGHT - 34).max(60))
+            editor
+                .tab_layouts
+                .get(editor.active_tab)
+                .and_then(|tab| ui.widget_rect(tab.scroll))
+                .filter(|rect| rect.height > 40)
+                .map(|rect| rect.height - 4)
         })
         .unwrap_or(110);
     let tab_count = editor.tab_layouts.len();
@@ -2395,81 +2840,199 @@ fn layout_tab(
     cols: i32,
     max_tab_height: i32,
 ) {
+    if editor.skill_master.is_some() {
+        crate::editor::skill_master::layout(ui, editor, content_width, max_tab_height);
+        return;
+    }
     let Some(tab) = editor.tab_layouts.get(index).cloned() else {
         return;
     };
     let available = (content_width - 2 * TAB_MARGIN).max(1);
     if let Some(height) = tab.fixed_height {
-        let fixed_scalars: Vec<ScalarCell> = tab
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                TabItem::Scalar(cell) => Some(cell.clone()),
-                TabItem::List(_) => None,
-            })
-            .collect();
-        let label_width = scalar_label_width(ui, &fixed_scalars, LABEL_WIDTH);
-        for item in &tab.items {
-            match item {
-                TabItem::Scalar(cell) => {
-                    layout_scalar_at(
-                        ui,
-                        editor,
-                        cell,
-                        TAB_MARGIN,
-                        TAB_CONTENT_TOP,
-                        available,
-                        label_width,
-                    );
-                }
-                TabItem::List(cell) => {
-                    layout_list_cell(ui, cell, TAB_MARGIN, TAB_CONTENT_TOP, available, None);
+        let mut y = TAB_CONTENT_TOP;
+        for section in &tab.sections {
+            let mut section_height = 0;
+            for item in &section.items {
+                match item {
+                    TabItem::Scalar(cell) => {
+                        layout_scalar_at(
+                            ui,
+                            editor,
+                            cell,
+                            FIELD_X,
+                            y,
+                            available - 2 * FIELD_X,
+                            LABEL_WIDTH,
+                        );
+                        section_height = section_height.max(ROW_HEIGHT);
+                    }
+                    TabItem::List(cell) => {
+                        let bottom =
+                            layout_list_cell(ui, cell, FIELD_X, y, available - 2 * FIELD_X, None);
+                        section_height = section_height.max(bottom - y);
+                    }
                 }
             }
+            ui[section.group].set_bounds(
+                TAB_MARGIN,
+                y,
+                available,
+                (section_height + SECTION_BOTTOM).max(24),
+            );
+            y += section_height + SECTION_BOTTOM + 8;
         }
-        ui[tab.group].set_bounds(0, 0, content_width, height);
+        ui[tab.container].set_bounds(0, 0, content_width, height);
         return;
     }
 
+    let page_cols: usize = if tab.sections.len() <= 1 {
+        1
+    } else if available >= SECTION_COLUMN_MIN_WIDTH {
+        2
+    } else {
+        1
+    };
+    let col_width = if page_cols == 1 {
+        available
+    } else {
+        ((available - COLUMN_GAP * (page_cols as i32 - 1)) / page_cols as i32).max(1)
+    };
+    let single_list_fill = tab.sections.len() == 1
+        && tab.sections[0].items.len() == 1
+        && matches!(tab.sections[0].items[0], TabItem::List(_));
+    let footer_height = if editor.used_by_expanded.get() {
+        USED_BY_ROW_HEIGHT + USED_BY_LIST_HEIGHT + 6
+    } else {
+        USED_BY_ROW_HEIGHT
+    };
+
+    let mut measured: Vec<(usize, i32)> = Vec::new();
+    for (section_index, section) in tab.sections.iter().enumerate() {
+        let fill = if single_list_fill {
+            Some((max_tab_height - footer_height - 4).max(60))
+        } else {
+            None
+        };
+        let height = layout_section(ui, editor, section, col_width, cols, fill);
+        measured.push((section_index, height));
+    }
+
+    let sections_bottom;
+    if single_list_fill {
+        if let Some((section_index, height)) = measured.first().copied()
+            && let Some(section) = tab.sections.get(section_index)
+        {
+            ui[section.group].set_bounds(TAB_MARGIN, 0, col_width, height);
+            sections_bottom = height;
+        } else {
+            sections_bottom = TAB_MARGIN;
+        }
+    } else {
+        let mut col_y = vec![TAB_MARGIN; page_cols];
+        for (section_index, height) in measured {
+            let Some(section) = tab.sections.get(section_index) else {
+                continue;
+            };
+            let col: usize = if page_cols == 1 {
+                0
+            } else {
+                let mut best = 0;
+                for candidate in 1..page_cols {
+                    if col_y[candidate] < col_y[best] {
+                        best = candidate;
+                    }
+                }
+                best
+            };
+            let x = TAB_MARGIN + col as i32 * (col_width + COLUMN_GAP);
+            let y = col_y[col];
+            ui[section.group].set_bounds(x, y, col_width, height);
+            col_y[col] = y + height + 8;
+        }
+        sections_bottom = col_y.iter().copied().max().unwrap_or(60).saturating_sub(8);
+    }
+    let footer_y = sections_bottom + if single_list_fill { 0 } else { 4 };
+    let footer_width = (content_width - 2 * TAB_MARGIN).max(80);
+    if let Some(used_by) = &tab.used_by {
+        ui[used_by.panel].set_bounds(TAB_MARGIN, footer_y, footer_width, footer_height);
+        ui[used_by.button].set_bounds(8, 4, (footer_width - 16).max(40), 21);
+        ui[used_by.scroll].set_bounds(
+            8,
+            USED_BY_ROW_HEIGHT,
+            (footer_width - 16).max(40),
+            USED_BY_LIST_HEIGHT,
+        );
+    }
+    let height = (footer_y + footer_height + if single_list_fill { 0 } else { TAB_BOTTOM }).max(60);
+    ui[tab.container].set_bounds(0, 0, content_width, height);
+}
+
+pub(crate) fn layout_section(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    section: &SectionLayout,
+    width: i32,
+    max_scalar_cols: i32,
+    fill_height: Option<i32>,
+) -> i32 {
+    let top = if section.caption.is_empty() {
+        TAB_CONTENT_TOP
+    } else {
+        SECTION_TOP
+    };
+    let inner_width = (width - 2 * FIELD_X).max(1);
     let mut scalars = Vec::new();
     let mut lists = Vec::new();
-    for item in &tab.items {
+    for item in &section.items {
         match item {
             TabItem::Scalar(cell) => scalars.push(cell.clone()),
             TabItem::List(cell) => lists.push(cell.clone()),
         }
     }
-    let mut y = TAB_CONTENT_TOP;
+    let mut y = top;
     if !scalars.is_empty() {
-        let label_width = scalar_label_width(ui, &scalars, LABEL_WIDTH);
+        let label_width = scalar_label_width(ui, &scalars, 0);
         let max_trailing = scalars.iter().map(cell_trailing_width).max().unwrap_or(0);
         let required = label_width + FIELD_GAP + max_trailing + MIN_INPUT_WIDTH;
-        let mut cols = cols.max(1);
+        let mut cols = max_scalar_cols.max(1);
         while cols > 1 {
-            let candidate = ((available - COLUMN_GAP * (cols - 1)) / cols).max(1);
+            let candidate = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
             if candidate >= required {
                 break;
             }
-            cols = 1;
+            cols -= 1;
         }
-        let cell_w = ((available - COLUMN_GAP * (cols - 1)) / cols).max(1);
+        let cell_w = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
         for (index, cell) in scalars.iter().enumerate() {
             let col = (index as i32) % cols;
             let row = (index as i32) / cols;
-            let x = TAB_MARGIN + col * (cell_w + COLUMN_GAP);
+            let x = FIELD_X + col * (cell_w + COLUMN_GAP);
             let cell_y = y + row * ROW_HEIGHT;
             layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width);
         }
         let rows = (scalars.len() as i32 + cols - 1) / cols;
-        y += rows * ROW_HEIGHT;
+        y = y + (rows - 1) * ROW_HEIGHT + 21;
+        if !lists.is_empty() {
+            y += 6;
+        }
     }
-    let single_flat_list = lists.len() == 1 && lists[0].nested.is_empty();
-    for cell in &lists {
-        let fill_height = single_flat_list.then_some(max_tab_height);
-        y = layout_list_cell(ui, cell, TAB_MARGIN, y, available, fill_height);
+    for (list_index, cell) in lists.iter().enumerate() {
+        let fill = if lists.len() == 1 && list_index == 0 {
+            fill_height
+        } else {
+            None
+        };
+        y = layout_list_cell(ui, cell, FIELD_X, y, inner_width, fill);
+        if list_index + 1 < lists.len() {
+            y += 8;
+        }
     }
-    let height = (y + TAB_BOTTOM).max(60);
-    ui[tab.group].set_bounds(0, 0, content_width, height);
+    let bottom = if section.caption.is_empty() && fill_height.is_some() {
+        TAB_BOTTOM
+    } else {
+        SECTION_BOTTOM
+    };
+    (y + bottom).max(24)
 }
 
 fn scalar_label_width(ui: &Ui<Msg>, cells: &[ScalarCell], minimum: i32) -> i32 {
@@ -2510,7 +3073,7 @@ fn layout_scalar_at(
         Some(FieldBinding::Bool { widget }) | Some(FieldBinding::Checkbox { widget }) => {
             ui[*widget].set_bounds(input_x, y + 2, input_width, 17);
         }
-        Some(FieldBinding::Enum { widget, .. }) => {
+        Some(FieldBinding::Enum { widget, .. }) | Some(FieldBinding::Choice { widget, .. }) => {
             ui[*widget].set_bounds(input_x, y, input_width, 21);
         }
         Some(FieldBinding::Ref { field }) => {
@@ -2524,6 +3087,11 @@ fn layout_scalar_at(
         trailing_x += 4;
         ui[picker].set_bounds(trailing_x, y, 22, 21);
         trailing_x += 22;
+    }
+    if let Some(link) = cell.action_link {
+        trailing_x += 4;
+        ui[link].set_bounds(trailing_x, y + 3, LINK_WIDTH, 15);
+        trailing_x += LINK_WIDTH;
     }
     if let Some(unit) = cell.unit {
         trailing_x += 4;
@@ -2551,6 +3119,38 @@ fn layout_buttons(ui: &mut Ui<Msg>, buttons: &[Handle<Button<Msg>>], x: i32, y: 
     }
 }
 
+fn layout_buttons_horizontal(ui: &mut Ui<Msg>, buttons: &[Handle<Button<Msg>>], x: i32, y: i32) {
+    for (index, button) in buttons.iter().enumerate() {
+        ui[*button].set_bounds(
+            x + index as i32 * (BUTTON_WIDTH + BUTTON_GAP),
+            y,
+            BUTTON_WIDTH,
+            21,
+        );
+    }
+}
+
+fn nested_cell_height(ui: &Ui<Msg>, nested: &NestedCell, available: i32) -> i32 {
+    let heading = ui[nested.label].caption();
+    let mut height = wrapped_label_height(ui, heading, available).max(16) + 1;
+    if let Some(explanation) = nested.explanation {
+        let text = ui[explanation].caption();
+        height += wrapped_label_height(ui, text, available) + 1;
+    }
+    let rows = ui[nested.grid].rows();
+    let grid_height = (((rows as i32) + 1) * 24 + 4).clamp(56, NESTED_GRID_HEIGHT);
+    let mut left = grid_height + 1;
+    if nested.summary.is_some() {
+        left += 15;
+    }
+    let right = if nested.buttons.is_empty() {
+        0
+    } else {
+        buttons_height(nested.buttons.len())
+    };
+    height + left.max(right)
+}
+
 fn layout_list_cell(
     ui: &mut Ui<Msg>,
     cell: &ListCell,
@@ -2567,25 +3167,59 @@ fn layout_list_cell(
         cursor += height + 1;
     }
     let has_buttons = !cell.buttons.is_empty();
-    let grid_width = if has_buttons {
+    let side_by_side = !cell.nested.is_empty() && max_height.is_some() && width >= 620;
+    let summary_height = if cell.summary.is_some() { 15 } else { 0 };
+    let horizontal_buttons = has_buttons
+        && !side_by_side
+        && max_height.is_some_and(|height| {
+            cursor + buttons_height(cell.buttons.len()) + summary_height + 8 > height
+        });
+    let left_total = ((width - COLUMN_GAP) * 55 / 100).max(300);
+    let grid_width = if side_by_side {
+        if has_buttons {
+            (left_total - BUTTON_COLUMN).max(1)
+        } else {
+            left_total
+        }
+    } else if has_buttons && !horizontal_buttons {
         (width - BUTTON_COLUMN).max(1)
     } else {
         width
     };
+    let nested_available = if side_by_side {
+        (width - left_total - COLUMN_GAP).max(120)
+    } else if has_buttons && !horizontal_buttons {
+        grid_width
+    } else {
+        width
+    };
+    let nested_total: i32 = if side_by_side {
+        0
+    } else {
+        cell.nested
+            .iter()
+            .map(|nested| nested_cell_height(ui, nested, nested_available) + 6)
+            .sum()
+    };
     let rows = ui[cell.grid].rows();
     let grid_height = if let Some(max_height) = max_height {
-        let reserve = if cell.summary.is_some() {
-            1 + 15 + TAB_BOTTOM
+        if side_by_side {
+            (max_height - cursor - TAB_BOTTOM - 2).max(80)
         } else {
-            1 + TAB_BOTTOM
-        };
-        (max_height - cursor - reserve).max(24)
+            let reserve = summary_height
+                + nested_total
+                + 1
+                + 4
+                + TAB_BOTTOM
+                + if horizontal_buttons { 21 + 2 } else { 0 };
+            (max_height - cursor - reserve).max(24)
+        }
     } else {
         grid_height_for_rows(rows)
     };
     let grid_y = cursor;
     ui[cell.grid].set_bounds(x, grid_y, grid_width, grid_height);
-    if has_buttons {
+    if has_buttons && !horizontal_buttons {
         layout_buttons(ui, &cell.buttons, x + grid_width + BUTTON_GAP, grid_y);
     }
     let mut left_cursor = grid_y + grid_height + 1;
@@ -2593,15 +3227,74 @@ fn layout_list_cell(
         ui[summary].set_bounds(x, left_cursor, grid_width, 14);
         left_cursor += 15;
     }
-    let right_bottom = if has_buttons {
+    let right_bottom = if has_buttons && !horizontal_buttons {
         grid_y + buttons_height(cell.buttons.len())
     } else {
         grid_y
     };
     cursor = left_cursor.max(right_bottom);
+    if horizontal_buttons {
+        cursor += 2;
+        layout_buttons_horizontal(ui, &cell.buttons, x, cursor);
+        cursor += 21;
+    }
+    if side_by_side {
+        let nested_x = x + left_total + COLUMN_GAP;
+        let mut nested_cursor = grid_y;
+        for nested in &cell.nested {
+            let heading = ui[nested.label].caption().to_owned();
+            let heading_height = wrapped_label_height(ui, &heading, nested_available).max(16);
+            ui[nested.label].set_bounds(nested_x, nested_cursor, nested_available, heading_height);
+            nested_cursor += heading_height + 1;
+            if let Some(explanation) = nested.explanation {
+                let text = ui[explanation].caption().to_owned();
+                let height = wrapped_label_height(ui, &text, nested_available);
+                ui[explanation].set_bounds(nested_x, nested_cursor, nested_available, height);
+                nested_cursor += height + 1;
+            }
+            let nested_buttons = !nested.buttons.is_empty();
+            let nested_width = if nested_buttons {
+                (nested_available - BUTTON_COLUMN).max(1)
+            } else {
+                nested_available
+            };
+            let rows = ui[nested.grid].rows();
+            let max_available = max_height
+                .map(|height| (height - nested_cursor - 4).max(56))
+                .unwrap_or(NESTED_GRID_HEIGHT);
+            let nested_height = (((rows as i32) + 1) * 24 + 4)
+                .clamp(56, NESTED_GRID_HEIGHT)
+                .min(max_available);
+            let nested_y = nested_cursor;
+            ui[nested.grid].set_bounds(nested_x, nested_y, nested_width, nested_height);
+            if nested_buttons {
+                layout_buttons(
+                    ui,
+                    &nested.buttons,
+                    nested_x + nested_width + BUTTON_GAP,
+                    nested_y,
+                );
+            }
+            let mut left = nested_y + nested_height + 1;
+            if let Some(summary) = nested.summary {
+                ui[summary].set_bounds(nested_x, left, nested_width, 14);
+                left += 15;
+            }
+            let right = if nested_buttons {
+                nested_y + buttons_height(nested.buttons.len())
+            } else {
+                nested_y
+            };
+            nested_cursor = left.max(right);
+            let _ = &nested.field_name;
+        }
+        return cursor.max(nested_cursor);
+    }
+    if !cell.nested.is_empty() {
+        cursor += 6;
+    }
     // Nested lists stay to the left of the outer button column so the hint
     // text, heading and grid can never be painted under Add/Remove/Up/Down.
-    let nested_available = if has_buttons { grid_width } else { width };
     for nested in &cell.nested {
         let heading = ui[nested.label].caption().to_owned();
         let heading_height = wrapped_label_height(ui, &heading, nested_available).max(16);
@@ -2716,9 +3409,12 @@ pub fn refresh_help_for_focus(
     }
     let active_tab = editor.tab_layouts.get(editor.active_tab);
     let list_tab = active_tab.is_some_and(|tab| {
-        tab.items
-            .iter()
-            .any(|item| matches!(item, TabItem::List(_)))
+        tab.sections.iter().any(|section| {
+            section
+                .items
+                .iter()
+                .any(|item| matches!(item, TabItem::List(_)))
+        })
     });
     let (title, body) = match focused {
         Some(help) => help,
@@ -2742,17 +3438,22 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
     }
     editor.active_tab = index;
     editor.scroll = editor.tab_layouts[index].scroll;
-    let pages = editor.pages;
-    if ui[pages].active_page() != index {
-        ui[pages].set_active_page(index);
+    if let Some(pages) = editor.pages {
+        if ui[pages].active_page() != index {
+            ui[pages].set_active_page(index);
+        }
+        let sheets: Vec<Handle<TabSheet>> = editor
+            .tab_layouts
+            .iter()
+            .filter_map(|tab| tab.sheet)
+            .collect();
+        for (i, sheet) in sheets.into_iter().enumerate() {
+            ui[sheet].set_visible(i == index);
+        }
+        // Keep focus on the page control rather than in a field so the description
+        // pane's empty state shows this tab's description until a field is focused.
+        ui.focus(pages);
     }
-    let sheets: Vec<Handle<TabSheet>> = editor.tab_layouts.iter().map(|tab| tab.sheet).collect();
-    for (i, sheet) in sheets.into_iter().enumerate() {
-        ui[sheet].set_visible(i == index);
-    }
-    // Keep focus on the page control rather than in a field so the description
-    // pane's empty state shows this tab's description until a field is focused.
-    ui.focus(pages);
     refresh_help(ui, editor, project);
 }
 
@@ -2943,6 +3644,7 @@ pub fn refresh_record_editor(
     for (path, hint) in &editor.hints {
         refresh_hint(ui, project, &editor.target, path, hint);
     }
+    crate::editor::skill_master::refresh_ui(ui, editor, project);
     if let Some(preview) = &editor.preview {
         preview::refresh_preview(
             ui,
@@ -2968,6 +3670,14 @@ pub fn refresh_field(
     }
     if let Some(hint) = editor.hints.get(path) {
         refresh_hint(ui, project, &editor.target, path, hint);
+    }
+    if editor.skill_master.is_some() {
+        crate::editor::skill_master::refresh_ui(ui, editor, project);
+        if path.as_str().starts_with("skills[")
+            && let Some(grid) = editor.grids.get(&FieldPath::new("skills"))
+        {
+            refresh_grid(ui, &editor.target, project, grid, thumbs);
+        }
     }
     if let Some(preview) = &editor.preview {
         preview::refresh_preview(
@@ -3018,12 +3728,16 @@ pub fn refresh_grid_field(
             refresh_grid(ui, &editor.target, project, grid, thumbs);
         }
     }
+    crate::editor::skill_master::refresh_ui(ui, editor, project);
     refresh_help(ui, editor, project);
 }
 
 /// Moves the selected outer row of every nested list under `outer_path`,
 /// updating the shared row cell and the nested grid's current path key.
 pub fn select_nested_row(editor: &mut RecordEditor, outer_path: &FieldPath, row: usize) {
+    if outer_path.as_str() == "skills" && editor.skill_master.is_some() {
+        crate::editor::skill_master::select_row(editor, row);
+    }
     let keys: Vec<FieldPath> = editor.grids.keys().cloned().collect();
     for key in keys {
         let Some(binding) = editor.grids.get(&key) else {
@@ -3065,6 +3779,7 @@ pub fn sync_nested_selection(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
     for (path, row) in outers {
         select_nested_row(editor, &path, row);
     }
+    crate::editor::skill_master::sync_from_grid(ui, editor);
 }
 
 /// The current full path of a nested list grid for resolving its row buttons.
@@ -3191,7 +3906,9 @@ fn focus_binding(ui: &mut Ui<Msg>, scroll: Option<Handle<ScrollBox>>, binding: &
         FieldBinding::Str { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
         FieldBinding::Bool { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
         FieldBinding::Checkbox { widget } => focus_widget_maybe_scroll(ui, scroll, *widget),
-        FieldBinding::Enum { widget, .. } => focus_widget_maybe_scroll(ui, scroll, *widget),
+        FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => {
+            focus_widget_maybe_scroll(ui, scroll, *widget)
+        }
         FieldBinding::Ref { field } => focus_widget_maybe_scroll(ui, scroll, field.focus),
     }
 }
@@ -3330,6 +4047,22 @@ fn refresh_binding(
             ui[*widget].set_items(items);
             ui[*widget].select(selected);
         }
+        FieldBinding::Choice { widget, labels } => {
+            let value = match edit::value_at(project, target, path) {
+                Ok(Value::Int(number)) => Some(number),
+                Ok(Value::Bool(flag)) => Some(i64::from(flag)),
+                _ => None,
+            };
+            let selected = match value {
+                Some(number) if number >= 0 && (number as usize) < labels.len() => {
+                    Some(number as usize)
+                }
+                Some(_) if !labels.is_empty() => Some(labels.len() - 1),
+                _ => None,
+            };
+            ui[*widget].set_items(labels.clone());
+            ui[*widget].select(selected);
+        }
         FieldBinding::Ref { field } => {
             ref_field::refresh_ref_field(ui, field, target, project, path, thumbs);
         }
@@ -3344,7 +4077,7 @@ fn refresh_hint(
     hint: &HintBinding,
 ) {
     let value = edit::value_at(project, target, path).ok();
-    if let Some(result) = compute_hint(hint.kind, value.as_ref()) {
+    if let Some(result) = compute_hint(&hint.kind, value.as_ref()) {
         let label = hint.label;
         ui[label].set_caption(result.text);
         ui[label].set_text_color(Some(if result.warn {
@@ -3398,7 +4131,7 @@ fn value_is_empty(value: Option<&Value>) -> bool {
     }
 }
 
-fn refresh_grid(
+pub(crate) fn refresh_grid(
     ui: &mut Ui<Msg>,
     target: &RecordRef,
     project: &Project,
@@ -3475,6 +4208,27 @@ fn refresh_grid(
                             _ => String::new(),
                         };
                     }
+                    ComputedColumn::NestedListSummary {
+                        field,
+                        reference_field,
+                        amount_field,
+                        target_table,
+                    } => {
+                        text = nested_list_summary_text(
+                            project,
+                            row,
+                            field,
+                            reference_field,
+                            amount_field.as_deref(),
+                            target_table,
+                        );
+                    }
+                    ComputedColumn::StatRequirementsSummary => {
+                        text = stat_requirements_summary(row, &grid.item_fields);
+                    }
+                    ComputedColumn::RequiredSpellCount => {
+                        text = required_spell_count(row).to_string();
+                    }
                 }
             } else if let Some(field) = &column.field
                 && let Value::Struct(record) = row
@@ -3496,6 +4250,12 @@ fn refresh_grid(
                 } else {
                     text = format_grid_value(project, &column.ty, false, None, value, schema);
                 }
+            } else if column.reference {
+                let cell = grid_ref_cell(project, column.ref_table.as_deref(), Some(row), thumbs);
+                text = cell.text;
+                icon_key = cell.icon_key;
+                image = cell.image;
+                error = cell.error;
             } else if column.field.is_none() {
                 text = format_grid_value(project, &column.ty, false, None, Some(row), schema);
             } else {
@@ -3636,7 +4396,24 @@ fn grid_ref_cell(
         },
         Value::Ref(RefValue::Dangling(id)) => (format!("dangling #{id}"), true),
         Value::Ref(RefValue::None) | Value::Int(0) => ("(none)".to_owned(), false),
-        Value::Int(number) => (format!("id {number}"), true),
+        Value::Int(number) => {
+            if let Some(table) = table
+                && let Ok(id) = u32::try_from(*number)
+                && let Some(key) = project.lock.table(table).and_then(|lock| lock.key_of(id))
+                && let Some(record) = project
+                    .tables
+                    .get(table)
+                    .and_then(|records| records.get(key))
+            {
+                icon_key = record_icon(project, table, record).map(|mut icon| {
+                    icon.size = eostudio::thumbs::ThumbSize::Small16;
+                    icon
+                });
+                (record_display_name(project, table, key), false)
+            } else {
+                (format!("id {number}"), true)
+            }
+        }
         _ => ("(none)".to_owned(), false),
     };
     let image = match (&icon_key, thumbs) {
@@ -3651,6 +4428,116 @@ fn grid_ref_cell(
         image: Some(image),
         error,
     }
+}
+
+fn nested_list_summary_text(
+    project: &Project,
+    row: &Value,
+    field: &str,
+    reference_field: &str,
+    amount_field: Option<&str>,
+    target_table: &str,
+) -> String {
+    let Value::Struct(record) = row else {
+        return String::new();
+    };
+    let Some(Value::List(items)) = record.get(field) else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for item in items {
+        let Value::Struct(entry) = item else {
+            continue;
+        };
+        let amount = amount_field.and_then(|name| match entry.get(name) {
+            Some(Value::Int(amount)) => Some(*amount),
+            _ => None,
+        });
+        if amount == Some(0) {
+            continue;
+        }
+        let name = match entry.get(reference_field) {
+            Some(Value::Ref(RefValue::Key(key))) => {
+                if record_exists(project, target_table, key) {
+                    record_display_name(project, target_table, key)
+                } else {
+                    format!("missing: {}", key.as_str())
+                }
+            }
+            Some(Value::Ref(RefValue::None)) | Some(Value::Int(0)) | None => continue,
+            Some(Value::Int(id)) => u32::try_from(*id)
+                .ok()
+                .and_then(|id| {
+                    project
+                        .lock
+                        .table(target_table)
+                        .and_then(|lock| lock.key_of(id))
+                        .cloned()
+                })
+                .map(|key| record_display_name(project, target_table, &key))
+                .unwrap_or_else(|| format!("id {id}")),
+            _ => continue,
+        };
+        match amount {
+            Some(amount) if amount > 0 => parts.push(format!("{amount}x {name}")),
+            _ => parts.push(name),
+        }
+    }
+    if parts.is_empty() {
+        "(none)".to_owned()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn stat_requirements_summary(row: &Value, item_fields: &[Field]) -> String {
+    let Value::Struct(record) = row else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for name in [
+        "str_requirement",
+        "int_requirement",
+        "wis_requirement",
+        "agi_requirement",
+        "con_requirement",
+        "cha_requirement",
+    ] {
+        let value = match record.get(name) {
+            Some(Value::Int(value)) if *value > 0 => *value,
+            _ => continue,
+        };
+        let label = item_fields
+            .iter()
+            .find(|field| field.name == name)
+            .map(field_label)
+            .unwrap_or_else(|| humanize_name(name));
+        let short = label.split_whitespace().next().unwrap_or(label.as_str());
+        parts.push(format!("{short} {value}"));
+    }
+    if parts.is_empty() {
+        "(none)".to_owned()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn required_spell_count(row: &Value) -> usize {
+    let Value::Struct(record) = row else {
+        return 0;
+    };
+    let Some(Value::List(items)) = record.get("skill_requirements") else {
+        return 0;
+    };
+    items
+        .iter()
+        .filter(|item| match item {
+            Value::Int(value) => *value != 0,
+            Value::Ref(RefValue::None) => false,
+            Value::Ref(_) => true,
+            _ => false,
+        })
+        .count()
 }
 
 fn format_grid_value(
@@ -3986,15 +4873,15 @@ mod tests {
     #[test]
     fn drop_rate_and_talk_rate_hints_are_computed_generically() {
         assert_eq!(
-            compute_hint(HintKind::DropRate, Some(&Value::Int(19_200))).map(|hint| hint.text),
+            compute_hint(&HintKind::DropRate, Some(&Value::Int(19_200))).map(|hint| hint.text),
             Some("30.00%".to_owned())
         );
         assert_eq!(
-            compute_hint(HintKind::TalkRate, Some(&Value::Int(50))).map(|hint| hint.text),
+            compute_hint(&HintKind::TalkRate, Some(&Value::Int(50))).map(|hint| hint.text),
             Some("50% chance".to_owned())
         );
         assert!(
-            compute_hint(HintKind::TalkRate, Some(&Value::Int(120))).is_some_and(|hint| hint.warn)
+            compute_hint(&HintKind::TalkRate, Some(&Value::Int(120))).is_some_and(|hint| hint.warn)
         );
     }
 }

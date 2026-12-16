@@ -45,13 +45,14 @@ Each `[[fields]]` table has:
 | `max_length` | Required for `string`: maximum encoded byte length. |
 | `enum` | Required for `enum`: name of a `[enums.<Name>]` definition. |
 | `min_items`, `max_items` | Required for `list`: inclusive element-count bounds (`min_items <= max_items`). A fixed-count array layout must match them exactly; a length-driven array layout checks its length encoding against `max_items`. |
-| `of` | Required for `list`: an inline field type table (same type keys, without a name or metadata), e.g. `{ type = "int", min = 0, max = 252 }` or `{ type = "struct", fields = [...] }`. |
+| `of` | Required for `list`: an inline field type table (same type keys, without a name or metadata), e.g. `{ type = "int", min = 0, max = 252 }` or `{ type = "struct", fields = [...] }`. A primitive element may add `ref = "<table>"` (for example `{ type = "int", min = 0, max = 64008, ref = "spells" }`) to give list elements a record picker in the editor while keeping stored values as numeric ids. |
 | `fields` | Required for `struct`: array of nested field tables (full field syntax, including names, roles, refs and hints). |
 | `reserved` | `true` hides the field in the editor and preserves it across round trips (unknown/private bytes and fixed constant bytes). Default `false`. |
 | `roles` | Optional list of roles connecting the field to app features. |
 | `ref` | Optional reference target: `"<table>"` or polymorphic `{ by = "<field>", map = { "<EnumValue>" = "<table>", ... } }`. |
-| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor tab, help text, display order, unit). `tab` overrides `group` as the record editor tab caption; the special value `"Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their tab. On a list field, `help` is shown as the tab's explanation above the grid and as the empty-state description, and `tab` names the list's own tab. |
-| `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. |
+| `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor page, help text, display order, unit). `tab` names the editor page; `group` names the titled section (group box) inside that page, and fields in a page's small sections flow into two columns where width allows. The special `tab = "Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their section. On a list field, `help` is shown as the explanation above the grid and as the empty-state description; `tab` names the list's own page. |
+| `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. `"choice"` draws an `int` field as a drop-down over `labels`; label index equals the stored value, and a value above the last label index shows the last label plus a note and is preserved until the user picks another value. |
+| `labels` | Optional labels for an `int` field with `widget = "choice"`, e.g. `["None", "Boss", "Boss (second rank icon)"]`. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
 
 Counts and byte lengths are **not** record fields: they are layout-only `length`
@@ -83,16 +84,23 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
 
 Any other role string is an `unknown_role` validation error.
 
-### Editor tabs and lists
+### Editor pages, sections and lists
 
-The record editor groups fields into tabs using `tab` (falling back to
-`group`, then `General`). `tab = "Header"` puts a field in the header strip
-beside the preview instead of a tab. Every list field gets its own tab unless
-it belongs to an attached table, whose tab caption comes from its list field's
-`tab` (or `group`). A tab's empty-state description uses the schema
-`description`; a list tab uses the list field's `help`. Attached tables
-(`drops`, `talk`) appear after the owning table's tabs, and "Used by" is always
-the last tab with its reference count in the caption.
+The record editor groups scalar fields into pages using `tab` (falling back to
+`General`); `group` names the titled group box (section) inside that page.
+`tab = "Header"` puts a field in the header strip beside the preview instead of
+a page. Pages only split into tabs when there is a list to isolate or a page
+would clearly exceed a screen: items are `General` (with General, Requirements
+and Equipment sections) and `Stats`; NPCs are `General`, `Combat`, `Drops` and
+`Talk`; spells are `General` (with the effect sections) and `Combat`; shops are
+`General` (with Requirements), `Trades` and `Crafts`; classes and inns are a
+single untabbed page with sections (inns: Spawn, Sleep, Alternate spawn and
+Questions), and skill masters use a master-detail page. Small sections flow in
+two columns where width allows. A page's empty-state description uses the
+schema `description`; a list page uses the list field's `help`. Attached tables
+(`drops`, `talk`) appear as their own tabs after the owning table's pages. The
+`Used by` list is a collapsible section at the bottom of every page (its
+caption carries the reference count), never a tab.
 
 A list with `min_items == max_items` (for example shop craft `ingredients`,
 four slots) is fixed-size: the editor shows no Add/Remove/Up/Down buttons and
@@ -454,9 +462,11 @@ They are embedded with `include_str!` and loaded by
 `eostudio_core::schema::presets::{preset_names(), load(preset)}`. Both presets
 contain the same nine tables in canonical order: `items`, `npcs`, `spells`,
 `classes`, `shops`, `skill_masters`, `drops`, `inns` and `talk`. Their `tab`
-hints group the editors into sensible tabs (items: General, Stats, Requirements,
-Equipment; NPCs: General, Combat, Associations, Drops, Talk; spells: General,
-Effect, Combat; and so on), and every list field carries a designer-facing
+and `group` hints group the editors into pages and sections (items: General with
+General/Requirements/Equipment sections and Stats; NPCs: General, Combat, Drops,
+Talk; spells: General with effect sections and Combat; shops: General, Trades,
+Crafts; classes and inns: one untabbed page; skill masters: master-detail with
+the required-spells modal), and every list field carries a designer-facing
 `help` explanation. Every table
 has the `vanilla` layout; `shops`, `skill_masters`, `drops`, `inns` and `talk`
 also have the `deep` layout. `drops` and `talk` set `attach_to = "npcs"`.

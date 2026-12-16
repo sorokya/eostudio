@@ -391,10 +391,10 @@ max = 16194276
 default = 0
 roles = ["doll_graphic"]
 label = "Special value"
-group = "Special"
-tab = "Equipment"
+group = "Equipment"
+tab = "General"
 help = "Type-dependent special value: equipment doll graphic for wearables, Teleport scroll map id, ExpReward experience, EffectPotion effect id, HairDye colour, Key number, or client-side skin/spell/document/hair-style id for Transformation, SkillBook, VisualDocument and HairTool. Alcohol also uses it as the client's drunk time; values with no meaning for the type are ignored."
-order = 26
+order = 37
 
 [[fields]]
 name = "spec2"
@@ -403,10 +403,10 @@ min = 0
 max = 252
 default = 0
 label = "Special 2"
-group = "Special"
-tab = "Equipment"
+group = "Equipment"
+tab = "General"
 help = "Secondary special value: X coordinate for a Teleport scroll, or gender for Armor (0 female, 1 male). The 0.3.29K client calls this field gender."
-order = 27
+order = 38
 
 [[fields]]
 name = "spec3"
@@ -415,10 +415,10 @@ min = 0
 max = 252
 default = 0
 label = "Special 3"
-group = "Special"
-tab = "Equipment"
+group = "Equipment"
+tab = "General"
 help = "Teleport scroll Y coordinate; unused by other item types. Set it with spec1 (map) and spec2 (X)."
-order = 28
+order = 39
 
 [[fields]]
 name = "level_requirement"
@@ -429,7 +429,7 @@ default = 0
 label = "Level requirement"
 unit = "level"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum character level to equip this item or read a Teleport scroll. 0 means no level requirement; capped at the level cap 253 (formulas.toml max_level). Typical 1-200."
 order = 29
 
@@ -443,7 +443,7 @@ roles = ["ref"]
 ref = "classes"
 label = "Class requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Class id required to equip; 0 means any class, and descendant classes also qualify. The client refuses the item and the server rejects the equip when the class does not match."
 order = 30
 
@@ -455,7 +455,7 @@ max = 64008
 default = 0
 label = "STR requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum adjusted STR to equip. The editor, tooltips and 0.3.29K client read this aligned field; the original server's one-byte-early read is not reproduced. 0 means none; typical 0-200."
 order = 31
 
@@ -467,7 +467,7 @@ max = 64008
 default = 0
 label = "INT requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum adjusted INT to equip. 0 means none; typical 0-200."
 order = 32
 
@@ -479,7 +479,7 @@ max = 64008
 default = 0
 label = "WIS requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum adjusted WIS to equip. 0 means none; typical 0-200."
 order = 33
 
@@ -491,7 +491,7 @@ max = 64008
 default = 0
 label = "AGI requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum adjusted AGI to equip. 0 means none; typical 0-200."
 order = 34
 
@@ -503,7 +503,7 @@ max = 64008
 default = 0
 label = "CON requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum adjusted CON to equip. 0 means none; typical 0-200."
 order = 35
 
@@ -515,7 +515,7 @@ max = 64008
 default = 0
 label = "CHA requirement"
 group = "Requirements"
-tab = "Requirements"
+tab = "General"
 help = "Minimum adjusted CHA to equip. 0 means none; typical 0-200."
 order = 36
 
@@ -525,10 +525,10 @@ type = "enum"
 enum = "Element"
 default = "None"
 label = "Element"
-group = "Combat"
-tab = "Equipment"
+group = "Equipment"
+tab = "General"
 help = "Element associated with the item: 0 none, 1 light, 2 dark, 3 earth, 4 wind/air, 5 water, 6 fire. On equipment it selects the element pool that receives element_damage and is used as the attack element; the client shows an element icon and tooltip line."
-order = 37
+order = 40
 
 [[fields]]
 name = "element_damage"
@@ -537,10 +537,10 @@ min = 0
 max = 252
 default = 0
 label = "Element damage"
-group = "Combat"
-tab = "Equipment"
+group = "Equipment"
+tab = "General"
 help = "Elemental power for the item's element: added to the wearer's element pool while equipped and shown as elemental damage in the extended tooltip. Typical 0-100."
-order = 38
+order = 41
 
 [[fields]]
 name = "weight"
@@ -549,10 +549,10 @@ min = 0
 max = 252
 default = 0
 label = "Weight"
-group = "Combat"
-tab = "Equipment"
+group = "Equipment"
+tab = "General"
 help = "Weight of one item; the client uses it for pickup, shop, chest and locker limits and displays it, while the server tracks total weight and blocks attacking or casting when more than 2 over the maximum. Typical 1-200."
-order = 39
+order = 42
 
 [[fields]]
 name = "reserved_weapon_target_area"
@@ -575,7 +575,7 @@ label = "Inventory size"
 group = "General"
 tab = "General"
 help = "Inventory grid footprint: 0 is 1x1, 1 is 1x2, 2 is 1x3, 3 is 1x4, 4 is 2x1, 5 is 2x2, 6 is 2x3 and 7 is 2x4. The client uses it to place items in inventory, chest, locker and notification boxes; typical small items use 0."
-order = 41
+order = 43
 
 [layouts.vanilla.header]
 magic = "EIF"
