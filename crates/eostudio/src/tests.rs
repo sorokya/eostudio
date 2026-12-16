@@ -10713,7 +10713,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         "skill_requirements elements carry a spell ref"
     );
 
-    // 1. Tab sets per table (no Used by tab: references live in the bottom section).
+    // 1. Tab sets per table (no Used by tab: references live in the Record panel).
     let checks = [
         ("items", item_key.clone(), vec!["General", "Stats"]),
         (
@@ -10913,7 +10913,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         (
             editor.references.panel,
             editor.references.heading,
-            editor.references.count,
+            editor.references.links.len(),
             editor.record_group(),
         )
     };
@@ -12872,8 +12872,8 @@ fn m47_v1_screenshot_tour() {
                 &desc,
             ) {
                 tour.skip(
-                    "Skill master Used-by expanded",
-                    "skill master editor has no Used-by section",
+                    "Skill master references",
+                    "skill master editor was not open",
                 );
             }
         } else {
@@ -15075,8 +15075,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m47-w2-item-stats.png");
 
-    // 2. NPC General: compact header/preview, collapsible help strip, compact
-    // left-aligned Used by toggle, and the Drops grid fills the tab with rows.
+    // 2. NPC General: compact header/preview, collapsible help strip,
+    // references in the Record panel, and the Drops grid fills the tab with rows.
     let npc_doc = DocKey::Record {
         table: "npcs".to_owned(),
         key: npc_key.clone(),
@@ -15369,7 +15369,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     w2_scroll_top(&mut h, &inn_doc);
     save_app_screenshot(&mut h, "m47-w2-inn.png");
 
-    // 6. Shop General after compact numbers and compact Used by toggle.
+    // 6. Shop General after compact numbers and references in the Record panel.
     let shop_doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key.clone(),
@@ -15394,8 +15394,8 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     save_app_screenshot(&mut h, "m47-w2-shop-general.png");
     let _ = craft_index;
 
-    // 7. Skill master: ref link (Heal Self) has no icon/text overlap; Used by
-    // toggle is compact left-aligned.
+    // 7. Skill master: ref link (Heal Self) has no icon/text overlap;
+    // references live in the Record panel.
     let master_doc = DocKey::Record {
         table: "skill_masters".to_owned(),
         key: master_key.clone(),
@@ -16057,7 +16057,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     {
         let editor = w2_editor(&h, &npc_doc);
         assert!(
-            editor.references.count >= 1,
+            !editor.references.links.is_empty(),
             "NPC General has references listed"
         );
         assert!(h.ui()[editor.references.scroll].is_visible());
@@ -16117,7 +16117,11 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     assert_audits(&mut h, &inn_doc, "inn 1600");
     {
         let editor = w2_editor(&h, &inn_doc);
-        assert_eq!(editor.references.count, 0, "Wanderer has no references");
+        assert_eq!(
+            editor.references.links.len(),
+            0,
+            "Wanderer has no references"
+        );
         assert!(h.ui()[editor.references.empty].is_visible());
         assert_eq!(h.ui()[editor.references.empty].caption(), "Not referenced");
         assert!(!h.ui()[editor.references.scroll].is_visible());
@@ -16156,7 +16160,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     assert_audits(&mut h, &many_doc, "many references 1600");
     let (references_scroll, first_link, reference_count) = {
         let editor = w2_editor(&h, &many_doc);
-        assert_eq!(editor.references.count, many_npc.0);
+        assert_eq!(editor.references.links.len(), many_npc.0);
         assert_eq!(editor.references.links.len(), many_npc.0);
         assert!(
             h.ui()[editor.references.heading]
@@ -16169,7 +16173,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
         (
             editor.references.scroll,
             first_link,
-            editor.references.count,
+            editor.references.links.len(),
         )
     };
     assert!(reference_count > 4, "list has more than four references");
@@ -17351,4 +17355,211 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
         );
     }
     save_app_screenshot(&mut h, "m48-b2-class.png");
+}
+
+// ---------------------------------------------------------------------------
+// M4.8 D: skill master references panel in the Record group and legacy cleanup
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m48_d_skill_master_references_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m48_d_skill_master_references: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m48_d_skill_master_references: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m48-d");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let initial_refs = RefIndex::build(&initial_project);
+
+    // Prefer a skill master that is actually referenced by an NPC and has a
+    // spell row selected, so the Record panel list has rows to inspect.
+    let mut master_choice = None;
+    if let Some(masters) = initial_project.tables.get("skill_masters") {
+        for (key, record) in masters {
+            if initial_refs.count_refs_to("skill_masters", key) == 0 {
+                continue;
+            }
+            let Some(Value::List(rows)) = record.get("skills") else {
+                continue;
+            };
+            if let Some(row) = rows.iter().position(|row| match row {
+                Value::Struct(skill) => {
+                    matches!(skill.get("skill_id"), Some(Value::Ref(RefValue::Key(_))))
+                }
+                _ => false,
+            }) {
+                master_choice = Some((key.clone(), row));
+                break;
+            }
+        }
+    }
+    let (master_key, master_row) = master_choice
+        .or_else(|| u1_find_skill_master(&initial_project))
+        .expect("a skill master");
+    assert!(
+        initial_refs.count_refs_to("skill_masters", &master_key) > 0,
+        "chosen skill master has references in the test data"
+    );
+
+    let open_master = |h: &mut Harness<App>| -> DocKey {
+        let doc = m47_v1_open_record(h, "skill_masters", &master_key);
+        if let Some(grid) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+        {
+            h.ui()[grid].select(Some((master_row, 0)));
+        }
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: doc.clone(),
+            path: FieldPath::new("skills"),
+            row: master_row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        doc
+    };
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let master_doc = open_master(&mut h);
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &master_doc);
+    let _ = h.render();
+    let _ = h.render();
+
+    let editor = w2_editor(&h, &master_doc);
+    let violations = editor.layout_violations(h.ui(), 4);
+    assert!(
+        violations.is_empty(),
+        "skill master 1600 layout violations: {violations:#?}"
+    );
+    let readability = editor.readability_violations(h.ui(), 120);
+    assert!(
+        readability.is_empty(),
+        "skill master 1600 readability violations: {readability:#?}"
+    );
+    assert!(
+        !editor.references.links.is_empty(),
+        "skill master has references listed in the Record panel"
+    );
+    assert!(!editor.references.links.is_empty());
+    assert!(h.ui()[editor.references.scroll].is_visible());
+    assert!(!h.ui()[editor.references.empty].is_visible());
+    assert!(
+        h.ui()[editor.references.heading]
+            .caption()
+            .starts_with(&format!(
+                "Referenced by ({})",
+                editor.references.links.len()
+            )),
+        "references heading: {}",
+        h.ui()[editor.references.heading].caption()
+    );
+    let references_rect = h
+        .widget_rect(editor.references.panel)
+        .expect("skill master references panel");
+    let record_rect = h
+        .widget_rect(editor.record_group())
+        .expect("skill master Record group");
+    assert!(
+        references_rect.x >= record_rect.x
+            && references_rect.right() <= record_rect.right()
+            && references_rect.y >= record_rect.y
+            && references_rect.bottom() <= record_rect.bottom(),
+        "skill master references sit in the Record panel: {references_rect:?} in {record_rect:?}"
+    );
+    assert!(
+        references_rect.x > record_rect.x + record_rect.width / 3,
+        "skill master references sit on the right side of the Record panel: {references_rect:?} in {record_rect:?}"
+    );
+    let first_link = *editor.references.links.first().expect("a reference link");
+    for link in &editor.references.links {
+        let caption = h.ui()[*link].caption().to_owned();
+        assert!(!caption.is_empty(), "reference row has a readable name");
+        assert!(
+            !caption.contains('#'),
+            "reference row shows a name without a raw id: {caption:?}"
+        );
+    }
+    save_app_screenshot(&mut h, "m48-d-skill-master-1600.png");
+
+    let before_docs = h.app().documents.len();
+    h.click_widget(first_link);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.len() > before_docs,
+        "clicking a reference row opens the referencing record"
+    );
+
+    // 900x700 window: the same editor shrinks without clipping.
+    drop(h);
+    set_startup_path_for_test(Some(project_dir));
+    let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while small.app().open.is_none() {
+        assert!(
+            small.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let small_form = small.app().form;
+    small.ui().set_form_size(small_form, 900, 700);
+    let _ = small.render();
+    let _ = small.render();
+    let small_doc = open_master(&mut small);
+    w2_settle_thumbs(&mut small);
+    w2_scroll_top(&mut small, &small_doc);
+    let _ = small.render();
+    let _ = small.render();
+    let small_editor = w2_editor(&small, &small_doc);
+    let small_violations = small_editor.layout_violations(small.ui(), 4);
+    assert!(
+        small_violations.is_empty(),
+        "skill master 900 layout violations: {small_violations:#?}"
+    );
+    let small_readability = small_editor.readability_violations(small.ui(), 120);
+    assert!(
+        small_readability.is_empty(),
+        "skill master 900 readability violations: {small_readability:#?}"
+    );
+    let small_references_rect = small
+        .widget_rect(small_editor.references.panel)
+        .expect("skill master references panel at 900");
+    let small_record_rect = small
+        .widget_rect(small_editor.record_group())
+        .expect("skill master Record group at 900");
+    assert!(
+        small_references_rect.x >= small_record_rect.x
+            && small_references_rect.right() <= small_record_rect.right()
+            && small_references_rect.y >= small_record_rect.y
+            && small_references_rect.bottom() <= small_record_rect.bottom(),
+        "skill master references sit in the Record panel at 900: {small_references_rect:?} in {small_record_rect:?}"
+    );
+    let _ = u1_assert_skill_master_layout(&mut small, &small_doc, "900x700 m48-d");
+    save_app_screenshot(&mut small, "m48-d-skill-master-900.png");
+    drop(small);
 }

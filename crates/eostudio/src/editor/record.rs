@@ -365,13 +365,6 @@ pub(crate) struct SectionLayout {
     pub(crate) group_help: Option<Handle<Label>>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct UsedBySection {
-    pub(crate) panel: Handle<Panel>,
-    pub(crate) button: Handle<Button<Msg>>,
-    pub(crate) scroll: Handle<ScrollBox>,
-}
-
 /// The reusable "Referenced by (N)" list used in a Record panel: a heading,
 /// a fixed-height scrollable list of icon + name links, or a dim
 /// "Not referenced" note when empty. Record editors place it beside or below
@@ -387,7 +380,6 @@ pub(crate) struct ReferencesWidget {
     pub(crate) links: Vec<Handle<LinkLabel<Msg>>>,
     pub(crate) captions: Vec<String>,
     pub(crate) icon_keys: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
-    pub(crate) count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -399,9 +391,7 @@ pub(crate) struct TabLayout {
     pub(crate) scroll: Handle<ScrollBox>,
     pub(crate) container: Handle<Panel>,
     pub(crate) sections: Vec<SectionLayout>,
-    /// Collapsible "Used by" section at the bottom of this page.
-    pub(crate) used_by: Option<UsedBySection>,
-    /// Used by fixed-height page content (links are laid out once).
+    /// Fixed-height page content (links are laid out once).
     pub(crate) fixed_height: Option<i32>,
     /// False when every field in the tab does not apply to the current record.
     pub(crate) enabled: Cell<bool>,
@@ -435,8 +425,6 @@ pub struct RecordEditor {
     pub help_toggle: Handle<Button<Msg>>,
     pub help_expanded: Cell<bool>,
     pub help_height: Cell<i32>,
-    pub used_by_expanded: Cell<bool>,
-    pub used_by_count: usize,
     /// The header Record panel's "Referenced by (N)" list.
     pub references: ReferencesWidget,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
@@ -746,34 +734,6 @@ impl RecordEditor {
                         ),
                     }
                 }
-            }
-        }
-        for tab in &self.tab_layouts {
-            let Some(used_by) = &tab.used_by else {
-                continue;
-            };
-            let Some(panel_rect) = ui.widget_rect(used_by.panel) else {
-                continue;
-            };
-            audit_control(
-                ui,
-                panel_rect,
-                margin,
-                "Used by",
-                "toggle",
-                used_by.button,
-                &mut violations,
-            );
-            if self.used_by_expanded.get() {
-                audit_control(
-                    ui,
-                    panel_rect,
-                    margin,
-                    "Used by",
-                    "list",
-                    used_by.scroll,
-                    &mut violations,
-                );
             }
         }
         violations
@@ -1540,7 +1500,6 @@ pub(crate) fn create_page(
         scroll,
         container,
         sections: Vec::new(),
-        used_by: None,
         fixed_height: None,
         enabled: Cell::new(true),
         disabled_reason: RefCell::new(String::new()),
@@ -2791,8 +2750,6 @@ pub fn build_record_editor(
         help_toggle,
         help_expanded: Cell::new(true),
         help_height: Cell::new(HELP_STRIP_HEIGHT),
-        used_by_expanded: Cell::new(false),
-        used_by_count: references.count,
         references,
         fields: BTreeMap::new(),
         field_order: Vec::new(),
@@ -3169,28 +3126,6 @@ pub fn toggle_help(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
     layout_editor(ui, editor, width);
 }
 
-/// Flips the bottom "Used by" section and reflows the editor.
-pub fn toggle_used_by(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
-    let expanded = !editor.used_by_expanded.get();
-    editor.used_by_expanded.set(expanded);
-    update_used_by_panels(ui, editor);
-    let width = editor.width.get();
-    layout_editor(ui, editor, width);
-}
-
-fn update_used_by_panels(ui: &mut Ui<Msg>, editor: &RecordEditor) {
-    let expanded = editor.used_by_expanded.get();
-    let arrow = if expanded { "-" } else { "+" };
-    let caption = format!("Used by ({}) {arrow}", editor.used_by_count);
-    for tab in &editor.tab_layouts {
-        let Some(used_by) = &tab.used_by else {
-            continue;
-        };
-        ui[used_by.button].set_caption(caption.clone());
-        ui[used_by.scroll].set_visible(expanded);
-    }
-}
-
 fn graphic_button_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     if let Some(gfx) = editor.gfx_fields.get(&cell.path) {
         let image_width = gfx.image_size.get().0.max(16);
@@ -3290,12 +3225,6 @@ fn cell_natural_input_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
         }
         _ => MIN_INPUT_WIDTH,
     }
-}
-
-/// Width of a compact left-aligned "Used by (N) +/-" toggle button.
-pub(crate) fn used_by_button_width(ui: &Ui<Msg>, button: Handle<Button<Msg>>) -> i32 {
-    let caption = ui[button].caption();
-    (ui.text_size(caption, false).width + 24).clamp(76, 150)
 }
 
 fn measured_label_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
@@ -3515,7 +3444,6 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     );
 
     layout_disabled_tab_overlays(ui, editor, header_height);
-    update_used_by_panels(ui, editor);
     let help_height = if editor.help_expanded.get() {
         HELP_STRIP_HEIGHT
     } else {
@@ -4588,7 +4516,6 @@ pub(crate) fn build_references_list(
         links,
         captions,
         icon_keys,
-        count,
     }
 }
 
