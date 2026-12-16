@@ -92,6 +92,7 @@ struct ItemSceneKey {
     graphic: i64,
     size: u8,
     equipment: Option<DollGraphic>,
+    gender: Gender,
     direction: Direction,
 }
 
@@ -132,6 +133,7 @@ pub struct ItemPreviewState {
     /// Raw EIF `size` value (`ItemSize` 0..=7).
     pub size: u8,
     pub equipment: Option<DollGraphic>,
+    pub gender: Gender,
     last_inventory: Option<InventorySceneKey>,
     last_ground: Option<IconSceneKey>,
     last_character: Option<ItemSceneKey>,
@@ -547,6 +549,7 @@ pub(crate) fn build_preview(
                     graphic,
                     size,
                     equipment,
+                    gender: Gender::Female,
                     last_inventory: None,
                     last_ground: None,
                     last_character: None,
@@ -827,10 +830,19 @@ fn refresh_item(
             .schema(table)
             .and_then(|schema| doll_from_item(record, schema))
     });
+    let gender = record
+        .and_then(|record| {
+            project
+                .schema(table)
+                .and_then(|schema| crate::editor::record::item_gender_male(record, schema))
+        })
+        .map(|male| if male { Gender::Male } else { Gender::Female })
+        .unwrap_or(Gender::Female);
     let mut state = preview.state.borrow_mut();
     state.graphic = graphic;
     state.size = size;
     state.equipment = equipment;
+    state.gender = gender;
     let inventory_key = InventorySceneKey { graphic, size };
     if state.last_inventory.as_ref() != Some(&inventory_key) {
         let scene = inventory_scene(graphic, size, &preview.source);
@@ -896,6 +908,7 @@ fn refresh_item(
         graphic,
         size,
         equipment,
+        gender,
         direction: state.direction,
     };
     if state.last_character.as_ref() != Some(&char_key) {
@@ -908,7 +921,7 @@ fn refresh_item(
                     ITEM_CHARACTER_VIEWPORT.1,
                 );
                 let sprites = character_sprites(
-                    Appearance::new(Gender::Female),
+                    Appearance::new(gender),
                     equipment_with(doll),
                     state.direction,
                     CharacterAction::Stand,

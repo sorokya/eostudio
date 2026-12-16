@@ -53,6 +53,9 @@ struct PickerEntry {
     value: u32,
     file: String,
     resources: Vec<u32>,
+    /// Second gendered paperdoll library for non-armor equipment (female),
+    /// drawn side by side with the male sprite in the grid thumbnail.
+    pair: Option<(String, Vec<u32>)>,
     usage: Vec<GfxUsage>,
 }
 
@@ -76,6 +79,17 @@ impl PickerTooltipModel {
             .get(&entry.file)
             .map(String::as_str)
             .unwrap_or(entry.file.as_str());
+        let name = match &entry.pair {
+            Some((other, _)) => {
+                let other = self
+                    .names
+                    .get(other)
+                    .map(String::as_str)
+                    .unwrap_or(other.as_str());
+                format!("{name} / {other}")
+            }
+            None => name.to_owned(),
+        };
         let used = gfx_doc::usage_summary(&entry.usage);
         let mut tooltip = Tooltip::new(format!("{name} #{}\nUsed by: {used}", entry.value));
         if let Some(source) = self.source.as_ref() {
@@ -138,6 +152,27 @@ impl std::fmt::Debug for GfxPicker {
 }
 
 impl GfxPicker {
+    /// Test/inspection view of the picker rows: `(value, primary file, paired file)`.
+    #[cfg(test)]
+    pub(crate) fn entry_files(&self) -> Vec<(u32, String, Option<String>)> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.value,
+                    entry.file.clone(),
+                    entry.pair.as_ref().map(|(file, _)| file.clone()),
+                )
+            })
+            .collect()
+    }
+
+    /// Test/inspection view of the labels and tooltips of the grid items.
+    #[cfg(test)]
+    pub(crate) fn image_indices(&self) -> &HashMap<usize, usize> {
+        &self.image_indices
+    }
+
     fn entry_matches(&self, index: usize, query: &str) -> bool {
         if query.is_empty() {
             return true;
@@ -299,6 +334,7 @@ pub fn open_picker(
                     value: entry.id,
                     file: file.clone(),
                     resources: entry.resources,
+                    pair: None,
                     usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
                 });
             }
@@ -317,40 +353,85 @@ pub fn open_picker(
             };
             let slot = EquipSlot::from_item_type(slot_name)?;
             let kind = library_for_doll_slot(slot)?;
-            let files: Vec<String> = [true, false]
-                .into_iter()
-                .filter_map(|male| gfx_lib::paperdoll_file(kind, male).map(str::to_owned))
-                .collect();
+            let male_only = kind == SheetKind::Armor;
+            let files: Vec<String> = if male_only {
+                let male = crate::editor::record::item_gender_male(record, schema).unwrap_or(false);
+                gfx_lib::paperdoll_file(kind, male)
+                    .map(|file| vec![file.to_owned()])
+                    .unwrap_or_default()
+            } else {
+                [true, false]
+                    .into_iter()
+                    .filter_map(|male| gfx_lib::paperdoll_file(kind, male).map(str::to_owned))
+                    .collect()
+            };
             library_files = files.clone();
-            let mut seen = std::collections::BTreeMap::<u32, PickerEntry>::new();
-            for file in &files {
+            if male_only {
+                let file = files.first()?;
                 let ids = project.gfx_ids(file);
                 let usage_map = gfx_doc::usage_map(project, file, map_usage);
                 for entry in gfx_lib::group_entries(file, &ids) {
-                    let usage = usage_map.get(&entry.id).cloned().unwrap_or_default();
-                    match seen.get_mut(&entry.id) {
-                        Some(existing) => {
-                            for usage in usage {
-                                if !existing.usage.contains(&usage) {
-                                    existing.usage.push(usage);
-                                }
-                            }
-                        }
-                        None => {
+                    entries.push(PickerEntry {
+                        value: entry.id,
+                        file: file.clone(),
+                        resources: entry.resources,
+                        pair: None,
+                        usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
+                    });
+                }
+            } else {
+                let mut seen = std::collections::BTreeMap::<u32, PickerEntry>::new();
+                for (gender_index, file) in files.iter().enumerate() {
+                    let ids = project.gfx_ids(file);
+                    let usage_map = gfx_doc::usage_map(project, file, map_usage);
+                    for entry in gfx_lib::group_entries(file, &ids) {
+                        let usage = usage_map.get(&entry.id).cloned().unwrap_or_default();
+                        if gender_index == 0 {
                             seen.insert(
                                 entry.id,
                                 PickerEntry {
                                     value: entry.id,
                                     file: file.clone(),
                                     resources: entry.resources,
+                                    pair: None,
                                     usage,
                                 },
                             );
+                            continue;
+                        }
+                        match seen.get_mut(&entry.id) {
+                            Some(existing) if existing.file == *file => {
+                                for usage in usage {
+                                    if !existing.usage.contains(&usage) {
+                                        existing.usage.push(usage);
+                                    }
+                                }
+                            }
+                            Some(existing) => {
+                                existing.pair = Some((file.clone(), entry.resources));
+                                for usage in usage {
+                                    if !existing.usage.contains(&usage) {
+                                        existing.usage.push(usage);
+                                    }
+                                }
+                            }
+                            None => {
+                                seen.insert(
+                                    entry.id,
+                                    PickerEntry {
+                                        value: entry.id,
+                                        file: file.clone(),
+                                        resources: entry.resources,
+                                        pair: None,
+                                        usage,
+                                    },
+                                );
+                            }
                         }
                     }
                 }
+                entries.extend(seen.into_values());
             }
-            entries.extend(seen.into_values());
         }
         _ => return None,
     }
@@ -358,12 +439,18 @@ pub fn open_picker(
     if entries.is_empty() {
         return None;
     }
-    let title = match library_files.first() {
-        Some(file) if library_files.len() == 1 => {
-            format!("Choose {}", project.gfx_display_name(file))
+    let title = match library_files.as_slice() {
+        [file] => format!("Choose {}", project.gfx_display_name(file)),
+        [first, ..] => {
+            let name = project.gfx_display_name(first);
+            let label = name
+                .strip_prefix("Male ")
+                .or_else(|| name.strip_prefix("Female "))
+                .unwrap_or(&name)
+                .to_owned();
+            format!("Choose {label} graphic")
         }
-        Some(file) => format!("Choose {} graphic", project.gfx_display_name(file)),
-        None => "Choose graphic".to_owned(),
+        [] => "Choose graphic".to_owned(),
     };
     let names: HashMap<String, String> = library_files
         .iter()
@@ -498,9 +585,28 @@ pub fn open_picker(
                 id: entry.value,
                 resources: entry.resources.clone(),
             };
-            if let Some(image) =
-                gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry)
-            {
+            let image = match &entry.pair {
+                Some((other_file, other_resources)) => {
+                    let other = GfxEntry {
+                        id: entry.value,
+                        resources: other_resources.clone(),
+                    };
+                    match (
+                        gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry),
+                        gfx_preview::entry_thumbnail(project, source, other_file, &other),
+                    ) {
+                        (Some(male), Some(female)) => Some(overlay_side_by_side(
+                            &male,
+                            &female,
+                            gfx_doc::GFX_THUMB_SIZE,
+                        )),
+                        (Some(single), None) | (None, Some(single)) => Some(single),
+                        (None, None) => None,
+                    }
+                }
+                None => gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry),
+            };
+            if let Some(image) = image {
                 let image_index = images.push(image);
                 image_indices.insert(index, image_index);
             }
@@ -1003,6 +1109,42 @@ pub fn apply_thumb_ready(ui: &mut Ui<Msg>, picker: &mut GfxPicker, key: &ThumbKe
     for (handle, icon_key) in &picker.used_link_icons {
         if icon_key == key {
             ui[*handle].set_image(Some(image.clone()));
+        }
+    }
+}
+
+/// Draws two square thumbnails side by side inside one `target` square icon,
+/// preserving each image's aspect ratio and centring it in its half.
+fn overlay_side_by_side(left: &Image, right: &Image, target: u32) -> Image {
+    let target = target.max(2);
+    let half = (target / 2).max(1);
+    let mut pixels = vec![0u8; (target * target * 4) as usize];
+    paste_fit(&mut pixels, target, target, left, 0, half);
+    paste_fit(&mut pixels, target, target, right, half, target - half);
+    Image::from_rgba(target, target, pixels).unwrap_or_else(|_| left.clone())
+}
+
+fn paste_fit(dst: &mut [u8], dst_w: u32, dst_h: u32, src: &Image, box_x: u32, box_w: u32) {
+    let sw = src.width();
+    let sh = src.height();
+    if sw == 0 || sh == 0 || box_w == 0 {
+        return;
+    }
+    let scale = (f64::from(box_w) / f64::from(sw)).min(f64::from(dst_h) / f64::from(sh));
+    let dw = ((f64::from(sw) * scale).round() as u32).clamp(1, box_w);
+    let dh = ((f64::from(sh) * scale).round() as u32).clamp(1, dst_h);
+    let ox = box_x + (box_w - dw) / 2;
+    let oy = (dst_h - dh) / 2;
+    let rgba = src.rgba();
+    for y in 0..dh {
+        let sy = ((u64::from(y) * 2 + 1) * u64::from(sh) / (u64::from(dh) * 2)) as u32;
+        for x in 0..dw {
+            let sx = ((u64::from(x) * 2 + 1) * u64::from(sw) / (u64::from(dw) * 2)) as u32;
+            let from = ((sy * sw + sx) * 4) as usize;
+            let to = (((oy + y) * dst_w + ox + x) * 4) as usize;
+            if let (Some(s), Some(d)) = (rgba.get(from..from + 4), dst.get_mut(to..to + 4)) {
+                d.copy_from_slice(s);
+            }
         }
     }
 }

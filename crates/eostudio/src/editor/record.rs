@@ -34,7 +34,7 @@ use eostudio_core::index::{RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
-use eostudio_core::schema::{Field, FieldRef, FieldType, Role, Schema};
+use eostudio_core::schema::{Field, FieldPresentation, FieldRef, FieldType, Role, Schema};
 use eostudio_render::effects::record_icon_bitmap;
 use eostudio_render::{BitmapRef, BitmapSource, effect_timing};
 
@@ -251,6 +251,7 @@ enum HintKind {
     DropRate,
     TalkRate,
     Choice { labels: Vec<String> },
+    Hidden,
 }
 
 #[derive(Debug, Clone)]
@@ -264,8 +265,28 @@ pub(crate) struct HintBinding {
 pub(crate) struct GfxFieldBinding {
     pub(crate) button: Handle<Button<Msg>>,
     pub(crate) gfx_file: String,
+    /// True for a `doll_graphic` field, whose thumbnail/picker file comes from
+    /// the item's equip slot and (for armor) gender rather than a fixed library.
+    pub(crate) doll: bool,
+    /// Whether the inline thumbnail/picker button is currently shown.
+    pub(crate) visible: Cell<bool>,
     /// Actual thumbnail image size last set on the button (0,0 before first refresh).
     pub(crate) image_size: Cell<(i32, i32)>,
+}
+
+/// Alternative widgets a scalar field can switch between as a record's
+/// controlling field changes its presentation (`[[fields.cases]]`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ScalarVariants {
+    pub(crate) int_spin: Option<Handle<SpinEdit<Msg>>>,
+    pub(crate) int_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) str_edit: Option<Handle<Edit<Msg>>>,
+    pub(crate) bool_check: Option<Handle<CheckBox<Msg>>>,
+    pub(crate) checkbox: Option<Handle<CheckBox<Msg>>>,
+    pub(crate) enum_combo: Option<Handle<ComboBox<Msg>>>,
+    pub(crate) choice: Option<Handle<ComboBox<Msg>>>,
+    pub(crate) reference: Option<RefField>,
+    pub(crate) stat_group: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -285,6 +306,7 @@ struct FieldHint {
 pub(crate) struct ScalarCell {
     pub(crate) path: FieldPath,
     pub(crate) field: Field,
+    pub(crate) schema_table: String,
     pub(crate) label: Handle<Label>,
     pub(crate) unit: Option<Handle<Label>>,
     /// Dim encoding range/max-length label shown after the unit.
@@ -295,6 +317,8 @@ pub(crate) struct ScalarCell {
     pub(crate) picker: Option<Handle<Button<Msg>>>,
     /// Optional action link beside the field (inn "Show on map").
     pub(crate) action_link: Option<Handle<LinkLabel<Msg>>>,
+    /// Every widget variant this field can present for its cases.
+    pub(crate) variants: ScalarVariants,
 }
 
 /// One nested list (e.g. shop craft ingredients) inside an outer list cell.
@@ -321,6 +345,7 @@ pub(crate) struct ListCell {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum TabItem {
     Scalar(ScalarCell),
     List(ListCell),
@@ -331,6 +356,13 @@ pub(crate) struct SectionLayout {
     pub(crate) caption: String,
     pub(crate) group: Handle<GroupBox>,
     pub(crate) items: Vec<TabItem>,
+    /// Hidden dim line shown in place of the group when every field in the
+    /// section does not apply to the current record.
+    pub(crate) collapsed_label: Handle<Label>,
+    pub(crate) collapsed: Cell<bool>,
+    pub(crate) scheme_table: String,
+    pub(crate) group_name: String,
+    pub(crate) group_help: Option<Handle<Label>>,
 }
 
 #[derive(Debug, Clone)]
@@ -371,6 +403,11 @@ pub(crate) struct TabLayout {
     pub(crate) used_by: Option<UsedBySection>,
     /// Used by fixed-height page content (links are laid out once).
     pub(crate) fixed_height: Option<i32>,
+    /// False when every field in the tab does not apply to the current record.
+    pub(crate) enabled: Cell<bool>,
+    pub(crate) disabled_reason: RefCell<String>,
+    /// Overlay that dims and blocks a disabled tab's strip cell.
+    pub(crate) disabled_overlay: Option<Handle<Canvas<Msg>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -426,6 +463,8 @@ pub struct RecordEditor {
     pub(crate) hints: BTreeMap<FieldPath, HintBinding>,
     pub(crate) field_meta: BTreeMap<FieldPath, FieldMeta>,
     pub(crate) field_tabs: BTreeMap<FieldPath, usize>,
+    /// Whether a field's dim range/max-length label is currently shown.
+    pub(crate) range_visible: BTreeMap<FieldPath, bool>,
     pub(crate) skill_master: Option<crate::editor::skill_master::SkillMasterUi>,
 }
 
@@ -470,8 +509,12 @@ impl RecordEditor {
         self.hints.get(path).map(|hint| hint.label)
     }
 
-    /// The dim encoding range/max-length label bound to a field, if it has one.
+    /// The dim encoding range/max-length label bound to a field, if it has one
+    /// and is currently shown for this record.
     pub(crate) fn range_label(&self, path: &FieldPath) -> Option<Handle<Label>> {
+        if !self.range_visible.get(path).copied().unwrap_or(true) {
+            return None;
+        }
         if let Some(cell) = self
             .header_layout
             .cells
@@ -635,9 +678,32 @@ impl RecordEditor {
                 continue;
             };
             for section in &tab.sections {
+                if section.collapsed.get() {
+                    audit_control(
+                        ui,
+                        container_rect,
+                        margin,
+                        &tab.caption,
+                        "collapsed notice",
+                        section.collapsed_label,
+                        &mut violations,
+                    );
+                    continue;
+                }
                 let Some(group_rect) = ui.widget_rect(section.group) else {
                     continue;
                 };
+                if let Some(help) = section.group_help {
+                    audit_control(
+                        ui,
+                        group_rect,
+                        margin,
+                        &format!("{} / {}", tab.caption, section.caption),
+                        "group help",
+                        help,
+                        &mut violations,
+                    );
+                }
                 if section.caption.is_empty() {
                     // The page container itself is still the outer bound.
                     audit_rect(
@@ -1370,6 +1436,7 @@ fn compute_hint(kind: &HintKind, value: Option<&Value>) -> Option<FieldHint> {
                 None
             }
         }
+        HintKind::Hidden => None,
     }
 }
 
@@ -1459,6 +1526,12 @@ pub(crate) fn create_page(
         (None, scroll)
     };
     let container = ui.add(scroll, Panel::new().bounds(0, 0, GROUP_WIDTH, 48));
+    let disabled_overlay = sheet.map(|_| {
+        ui.add(
+            editor.root,
+            Canvas::new().visible(false).hint("").bounds(0, 0, 1, 1),
+        )
+    });
     let index = editor.tab_layouts.len();
     editor.tab_layouts.push(TabLayout {
         caption: caption.to_owned(),
@@ -1469,26 +1542,59 @@ pub(crate) fn create_page(
         sections: Vec::new(),
         used_by: None,
         fixed_height: None,
+        enabled: Cell::new(true),
+        disabled_reason: RefCell::new(String::new()),
+        disabled_overlay,
     });
     index
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn add_section(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
     page_index: usize,
     caption: &str,
+    group_help: Option<&str>,
+    schema_table: &str,
+    group_name: &str,
 ) -> usize {
     let container = editor.tab_layouts[page_index].container;
     let group = ui.add(
         container,
         GroupBox::new(caption.to_owned()).bounds(0, 0, GROUP_WIDTH, 48),
     );
+    let group_help = group_help
+        .filter(|help| !help.trim().is_empty())
+        .map(|help| {
+            ui.add(
+                group,
+                Label::new(help)
+                    .word_wrap(true)
+                    .show_accel_char(false)
+                    .text_color(ColorRole::GrayText)
+                    .bounds(FIELD_X, 0, GROUP_WIDTH - 2 * FIELD_X, 14),
+            )
+        });
+    let collapsed_label = ui.add(
+        container,
+        Label::new("")
+            .word_wrap(true)
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .visible(false)
+            .bounds(0, 0, GROUP_WIDTH, 14),
+    );
     let section_index = editor.tab_layouts[page_index].sections.len();
     editor.tab_layouts[page_index].sections.push(SectionLayout {
         caption: caption.to_owned(),
         group,
         items: Vec::new(),
+        collapsed_label,
+        collapsed: Cell::new(false),
+        scheme_table: schema_table.to_owned(),
+        group_name: group_name.to_owned(),
+        group_help,
     });
     section_index
 }
@@ -1498,6 +1604,123 @@ pub(crate) fn bind_field(editor: &mut RecordEditor, path: FieldPath, binding: Fi
         editor.field_order.push(path.clone());
     }
     editor.fields.insert(path, binding);
+}
+
+fn presentation_label(field: &Field, presentation: &FieldPresentation) -> String {
+    presentation
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| field_label(field))
+}
+
+fn presentation_help(field: &Field, presentation: &FieldPresentation) -> String {
+    presentation
+        .help
+        .clone()
+        .or_else(|| field.hints.help.clone())
+        .unwrap_or_default()
+}
+
+fn presentation_unit(field: &Field, presentation: &FieldPresentation) -> Option<String> {
+    presentation
+        .unit
+        .clone()
+        .or_else(|| field.hints.unit.clone())
+}
+
+fn field_can_have_ref(field: &Field) -> bool {
+    field.reference.is_some()
+        || field
+            .hints
+            .cases
+            .iter()
+            .any(|case| case.reference.is_some())
+}
+
+fn field_can_have_choice(field: &Field) -> bool {
+    field_has_choice_widget(field)
+        || field
+            .hints
+            .cases
+            .iter()
+            .any(|case| case.widget.as_deref() == Some("choice") && !case.labels.is_empty())
+}
+
+fn field_can_have_checkbox(field: &Field) -> bool {
+    field_has_checkbox_widget(field)
+        || field
+            .hints
+            .cases
+            .iter()
+            .any(|case| case.widget.as_deref() == Some("checkbox"))
+}
+
+fn choice_labels(field: &Field, presentation: &FieldPresentation) -> Vec<String> {
+    if presentation.widget.as_deref() == Some("choice") && !presentation.labels.is_empty() {
+        presentation.labels.clone()
+    } else {
+        field.hints.labels.clone()
+    }
+}
+
+fn binding_for_presentation(
+    variants: &ScalarVariants,
+    field: &Field,
+    presentation: &FieldPresentation,
+    schema_table: &str,
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+) -> Option<FieldBinding> {
+    let wants_choice = variants.stat_group
+        || (presentation.widget.as_deref() == Some("choice")
+            && !choice_labels(field, presentation).is_empty());
+    if wants_choice && let Some(widget) = variants.choice {
+        let labels = if variants.stat_group {
+            let number = match edit::value_at(project, target, path) {
+                Ok(Value::Int(number)) => number,
+                _ => 0,
+            };
+            stat_group_choices(project, number).0
+        } else {
+            choice_labels(field, presentation)
+        };
+        return Some(FieldBinding::Choice { widget, labels });
+    }
+    if presentation.widget.as_deref() == Some("checkbox")
+        && let Some(widget) = variants.checkbox
+    {
+        return Some(FieldBinding::Checkbox { widget });
+    }
+    if presentation.reference.is_some()
+        && let Some(field) = &variants.reference
+    {
+        return Some(FieldBinding::Ref {
+            field: field.clone(),
+        });
+    }
+    match &field.ty {
+        FieldType::Int { .. } => {
+            if let Some(widget) = variants.int_spin {
+                Some(FieldBinding::IntSpin { widget })
+            } else {
+                variants
+                    .int_edit
+                    .map(|widget| FieldBinding::IntEdit { widget })
+            }
+        }
+        FieldType::String { .. } => variants.str_edit.map(|widget| FieldBinding::Str { widget }),
+        FieldType::Bool => variants
+            .bool_check
+            .map(|widget| FieldBinding::Bool { widget }),
+        FieldType::Enum { name } => variants.enum_combo.map(|widget| FieldBinding::Enum {
+            widget,
+            schema_table: schema_table.to_owned(),
+            enum_name: name.clone(),
+        }),
+        FieldType::Struct(_) | FieldType::List { .. } => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1513,217 +1736,159 @@ pub(crate) fn build_scalar_cell(
     path: FieldPath,
     field: &Field,
     record: &Record,
+    condition_record: &Record,
 ) -> ScalarCell {
-    let label_text = format!("{}:", field_label(field));
-    let raw_help = field_help(field);
+    let initial_presentation = field.presentation_for(condition_record);
+    let label_caption = format!("{}:", presentation_label(field, &initial_presentation));
+    let raw_help = presentation_help(field, &initial_presentation);
     let help = field_help_with_encoding(&raw_help, field);
-    let unit = field.hints.unit.clone();
+    let unit_text = presentation_unit(field, &initial_presentation);
     let value = record.get(&field.name);
+    let number = match value {
+        Some(Value::Int(number)) => *number,
+        Some(Value::Bool(flag)) => i64::from(*flag),
+        _ => 0,
+    };
     let label = ui.add(
         group,
-        Label::new(label_text)
+        Label::new(label_caption)
             .hint(help.clone())
             .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
     );
 
-    let mut unit_label = None;
-    let mut picker = None;
-    match (&field.ty, field.reference.is_some()) {
-        (FieldType::Int { .. }, true) => {
-            let field_widget = ref_field::build_ref_field(
-                ui,
-                group,
-                doc_key,
-                &path,
-                0,
-                0,
-                INPUT_MAX_WIDTH,
-                help.clone(),
-            );
-            if let Some(unit) = &unit {
-                let widget = ui.add(
-                    group,
-                    Label::new(unit.as_str()).bounds(0, 0, UNIT_WIDTH, 14),
-                );
-                unit_label = Some(widget);
-            }
-            bind_field(
-                editor,
-                path.clone(),
-                FieldBinding::Ref {
-                    field: field_widget,
-                },
-            );
+    let is_int = matches!(field.ty, FieldType::Int { .. });
+    let is_stat_group = schema_table == "classes" && field.name == "stat_group";
+    let plain_int_possible = is_int
+        && !is_stat_group
+        && field.reference.is_none()
+        && !field_has_choice_widget(field)
+        && !field_has_checkbox_widget(field);
+
+    let mut variants = ScalarVariants {
+        stat_group: is_stat_group,
+        ..ScalarVariants::default()
+    };
+
+    // Numeric text/spin variant.
+    if plain_int_possible {
+        let FieldType::Int { min, max } = &field.ty else {
+            unreachable!();
+        };
+        if *min >= i64::from(i32::MIN) && *max <= i64::from(i32::MAX) {
+            let (min_i32, max_i32) = (*min as i32, *max as i32);
+            let widget = SpinEdit::new()
+                .range(min_i32, max_i32)
+                .value(number.clamp(*min, *max) as i32)
+                .hint(help.clone())
+                .on_change({
+                    let doc = doc_key.clone();
+                    let path = path.clone();
+                    move |value| {
+                        Msg::Editor(EditorMsg::Int {
+                            doc: doc.clone(),
+                            path: path.clone(),
+                            value: i64::from(value),
+                        })
+                    }
+                })
+                .bounds(0, 0, INPUT_MAX_WIDTH, 21)
+                .visible(false);
+            variants.int_spin = Some(ui.add(group, widget));
+        } else {
+            let widget = Edit::new(number.to_string())
+                .hint(help.clone())
+                .on_change({
+                    let doc = doc_key.clone();
+                    let path = path.clone();
+                    move |text| {
+                        Msg::Editor(EditorMsg::IntText {
+                            doc: doc.clone(),
+                            path: path.clone(),
+                            text,
+                        })
+                    }
+                })
+                .bounds(0, 0, INPUT_MAX_WIDTH, 21)
+                .visible(false);
+            variants.int_edit = Some(ui.add(group, widget));
         }
-        (FieldType::Int { min, max }, false) => {
-            let number = match value {
-                Some(Value::Int(number)) => *number,
-                Some(Value::Bool(flag)) => i64::from(*flag),
-                _ => 0,
-            };
-            if schema_table == "classes" && field.name == "stat_group" {
-                let (labels, selected) = stat_group_choices(project, number);
-                let mut combo = ComboBox::new()
-                    .style(ComboStyle::DropDownList)
-                    .items(labels.clone())
-                    .hint(help.clone())
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let path = path.clone();
-                        move |row| {
-                            Msg::Editor(EditorMsg::Int {
-                                doc: doc.clone(),
-                                path: path.clone(),
-                                value: row.map(|row| row as i64).unwrap_or(0),
-                            })
-                        }
+    }
+
+    // Reference picker variant (base `ref` and/or a `cases` ref override).
+    if field_can_have_ref(field) {
+        let field_widget = ref_field::build_ref_field(
+            ui,
+            group,
+            doc_key,
+            &path,
+            0,
+            0,
+            INPUT_MAX_WIDTH,
+            help.clone(),
+        );
+        variants.reference = Some(field_widget);
+    }
+
+    // Choice combo variant (base `widget = "choice"` or a case override).
+    if is_stat_group || field_can_have_choice(field) {
+        let labels = if is_stat_group {
+            let (labels, _) = stat_group_choices(project, number);
+            labels
+        } else {
+            choice_labels(field, &initial_presentation)
+        };
+        let selected = if number >= 0 && (number as usize) < labels.len() {
+            Some(number as usize)
+        } else if !labels.is_empty() {
+            Some(labels.len() - 1)
+        } else {
+            None
+        };
+        let mut combo = ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .items(labels.clone())
+            .hint(help.clone())
+            .on_change({
+                let doc = doc_key.clone();
+                let path = path.clone();
+                move |row| {
+                    Msg::Editor(EditorMsg::Int {
+                        doc: doc.clone(),
+                        path: path.clone(),
+                        value: row.map(|row| row as i64).unwrap_or(0),
                     })
-                    .bounds(0, 0, INPUT_MAX_WIDTH, 21);
-                if let Some(row) = selected {
-                    combo = combo.selected(row);
                 }
-                let widget = ui.add(group, combo);
-                bind_field(
-                    editor,
-                    path.clone(),
-                    FieldBinding::Choice { widget, labels },
-                );
-            } else if field_has_choice_widget(field) {
-                let labels = field.hints.labels.clone();
-                let selected = if number >= 0 && (number as usize) < labels.len() {
-                    Some(number as usize)
-                } else if !labels.is_empty() {
-                    Some(labels.len() - 1)
-                } else {
-                    None
-                };
-                let mut combo = ComboBox::new()
-                    .style(ComboStyle::DropDownList)
-                    .items(labels.clone())
-                    .hint(help.clone())
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let path = path.clone();
-                        move |row| {
-                            Msg::Editor(EditorMsg::Int {
-                                doc: doc.clone(),
-                                path: path.clone(),
-                                value: row.map(|row| row as i64).unwrap_or(0),
-                            })
-                        }
-                    })
-                    .bounds(0, 0, INPUT_MAX_WIDTH, 21);
-                if let Some(row) = selected {
-                    combo = combo.selected(row);
-                }
-                let widget = ui.add(group, combo);
-                bind_field(
-                    editor,
-                    path.clone(),
-                    FieldBinding::Choice { widget, labels },
-                );
-            } else if field_has_checkbox_widget(field) {
-                let widget = CheckBox::new("")
-                    .checked(number != 0)
-                    .hint(help.clone())
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let path = path.clone();
-                        move |value| {
-                            Msg::Editor(EditorMsg::Int {
-                                doc: doc.clone(),
-                                path: path.clone(),
-                                value: i64::from(value),
-                            })
-                        }
-                    })
-                    .bounds(0, 0, INPUT_MAX_WIDTH, 17);
-                let widget = ui.add(group, widget);
-                bind_field(editor, path.clone(), FieldBinding::Checkbox { widget });
-            } else if *min >= i64::from(i32::MIN) && *max <= i64::from(i32::MAX) {
-                let (min_i32, max_i32) = (*min as i32, *max as i32);
-                let widget = SpinEdit::new()
-                    .range(min_i32, max_i32)
-                    .value(number.clamp(*min, *max) as i32)
-                    .hint(help.clone())
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let path = path.clone();
-                        move |value| {
-                            Msg::Editor(EditorMsg::Int {
-                                doc: doc.clone(),
-                                path: path.clone(),
-                                value: i64::from(value),
-                            })
-                        }
-                    })
-                    .bounds(0, 0, INPUT_MAX_WIDTH, 21);
-                let widget = ui.add(group, widget);
-                bind_field(editor, path.clone(), FieldBinding::IntSpin { widget });
-            } else {
-                let widget = Edit::new(number.to_string())
-                    .hint(help.clone())
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let path = path.clone();
-                        move |text| {
-                            Msg::Editor(EditorMsg::IntText {
-                                doc: doc.clone(),
-                                path: path.clone(),
-                                text,
-                            })
-                        }
-                    })
-                    .bounds(0, 0, INPUT_MAX_WIDTH, 21);
-                let widget = ui.add(group, widget);
-                bind_field(editor, path.clone(), FieldBinding::IntEdit { widget });
-            }
-            if field_has_gfx_picker(field) {
-                if let Some(gfx_file) = field_graphic_file(field) {
-                    let button = ui.add(
-                        group,
-                        Button::new("")
-                            .hint("Choose a graphic")
-                            .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
-                                doc: doc_key.clone(),
-                                path: path.clone(),
-                            }))
-                            .bounds(0, 0, GRAPHIC_BUTTON_MIN_WIDTH, GRAPHIC_BUTTON_HEIGHT),
-                    );
-                    editor.gfx_picker_buttons.insert(path.clone(), button);
-                    editor.gfx_fields.insert(
-                        path.clone(),
-                        GfxFieldBinding {
-                            button,
-                            gfx_file: gfx_file.to_owned(),
-                            image_size: Cell::new((0, 0)),
-                        },
-                    );
-                    picker = Some(button);
-                } else {
-                    let button = ui.add(
-                        group,
-                        Button::new("\u{2026}")
-                            .hint("Choose a graphic")
-                            .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
-                                doc: doc_key.clone(),
-                                path: path.clone(),
-                            }))
-                            .bounds(0, 0, 22, 21),
-                    );
-                    editor.gfx_picker_buttons.insert(path.clone(), button);
-                    picker = Some(button);
-                }
-            }
-            if let Some(unit) = &unit {
-                let widget = ui.add(
-                    group,
-                    Label::new(unit.as_str()).bounds(0, 0, UNIT_WIDTH, 14),
-                );
-                unit_label = Some(widget);
-            }
+            })
+            .bounds(0, 0, INPUT_MAX_WIDTH, 21)
+            .visible(false);
+        if let Some(row) = selected {
+            combo = combo.selected(row);
         }
-        (FieldType::String { max_length }, _) => {
+        variants.choice = Some(ui.add(group, combo));
+    }
+
+    if field_can_have_checkbox(field) {
+        let widget = CheckBox::new("")
+            .checked(number != 0)
+            .hint(help.clone())
+            .on_change({
+                let doc = doc_key.clone();
+                let path = path.clone();
+                move |value| {
+                    Msg::Editor(EditorMsg::Int {
+                        doc: doc.clone(),
+                        path: path.clone(),
+                        value: i64::from(value),
+                    })
+                }
+            })
+            .bounds(0, 0, INPUT_MAX_WIDTH, 17)
+            .visible(false);
+        variants.checkbox = Some(ui.add(group, widget));
+    }
+
+    match &field.ty {
+        FieldType::String { max_length } => {
             let text = match value {
                 Some(Value::Str(text)) => text.clone(),
                 _ => String::new(),
@@ -1743,18 +1908,11 @@ pub(crate) fn build_scalar_cell(
                         })
                     }
                 })
-                .bounds(0, 0, INPUT_MAX_WIDTH, 21);
-            let widget = ui.add(group, widget);
-            bind_field(editor, path.clone(), FieldBinding::Str { widget });
-            if let Some(unit) = &unit {
-                let widget = ui.add(
-                    group,
-                    Label::new(unit.as_str()).bounds(0, 0, UNIT_WIDTH, 14),
-                );
-                unit_label = Some(widget);
-            }
+                .bounds(0, 0, INPUT_MAX_WIDTH, 21)
+                .visible(false);
+            variants.str_edit = Some(ui.add(group, widget));
         }
-        (FieldType::Bool, _) => {
+        FieldType::Bool => {
             let checked = matches!(value, Some(Value::Bool(true)));
             let widget = CheckBox::new("")
                 .checked(checked)
@@ -1770,16 +1928,16 @@ pub(crate) fn build_scalar_cell(
                         })
                     }
                 })
-                .bounds(0, 0, INPUT_MAX_WIDTH, 17);
-            let widget = ui.add(group, widget);
-            bind_field(editor, path.clone(), FieldBinding::Bool { widget });
+                .bounds(0, 0, INPUT_MAX_WIDTH, 17)
+                .visible(false);
+            variants.bool_check = Some(ui.add(group, widget));
         }
-        (FieldType::Enum { name }, _) => {
-            let variants = schema
+        FieldType::Enum { name } => {
+            let enum_variants = schema
                 .and_then(|schema| schema.enum_def(name))
                 .map(|definition| definition.values.keys().cloned().collect::<Vec<_>>())
                 .unwrap_or_default();
-            let (items, selected) = enum_items(&variants, value);
+            let (items, selected) = enum_items(&enum_variants, value);
             let mut combo = ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(items)
@@ -1795,52 +1953,89 @@ pub(crate) fn build_scalar_cell(
                         })
                     }
                 })
-                .bounds(0, 0, INPUT_MAX_WIDTH, 21);
+                .bounds(0, 0, INPUT_MAX_WIDTH, 21)
+                .visible(false);
             if let Some(row) = selected {
                 combo = combo.selected(row);
             }
-            let widget = ui.add(group, combo);
-            bind_field(
-                editor,
-                path.clone(),
-                FieldBinding::Enum {
-                    widget,
-                    schema_table: schema_table.to_owned(),
-                    enum_name: name.clone(),
-                },
-            );
-            if let Some(unit) = &unit {
-                let widget = ui.add(
-                    group,
-                    Label::new(unit.as_str()).bounds(0, 0, UNIT_WIDTH, 14),
-                );
-                unit_label = Some(widget);
-            }
+            variants.enum_combo = Some(ui.add(group, combo));
         }
-        (FieldType::Struct(_), _) => {
+        FieldType::Struct(_) => {
             ui.add(
                 group,
                 Label::new("(nested record)").bounds(0, 0, INPUT_MAX_WIDTH, 14),
             );
         }
-        (FieldType::List { .. }, _) => {}
+        FieldType::Int { .. } | FieldType::List { .. } => {}
     }
 
-    let range = field_range_label(field).map(|text| {
-        let hint = match &field.ty {
-            FieldType::Int { min, max } => format!("Range {min}\u{2013}{max}"),
-            FieldType::String { max_length } => format!("Max length {max_length}"),
-            _ => String::new(),
-        };
-        ui.add(
+    let mut picker = None;
+    if field_has_gfx_picker(field) {
+        let gfx_file = field_graphic_file(field).map(str::to_owned);
+        let doll = gfx_file.is_none();
+        let button = ui.add(
             group,
-            Label::new(text)
-                .show_accel_char(false)
-                .text_color(ColorRole::GrayText)
-                .hint(hint)
-                .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
-        )
-    });
+            Button::new("")
+                .hint("Choose a graphic")
+                .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
+                    doc: doc_key.clone(),
+                    path: path.clone(),
+                }))
+                .bounds(0, 0, GRAPHIC_BUTTON_MIN_WIDTH, GRAPHIC_BUTTON_HEIGHT)
+                .visible(false),
+        );
+        editor.gfx_picker_buttons.insert(path.clone(), button);
+        editor.gfx_fields.insert(
+            path.clone(),
+            GfxFieldBinding {
+                button,
+                gfx_file: gfx_file.unwrap_or_default(),
+                doll,
+                visible: Cell::new(false),
+                image_size: Cell::new((0, 0)),
+            },
+        );
+        picker = Some(button);
+    }
+
+    let unit_label = if field.hints.unit.is_some()
+        || field
+            .hints
+            .cases
+            .iter()
+            .any(|case| case.unit.as_deref().is_some_and(|unit| !unit.is_empty()))
+    {
+        Some(ui.add(
+            group,
+            Label::new(unit_text.unwrap_or_default()).bounds(0, 0, UNIT_WIDTH, 14),
+        ))
+    } else {
+        None
+    };
+
+    let show_range = match &field.ty {
+        FieldType::String { .. } => true,
+        FieldType::Int { .. } => plain_int_possible && !field_has_gfx_picker(field),
+        _ => false,
+    };
+    let range = show_range
+        .then(|| field_range_label(field))
+        .flatten()
+        .map(|text| {
+            let hint = match &field.ty {
+                FieldType::Int { min, max } => format!("Range {min}\u{2013}{max}"),
+                FieldType::String { max_length } => format!("Max length {max_length}"),
+                _ => String::new(),
+            };
+            ui.add(
+                group,
+                Label::new(text)
+                    .show_accel_char(false)
+                    .text_color(ColorRole::GrayText)
+                    .hint(hint)
+                    .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
+            )
+        });
 
     let action_link = if schema_table == "inns" && field.name.ends_with("_map") {
         let prefix = field.name.trim_end_matches("_map");
@@ -1864,7 +2059,19 @@ pub(crate) fn build_scalar_cell(
     };
 
     let mut hint_handle = None;
-    if let Some(kind) = hint_kind(schema_table, field) {
+    let base_hint = hint_kind(schema_table, field);
+    let hint_k = if is_stat_group {
+        Some(HintKind::Choice { labels: Vec::new() })
+    } else if base_hint.is_some() {
+        base_hint
+    } else if field_can_have_choice(field) {
+        Some(HintKind::Choice {
+            labels: field.hints.labels.clone(),
+        })
+    } else {
+        None
+    };
+    if let Some(kind) = hint_k {
         let label = ui.add(
             group,
             Label::new("")
@@ -1877,23 +2084,38 @@ pub(crate) fn build_scalar_cell(
             .insert(path.clone(), HintBinding { label, kind });
         hint_handle = Some(label);
     }
+
     editor.field_meta.insert(
         path.clone(),
         FieldMeta {
-            label: field_label(field),
+            label: presentation_label(field, &initial_presentation),
             help: raw_help,
         },
     );
-    ScalarCell {
-        path,
+    let cell = ScalarCell {
+        path: path.clone(),
         field: field.clone(),
+        schema_table: schema_table.to_owned(),
         label,
         unit: unit_label,
         range,
         hint: hint_handle,
         picker,
         action_link,
+        variants,
+    };
+    if let Some(binding) = binding_for_presentation(
+        &cell.variants,
+        field,
+        &initial_presentation,
+        schema_table,
+        project,
+        &editor.target,
+        &path,
+    ) {
+        bind_field(editor, path, binding);
     }
+    cell
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2593,6 +2815,7 @@ pub fn build_record_editor(
         hints: BTreeMap::new(),
         field_meta: BTreeMap::new(),
         field_tabs: BTreeMap::new(),
+        range_visible: BTreeMap::new(),
         skill_master: None,
     };
 
@@ -2653,6 +2876,7 @@ pub fn build_record_editor(
                     &FieldPath::default(),
                     path,
                     field,
+                    &record,
                     &record,
                 );
                 editor.header_layout.cells.push(cell);
@@ -2758,8 +2982,16 @@ pub fn build_record_editor(
                         spec.scalar_tab,
                     );
                     for section_spec in spec.sections {
-                        let section_index =
-                            add_section(ui, &mut editor, page_index, &section_spec.caption);
+                        let group_hints = schema.group(&section_spec.caption);
+                        let section_index = add_section(
+                            ui,
+                            &mut editor,
+                            page_index,
+                            &section_spec.caption,
+                            group_hints.and_then(|group| group.help.as_deref()),
+                            &schema.table,
+                            &section_spec.caption,
+                        );
                         let group = editor.tab_layouts[page_index].sections[section_index].group;
                         for field in section_spec.fields {
                             let path = FieldPath::default().field(&field.name);
@@ -2797,6 +3029,7 @@ pub fn build_record_editor(
                                         path.clone(),
                                         &field,
                                         &record,
+                                        &record,
                                     );
                                     editor.tab_layouts[page_index].sections[section_index]
                                         .items
@@ -2810,6 +3043,12 @@ pub fn build_record_editor(
             }
         }
 
+        let condition_record = project
+            .tables
+            .get(&target.table)
+            .and_then(|records| records.get(&target.key))
+            .cloned()
+            .unwrap_or_default();
         let attached_schemas: Vec<Schema> = project
             .attached_schemas(&target.table)
             .into_iter()
@@ -2838,7 +3077,21 @@ pub fn build_record_editor(
                 .or_else(|| attached_schema.description.clone())
                 .unwrap_or_default();
             let page_index = create_page(ui, doc_key, &mut editor, &caption, description, false);
-            let section_index = add_section(ui, &mut editor, page_index, "");
+            let group_name = list_field
+                .and_then(|field| field.hints.group.clone())
+                .unwrap_or_default();
+            let group_help = attached_schema
+                .group(&group_name)
+                .and_then(|group| group.help.as_deref());
+            let section_index = add_section(
+                ui,
+                &mut editor,
+                page_index,
+                "",
+                group_help,
+                &attached_schema.table,
+                &group_name,
+            );
             let group = editor.tab_layouts[page_index].sections[section_index].group;
             for (row_index, attached_record) in records.iter().enumerate() {
                 let base = FieldPath::new(&attached_schema.table).index(row_index);
@@ -2881,6 +3134,7 @@ pub fn build_record_editor(
                                 path.clone(),
                                 field,
                                 attached_record,
+                                &condition_record,
                             );
                             editor.tab_layouts[page_index].sections[section_index]
                                 .items
@@ -2903,7 +3157,7 @@ pub fn build_record_editor(
     if let Some(first) = editor.tab_layouts.first() {
         editor.scroll = first.scroll;
     }
-    refresh_record_editor(ui, &editor, project, thumbs);
+    refresh_record_editor(ui, &mut editor, project, thumbs);
     layout_editor(ui, &mut editor, FALLBACK_WIDTH);
     editor
 }
@@ -2950,7 +3204,11 @@ fn graphic_button_width(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
 }
 
 fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
-    if editor.gfx_fields.contains_key(&cell.path) {
+    if editor
+        .gfx_fields
+        .get(&cell.path)
+        .is_some_and(|gfx| gfx.visible.get())
+    {
         GRAPHIC_BUTTON_HEIGHT
     } else {
         21
@@ -2958,7 +3216,11 @@ fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
 }
 
 fn cell_row_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
-    if editor.gfx_fields.contains_key(&cell.path) {
+    if editor
+        .gfx_fields
+        .get(&cell.path)
+        .is_some_and(|gfx| gfx.visible.get())
+    {
         GRAPHIC_ROW_HEIGHT
     } else {
         ROW_HEIGHT
@@ -2973,7 +3235,11 @@ fn cell_row_metrics(editor: &RecordEditor, cells: &[ScalarCell], cols: usize) ->
     for (index, cell) in cells.iter().enumerate() {
         let row = index / cols;
         let height = cell_row_height(editor, cell);
-        if editor.gfx_fields.contains_key(&cell.path) {
+        if editor
+            .gfx_fields
+            .get(&cell.path)
+            .is_some_and(|gfx| gfx.visible.get())
+        {
             let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
             metrics[row] = (height.max(GRAPHIC_ROW_HEIGHT), bottom.max(metrics[row].1));
         } else {
@@ -2991,19 +3257,24 @@ fn scalar_range_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
 
 fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     let mut width = 0;
-    if cell.picker.is_some() {
+    if cell.picker.is_some_and(|_| {
+        editor
+            .gfx_fields
+            .get(&cell.path)
+            .is_some_and(|gfx| gfx.visible.get())
+    }) {
         width += 4 + graphic_button_width(editor, cell);
     }
     if cell.action_link.is_some() {
         width += 4 + LINK_WIDTH;
     }
-    if cell.unit.is_some() {
+    if cell.unit.is_some_and(|unit| ui[unit].is_visible()) {
         width += 4 + UNIT_WIDTH;
     }
-    if cell.range.is_some() {
+    if cell.range.is_some_and(|range| ui[range].is_visible()) {
         width += 4 + scalar_range_width(ui, cell);
     }
-    if cell.hint.is_some() {
+    if cell.hint.is_some_and(|hint| ui[hint].is_visible()) {
         width += 4 + HINT_WIDTH;
     }
     width
@@ -3033,6 +3304,55 @@ fn measured_label_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
 }
 
 /// Reflows and redraws every tab for the editor's new width.
+fn layout_disabled_tab_overlays(ui: &mut Ui<Msg>, editor: &RecordEditor, header_height: i32) {
+    if editor.pages.is_none() {
+        return;
+    }
+    let metrics = ui.theme_metrics();
+    let scheme = ui.scheme().clone();
+    let mut x = metrics.tab_top;
+    for tab in &editor.tab_layouts {
+        if tab.sheet.is_none() {
+            continue;
+        }
+        let caption = tab.caption.clone();
+        let tab_width = ui.text_size(&caption, false).width + 2 * metrics.tab_pad;
+        if let Some(overlay) = tab.disabled_overlay {
+            if tab.enabled.get() {
+                ui[overlay].set_visible(false);
+            } else {
+                let y = header_height + metrics.tab_top;
+                let height = metrics.tab_height;
+                ui[overlay].set_visible(true);
+                ui[overlay].set_bounds(x, y, tab_width, height);
+                let face = scheme.button_face;
+                let highlight = scheme.button_highlight;
+                let shadow = scheme.button_shadow;
+                let gray = scheme.gray_text;
+                let text_x = metrics.tab_pad;
+                let text_y = ((height - 11) / 2).max(1);
+                ui[overlay].draw(move |d| {
+                    d.fill_rect(Rect::new(0, 0, tab_width, height), face);
+                    d.line(Point::new(1, 0), Point::new(tab_width - 1, 0), highlight);
+                    d.line(Point::new(0, 1), Point::new(0, height - 1), highlight);
+                    d.line(
+                        Point::new(tab_width - 1, 1),
+                        Point::new(tab_width - 1, height - 1),
+                        shadow,
+                    );
+                    d.line(
+                        Point::new(1, height - 1),
+                        Point::new(tab_width - 1, height - 1),
+                        shadow,
+                    );
+                    d.text(Point::new(text_x, text_y), caption.clone(), gray);
+                });
+            }
+        }
+        x += tab_width;
+    }
+}
+
 pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     let width = width.max(320);
     editor.width.set(width);
@@ -3194,6 +3514,7 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         refs_panel_height,
     );
 
+    layout_disabled_tab_overlays(ui, editor, header_height);
     update_used_by_panels(ui, editor);
     let help_height = if editor.help_expanded.get() {
         HELP_STRIP_HEIGHT
@@ -3320,6 +3641,7 @@ fn layout_tab(
             && let Some(section) = tab.sections.get(section_index)
         {
             ui[section.group].set_bounds(TAB_MARGIN, 0, col_width, height);
+            place_collapsed_label(ui, section, TAB_MARGIN, 0, col_width, height);
             sections_bottom = height;
         } else {
             sections_bottom = TAB_MARGIN;
@@ -3344,6 +3666,7 @@ fn layout_tab(
             let x = TAB_MARGIN + col as i32 * (col_width + COLUMN_GAP);
             let y = col_y[col];
             ui[section.group].set_bounds(x, y, col_width, height);
+            place_collapsed_label(ui, section, x, y, col_width, height);
             col_y[col] = y + height + 8;
         }
         sections_bottom = col_y.iter().copied().max().unwrap_or(60).saturating_sub(8);
@@ -3351,6 +3674,22 @@ fn layout_tab(
     let footer_y = sections_bottom + if single_list_fill { 0 } else { 4 };
     let height = (footer_y + footer_height + if single_list_fill { 0 } else { TAB_BOTTOM }).max(60);
     ui[tab.container].set_bounds(0, 0, content_width, height);
+}
+
+fn place_collapsed_label(
+    ui: &mut Ui<Msg>,
+    section: &SectionLayout,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    if !section.collapsed.get() {
+        return;
+    }
+    let inner = (width - 2 * FIELD_X).max(1);
+    let label_height = (height - SECTION_BOTTOM).max(14);
+    ui[section.collapsed_label].set_bounds(x + FIELD_X, y, inner, label_height);
 }
 
 pub(crate) fn layout_section(
@@ -3361,12 +3700,22 @@ pub(crate) fn layout_section(
     max_scalar_cols: i32,
     fill_height: Option<i32>,
 ) -> i32 {
+    let inner_width = (width - 2 * FIELD_X).max(1);
+    if section.collapsed.get() {
+        ui[section.group].set_visible(false);
+        let text = ui[section.collapsed_label].caption().to_owned();
+        let height = wrapped_label_height(ui, &text, inner_width).max(14);
+        ui[section.collapsed_label].set_visible(true);
+        ui[section.collapsed_label].set_bounds(FIELD_X, 0, inner_width, height);
+        return height + SECTION_BOTTOM;
+    }
+    ui[section.group].set_visible(true);
+    ui[section.collapsed_label].set_visible(false);
     let top = if section.caption.is_empty() {
         TAB_CONTENT_TOP
     } else {
         SECTION_TOP
     };
-    let inner_width = (width - 2 * FIELD_X).max(1);
     let mut scalars = Vec::new();
     let mut lists = Vec::new();
     for item in &section.items {
@@ -3376,6 +3725,17 @@ pub(crate) fn layout_section(
         }
     }
     let mut y = top;
+    if let Some(help) = section.group_help {
+        let text = ui[help].caption().to_owned();
+        if text.trim().is_empty() {
+            ui[help].set_visible(false);
+        } else {
+            let height = wrapped_label_height(ui, &text, inner_width).max(14);
+            ui[help].set_bounds(FIELD_X, y, inner_width, height);
+            ui[help].set_visible(true);
+            y += height + 6;
+        }
+    }
     if !scalars.is_empty() {
         let label_width = scalar_label_width(ui, &scalars, 0);
         let required = scalars
@@ -3516,9 +3876,14 @@ fn layout_scalar_at(
 
     let mut trailing_x = input_x + input_width;
     if let Some(picker) = cell.picker {
-        trailing_x += 4;
-        ui[picker].set_bounds(trailing_x, y + picker_dy, picker_width, picker_height);
-        trailing_x += picker_width;
+        let visible = editor
+            .gfx_fields
+            .get(&cell.path)
+            .is_some_and(|gfx| gfx.visible.get());
+        ui[picker].set_bounds(trailing_x + 4, y + picker_dy, picker_width, picker_height);
+        if visible {
+            trailing_x += 4 + picker_width;
+        }
     }
     if let Some(link) = cell.action_link {
         trailing_x += 4;
@@ -3526,17 +3891,28 @@ fn layout_scalar_at(
         trailing_x += LINK_WIDTH;
     }
     if let Some(unit) = cell.unit {
-        trailing_x += 4;
-        ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
-        trailing_x += UNIT_WIDTH;
+        if ui[unit].is_visible() {
+            trailing_x += 4;
+            ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
+            trailing_x += UNIT_WIDTH;
+        } else {
+            ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
+        }
     }
     if let Some(range) = cell.range {
-        trailing_x += 4;
-        let width = scalar_range_width(ui, cell);
-        ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
-        trailing_x += width;
+        if ui[range].is_visible() {
+            trailing_x += 4;
+            let width = scalar_range_width(ui, cell);
+            ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
+            trailing_x += width;
+        } else {
+            let width = scalar_range_width(ui, cell);
+            ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
+        }
     }
-    if let Some(hint) = cell.hint {
+    if let Some(hint) = cell.hint
+        && ui[hint].is_visible()
+    {
         trailing_x += 4;
         ui[hint].set_bounds(trailing_x, y + trailing_dy, HINT_WIDTH, 14);
     }
@@ -3857,6 +4233,71 @@ fn update_help(ui: &mut Ui<Msg>, editor: &RecordEditor) {
     });
 }
 
+/// The value written when clearing a reference field: an integer id field
+/// cleared by `[[fields.cases]]` resets to 0, plain references to `(none)`.
+pub(crate) fn ref_clear_value(editor: &RecordEditor, path: &FieldPath) -> Value {
+    let int_id = editor
+        .fields
+        .get(path)
+        .is_some_and(|binding| match binding {
+            FieldBinding::Ref { field } => field.uses_int_id(),
+            _ => false,
+        });
+    if int_id {
+        Value::Int(0)
+    } else {
+        Value::Ref(RefValue::None)
+    }
+}
+
+/// Resolves the record/map a reference field link points at, including a
+/// case-driven table override or integer-id reference.
+pub(crate) fn ref_open_target(
+    project: &Project,
+    editor: &RecordEditor,
+    path: &FieldPath,
+) -> Option<(String, Key)> {
+    let Some(FieldBinding::Ref { field }) = editor.fields.get(path) else {
+        return None;
+    };
+    let presentation = field.presentation();
+    let value = edit::value_at(project, &editor.target, path).ok()?;
+    let table = presentation.table.clone();
+    if presentation.int_id {
+        let table = table?;
+        let key = match value {
+            Value::Int(number) if number > 0 => {
+                let id = u32::try_from(number).ok()?;
+                project.lock.table(&table)?.key_of(id)?.clone()
+            }
+            Value::Ref(RefValue::Key(key)) => key,
+            _ => return None,
+        };
+        return Some((table, key));
+    }
+    if let Some(table) = table {
+        return match value {
+            Value::Ref(RefValue::Key(key)) => Some((table, key)),
+            Value::Int(number) if number > 0 => {
+                let id = u32::try_from(number).ok()?;
+                let key = project.lock.table(&table)?.key_of(id)?.clone();
+                Some((table, key))
+            }
+            Value::Ref(RefValue::Dangling(id)) => {
+                let key = project.lock.table(&table)?.key_of(id)?.clone();
+                Some((table, key))
+            }
+            _ => None,
+        };
+    }
+    let info = edit::reference_info(project, &editor.target, path).ok()??;
+    let table = info.table?;
+    match info.value {
+        Value::Ref(RefValue::Key(key)) => Some((table, key)),
+        _ => None,
+    }
+}
+
 /// Updates the description pane from the focused widget or the active tab.
 pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project) {
     let focused = ui.focused();
@@ -3928,6 +4369,23 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
     if index >= editor.tab_layouts.len() {
         return;
     }
+    if !editor.tab_layouts[index].enabled.get() {
+        if let Some(pages) = editor.pages
+            && ui[pages].active_page() != editor.active_tab
+        {
+            ui[pages].set_active_page(editor.active_tab);
+        }
+        let sheets: Vec<(usize, Handle<TabSheet>)> = editor
+            .tab_layouts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, tab)| tab.sheet.map(|sheet| (i, sheet)))
+            .collect();
+        for (i, sheet) in sheets {
+            ui[sheet].set_visible(i == editor.active_tab);
+        }
+        return;
+    }
     editor.active_tab = index;
     editor.scroll = editor.tab_layouts[index].scroll;
     if let Some(pages) = editor.pages {
@@ -3963,6 +4421,9 @@ pub fn select_tab_by_caption(
     else {
         return false;
     };
+    if !editor.tab_layouts[index].enabled.get() {
+        return false;
+    }
     select_tab(ui, editor, project, index);
     true
 }
@@ -3985,11 +4446,11 @@ fn column_width(ty: &FieldType, reference: bool) -> i32 {
 /// Maps show their name and the entity site; quests fall back to the key.
 pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
     let path = &site.path;
-    let (name, what) = match &site.source {
+    match &site.source {
         Source::Record { table, key } => {
             let name = record_display_name(project, table, key);
             let what = format_field_path(project.schema(table), path);
-            (name, what)
+            join_source_label(name, what)
         }
         Source::Attached {
             owner_table,
@@ -3999,22 +4460,31 @@ pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
         } => {
             let name = record_display_name(project, owner_table, owner_key);
             let what = format_field_path(project.schema(table), path);
-            (name, what)
+            join_source_label(name, what)
         }
         Source::Map { key, site } => {
             let name = record_display_name(project, "maps", key);
-            let what = match site {
+            let map = project.maps.get(key);
+            let (tile, what) = match site {
                 eostudio_core::index::MapSite::Spawn { index } => {
-                    format!("NPC spawn #{}", index + 1)
+                    let tile = map
+                        .and_then(|map| map.npcs.get(*index))
+                        .map(|spawn| (spawn.x, spawn.y));
+                    (tile, "NPC spawn")
                 }
-                eostudio_core::index::MapSite::Warp { x, y } => {
-                    format!("Warp at ({x}, {y})")
-                }
+                eostudio_core::index::MapSite::Warp { x, y } => (Some((*x, *y)), "Warp"),
                 eostudio_core::index::MapSite::Chest { index } => {
-                    format!("Chest item #{}", index + 1)
+                    let tile = map
+                        .and_then(|map| map.items.get(*index))
+                        .map(|item| (item.x, item.y));
+                    (tile, "Chest item")
                 }
             };
-            (name, what)
+            let name = match tile {
+                Some((x, y)) => format!("{name} ({x},{y})"),
+                None => name,
+            };
+            join_source_label(name, what.to_owned())
         }
         Source::Quest { key } => {
             let name = record_display_name(project, "quests", key);
@@ -4024,10 +4494,17 @@ pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
             } else {
                 what
             };
-            (name, what)
+            join_source_label(name, what)
         }
-    };
-    format!("{name} \u{2014} {what}")
+    }
+}
+
+fn join_source_label(name: String, what: String) -> String {
+    if what.is_empty() {
+        name
+    } else {
+        format!("{name} \u{2013} {what}")
+    }
 }
 
 /// Fits a references panel into the height its container has available:
@@ -4204,17 +4681,27 @@ pub fn apply_references_thumb_ready(
     }
 }
 
-/// Renders a field path with schema labels and 1-based list positions:
-/// `drops[0].item_id` becomes `Drops #1 Item`.
+/// Renders a field path with schema labels and no raw list indices:
+/// `trades[4].item_id` becomes `Trade`, `crafts[0].ingredients[2].item_id`
+/// becomes `Craft Ingredient`.
 fn format_field_path(schema: Option<&Schema>, path: &FieldPath) -> String {
+    let tokens = tokenize_path(path.as_str());
     let mut parts: Vec<String> = Vec::new();
     let mut current_fields: Option<&[Field]> = schema.map(|schema| schema.fields.as_slice());
     let mut current_type: Option<&FieldType> = None;
-    for token in tokenize_path(path.as_str()) {
+    let mut after_index = false;
+    for (token_index, token) in tokens.iter().enumerate() {
         match token {
             PathToken::Field(name) => {
+                let last = token_index + 1 == tokens.len();
                 let field =
-                    current_fields.and_then(|fields| fields.iter().find(|f| f.name == name));
+                    current_fields.and_then(|fields| fields.iter().find(|f| f.name == *name));
+                if after_index && last && field.is_some_and(|field| field.reference.is_some()) {
+                    // The leaf is the referenced value inside a list row; the
+                    // singular list label already names the row (`Trade`, not
+                    // `Trades #5 Item`).
+                    break;
+                }
                 let label = match field {
                     Some(field) => {
                         current_type = Some(&field.ty);
@@ -4227,18 +4714,15 @@ fn format_field_path(schema: Option<&Schema>, path: &FieldPath) -> String {
                     None => {
                         current_type = None;
                         current_fields = None;
-                        humanize_name(&name)
+                        humanize_name(name)
                     }
                 };
                 parts.push(label);
+                after_index = false;
             }
-            PathToken::Index(index) => {
-                let position = index.parse::<usize>().map(|value| value + 1).ok();
+            PathToken::Index => {
                 if let Some(last) = parts.last_mut() {
-                    match position {
-                        Some(position) => last.push_str(&format!(" #{position}")),
-                        None => last.push_str(&format!(" [{index}]")),
-                    }
+                    *last = singularize_label(last);
                 }
                 let item = match current_type {
                     Some(FieldType::List { item, .. }) => Some(item.as_ref()),
@@ -4249,15 +4733,33 @@ fn format_field_path(schema: Option<&Schema>, path: &FieldPath) -> String {
                     Some(FieldType::Struct(fields)) => Some(fields.as_slice()),
                     _ => None,
                 };
+                after_index = true;
             }
         }
     }
     parts.join(" ")
 }
 
+fn singularize_label(label: &str) -> String {
+    if label.eq_ignore_ascii_case("classes") {
+        return label
+            .char_indices()
+            .take(label.chars().count().saturating_sub(2))
+            .map(|(_, ch)| ch)
+            .collect();
+    }
+    if let Some(stem) = label.strip_suffix("ies") {
+        return format!("{stem}y");
+    }
+    if label.ends_with('s') && !label.ends_with("ss") {
+        return label[..label.len() - 1].to_owned();
+    }
+    label.to_owned()
+}
+
 enum PathToken {
     Field(String),
-    Index(String),
+    Index,
 }
 
 fn tokenize_path(path: &str) -> Vec<PathToken> {
@@ -4269,12 +4771,10 @@ fn tokenize_path(path: &str) -> Vec<PathToken> {
             '.' => index += 1,
             '[' => {
                 index += 1;
-                let start = index;
                 while index < chars.len() && chars[index] != ']' {
                     index += 1;
                 }
-                let value: String = chars[start..index].iter().collect();
-                tokens.push(PathToken::Index(value));
+                tokens.push(PathToken::Index);
                 if index < chars.len() {
                     index += 1;
                 }
@@ -4294,15 +4794,454 @@ fn tokenize_path(path: &str) -> Vec<PathToken> {
     tokens
 }
 
+fn set_ref_field_hidden(ui: &mut Ui<Msg>, field: &RefField) {
+    ui[field.focus].set_visible(false);
+    ui[field.link].set_visible(false);
+    ui[field.none].set_visible(false);
+    ui[field.id].set_visible(false);
+    ui[field.drop].set_visible(false);
+    ui[field.broken].set_visible(false);
+    ui[field.pick_fix].set_visible(false);
+    ui[field.clear_fix].set_visible(false);
+}
+
+fn hide_scalar_variants(ui: &mut Ui<Msg>, variants: &ScalarVariants) {
+    if let Some(widget) = variants.int_spin {
+        ui[widget].set_visible(false);
+    }
+    if let Some(widget) = variants.int_edit {
+        ui[widget].set_visible(false);
+    }
+    if let Some(widget) = variants.str_edit {
+        ui[widget].set_visible(false);
+    }
+    if let Some(widget) = variants.bool_check {
+        ui[widget].set_visible(false);
+    }
+    if let Some(widget) = variants.checkbox {
+        ui[widget].set_visible(false);
+    }
+    if let Some(widget) = variants.enum_combo {
+        ui[widget].set_visible(false);
+    }
+    if let Some(widget) = variants.choice {
+        ui[widget].set_visible(false);
+    }
+    if let Some(field) = &variants.reference {
+        set_ref_field_hidden(ui, field);
+    }
+}
+
+fn set_scalar_variants_hint(ui: &mut Ui<Msg>, variants: &ScalarVariants, help: &str) {
+    if let Some(widget) = variants.int_spin
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+    if let Some(widget) = variants.int_edit
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+    if let Some(widget) = variants.str_edit
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+    if let Some(widget) = variants.bool_check
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+    if let Some(widget) = variants.checkbox
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+    if let Some(widget) = variants.enum_combo
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+    if let Some(widget) = variants.choice
+        && ui[widget].hint_text() != help
+    {
+        ui[widget].set_hint(help.to_owned());
+    }
+}
+
+fn show_binding(ui: &mut Ui<Msg>, binding: &FieldBinding) {
+    match binding {
+        FieldBinding::IntSpin { widget } => ui[*widget].set_visible(true),
+        FieldBinding::IntEdit { widget } => ui[*widget].set_visible(true),
+        FieldBinding::Str { widget } => ui[*widget].set_visible(true),
+        FieldBinding::Bool { widget } => ui[*widget].set_visible(true),
+        FieldBinding::Checkbox { widget } => ui[*widget].set_visible(true),
+        FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => {
+            ui[*widget].set_visible(true)
+        }
+        FieldBinding::Ref { field } => {
+            // refresh_ref_field picks the visible sub-controls for the current display.
+            ui[field.focus].set_visible(true);
+        }
+    }
+}
+
+fn enable_binding(ui: &mut Ui<Msg>, binding: &FieldBinding, enabled: bool) {
+    match binding {
+        FieldBinding::IntSpin { widget } => ui[*widget].set_enabled(enabled),
+        FieldBinding::IntEdit { widget } => ui[*widget].set_enabled(enabled),
+        FieldBinding::Str { widget } => ui[*widget].set_enabled(enabled),
+        FieldBinding::Bool { widget } => ui[*widget].set_enabled(enabled),
+        FieldBinding::Checkbox { widget } => ui[*widget].set_enabled(enabled),
+        FieldBinding::Enum { widget, .. } | FieldBinding::Choice { widget, .. } => {
+            ui[*widget].set_enabled(enabled)
+        }
+        FieldBinding::Ref { field } => field.set_field_enabled(enabled),
+    }
+}
+
+fn item_doll_slot_for_record(
+    record: &Record,
+    schema: Option<&Schema>,
+) -> Option<eostudio_render::EquipSlot> {
+    let schema = schema?;
+    let slot_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::EquipSlot) || field.role(&Role::ItemType))?;
+    match record.get(&slot_field.name)? {
+        Value::Enum(name) => eostudio_render::EquipSlot::from_item_type(name),
+        _ => None,
+    }
+}
+
+/// Paperdoll library kind for an item record (`None` for non-actor types).
+pub(crate) fn item_doll_kind(
+    record: &Record,
+    schema: Option<&Schema>,
+) -> Option<eostudio_core::gfx_lib::SheetKind> {
+    use eostudio_core::gfx_lib::SheetKind;
+    use eostudio_render::EquipSlot;
+    Some(match item_doll_slot_for_record(record, schema)? {
+        EquipSlot::Weapon => SheetKind::Weapon,
+        EquipSlot::Shield => SheetKind::Shield,
+        EquipSlot::Armor => SheetKind::Armor,
+        EquipSlot::Hat => SheetKind::Hat,
+        EquipSlot::Boots => SheetKind::Boots,
+    })
+}
+
+/// Whether an armor item's gender field selects male (true) or female (false).
+/// Non-armor equipment has no gender and returns `None`.
+pub(crate) fn item_gender_male(record: &Record, schema: &Schema) -> Option<bool> {
+    use eostudio_core::gfx_lib::SheetKind;
+    if item_doll_kind(record, Some(schema)) != Some(SheetKind::Armor) {
+        return None;
+    }
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            let presentation = field.presentation_for(record);
+            presentation.label.as_deref() == Some("Gender")
+                || (field.name == "spec2" && !presentation.labels.is_empty())
+        })
+        .or_else(|| schema.field("spec2"))?;
+    let Value::Int(value) = record.get(&field.name)? else {
+        return None;
+    };
+    let presentation = field.presentation_for(record);
+    let labels = if presentation.labels.is_empty() {
+        field.hints.labels.clone()
+    } else {
+        presentation.labels
+    };
+    if *value >= 0 && (*value as usize) < labels.len() {
+        return Some(labels[*value as usize].eq_ignore_ascii_case("Male"));
+    }
+    Some(*value != 0)
+}
+
+/// The male/gender-matched paperdoll library used for an item field's single
+/// inline thumbnail (male for equipment with no gender, own gender for armor).
+pub(crate) fn item_doll_thumbnail_file(record: &Record, schema: &Schema) -> Option<String> {
+    use eostudio_core::gfx_lib::SheetKind;
+    let kind = item_doll_kind(record, Some(schema))?;
+    let male = if kind == SheetKind::Armor {
+        item_gender_male(record, schema).unwrap_or(false)
+    } else {
+        true
+    };
+    eostudio_core::gfx_lib::paperdoll_file(kind, male).map(str::to_owned)
+}
+
+fn records_noun(table: &str) -> &'static str {
+    match table {
+        "npcs" => "NPCs",
+        "items" => "items",
+        "spells" => "spells",
+        "classes" => "classes",
+        "shops" => "shops",
+        "inns" => "inns",
+        "skill_masters" => "skill masters",
+        _ => "records",
+    }
+}
+
+fn condition_value_label(record: &Record, field: &str) -> String {
+    match record.get(field) {
+        Some(Value::Enum(variant)) => variant.clone(),
+        Some(Value::Int(number)) => number.to_string(),
+        Some(Value::Str(text)) => text.clone(),
+        _ => "this type".to_owned(),
+    }
+}
+
+fn not_used_text(record: &Record, condition_field: Option<&str>, owner_table: &str) -> String {
+    let type_label = condition_field
+        .map(|field| condition_value_label(record, field))
+        .unwrap_or_else(|| "these".to_owned());
+    format!("Not used by {type_label} {}", records_noun(owner_table))
+}
+
+fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project) {
+    let record = project
+        .tables
+        .get(&editor.target.table)
+        .and_then(|records| records.get(&editor.target.key))
+        .cloned()
+        .unwrap_or_default();
+    let target_schema = project.schema(&editor.target.table).cloned();
+
+    let mut cells: Vec<ScalarCell> = editor.header_layout.cells.clone();
+    for tab in &editor.tab_layouts {
+        for section in &tab.sections {
+            for item in &section.items {
+                if let TabItem::Scalar(cell) = item {
+                    cells.push(cell.clone());
+                }
+            }
+        }
+    }
+    for cell in &cells {
+        let field = &cell.field;
+        let applies = field.applies_to(&record);
+        let presentation = field.presentation_for(&record);
+        let raw_help = presentation_help(field, &presentation);
+        let help = field_help_with_encoding(&raw_help, field);
+        let label = presentation_label(field, &presentation);
+
+        let (ref_table, ref_int_id) = match &presentation.reference {
+            Some(FieldRef::Table(table)) => (Some(table.clone()), field.reference.is_none()),
+            Some(FieldRef::Polymorphic { .. }) | None => (None, false),
+        };
+        if let Some(reference) = &cell.variants.reference {
+            reference.set_field_enabled(applies);
+            reference.set_presentation(ref_table, ref_int_id);
+            reference.set_help(ui, help.clone());
+        }
+        hide_scalar_variants(ui, &cell.variants);
+        let active = binding_for_presentation(
+            &cell.variants,
+            field,
+            &presentation,
+            &cell.schema_table,
+            project,
+            &editor.target,
+            &cell.path,
+        );
+        let active_is_numeric = matches!(
+            &active,
+            Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. })
+        );
+        let gfx_binding = editor.gfx_fields.get(&cell.path);
+        let gfx_is_doll = gfx_binding.is_some_and(|gfx| gfx.doll);
+        let item_slot = if editor.target.table == "items" {
+            item_doll_slot_for_record(&record, target_schema.as_ref())
+        } else {
+            None
+        };
+        let gfx_visible =
+            cell.picker.is_some() && active_is_numeric && (!gfx_is_doll || item_slot.is_some());
+
+        set_scalar_variants_hint(ui, &cell.variants, &help);
+        ui[cell.label].set_caption(format!("{label}:"));
+        ui[cell.label].set_hint(help.clone());
+        ui[cell.label].set_enabled(applies);
+
+        if let Some(unit) = cell.unit {
+            let text = presentation_unit(field, &presentation).unwrap_or_default();
+            ui[unit].set_caption(text.clone());
+            ui[unit].set_visible(!text.is_empty());
+            ui[unit].set_enabled(applies);
+        }
+        if let Some(range) = cell.range {
+            let visible = if matches!(field.ty, FieldType::String { .. }) {
+                true
+            } else {
+                active_is_numeric && !gfx_visible
+            };
+            ui[range].set_visible(visible);
+            ui[range].set_enabled(applies);
+            editor.range_visible.insert(cell.path.clone(), visible);
+        }
+        if let Some(picker) = cell.picker {
+            ui[picker].set_visible(gfx_visible);
+            ui[picker].set_enabled(applies);
+        }
+        if let Some(gfx) = editor.gfx_fields.get(&cell.path) {
+            gfx.visible.set(gfx_visible);
+        }
+        if let Some(link) = cell.action_link {
+            ui[link].set_enabled(applies);
+        }
+
+        if let Some(binding) = &active {
+            show_binding(ui, binding);
+            enable_binding(ui, binding, applies);
+        }
+        if let Some(active) = active {
+            if editor.fields.contains_key(&cell.path) {
+                editor.fields.insert(cell.path.clone(), active);
+            } else {
+                bind_field(editor, cell.path.clone(), active);
+            }
+        }
+
+        if let Some(hint) = editor.hints.get_mut(&cell.path)
+            && matches!(hint.kind, HintKind::Choice { .. } | HintKind::Hidden)
+        {
+            let choice_active = matches!(
+                editor.fields.get(&cell.path),
+                Some(FieldBinding::Choice { .. })
+            );
+            if choice_active {
+                let labels = match editor.fields.get(&cell.path) {
+                    Some(FieldBinding::Choice { labels, .. }) => labels.clone(),
+                    _ => presentation.labels.clone(),
+                };
+                hint.kind = HintKind::Choice { labels };
+            } else {
+                hint.kind = HintKind::Hidden;
+            }
+        }
+        editor.field_meta.insert(
+            cell.path.clone(),
+            FieldMeta {
+                label,
+                help: raw_help,
+            },
+        );
+    }
+
+    let owner_table = editor.target.table.clone();
+    let mut active_switch: Option<usize> = None;
+    for tab in editor.tab_layouts.iter_mut() {
+        let mut any_active = tab.sections.is_empty();
+        let mut first_reason = String::new();
+        for section in &mut tab.sections {
+            let schema = project.schema(&section.scheme_table);
+            let group_hints = schema.and_then(|schema| schema.group(&section.group_name));
+            let group_applies = group_hints
+                .map(|group| group.applies_to(&record))
+                .unwrap_or(true);
+            let mut any_field_applies = false;
+            let mut failed_condition: Option<String> = None;
+            for item in &section.items {
+                let field = match item {
+                    TabItem::Scalar(cell) => &cell.field,
+                    TabItem::List(cell) => &cell.field,
+                };
+                if field.applies_to(&record) {
+                    any_field_applies = true;
+                } else if failed_condition.is_none() {
+                    failed_condition = field
+                        .hints
+                        .applies
+                        .as_ref()
+                        .map(|condition| condition.field.clone());
+                }
+            }
+            let active = if section.items.is_empty() {
+                group_applies
+            } else {
+                group_applies && any_field_applies
+            };
+            if !group_applies && failed_condition.is_none() {
+                failed_condition = group_hints
+                    .and_then(|group| group.applies.as_ref())
+                    .map(|condition| condition.field.clone());
+            }
+            section.collapsed.set(!active);
+            if active {
+                any_active = true;
+                ui[section.collapsed_label].set_visible(false);
+            } else {
+                let reason = not_used_text(&record, failed_condition.as_deref(), &owner_table);
+                if first_reason.is_empty() {
+                    first_reason = reason.clone();
+                }
+                ui[section.collapsed_label].set_caption(reason);
+            }
+        }
+        let enabled = any_active;
+        let reason = if enabled { String::new() } else { first_reason };
+        tab.enabled.set(enabled);
+        *tab.disabled_reason.borrow_mut() = reason.clone();
+        if let Some(sheet) = tab.sheet {
+            ui[sheet].set_enabled(enabled);
+            ui[sheet].set_hint(reason.clone());
+            if let Some(overlay) = tab.disabled_overlay {
+                ui[overlay].set_hint(reason.clone());
+                if enabled {
+                    ui[overlay].set_visible(false);
+                }
+            }
+        }
+    }
+    if editor
+        .tab_layouts
+        .get(editor.active_tab)
+        .is_some_and(|tab| !tab.enabled.get())
+    {
+        active_switch = editor.tab_layouts.iter().position(|tab| tab.enabled.get());
+    }
+    if let Some(index) = active_switch {
+        editor.active_tab = index;
+        editor.scroll = editor
+            .tab_layouts
+            .get(index)
+            .map(|tab| tab.scroll)
+            .unwrap_or(editor.scroll);
+        if let Some(pages) = editor.pages {
+            ui[pages].set_active_page(index);
+        }
+        let sheets: Vec<(usize, Handle<TabSheet>)> = editor
+            .tab_layouts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, tab)| tab.sheet.map(|sheet| (i, sheet)))
+            .collect();
+        for (i, sheet) in sheets {
+            ui[sheet].set_visible(i == index);
+        }
+    }
+}
+
 /// Updates every bound widget from the current project model.
 pub fn refresh_record_editor(
     ui: &mut Ui<Msg>,
-    editor: &RecordEditor,
+    editor: &mut RecordEditor,
     project: &Project,
     thumbs: Option<&ThumbService>,
 ) {
-    for (path, binding) in &editor.fields {
-        refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+    refresh_dynamic_presentation(ui, editor, project);
+    let paths: Vec<FieldPath> = editor.fields.keys().cloned().collect();
+    for path in &paths {
+        if let Some(binding) = editor.fields.get(path) {
+            refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+        }
     }
     refresh_gfx_fields(ui, editor, project, thumbs, None);
     for grid in editor.grids.values() {
@@ -4321,33 +5260,31 @@ pub fn refresh_record_editor(
             project,
         );
     }
+    let width = editor.width.get();
+    layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
 }
 
-/// Updates only one field widget.
-pub fn refresh_field(
+/// Refreshes field values, dynamic type-aware presentation and layout after edits.
+pub fn refresh_fields(
     ui: &mut Ui<Msg>,
-    editor: &RecordEditor,
+    editor: &mut RecordEditor,
     project: &Project,
-    path: &FieldPath,
     thumbs: Option<&ThumbService>,
 ) {
-    if let Some(binding) = editor.fields.get(path) {
-        refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+    refresh_dynamic_presentation(ui, editor, project);
+    let paths: Vec<FieldPath> = editor.fields.keys().cloned().collect();
+    for path in &paths {
+        if let Some(binding) = editor.fields.get(path) {
+            refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+        }
     }
-    if editor.gfx_fields.contains_key(path) {
-        refresh_gfx_fields(ui, editor, project, thumbs, Some(path));
-    }
-    if let Some(hint) = editor.hints.get(path) {
+    refresh_gfx_fields(ui, editor, project, thumbs, None);
+    for (path, hint) in &editor.hints {
         refresh_hint(ui, project, &editor.target, path, hint);
     }
     if editor.skill_master.is_some() {
         crate::editor::skill_master::refresh_ui(ui, editor, project);
-        if path.as_str().starts_with("skills[")
-            && let Some(grid) = editor.grids.get(&FieldPath::new("skills"))
-        {
-            refresh_grid(ui, &editor.target, project, grid, thumbs);
-        }
     }
     if let Some(preview) = &editor.preview {
         preview::refresh_preview(
@@ -4358,7 +5295,25 @@ pub fn refresh_field(
             project,
         );
     }
+    let width = editor.width.get();
+    layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
+}
+
+/// Updates only one field widget (and any type-dependent presentation).
+pub fn refresh_field(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    _path: &FieldPath,
+    thumbs: Option<&ThumbService>,
+) {
+    refresh_fields(ui, editor, project, thumbs);
+    if editor.skill_master.is_some()
+        && let Some(grid) = editor.grids.get(&FieldPath::new("skills"))
+    {
+        refresh_grid(ui, &editor.target, project, grid, thumbs);
+    }
 }
 
 /// Updates only one list grid, plus any outer grid or nested child grids
@@ -4544,6 +5499,21 @@ pub(crate) fn graphic_field_thumbnail(
     Some(fit_image_height(native, GRAPHIC_THUMBNAIL_MAX_HEIGHT))
 }
 
+fn doll_field_thumbnail(
+    source: &AppBitmapSource,
+    project: &Project,
+    file: &str,
+    value: i64,
+) -> Option<Image> {
+    let id = u32::try_from(value).ok().filter(|id| *id > 0)?;
+    let ids = project.gfx_ids(file);
+    let entry = eostudio_core::gfx_lib::group_entries(file, &ids)
+        .into_iter()
+        .find(|entry| entry.id == id)?;
+    let image = crate::gfx_preview::entry_thumbnail(project, source, file, &entry)?;
+    Some(fit_image_height(image, GRAPHIC_THUMBNAIL_MAX_HEIGHT))
+}
+
 /// Refreshes an inline graphic field's actual resource thumbnail; the library
 /// name is in the button tooltip only and the button has no caption text.
 fn refresh_gfx_fields(
@@ -4554,6 +5524,11 @@ fn refresh_gfx_fields(
     only: Option<&FieldPath>,
 ) {
     let fallback = table_icon(&editor.target.table);
+    let schema = project.schema(&editor.target.table);
+    let record = project
+        .tables
+        .get(&editor.target.table)
+        .and_then(|records| records.get(&editor.target.key));
     for (path, gfx) in &editor.gfx_fields {
         if only.is_some_and(|wanted| wanted != path) {
             continue;
@@ -4562,10 +5537,20 @@ fn refresh_gfx_fields(
             Ok(Value::Int(value)) => value,
             _ => 0,
         };
-        let hint = format!(
-            "{} graphic \u{2014} click to choose a graphic",
-            project.gfx_display_name(&gfx.gfx_file)
-        );
+        let doll_file = if gfx.doll {
+            record
+                .zip(schema)
+                .and_then(|(record, schema)| item_doll_thumbnail_file(record, schema))
+        } else {
+            Some(gfx.gfx_file.clone())
+        };
+        let hint = match &doll_file {
+            Some(file) => format!(
+                "{} graphic \u{2014} click to choose a graphic",
+                project.gfx_display_name(file)
+            ),
+            None => "Choose a graphic".to_owned(),
+        };
         if ui[gfx.button].hint_text() != hint {
             ui[gfx.button].set_hint(hint);
         }
@@ -4575,7 +5560,11 @@ fn refresh_gfx_fields(
         let image = editor
             .bitmaps
             .as_ref()
-            .and_then(|source| graphic_field_thumbnail(source, &gfx.gfx_file, value))
+            .and_then(|source| match &doll_file {
+                Some(file) if gfx.doll => doll_field_thumbnail(source, project, file, value),
+                Some(file) => graphic_field_thumbnail(source, file, value),
+                None => None,
+            })
             .unwrap_or_else(|| fallback.clone());
         gfx.image_size
             .set((image.width() as i32, image.height() as i32));
@@ -5421,7 +6410,7 @@ mod tests {
     use super::*;
     use eostudio_core::index::MapSite;
     use eostudio_core::keys::Key;
-    use eostudio_core::map::{MapGraphicLayer, MapHeader, ProjectMap};
+    use eostudio_core::map::{MapGraphicLayer, MapHeader, MapItem, MapSpawn, ProjectMap};
     use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
 
     fn key(name: &str) -> Key {
@@ -5472,7 +6461,25 @@ mod tests {
         project.insert_record("items", key("bow"), item);
         let shop = named_record(&project, "shops", "Smith");
         project.insert_record("shops", key("smith"), shop);
-        project.insert_map(key("aeven"), empty_map("Aeven"));
+        let mut aeven = empty_map("Aeven");
+        aeven.npcs.push(MapSpawn {
+            x: 12,
+            y: 40,
+            npc: RefValue::None,
+            spawn_type: 0,
+            spawn_time: 0,
+            amount: 1,
+        });
+        aeven.items.push(MapItem {
+            x: 7,
+            y: 9,
+            key: 0,
+            chest_slot: 0,
+            item: RefValue::None,
+            spawn_time: 0,
+            amount: 1,
+        });
+        project.insert_map(key("aeven"), aeven);
         project.insert_quest(
             key("tutorial"),
             QuestSource {
@@ -5497,7 +6504,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &site),
-            "Christmas Doll \u{2014} Drops #1 Item"
+            "Christmas Doll \u{2013} Drop"
         );
     }
 
@@ -5513,7 +6520,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &scalar),
-            "Bow \u{2014} Class requirement"
+            "Bow \u{2013} Class requirement"
         );
         let nested = RefSite {
             source: Source::Record {
@@ -5524,7 +6531,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &nested),
-            "Smith \u{2014} Crafts #1 Ingredients #3 Ingredient"
+            "Smith \u{2013} Craft Ingredient"
         );
     }
 
@@ -5540,7 +6547,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &spawn),
-            "Aeven \u{2014} NPC spawn #1"
+            "Aeven (12,40) \u{2013} NPC spawn"
         );
         let warp = RefSite {
             source: Source::Map {
@@ -5551,18 +6558,18 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &warp),
-            "Aeven \u{2014} Warp at (12, 3)"
+            "Aeven (12,3) \u{2013} Warp"
         );
         let chest = RefSite {
             source: Source::Map {
                 key: key("aeven"),
-                site: MapSite::Chest { index: 4 },
+                site: MapSite::Chest { index: 0 },
             },
-            path: FieldPath::new("chests[4].item"),
+            path: FieldPath::new("chests[0].item"),
         };
         assert_eq!(
             format_source_site(&project, &chest),
-            "Aeven \u{2014} Chest item #5"
+            "Aeven (7,9) \u{2013} Chest item"
         );
     }
 
@@ -5577,7 +6584,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &empty),
-            "tutorial \u{2014} Quest reference"
+            "tutorial \u{2013} Quest reference"
         );
         let path = RefSite {
             source: Source::Quest {
@@ -5587,7 +6594,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &path),
-            "tutorial \u{2014} Reward Item"
+            "tutorial \u{2013} Reward Item"
         );
     }
 

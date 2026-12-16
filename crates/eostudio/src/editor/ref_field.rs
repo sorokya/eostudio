@@ -12,7 +12,7 @@
 //! table from arbitrary form-client rectangles, so Grid ref cells can reuse it
 //! later. Picking emits an edit through the normal per-document undo stack.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -66,6 +66,16 @@ pub enum PickerValueKind {
     IntId { table: String },
 }
 
+/// A case-driven reference presentation override. `table` names the table to
+/// pick from; `int_id` means the underlying field is a plain integer id (the
+/// value stays `Value::Int` after picking). With no override the field falls
+/// back to the core reference metadata.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RefPresentation {
+    pub table: Option<String>,
+    pub int_id: bool,
+}
+
 /// The widgets bound to one generated form's reference field.
 #[derive(Debug, Clone)]
 pub struct RefField {
@@ -88,10 +98,12 @@ pub struct RefField {
     /// Quick fix "clear".
     pub clear_fix: Handle<LinkLabel<Msg>>,
     /// The field's help text, kept so the link tooltip can append the id.
-    help: String,
-    icon_key: RefCell<Option<ThumbKey>>,
+    help: RefCell<String>,
+    icon_key: RefCell<Option<Box<ThumbKey>>>,
     icon_table: RefCell<Option<String>>,
     table: RefCell<Option<String>>,
+    presentation: RefCell<Box<RefPresentation>>,
+    enabled: Cell<bool>,
 }
 
 impl RefField {
@@ -101,8 +113,47 @@ impl RefField {
         self.table.borrow().clone()
     }
 
+    pub(crate) fn set_presentation(&self, table: Option<String>, int_id: bool) {
+        let next = RefPresentation { table, int_id };
+        if **self.presentation.borrow() != next {
+            **self.presentation.borrow_mut() = next;
+        }
+    }
+
+    pub(crate) fn set_field_enabled(&self, enabled: bool) {
+        self.enabled.set(enabled);
+    }
+
+    pub(crate) fn presentation(&self) -> RefPresentation {
+        (**self.presentation.borrow()).clone()
+    }
+
+    pub(crate) fn uses_int_id(&self) -> bool {
+        self.presentation.borrow().int_id
+    }
+
+    pub(crate) fn set_help(&self, ui: &mut Ui<Msg>, help: impl Into<String>) {
+        let help = help.into();
+        if *self.help.borrow() == help {
+            return;
+        }
+        *self.help.borrow_mut() = help.clone();
+        if ui[self.focus].hint_text() != help {
+            ui[self.focus].set_hint(help.clone());
+        }
+        if ui[self.link].hint_text() != help {
+            ui[self.link].set_hint(help.clone());
+        }
+        if ui[self.none].hint_text() != help {
+            ui[self.none].set_hint(help.clone());
+        }
+        if ui[self.drop].hint_text() != "Choose a record (Alt+Down)" {
+            ui[self.drop].set_hint("Choose a record (Alt+Down)");
+        }
+    }
+
     fn icon_matches(&self, key: &ThumbKey) -> bool {
-        self.icon_key.borrow().as_ref() == Some(key)
+        self.icon_key.borrow().as_deref() == Some(key)
     }
 
     /// Moves and resizes the composed field when its tab reflows.
@@ -309,10 +360,12 @@ pub(crate) fn build_ref_field_with_path(
         broken,
         pick_fix,
         clear_fix,
-        help,
+        help: RefCell::new(help),
         icon_key: RefCell::new(None),
         icon_table: RefCell::new(None),
         table: RefCell::new(None),
+        presentation: RefCell::new(Box::default()),
+        enabled: Cell::new(true),
     }
 }
 
@@ -344,7 +397,7 @@ pub fn refresh_ref_field(
     path: &FieldPath,
     service: Option<&ThumbService>,
 ) {
-    let display = classify(project, target, path);
+    let display = classify(project, target, path, &field.presentation.borrow());
     *field.table.borrow_mut() = match &display {
         Display::Normal { table, .. } | Display::Broken { table, .. } => Some(table.clone()),
         Display::None { table } => table.clone(),
@@ -360,14 +413,15 @@ pub fn refresh_ref_field(
             icon_key,
         } => {
             update_icon(ui, field, Some(&table), icon_key, service);
+            let enabled = field.enabled.get();
             ui[field.focus].set_visible(true);
-            ui[field.focus].set_enabled(true);
+            ui[field.focus].set_enabled(enabled);
             ui[field.link].set_caption(&name);
             ui[field.link].set_visible(true);
-            ui[field.link].set_enabled(true);
+            ui[field.link].set_enabled(enabled);
             ui[field.none].set_visible(false);
             ui[field.drop].set_visible(true);
-            ui[field.drop].set_enabled(true);
+            ui[field.drop].set_enabled(enabled);
             ui[field.broken].set_visible(false);
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
@@ -375,7 +429,7 @@ pub fn refresh_ref_field(
         }
         Display::None { table } => {
             update_icon(ui, field, table.as_deref(), None, service);
-            let enabled = table.is_some();
+            let enabled = table.is_some() && field.enabled.get();
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(enabled);
             ui[field.link].set_visible(false);
@@ -406,51 +460,117 @@ pub fn refresh_ref_field(
         }
         Display::Broken { table, text } => {
             update_icon(ui, field, Some(&table), None, service);
+            let enabled = field.enabled.get();
             ui[field.focus].set_visible(true);
-            ui[field.focus].set_enabled(true);
+            ui[field.focus].set_enabled(enabled);
             ui[field.link].set_visible(false);
             ui[field.none].set_visible(false);
             ui[field.id].set_visible(false);
             ui[field.drop].set_visible(true);
-            ui[field.drop].set_enabled(true);
+            ui[field.drop].set_enabled(enabled);
             ui[field.broken].set_caption(truncate(&text, 18));
             ui[field.broken].set_visible(true);
             ui[field.pick_fix].set_visible(true);
-            ui[field.pick_fix].set_enabled(true);
+            ui[field.pick_fix].set_enabled(enabled);
             ui[field.clear_fix].set_visible(true);
-            ui[field.clear_fix].set_enabled(true);
+            ui[field.clear_fix].set_enabled(enabled);
         }
     }
 }
 
-fn classify(project: &Project, target: &RecordRef, path: &FieldPath) -> Display {
-    let info = match edit::reference_info(project, target, path) {
-        Ok(Some(info)) => info,
-        Ok(None) => {
-            return Display::Disabled {
-                reason: "not a reference field".to_owned(),
-            };
-        }
+fn classify(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+    presentation: &RefPresentation,
+) -> Display {
+    let value = match edit::value_at(project, target, path) {
+        Ok(value) => value,
         Err(_) => {
             return Display::Disabled {
                 reason: "reference unavailable".to_owned(),
             };
         }
     };
-    let Some(table) = info.table.clone() else {
+    let table = if let Some(table) = &presentation.table {
+        Some(table.clone())
+    } else {
+        match edit::reference_info(project, target, path) {
+            Ok(Some(info)) => info.table,
+            Ok(None) => {
+                return Display::Disabled {
+                    reason: "not a reference field".to_owned(),
+                };
+            }
+            Err(_) => {
+                return Display::Disabled {
+                    reason: "reference unavailable".to_owned(),
+                };
+            }
+        }
+    };
+    if presentation.int_id {
+        let Some(table) = table else {
+            return Display::Disabled {
+                reason: disabled_reason(project, target, path),
+            };
+        };
+        return match value {
+            Value::Int(0) | Value::Ref(RefValue::None) => Display::None { table: Some(table) },
+            Value::Int(number) => match u32::try_from(number) {
+                Ok(id) if id > 0 => {
+                    let key = project.lock.table(&table).and_then(|lock| lock.key_of(id));
+                    match key
+                        .as_ref()
+                        .and_then(|key| record_name_and_icon(project, &table, key))
+                    {
+                        Some((name, icon_key)) => Display::Normal {
+                            table,
+                            name,
+                            id: Some(id),
+                            icon_key,
+                        },
+                        None => Display::Broken {
+                            table,
+                            text: format!("missing id {number}"),
+                        },
+                    }
+                }
+                _ => Display::None { table: Some(table) },
+            },
+            Value::Ref(RefValue::Key(key)) => {
+                if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
+                    let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
+                    Display::Normal {
+                        table,
+                        name,
+                        id,
+                        icon_key,
+                    }
+                } else {
+                    Display::Broken {
+                        table,
+                        text: format!("missing: {}", key.as_str()),
+                    }
+                }
+            }
+            _ => Display::None { table: Some(table) },
+        };
+    }
+    let Some(table) = table else {
         return Display::Disabled {
             reason: disabled_reason(project, target, path),
         };
     };
-    match &info.value {
+    match value {
         Value::Ref(RefValue::None) | Value::Int(0) => Display::None { table: Some(table) },
         Value::Ref(RefValue::Dangling(id)) => Display::Broken {
             table,
             text: format!("dangling id {id}"),
         },
         Value::Ref(RefValue::Key(key)) => {
-            if let Some((name, icon_key)) = record_name_and_icon(project, &table, key) {
-                let id = project.lock.table(&table).and_then(|lock| lock.id_of(key));
+            if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
+                let id = project.lock.table(&table).and_then(|lock| lock.id_of(&key));
                 Display::Normal {
                     table,
                     name,
@@ -464,10 +584,31 @@ fn classify(project: &Project, target: &RecordRef, path: &FieldPath) -> Display 
                 }
             }
         }
-        Value::Int(number) => Display::Broken {
-            table,
-            text: format!("id {number}"),
-        },
+        Value::Int(number) => {
+            // The projection's core reference fields normally use keys, but a
+            // numeric value can still arrive for a case-driven id reference.
+            match u32::try_from(number).ok().filter(|id| *id > 0) {
+                Some(id) => {
+                    let key = project.lock.table(&table).and_then(|lock| lock.key_of(id));
+                    match key
+                        .as_ref()
+                        .and_then(|key| record_name_and_icon(project, &table, key))
+                    {
+                        Some((name, icon_key)) => Display::Normal {
+                            table,
+                            name,
+                            id: Some(id),
+                            icon_key,
+                        },
+                        None => Display::Broken {
+                            table,
+                            text: format!("id {number}"),
+                        },
+                    }
+                }
+                None => Display::None { table: Some(table) },
+            }
+        }
         _ => Display::None { table: Some(table) },
     }
 }
@@ -546,10 +687,10 @@ fn update_icon(
     service: Option<&ThumbService>,
 ) {
     let table_changed = field.icon_table.borrow().as_deref() != table;
-    let key_changed = *field.icon_key.borrow() != icon_key;
+    let key_changed = field.icon_key.borrow().as_deref() != icon_key.as_ref();
     if table_changed || key_changed {
         *field.icon_table.borrow_mut() = table.map(str::to_owned);
-        *field.icon_key.borrow_mut() = icon_key.clone();
+        *field.icon_key.borrow_mut() = icon_key.clone().map(Box::new);
         let fallback = table_icon(table.unwrap_or(""));
         let image = match (&icon_key, service) {
             (Some(key), Some(service)) => service
@@ -570,10 +711,11 @@ fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
 /// The link's caption is icon + name only; the raw id is available in the
 /// link's tooltip (appended to the field help when there is one).
 fn update_link_hint(ui: &mut Ui<Msg>, field: &RefField, id: Option<u32>) {
-    let hint = match (field.help.is_empty(), id) {
-        (_, None) => field.help.clone(),
+    let help = field.help.borrow();
+    let hint = match (help.is_empty(), id) {
+        (_, None) => help.clone(),
         (true, Some(id)) => format!("#{id}"),
-        (false, Some(id)) => format!("{}\n#{id}", field.help),
+        (false, Some(id)) => format!("{help}\n#{id}"),
     };
     if ui[field.link].hint_text() != hint {
         ui[field.link].set_hint(hint);
@@ -1056,7 +1198,14 @@ impl App {
                 }
             }
             RefMsg::Clear { doc, path } => {
-                self.apply_new_value(ui, &doc, path.clone(), Value::Ref(RefValue::None), false);
+                let value = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .map(|editor| crate::editor::record::ref_clear_value(editor, &path))
+                    .unwrap_or(Value::Ref(RefValue::None));
+                self.apply_new_value(ui, &doc, path.clone(), value, false);
                 self.focus_ref_field(ui, &doc, &path);
             }
             RefMsg::ThumbReady(ready) => {
@@ -1307,35 +1456,70 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(target) = self
+        let Some((target, presentation)) = self
             .documents
             .iter()
             .find(|document| document.key == doc)
             .and_then(|document| document.editor.as_ref())
-            .map(|editor| editor.target.clone())
+            .map(|editor| {
+                let presentation = editor
+                    .fields
+                    .get(&path)
+                    .and_then(|binding| match binding {
+                        FieldBinding::Ref { field } => Some(field.presentation()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                (editor.target.clone(), presentation)
+            })
         else {
             return;
         };
-        let info = match edit::reference_info(&open.project, &target, &path) {
-            Ok(Some(info)) => info,
-            Ok(None) => return,
-            Err(error) => {
-                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+        let (table, current, value_kind) = if let Some(table) = presentation.table.clone() {
+            let current = match edit::value_at(&open.project, &target, &path) {
+                Ok(value) => value,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                    return;
+                }
+            };
+            let value_kind = if presentation.int_id {
+                PickerValueKind::IntId {
+                    table: table.clone(),
+                }
+            } else {
+                PickerValueKind::Reference
+            };
+            (table, current, value_kind)
+        } else {
+            let info = match edit::reference_info(&open.project, &target, &path) {
+                Ok(Some(info)) => info,
+                Ok(None) => return,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                    return;
+                }
+            };
+            let Some(table) = info.table.clone() else {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "Reference has no target table for this record type",
+                );
                 return;
-            }
-        };
-        let Some(table) = info.table.clone() else {
-            status::set_message(
-                ui,
-                self.status,
-                "Reference has no target table for this record type",
-            );
-            return;
+            };
+            let value_kind = if presentation.int_id {
+                PickerValueKind::IntId {
+                    table: table.clone(),
+                }
+            } else {
+                PickerValueKind::Reference
+            };
+            (table, info.value, value_kind)
         };
         let Some(anchor) = self.ref_anchor(ui, &doc, &path) else {
             return;
         };
-        let current = info.value;
         let picker = &mut self.ref_ui.picker;
         let service = self.ref_ui.service.as_ref();
         picker.open(
@@ -1348,7 +1532,7 @@ impl App {
             &current,
             anchor,
             filter,
-            PickerValueKind::Reference,
+            value_kind,
         );
     }
 
