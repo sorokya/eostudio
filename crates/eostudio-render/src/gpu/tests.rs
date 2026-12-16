@@ -694,6 +694,7 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
     // Also check the opaque-black clear when Scene::clear is None.
     let empty = Scene {
         sprites: Vec::new(),
+        lines: Vec::new(),
         clear: None,
     };
     let black = draw_scene_to_image(

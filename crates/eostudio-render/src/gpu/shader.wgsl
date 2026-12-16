@@ -112,3 +112,30 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(texel.rgb, in.misc.y);
 }
+
+struct LineIn {
+    @location(0) pos: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+struct LineOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_line(in: LineIn) -> LineOut {
+    let ndc = vec2<f32>(
+        (in.pos.x / globals.target_size.x) * 2.0 - 1.0,
+        1.0 - (in.pos.y / globals.target_size.y) * 2.0,
+    );
+    var out: LineOut;
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.color = in.color;
+    return out;
+}
+
+@fragment
+fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
+    return in.color;
+}

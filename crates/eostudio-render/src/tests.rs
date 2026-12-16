@@ -11,7 +11,7 @@ use eostudio_formats::vanilla::{self, VanillaFile};
 
 use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_golden};
 use crate::{
-    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, Clock, IRect, Rgba8, Scene, Sprite,
+    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, Clock, IRect, Line, Rgba8, Scene, Sprite,
     rasterise, rasterise_with_stats,
 };
 
@@ -52,6 +52,7 @@ fn one_sprite_scene(blend: Blend, source: Rgba8, clear: [u8; 3]) -> (Scene, Memo
             flip_x: false,
             blend,
         }],
+        lines: Vec::new(),
         clear: Some(clear),
     };
     (scene, bitmaps)
@@ -156,6 +157,7 @@ fn flip_and_source_rect() {
             flip_x: true,
             blend: Blend::Keyed,
         }],
+        lines: Vec::new(),
         clear: Some([0, 0, 0]),
     };
     let image = rasterise(&scene, &bitmaps, 3, 2, Camera::identity());
@@ -175,6 +177,7 @@ fn flip_and_source_rect() {
             flip_x: false,
             blend: Blend::Keyed,
         }],
+        lines: Vec::new(),
         clear: Some([0, 0, 0]),
     };
     let image = rasterise(&scene, &bitmaps, 2, 2, Camera::identity());
@@ -204,6 +207,7 @@ fn clipping_at_all_four_edges() {
     // Left edge: dst x=-2 -> source columns 2,3 land at screen x=0,1.
     let scene = Scene {
         sprites: vec![Sprite::new(bmp, (-2, 0))],
+        lines: Vec::new(),
         clear: Some(CLEAR),
     };
     let image = rasterise(&scene, &bitmaps, 2, 2, Camera::identity());
@@ -214,6 +218,7 @@ fn clipping_at_all_four_edges() {
     // Top edge: dst y=-1 -> source row 1 lands at screen y=0.
     let scene = Scene {
         sprites: vec![Sprite::new(bmp, (0, -1))],
+        lines: Vec::new(),
         clear: Some(CLEAR),
     };
     let image = rasterise(&scene, &bitmaps, 4, 1, Camera::identity());
@@ -223,6 +228,7 @@ fn clipping_at_all_four_edges() {
     // Right edge: dst x=2 in a 4-wide view -> only source columns 0,1 show.
     let scene = Scene {
         sprites: vec![Sprite::new(bmp, (2, 0))],
+        lines: Vec::new(),
         clear: Some(CLEAR),
     };
     let image = rasterise(&scene, &bitmaps, 4, 2, Camera::identity());
@@ -234,6 +240,7 @@ fn clipping_at_all_four_edges() {
     // Bottom edge: dst y=1 in a 2-high view -> only source row 0 shows.
     let scene = Scene {
         sprites: vec![Sprite::new(bmp, (0, 1))],
+        lines: Vec::new(),
         clear: Some(CLEAR),
     };
     let image = rasterise(&scene, &bitmaps, 4, 2, Camera::identity());
@@ -258,6 +265,7 @@ fn source_rect_clips_to_bitmap_without_shifting_content() {
             flip_x: false,
             blend: Blend::Keyed,
         }],
+        lines: Vec::new(),
         clear: Some([5, 5, 5]),
     };
     let image = rasterise(&scene, &bitmaps, 4, 1, Camera::identity());
@@ -294,6 +302,7 @@ fn flip_uses_nominal_source_rect_when_clipped() {
             flip_x: true,
             blend: Blend::Keyed,
         }],
+        lines: Vec::new(),
         clear: Some([0, 0, 0]),
     };
     let image = rasterise(&scene, &bitmaps, 3, 1, Camera::identity());
@@ -321,6 +330,7 @@ fn zoom_2_replicates_pixels_and_applies_camera_origin() {
     );
     let scene = Scene {
         sprites: vec![Sprite::new(bmp, (2, 1))],
+        lines: Vec::new(),
         clear: Some([1, 2, 3]),
     };
     // Camera origin (1, 0), zoom 2: dst (2,1) maps to screen
@@ -354,6 +364,7 @@ fn zoom_2_clips_at_view_edges() {
     // second spans 0..2 (visible fully).
     let scene = Scene {
         sprites: vec![Sprite::new(bmp, (-1, 0))],
+        lines: Vec::new(),
         clear: Some([0, 0, 0]),
     };
     let image = rasterise(&scene, &bitmaps, 3, 2, Camera::new(0, 0, 2));
@@ -378,6 +389,7 @@ fn clear_colour_and_default_scene() {
 
     let no_clear = Scene {
         sprites: Vec::new(),
+        lines: Vec::new(),
         clear: None,
     };
     let image = rasterise(&no_clear, &bitmaps, 2, 1, Camera::identity());
@@ -402,6 +414,7 @@ fn missing_bitmaps_are_skipped_and_counted() {
                 blend: Blend::Half,
             },
         ],
+        lines: Vec::new(),
         clear: Some([1, 1, 1]),
     };
     let (image, stats) = rasterise_with_stats(&scene, &bitmaps, 3, 1, Camera::identity());
@@ -614,6 +627,7 @@ fn synthetic_scene_golden() {
                 blend: Blend::Keyed,
             },
         ],
+        lines: Vec::new(),
         clear: Some(CLIENT_CLEAR),
     };
     let image = rasterise(&scene, &bitmaps, 32, 20, Camera::identity());
@@ -687,6 +701,7 @@ fn project_bitmap_source_rasterises_real_test_data() {
 
     let scene = Scene {
         sprites: vec![Sprite::new(bitmap_ref, (0, 0))],
+        lines: Vec::new(),
         clear: Some(CLIENT_CLEAR),
     };
     let (image, stats) = rasterise_with_stats(
@@ -817,4 +832,50 @@ fn read_files(root: &Path) -> Vec<VanillaFile> {
     walk(root, root, &mut out);
     out.sort_by(|left, right| left.path.cmp(&right.path));
     out
+}
+
+#[test]
+fn zoom_50_and_25_downscale_with_nearest_sampling() {
+    let bmp = key(1, 1);
+    let mut bitmaps = MemoryBitmapSource::new();
+    let mut pixels = Vec::new();
+    for y in 0..4u8 {
+        for x in 0..4u8 {
+            pixels.push([x * 40 + 10, y * 40 + 20, 30, 255]);
+        }
+    }
+    bitmaps.insert(bmp, bitmap(4, 4, &pixels));
+    let scene = Scene {
+        sprites: vec![Sprite::new(bmp, (0, 0))],
+        lines: Vec::new(),
+        clear: Some([0, 0, 0]),
+    };
+    // 50%: a 4x4 bitmap occupies 2x2 destination pixels; each destination
+    // pixel samples the same local coordinate the GPU fragment mapping uses.
+    let image = rasterise(&scene, &bitmaps, 2, 2, Camera::with_zoom_percent(0, 0, 50));
+    assert_eq!(rgb_at(&image, 0, 0)[..3], [50, 60, 30]);
+    assert_eq!(rgb_at(&image, 1, 0)[..3], [130, 60, 30]);
+    assert_eq!(rgb_at(&image, 0, 1)[..3], [50, 140, 30]);
+    assert_eq!(rgb_at(&image, 1, 1)[..3], [130, 140, 30]);
+
+    // 25%: the same 4x4 bitmap is one destination pixel; the nearest-sample
+    // coordinate at the pixel centre is 2.0, which floors to source (2, 2).
+    let image = rasterise(&scene, &bitmaps, 1, 1, Camera::with_zoom_percent(0, 0, 25));
+    assert_eq!(rgb_at(&image, 0, 0)[..3], [90, 100, 30]);
+}
+
+#[test]
+fn scene_lines_draw_after_sprites_in_the_requested_colour() {
+    let bmp = key(1, 1);
+    let mut bitmaps = MemoryBitmapSource::new();
+    bitmaps.insert(bmp, solid(4, 1, [200, 0, 0, 255]));
+    let scene = Scene {
+        sprites: vec![Sprite::new(bmp, (0, 0))],
+        lines: vec![Line::new((0, 0), (3, 0), [0, 200, 0], 255)],
+        clear: Some([0, 0, 0]),
+    };
+    let image = rasterise(&scene, &bitmaps, 4, 1, Camera::identity());
+    for x in 0..4 {
+        assert_eq!(rgb_at(&image, x, 0), [0, 200, 0, 255]);
+    }
 }

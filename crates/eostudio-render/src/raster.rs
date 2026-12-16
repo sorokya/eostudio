@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Rgba8, Scene, Sprite};
+use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Line, Rgba8, Scene, Sprite};
 
 /// What the rasteriser did with each sprite in the scene.
 ///
@@ -185,7 +185,75 @@ pub fn rasterise_with_stats(
         draw_sprite(&mut image, sprite, prepared, camera);
         stats.sprites_drawn += 1;
     }
+    let percent = i64::from(camera.zoom_percent());
+    for line in &scene.lines {
+        let start = line_screen_point(line.start, camera, percent);
+        let end = line_screen_point(line.end, camera, percent);
+        draw_line(&mut image, start, end, line);
+    }
     (image, stats)
+}
+
+fn line_screen_point(point: (i32, i32), camera: Camera, percent: i64) -> (i64, i64) {
+    let scale = percent as f64 / 100.0;
+    (
+        ((f64::from(point.0) - camera.x) * scale).round() as i64,
+        ((f64::from(point.1) - camera.y) * scale).round() as i64,
+    )
+}
+
+fn draw_line(image: &mut Rgba8, start: (i64, i64), end: (i64, i64), line: &Line) {
+    let width = i64::from(image.width);
+    let height = i64::from(image.height);
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let (mut x0, mut y0) = start;
+    let (x1, y1) = end;
+    let dx = (x1 - x0).abs();
+    let dy = -(y1 - y0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    let mut steps = dx
+        .saturating_abs()
+        .max(dy.saturating_abs())
+        .saturating_add(2);
+    loop {
+        if x0 >= 0 && y0 >= 0 && x0 < width && y0 < height {
+            let at = (y0 as usize * image.width as usize + x0 as usize) * 4;
+            if let Some(pixel) = image.pixels.get_mut(at..at + 4) {
+                let src = [line.color[0], line.color[1], line.color[2], 255];
+                if line.alpha == 255 {
+                    pixel.copy_from_slice(&src);
+                } else {
+                    apply_alpha_bytes(pixel, &src, i32::from(line.alpha));
+                }
+            }
+        }
+        if (x0 == x1 && y0 == y1) || steps == 0 {
+            break;
+        }
+        steps -= 1;
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+fn apply_alpha_bytes(dst: &mut [u8], src: &[u8], alpha: i32) {
+    for channel in 0..3 {
+        let d = i32::from(dst[channel]);
+        let s = i32::from(src[channel]);
+        dst[channel] = (d + (((s - d) * alpha) >> 8)) as u8;
+    }
+    dst[3] = 255;
 }
 
 fn draw_sprite(image: &mut Rgba8, sprite: &Sprite, prepared: &PreparedBitmap, camera: Camera) {
@@ -206,11 +274,19 @@ fn draw_sprite(image: &mut Rgba8, sprite: &Sprite, prepared: &PreparedBitmap, ca
         return;
     }
 
-    let zoom = i64::from(camera.zoom_factor());
+    let percent = i64::from(camera.zoom_percent());
     let view_w = i64::from(image.width);
     let view_h = i64::from(image.height);
-    let screen_left = (i64::from(sprite.dst.0) - i64::from(camera.x)) * zoom;
-    let screen_top = (i64::from(sprite.dst.1) - i64::from(camera.y)) * zoom;
+    let integral = camera.x.fract() == 0.0 && camera.y.fract() == 0.0;
+    if (percent != 100 && percent != 200) || !integral {
+        draw_scaled(
+            image, sprite, prepared, camera, rect_x, rect_y, rect_w, rect_h, src_w, src_h,
+        );
+        return;
+    }
+    let zoom = percent / 100;
+    let screen_left = (i64::from(sprite.dst.0) - camera.x as i64) * zoom;
+    let screen_top = (i64::from(sprite.dst.1) - camera.y as i64) * zoom;
     let screen_right = screen_left + rect_w * zoom;
     let screen_bottom = screen_top + rect_h * zoom;
 
@@ -269,6 +345,111 @@ fn draw_sprite(image: &mut Rgba8, sprite: &Sprite, prepared: &PreparedBitmap, ca
             view_w,
             view_h,
         );
+    }
+}
+
+/// Nearest-neighbour sampling for zoom levels other than 100% and 200% (25%,
+/// 50%, 300%, 400%, or any custom percentage). Uses the same fragment mapping
+/// as the GPU shader: a destination pixel center maps to
+/// `floor((pixel + 0.5 - dst_screen) * 100 / percent)` in the source rect.
+#[allow(clippy::too_many_arguments)]
+fn draw_scaled(
+    image: &mut Rgba8,
+    sprite: &Sprite,
+    prepared: &PreparedBitmap,
+    camera: Camera,
+    rect_x: i64,
+    rect_y: i64,
+    rect_w: i64,
+    rect_h: i64,
+    src_w: i64,
+    src_h: i64,
+) {
+    let percent = i64::from(camera.zoom_percent()) as f64;
+    let scale = percent / 100.0;
+    let view_w = i64::from(image.width);
+    let view_h = i64::from(image.height);
+    let screen_left = (f64::from(sprite.dst.0) - camera.x) * scale;
+    let screen_top = (f64::from(sprite.dst.1) - camera.y) * scale;
+    let screen_right = screen_left + rect_w as f64 * scale;
+    let screen_bottom = screen_top + rect_h as f64 * scale;
+    if screen_right <= 0.0
+        || screen_bottom <= 0.0
+        || screen_left >= view_w as f64
+        || screen_top >= view_h as f64
+    {
+        return;
+    }
+    let flip = sprite.flip_x;
+    let blend = sprite.blend;
+    let pixel_key = prepared.pixel_key();
+    let dst_stride = image.row_stride();
+    let opaque = &prepared.opaque;
+    let width = prepared.width as i64;
+    let height = prepared.height as i64;
+    let px_start = (screen_left - 0.5).floor().max(0.0) as i64;
+    let px_end = (screen_right - 0.5).ceil().min((view_w - 1) as f64) as i64 + 1;
+    let py_start = (screen_top - 0.5).floor().max(0.0) as i64;
+    let py_end = (screen_bottom - 0.5).ceil().min((view_h - 1) as f64) as i64 + 1;
+    for py in py_start..py_end {
+        let local_y = (((py as f64 + 0.5) - screen_top) * 100.0 / percent).floor() as i64;
+        if local_y < 0 || local_y >= rect_h {
+            continue;
+        }
+        let source_y = rect_y + local_y;
+        if source_y < 0 || source_y >= src_h || source_y >= height {
+            continue;
+        }
+        let row_start = py as usize * dst_stride;
+        for px in px_start..px_end {
+            let local_x = (((px as f64 + 0.5) - screen_left) * 100.0 / percent).floor() as i64;
+            if local_x < 0 || local_x >= rect_w {
+                continue;
+            }
+            let source_local_x = if flip { rect_w - 1 - local_x } else { local_x };
+            let source_x = rect_x + source_local_x;
+            if source_x < 0 || source_x >= src_w || source_x >= width {
+                continue;
+            }
+            let at = (source_y as usize * width as usize + source_x as usize) * 4;
+            let Some(src_slice) = opaque.get(at..at + 4) else {
+                continue;
+            };
+            let keyed = match blend {
+                Blend::PixelKeyed => {
+                    src_slice[0] == pixel_key[0]
+                        && src_slice[1] == pixel_key[1]
+                        && src_slice[2] == pixel_key[2]
+                }
+                _ => src_slice[0] == 0 && src_slice[1] == 0 && src_slice[2] == 0,
+            };
+            if keyed {
+                continue;
+            }
+            let dst_at = row_start + px as usize * 4;
+            if let Some(dst_slice) = image.pixels.get_mut(dst_at..dst_at + 4) {
+                let src_pixel = [src_slice[0], src_slice[1], src_slice[2], src_slice[3]];
+                apply_pixel_bytes(dst_slice, &src_pixel, blend);
+            }
+        }
+    }
+}
+
+fn apply_pixel_bytes(dst: &mut [u8], src: &[u8], blend: Blend) {
+    match blend {
+        Blend::Keyed | Blend::PixelKeyed => {
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = 255;
+        }
+        Blend::Alpha(alpha) => apply_alpha_bytes(dst, src, i32::from(alpha)),
+        Blend::Half => {
+            dst[0] = (dst[0] >> 1) + (src[0] >> 1);
+            dst[1] = (dst[1] >> 1) + (src[1] >> 1);
+            dst[2] = (dst[2] >> 1) + (src[2] >> 1);
+            dst[3] = 255;
+        }
     }
 }
 

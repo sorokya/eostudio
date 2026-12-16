@@ -14,9 +14,11 @@ use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
 
 use crate::map::{
-    EditorOverlayKind, LAYER_DOWN_WALL, LAYER_GROUND, LAYER_OBJECTS, LAYER_OVERLAY2, LAYER_ROOF,
-    LAYER_SHADOW, LAYER_TOP, MapHooks, MapRenderOptions, map_scene, map_view_origin,
-    tile_diamond_contains, tile_to_view, view_to_tile,
+    CURSOR_FRAME_HEIGHT, CURSOR_FRAME_WIDTH, CURSOR_GFX, CURSOR_RESOURCE, EditorOverlayKind,
+    LAYER_DOWN_WALL, LAYER_GROUND, LAYER_OBJECTS, LAYER_OVERLAY2, LAYER_ROOF, LAYER_SHADOW,
+    LAYER_TOP, MapHooks, MapRenderOptions, SPEC_MARKER_BASE, cursor_frame, map_scene,
+    map_view_origin, spec_marker_ref, stack_offset, stack_offsets, tile_diamond_contains,
+    tile_to_view, view_to_tile,
 };
 use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_local_golden};
 use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Rgba8, Scene, Sprite};
@@ -416,7 +418,8 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
     set_tiles(&mut map, LAYER_TOP, 0, &[(0, 2)]);
     set_tiles(&mut map, LAYER_ROOF, 0, &[(0, 2)]);
     set_tiles(&mut map, LAYER_OVERLAY2, 0, &[(0, 2)]);
-    // Stored spec 9 (chest) clears the objects layer at (0, 0).
+    // Stored spec 9 (chest) at (0, 0); the object layer was loaded after the
+    // spec rows in the client, so it is not suppressed.
     map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
         y: 0,
         tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 0, tile_spec: 9 }],
@@ -505,6 +508,10 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
         marker_positions,
         vec![
             (
+                EditorOverlayKind::Chest.marker_id(),
+                tile_to_view((0, 0), (0, 0))
+            ),
+            (
                 EditorOverlayKind::Sign.marker_id(),
                 tile_to_view((0, 0), (1, 1))
             ),
@@ -539,7 +546,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
 }
 
 #[test]
-fn object_layer_is_suppressed_for_clearing_specs() {
+fn chest_spec_renders_its_object_layer_art_and_editor_marker() {
     let mut map = empty_map(0, 0, 0);
     set_tiles(&mut map, LAYER_OBJECTS, 0, &[(0, 2)]);
     map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
@@ -548,7 +555,9 @@ fn object_layer_is_suppressed_for_clearing_specs() {
     });
     let mut source = MemoryBitmapSource::new();
     source.insert(key(4, 102), solid(32, 32, [3, 3, 3, 255]));
-    let options = MapRenderOptions::default().with_center(0, 0);
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_editor_overlays(true);
     let mut hooks = RecordingHook::default();
     let scene = map_scene(
         &map,
@@ -558,7 +567,198 @@ fn object_layer_is_suppressed_for_clearing_specs() {
         &options,
         &mut hooks,
     );
-    assert!(scene.sprites.is_empty());
+    // The client loads spec rows before the object layer, so chest art in
+    // layer 1 is drawn (gfx004 resource g + 100 at the object anchor).
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| { sprite.src == key(4, 102) && sprite.dst == (292, 132) })
+    );
+    // A chest spec tile also gets an editor overlay marker even without a
+    // chest item record.
+    assert!(scene.sprites.iter().any(|sprite| {
+        sprite.src == EditorOverlayKind::Chest.marker_ref()
+            && sprite.dst == tile_to_view((0, 0), (0, 0))
+    }));
+}
+
+#[test]
+fn stack_layout_offsets_are_deterministic_and_do_not_overlap() {
+    let one = stack_offsets(1);
+    assert_eq!(one, vec![(0, 0)]);
+    for count in 2..=24usize {
+        let first = stack_offsets(count);
+        let second = stack_offsets(count);
+        assert_eq!(first, second, "count {count} deterministically laid out");
+        let unique: std::collections::HashSet<_> = first.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            count,
+            "count {count} has unique anchors: {first:?}"
+        );
+        assert!(first.iter().all(|&offset| offset != (0, 0)));
+        for (index, offset) in first.iter().enumerate() {
+            assert_eq!(stack_offset(index, count), *offset);
+        }
+    }
+    // Two entries sit opposite one another around the tile anchor.
+    assert_eq!(stack_offset(0, 2), (0, -stack_offset(1, 2).1));
+    assert_eq!(stack_offset(0, 2).0, stack_offset(1, 2).0);
+}
+
+#[test]
+fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
+    let mut map = empty_map(40, 0, 0);
+    let kinds = [0i32, 1, 7, 8, 9, 16, 17, 18, 20, 28, 29, 30, 32, 33, 34, 36];
+    let tiles: Vec<_> = kinds
+        .iter()
+        .map(|&value| eostudio_core::map::MapTileSpecRowTile {
+            x: value,
+            tile_spec: value,
+        })
+        .collect();
+    map.tile_spec_rows
+        .push(eostudio_core::map::MapTileSpecRow { y: 0, tiles });
+    let source = MemoryBitmapSource::new();
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_specs(true)
+        .with_editor_overlays(false);
+    let mut hooks = RecordingHook::default();
+    let view = IRect::new(0, -400, 2400, 1600);
+    let scene = map_scene(
+        &map,
+        view,
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let spec_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| {
+            sprite.src.gfx == crate::map::EDITOR_MARKER_GFX
+                && (SPEC_MARKER_BASE..SPEC_MARKER_BASE + 256).contains(&sprite.src.id)
+        })
+        .collect();
+    for value in kinds {
+        let reference = spec_marker_ref(value);
+        let matching: Vec<_> = spec_sprites
+            .iter()
+            .filter(|sprite| sprite.src == reference)
+            .collect();
+        assert_eq!(matching.len(), 1, "spec {value} has one marker sprite");
+        assert_eq!(matching[0].dst, tile_to_view((0, 0), (value, 0)));
+        assert!(matches!(matching[0].blend, Blend::Alpha(_)));
+    }
+    // Turning the layer off leaves no spec markers.
+    let off = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_specs(false)
+        .with_editor_overlays(false);
+    let scene = map_scene(&map, view, &Clock::from_ticks(0), &source, &off, &mut hooks);
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src.gfx != crate::map::EDITOR_MARKER_GFX)
+    );
+}
+
+#[test]
+fn client_cursor_uses_gfx002_resource_124_and_frame_rects() {
+    let mut map = empty_map(2, 0, 0);
+    set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 1), (1, 1), (2, 1)]);
+    map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
+        y: 0,
+        tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 1, tile_spec: 1 }],
+    });
+    map.npcs.push(eostudio_core::map::MapSpawn {
+        x: 1,
+        y: 0,
+        npc: eostudio_core::record::RefValue::None,
+        spawn_type: 0,
+        spawn_time: 0,
+        amount: 1,
+    });
+    map.items.push(eostudio_core::map::MapItem {
+        x: 2,
+        y: 0,
+        key: 0,
+        chest_slot: 0,
+        item: eostudio_core::record::RefValue::None,
+        spawn_time: 0,
+        amount: 1,
+    });
+    assert_eq!(cursor_frame(&map, (0, 0)), 0);
+    assert_eq!(cursor_frame(&map, (1, 0)), 1);
+    assert_eq!(cursor_frame(&map, (2, 0)), 2);
+    let source = MemoryBitmapSource::new();
+    let clock = Clock::from_ticks(0);
+    for (tile, frame) in [((0, 0), 0i32), ((1, 0), 1), ((2, 0), 2)] {
+        let options = MapRenderOptions::default()
+            .with_center(0, 0)
+            .with_editor_overlays(false)
+            .with_specs(false)
+            .with_cursor(Some(tile));
+        let mut hooks = RecordingHook::default();
+        let scene = map_scene(
+            &map,
+            IRect::new(0, 0, 620, 300),
+            &clock,
+            &source,
+            &options,
+            &mut hooks,
+        );
+        let cursor = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == key(CURSOR_GFX, CURSOR_RESOURCE))
+            .expect("cursor sprite present");
+        assert_eq!(
+            cursor.src_rect,
+            Some(IRect::new(
+                CURSOR_FRAME_WIDTH * frame,
+                0,
+                CURSOR_FRAME_WIDTH,
+                CURSOR_FRAME_HEIGHT
+            ))
+        );
+        assert_eq!(cursor.dst, tile_to_view((0, 0), tile));
+    }
+}
+
+#[test]
+fn iso_grid_lines_follow_every_tile_diamond_edge() {
+    let mut map = empty_map(2, 0, 0);
+    set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 0)]);
+    let source = MemoryBitmapSource::new();
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_iso_grid(true)
+        .with_editor_overlays(false);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        IRect::new(200, 100, 200, 100),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    assert!(!scene.lines.is_empty(), "iso grid produces overlay lines");
+    let origin = tile_to_view((0, 0), (0, 0));
+    let top = (origin.0 + 32, origin.1);
+    let left = (origin.0, origin.1 + 16);
+    let right = (origin.0 + 64, origin.1 + 16);
+    assert!(scene.lines.iter().any(|line| {
+        (line.start == top && line.end == left) || (line.start == left && line.end == top)
+    }));
+    assert!(scene.lines.iter().any(|line| {
+        (line.start == top && line.end == right) || (line.start == right && line.end == top)
+    }));
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub enum Msg {
 
 /// Events from a read-only map document.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // SetZoom and CenterOn remain available for scripted tests/callers
 pub enum MapMsg {
     Mouse {
         doc: DocKey,
@@ -67,8 +68,31 @@ pub enum MapMsg {
     },
     SetZoom {
         doc: DocKey,
-        zoom: u8,
+        zoom: u16,
     },
+    ZoomIn {
+        doc: DocKey,
+    },
+    ZoomOut {
+        doc: DocKey,
+    },
+    ZoomActual {
+        doc: DocKey,
+    },
+    ToggleGrid {
+        doc: DocKey,
+        visible: bool,
+    },
+    ToggleSpecs {
+        doc: DocKey,
+        visible: bool,
+    },
+    CenterOn {
+        doc: DocKey,
+        tile: Option<(i32, i32)>,
+    },
+    PickActivation(usize),
+    PickCancel,
     HighlightExpired {
         doc: DocKey,
         token: u64,
@@ -227,6 +251,11 @@ pub enum PanelKind {
 pub enum ViewMsg {
     TogglePanel(PanelKind),
     ResetLayout,
+    MapZoomIn,
+    MapZoomOut,
+    MapZoomActual,
+    ToggleMapGrid,
+    ToggleMapSpecs,
 }
 
 /// Help menu message boxes.

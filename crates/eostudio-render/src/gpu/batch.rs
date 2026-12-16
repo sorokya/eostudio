@@ -25,6 +25,22 @@ use super::atlas::{Atlas, AtlasConfig};
 /// Stride of one instance record in bytes (five `vec4<f32>` attributes).
 const INSTANCE_STRIDE: u64 = 80;
 
+/// Stride of one line vertex in bytes (`vec2<f32>` position and `vec4<f32>` colour).
+const LINE_STRIDE: u64 = 24;
+
+const LINE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 8,
+        shader_location: 1,
+    },
+];
+
 const INSTANCE_ATTRIBUTES: &[wgpu::VertexAttribute] = &[
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
@@ -103,6 +119,7 @@ struct Batch {
 struct Prepared {
     batches: Vec<Batch>,
     instance_count: usize,
+    line_vertices: usize,
     clear: [u8; 3],
 }
 
@@ -120,11 +137,16 @@ struct InstanceBuffer {
 struct Gpu {
     bind_group_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
+    line_bind_group_layout: wgpu::BindGroupLayout,
+    line_pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     uniform: wgpu::Buffer,
     pipelines: HashMap<wgpu::TextureFormat, Pipelines>,
+    line_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     bind_groups: HashMap<u32, wgpu::BindGroup>,
+    line_bind_group: Option<wgpu::BindGroup>,
     instances: Option<InstanceBuffer>,
+    line_buffer: Option<InstanceBuffer>,
 }
 
 impl Gpu {
@@ -163,6 +185,25 @@ impl Gpu {
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
+        let line_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("eostudio-render lines"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let line_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("eostudio-render lines"),
+            bind_group_layouts: &[Some(&line_bind_group_layout)],
+            immediate_size: 0,
+        });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("eostudio-render globals"),
             size: 16,
@@ -172,11 +213,16 @@ impl Gpu {
         Self {
             bind_group_layout,
             pipeline_layout,
+            line_bind_group_layout,
+            line_pipeline_layout,
             shader,
             uniform,
             pipelines: HashMap::new(),
+            line_pipelines: HashMap::new(),
             bind_groups: HashMap::new(),
+            line_bind_group: None,
             instances: None,
+            line_buffer: None,
         }
     }
 
@@ -185,30 +231,61 @@ impl Gpu {
             let pipelines = create_pipelines(device, &self.shader, &self.pipeline_layout, format);
             self.pipelines.insert(format, pipelines);
         }
+        if !self.line_pipelines.contains_key(&format) {
+            let pipeline =
+                create_line_pipeline(device, &self.shader, &self.line_pipeline_layout, format);
+            self.line_pipelines.insert(format, pipeline);
+        }
     }
 
     fn write_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        let needed = bytes.len() as u64;
-        let needs_buffer = self
-            .instances
-            .as_ref()
-            .is_none_or(|buffer| buffer.capacity < needed);
-        if needs_buffer {
-            let capacity = needed.next_power_of_two().max(INSTANCE_STRIDE * 64);
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("eostudio-render instances"),
-                size: capacity,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.instances = Some(InstanceBuffer { buffer, capacity });
-        }
-        if let Some(instances) = &self.instances {
-            queue.write_buffer(&instances.buffer, 0, bytes);
-        }
+        write_vertex_buffer(
+            device,
+            queue,
+            bytes,
+            &mut self.instances,
+            INSTANCE_STRIDE,
+            "eostudio-render instances",
+        );
+    }
+
+    fn write_lines(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8]) {
+        write_vertex_buffer(
+            device,
+            queue,
+            bytes,
+            &mut self.line_buffer,
+            LINE_STRIDE,
+            "eostudio-render lines",
+        );
+    }
+}
+
+fn write_vertex_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bytes: &[u8],
+    slot: &mut Option<InstanceBuffer>,
+    stride: u64,
+    label: &str,
+) {
+    if bytes.is_empty() {
+        return;
+    }
+    let needed = bytes.len() as u64;
+    let needs_buffer = slot.as_ref().is_none_or(|buffer| buffer.capacity < needed);
+    if needs_buffer {
+        let capacity = needed.next_power_of_two().max(stride * 64);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: capacity,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        *slot = Some(InstanceBuffer { buffer, capacity });
+    }
+    if let Some(buffer) = slot {
+        queue.write_buffer(&buffer.buffer, 0, bytes);
     }
 }
 
@@ -280,6 +357,56 @@ fn create_pipelines(
     Pipelines { keyed, alpha, half }
 }
 
+fn create_line_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    pipeline_layout: &wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let buffers = [Some(wgpu::VertexBufferLayout {
+        array_stride: LINE_STRIDE,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: LINE_ATTRIBUTES,
+    })];
+    let targets = [Some(wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+        }),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("eostudio-render lines"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_line"),
+            compilation_options: Default::default(),
+            buffers: &buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_line"),
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Draws [`Scene`]s with wgpu using an [`Atlas`].
 pub struct SpriteRenderer {
     atlas: Atlas,
@@ -328,7 +455,7 @@ impl SpriteRenderer {
             self.gpu = Some(Gpu::new(device));
         }
 
-        let zoom = i64::from(camera.zoom_factor()) * i64::from(scale.max(1));
+        let zoom = f64::from(camera.zoom_percent()) / 100.0 * f64::from(scale.max(1));
         let mut bytes =
             Vec::with_capacity(scene.sprites.len().saturating_mul(INSTANCE_STRIDE as usize));
         let mut batches: Vec<Batch> = Vec::new();
@@ -352,10 +479,10 @@ impl SpriteRenderer {
                 continue;
             }
 
-            let left = (i64::from(sprite.dst.0) - i64::from(camera.x)) * zoom;
-            let top = (i64::from(sprite.dst.1) - i64::from(camera.y)) * zoom;
-            let width = i64::from(rect.width) * zoom;
-            let height = i64::from(rect.height) * zoom;
+            let left = (f64::from(sprite.dst.0) - camera.x) * zoom;
+            let top = (f64::from(sprite.dst.1) - camera.y) * zoom;
+            let width = f64::from(rect.width) * zoom;
+            let height = f64::from(rect.height) * zoom;
 
             let mode = BlendMode::from(sprite.blend);
             let (alpha, key_enabled, key) = match sprite.blend {
@@ -420,14 +547,24 @@ impl SpriteRenderer {
         }
         self.atlas.end_frame();
 
+        let mut line_bytes = Vec::with_capacity(scene.lines.len() * 6 * LINE_STRIDE as usize);
+        let line_scale = f64::from(camera.zoom_percent()) / 100.0 * f64::from(scale.max(1));
+        let line_thickness = f64::from(scale.max(1)).max(1.0);
+        for line in &scene.lines {
+            push_line_quad(&mut line_bytes, line, camera, line_scale, line_thickness);
+        }
+        let line_vertices = line_bytes.len() / LINE_STRIDE as usize;
+
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.write_instances(device, queue, &bytes);
+            gpu.write_lines(device, queue, &line_bytes);
         }
         let clear = scene.clear.unwrap_or([0, 0, 0]);
         let batch_count = batches.len();
         self.prepared = Some(Prepared {
             batches,
             instance_count,
+            line_vertices,
             clear,
         });
         PrepareStats {
@@ -509,6 +646,20 @@ impl SpriteRenderer {
             }
         }
 
+        let has_lines = prepared
+            .as_ref()
+            .is_some_and(|prepared| prepared.line_vertices > 0);
+        if has_lines && gpu.line_bind_group.is_none() {
+            gpu.line_bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("eostudio-render line globals"),
+                layout: &gpu.line_bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: gpu.uniform.as_entire_binding(),
+                }],
+            }));
+        }
+
         let clear = prepared
             .as_ref()
             .map_or([0, 0, 0], |prepared| prepared.clear);
@@ -532,44 +683,54 @@ impl SpriteRenderer {
             ..Default::default()
         });
 
-        let (Some(prepared), Some(pipelines), Some(instances)) = (
+        if let (Some(prepared), Some(pipelines), Some(instances)) = (
             prepared.as_ref(),
             gpu.pipelines.get(&target.format),
             gpu.instances.as_ref(),
-        ) else {
-            return;
-        };
-        if prepared.instance_count == 0 {
-            return;
+        ) && prepared.instance_count > 0
+        {
+            for batch in &prepared.batches {
+                if batch.count == 0 {
+                    continue;
+                }
+                let pipeline = match batch.mode {
+                    BlendMode::Keyed | BlendMode::PixelKeyed => &pipelines.keyed,
+                    BlendMode::Alpha => &pipelines.alpha,
+                    BlendMode::Half => {
+                        pass.set_blend_constant(wgpu::Color {
+                            r: 0.5,
+                            g: 0.5,
+                            b: 0.5,
+                            a: 0.5,
+                        });
+                        &pipelines.half
+                    }
+                };
+                let Some(bind_group) = gpu.bind_groups.get(&batch.page) else {
+                    continue;
+                };
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bind_group, &[]);
+                let start = (batch.start as u64).saturating_mul(INSTANCE_STRIDE);
+                let end = (batch.start.saturating_add(batch.count) as u64)
+                    .saturating_mul(INSTANCE_STRIDE);
+                pass.set_vertex_buffer(0, instances.buffer.slice(start..end));
+                pass.draw(0..6, 0..batch.count as u32);
+            }
         }
 
-        for batch in &prepared.batches {
-            if batch.count == 0 {
-                continue;
-            }
-            let pipeline = match batch.mode {
-                BlendMode::Keyed | BlendMode::PixelKeyed => &pipelines.keyed,
-                BlendMode::Alpha => &pipelines.alpha,
-                BlendMode::Half => {
-                    pass.set_blend_constant(wgpu::Color {
-                        r: 0.5,
-                        g: 0.5,
-                        b: 0.5,
-                        a: 0.5,
-                    });
-                    &pipelines.half
-                }
-            };
-            let Some(bind_group) = gpu.bind_groups.get(&batch.page) else {
-                continue;
-            };
+        if let (Some(prepared), Some(pipeline), Some(bind_group), Some(buffer)) = (
+            prepared.as_ref(),
+            gpu.line_pipelines.get(&target.format),
+            gpu.line_bind_group.as_ref(),
+            gpu.line_buffer.as_ref(),
+        ) && prepared.line_vertices > 0
+        {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bind_group, &[]);
-            let start = (batch.start as u64).saturating_mul(INSTANCE_STRIDE);
-            let end =
-                (batch.start.saturating_add(batch.count) as u64).saturating_mul(INSTANCE_STRIDE);
-            pass.set_vertex_buffer(0, instances.buffer.slice(start..end));
-            pass.draw(0..6, 0..batch.count as u32);
+            let end = (prepared.line_vertices as u64).saturating_mul(LINE_STRIDE);
+            pass.set_vertex_buffer(0, buffer.buffer.slice(0..end));
+            pass.draw(0..prepared.line_vertices as u32, 0..1);
         }
     }
 
@@ -601,6 +762,48 @@ impl Default for SpriteRenderer {
 fn push_vec4(bytes: &mut Vec<u8>, x: f32, y: f32, z: f32, w: f32) {
     for value in [x, y, z, w] {
         bytes.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn push_line_quad(
+    bytes: &mut Vec<u8>,
+    line: &crate::types::Line,
+    camera: Camera,
+    scale: f64,
+    thickness: f64,
+) {
+    let x0 = ((f64::from(line.start.0) - camera.x) * scale).round();
+    let y0 = ((f64::from(line.start.1) - camera.y) * scale).round();
+    let x1 = ((f64::from(line.end.0) - camera.x) * scale).round();
+    let y1 = ((f64::from(line.end.1) - camera.y) * scale).round();
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length <= f64::EPSILON {
+        return;
+    }
+    let half = thickness.max(1.0) / 2.0;
+    let nx = -dy / length * half;
+    let ny = dx / length * half;
+    let color = [
+        f32::from(line.color[0]) / 255.0,
+        f32::from(line.color[1]) / 255.0,
+        f32::from(line.color[2]) / 255.0,
+        f32::from(line.alpha) / 255.0,
+    ];
+    let corners = [
+        (x0 - nx, y0 - ny),
+        (x0 + nx, y0 + ny),
+        (x1 - nx, y1 - ny),
+        (x1 + nx, y1 + ny),
+    ];
+    for index in [0usize, 1, 2, 2, 1, 3] {
+        let (x, y) = corners[index];
+        bytes.extend_from_slice(&(x as f32).to_le_bytes());
+        bytes.extend_from_slice(&(y as f32).to_le_bytes());
+        for channel in color {
+            bytes.extend_from_slice(&channel.to_le_bytes());
+        }
     }
 }
 

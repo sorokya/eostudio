@@ -23,7 +23,7 @@ use eostudio_core::schema::Role;
 
 use crate::app::App;
 use crate::documents::DocKey;
-use crate::msg::{Msg, TreeAction, TreeMsg};
+use crate::msg::{Msg, TreeAction, TreeMsg, ViewMsg};
 use crate::shell::status;
 
 /// One fixed-order top-level section of the project tree.
@@ -158,6 +158,14 @@ pub(crate) fn show_no_project(ui: &mut Ui<Msg>, tree: Handle<TreeView<Msg>>) {
 pub(crate) fn form_key(event: &KeyEvent) -> Option<Msg> {
     if !event.pressed {
         return None;
+    }
+    if event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
+        match event.key {
+            bevel::Key::Char('=' | '+') => return Some(Msg::View(ViewMsg::MapZoomIn)),
+            bevel::Key::Char('-') => return Some(Msg::View(ViewMsg::MapZoomOut)),
+            bevel::Key::Char('0') => return Some(Msg::View(ViewMsg::MapZoomActual)),
+            _ => {}
+        }
     }
     match event.key {
         bevel::Key::Escape => Some(Msg::Tree(TreeMsg::Escape)),

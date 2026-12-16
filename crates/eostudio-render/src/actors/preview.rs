@@ -59,6 +59,7 @@ impl ActorPreview {
     pub fn scene(&self, sprites: Vec<Sprite>) -> Scene {
         Scene {
             sprites,
+            lines: Vec::new(),
             clear: self.clear,
         }
     }
@@ -118,6 +119,7 @@ pub fn npc_scene(
 ) -> Scene {
     Scene {
         sprites: npc_sprites(graphic, direction, action, frame, anchor, alpha, source),
+        lines: Vec::new(),
         clear: Some(CLIENT_CLEAR),
     }
 }
@@ -134,6 +136,7 @@ pub fn character_scene(
 ) -> Scene {
     Scene {
         sprites: character_sprites(appearance, equipment, direction, action, frame, anchor),
+        lines: Vec::new(),
         clear: Some(CLIENT_CLEAR),
     }
 }

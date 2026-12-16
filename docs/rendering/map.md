@@ -700,9 +700,20 @@ Used by the map view for:
   stored value 9 (`MapTileSpec_Chest` = 9, protocol name `chest` = 9 in `crates/eostudio-core/src/map.rs:229-230`) creates
   internal `TileSpec_Chest` (8) and clears `objects[x][y] = 0`
   (`Mapprotection.cpp:248-251`; `Mapobject.h:15,48`). There is no dedicated chest draw call in
-  the viewport; any visible chest art must come from the remaining graphic layers (and the
-  `objects` cell is cleared by the loader for stored specs 1..16 and 20..28,
-  `Mapprotection.cpp:248-267`).
+  the viewport; any visible chest art comes from the graphic layers.
+  **Resolved (F2, open question 4): the visible chest art is the ordinary objects layer
+  (`gfx004`).** The map loader reads all tile-spec rows *before* the nine graphic layers:
+  the spec loop clears `objects[x][y]` at `Mapprotection.cpp:239-269`, and then the layer
+  reader loads layer 1 `objects` from the EMF at `Mapprotection.cpp:307-336` (the nine layer
+  sections in file order, `Mapprotection.cpp:307-436`). A nonzero object cell at a chest tile
+  therefore survives and is drawn by the normal object pass: stored graphic `g` → `gfx004`
+  resource `g + 100` (`Gfx_mapobjects.cpp:66`) at
+  `(screen_x + 30 - width/2, screen_y + 30 - height)` (`TMainForm.cpp:1709-1736`). For example,
+  `aeven_9` tile `(4,1)` has stored spec `chest` and `objects = 21`, drawing `gfx004`
+  resource `121`. A chest tile spec with no object-layer graphic has no dedicated client
+  sprite; the editor's chest overlay marker covers it. The earlier claim that the loader
+  clears object art for stored specs 1..16 and 20..28 only describes the intermediate spec
+  parse, not the loaded map: those cells are subsequently overwritten by the layer reader.
 - **NPC spawns**: 0.3.29K parses the spawn records only to set `has_boss` when the NPC value has
   `boss > 0` (`Mapprotection.cpp:200-207`; `npc_values` lookup); no spawn marker is drawn.
   Actual NPCs are the server-driven `npcs` list drawn in the row pass. The boss flag controls a
@@ -746,7 +757,13 @@ Additional verified points:
   no hovered player-menu option): frame 2 (item) if `map_items->HasItemAt`, else frame 1 if
   `has_tile_spec || players->HasVisiblePlayerAt || npcs->HasNpcAt`, else frame 0
   (`TMainForm.cpp:1636-1649`); `GetWideCellRect(frame)` is a 64×32 cell at `x = 64*frame`
-  (`Gfx_interface.cpp:639-648`). Path marker uses frame 3 when `timer > 4`, else frame 4, with
+  (`Gfx_interface.cpp:639-648`). The bitmap is `InterfaceBitmap_TileCursor = 124`
+  (`Gfxprotection.h:41`) from library `GfxLibrary_GameInterface = 2` (`Fileprotection.h:25`,
+  `INTERFACE_GFX_FILE 2` `Gfxprotection.h:141`), loaded by `LoadTileCursor` with black colour
+  key (`Gfxprotection.cpp:643`; `Gfx_interface.cpp:994-997`), and blitted at the tile origin
+  `(screen_x, screen_y)` (`TMainForm.cpp:1641-1648`). Frame 0 is an orange diamond outline,
+  frame 1 white, frame 2 pale yellow; frames 3 and 4 are the small path-marker shapes.
+  Path marker uses frame 3 when `timer > 4`, else frame 4, with
   alpha `24*timer+12` (`TMainForm.cpp:1627-1635`).
 - Minimap mode 1/2 draws edge, spec, warp/sign and actor dots after the map pass
   (`TMainForm.cpp:2385-2388`; `Gfx_interface.cpp:2760-2834,3110-3170`).
@@ -931,17 +948,23 @@ The draw calls, in exact order, are:
    renderer treat stored values as inclusive maxima (client behavior) or always add one? Real
    map data verification is needed.
    **Resolved (M4 review):** inclusive. The server agrees (`eo-verity server/src/game/Mapcontrol.cpp:879`), and EO Studio's map model already stores the tile count as `stored + 1`; the renderer iterates `0..=stored`.
-4. **Chest/board/jukebox art location** — the loader clears `objects[x][y]` for stored specs
-   1..16 and 20..28 and there is no dedicated chest/board/jukebox draw call
-   (`Mapprotection.cpp:248-267`; `TMainForm.cpp:1613-2307`). Which EMF layer (overlay/masks/roof/
-   overlay2) supplies their visible art in real maps?
+4. **Chest/board/jukebox art location — Resolved (F2): it is layer 1 `objects` (`gfx004`).**
+   The loader clears `objects[x][y]` while parsing spec rows (`Mapprotection.cpp:239-269`), but
+   reads the nine graphic layers afterwards (`Mapprotection.cpp:307-436`, layer 1 at
+   `Mapprotection.cpp:326-336`), overwriting those zeros with the EMF object graphics. The
+   viewport then draws layer 1 normally (`TMainForm.cpp:1709-1736`: `gfx004` resource
+   `stored + 100` at `(screen_x + 30 - w/2, screen_y + 30 - h)`), which is where chest, board
+   and jukebox art in retail maps comes from (for example `aeven_9` `(4,1)` chest spec with
+   `objects = 21` → `gfx004` id `121`). No dedicated chest/board/jukebox sprite exists and no
+   other graphic layer supplies it; a spec tile with a zero object cell has no art.
 5. **Glows/lighting** — `map->glows` has no writer in the 0.3.29K tree and darkening is disabled by
    `ResetDarkness(255,255)` (`Mapprotection.h:79`; `Gfx_alpha.cpp:1819,1870`;
    `TMainForm.cpp:1555`). Was dynamic lighting intentionally stubbed out in 0.3.29K, and is the
    `kind`/`strength`/`tile_x`/`tile_y` structure of `MapGlow` even reachable from retail maps?
 6. **"Jail" tile spec** — no `jail` spec or draw path exists in the client or EO Studio
    `TILE_SPECS` (`Mapobject.h:4-36`; `crates/eostudio-core/src/map.rs:219-258`). Is "jail" a server/script convention on
-   top of a block/edge/`Passable` tile, or a missing spec?
+   top of a block/edge/`Passable` tile, or a missing spec? (F2's Specs layer draws every
+   stored `TILE_SPECS` value 0..=36 from the map model; there is no jail kind to draw.)
 7. **Width thresholds 250/120** — `is_animated` uses `>=250`/`>=120`, frame splitting uses
    `>250`/`>120` (`Gfx_tile.cpp:37,69-70`; `Gfx_wall.cpp:37,69-70`). Is exact-width 250/120 ever
    authored, and should a reimplementation preserve the whole-sheet-at-threshold quirk?

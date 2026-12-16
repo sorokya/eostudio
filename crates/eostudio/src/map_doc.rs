@@ -6,12 +6,13 @@
 //! cursor. Following a warp reuses (or opens) the destination document and
 //! centres it on the destination tile with a brief highlight.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use bevel::{
-    Align, Bevel, Button, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, MouseButton,
-    MouseEvent, MouseKind, Panel, Size, StatusBar, StatusPanel, TimerId, Ui, Viewport,
+    Align, Bevel, Button, Color, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
+    MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Size, StatusBar, StatusPanel,
+    TimerId, Ui, Viewport,
 };
 use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
@@ -24,7 +25,8 @@ use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
     EDITOR_MARKER_GFX, LAYER_DOWN_WALL, LAYER_GROUND, LAYER_OBJECTS, LAYER_OVERLAY, LAYER_OVERLAY2,
     LAYER_RIGHT_WALL, LAYER_ROOF, LAYER_SHADOW, LAYER_TOP, MapHooks, MapRenderOptions,
-    tile_to_view, view_scroll_offset, view_to_tile,
+    STACK_BADGE_THRESHOLD, spec_name, spec_style, stack_badge_ref, stack_offset, tile_to_view,
+    view_to_tile,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite, map_scene,
@@ -34,6 +36,18 @@ use eostudio_render::{
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
 use crate::documents::DocKey;
 use crate::msg::{MapMsg, Msg};
+
+/// Zoom levels offered by the map view (percent).
+pub const ZOOM_LEVELS: [u16; 6] = [25, 50, 100, 200, 300, 400];
+/// Default zoom level in percent.
+pub const ZOOM_DEFAULT: u16 = 100;
+/// Arrow-key scroll step in screen pixels; Shift multiplies it.
+pub const ARROW_PAN_PX: i32 = 16;
+/// Shift+arrow multiplier.
+pub const FAST_PAN_MULTIPLIER: i32 = 4;
+/// Wheel scroll step in screen pixels per wheel line (bevel reports three
+/// lines for one physical notch, so one notch scrolls 48 px).
+pub const WHEEL_PAN_PX: i32 = 16;
 
 /// The README/task layer groups offered as toolbar toggles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -104,28 +118,40 @@ impl LayerGroup {
 pub enum TileTarget {
     Map { key: Key, tile: (i32, i32) },
     Npc(Key),
+    Item(Key),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One choice when double-clicking a tile with a stack of spawns/items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationEntry {
+    pub target: TileTarget,
+    pub label: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct DragState {
     start_pos: (i32, i32),
-    start_scroll: (i32, i32),
-    zoom: u8,
+    start_camera: (f64, f64),
+    zoom_percent: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct SceneKey {
-    center: (i32, i32),
-    zoom: u8,
+    camera: (f64, f64),
+    zoom: u16,
     view_size: (i32, i32),
     layers: [bool; 9],
     show_editor_overlays: bool,
+    show_specs: bool,
+    show_iso_grid: bool,
     animate: bool,
     show_npcs: bool,
     show_items: bool,
     tile_frame: u8,
     animate_passes: u64,
     highlight: Option<(i32, i32)>,
+    hover_tile: Option<(i32, i32)>,
 }
 
 /// Widgets and state for one open map document.
@@ -137,17 +163,30 @@ pub struct MapDocument {
     pub layer_buttons: [Handle<Button<Msg>>; 8],
     pub overlay_button: Handle<Button<Msg>>,
     pub animate_button: Handle<Button<Msg>>,
-    pub zoom1_button: Handle<Button<Msg>>,
-    pub zoom2_button: Handle<Button<Msg>>,
-    /// View centre tile.
+    pub grid_button: Handle<Button<Msg>>,
+    pub specs_button: Handle<Button<Msg>>,
+    pub zoom_out_button: Handle<Button<Msg>>,
+    pub zoom_in_button: Handle<Button<Msg>>,
+    pub zoom_reset_button: Handle<Button<Msg>>,
+    pub zoom_label: Handle<Label>,
+    pub legend_panel: Handle<Panel>,
+    pub legend_items: Vec<(i32, Handle<Label>, usize)>,
+    /// Fractional view-space pixel at the viewport's top-left, in the world
+    /// projection anchored at tile `(0, 0)` (`tile_to_view((0, 0), tile)`).
+    /// Never snapped to tiles or integer pixels.
+    pub camera: (f64, f64),
+    /// Derived tile at the viewport centre (informational; the camera above is
+    /// what rendering and panning use).
     pub center: (i32, i32),
-    /// Integer zoom, 1 or 2.
-    pub zoom: u8,
+    /// Zoom percentage: one of [`ZOOM_LEVELS`].
+    pub zoom: u16,
     /// Logical viewport size reported by `on_resize`.
     pub viewport_size: (i32, i32),
     /// Per-layer visibility in the renderer's `LAYER_*` order.
     pub layers: [bool; 9],
     pub show_editor_overlays: bool,
+    pub show_specs: bool,
+    pub show_iso_grid: bool,
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
@@ -173,28 +212,119 @@ pub struct MapDocument {
 pub const PANEL_TILE: usize = 0;
 pub const PANEL_SPECIALS: usize = 1;
 
+/// View-space top-left camera that puts `tile`'s diamond centre at the
+/// logical viewport centre at `zoom_percent`.
+pub fn camera_for_center(view_size: (i32, i32), tile: (i32, i32), zoom_percent: u16) -> (f64, f64) {
+    let zoom = f64::from(zoom_percent.max(1));
+    let (wx, wy) = tile_to_view((0, 0), tile);
+    let width = view_size.0.max(1);
+    let height = view_size.1.max(1);
+    let offset_x = f64::from(width) * 100.0 / (2.0 * zoom);
+    let offset_y = f64::from(height) * 100.0 / (2.0 * zoom);
+    (f64::from(wx + 32) - offset_x, f64::from(wy + 16) - offset_y)
+}
+
+/// Tile under the logical viewport centre for a fractional pixel camera.
+pub fn center_tile_for_camera(
+    camera: (f64, f64),
+    view_size: (i32, i32),
+    zoom_percent: u16,
+) -> (i32, i32) {
+    let zoom = f64::from(zoom_percent.max(1));
+    let view_x = camera.0 + f64::from(view_size.0.max(1)) * 100.0 / (2.0 * zoom);
+    let view_y = camera.1 + f64::from(view_size.1.max(1)) * 100.0 / (2.0 * zoom);
+    view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
+}
+
+/// Nearest official zoom level to `zoom_percent`.
+pub fn normalize_zoom(zoom_percent: u16) -> u16 {
+    ZOOM_LEVELS
+        .iter()
+        .copied()
+        .min_by_key(|level| level.abs_diff(zoom_percent))
+        .unwrap_or(ZOOM_DEFAULT)
+}
+
+/// Next zoom level above `zoom_percent`, if any.
+pub fn next_zoom_in(zoom_percent: u16) -> u16 {
+    ZOOM_LEVELS
+        .iter()
+        .copied()
+        .find(|&level| level > zoom_percent)
+        .unwrap_or(*ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT))
+}
+
+/// Next zoom level below `zoom_percent`, if any.
+pub fn next_zoom_out(zoom_percent: u16) -> u16 {
+    ZOOM_LEVELS
+        .iter()
+        .copied()
+        .rev()
+        .find(|&level| level < zoom_percent)
+        .unwrap_or(ZOOM_LEVELS[0])
+}
+
+/// Pan the camera by a logical pointer drag of `(dx, dy)` screen pixels while
+/// content follows the pointer 1:1. Returns the new fractional view-space
+/// camera.
+pub fn pan_camera_for_drag(camera: (f64, f64), zoom_percent: u16, dx: i32, dy: i32) -> (f64, f64) {
+    let zoom = f64::from(zoom_percent.max(1));
+    (
+        camera.0 - f64::from(dx) * 100.0 / zoom,
+        camera.1 - f64::from(dy) * 100.0 / zoom,
+    )
+}
+
+/// Move the camera by a scroll of `(dx, dy)` screen pixels (positive = the
+/// viewport moves right/down, content moves left/up).
+pub fn scroll_camera(camera: (f64, f64), zoom_percent: u16, dx: i32, dy: i32) -> (f64, f64) {
+    let zoom = f64::from(zoom_percent.max(1));
+    (
+        camera.0 + f64::from(dx) * 100.0 / zoom,
+        camera.1 + f64::from(dy) * 100.0 / zoom,
+    )
+}
+
+/// Zoom to `new_zoom_percent` keeping the world point under the logical
+/// viewport point `anchor` fixed.
+pub fn zoom_camera_around(
+    camera: (f64, f64),
+    old_zoom_percent: u16,
+    new_zoom_percent: u16,
+    anchor: (f64, f64),
+) -> (f64, f64) {
+    let old_zoom = f64::from(old_zoom_percent.max(1));
+    let new_zoom = f64::from(new_zoom_percent.max(1));
+    let world_x = camera.0 + anchor.0 * 100.0 / old_zoom;
+    let world_y = camera.1 + anchor.1 * 100.0 / old_zoom;
+    (
+        world_x - anchor.0 * 100.0 / new_zoom,
+        world_y - anchor.1 * 100.0 / new_zoom,
+    )
+}
+
 impl MapDocument {
     /// Screen-logical point of the centre of `tile`'s footprint.
     #[cfg(test)]
     pub fn tile_screen_point(&self, tile: (i32, i32)) -> (i32, i32) {
-        let (camera, _) = camera_for(self.viewport_size, self.zoom);
-        let (origin_x, origin_y) = tile_to_view(self.center, tile);
-        let zoom = i32::from(self.zoom.clamp(1, 2));
+        let (origin_x, origin_y) = tile_to_view((0, 0), tile);
+        let zoom = f64::from(self.zoom.max(1)) / 100.0;
         (
-            (origin_x + 32 - camera.x) * zoom,
-            (origin_y + 16 - camera.y) * zoom,
+            ((f64::from(origin_x + 32) - self.camera.0) * zoom).round() as i32,
+            ((f64::from(origin_y + 16) - self.camera.1) * zoom).round() as i32,
         )
     }
 
     /// Tile under a viewport-relative screen point.
     pub fn tile_at_point(&self, point: (i32, i32)) -> (i32, i32) {
-        let (camera, _) = camera_for(self.viewport_size, self.zoom);
-        let zoom = i32::from(self.zoom.clamp(1, 2));
-        let view_point = (
-            camera.x + point.0.div_euclid(zoom),
-            camera.y + point.1.div_euclid(zoom),
-        );
-        view_to_tile(self.center, view_point)
+        let zoom = f64::from(self.zoom.max(1));
+        let view_x = self.camera.0 + f64::from(point.0) * 100.0 / zoom;
+        let view_y = self.camera.1 + f64::from(point.1) * 100.0 / zoom;
+        view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
+    }
+
+    fn sync_center(&mut self) {
+        self.center = center_tile_for_camera(self.camera, self.viewport_size, self.zoom);
     }
 
     fn scene_key(&self) -> SceneKey {
@@ -204,17 +334,20 @@ impl MapDocument {
             (0, 0)
         };
         SceneKey {
-            center: self.center,
+            camera: self.camera,
             zoom: self.zoom,
             view_size: self.viewport_size,
             layers: self.layers,
             show_editor_overlays: self.show_editor_overlays,
+            show_specs: self.show_specs,
+            show_iso_grid: self.show_iso_grid,
             animate: self.animate,
             show_npcs: self.show_npcs,
             show_items: self.show_items,
             tile_frame,
             animate_passes,
             highlight: self.highlight,
+            hover_tile: self.hover_tile,
         }
     }
 
@@ -223,8 +356,11 @@ impl MapDocument {
             layers: self.layers,
             show_editor_overlays: self.show_editor_overlays,
             animate: self.animate,
-            center: Some(self.center),
+            center: Some((0, 0)),
             trap_reveal_timer: 0,
+            show_specs: self.show_specs,
+            show_iso_grid: self.show_iso_grid,
+            cursor_tile: self.hover_tile,
         }
     }
 
@@ -235,22 +371,6 @@ impl MapDocument {
             _ => group.layers().iter().all(|&layer| self.layers[layer]),
         }
     }
-}
-
-fn camera_for(view_size: (i32, i32), zoom: u8) -> (Camera, IRect) {
-    let zoom = zoom.clamp(1, 2);
-    let z = i32::from(zoom);
-    let width = view_size.0.max(1);
-    let height = view_size.1.max(1);
-    // Put the centre tile's diamond centre (310, 150) at the viewport centre.
-    let camera_x = 310 - width / (2 * z);
-    let camera_y = 150 - height / (2 * z);
-    let view_w = (width + z - 1) / z + 2;
-    let view_h = (height + z - 1) / z + 2;
-    (
-        Camera::new(camera_x, camera_y, zoom),
-        IRect::new(camera_x, camera_y, view_w.max(1), view_h.max(1)),
-    )
 }
 
 fn graphic_field<'a>(project: &'a Project, table: &str, gfx_file: &str) -> Option<&'a str> {
@@ -404,6 +524,20 @@ fn has_chest_spec(map: &ProjectMap, tile: (i32, i32)) -> bool {
     })
 }
 
+/// Stored tile spec at `tile`, if any.
+pub fn spec_at(map: &ProjectMap, tile: (i32, i32)) -> Option<i32> {
+    map.tile_spec_rows.iter().find_map(|row| {
+        (row.y == tile.1)
+            .then(|| {
+                row.tiles
+                    .iter()
+                    .find(|entry| entry.x == tile.0)
+                    .map(|entry| entry.tile_spec)
+            })
+            .flatten()
+    })
+}
+
 /// One-line description of a tile's specials for the document status bar.
 pub fn describe_tile(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> String {
     let mut parts = Vec::new();
@@ -418,6 +552,9 @@ pub fn describe_tile(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> S
     }
     if let Some(sign) = sign_at(map, tile) {
         parts.push(format!("Sign: {}", sign_title(sign)));
+    }
+    if let Some(spec) = spec_at(map, tile) {
+        parts.push(format!("Spec: {}", spec_name(spec)));
     }
     let chests = chests_at(map, tile);
     for chest in &chests {
@@ -442,56 +579,124 @@ pub fn describe_tile(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> S
     }
 }
 
-/// Hover tooltip text for warps, signs and NPC spawns.
+/// Hover tooltip text for warps, signs, tile specs, chest items and every NPC
+/// spawn on the tile (one per line so stacked tiles list all of them).
 pub fn hover_text(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> String {
+    let mut lines = Vec::new();
     if let Some(warp) = warp_at(map, tile) {
         let target = record_ref_key(&warp.warp.destination_map)
             .map(|key| record_display_name(project, "maps", key))
             .unwrap_or_else(|| "(none)".to_owned());
-        return format!(
+        lines.push(format!(
             "Warp to {target} ({}, {})",
             warp.warp.destination_x, warp.warp.destination_y
-        );
+        ));
     }
     if let Some(sign) = sign_at(map, tile) {
         let title = sign_title(sign);
-        return if title.is_empty() {
+        lines.push(if title.is_empty() {
             "Sign".to_owned()
         } else {
             format!("Sign: {title}")
-        };
+        });
     }
-    if let Some(spawn) = spawns_at(map, tile).first() {
+    if let Some(spec) = spec_at(map, tile) {
+        lines.push(format!("Spec: {}", spec_name(spec)));
+    }
+    let chests = chests_at(map, tile);
+    for chest in &chests {
+        let item = record_ref_key(&chest.item)
+            .map(|key| record_display_name(project, "items", key))
+            .unwrap_or_else(|| "(none)".to_owned());
+        let mut line = format!("Chest item: {item} x{}", chest.amount);
+        if chest.key > 0 {
+            line.push_str(&format!(" (key {})", chest.key));
+        }
+        if chest.spawn_time > 0 {
+            line.push_str(&format!(" (spawn {}s)", chest.spawn_time));
+        }
+        lines.push(line);
+    }
+    if chests.is_empty() && has_chest_spec(map, tile) {
+        lines.push("Chest".to_owned());
+    }
+    for (index, spawn) in spawns_at(map, tile).into_iter().enumerate() {
         let npc = record_ref_key(&spawn.npc)
             .map(|key| record_display_name(project, "npcs", key))
             .unwrap_or_else(|| "(none)".to_owned());
-        return format!("NPC: {npc}");
+        lines.push(format!("NPC {}: {npc}", index + 1));
     }
-    String::new()
+    lines.join("\n")
 }
 
-/// What a tile activation (double click, Enter, F12) does.
-pub fn activation_at(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> Option<TileTarget> {
+/// Every activation choice on `tile`, in deterministic order: warp, then NPC
+/// spawns in spawn-list order, then chest item records in list order.
+pub fn activation_entries(
+    project: &Project,
+    map: &ProjectMap,
+    tile: (i32, i32),
+) -> Vec<ActivationEntry> {
+    let mut out = Vec::new();
     if let Some(warp) = warp_at(map, tile)
         && let Some(key) = record_ref_key(&warp.warp.destination_map)
         && project.maps.contains_key(key)
     {
-        return Some(TileTarget::Map {
-            key: key.clone(),
-            tile: (warp.warp.destination_x, warp.warp.destination_y),
+        let target = record_display_name(project, "maps", key);
+        out.push(ActivationEntry {
+            target: TileTarget::Map {
+                key: key.clone(),
+                tile: (warp.warp.destination_x, warp.warp.destination_y),
+            },
+            label: format!("Warp to {target}"),
+            detail: format!("({}, {})", warp.warp.destination_x, warp.warp.destination_y),
         });
     }
-    for spawn in spawns_at(map, tile) {
+    for (index, spawn) in map.npcs.iter().enumerate() {
+        if spawn.x != tile.0 || spawn.y != tile.1 {
+            continue;
+        }
         if let Some(key) = record_ref_key(&spawn.npc)
             && project
                 .tables
                 .get("npcs")
                 .is_some_and(|npcs| npcs.contains_key(key))
         {
-            return Some(TileTarget::Npc(key.clone()));
+            let name = record_display_name(project, "npcs", key);
+            out.push(ActivationEntry {
+                target: TileTarget::Npc(key.clone()),
+                label: format!("NPC: {name}"),
+                detail: format!("spawn {}", index + 1),
+            });
         }
     }
-    None
+    for (index, item) in map.items.iter().enumerate() {
+        if item.x != tile.0 || item.y != tile.1 {
+            continue;
+        }
+        if let Some(key) = record_ref_key(&item.item)
+            && project
+                .tables
+                .get("items")
+                .is_some_and(|items| items.contains_key(key))
+        {
+            let name = record_display_name(project, "items", key);
+            out.push(ActivationEntry {
+                target: TileTarget::Item(key.clone()),
+                label: format!("Item: {name} x{}", item.amount),
+                detail: format!("chest item {}", index + 1),
+            });
+        }
+    }
+    out
+}
+
+/// What a tile activation (double click, Enter, F12) does when unambiguous.
+#[allow(dead_code)]
+pub fn activation_at(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> Option<TileTarget> {
+    activation_entries(project, map, tile)
+        .into_iter()
+        .next()
+        .map(|entry| entry.target)
 }
 
 struct MapSceneHooks<'a> {
@@ -504,6 +709,7 @@ struct MapSceneHooks<'a> {
     show_npcs: bool,
     show_items: bool,
     source: &'a dyn BitmapSource,
+    badges_drawn: HashSet<(i32, i32)>,
 }
 
 impl<'a> MapSceneHooks<'a> {
@@ -540,7 +746,38 @@ impl<'a> MapSceneHooks<'a> {
             show_npcs,
             show_items,
             source,
+            badges_drawn: HashSet::new(),
         }
+    }
+
+    fn visible_counts(&self, tile: (i32, i32)) -> (usize, usize) {
+        let spawns = if self.show_npcs {
+            self.spawns_by_tile.get(&tile).map_or(0, Vec::len)
+        } else {
+            0
+        };
+        let items = if self.show_items {
+            self.items_by_tile.get(&tile).map_or(0, Vec::len)
+        } else {
+            0
+        };
+        (spawns, items)
+    }
+
+    fn push_badge(
+        &mut self,
+        tile: (i32, i32),
+        anchor: (i32, i32),
+        count: usize,
+        scene: &mut Scene,
+    ) {
+        if count <= STACK_BADGE_THRESHOLD || !self.badges_drawn.insert(tile) {
+            return;
+        }
+        // The badge sits just above-right of the tile diamond.
+        let mut sprite = Sprite::new(stack_badge_ref(count), (anchor.0 + 34, anchor.1 - 8));
+        sprite.blend = eostudio_render::Blend::Keyed;
+        scene.sprites.push(sprite);
     }
 }
 
@@ -552,7 +789,9 @@ impl MapHooks for MapSceneHooks<'_> {
         let Some(indices) = self.items_by_tile.get(&tile) else {
             return;
         };
-        for &index in indices {
+        let (spawn_count, item_count) = self.visible_counts(tile);
+        let total = spawn_count + item_count;
+        for (position, &index) in indices.iter().enumerate() {
             let Some(item) = self.map.items.get(index) else {
                 continue;
             };
@@ -560,14 +799,17 @@ impl MapHooks for MapSceneHooks<'_> {
                 continue;
             };
             let amount = i64::from(item.amount.max(1));
+            let offset = stack_offset(spawn_count + position, total);
+            let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
             scene.sprites.extend(ground_item_sprites(
                 self.source,
                 graphic,
                 amount,
                 is_gold,
-                anchor,
+                shifted,
             ));
         }
+        self.push_badge(tile, anchor, total, scene);
     }
 
     fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
@@ -577,7 +819,9 @@ impl MapHooks for MapSceneHooks<'_> {
         let Some(indices) = self.spawns_by_tile.get(&tile) else {
             return;
         };
-        for &index in indices {
+        let (spawn_count, item_count) = self.visible_counts(tile);
+        let total = spawn_count + item_count;
+        for (position, &index) in indices.iter().enumerate() {
             let Some(spawn) = self.map.npcs.get(index) else {
                 continue;
             };
@@ -589,22 +833,25 @@ impl MapHooks for MapSceneHooks<'_> {
             } else {
                 0
             };
+            let offset = stack_offset(position, total);
+            let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
             scene.sprites.extend(npc_sprites(
                 graphic,
                 Direction::Down,
                 NpcAction::Stand,
                 frame,
-                anchor,
+                shifted,
                 None,
                 self.source,
             ));
         }
+        self.push_badge(tile, anchor, total, scene);
     }
 }
 
-/// Builds one map scene for `view_size` logical pixels at `zoom`.
+/// Builds one map scene around an explicit view-space pixel `camera`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build_scene_for_map(
+pub(crate) fn build_scene_for_camera(
     map: &ProjectMap,
     project: &Project,
     source: &dyn BitmapSource,
@@ -615,9 +862,19 @@ pub(crate) fn build_scene_for_map(
     show_items: bool,
     highlight: Option<(i32, i32)>,
     view_size: (i32, i32),
-    zoom: u8,
+    camera: (f64, f64),
+    zoom_percent: u16,
 ) -> (Scene, Camera) {
-    let (camera, view) = camera_for(view_size, zoom);
+    let zoom = zoom_percent.max(1);
+    let zoom_i64 = i64::from(zoom);
+    let view_w = ((i64::from(view_size.0.max(1)) * 100 + zoom_i64 - 1) / zoom_i64) as i32;
+    let view_h = ((i64::from(view_size.1.max(1)) * 100 + zoom_i64 - 1) / zoom_i64) as i32;
+    let view = IRect::new(
+        camera.0.floor() as i32 - 2,
+        camera.1.floor() as i32 - 2,
+        view_w + 4,
+        view_h + 4,
+    );
     let mut hooks =
         MapSceneHooks::new(project, map, *clock, animate, show_npcs, show_items, source);
     let mut scene = map_scene(map, view, clock, source, options, &mut hooks);
@@ -631,7 +888,45 @@ pub(crate) fn build_scene_for_map(
             origin,
         ));
     }
-    (scene, camera)
+    (scene, Camera::at(camera.0, camera.1, zoom))
+}
+
+/// Builds one map scene for `view_size` logical pixels at `zoom_percent`,
+/// centred on `options.center`.
+#[allow(clippy::too_many_arguments, dead_code)]
+pub(crate) fn build_scene_for_map(
+    map: &ProjectMap,
+    project: &Project,
+    source: &dyn BitmapSource,
+    options: &MapRenderOptions,
+    clock: &Clock,
+    animate: bool,
+    show_npcs: bool,
+    show_items: bool,
+    highlight: Option<(i32, i32)>,
+    view_size: (i32, i32),
+    zoom_percent: u16,
+) -> (Scene, Camera) {
+    let center = options
+        .center
+        .unwrap_or_else(|| eostudio_render::map::default_view_center(map));
+    let camera = camera_for_center(view_size, center, zoom_percent);
+    let mut world_options = options.clone();
+    world_options.center = Some((0, 0));
+    build_scene_for_camera(
+        map,
+        project,
+        source,
+        &world_options,
+        clock,
+        animate,
+        show_npcs,
+        show_items,
+        highlight,
+        view_size,
+        camera,
+        zoom_percent,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -648,7 +943,7 @@ fn rebuild_scene(
     }
     let options = doc.render_options();
     let start = std::time::Instant::now();
-    let (scene, camera) = build_scene_for_map(
+    let (scene, camera) = build_scene_for_camera(
         map,
         project,
         source,
@@ -659,6 +954,7 @@ fn rebuild_scene(
         doc.show_items,
         doc.highlight,
         doc.viewport_size,
+        doc.camera,
         doc.zoom,
     );
     doc.last_build_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -682,11 +978,35 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     if ui[doc.animate_button].is_checked() != doc.animate {
         ui[doc.animate_button].set_checked(doc.animate);
     }
-    if ui[doc.zoom1_button].is_checked() != (doc.zoom == 1) {
-        ui[doc.zoom1_button].set_checked(doc.zoom == 1);
+    if ui[doc.grid_button].is_checked() != doc.show_iso_grid {
+        ui[doc.grid_button].set_checked(doc.show_iso_grid);
     }
-    if ui[doc.zoom2_button].is_checked() != (doc.zoom == 2) {
-        ui[doc.zoom2_button].set_checked(doc.zoom == 2);
+    if ui[doc.specs_button].is_checked() != doc.show_specs {
+        ui[doc.specs_button].set_checked(doc.show_specs);
+    }
+    let can_zoom_in = doc.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT);
+    let can_zoom_out = doc.zoom > ZOOM_LEVELS[0];
+    if ui[doc.zoom_in_button].is_enabled() != can_zoom_in {
+        ui[doc.zoom_in_button].set_enabled(can_zoom_in);
+    }
+    if ui[doc.zoom_out_button].is_enabled() != can_zoom_out {
+        ui[doc.zoom_out_button].set_enabled(can_zoom_out);
+    }
+    let can_reset = doc.zoom != ZOOM_DEFAULT;
+    if ui[doc.zoom_reset_button].is_enabled() != can_reset {
+        ui[doc.zoom_reset_button].set_enabled(can_reset);
+    }
+    let caption = format!("{}%", doc.zoom);
+    if ui[doc.zoom_label].caption() != caption {
+        ui[doc.zoom_label].set_caption(caption);
+    }
+    if ui[doc.legend_panel].is_visible() != doc.show_specs {
+        ui[doc.legend_panel].set_visible(doc.show_specs);
+    }
+    for (_, label, _) in &doc.legend_items {
+        if ui[*label].is_visible() != doc.show_specs {
+            ui[*label].set_visible(doc.show_specs);
+        }
     }
     if ui[doc.viewport].is_animating() != doc.animate {
         ui[doc.viewport].set_animating(doc.animate);
@@ -712,9 +1032,19 @@ fn update_status(ui: &mut Ui<Msg>, doc: &mut MapDocument, project: &Project, map
     }
 }
 
-fn update_hover(ui: &mut Ui<Msg>, doc: &mut MapDocument, map: &ProjectMap, project: &Project) {
+fn update_hover(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
     let tile = doc.last_pointer.map(|(x, y)| doc.tile_at_point((x, y)));
+    let tile_changed = doc.hover_tile != tile;
     doc.hover_tile = tile;
+    if tile_changed {
+        rebuild_scene(ui, doc, map, project, source);
+    }
     let hint = tile
         .map(|tile| hover_text(project, map, tile))
         .unwrap_or_default();
@@ -817,28 +1147,72 @@ pub fn build_map_document(
                 }
             }),
     );
-    let zoom1_button = ui.add(
+    let grid_button = ui.add(
         toolbar,
-        Button::new("1×")
-            .toggle(true)
-            .checked(true)
-            .hint("Zoom 1x")
-            .bounds(168, 26, 34, 21)
-            .on_click(Msg::Map(MapMsg::SetZoom {
-                doc: doc_key.clone(),
-                zoom: 1,
-            })),
-    );
-    let zoom2_button = ui.add(
-        toolbar,
-        Button::new("2×")
+        Button::new("Grid")
             .toggle(true)
             .checked(false)
-            .hint("Zoom 2x")
-            .bounds(206, 26, 34, 21)
-            .on_click(Msg::Map(MapMsg::SetZoom {
+            .hint("Show or hide the iso grid overlay")
+            .bounds(168, 26, 56, 21)
+            .on_toggle({
+                let doc = doc_key.clone();
+                move |visible| {
+                    Msg::Map(MapMsg::ToggleGrid {
+                        doc: doc.clone(),
+                        visible,
+                    })
+                }
+            }),
+    );
+    let specs_button = ui.add(
+        toolbar,
+        Button::new("Specs")
+            .toggle(true)
+            .checked(false)
+            .hint("Show or hide the tile-specs layer")
+            .bounds(228, 26, 54, 21)
+            .on_toggle({
+                let doc = doc_key.clone();
+                move |visible| {
+                    Msg::Map(MapMsg::ToggleSpecs {
+                        doc: doc.clone(),
+                        visible,
+                    })
+                }
+            }),
+    );
+    let zoom_out_button = ui.add(
+        toolbar,
+        Button::new("-")
+            .hint("Zoom out (Ctrl+-)")
+            .bounds(288, 26, 24, 21)
+            .on_click(Msg::Map(MapMsg::ZoomOut {
                 doc: doc_key.clone(),
-                zoom: 2,
+            })),
+    );
+    let zoom_label = ui.add(
+        toolbar,
+        Label::new("100%")
+            .show_accel_char(false)
+            .hint("Current zoom level")
+            .bounds(316, 30, 44, 14),
+    );
+    let zoom_in_button = ui.add(
+        toolbar,
+        Button::new("+")
+            .hint("Zoom in (Ctrl+=)")
+            .bounds(364, 26, 24, 21)
+            .on_click(Msg::Map(MapMsg::ZoomIn {
+                doc: doc_key.clone(),
+            })),
+    );
+    let zoom_reset_button = ui.add(
+        toolbar,
+        Button::new("1:1")
+            .hint("Actual size, 100% (Ctrl+0)")
+            .bounds(392, 26, 48, 21)
+            .on_click(Msg::Map(MapMsg::ZoomActual {
+                doc: doc_key.clone(),
             })),
     );
 
@@ -851,6 +1225,58 @@ pub fn build_map_document(
             .panel(StatusPanel::new("Tile: —").width(160))
             .panel(StatusPanel::new("—").spring()),
     );
+
+    // Specs legend: shown while the Specs layer is on, listing every spec
+    // present in the map with its colour/glyph and count.
+    let legend_panel = ui.add(
+        content,
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .align(Align::Right)
+            .bounds(0, 0, 188, 0)
+            .visible(false),
+    );
+    let mut legend_items = Vec::new();
+    if let Some(map) = map {
+        let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
+        for row in &map.tile_spec_rows {
+            for tile in &row.tiles {
+                *counts.entry(tile.tile_spec).or_insert(0) += 1;
+            }
+        }
+        ui.add(
+            legend_panel,
+            Label::new("Specs legend")
+                .show_accel_char(false)
+                .bounds(8, 4, 172, 14),
+        );
+        if counts.is_empty() {
+            ui.add(
+                legend_panel,
+                Label::new("No tile specs")
+                    .show_accel_char(false)
+                    .bounds(8, 22, 172, 14),
+            );
+        } else {
+            for (index, (spec, count)) in counts.into_iter().enumerate() {
+                let style = spec_style(spec);
+                let text = format!("{}  {} ({})", style.glyph, spec_name(spec), count);
+                let label = ui.add(
+                    legend_panel,
+                    Label::new(text)
+                        .show_accel_char(false)
+                        .text_color(Color::new(
+                            style.color[0],
+                            style.color[1],
+                            style.color[2],
+                            255,
+                        ))
+                        .bounds(8, 22 + index as i32 * 16, 172, 14),
+                );
+                legend_items.push((spec, label, count));
+            }
+        }
+    }
 
     let viewport = ui.add(
         content,
@@ -879,7 +1305,7 @@ pub fn build_map_document(
                             | BevelKey::Down
                             | BevelKey::Enter
                             | BevelKey::F(12)
-                            | BevelKey::Char('+' | '=' | '-')
+                            | BevelKey::Char('+' | '=' | '-' | '0')
                     );
                     handled.then(|| {
                         Msg::Map(MapMsg::Key {
@@ -913,6 +1339,9 @@ pub fn build_map_document(
         map.map(eostudio_render::map::default_view_center)
             .unwrap_or((0, 0))
     });
+    let viewport_size = (620, 300);
+    let zoom = ZOOM_DEFAULT;
+    let camera = camera_for_center(viewport_size, center, zoom);
     let highlight_present = highlight.is_some();
     let mut document = MapDocument {
         key: key.clone(),
@@ -921,13 +1350,22 @@ pub fn build_map_document(
         layer_buttons,
         overlay_button,
         animate_button,
-        zoom1_button,
-        zoom2_button,
+        grid_button,
+        specs_button,
+        zoom_out_button,
+        zoom_in_button,
+        zoom_reset_button,
+        zoom_label,
+        legend_panel,
+        legend_items,
+        camera,
         center,
-        zoom: 1,
-        viewport_size: (620, 300),
+        zoom,
+        viewport_size,
         layers: [true; 9],
         show_editor_overlays: true,
+        show_specs: false,
+        show_iso_grid: false,
         show_npcs: true,
         show_items: true,
         animate: true,
@@ -1022,9 +1460,18 @@ pub fn handle_resize(
     if doc.viewport_size == new_size {
         return;
     }
+    // Keep the same world point at the viewport centre across a resize.
+    let old_zoom = f64::from(doc.zoom.max(1));
+    let world_x = doc.camera.0 + f64::from(doc.viewport_size.0) * 100.0 / (2.0 * old_zoom);
+    let world_y = doc.camera.1 + f64::from(doc.viewport_size.1) * 100.0 / (2.0 * old_zoom);
     doc.viewport_size = new_size;
+    doc.camera = (
+        world_x - f64::from(new_size.0) * 100.0 / (2.0 * old_zoom),
+        world_y - f64::from(new_size.1) * 100.0 / (2.0 * old_zoom),
+    );
+    doc.sync_center();
     rebuild_scene(ui, doc, map, project, source);
-    update_hover(ui, doc, map, project);
+    update_hover(ui, doc, map, project, source);
 }
 
 pub fn handle_frame(
@@ -1077,6 +1524,36 @@ pub fn set_editor_overlays(
     rebuild_scene(ui, doc, map, project, source);
 }
 
+pub fn set_iso_grid(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    visible: bool,
+) {
+    if doc.show_iso_grid != visible {
+        doc.show_iso_grid = visible;
+        sync_controls(ui, doc);
+        rebuild_scene(ui, doc, map, project, source);
+    }
+}
+
+pub fn set_specs(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    visible: bool,
+) {
+    if doc.show_specs != visible {
+        doc.show_specs = visible;
+        sync_controls(ui, doc);
+        rebuild_scene(ui, doc, map, project, source);
+    }
+}
+
 pub fn set_animate(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -1090,26 +1567,76 @@ pub fn set_animate(
     rebuild_scene(ui, doc, map, project, source);
 }
 
+fn zoom_to_at(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    new_zoom: u16,
+    anchor: Option<(f64, f64)>,
+) {
+    let new_zoom = normalize_zoom(new_zoom);
+    if doc.zoom == new_zoom {
+        sync_controls(ui, doc);
+        return;
+    }
+    let anchor = anchor.unwrap_or((
+        f64::from(doc.viewport_size.0.max(1)) / 2.0,
+        f64::from(doc.viewport_size.1.max(1)) / 2.0,
+    ));
+    doc.camera = zoom_camera_around(doc.camera, doc.zoom, new_zoom, anchor);
+    doc.zoom = new_zoom;
+    doc.sync_center();
+    sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
+    update_hover(ui, doc, map, project, source);
+}
+
 pub fn set_zoom(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
     map: &ProjectMap,
     project: &Project,
     source: &AppBitmapSource,
-    zoom: u8,
+    zoom: u16,
 ) {
-    let zoom = zoom.clamp(1, 2);
-    if doc.zoom == zoom {
-        sync_controls(ui, doc);
-        return;
-    }
-    doc.zoom = zoom;
-    sync_controls(ui, doc);
-    rebuild_scene(ui, doc, map, project, source);
-    update_hover(ui, doc, map, project);
+    zoom_to_at(ui, doc, map, project, source, zoom, None);
 }
 
-fn pan_by(
+pub fn zoom_in(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    let target = next_zoom_in(doc.zoom);
+    zoom_to_at(ui, doc, map, project, source, target, None);
+}
+
+pub fn zoom_out(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    let target = next_zoom_out(doc.zoom);
+    zoom_to_at(ui, doc, map, project, source, target, None);
+}
+
+pub fn zoom_actual(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    zoom_to_at(ui, doc, map, project, source, ZOOM_DEFAULT, None);
+}
+
+fn scroll_by_screen(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
     map: &ProjectMap,
@@ -1121,12 +1648,13 @@ fn pan_by(
     if dx == 0 && dy == 0 {
         return;
     }
-    doc.center = (
-        doc.center.0.saturating_add(dx),
-        doc.center.1.saturating_add(dy),
-    );
-    rebuild_scene(ui, doc, map, project, source);
-    update_hover(ui, doc, map, project);
+    let camera = scroll_camera(doc.camera, doc.zoom, dx, dy);
+    if camera != doc.camera {
+        doc.camera = camera;
+        doc.sync_center();
+        rebuild_scene(ui, doc, map, project, source);
+        update_hover(ui, doc, map, project, source);
+    }
 }
 
 /// Handles one mouse event; returns a tile to activate on a double click.
@@ -1143,20 +1671,20 @@ pub fn handle_mouse(
         MouseKind::Down(MouseButton::Left) if event.clicks >= 2 => {
             doc.drag = None;
             doc.last_pointer = Some(point);
-            update_hover(ui, doc, map, project);
+            update_hover(ui, doc, map, project, source);
             return Some(doc.tile_at_point(point));
         }
         MouseKind::Down(MouseButton::Left) | MouseKind::Down(MouseButton::Middle) => {
             doc.drag = Some(DragState {
                 start_pos: point,
-                start_scroll: view_scroll_offset(doc.center),
-                zoom: doc.zoom,
+                start_camera: doc.camera,
+                zoom_percent: doc.zoom,
             });
             doc.last_pointer = Some(point);
             if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
                 doc.selected_tile = Some(doc.tile_at_point(point));
             }
-            update_hover(ui, doc, map, project);
+            update_hover(ui, doc, map, project, source);
         }
         MouseKind::Up(_) => {
             doc.drag = None;
@@ -1166,37 +1694,56 @@ pub fn handle_mouse(
             if let Some(drag) = doc.drag
                 && (event.buttons.left || event.buttons.middle)
             {
-                let zoom = f64::from(drag.zoom.max(1));
-                let dx_view = f64::from(point.0 - drag.start_pos.0) / zoom;
-                let dy_view = f64::from(point.1 - drag.start_pos.1) / zoom;
-                let scroll_x = f64::from(drag.start_scroll.0) + dx_view;
-                let scroll_y = f64::from(drag.start_scroll.1) + dy_view;
-                let cx = (-scroll_x / 64.0 - scroll_y / 32.0).round() as i32;
-                let cy = (scroll_x / 64.0 - scroll_y / 32.0).round() as i32;
-                if (cx, cy) != doc.center {
-                    doc.center = (cx, cy);
+                let dx = point.0.saturating_sub(drag.start_pos.0);
+                let dy = point.1.saturating_sub(drag.start_pos.1);
+                let camera = pan_camera_for_drag(drag.start_camera, drag.zoom_percent, dx, dy);
+                if camera != doc.camera {
+                    doc.camera = camera;
+                    doc.sync_center();
                     rebuild_scene(ui, doc, map, project, source);
                 }
             }
-            update_hover(ui, doc, map, project);
+            update_hover(ui, doc, map, project, source);
         }
         MouseKind::Enter => {
             doc.last_pointer = Some(point);
-            update_hover(ui, doc, map, project);
+            update_hover(ui, doc, map, project, source);
         }
         MouseKind::Leave => {
             if doc.drag.is_none() {
                 doc.last_pointer = None;
-                update_hover(ui, doc, map, project);
+                update_hover(ui, doc, map, project, source);
             }
         }
         MouseKind::Wheel(delta) => {
-            if event.modifiers.ctrl && delta != 0 {
-                let zoom = if delta > 0 { 2 } else { 1 };
-                set_zoom(ui, doc, map, project, source, zoom);
+            if delta == 0 {
+                return None;
+            }
+            if event.modifiers.ctrl {
+                let direction = if delta > 0 { 1 } else { -1 };
+                let target = if direction > 0 {
+                    next_zoom_in(doc.zoom)
+                } else {
+                    next_zoom_out(doc.zoom)
+                };
+                zoom_to_at(
+                    ui,
+                    doc,
+                    map,
+                    project,
+                    source,
+                    target,
+                    Some((f64::from(point.0), f64::from(point.1))),
+                );
+            } else if event.modifiers.shift {
+                scroll_by_screen(ui, doc, map, project, source, -delta * WHEEL_PAN_PX, 0);
+            } else {
+                scroll_by_screen(ui, doc, map, project, source, 0, -delta * WHEEL_PAN_PX);
             }
         }
-        MouseKind::HorizontalWheel(_) => {}
+        MouseKind::HorizontalWheel(delta) if delta != 0 && !event.modifiers.ctrl => {
+            scroll_by_screen(ui, doc, map, project, source, delta * WHEEL_PAN_PX, 0);
+        }
         _ => {}
     }
     None
@@ -1214,26 +1761,41 @@ pub fn handle_key(
     if !event.pressed {
         return None;
     }
+    let ctrl_only = event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo;
+    if ctrl_only {
+        match event.key {
+            BevelKey::Char('=' | '+') => zoom_in(ui, doc, map, project, source),
+            BevelKey::Char('-') => zoom_out(ui, doc, map, project, source),
+            BevelKey::Char('0') => zoom_actual(ui, doc, map, project, source),
+            _ => {}
+        }
+        return None;
+    }
     let plain = !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo;
     if !plain {
         return None;
     }
+    let step = if event.modifiers.shift {
+        ARROW_PAN_PX * FAST_PAN_MULTIPLIER
+    } else {
+        ARROW_PAN_PX
+    };
     match event.key {
-        BevelKey::Left => pan_by(ui, doc, map, project, source, -1, 1),
-        BevelKey::Right => pan_by(ui, doc, map, project, source, 1, -1),
-        BevelKey::Up => pan_by(ui, doc, map, project, source, -1, -1),
-        BevelKey::Down => pan_by(ui, doc, map, project, source, 1, 1),
+        BevelKey::Left => scroll_by_screen(ui, doc, map, project, source, -step, 0),
+        BevelKey::Right => scroll_by_screen(ui, doc, map, project, source, step, 0),
+        BevelKey::Up => scroll_by_screen(ui, doc, map, project, source, 0, -step),
+        BevelKey::Down => scroll_by_screen(ui, doc, map, project, source, 0, step),
         BevelKey::Enter | BevelKey::F(12) => {
             return doc.hover_tile.or(doc.selected_tile);
         }
-        BevelKey::Char('+') | BevelKey::Char('=') => set_zoom(ui, doc, map, project, source, 2),
-        BevelKey::Char('-') => set_zoom(ui, doc, map, project, source, 1),
+        BevelKey::Char('+') | BevelKey::Char('=') => zoom_in(ui, doc, map, project, source),
+        BevelKey::Char('-') => zoom_out(ui, doc, map, project, source),
         _ => {}
     }
     None
 }
 
-/// Moves the document centre and optionally highlights the destination tile.
+/// Centers the view on `tile` and optionally highlights it briefly.
 pub fn center_on(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -1243,16 +1805,48 @@ pub fn center_on(
     tile: Option<(i32, i32)>,
 ) {
     if let Some(tile) = tile {
+        doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
         doc.center = tile;
         doc.selected_tile = Some(tile);
         doc.last_pointer = None;
         set_highlight(ui, doc, Some(tile));
     }
     rebuild_scene(ui, doc, map, project, source);
-    update_hover(ui, doc, map, project);
+    update_hover(ui, doc, map, project, source);
 }
 
 /// Refreshes the status bar and hover hint after programmatic changes.
-pub fn refresh_hover(ui: &mut Ui<Msg>, doc: &mut MapDocument, map: &ProjectMap, project: &Project) {
-    update_hover(ui, doc, map, project);
+pub fn refresh_hover(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    update_hover(ui, doc, map, project, source);
+}
+
+/// Builds the one reusable tile-activation chooser (`PickList`) added to the
+/// main form; double-clicking a tile with several spawns/items fills it.
+pub fn activation_picker() -> PickList<Msg> {
+    PickList::new()
+        .visible_rows(8)
+        .width(320)
+        .on_pick(|row| Msg::Map(MapMsg::PickActivation(row)))
+        .on_cancel(Msg::Map(MapMsg::PickCancel))
+}
+
+/// Fills and opens the chooser for `entries` anchored below `viewport`.
+pub fn open_activation_picker(
+    ui: &mut Ui<Msg>,
+    pick: Handle<PickList<Msg>>,
+    viewport: Handle<Viewport<Msg, SceneViewport>>,
+    entries: &[ActivationEntry],
+) {
+    let rows: Vec<PickRow> = entries
+        .iter()
+        .map(|entry| PickRow::new(entry.label.clone()).detail(entry.detail.clone()))
+        .collect();
+    ui[pick].set_rows(rows);
+    ui.open_pick_list_below(pick, viewport);
 }

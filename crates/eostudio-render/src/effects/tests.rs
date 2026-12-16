@@ -933,6 +933,7 @@ fn real_data_items_contact_sheet() {
 
     let mut scene = Scene {
         sprites: Vec::new(),
+        lines: Vec::new(),
         clear: Some([24, 26, 34]),
     };
 
@@ -1067,6 +1068,7 @@ fn real_data_effects_contact_sheet() {
     let cell_h = (max_height + 24).max(80) as i32;
     let mut scene = Scene {
         sprites: Vec::new(),
+        lines: Vec::new(),
         clear: Some([20, 22, 30]),
     };
     for (row, &graphic) in graphics.iter().enumerate() {
