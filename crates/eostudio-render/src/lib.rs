@@ -11,6 +11,8 @@
 
 pub mod clock;
 pub mod effects;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod raster;
 pub mod types;
 

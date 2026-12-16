@@ -12,8 +12,10 @@ workspace = true
 [features]
 default = []
 testing = ["dep:eostudio-egf"]
+gpu = ["dep:bevel"]
 
 [dependencies]
+bevel = { workspace = true, optional = true }
 eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf", optional = true }
 

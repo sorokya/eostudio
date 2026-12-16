@@ -580,6 +580,7 @@ version = "0.1.0"
 name = "eostudio-render"
 version = "0.1.0"
 dependencies = [
+ "bevel",
  "eostudio-core",
  "eostudio-egf",
  "eostudio-formats",
