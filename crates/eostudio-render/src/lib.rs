@@ -10,6 +10,7 @@
 //! `../eo-verity/client/game-0.3.29k`).
 
 pub mod clock;
+pub mod map;
 pub mod raster;
 pub mod types;
 
@@ -17,6 +18,10 @@ pub mod types;
 pub mod testing;
 
 pub use clock::{Clock, EffectTiming, effect_timing};
+pub use map::{
+    EditorOverlayKind, MapHooks, MapRenderOptions, map_scene, map_view_origin,
+    tile_diamond_contains, tile_to_view, view_to_tile,
+};
 pub use raster::{RasterStats, rasterise, rasterise_with_stats};
 pub use types::{
     BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Rgba8, Scene, Sprite,
