@@ -1,0 +1,1037 @@
+use super::harness::*;
+
+#[test]
+fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w3 review fixes: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_w3 review fixes: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-w3");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    // 18. Skill master grid headers and column sizing at 900 and 1600 px.
+    let (master_key, master_row) = u1_find_skill_master(&initial_project)
+        .or_else(|| {
+            m47_v1_sorted_keys(&initial_project, "skill_masters")
+                .into_iter()
+                .next()
+                .map(|key| (key, 0))
+        })
+        .expect("a skill master in the test data");
+    for (width, height, shot) in [
+        (900usize, 700usize, "m47-w3-skill-master-900.png"),
+        (1600, 900, "m47-w3-skill-master-1600.png"),
+    ] {
+        set_startup_path_for_test(Some(project_dir.clone()));
+        let mut sh = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        while sh.app().open.is_none() {
+            assert!(
+                sh.wait_for_message(Duration::from_secs(30)),
+                "project load did not deliver a message"
+            );
+        }
+        let main_form = sh.app().form;
+        sh.ui()
+            .set_form_size(main_form, width as i32, height as i32);
+        let _ = sh.render();
+        let master_doc = m47_v1_open_record(&mut sh, "skill_masters", &master_key);
+        let _ = sh.render();
+        let _ = sh.render();
+        let grid = sh
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+            .expect("skills grid");
+        let captions: Vec<String> = sh.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption().to_owned())
+            .collect();
+        assert_eq!(
+            captions,
+            vec!["Spell", "Lvl", "Class", "Price", "Requires", "Req."],
+            "{width}px: shortened skill grid headers"
+        );
+        let widths: Vec<i32> = sh.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        for (index, caption) in captions.iter().enumerate() {
+            let needed = sh.ui().text_size(caption, false).width + 13;
+            assert!(
+                widths[index] >= needed,
+                "{width}px: header {caption:?} needs {needed}, has {}",
+                widths[index]
+            );
+        }
+        let rows = sh.ui()[grid].rows();
+        let class_width = widths[2];
+        for row in 0..rows {
+            let text = sh.ui()[grid].cell(row, 2);
+            if text.is_empty() {
+                continue;
+            }
+            let needed = sh.ui().text_size(&text, false).width + 8 + 20 + 17;
+            assert!(
+                class_width >= needed,
+                "{width}px: class cell {text:?} needs {needed}, has {class_width}"
+            );
+        }
+        let grid_rect = sh.widget_rect(grid).expect("skills grid visible");
+        let border = sh.ui().theme_metrics().field_border.max(0) * 2;
+        let usable = (grid_rect.width - border).max(160);
+        if width >= 1600 {
+            let fixed: i32 = widths[1..].iter().sum();
+            assert_eq!(
+                widths[0] + fixed,
+                usable,
+                "1600px: Spell column takes all spare width"
+            );
+            assert!(widths[0] > fixed / 2);
+        } else {
+            let through_requires: i32 = widths[..5].iter().sum();
+            assert!(
+                through_requires <= usable + 1,
+                "900px: Spell through Requires stay visible without scrolling: {widths:?} in {usable}"
+            );
+            let spell_needed = sh.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
+            assert!(
+                widths[0] >= spell_needed,
+                "900px: Spell column fits about twelve characters: {} < {spell_needed}",
+                widths[0]
+            );
+            let requires_needed = sh.ui().text_size("INT 8, WIS 10", false).width + 8;
+            assert!(
+                widths[4] >= requires_needed,
+                "900px: Requires column shows its longest summary: {} < {requires_needed}",
+                widths[4]
+            );
+        }
+        let _ = sh.render();
+        save_app_screenshot(&mut sh, shot);
+    }
+
+    set_startup_path_for_test(Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+
+    // 19. Required-spells modal: its picker is anchored under the slot field.
+    let _ = h.render();
+    if let Some(grid) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+        .map(|grid| grid.grid)
+    {
+        h.ui()[grid].select(Some((master_row, 0)));
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: master_doc.clone(),
+            path: FieldPath::new("skills"),
+            row: master_row,
+        }));
+    }
+    let _ = h.render();
+    let requires_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| {
+            editor
+                .master_details
+                .get(&FieldPath::new("skills"))
+                .and_then(|md| {
+                    md.detail_lists
+                        .iter()
+                        .find(|list| list.field.name == "skill_requirements")
+                        .map(|list| list.button)
+                })
+        })
+        .expect("Required spells button");
+    h.click_widget(requires_button);
+    let _ = h.render();
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+        doc: master_doc.clone(),
+        slot: 0,
+    }));
+    let _ = h.render();
+    let pick_list = {
+        let modal = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.ref_list_modal.as_ref())
+            .expect("required-spells modal open")
+            .clone();
+        assert!(
+            h.ui()[modal.pick_list].is_open(),
+            "modal spell picker opened"
+        );
+        modal.pick_list
+    };
+    let anchor = h.ui().popup_anchor(0).expect("modal spell picker anchor");
+    let popup = h.ui().popup_rect(0).expect("modal spell picker popup rect");
+    assert!(
+        anchor.x > 40 && anchor.y > 30,
+        "modal picker anchor is at its slot field, not the window top-left: {anchor:?}"
+    );
+    assert!(
+        popup.x > 30 && popup.y >= anchor.bottom() - 1,
+        "modal picker opens below its slot field: popup {popup:?}, anchor {anchor:?}"
+    );
+    assert!(
+        popup.x <= anchor.x && popup.right() >= anchor.x + 100,
+        "modal picker is horizontally attached to its slot field: popup {popup:?}, anchor {anchor:?}"
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-w3-required-spells-picker.png");
+    h.send(Msg::Editor(EditorMsg::RefListSlotPickCancelled {
+        doc: master_doc.clone(),
+    }));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::RefListResult {
+        doc: master_doc.clone(),
+        result: bevel::ModalResult::Cancel,
+    }));
+    let _ = h.render();
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .is_some_and(|editor| editor.ref_list_modal.is_none()),
+        "modal closed after cancel"
+    );
+    let _ = pick_list;
+
+    // 20. Formulas document: no embedded simulator, an Open Combat Simulator button.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    let _ = h.render();
+    let open_simulator_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Formulas)
+        .and_then(|document| document.formula.as_ref())
+        .map(|formula| formula.open_simulator_button)
+        .expect("Formulas document");
+    assert_eq!(
+        h.ui()[open_simulator_button].caption(),
+        "Open Combat Simulator"
+    );
+    save_app_screenshot(&mut h, "m47-w3-formulas.png");
+
+    // 21. Simulator heal mode: after Run, no empty damage-histogram prompt.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
+    let _ = h.render();
+    let sim_doc = DocKey::Simulator;
+    h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
+    let _ = h.render();
+    let heal_spell = initial_project
+        .tables
+        .get("spells")
+        .and_then(|spells| {
+            spells.iter().find_map(|(key, record)| {
+                (SpellStats::from_record(&initial_project, None, record).skill_type == 0)
+                    .then(|| key.clone())
+            })
+        })
+        .expect("a heal spell in test data");
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: sim_doc.clone(),
+        row: crate::sim_panel::SimMode::Heal.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Picked {
+        owner: sim_doc.clone(),
+        pick: FormulaPick::Spell,
+        key: Some(heal_spell),
+    }));
+    h.send(Msg::Sim(SimMsg::Run {
+        owner: sim_doc.clone(),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let (has_heal, histogram_canvas, result_grid) = {
+            let sim = &h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == sim_doc)
+                .and_then(|document| document.sim_doc.as_ref())
+                .expect("simulator document")
+                .sim;
+            (
+                sim.last_heal.is_some(),
+                sim.histogram_canvas,
+                sim.result_grid,
+            )
+        };
+        assert!(has_heal, "heal result after Run");
+        assert!(
+            !h.ui()[histogram_canvas].is_visible(),
+            "heal mode hides the damage histogram"
+        );
+        assert!(
+            h.ui()[result_grid].rows() >= 5,
+            "heal result grid shows the healed values"
+        );
+    }
+    save_app_screenshot(&mut h, "m47-w3-sim-heal.png");
+    h.send(Msg::View(ViewMsg::ResetLayout));
+    let _ = h.render();
+
+    // 22. Map Items (gfx023) preview drawn on the isometric stage.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    let items_doc = m47_v1_open_gfx(&mut h, "gfx023");
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let (preview, has_ground) = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == items_doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("gfx023 document");
+            (gfx.preview, gfx.iso_ground.is_some())
+        };
+        assert!(has_ground, "gfx023 preview gets an iso ground");
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(
+            !scene.lines.is_empty(),
+            "gfx023 preview draws the iso stage grid"
+        );
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 23),
+            "gfx023 preview draws the ground item resource"
+        );
+    }
+    save_app_screenshot(&mut h, "m47-w3-gfx023.png");
+
+    // 23. Resource 1 (copyright bitmap) is a plain bitmap on black, not a stage sprite.
+    for (file, shot) in [
+        ("gfx003", "m47-w3-gfx003-resource1.png"),
+        ("gfx022", "m47-w3-gfx022-resource1.png"),
+    ] {
+        h.send(Msg::Document(DocumentMsg::CloseAll));
+        let _ = h.render();
+        let doc = m47_v1_open_gfx(&mut h, file);
+        let row = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("graphics document");
+            let row = gfx
+                .visible
+                .iter()
+                .position(|entry| gfx.entries[*entry].id == 1)
+                .expect("resource 1 row");
+            let entry = &gfx.entries[gfx.visible[row]];
+            assert!(
+                crate::gfx_preview::entry_is_plain_bitmap(
+                    h.app().bitmaps.as_ref().expect("bitmap source"),
+                    file,
+                    entry
+                ),
+                "{file} resource 1 is a plain bitmap"
+            );
+            row
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row,
+        }));
+        for _ in 0..8 {
+            if !h.wait_for_message(Duration::from_millis(30)) {
+                break;
+            }
+        }
+        let _ = h.render();
+        let (scene_preview, image_preview) = {
+            let gfx = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.gfx.as_ref())
+                .expect("graphics document");
+            (gfx.preview, gfx.image_preview.expect("image preview"))
+        };
+        assert!(
+            !h.ui()[scene_preview].is_visible(),
+            "{file} resource 1 hides the iso scene viewport"
+        );
+        assert!(
+            h.ui()[image_preview].is_visible(),
+            "{file} resource 1 shows the plain bitmap preview"
+        );
+        assert!(
+            h.ui()[image_preview].image().is_some(),
+            "{file} plain bitmap preview has an image"
+        );
+        save_app_screenshot(&mut h, shot);
+    }
+}
+
+#[test]
+fn m48_c_skill_master_and_map_spawn_stacks() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m48_c_skill_master_and_map_spawn_stacks: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m48_c_skill_master_and_map_spawn_stacks: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m48-c");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let mut initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let root = project_dir.to_string_lossy().into_owned();
+    let (master_key, master_row) = u1_find_skill_master(&initial_project).expect("a skill master");
+    let (stack_key, stack_tile, stack_count) =
+        find_stacked_spawn_tile(&initial_project).expect("a stacked NPC spawn tile");
+    let item_key_a = m46_item_for_screenshot(&initial_project);
+    let item_key_b = initial_project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items.iter().find_map(|(key, record)| {
+                (key != &item_key_a
+                    && matches!(record.get("graphic_id"), Some(Value::Int(value)) if *value > 0))
+                .then(|| key.clone())
+            })
+        })
+        .unwrap_or_else(|| item_key_a.clone());
+    // Put two ground chest items on a nearby tile of the same map so the
+    // item-stack marker/leaf layout can be screenshotted.
+    let item_tile = (stack_tile.0 + 8, stack_tile.1);
+    if let Some(map) = initial_project.map_mut(&stack_key) {
+        for key in [&item_key_a, &item_key_b] {
+            map.items.push(eostudio_core::map::MapItem {
+                x: item_tile.0,
+                y: item_tile.1,
+                key: 0,
+                chest_slot: 0,
+                item: RefValue::Key(key.clone()),
+                spawn_time: 0,
+                amount: 1,
+            });
+        }
+    }
+    initial_project
+        .save(&NativeFs, &root)
+        .expect("resave project with item stack");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+
+    // 1. Skill master: requirements panel title, no spell row, inline help,
+    // and spell picking from the skills table.
+    let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+    if let Some(grid) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+        .map(|grid| grid.grid)
+    {
+        h.ui()[grid].select(Some((master_row, 0)));
+    }
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: master_doc.clone(),
+        path: FieldPath::new("skills"),
+        row: master_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let (detail_group, detail_help, detail_has_spell, skills_grid) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("skill master editor");
+        let md = editor
+            .master_details
+            .get(&FieldPath::new("skills"))
+            .expect("skills master-detail ui");
+        let has_spell = md
+            .detail_cells
+            .iter()
+            .any(|cell| cell.field.name == "skill_id")
+            || editor
+                .fields
+                .keys()
+                .any(|path| path.as_str().ends_with(".skill_id"));
+        (
+            md.detail_group,
+            md.detail_help,
+            has_spell,
+            editor
+                .grids
+                .get(&FieldPath::new("skills"))
+                .expect("skills grid")
+                .grid,
+        )
+    };
+    assert_eq!(
+        h.ui()[detail_group].caption(),
+        "Skill requirements",
+        "detail panel is renamed"
+    );
+    assert!(
+        !detail_has_spell,
+        "Skill requirements panel has no Spell row"
+    );
+    assert!(h.ui()[detail_help].is_visible());
+    assert_eq!(
+        h.ui()[detail_help].caption(),
+        "What a character needs before this master will teach the selected skill."
+    );
+    let help_rect = h.widget_rect(detail_help).expect("inline help visible");
+    let detail_rect = h.widget_rect(detail_group).expect("detail group visible");
+    assert!(help_rect.width > 60 && help_rect.height >= 13);
+    assert!(help_rect.right() <= detail_rect.right());
+    assert!(help_rect.bottom() <= detail_rect.bottom());
+    save_app_screenshot(&mut h, "m48-c-skill-master-1600.png");
+
+    // The Spell cell opens the shared spell picker; picking changes the row.
+    h.focus_widget(skills_grid);
+    let _ = h.render();
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    let _ = h.render();
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Spell cell opens the spell picker");
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("active spell picker")
+        .to_vec();
+    let skill_path = FieldPath::new(format!("skills[{master_row}].skill_id"));
+    let before = edit::value_at(
+        &h.app().open.as_ref().expect("open project").project,
+        &RecordRef::new("skill_masters", master_key.clone()),
+        &skill_path,
+    )
+    .expect("skill id");
+    let pick_index = entries
+        .iter()
+        .enumerate()
+        .find_map(|(index, entry)| {
+            entry
+                .key
+                .as_ref()
+                .is_some_and(|key| Some(&Value::Ref(RefValue::Key(key.clone()))) != Some(&before))
+                .then_some(index)
+        })
+        .expect("another spell in the picker");
+    h.send(Msg::Ref(RefMsg::Picked(pick_index)));
+    let _ = h.render();
+    let after = edit::value_at(
+        &h.app().open.as_ref().expect("open project").project,
+        &RecordRef::new("skill_masters", master_key.clone()),
+        &skill_path,
+    )
+    .expect("skill id after pick");
+    assert_ne!(
+        after, before,
+        "picking a spell updates the skills table row"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let restored = edit::value_at(
+        &h.app().open.as_ref().expect("open project").project,
+        &RecordRef::new("skill_masters", master_key.clone()),
+        &skill_path,
+    )
+    .expect("skill id after undo");
+    assert_eq!(restored, before, "undo restores the row spell");
+
+    // 2. Aeven stacked spawns at 100% and 200% with the tooltip.
+    m47_v1_close_all_docs(&mut h);
+    let map_doc = m47_v1_open_map(&mut h, &stack_key);
+    for zoom in [100u16, 200] {
+        h.send(Msg::Map(MapMsg::SetZoom {
+            doc: map_doc.clone(),
+            zoom,
+        }));
+        h.send(Msg::Map(MapMsg::CenterOn {
+            doc: map_doc.clone(),
+            tile: Some(stack_tile),
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        // Let the destination-tile highlight expire before capturing the screenshot.
+        h.run_timers_after(Duration::from_millis(1400));
+        let _ = h.render();
+        // Hover a leaf first: it resolves to the shared tile.
+        if let Some(leaf_point) = m48_c_leaf_screen_point(&h, &map_doc, stack_tile, 0, stack_count)
+        {
+            h.pointer_move(leaf_point);
+            let _ = h.render();
+            let hovered = m47_v1_map_doc(&h, &map_doc).and_then(|map| map.hovered_tile());
+            assert_eq!(
+                hovered,
+                Some(stack_tile),
+                "leaf hit-testing targets the stacked tile at {zoom}%"
+            );
+        }
+        let (point, _) =
+            m47_v1_map_tile_point(&h, &map_doc, stack_tile).expect("stack tile screen point");
+        h.pointer_move(point);
+        let _ = h.render();
+        h.pointer_move(Point::new(point.x + 1, point.y));
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(800));
+        let _ = h.render();
+        let viewport = m47_v1_map_doc(&h, &map_doc).map(|map| map.viewport);
+        let hint = viewport
+            .map(|viewport| h.ui()[viewport].hint_text().to_owned())
+            .unwrap_or_default();
+        assert!(h.ui().has_tooltip(), "stack tooltip shows at {zoom}%");
+        let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
+        assert!(
+            tooltip.contains("NPC") || hint.contains("NPC"),
+            "tooltip lists stacked spawns at {zoom}%: {tooltip:?} / {hint:?}"
+        );
+        save_app_screenshot(&mut h, &format!("m48-c-aeven-stack-{zoom}.png"));
+        h.pointer_leave();
+        let _ = h.render();
+    }
+    // A single spawn keeps the same marker on its own tile with no leaf.
+    let (viewport, scene) = {
+        let viewport = m47_v1_map_doc(&h, &map_doc)
+            .map(|map| map.viewport)
+            .expect("map doc");
+        (viewport, h.ui()[viewport].renderer().scene().clone())
+    };
+    let _ = viewport;
+    let markers: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == eostudio_render::map::EditorOverlayKind::Spawn.marker_ref())
+        .collect();
+    assert!(
+        !markers.is_empty(),
+        "spawn markers remain visible with overlays on"
+    );
+    h.send(Msg::Map(MapMsg::ToggleOverlays {
+        doc: map_doc.clone(),
+        visible: false,
+    }));
+    let _ = h.render();
+    let scene = {
+        let viewport = m47_v1_map_doc(&h, &map_doc)
+            .map(|map| map.viewport)
+            .expect("map doc");
+        h.ui()[viewport].renderer().scene().clone()
+    };
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src.gfx != eostudio_render::map::EDITOR_MARKER_GFX),
+        "editor overlays toggle hides markers and stack count badges"
+    );
+    assert!(
+        scene.lines.is_empty(),
+        "editor overlays toggle hides stack connector lines"
+    );
+    h.send(Msg::Map(MapMsg::ToggleOverlays {
+        doc: map_doc.clone(),
+        visible: true,
+    }));
+    let _ = h.render();
+
+    // 3. Ground item stack: one marker, leafed items, tooltip, leaf hit-test.
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: map_doc.clone(),
+        zoom: 100,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: map_doc.clone(),
+        tile: Some(item_tile),
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(1400));
+    let _ = h.render();
+    if let Some(leaf_point) = m48_c_leaf_screen_point(&h, &map_doc, item_tile, 0, 2) {
+        h.pointer_move(leaf_point);
+        let _ = h.render();
+        assert_eq!(
+            m47_v1_map_doc(&h, &map_doc).and_then(|map| map.hovered_tile()),
+            Some(item_tile),
+            "item leaf hit-testing targets the stack tile"
+        );
+    }
+    let (point, _) =
+        m47_v1_map_tile_point(&h, &map_doc, item_tile).expect("item tile screen point");
+    h.pointer_move(point);
+    let _ = h.render();
+    h.pointer_move(Point::new(point.x + 1, point.y));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "item stack tooltip shows");
+    let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        tooltip.contains("Chest item"),
+        "item stack tooltip lists the items: {tooltip:?}"
+    );
+    let scene = {
+        let viewport = m47_v1_map_doc(&h, &map_doc)
+            .map(|map| map.viewport)
+            .expect("map doc");
+        h.ui()[viewport].renderer().scene().clone()
+    };
+    let chest_markers: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| {
+            sprite.src == eostudio_render::map::EditorOverlayKind::Chest.marker_ref()
+                && sprite.dst == eostudio_render::map::tile_to_view((0, 0), item_tile)
+        })
+        .collect();
+    assert_eq!(
+        chest_markers.len(),
+        1,
+        "item stack has one chest marker on the tile"
+    );
+    assert!(
+        scene.lines.iter().any(|line| line.end == {
+            let origin = eostudio_render::map::tile_to_view((0, 0), item_tile);
+            let offset = eostudio_render::map::stack_offset(1, 2);
+            (origin.0 + 32 + offset.0, origin.1 + 16 + offset.1)
+        }),
+        "item stack has connector lines"
+    );
+    save_app_screenshot(&mut h, "m48-c-item-stack.png");
+    h.pointer_leave();
+    let _ = h.render();
+    drop(h);
+
+    // 4. Skill master at 900x700 in a matching window.
+    set_startup_path_for_test(Some(project_dir.clone()));
+    let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while small.app().open.is_none() {
+        assert!(
+            small.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let small_form = small.app().form;
+    small.ui().set_form_size(small_form, 900, 700);
+    let _ = small.render();
+    let small_doc = m47_v1_open_record(&mut small, "skill_masters", &master_key);
+    if let Some(grid) = small
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == small_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+        .map(|grid| grid.grid)
+    {
+        small.ui()[grid].select(Some((master_row, 0)));
+    }
+    small.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: small_doc.clone(),
+        path: FieldPath::new("skills"),
+        row: master_row,
+    }));
+    let _ = small.render();
+    let _ = small.render();
+    let _ = u1_assert_skill_master_layout(&mut small, &small_doc, "900x700");
+    {
+        let grid = small
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == small_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+            .expect("skills grid");
+        let widths: Vec<i32> = small.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        let spell_needed = small.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
+        assert!(
+            widths[0] >= spell_needed,
+            "900px Spell column fits 12 chars: {widths:?}"
+        );
+        let requires_needed = small.ui().text_size("INT 8, WIS 10", false).width + 8;
+        assert!(
+            widths[4] >= requires_needed,
+            "900px Requires column shows INT 8, WIS 10: {widths:?}"
+        );
+        assert!(
+            widths[..5].iter().sum::<i32>() <= 331,
+            "900px Spell..Requires visible without scrolling: {widths:?}"
+        );
+    }
+    save_app_screenshot(&mut small, "m48-c-skill-master-900.png");
+}
+
+// ---------------------------------------------------------------------------
+// M4.8 D: skill master references panel in the Record group and legacy cleanup
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m48_d_skill_master_references_and_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m48_d_skill_master_references: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m48_d_skill_master_references: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m48-d");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let initial_refs = RefIndex::build(&initial_project);
+
+    // Prefer a skill master that is actually referenced by an NPC and has a
+    // spell row selected, so the Record panel list has rows to inspect.
+    let mut master_choice = None;
+    if let Some(masters) = initial_project.tables.get("skill_masters") {
+        for (key, record) in masters {
+            if initial_refs.count_refs_to("skill_masters", key) == 0 {
+                continue;
+            }
+            let Some(Value::List(rows)) = record.get("skills") else {
+                continue;
+            };
+            if let Some(row) = rows.iter().position(|row| match row {
+                Value::Struct(skill) => {
+                    matches!(skill.get("skill_id"), Some(Value::Ref(RefValue::Key(_))))
+                }
+                _ => false,
+            }) {
+                master_choice = Some((key.clone(), row));
+                break;
+            }
+        }
+    }
+    let (master_key, master_row) = master_choice
+        .or_else(|| u1_find_skill_master(&initial_project))
+        .expect("a skill master");
+    assert!(
+        initial_refs.count_refs_to("skill_masters", &master_key) > 0,
+        "chosen skill master has references in the test data"
+    );
+
+    let open_master = |h: &mut Harness<App>| -> DocKey {
+        let doc = m47_v1_open_record(h, "skill_masters", &master_key);
+        if let Some(grid) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+        {
+            h.ui()[grid].select(Some((master_row, 0)));
+        }
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: doc.clone(),
+            path: FieldPath::new("skills"),
+            row: master_row,
+        }));
+        let _ = h.render();
+        let _ = h.render();
+        doc
+    };
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let master_doc = open_master(&mut h);
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &master_doc);
+    let _ = h.render();
+    let _ = h.render();
+
+    let editor = w2_editor(&h, &master_doc);
+    let violations = editor.layout_violations(h.ui(), 4);
+    assert!(
+        violations.is_empty(),
+        "skill master 1600 layout violations: {violations:#?}"
+    );
+    let readability = editor.readability_violations(h.ui(), 120);
+    assert!(
+        readability.is_empty(),
+        "skill master 1600 readability violations: {readability:#?}"
+    );
+    assert!(
+        !editor.references.links.is_empty(),
+        "skill master has references listed in the Record panel"
+    );
+    assert!(!editor.references.links.is_empty());
+    assert!(h.ui()[editor.references.scroll].is_visible());
+    assert!(!h.ui()[editor.references.empty].is_visible());
+    assert!(
+        h.ui()[editor.references.heading]
+            .caption()
+            .starts_with(&format!(
+                "Referenced by ({})",
+                editor.references.links.len()
+            )),
+        "references heading: {}",
+        h.ui()[editor.references.heading].caption()
+    );
+    let references_rect = h
+        .widget_rect(editor.references.panel)
+        .expect("skill master references panel");
+    let record_rect = h
+        .widget_rect(editor.record_group())
+        .expect("skill master Record group");
+    assert!(
+        references_rect.x >= record_rect.x
+            && references_rect.right() <= record_rect.right()
+            && references_rect.y >= record_rect.y
+            && references_rect.bottom() <= record_rect.bottom(),
+        "skill master references sit in the Record panel: {references_rect:?} in {record_rect:?}"
+    );
+    assert!(
+        references_rect.x > record_rect.x + record_rect.width / 3,
+        "skill master references sit on the right side of the Record panel: {references_rect:?} in {record_rect:?}"
+    );
+    let first_link = *editor.references.links.first().expect("a reference link");
+    for link in &editor.references.links {
+        let caption = h.ui()[*link].caption().to_owned();
+        assert!(!caption.is_empty(), "reference row has a readable name");
+        assert!(
+            !caption.contains('#'),
+            "reference row shows a name without a raw id: {caption:?}"
+        );
+    }
+    save_app_screenshot(&mut h, "m48-d-skill-master-1600.png");
+
+    let before_docs = h.app().documents.len();
+    h.click_widget(first_link);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().documents.len() > before_docs,
+        "clicking a reference row opens the referencing record"
+    );
+
+    // 900x700 window: the same editor shrinks without clipping.
+    drop(h);
+    set_startup_path_for_test(Some(project_dir));
+    let mut small = Harness::<App>::new(900, 700).expect("a GPU adapter");
+    while small.app().open.is_none() {
+        assert!(
+            small.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let small_form = small.app().form;
+    small.ui().set_form_size(small_form, 900, 700);
+    let _ = small.render();
+    let _ = small.render();
+    let small_doc = open_master(&mut small);
+    w2_settle_thumbs(&mut small);
+    w2_scroll_top(&mut small, &small_doc);
+    let _ = small.render();
+    let _ = small.render();
+    let small_editor = w2_editor(&small, &small_doc);
+    let small_violations = small_editor.layout_violations(small.ui(), 4);
+    assert!(
+        small_violations.is_empty(),
+        "skill master 900 layout violations: {small_violations:#?}"
+    );
+    let small_readability = small_editor.readability_violations(small.ui(), 120);
+    assert!(
+        small_readability.is_empty(),
+        "skill master 900 readability violations: {small_readability:#?}"
+    );
+    let small_references_rect = small
+        .widget_rect(small_editor.references.panel)
+        .expect("skill master references panel at 900");
+    let small_record_rect = small
+        .widget_rect(small_editor.record_group())
+        .expect("skill master Record group at 900");
+    assert!(
+        small_references_rect.x >= small_record_rect.x
+            && small_references_rect.right() <= small_record_rect.right()
+            && small_references_rect.y >= small_record_rect.y
+            && small_references_rect.bottom() <= small_record_rect.bottom(),
+        "skill master references sit in the Record panel at 900: {small_references_rect:?} in {small_record_rect:?}"
+    );
+    let _ = u1_assert_skill_master_layout(&mut small, &small_doc, "900x700 m48-d");
+    save_app_screenshot(&mut small, "m48-d-skill-master-900.png");
+    drop(small);
+}

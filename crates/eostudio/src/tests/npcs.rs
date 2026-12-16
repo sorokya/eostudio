@@ -1,0 +1,1442 @@
+use super::harness::*;
+
+#[test]
+fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping record_editor_edits_npc_undo_redo_save_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping record_editor_edits_npc_undo_redo_save_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("record-editor");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let before = tree_contents(&project_dir);
+    let npc_key = npc_with_drops(&initial_project).expect("a test NPC with drops");
+    let target = RecordRef::new("npcs", npc_key.clone());
+    let hp_path = FieldPath::new("hp");
+    let drop_path = FieldPath::new("drops[0].drops[0].min_amount");
+    let hp_old = match edit::value_at(&initial_project, &target, &hp_path).unwrap() {
+        Value::Int(number) => number,
+        other => panic!("hp is an int: {other:?}"),
+    };
+    let min_old = match edit::value_at(&initial_project, &target, &drop_path).unwrap() {
+        Value::Int(number) => number,
+        other => panic!("min_amount is an int: {other:?}"),
+    };
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let form = h.app().form;
+    let status = h.app().status;
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+
+    let (doc_id, hp_spin, drops_grid, scroll) = {
+        let app = h.app();
+        let document = app
+            .documents
+            .iter()
+            .find(|d| d.key == doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("record editor");
+        let hp_spin = match editor.fields.get(&hp_path) {
+            Some(FieldBinding::IntSpin { widget }) => *widget,
+            other => panic!("hp spin binding: {other:?}"),
+        };
+        let drops_grid = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid")
+            .grid;
+        (
+            doc.panel_id(),
+            hp_spin,
+            drops_grid,
+            editor.tab_scroll("Drops").unwrap_or(editor.scroll),
+        )
+    };
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
+    assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
+
+    // Invalid grid input is refused with a readable reason and the cell reverts.
+    select_doc_tab(&mut h, &doc, "Drops");
+    h.ui()[drops_grid].select(Some((0, 1)));
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    h.type_text("abc");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert_eq!(h.ui()[drops_grid].cell(0, 1), min_old.to_string());
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &drop_path).unwrap(),
+            Value::Int(min_old)
+        );
+    }
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("Invalid value") && message.contains("whole number"),
+        "status reason: {message}"
+    );
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
+
+    // Change the NPC's hp through its spin field (Up/Down steps by one).
+    let hp_new = if hp_old < 16_194_276 {
+        hp_old + 1
+    } else {
+        hp_old - 1
+    };
+    let step_key = if hp_new > hp_old {
+        InputKey::Up
+    } else {
+        InputKey::Down
+    };
+    select_doc_tab(&mut h, &doc, "Combat");
+    h.focus_widget(hp_spin);
+    h.press_key(step_key, Modifiers::NONE);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &hp_path).unwrap(),
+            Value::Int(hp_new)
+        );
+    }
+
+    // Change the drop's minimum amount through the grid cell editor.
+    select_doc_tab(&mut h, &doc, "Drops");
+    h.ui()[drops_grid].select(Some((0, 1)));
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    h.type_text("7");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &drop_path).unwrap(),
+            Value::Int(7)
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 1), "7");
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(caption.ends_with(" *"), "dirty caption: {caption}");
+
+    // Keyboard undo/redo while the grid has focus acts on the active document.
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &hp_path).unwrap(),
+            Value::Int(hp_new)
+        );
+        assert_eq!(
+            edit::value_at(&open.project, &target, &drop_path).unwrap(),
+            Value::Int(min_old)
+        );
+    }
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &drop_path).unwrap(),
+            Value::Int(7)
+        );
+    }
+
+    // Edit > Undo (Alt+E, U) twice returns to the save point and clears the tab marker.
+    for _ in 0..2 {
+        h.press_key(InputKey::Char('e'), Modifiers::ALT);
+        assert!(!h.menu_items().is_empty(), "Alt+E opens the Edit menu");
+        h.press_key(InputKey::Char('u'), Modifiers::NONE);
+        assert!(h.menu_items().is_empty(), "choosing Undo closes the menu");
+    }
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &hp_path).unwrap(),
+            Value::Int(hp_old)
+        );
+        assert_eq!(
+            edit::value_at(&open.project, &target, &drop_path).unwrap(),
+            Value::Int(min_old)
+        );
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
+
+    h.send(Msg::Menu(MenuMsg::Redo));
+    h.send(Msg::Menu(MenuMsg::Redo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &target, &hp_path).unwrap(),
+            Value::Int(hp_new)
+        );
+        assert_eq!(
+            edit::value_at(&open.project, &target, &drop_path).unwrap(),
+            Value::Int(7)
+        );
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+
+    // Snapshot the open NPC editor, also saving it to the requested scratch path.
+    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    let image = h.render();
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    image
+        .save_png(&scratch.join("a4-npc.png"))
+        .expect("save NPC editor snapshot");
+
+    // Ctrl+S saves only the changed NPC file.
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(!open.project.is_dirty(), "save clears project dirtiness");
+    }
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(false));
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(!caption.ends_with(" *"), "clean caption: {caption}");
+
+    let after = tree_contents(&project_dir);
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let changed: Vec<String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect();
+    assert_eq!(changed, vec![format!("npcs/{npc_key}.toml")]);
+
+    // The saved file matches the canonical serialisation of the edited record.
+    let mut expected = initial_project.clone();
+    let mut refs = RefIndex::build(&expected);
+    for (path, new) in [
+        (hp_path.clone(), Value::Int(hp_new)),
+        (drop_path.clone(), Value::Int(7)),
+    ] {
+        let old = edit::value_at(&expected, &target, &path).unwrap();
+        let command = Command::SetValue {
+            target: target.clone(),
+            path,
+            old,
+            new,
+        };
+        command.validate(&expected).unwrap();
+        command.apply(&mut expected, &mut refs).unwrap();
+    }
+    let schema = expected.schema("npcs").unwrap();
+    let record = expected.tables["npcs"].get(&npc_key).unwrap();
+    let attached_schemas: Vec<Schema> = expected
+        .attached_schemas("npcs")
+        .into_iter()
+        .cloned()
+        .collect();
+    let attached_lists: Vec<(&Schema, &[Record])> = attached_schemas
+        .iter()
+        .map(|schema| {
+            let records = expected
+                .attached
+                .get(&schema.table)
+                .and_then(|owners| owners.get(&npc_key))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            (schema, records)
+        })
+        .collect();
+    let expected_text = record_to_toml(schema, record, &attached_lists);
+    let actual_text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read NPC file");
+    assert_eq!(actual_text, expected_text);
+
+    // Opening an item editor is fast (release budget: under 100 ms).
+    let item_key = initial_project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next())
+        .expect("an item record")
+        .clone();
+    let start = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    })));
+    let elapsed = start.elapsed();
+    eprintln!(
+        "opening item editor took {} us ({} build)",
+        elapsed.as_micros(),
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+    if !cfg!(debug_assertions) {
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "opening an item editor took {elapsed:?}, over the 100 ms release budget"
+        );
+    }
+}
+
+#[test]
+fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("acceptance-drops");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let before = tree_contents(&project_dir);
+    let (npc_key, npc_name, npc_filter) = npc_with_drops_and_goto_filter(&initial_project)
+        .expect("a test NPC with drops and a unique Go to name filter");
+    let npc_target = RecordRef::new("npcs", npc_key.clone());
+    let drops_path = FieldPath::new("drops[0].drops");
+    let drop_path = FieldPath::new("drops[0].drops[0].item_id");
+    let old_value = edit::value_at(&initial_project, &npc_target, &drop_path).unwrap();
+    let old_item_key = match &old_value {
+        Value::Ref(RefValue::Key(key)) => key.clone(),
+        other => panic!("the first drop's item is a key: {other:?}"),
+    };
+    let old_item_name = {
+        let record = initial_project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&old_item_key))
+            .expect("old drop item record");
+        match record.get("name") {
+            Some(Value::Str(name)) => name.clone(),
+            _ => old_item_key.as_str().to_owned(),
+        }
+    };
+    let picker_target = unique_item_picker_target(&initial_project, &old_item_key);
+    let icon_keys = drop_item_icon_keys(&initial_project, &npc_target);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let form = h.app().form;
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+
+    // Keyboard only from here on: Ctrl+, opens Go to anything; typing part of the NPC's
+    // name filters it and Enter opens the NPC document.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    assert!(h.app().goto_state.open, "Ctrl+, opens Go to anything");
+    let goto_pick = h.app().goto_state.pick;
+    assert!(h.ui()[goto_pick].is_open());
+    h.type_text(&npc_filter);
+    assert_eq!(h.ui()[goto_pick].filter(), npc_filter);
+    let selected = h.ui()[goto_pick]
+        .selected()
+        .expect("the unique NPC name has a selected match");
+    let selected_entry = h.app().goto_state.shown[selected];
+    assert_eq!(
+        h.app().goto_state.entries[selected_entry].doc,
+        npc_doc,
+        "Go to filter {npc_filter:?} selects {npc_name}"
+    );
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[goto_pick].is_open(), "picking closes the picker");
+    assert!(!h.app().goto_state.open);
+    let (npc_panel_id, drops_grid, name_edit) = {
+        let app = h.app();
+        let document = app
+            .documents
+            .iter()
+            .find(|document| document.open && document.key == npc_doc)
+            .expect("the picked NPC document opens");
+        let editor = document.editor.as_ref().expect("record editor");
+        let name_edit = match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => *widget,
+            other => panic!("NPC name binding: {other:?}"),
+        };
+        (
+            npc_doc.panel_id(),
+            editor.grids.get(&drops_path).expect("drops grid").grid,
+            name_edit,
+        )
+    };
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(npc_panel_id.as_str())
+    );
+    assert!(
+        h.has_focus(name_edit),
+        "opening the NPC focuses its first field"
+    );
+
+    // The drops grid lives on the Drops tab; selecting it and focusing the grid keeps the
+    // grid inside the tab's scroll viewport.
+    select_doc_tab(&mut h, &npc_doc, "Drops");
+    let scroll = doc_tab_scroll(&h, &npc_doc, "Drops");
+    h.focus_widget(drops_grid);
+    assert!(h.has_focus(drops_grid), "the drops grid takes focus");
+    {
+        let scroll_rect = h.widget_rect(scroll).expect("form scroll box is visible");
+        let grid_rect = h.widget_rect(drops_grid).expect("drops grid is visible");
+        assert!(
+            grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
+            "the focused drops grid is inside the scroll viewport: {grid_rect:?} in {scroll_rect:?}"
+        );
+    }
+
+    // Move to the first drop's item cell with the keyboard.
+    h.press_key(InputKey::Home, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[drops_grid].caret(),
+        Some((0, 0)),
+        "Ctrl+Home selects the first drop's item cell"
+    );
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
+
+    // Wait for the item icons, then open the picker on the item cell with Alt+Down.
+    wait_for_grid_icons(&mut h, drops_grid, &icon_keys);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Alt+Down opens the picker");
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a7-drops.png");
+    if let Some(parent) = snapshot.parent() {
+        fs::create_dir_all(parent).expect("create snapshot directory");
+    }
+    h.render()
+        .save_png(snapshot)
+        .expect("save the drops grid picker snapshot");
+
+    // Type part of another item's name; Enter picks it and changes the drop.
+    h.type_text(&picker_target.filter);
+    assert_eq!(h.ui()[pick].filter(), picker_target.filter);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open(), "picking closes the picker");
+    assert!(
+        h.has_focus(drops_grid),
+        "picking returns focus to the drops grid"
+    );
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &npc_target, &drop_path).unwrap(),
+            Value::Ref(RefValue::Key(picker_target.key.clone()))
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), picker_target.name);
+    assert_eq!(
+        h.ui()[dock].is_panel_dirty(&npc_panel_id),
+        Some(true),
+        "changing a drop marks the NPC document dirty"
+    );
+
+    // F2 opens the picker on the cell; cancelling returns focus to the grid; typing a
+    // character opens it pre-filtered; Esc returns focus to the grid again.
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    assert!(
+        h.ui()[pick].is_open(),
+        "F2 opens the picker on the ref cell"
+    );
+    assert_eq!(h.ui()[pick].filter(), "");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+    assert!(h.has_focus(drops_grid), "Esc returns focus to the grid");
+    let first_char = picker_target.filter.chars().next().expect("filter char");
+    h.press_key(InputKey::Char(first_char), Modifiers::NONE);
+    assert!(
+        h.ui()[pick].is_open(),
+        "typing on the cell opens the picker"
+    );
+    assert_eq!(h.ui()[pick].filter(), first_char.to_string());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+    assert!(h.has_focus(drops_grid), "Esc returns focus to the grid");
+
+    // F12 on the reference cell follows it and opens the item document.
+    h.press_key(InputKey::F(12), Modifiers::NONE);
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: picker_target.key.clone(),
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.open && document.key == item_doc),
+        "F12 opens the referenced item document"
+    );
+    let item_panel_id = item_doc.panel_id();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(item_panel_id.as_str()),
+        "the referenced item document becomes active"
+    );
+
+    // Ctrl+Tab switches back to the NPC document and focuses its first field.
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(npc_panel_id.as_str()),
+        "Ctrl+Tab returns to the NPC document"
+    );
+    assert!(
+        h.has_focus(name_edit),
+        "Ctrl+Tab focuses the document's first field synchronously"
+    );
+
+    // Ctrl+Z in the focused Edit reaches document undo (accelerators_first), and Ctrl+Y
+    // reaches redo; check the grid after each.
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &npc_target, &drop_path).unwrap(),
+            old_value
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), old_item_name);
+    h.press_key(InputKey::Char('y'), Modifiers::CTRL);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(
+            edit::value_at(&open.project, &npc_target, &drop_path).unwrap(),
+            Value::Ref(RefValue::Key(picker_target.key.clone()))
+        );
+    }
+    assert_eq!(h.ui()[drops_grid].cell(0, 0), picker_target.name);
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    assert_eq!(h.ui()[dock].is_panel_dirty(&npc_panel_id), Some(false));
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        !caption.ends_with(" *"),
+        "clean caption after save: {caption}"
+    );
+
+    // Only the NPC's TOML changed on disk, and the drop now names the new item.
+    let after = tree_contents(&project_dir);
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let changed: Vec<String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect();
+    assert_eq!(changed, vec![format!("npcs/{npc_key}.toml")]);
+    let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read the saved NPC file");
+    assert!(
+        text.contains(&format!("item_id = \"{}\"", picker_target.key)),
+        "the saved NPC drop points at {}:\n{text}",
+        picker_target.key
+    );
+}
+
+#[test]
+fn f5_npc_drops_hints_talk_help_and_screenshot() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F5 NPC test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F5 NPC test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f5-npc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let drop_records = initial_project
+        .attached
+        .get("drops")
+        .expect("drops attachment");
+    let mut drop_candidates: Vec<(Key, Vec<i64>, i64)> = Vec::new();
+    for (key, records) in drop_records {
+        let Some(Value::List(rows)) = records.first().and_then(|record| record.get("drops")) else {
+            continue;
+        };
+        let rates: Vec<i64> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Value::Struct(record) => match record.get("rate") {
+                    Some(Value::Int(rate)) => Some(*rate),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        if rates.is_empty() {
+            continue;
+        }
+        let total: i64 = rates.iter().sum();
+        drop_candidates.push((key.clone(), rates, total));
+    }
+    drop_candidates.sort_by_key(|(key, _, _)| key.as_str().to_owned());
+    let high_total = drop_candidates
+        .iter()
+        .max_by_key(|(_, _, total)| *total)
+        .filter(|(_, _, total)| *total > 64_000)
+        .map(|(key, _, total)| (key.clone(), *total));
+    let talk_key = initial_project.attached.get("talk").and_then(|talk| {
+        talk.iter().find_map(|(key, records)| {
+            let has_messages = records
+                .first()
+                .and_then(|record| record.get("messages"))
+                .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+            has_messages.then(|| key.clone())
+        })
+    });
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let (npc_key, rates, total) = drop_candidates
+        .iter()
+        .find(|(key, rates, total)| {
+            (2..=6).contains(&rates.len())
+                && *total <= 64_000
+                && npc_sprite_visible(&source, &project, key)
+        })
+        .cloned()
+        .or_else(|| drop_candidates.first().cloned())
+        .expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (sprites, visible) = npc_preview_state(&mut h, &doc);
+    assert!(sprites > 0, "NPC preview scene has sprites after opening");
+    assert!(visible, "NPC preview sprite is visible");
+    select_doc_tab(&mut h, &doc, "Drops");
+    let (sprites, visible) = npc_preview_state(&mut h, &doc);
+    assert!(
+        sprites > 0,
+        "NPC preview scene still has sprites after switching tabs"
+    );
+    assert!(visible, "NPC preview still visible after switching tabs");
+    h.send(Msg::Editor(EditorMsg::Resize {
+        doc: doc.clone(),
+        width: 1200,
+    }));
+    let _ = h.render();
+    let (sprites, visible) = npc_preview_state(&mut h, &doc);
+    assert!(
+        sprites > 0,
+        "NPC preview scene still has sprites after resizing"
+    );
+    assert!(visible, "NPC preview still visible after resizing");
+    h.send(Msg::Editor(EditorMsg::Resize {
+        doc: doc.clone(),
+        width: 850,
+    }));
+    let _ = h.render();
+
+    let (initial_help, grid, columns, summary) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("NPC document");
+        let editor = document.editor.as_ref().expect("NPC editor");
+        let help = editor.help_text();
+        let binding = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid");
+        (
+            help,
+            binding.grid,
+            binding.columns.clone(),
+            binding.summary.expect("drop total summary"),
+        )
+    };
+    assert_eq!(
+        initial_help,
+        (String::new(), String::new()),
+        "list tab help empty state is blank, not the duplicate explanation"
+    );
+    let columns_layout: Vec<(String, i32)> = h.ui()[grid]
+        .columns()
+        .iter()
+        .map(|column| (column.caption().to_owned(), column.get_width()))
+        .collect();
+    for (caption, width) in columns_layout {
+        let needed = h.ui().text_size(&caption, false).width;
+        assert!(
+            width >= needed + 8,
+            "column caption {caption:?} fits: width {width}, text {needed}"
+        );
+    }
+    let chance_index = columns
+        .iter()
+        .position(|column| column.label == "Chance")
+        .expect("drops grid has a computed Chance column");
+    assert_eq!(chance_index + 1, columns.len(), "Chance is the last column");
+    for (row, rate) in rates.iter().enumerate() {
+        let expected = format!("{:.2}%", *rate as f64 * 100.0 / 64_000.0);
+        assert_eq!(
+            h.ui()[grid].cell(row, chance_index),
+            expected,
+            "row {row} chance"
+        );
+    }
+    let expected_total = format!("{:.2}%", total as f64 * 100.0 / 64_000.0);
+    let summary_caption = h.ui()[summary].caption().to_owned();
+    assert!(
+        summary_caption.contains(&format!("Total drop chance: {expected_total}")),
+        "drop total caption: {summary_caption}"
+    );
+    let drops_scroll = doc_tab_scroll(&h, &doc, "Drops");
+    let scroll_rect = h
+        .widget_rect(drops_scroll)
+        .expect("Drops tab scroll box visible");
+    let summary_rect = h.widget_rect(summary).expect("drop total summary visible");
+    assert!(
+        summary_rect.y >= scroll_rect.y + 2 && summary_rect.bottom() <= scroll_rect.bottom() - 2,
+        "drop total label is fully inside the visible tab client area: {summary_rect:?} in {scroll_rect:?}"
+    );
+    h.ui()[drops_scroll].scroll_to(Point::new(0, 1000));
+    assert_eq!(
+        h.ui()[drops_scroll].position().y,
+        0,
+        "single Drops list tab needs no vertical scroll at 1100x720"
+    );
+    let _ = h.render();
+
+    // A focused grid shows the selected column's schema field help, not the list help.
+    let drops_path = FieldPath::new("drops[0].drops");
+    let chance_index = columns
+        .iter()
+        .position(|column| column.label == "Chance")
+        .expect("Chance column");
+    h.ui()[grid].select(Some((0, chance_index)));
+    focus_with_tab(&mut h, grid);
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: doc.clone(),
+        path: drops_path.clone(),
+        row: 0,
+    }));
+    let chance_help = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("NPC editor")
+        .help_text();
+    assert_eq!(
+        chance_help,
+        (String::new(), String::new()),
+        "computed column with no schema field shows no help"
+    );
+    let rate_index = columns
+        .iter()
+        .position(|column| column.label == "Rate")
+        .expect("Rate column");
+    h.ui()[grid].select(Some((0, rate_index)));
+    focus_with_tab(&mut h, grid);
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: doc.clone(),
+        path: drops_path,
+        row: 0,
+    }));
+    let (rate_title, rate_body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("NPC editor")
+        .help_text();
+    assert_eq!(rate_title, "Rate");
+    assert!(
+        rate_body.contains("Chance out of 64000"),
+        "selected Rate column help: {rate_body}"
+    );
+    save_app_screenshot(&mut h, "f5-npc-drops.png");
+
+    if let Some((high_key, high_total)) = high_total {
+        let high_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: high_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(high_doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &high_doc, "Drops");
+        let caption = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == high_doc)
+                .expect("high-total NPC document");
+            let editor = document.editor.as_ref().expect("high-total editor");
+            let summary = editor
+                .grids
+                .get(&FieldPath::new("drops[0].drops"))
+                .and_then(|grid| grid.summary)
+                .expect("high-total summary");
+            h.ui()[summary].caption().to_owned()
+        };
+        let expected = format!("{:.2}%", high_total as f64 * 100.0 / 64_000.0);
+        assert!(
+            caption.contains(&expected) && caption.contains("exceeds 100%"),
+            "warning total caption: {caption}"
+        );
+    }
+
+    if let Some(talk_key) = talk_key {
+        let talk_doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: talk_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &talk_doc, "Talk");
+        let rate_widget = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == talk_doc)
+                .expect("talk NPC document");
+            let editor = document.editor.as_ref().expect("talk editor");
+            match editor.fields.get(&FieldPath::new("talk[0].rate")) {
+                Some(FieldBinding::IntSpin { widget }) => *widget,
+                other => panic!("talk rate binding: {other:?}"),
+            }
+        };
+        focus_with_tab(&mut h, rate_widget);
+        let (title, body) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == talk_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("talk editor")
+            .help_text();
+        assert_eq!(title, "Talk rate");
+        assert!(body.contains("Chance 0-100"), "talk rate help body: {body}");
+    }
+}
+
+#[test]
+fn npc_preview_updates_on_graphic_edit_and_undo() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping NPC preview test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping NPC preview test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-npc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let (npc_key, old_graphic) = scan_npc_with_graphic(&project).expect("an NPC with a graphic id");
+    let new_graphic = (1..=240)
+        .find(|graphic| {
+            *graphic != old_graphic
+                && source
+                    .size(BitmapRef::new(21, (40 * graphic + 61) as u32))
+                    .is_some()
+        })
+        .expect("another NPC graphic bitmap");
+
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.render();
+    let (preview_viewport, initial_src) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("npc document");
+        let editor = document.editor.as_ref().expect("editor");
+        let preview = editor.preview.as_ref().expect("npc preview");
+        let RecordPreview::Npc(npc) = preview else {
+            panic!("npc table has an NPC preview");
+        };
+        assert_eq!(npc.state.borrow().graphic, old_graphic);
+        let viewport = npc.viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(!scene.sprites.is_empty(), "NPC preview has a sprite");
+        let npc_src = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == 21)
+            .expect("NPC sprite in preview")
+            .src;
+        (viewport, npc_src)
+    };
+    assert_eq!(
+        initial_src,
+        BitmapRef::new(21, (40 * old_graphic + 61) as u32)
+    );
+
+    let npc_preview_src = |h: &mut Harness<App>| {
+        h.ui()[preview_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src.gfx == 21)
+            .expect("NPC sprite in preview")
+            .src
+    };
+    // Direction buttons rotate the sprite to the back sheet.
+    h.send(Msg::Preview(PreviewMsg::NpcDirection {
+        doc: doc.clone(),
+        direction: Direction::Left,
+    }));
+    assert_eq!(
+        npc_preview_src(&mut h),
+        BitmapRef::new(21, (40 * old_graphic + 63) as u32)
+    );
+    h.send(Msg::Preview(PreviewMsg::NpcDirection {
+        doc: doc.clone(),
+        direction: Direction::Down,
+    }));
+
+    // Editing the graphic field updates the preview live.
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("graphic_id"),
+        value: new_graphic,
+    }));
+    assert_eq!(
+        npc_preview_src(&mut h),
+        BitmapRef::new(21, (40 * new_graphic + 61) as u32)
+    );
+    assert!(matches!(
+        h.app().documents[0]
+            .editor
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap(),
+        RecordPreview::Npc(_)
+    ));
+
+    // Undo restores the graphic and the preview updates back.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let record = open.project.tables["npcs"].get(&npc_key).unwrap();
+        assert_eq!(record.get("graphic_id"), Some(&Value::Int(old_graphic)));
+    }
+    assert_eq!(
+        npc_preview_src(&mut h),
+        BitmapRef::new(21, (40 * old_graphic + 61) as u32)
+    );
+
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a9-npc.png"))
+        .expect("save a9-npc.png");
+}
+
+#[test]
+fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m46_r1_npc_preview: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m46_r1_npc_preview: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-r1-npc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = m46_npc_with_graphic(&initial_project, 91).expect("NPC graphic 91");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let viewport = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
+            panic!("NPC preview");
+        };
+        assert_eq!(preview.state.borrow().graphic, 91);
+        preview.viewport
+    };
+    let scene = h.ui()[viewport].renderer().scene().clone();
+    assert!(!scene.lines.is_empty(), "NPC preview has iso grid lines");
+    let stage_anchor = crate::iso_stage::stage_anchor(150, 150);
+    let tile = crate::iso_stage::ground_tile(&project, &source)
+        .expect("a ground tile for the NPC preview");
+    assert_ne!(tile, BitmapRef::new(3, 100));
+    assert_eq!(
+        source.size(tile),
+        Some((64, 32)),
+        "the NPC preview picks a single-frame ground tile, not an animated sheet"
+    );
+    assert!(
+        source.pixels(tile).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        }),
+        "the NPC ground tile has visible non-black pixels"
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == tile && sprite.dst == stage_anchor),
+        "ground tile is at the centre-tile anchor"
+    );
+    assert_iso_fills_view(&scene, &source, 150, 150, "NPC preview");
+    assert_character_on_centre_tile(
+        &scene,
+        &source,
+        Some(tile),
+        150,
+        150,
+        CentreTileAnchor::Feet,
+        "NPC preview",
+    );
+    let expected_npc = eostudio_render::npc_sprites(
+        91,
+        Direction::Down,
+        eostudio_render::NpcAction::Stand,
+        0,
+        stage_anchor,
+        None,
+        &source,
+    );
+    assert!(!expected_npc.is_empty(), "NPC graphic 91 has sprites");
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 21 && sprite.dst == expected_npc[0].dst),
+        "NPC sprite is anchored on the centre tile as the map renderer places it"
+    );
+    let visible = scene.sprites.iter().any(|sprite| {
+        source.pixels(sprite.src).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        })
+    });
+    assert!(visible, "NPC preview shows visible art");
+    save_app_screenshot(&mut h, "m46-r1-npc.png");
+}
+
+#[test]
+fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
+    for preset in ["0.3.x", "0.0.28"] {
+        let schema =
+            eostudio_core::schema::presets::load_table(preset, "npcs").expect("NPC preset schema");
+        for field_name in ["boss", "child"] {
+            let field = schema.field(field_name).expect(field_name);
+            assert!(matches!(
+                field.ty,
+                eostudio_core::schema::FieldType::Int { .. }
+            ));
+            assert_eq!(field.hints.tab.as_deref(), Some("General"));
+        }
+        let boss = schema.field("boss").expect("boss");
+        assert_eq!(boss.hints.widget.as_deref(), Some("choice"));
+        assert_eq!(
+            boss.hints.labels,
+            vec![
+                "None".to_owned(),
+                "Boss".to_owned(),
+                "Boss (second rank icon)".to_owned()
+            ]
+        );
+        let child = schema.field("child").expect("child");
+        assert_eq!(child.hints.widget.as_deref(), Some("checkbox"));
+        let type_field = schema.field("type").expect("type");
+        let behavior = schema.field("behavior_id").expect("behavior_id");
+        assert_eq!(type_field.hints.group.as_deref(), Some("General"));
+        assert_eq!(type_field.hints.tab.as_deref(), Some("General"));
+        assert_eq!(behavior.hints.group.as_deref(), Some("General"));
+        assert_eq!(behavior.hints.tab.as_deref(), Some("General"));
+        let mut general: Vec<(i64, &str)> = schema
+            .fields
+            .iter()
+            .filter(|field| field.hints.tab.as_deref() == Some("General"))
+            .map(|field| (field.hints.order.unwrap_or(i64::MAX), field.name.as_str()))
+            .collect();
+        general.sort();
+        assert_eq!(
+            &general[..2],
+            &[(3, "type"), (4, "behavior_id")],
+            "{preset} type and behaviour id are together at the top of General"
+        );
+    }
+
+    let temp = TempDir::new("m46-r1-checkbox");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::from_preset("0.3.x", "Checkbox Test", "0.3.x").expect("preset");
+    let schema = project.schema("npcs").expect("npcs schema").clone();
+    let mut record = eostudio_core::project::blank_record(&schema);
+    record.insert("name".into(), Value::Str("Boss Test".into()));
+    record.insert("graphic_id".into(), Value::Int(1));
+    record.insert("boss".into(), Value::Int(2));
+    record.insert("child".into(), Value::Int(1));
+    let key = Key::new("boss_test").expect("key");
+    project.insert_record("npcs", key.clone(), record.clone());
+    project.save(&NativeFs, &root).expect("save project");
+    let toml = record_to_toml(&schema, &record, &[]);
+    assert!(toml.contains("boss = 2"), "{toml}");
+    let (parsed, _) =
+        eostudio_core::record::toml::record_from_toml(&schema, &toml, &[]).expect("parse record");
+    assert_eq!(parsed["boss"], Value::Int(2));
+    assert_eq!(parsed["child"], Value::Int(1));
+    assert_eq!(record_to_toml(&schema, &parsed, &[]), toml);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let (boss_widget, child_widget, field_order) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        let boss = match editor.fields.get(&FieldPath::new("boss")) {
+            Some(FieldBinding::Choice { widget, .. }) => *widget,
+            other => panic!("boss binding: {other:?}"),
+        };
+        let child = match editor.fields.get(&FieldPath::new("child")) {
+            Some(FieldBinding::Checkbox { widget }) => *widget,
+            other => panic!("child binding: {other:?}"),
+        };
+        (boss, child, editor.field_order.clone())
+    };
+    assert_eq!(
+        h.ui()[boss_widget].text(),
+        "Boss (second rank icon)",
+        "boss = 2 shows the second-rank option"
+    );
+    assert_eq!(h.ui()[boss_widget].selection(), Some(2));
+    assert!(h.ui()[child_widget].is_checked(), "child = 1 is checked");
+    let index_of = |name: &str| {
+        field_order
+            .iter()
+            .position(|path| path.as_str() == name)
+            .unwrap_or_else(|| panic!("{name} in field order"))
+    };
+    assert!(index_of("type") < index_of("behavior_id"));
+    assert!(index_of("behavior_id") < index_of("race"));
+    assert!(index_of("race") < index_of("boss"));
+    assert!(index_of("boss") < index_of("child"));
+
+    let target = RecordRef::new("npcs", key.clone());
+    let value = |h: &Harness<App>, name: &str| {
+        edit::value_at(
+            &h.app().open.as_ref().expect("open").project,
+            &target,
+            &FieldPath::new(name),
+        )
+        .expect("field value")
+    };
+    assert_eq!(value(&h, "boss"), Value::Int(2));
+    assert_eq!(value(&h, "child"), Value::Int(1));
+
+    // Picking None writes 0; picking Boss writes 1. Merely opening or
+    // refreshing the editor leaves a stored 2 untouched.
+    for _ in 0..3 {
+        let _ = h.render();
+    }
+    assert_eq!(value(&h, "boss"), Value::Int(2));
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("boss"),
+        value: 0,
+    }));
+    let _ = h.render();
+    assert_eq!(value(&h, "boss"), Value::Int(0));
+    assert_eq!(value(&h, "child"), Value::Int(1));
+    assert_eq!(h.ui()[boss_widget].text(), "None");
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("boss"),
+        value: 1,
+    }));
+    let _ = h.render();
+    assert_eq!(value(&h, "boss"), Value::Int(1));
+    assert_eq!(h.ui()[boss_widget].text(), "Boss");
+    h.focus_widget(child_widget);
+    h.press_key(BevelKey::Space, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(value(&h, "child"), Value::Int(0));
+    assert!(!h.ui()[child_widget].is_checked());
+}
+
+#[test]
+fn m46_r1_npc_associations_and_talk_remain_reachable() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m46_r1_npc_associations: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m46_r1_npc_associations: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-r1-assoc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let mappings = [
+        ("Shop", "shops"),
+        ("Inn", "inns"),
+        ("Trainer", "skill_masters"),
+        ("Quest", "quests"),
+    ];
+    let mut candidates = Vec::new();
+    for (npc_type, table) in mappings {
+        let found = initial_project.tables.get("npcs").and_then(|npcs| {
+            npcs.iter().find_map(|(key, record)| {
+                if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == npc_type) {
+                    return None;
+                }
+                let Some(Value::Ref(RefValue::Key(target))) = record.get("behavior_id") else {
+                    return None;
+                };
+                let exists = if table == "quests" {
+                    initial_project.quests.contains_key(target)
+                } else {
+                    initial_project
+                        .tables
+                        .get(table)
+                        .is_some_and(|records| records.contains_key(target))
+                };
+                exists.then(|| {
+                    (
+                        key.clone(),
+                        target.clone(),
+                        npc_type.to_owned(),
+                        table.to_owned(),
+                    )
+                })
+            })
+        });
+        if let Some(candidate) = found {
+            candidates.push(candidate);
+        }
+    }
+    assert_eq!(
+        candidates.len(),
+        mappings.len(),
+        "the test data has a Shop, Inn, Trainer and Quest NPC with a live association"
+    );
+    let talk_key = initial_project
+        .attached
+        .get("talk")
+        .and_then(|talk| {
+            talk.iter().find_map(|(key, records)| {
+                let has_messages = records
+                    .first()
+                    .and_then(|record| record.get("messages"))
+                    .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+                has_messages.then(|| key.clone())
+            })
+        })
+        .expect("an NPC with talk lines");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    for (npc_key, target_key, npc_type, table) in &candidates {
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &doc, "General");
+        let (field, captions) = {
+            let editor = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .expect("NPC editor");
+            let binding = editor
+                .fields
+                .get(&FieldPath::new("behavior_id"))
+                .expect("behaviour id field");
+            let FieldBinding::Ref { field } = binding else {
+                panic!("behaviour id is a reference field: {binding:?}");
+            };
+            (field.clone(), editor.tab_captions())
+        };
+        assert!(
+            captions.iter().any(|caption| caption == "General"),
+            "{npc_type} NPC has General tab: {captions:?}"
+        );
+        assert_eq!(
+            field.current_table().as_deref(),
+            Some(table.as_str()),
+            "{npc_type} NPC association points at {table}"
+        );
+        assert!(
+            h.ui()[field.link].is_visible(),
+            "{npc_type} association link is visible on General"
+        );
+        assert!(
+            !h.ui()[field.link].caption().is_empty(),
+            "{npc_type} association link has a caption"
+        );
+        // The association link opens the linked shop/inn/skill master/quest.
+        h.click_widget(field.link);
+        if table == "quests" {
+            let status = h.app().status;
+            let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+            assert!(
+                message.contains(&format!("Quest {target_key}")),
+                "{npc_type} association link targets the quest: {message}"
+            );
+        } else {
+            let target_doc = DocKey::Record {
+                table: (*table).to_owned(),
+                key: target_key.clone(),
+            };
+            assert!(
+                h.app()
+                    .documents
+                    .iter()
+                    .any(|document| document.key == target_doc),
+                "{npc_type} association link opens {target_doc:?}"
+            );
+        }
+    }
+
+    let talk_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: talk_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
+    let _ = h.render();
+    let captions = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == talk_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("talk NPC editor");
+        editor.tab_captions()
+    };
+    assert!(
+        captions.iter().any(|caption| caption == "Talk"),
+        "NPC with talk lines has a Talk tab: {captions:?}"
+    );
+    select_doc_tab(&mut h, &talk_doc, "Talk");
+    let has_talk_fields = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == talk_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("talk NPC editor")
+        .fields
+        .contains_key(&FieldPath::new("talk[0].rate"));
+    assert!(has_talk_fields, "the Talk tab shows the talk fields");
+}

@@ -1,0 +1,1956 @@
+use super::harness::*;
+
+#[test]
+fn f4_graphics_names_picker_documents_previews_and_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping f4 graphics test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping f4 graphics test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f4-gfx");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+
+    // 1. Library default names and sheet counts.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let expected_count = |file: &str| {
+        let ids = project.gfx_ids(file);
+        let is_sheet = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
+        if is_sheet {
+            gfx_lib::group_entries(file, &ids).len()
+        } else {
+            ids.len()
+        }
+    };
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    h.send(Msg::Tree(TreeMsg::Expand(graphics_root)));
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    let children = h.ui()[tree]
+        .children(graphics_root)
+        .expect("Graphics children")
+        .to_vec();
+    let mut caption_for = |file: &str| {
+        children
+            .iter()
+            .find(|node| h.ui()[tree].key(**node) == Some(&format!("gfx:{file}")))
+            .and_then(|node| h.ui()[tree].caption(*node))
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert_eq!(
+        caption_for("gfx015"),
+        format!("Male Hats ({} sheets)", expected_count("gfx015"))
+    );
+    assert_eq!(
+        caption_for("gfx021"),
+        format!("NPCs ({} sheets)", expected_count("gfx021"))
+    );
+    assert_eq!(
+        caption_for("gfx024"),
+        format!("Effects ({} sheets)", expected_count("gfx024"))
+    );
+    assert_eq!(
+        caption_for("gfx003"),
+        format!("Map Tiles ({})", expected_count("gfx003"))
+    );
+    assert_eq!(
+        caption_for("gfx025"),
+        format!("Spell Icons ({})", expected_count("gfx025"))
+    );
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratchpad");
+    let gfx021_node = h.ui()[tree].find("gfx:gfx021").expect("NPC row");
+    h.ui()[tree].select(Some(gfx021_node));
+    h.render()
+        .save_png(&scratch.join("f4-tree.png"))
+        .expect("save f4-tree.png");
+
+    // 2. Rename via the tree context menu, undo/redo, and save persistence.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameGfx,
+        node_key: "gfx:gfx015".to_owned(),
+    }));
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.type_text("Cool Hats");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(open.project.gfx_display_name("gfx015"), "Cool Hats");
+        let tree = h.app().project_tree;
+        let caption = h.ui()[tree]
+            .find("gfx:gfx015")
+            .and_then(|node| h.ui()[tree].caption(node))
+            .unwrap_or("")
+            .to_owned();
+        assert_eq!(
+            caption,
+            format!("Cool Hats ({} sheets)", expected_count("gfx015"))
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_display_name("gfx015"),
+        "Male Hats"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_display_name("gfx015"),
+        "Cool Hats"
+    );
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    let manifest = fs::read_to_string(project_dir.join("eostudio.toml")).expect("read manifest");
+    assert!(
+        manifest.contains("[gfx.names]\n15 = \"Cool Hats\""),
+        "manifest stores the override:\n{manifest}"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+
+    // 3. NPC library document: sheets, preview and animation.
+    let npc_doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    h.render();
+    let (npc_entries, npc_preview, npc_kind) = {
+        let index = doc_index(&h, &npc_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        (gfx.entries.len(), gfx.preview, gfx.kind)
+    };
+    assert_eq!(npc_entries, expected_count("gfx021"));
+    assert_eq!(npc_kind, crate::gfx_doc::GfxDocKind::Npc);
+    assert!(!h.ui()[npc_preview].renderer().scene().sprites.is_empty());
+    let npc_frame0 = h.ui()[npc_preview].renderer().scene().clone();
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 1,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocFrame {
+        doc: npc_doc.clone(),
+        since: Duration::from_millis(240),
+    }));
+    let npc_frame1 = h.ui()[npc_preview].renderer().scene().clone();
+    assert_ne!(npc_frame0, npc_frame1, "NPC preview animates walk frames");
+    // Select a populated row for the screenshot.
+    let selected_npc_row = (0..npc_entries)
+        .find(|row| {
+            let probe = DocKey::Gfx("gfx021".to_owned());
+            let index = doc_index(&h, &probe);
+            let gfx = h.app().documents[index].gfx.as_ref().unwrap();
+            gfx.entries[*row]
+                .primary_resource("gfx021")
+                .is_some_and(|resource| {
+                    h.app()
+                        .bitmaps
+                        .as_ref()
+                        .unwrap()
+                        .size(BitmapRef::new(21, resource))
+                        .is_some()
+                })
+        })
+        .unwrap_or(0);
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: npc_doc.clone(),
+        row: selected_npc_row,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 0,
+    }));
+    h.render()
+        .save_png(&scratch.join("f4-gfx-npcs.png"))
+        .expect("save f4-gfx-npcs.png");
+
+    // Resource-level export writes the selected resource's PNG.
+    let export_path = temp.path.join("exported.png");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: npc_doc.clone(),
+        action: crate::msg::GfxResourceAction::Export,
+    }));
+    h.send(Msg::Gfx(GfxMsg::PathChanged(
+        export_path.to_string_lossy().into_owned(),
+    )));
+    h.send(Msg::Gfx(GfxMsg::PathResult(bevel::ModalResult::Ok)));
+    assert!(export_path.exists(), "Export PNG writes the bitmap file");
+
+    // 4. Hat library document: paperdoll preview on the male character.
+    let hat_doc = DocKey::Gfx("gfx015".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(hat_doc.clone())));
+    h.render();
+    let (hat_entries, hat_preview, hat_kind) = {
+        let index = doc_index(&h, &hat_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        (gfx.entries.len(), gfx.preview, gfx.kind)
+    };
+    assert_eq!(hat_entries, expected_count("gfx015"));
+    assert_eq!(
+        hat_kind,
+        crate::gfx_doc::GfxDocKind::Paperdoll(gfx_lib::SheetKind::Hat)
+    );
+    assert!(!h.ui()[hat_preview].renderer().scene().sprites.is_empty());
+    h.render()
+        .save_png(&scratch.join("f4-gfx-hats.png"))
+        .expect("save f4-gfx-hats.png");
+
+    // 5. Smart graphic picker on an item graphic field.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    let (picker_button, old_graphic, graphic_path, item_scroll) = {
+        let index = doc_index(&h, &item_doc);
+        let editor = h.app().documents[index].editor.as_ref().expect("editor");
+        let path = FieldPath::new("graphic_id");
+        let button = *editor
+            .gfx_picker_buttons
+            .get(&path)
+            .expect("graphic picker button");
+        let record = h.app().open.as_ref().unwrap().project.tables["items"][&item_key].clone();
+        let old = match record.get("graphic_id") {
+            Some(Value::Int(value)) => *value,
+            _ => 0,
+        };
+        (button, old, path, editor.scroll)
+    };
+    crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
+    h.render();
+    h.click_widget(picker_button);
+    assert!(
+        h.app().gfx_picker.is_some(),
+        "picker opens from the ... button"
+    );
+    h.render()
+        .save_png(&scratch.join("f4-picker.png"))
+        .expect("save f4-picker.png");
+    let item_ids = project.gfx_ids("gfx023");
+    let pick_value = gfx_lib::group_entries("gfx023", &item_ids)
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|value| i64::from(*value) != old_graphic)
+        .expect("another item graphic id");
+    h.send(Msg::Gfx(GfxMsg::PickerFilter(pick_value.to_string())));
+    h.send(Msg::Gfx(GfxMsg::PickerSelect(0)));
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Ok)));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let target = RecordRef::new("items", item_key.clone());
+        assert_eq!(
+            edit::value_at(&open.project, &target, &graphic_path).unwrap(),
+            Value::Int(i64::from(pick_value))
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let target = RecordRef::new("items", item_key.clone());
+        assert_eq!(
+            edit::value_at(&open.project, &target, &graphic_path).unwrap(),
+            Value::Int(old_graphic)
+        );
+    }
+
+    // 6. Item preview: inventory grid cells match the item size and the iso
+    // ground scene is present.
+    let sized_item = project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items.iter().find_map(|(key, record)| {
+                let size = record.get("size").and_then(|value| match value {
+                    Value::Enum(variant) => project
+                        .schema("items")
+                        .and_then(|schema| schema.fields.iter().find(|f| f.name == "size"))
+                        .and_then(|field| match &field.ty {
+                            eostudio_core::schema::FieldType::Enum { name } => {
+                                project.schema("items").and_then(|s| s.enum_def(name))
+                            }
+                            _ => None,
+                        })
+                        .and_then(|definition| definition.values.get(variant))
+                        .copied(),
+                    Value::Int(value) => Some(*value),
+                    _ => None,
+                })?;
+                (size > 0 && (0..=7).contains(&size)).then_some((key.clone(), size as u8))
+            })
+        })
+        .unwrap_or_else(|| (item_key.clone(), 0));
+    let sized_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: sized_item.0.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sized_doc.clone())));
+    h.render();
+    let (size, icon_viewport, ground_viewport, item_graphic) = {
+        let index = doc_index(&h, &sized_doc);
+        let editor = h.app().documents[index].editor.as_ref().expect("editor");
+        let RecordPreview::Item(item) = editor.preview.as_ref().expect("item preview") else {
+            panic!("item preview");
+        };
+        (
+            item.state.borrow().size,
+            item.icon_viewport,
+            item.ground_viewport,
+            item.state.borrow().graphic,
+        )
+    };
+    assert_eq!(size as i64, sized_item.1 as i64);
+    let (cols, rows) = eostudio_core::gfx_ids::item_grid_span(size);
+    let inventory_scene = h.ui()[icon_viewport].renderer().scene().clone();
+    let expected_highlights = usize::from(cols) * usize::from(rows);
+    let highlight_count = inventory_scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == BitmapRef::new(2, 127))
+        .count();
+    if inventory_scene
+        .sprites
+        .iter()
+        .any(|sprite| sprite.src == BitmapRef::new(2, 144))
+    {
+        assert_eq!(
+            highlight_count, expected_highlights,
+            "inventory grid cells for size {size} span {cols}x{rows}"
+        );
+    }
+    if let Some((icon, _)) = eostudio_render::effects::inventory_icon(item_graphic) {
+        let icon_sprite = inventory_scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == icon)
+            .expect("inventory icon sprite");
+        assert_eq!(icon_sprite.dst, (12, 9));
+    }
+    let ground_scene = h.ui()[ground_viewport].renderer().scene().clone();
+    assert!(!ground_scene.lines.is_empty(), "iso grid lines present");
+    assert!(
+        ground_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 3 && sprite.src.id >= 101),
+        "real ground tile present"
+    );
+    assert!(
+        !ground_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(3, 100)),
+        "the pillow resource is not a ground tile"
+    );
+    h.render()
+        .save_png(&scratch.join("f4-item-preview.png"))
+        .expect("save f4-item-preview.png");
+
+    // 7. Tree tooltip: selected record's key details appear as a text tooltip
+    // (bevel tooltips are text-only and TreeView has no per-node hint).
+    let tree = h.app().project_tree;
+    let items_root = h.ui()[tree].find("table:items").expect("Items root");
+    h.send(Msg::Tree(TreeMsg::Expand(items_root)));
+    let tree = h.app().project_tree;
+    let items_root = h.ui()[tree].find("table:items").expect("Items root");
+    let first_item = h.ui()[tree]
+        .children(items_root)
+        .and_then(|children| children.first().copied())
+        .expect("first item row");
+    h.ui()[tree].select(Some(first_item));
+    h.send(Msg::Tree(TreeMsg::Selected(Some(first_item))));
+    if let Some(rect) = h.widget_rect(h.app().project_tree) {
+        h.pointer_move(Point::new(rect.x + 30, rect.y + 30));
+        h.run_timers_after(Duration::from_millis(700));
+    }
+    assert!(
+        h.ui().tooltip_text().is_some(),
+        "tree shows the selected record's tooltip details"
+    );
+    h.render()
+        .save_png(&scratch.join("f4-tooltip.png"))
+        .expect("save f4-tooltip.png");
+}
+
+#[test]
+fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g1-a") else {
+        eprintln!("skipping M4.6 G1 test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratchpad");
+
+    // 1. Picker preselection: current value selected, visible and centred
+    // before the dialog is first shown.
+    let (item_key, item_graphic) = project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items
+                .iter()
+                .find_map(|(key, record)| match record.get("graphic_id") {
+                    Some(Value::Int(graphic)) if *graphic > 300 => Some((key.clone(), *graphic)),
+                    _ => None,
+                })
+        })
+        .expect("an item with graphic > 300");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    let (picker_button, item_scroll) = {
+        let index = doc_index(&h, &item_doc);
+        let editor = h.app().documents[index]
+            .editor
+            .as_ref()
+            .expect("item editor");
+        (
+            *editor
+                .gfx_picker_buttons
+                .get(&FieldPath::new("graphic_id"))
+                .expect("graphic picker button"),
+            editor.scroll,
+        )
+    };
+    crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
+    h.render();
+    h.click_widget(picker_button);
+    h.render();
+    let picker_list = h.app().gfx_picker.as_ref().expect("picker open").list;
+    let picker_entries = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"));
+    let expected_row = picker_entries
+        .iter()
+        .position(|entry| i64::from(entry.id) == item_graphic)
+        .expect("current graphic in library");
+    assert_eq!(
+        h.ui()[picker_list].selection(),
+        Some(expected_row),
+        "picker highlights the field's current graphic"
+    );
+    assert!(
+        h.ui()[picker_list]
+            .item(expected_row)
+            .caption()
+            .starts_with(&format!("#{item_graphic}")),
+        "selected picker cell is #{item_graphic}"
+    );
+    let picker_rect = h.widget_rect(picker_list).expect("picker list visible");
+    let (cols, page, _bands) = crate::gfx_doc::icon_grid_geometry(
+        h.ui(),
+        picker_rect.width,
+        picker_rect.height,
+        picker_entries.len(),
+    );
+    let top = h.ui()[picker_list].top_row();
+    let band = expected_row / cols.max(1);
+    assert!(
+        band >= top && band < top + page,
+        "selected band {band} lies in visible bands {top}..{}",
+        top + page
+    );
+    assert!(
+        band <= top + page / 2 + 1,
+        "selected cell is centred (band {band}, top {top}, page {page})"
+    );
+    assert!(
+        h.has_focus(picker_list),
+        "picker grid has keyboard focus so the selection draws active"
+    );
+    save_app_screenshot(&mut h, "m46-g1-picker-preselect.png");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    h.render();
+    assert!(
+        h.app().gfx_picker.is_none(),
+        "Enter activates the focused grid selection and closes with OK"
+    );
+
+    // 2 & 3. Female Armor: animation action stays selected across many frames
+    // and the preview is anchored on the iso stage.
+    let armor_doc = DocKey::Gfx("gfx014".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
+    h.render();
+    let (armor_preview, armor_combo, armor_ground_id) = {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .expect("armor document");
+        assert_eq!(
+            gfx.kind,
+            crate::gfx_doc::GfxDocKind::Paperdoll(gfx_lib::SheetKind::Armor)
+        );
+        (gfx.preview, gfx.action_combo, gfx.iso_ground.map(|b| b.id))
+    };
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: armor_doc.clone(),
+        row: 1,
+    }));
+    for tick in 0..40 {
+        h.send(Msg::Gfx(GfxMsg::DocFrame {
+            doc: armor_doc.clone(),
+            since: Duration::from_millis(120),
+        }));
+        let action = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .character_action;
+        assert_eq!(
+            action,
+            eostudio_render::CharacterAction::Walk,
+            "animation tick {tick} keeps the chosen action"
+        );
+        assert_eq!(
+            h.ui()[armor_combo].selection(),
+            Some(1),
+            "animation tick {tick} keeps Walk selected"
+        );
+    }
+    {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        let entry_id = gfx.entries[gfx.selected.expect("selected entry")].id;
+        let frame = (gfx.clock.animate_passes() % 4) as u8;
+        let expected = crate::gfx_preview::paperdoll_scene(
+            &source,
+            gfx.iso_ground,
+            &gfx.file,
+            gfx_lib::SheetKind::Armor,
+            entry_id,
+            gfx.direction,
+            gfx.character_action,
+            frame,
+        );
+        assert_eq!(
+            h.ui()[armor_preview].renderer().scene(),
+            &expected,
+            "rendered preview is the Walk equipment scene"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: armor_doc.clone(),
+        row: 2,
+    }));
+    let armor_scene = h.ui()[armor_preview].renderer().scene().clone();
+    let ground = crate::iso_stage::ground_tile(&project, &source).expect("real ground tile");
+    assert_ne!(ground.id, crate::iso_stage::PILLOW_RESOURCE);
+    assert_eq!(
+        source.size(ground),
+        Some(crate::iso_stage::GROUND_TILE_SIZE)
+    );
+    assert_eq!(armor_ground_id, Some(ground.id));
+    assert!(!armor_scene.lines.is_empty(), "iso grid lines present");
+    assert!(
+        armor_scene.sprites.iter().any(|sprite| {
+            sprite.src == ground && sprite.dst == crate::iso_stage::stage_anchor(220, 200)
+        }),
+        "real ground tile sits on the centre tile"
+    );
+    assert_iso_fills_view(&armor_scene, &source, 220, 200, "Female Armor");
+    assert_character_on_centre_tile(
+        &armor_scene,
+        &source,
+        Some(ground),
+        220,
+        200,
+        CentreTileAnchor::Feet,
+        "Female Armor",
+    );
+    save_app_screenshot(&mut h, "m46-g1-female-armor.png");
+
+    // NPC sheet: iso backdrop, anchored NPC and stable action selection.
+    let npc_doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    h.render();
+    let (npc_list, npc_preview, npc_combo) = {
+        let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+            .gfx
+            .as_ref()
+            .expect("npc document");
+        (gfx.list, gfx.preview, gfx.action_combo)
+    };
+    // 5. Grid scroll: selecting a visible cell does not scroll; keyboard
+    // navigation scrolls only as far as needed.
+    let npc_count = h.app().documents[doc_index(&h, &npc_doc)]
+        .gfx
+        .as_ref()
+        .unwrap()
+        .visible
+        .len();
+    let list_rect = h.widget_rect(npc_list).expect("npc grid visible");
+    h.wheel_notches(
+        Point::new(
+            list_rect.x + list_rect.width / 2,
+            list_rect.y + list_rect.height / 2,
+        ),
+        -10.0,
+    );
+    h.render();
+    let scrolled_top = h.ui()[npc_list].top_row();
+    assert!(scrolled_top > 0, "wheel scrolled the grid");
+    let (cols, page, _) =
+        crate::gfx_doc::icon_grid_geometry(h.ui(), list_rect.width, list_rect.height, npc_count);
+    let click_point = Point::new(list_rect.x + 10, list_rect.y + 10);
+    h.click(click_point);
+    h.render();
+    assert_eq!(
+        h.ui()[npc_list].top_row(),
+        scrolled_top,
+        "clicking a visible cell must not scroll the grid"
+    );
+    assert_eq!(
+        h.ui()[npc_list].selection(),
+        Some(scrolled_top * cols),
+        "the clicked cell is in the top visible band"
+    );
+    for step in 0..page - 1 {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        h.render();
+        assert_eq!(
+            h.ui()[npc_list].top_row(),
+            scrolled_top,
+            "Down step {step} stays within the visible bands"
+        );
+    }
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    h.render();
+    assert_eq!(
+        h.ui()[npc_list].top_row(),
+        scrolled_top + 1,
+        "crossing the bottom edge scrolls just one band"
+    );
+
+    h.wheel_notches(Point::new(list_rect.x + 50, list_rect.y + 100), 20.0);
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: npc_doc.clone(),
+        row: 1,
+    }));
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 1,
+    }));
+    for _ in 0..20 {
+        h.send(Msg::Gfx(GfxMsg::DocFrame {
+            doc: npc_doc.clone(),
+            since: Duration::from_millis(120),
+        }));
+        let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert_eq!(gfx.npc_action, eostudio_render::NpcAction::Walk);
+        assert_eq!(h.ui()[npc_combo].selection(), Some(1));
+    }
+    {
+        let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        let entry_id = gfx.entries[gfx.selected.expect("npc selected")].id;
+        let frame = (gfx.clock.animate_passes() % 4) as u8;
+        let expected = eostudio_render::npc_sprites(
+            i64::from(entry_id),
+            gfx.direction,
+            eostudio_render::NpcAction::Walk,
+            frame,
+            crate::iso_stage::stage_anchor(220, 200),
+            None,
+            &source,
+        );
+        let scene = h.ui()[npc_preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "NPC preview uses iso stage");
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src == ground
+                && sprite.dst == crate::iso_stage::stage_anchor(220, 200))
+        );
+        for sprite in &expected {
+            assert!(
+                scene.sprites.contains(sprite),
+                "NPC anchored on centre tile"
+            );
+        }
+    }
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: npc_doc.clone(),
+        row: 4,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 0,
+    }));
+    h.render();
+    {
+        let scene = h.ui()[npc_preview].renderer().scene().clone();
+        assert_iso_fills_view(&scene, &source, 220, 200, "NPC sheet");
+        assert_character_on_centre_tile(
+            &scene,
+            &source,
+            Some(ground),
+            220,
+            200,
+            CentreTileAnchor::Feet,
+            "NPC sheet",
+        );
+    }
+    save_app_screenshot(&mut h, "m46-g1-npc-sheet.png");
+
+    // Effects also render over the iso stage.
+    let effect_doc = DocKey::Gfx("gfx024".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(effect_doc.clone())));
+    h.render();
+    let effect_preview = h.app().documents[doc_index(&h, &effect_doc)]
+        .gfx
+        .as_ref()
+        .unwrap()
+        .preview;
+    let effect_scene = h.ui()[effect_preview].renderer().scene().clone();
+    assert!(
+        !effect_scene.lines.is_empty(),
+        "effect preview uses iso stage"
+    );
+    assert!(
+        effect_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == ground)
+    );
+    assert_iso_fills_view(&effect_scene, &source, 220, 200, "Effects");
+
+    // 4. Spell Icons: renamed, first frame only in thumbnails, client cell
+    // preview with the client's hover frame switch.
+    assert_eq!(gfx_lib::default_library_name("gfx025"), Some("Spell Icons"));
+    let icon_doc = DocKey::Gfx("gfx025".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(icon_doc.clone())));
+    h.render();
+    let (icon_preview, icon_entry) = {
+        let gfx = h.app().documents[doc_index(&h, &icon_doc)]
+            .gfx
+            .as_ref()
+            .expect("icon document");
+        assert_eq!(gfx.kind, crate::gfx_doc::GfxDocKind::Icons);
+        (
+            gfx.preview,
+            gfx.entries[gfx.selected.expect("icon selected")].clone(),
+        )
+    };
+    let keyed = crate::gfx_preview::entry_keyed_image(&source, "gfx025", &icon_entry)
+        .expect("spell icon crop");
+    let icon_resource = icon_entry
+        .primary_resource("gfx025")
+        .expect("spell icon resource");
+    let raw_icon = source
+        .pixels(BitmapRef::new(25, icon_resource))
+        .expect("spell icon sheet");
+    assert_eq!((keyed.width, keyed.height), (34, 32));
+    if raw_icon.width > 34 {
+        assert_ne!(keyed.width, raw_icon.width, "thumbnail crops frame 0");
+    }
+    assert_eq!(
+        h.ui()[icon_preview].renderer().camera().zoom_percent(),
+        200,
+        "spell icon panel excerpt is shown at 2x nearest-neighbour"
+    );
+    let normal_scene = h.ui()[icon_preview].renderer().scene().clone();
+    let panel = normal_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src == BitmapRef::new(2, 162))
+        .expect("spell panel background excerpt");
+    let panel_rect = panel.src_rect.expect("cropped panel excerpt");
+    assert!(
+        panel_rect.x >= 0
+            && panel_rect.y >= 0
+            && panel_rect.right() <= 485
+            && panel_rect.bottom() <= 119,
+        "panel excerpt stays inside the client panel: {panel_rect:?}"
+    );
+    assert!(
+        normal_scene.clear.is_some_and(|clear| clear != [0, 0, 0]),
+        "panel excerpt margins use the panel background colour, not black"
+    );
+    assert!(normal_scene.sprites.iter().any(|sprite| {
+        sprite.src == BitmapRef::new(25, icon_resource)
+            && sprite.src_rect == Some(eostudio_render::IRect::new(0, 0, 34, 32))
+    }));
+    let preview_rect = h.widget_rect(icon_preview).expect("icon preview visible");
+    h.pointer_move(Point::new(
+        preview_rect.x + preview_rect.width / 2,
+        preview_rect.y + preview_rect.height / 2,
+    ));
+    h.render();
+    assert!(
+        h.app().documents[doc_index(&h, &icon_doc)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .preview_hovered,
+        "hovering the preview switches to the client's hover icon"
+    );
+    let hover_scene = h.ui()[icon_preview].renderer().scene().clone();
+    assert!(hover_scene.sprites.iter().any(|sprite| {
+        sprite.src == BitmapRef::new(25, icon_resource)
+            && sprite.src_rect == Some(eostudio_render::IRect::new(34, 0, 34, 32))
+    }));
+    assert!(hover_scene.sprites.iter().any(|sprite| {
+        sprite.src == BitmapRef::new(2, 127)
+            && sprite.src_rect == Some(eostudio_render::IRect::new(49, 442, 42, 36))
+    }));
+    save_app_screenshot(&mut h, "m46-g1-spell-icons.png");
+    h.pointer_leave();
+
+    // 7. Interface libraries: standalone images stay unkeyed and opaque.
+    let iface_doc = DocKey::Gfx("gfx002".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(iface_doc.clone())));
+    h.render();
+    let (iface_row, iface_id, iface_preview, iface_image_view, iface_images, iface_indices) = {
+        let gfx = h.app().documents[doc_index(&h, &iface_doc)]
+            .gfx
+            .as_ref()
+            .expect("interface document");
+        let row = gfx
+            .entries
+            .iter()
+            .position(|entry| entry.id == 125)
+            .expect("gfx002 resource 125");
+        (
+            row,
+            gfx.entries[row].id,
+            gfx.preview,
+            gfx.image_preview.expect("interface image preview"),
+            gfx.images.clone(),
+            gfx.image_indices.clone(),
+        )
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: iface_doc.clone(),
+        row: iface_row,
+    }));
+    h.render();
+    let raw_iface = source
+        .pixels(BitmapRef::new(2, iface_id))
+        .expect("gfx002 source bitmap");
+    assert!(
+        raw_iface
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0),
+        "gfx002 source has black pixels"
+    );
+    let thumb = iface_images
+        .get(*iface_indices.get(&iface_id).expect("thumbnail index"))
+        .expect("gfx002 thumbnail");
+    assert!(
+        thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "gfx002 thumbnail has no transparent pixels"
+    );
+    assert!(
+        thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0),
+        "gfx002 thumbnail draws source black opaque"
+    );
+    let full_spec = crate::gfx_preview::ImageSpec {
+        bitmap: BitmapRef::new(2, iface_id),
+        crop: None,
+        key_pixel: false,
+    };
+    let full = crate::gfx_preview::full_image(&full_spec, &source).expect("gfx002 full image");
+    assert!(
+        full.rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255)
+    );
+    assert!(!h.ui()[iface_preview].is_visible(), "scene viewport hidden");
+    let iface_image = h.ui()[iface_image_view]
+        .image()
+        .expect("interface preview image")
+        .clone();
+    assert_eq!(
+        (iface_image.width(), iface_image.height()),
+        (
+            crate::gfx_doc::GFX_PREVIEW_SIZE.0 as u32,
+            crate::gfx_doc::GFX_PREVIEW_SIZE.1 as u32
+        )
+    );
+    assert!(
+        iface_image
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "standalone interface preview is opaque black-backed"
+    );
+    save_app_screenshot(&mut h, "m46-g1-interface.png");
+}
+
+#[test]
+fn m46_g1_character_bodies_and_screenshot() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g1-bodies") else {
+        eprintln!("skipping M4.6 G1 bodies test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let ground = crate::iso_stage::ground_tile(&project, &source).expect("real ground tile");
+
+    // Tree caption shows the skin count.
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    h.send(Msg::Tree(TreeMsg::Expand(graphics_root)));
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    let children = h.ui()[tree]
+        .children(graphics_root)
+        .expect("Graphics children")
+        .to_vec();
+    let caption = children
+        .iter()
+        .find(|node| h.ui()[tree].key(**node) == Some("gfx:gfx008"))
+        .and_then(|node| h.ui()[tree].caption(*node))
+        .unwrap_or_default();
+    assert_eq!(
+        caption, "Character Bodies (7 skins)",
+        "tree caption: {caption}"
+    );
+
+    let doc_key = DocKey::Gfx("gfx008".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
+    h.render();
+    let (list, preview, combo, gender_combo, bodies_used_by) = {
+        let gfx = h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .expect("bodies document");
+        assert_eq!(gfx.kind, crate::gfx_doc::GfxDocKind::Bodies);
+        assert_eq!(gfx.body_skins, 7, "StandSheet height 406 / 58 = 7 skins");
+        assert_eq!(gfx.entries.len(), 7, "only existing skins are listed");
+        assert_eq!(
+            gfx.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
+            (0..7).collect::<Vec<_>>()
+        );
+        (
+            gfx.list,
+            gfx.preview,
+            gfx.action_combo,
+            gfx.gender_combo,
+            gfx.used_by,
+        )
+    };
+    assert!(
+        !h.ui()[bodies_used_by].is_visible(),
+        "Used by is hidden for character bodies"
+    );
+    assert_eq!(h.ui()[list].item(0).caption(), "Skin 0");
+    assert_eq!(h.ui()[list].item(6).caption(), "Skin 6");
+    let gender_rect = h
+        .widget_rect(gender_combo)
+        .expect("bodies gender combo visible");
+    assert!(
+        gender_rect.width >= 72 && gender_rect.x + gender_rect.width <= 1090,
+        "gender drop-down is fully inside the preview controls: {gender_rect:?}"
+    );
+
+    // Every action previews on the iso stage with its body sheet crop.
+    let actions = [
+        (0, eostudio_render::CharacterAction::Stand, 101u32, false),
+        (1, eostudio_render::CharacterAction::Walk, 102, false),
+        (2, eostudio_render::CharacterAction::Attack, 103, false),
+        (3, eostudio_render::CharacterAction::Cast, 104, false),
+        (4, eostudio_render::CharacterAction::SitChair, 105, false),
+        (5, eostudio_render::CharacterAction::SitFloor, 106, false),
+        (6, eostudio_render::CharacterAction::Ranged, 107, true),
+    ];
+    for (row, expected_action, body_resource, needs_frame) in actions {
+        h.send(Msg::Gfx(GfxMsg::DocAction {
+            doc: doc_key.clone(),
+            row,
+        }));
+        if needs_frame {
+            h.send(Msg::Gfx(GfxMsg::DocFrame {
+                doc: doc_key.clone(),
+                since: Duration::from_millis(120),
+            }));
+        }
+        let gfx = h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert_eq!(gfx.character_action, expected_action, "action row {row}");
+        assert_eq!(h.ui()[combo].selection(), Some(row));
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "action {row} uses iso stage");
+        assert!(scene.sprites.iter().any(|sprite| sprite.src == ground));
+        assert!(
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| { sprite.src == BitmapRef::new(8, body_resource) }),
+            "action {row} draws gfx008 body sheet {body_resource}"
+        );
+    }
+
+    // Direction and gender change the rendered body.
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: doc_key.clone(),
+        row: 0,
+    }));
+    let down_scene = h.ui()[preview].renderer().scene().clone();
+    h.send(Msg::Gfx(GfxMsg::DocDirection {
+        doc: doc_key.clone(),
+        direction: Direction::Left,
+    }));
+    let left_scene = h.ui()[preview].renderer().scene().clone();
+    assert_ne!(down_scene, left_scene, "back-facing body differs");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .direction,
+        Direction::Left
+    );
+    h.send(Msg::Gfx(GfxMsg::DocDirection {
+        doc: doc_key.clone(),
+        direction: Direction::Down,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocGender {
+        doc: doc_key.clone(),
+        male: true,
+    }));
+    assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+    assert!(
+        h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .male
+    );
+    let male_scene = h.ui()[preview].renderer().scene().clone();
+    assert_ne!(down_scene, male_scene, "male and female bodies differ");
+
+    // Kind skins (0.3.29K skins 8, 9, 11) include the kind layer from
+    // resource 109; older art has only rows 0..6.
+    for kind_skin in [8u32, 9, 11] {
+        let kind_scene = crate::gfx_preview::body_scene(
+            &source,
+            Some(ground),
+            kind_skin,
+            false,
+            Direction::Down,
+            eostudio_render::CharacterAction::Stand,
+            0,
+        );
+        assert!(
+            kind_scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
+            "kind skin {kind_skin} draws the kind sheet layer"
+        );
+    }
+    let normal_scene = crate::gfx_preview::body_scene(
+        &source,
+        Some(ground),
+        0,
+        false,
+        Direction::Down,
+        eostudio_render::CharacterAction::Stand,
+        0,
+    );
+    assert!(
+        !normal_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
+        "normal skins have no kind layer"
+    );
+
+    // Resources toggle keeps raw bitmaps reachable for resource actions.
+    h.send(Msg::Gfx(GfxMsg::DocResources {
+        doc: doc_key.clone(),
+        raw: true,
+    }));
+    h.render();
+    let (raw_entries, raw_selected_row) = {
+        let gfx = h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert!(gfx.resources_mode);
+        assert_eq!(gfx.entries.len(), project.gfx_ids("gfx008").len());
+        assert!(gfx.entries.iter().any(|entry| entry.id == 101));
+        (
+            gfx.entries.clone(),
+            gfx.entries
+                .iter()
+                .position(|entry| entry.id == 101)
+                .expect("raw resource 101"),
+        )
+    };
+    assert_eq!(
+        raw_entries[raw_selected_row].primary_resource("gfx008"),
+        Some(101)
+    );
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc_key.clone(),
+        row: raw_selected_row,
+    }));
+    let raw_scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        raw_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(8, 101)),
+        "raw resource selection previews the bitmap"
+    );
+    let export_path = _temp.path.join("gfx008-101.png");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc_key.clone(),
+        action: crate::msg::GfxResourceAction::Export,
+    }));
+    h.send(Msg::Gfx(GfxMsg::PathChanged(
+        export_path.to_string_lossy().into_owned(),
+    )));
+    h.send(Msg::Gfx(GfxMsg::PathResult(bevel::ModalResult::Ok)));
+    assert!(export_path.exists(), "resource export works from raw view");
+    h.send(Msg::Gfx(GfxMsg::DocResources {
+        doc: doc_key.clone(),
+        raw: false,
+    }));
+    h.render();
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .entries
+            .len(),
+        7
+    );
+
+    // Screenshot with a skin selected and a non-default action/gender.
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc_key.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: doc_key.clone(),
+        row: 2,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocGender {
+        doc: doc_key.clone(),
+        male: true,
+    }));
+    h.render();
+    let bodies_scene = h.ui()[preview].renderer().scene().clone();
+    assert_iso_fills_view(&bodies_scene, &source, 220, 200, "Character Bodies");
+    assert_character_on_centre_tile(
+        &bodies_scene,
+        &source,
+        Some(ground),
+        220,
+        200,
+        CentreTileAnchor::Feet,
+        "Character Bodies",
+    );
+    save_app_screenshot(&mut h, "m46-g1-bodies.png");
+}
+
+#[test]
+fn m46_g2_usage_records_links_and_screenshots() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g2-usage") else {
+        eprintln!("skipping M4.6 G2 usage test: test data is missing");
+        return;
+    };
+
+    // Every gendered paperdoll pair lists the same equipment item for its doll graphic.
+    let pairs = [
+        ("Boots", "gfx011", "gfx012"),
+        ("Armor", "gfx013", "gfx014"),
+        ("Hat", "gfx015", "gfx016"),
+        ("Weapon", "gfx017", "gfx018"),
+        ("Shield", "gfx019", "gfx020"),
+    ];
+    let mut armor_item = None;
+    for (slot, male, female) in pairs {
+        let (key, name, value) = g2_find_item_with_type(&project, slot)
+            .unwrap_or_else(|| panic!("test data has a {slot} item with a doll graphic"));
+        for file in [male, female] {
+            let usage = crate::gfx_doc::records_using(&project, file, value as u32);
+            assert!(
+                usage.iter().any(|entry| entry.table == "items"
+                    && entry.key == key
+                    && entry.name == name
+                    && entry.position.is_none()),
+                "{slot} {name} ({key}) spec1 {value} is missing from {file}: {usage:?}"
+            );
+            assert!(
+                usage
+                    .iter()
+                    .all(|entry| entry.name != key.as_str() || entry.name == name),
+                "usage names must not append raw keys: {usage:?}"
+            );
+        }
+        if slot == "Armor" {
+            armor_item = Some((key, name, value));
+        }
+    }
+    let (armor_key, armor_name, armor_value) = armor_item.expect("armour item");
+
+    // Non-actor equipment types store a doll graphic in the server player record
+    // but never draw an actor layer (`K/Sys_players.cpp:542-549`).
+    for slot in [
+        "Gloves",
+        "Accessory",
+        "Belt",
+        "Necklace",
+        "Ring",
+        "Armlet",
+        "Bracer",
+    ] {
+        if let Some((key, name, value)) = g2_find_item_with_type(&project, slot) {
+            for (_, male, female) in pairs {
+                for file in [male, female] {
+                    let usage = crate::gfx_doc::records_using(&project, file, value as u32);
+                    assert!(
+                        !usage.iter().any(|entry| entry.key == key),
+                        "{slot} {name} must not be listed under {file}: {usage:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Hair is character data (`hair_style`), not any item's doll graphic.
+    for file in ["gfx009", "gfx010"] {
+        let ids = project.gfx_ids(file);
+        let mut max_id = 0u32;
+        for resource in ids {
+            if let Some(id) = gfx_lib::entry_id_for_resource(file, resource) {
+                max_id = max_id.max(id);
+            }
+        }
+        for value in 1..=max_id {
+            let usage = crate::gfx_doc::records_using(&project, file, value);
+            assert!(
+                usage.is_empty(),
+                "{file} #{value} is used by characters, not records: {usage:?}"
+            );
+        }
+    }
+
+    // NPC graphics, item icons/ground and spell icons/effects.
+    let (npc_key, npc_name, npc_graphic) =
+        g2_find_npc_with_graphic(&project).expect("an NPC with a graphic");
+    let usage = crate::gfx_doc::records_using(&project, "gfx021", npc_graphic as u32);
+    assert!(
+        usage
+            .iter()
+            .any(|entry| entry.table == "npcs" && entry.key == npc_key && entry.name == npc_name),
+        "NPC {npc_name} graphic {npc_graphic} in gfx021: {usage:?}"
+    );
+
+    let (item_key, item_name, item_graphic) =
+        g2_find_item_with_graphic(&project).expect("an item with a graphic");
+    let usage = crate::gfx_doc::records_using(&project, "gfx023", item_graphic as u32);
+    assert!(
+        usage.iter().any(|entry| entry.table == "items"
+            && entry.key == item_key
+            && entry.name == item_name),
+        "item {item_name} graphic {item_graphic} in gfx023: {usage:?}"
+    );
+
+    let (spell_key, spell_name, icon, effect) =
+        g2_find_spell_with_graphics(&project).expect("a spell with icon and effect");
+    let usage = crate::gfx_doc::records_using(&project, "gfx025", icon as u32);
+    assert!(
+        usage.iter().any(|entry| entry.table == "spells"
+            && entry.key == spell_key
+            && entry.name == spell_name),
+        "spell {spell_name} icon {icon} in gfx025: {usage:?}"
+    );
+    let usage = crate::gfx_doc::records_using(&project, "gfx024", effect as u32);
+    assert!(
+        usage.iter().any(|entry| entry.table == "spells"
+            && entry.key == spell_key
+            && entry.name == spell_name),
+        "spell {spell_name} effect {effect} in gfx024: {usage:?}"
+    );
+
+    // Female Armor document: the armour item's doll graphic is a real link,
+    // styled like a reference field (16x16 icon + name, no raw key).
+    let armor_doc = DocKey::Gfx("gfx014".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
+    h.render();
+    let armor_row = {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .expect("female armor document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == armor_value as u32)
+            .expect("armour doll graphic sheet is present")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: armor_doc.clone(),
+        row: armor_row,
+    }));
+    h.render();
+    let (used_by, link_handles, link_icons) = {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .expect("female armor document");
+        (
+            gfx.used_by,
+            gfx.usage_links.clone(),
+            gfx.usage_link_icons
+                .iter()
+                .map(|(_, key)| key.clone())
+                .collect::<Vec<ThumbKey>>(),
+        )
+    };
+    let link_captions: Vec<String> = link_handles
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        h.ui()[used_by].is_visible(),
+        "Used by panel is visible for armor"
+    );
+    assert!(
+        link_captions.iter().any(|caption| caption == &armor_name),
+        "armor item {armor_name} is a Used by link: {link_captions:?}"
+    );
+    assert!(
+        link_captions
+            .iter()
+            .all(|caption| !caption.contains(armor_key.as_str())),
+        "Used by links show names, not raw keys: {link_captions:?}"
+    );
+    assert!(
+        link_icons.len() == link_captions.len(),
+        "every record link has a 16x16 thumbnail key"
+    );
+    g2_wait_usage_icons(&mut h, &link_icons);
+    h.render();
+    save_app_screenshot(&mut h, "m46-g2-female-armor-usedby.png");
+
+    // Clicking the armour link opens its record editor.
+    let armor_link = link_handles
+        .iter()
+        .zip(link_captions.iter())
+        .find_map(|(link, caption)| (caption == &armor_name).then_some(*link))
+        .expect("armour item link handle");
+    h.click_widget(armor_link);
+    h.render();
+    assert!(
+        h.app().documents.iter().any(|document| {
+            document.key
+                == DocKey::Record {
+                    table: "items".to_owned(),
+                    key: armor_key.clone(),
+                }
+        }),
+        "clicking the Used by link opens the item editor"
+    );
+
+    // Smart picker Used by area: same real links with icons.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: armor_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: item_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    h.render();
+    let (picker_link_handles, picker_icons) = {
+        let picker = h
+            .app()
+            .gfx_picker
+            .as_ref()
+            .expect("doll graphic picker open");
+        (
+            picker.usage_links.clone(),
+            picker
+                .used_link_icons
+                .iter()
+                .map(|(_, key)| key.clone())
+                .collect::<Vec<ThumbKey>>(),
+        )
+    };
+    let picker_links: Vec<String> = picker_link_handles
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        picker_links.iter().any(|caption| caption == &armor_name),
+        "picker Used by lists the armour item link: {picker_links:?}"
+    );
+    assert!(
+        picker_links
+            .iter()
+            .all(|caption| !caption.contains(armor_key.as_str())),
+        "picker Used by links show names, not raw keys: {picker_links:?}"
+    );
+    g2_wait_usage_icons(&mut h, &picker_icons);
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    save_app_screenshot(&mut h, "m46-g2-picker-usedby.png");
+
+    // The dialog fits smaller windows and resizing keeps the grid flexible
+    // while the fixed Used-by list and buttons stay inside the client rect.
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+    assert!(h.app().gfx_picker.is_none());
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 640, 480);
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: item_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    let (small_picker_form, small_list_height, picker_rect, owner_rect) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        let list = h.widget_rect(picker.list).expect("picker grid visible");
+        let picker_rect = h.form_rect(picker.form).expect("picker dialog rect");
+        let owner_rect = h.form_rect(main_form).expect("main window rect");
+        (picker.form, list.height, picker_rect, owner_rect)
+    };
+    assert!(
+        picker_rect.x >= owner_rect.x
+            && picker_rect.y >= owner_rect.y
+            && picker_rect.right() <= owner_rect.right()
+            && picker_rect.bottom() <= owner_rect.bottom(),
+        "picker {picker_rect:?} fits inside the smaller main window {owner_rect:?}"
+    );
+    assert!(
+        small_list_height > 0 && small_list_height < 345,
+        "grid shrinks to stay the flexible area: {small_list_height}"
+    );
+    let picker_width = picker_rect.width;
+    h.ui().set_form_size(small_picker_form, picker_width, 340);
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    let resized_list_height = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        h.widget_rect(picker.list)
+            .expect("picker grid visible")
+            .height
+    };
+    assert!(
+        resized_list_height > 0 && resized_list_height < small_list_height,
+        "resizing the dialog gives the grid the extra/freed height: {resized_list_height} vs {small_list_height}"
+    );
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+    h.ui().set_form_size(main_form, 1100, 720);
+    h.render();
+}
+
+#[test]
+fn m46_g2_map_usage_index_cache_links_and_screenshot() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g2-maps") else {
+        eprintln!("skipping M4.6 G2 map usage test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+
+    // Full index build time on the real maps (target < 200 ms).
+    let start = Instant::now();
+    let index = MapUsageIndex::build(&project);
+    let build_time = start.elapsed();
+    eprintln!(
+        "M4.6 G2 map usage index: {} resources from {} maps in {:.1} ms",
+        index.resource_count(),
+        project.maps.len(),
+        build_time.as_secs_f64() * 1000.0
+    );
+    assert!(
+        build_time < Duration::from_millis(200),
+        "map usage index build took {build_time:?}, target < 200 ms"
+    );
+
+    // Cached per project revision.
+    let mut cache = MapUsageCache::new();
+    assert!(!cache.is_built());
+    let _ = cache.get(&project);
+    assert!(cache.is_built());
+    assert!(cache.is_cached_for(&project));
+    let cached_start = Instant::now();
+    let _ = cache.get(&project);
+    let cached_time = cached_start.elapsed();
+    assert!(
+        cached_time < Duration::from_millis(1),
+        "cached lookup is immediate: {cached_time:?}"
+    );
+    let mut changed = (*project).clone();
+    let first_map_key = changed.maps.keys().next().cloned().expect("a map");
+    let revision = changed.revision();
+    assert!(changed.map_mut(&first_map_key).is_some());
+    assert!(changed.revision() > revision, "map_mut bumps the revision");
+    assert!(!cache.is_cached_for(&changed));
+    let _ = cache.get(&changed);
+    assert!(cache.is_cached_for(&changed));
+
+    // Independent check of one gfx003 Map Tiles resource: first row-major
+    // occurrence per map, sorted by map key. Skip fill tiles so the check only
+    // scans explicit layer entries.
+    let tile_resource = (1..=900u32)
+        .find(|resource| {
+            let usage = index.usage("gfx003", *resource);
+            usage.len() >= 2
+                && source.size(BitmapRef::new(3, *resource)) == Some((64, 32))
+                && usage.iter().all(|entry| {
+                    project.maps[&entry.map].header.fill_tile + 100 != *resource as i32
+                })
+        })
+        .expect("a gfx003 tile used by several maps");
+    let expected = g2_expected_map_usage(&project, "gfx003", tile_resource);
+    let indexed: Vec<(Key, String, i32, i32)> = index
+        .usage("gfx003", tile_resource)
+        .iter()
+        .map(|entry| (entry.map.clone(), entry.name.clone(), entry.x, entry.y))
+        .collect();
+    assert_eq!(
+        indexed, expected,
+        "gfx003 #{tile_resource} map usage is the first row-major tile per map"
+    );
+    assert!(expected.len() >= 2);
+    let (expected_map, expected_name, expected_x, expected_y) = expected[0].clone();
+    assert_eq!(expected_name, g2_map_name(&project, &expected_map));
+
+    // Also verify a gfx004 object resource and every map layer library family.
+    let object_resource =
+        g2_index_usage_first(&project, &index, "gfx004").expect("a used gfx004 resource");
+    let object_expected = g2_expected_map_usage(&project, "gfx004", object_resource);
+    let object_indexed: Vec<(Key, String, i32, i32)> = index
+        .usage("gfx004", object_resource)
+        .iter()
+        .map(|entry| (entry.map.clone(), entry.name.clone(), entry.x, entry.y))
+        .collect();
+    assert_eq!(object_indexed, object_expected);
+    for file in ["gfx003", "gfx004", "gfx005", "gfx006", "gfx007", "gfx022"] {
+        assert!(
+            g2_index_usage_first(&project, &index, file).is_some(),
+            "{file} has map layer usages"
+        );
+    }
+
+    // Fill tiles: a map's header fill tile counts at its first ground cell.
+    let fill_map = {
+        let mut keys: Vec<&Key> = project.maps.keys().collect();
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        keys.into_iter().find(|key| {
+            let map = &project.maps[*key];
+            map.header.fill_tile >= 1
+                && map.graphic_layers[0]
+                    .rows
+                    .iter()
+                    .all(|row| row.y != 0 || row.tiles.iter().all(|tile| tile.x != 0))
+        })
+    };
+    if let Some(fill_key) = fill_map {
+        let fill_resource = (project.maps[fill_key].header.fill_tile + 100) as u32;
+        let usage = index.usage("gfx003", fill_resource);
+        assert!(
+            usage
+                .iter()
+                .any(|entry| &entry.map == fill_key && entry.x == 0 && entry.y == 0),
+            "fill tile of {} maps to ground (0,0): {usage:?}",
+            project.maps[fill_key].header.name
+        );
+    }
+
+    // Open Map Tiles, select the used tile, save the screenshot, and follow its
+    // first map link: the map document opens centred on and selecting the tile.
+    let tile_doc = DocKey::Gfx("gfx003".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
+    h.render();
+    let tile_row = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == tile_resource)
+            .expect("tile resource row")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: tile_doc.clone(),
+        row: tile_row,
+    }));
+    h.render();
+    {
+        let preview = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document")
+            .preview;
+        let scene = h.ui()[preview].renderer().scene();
+        let tile_bitmap = BitmapRef::new(3, tile_resource);
+        assert!(
+            scene.sprites.len() > 1,
+            "selected Map Tile is tiled across the iso preview"
+        );
+        assert!(
+            scene.sprites.iter().all(|sprite| sprite.src == tile_bitmap),
+            "every preview tile is the selected resource"
+        );
+        assert!(
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.dst == crate::iso_stage::stage_anchor(220, 200)),
+            "one copy sits on the centre tile"
+        );
+        assert!(!scene.lines.is_empty(), "iso grid lines overlay the tiles");
+    }
+    let (map_link, map_link_handles, map_icons) = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        let link = *gfx.usage_links.first().expect("map usage link");
+        (
+            link,
+            gfx.usage_links.clone(),
+            gfx.usage_link_icons
+                .iter()
+                .map(|(_, key)| key.clone())
+                .collect::<Vec<ThumbKey>>(),
+        )
+    };
+    let map_captions: Vec<String> = map_link_handles
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    let expected_caption = format!("{expected_name} ({expected_x}, {expected_y})");
+    assert_eq!(
+        map_captions.first().map(String::as_str),
+        Some(expected_caption.as_str()),
+        "first map link caption shows name and first tile: {map_captions:?}"
+    );
+    assert!(
+        map_captions
+            .iter()
+            .all(|caption| !caption.contains(expected_map.as_str())
+                || expected_name.contains(expected_map.as_str())),
+        "map links show names, not raw map keys: {map_captions:?}"
+    );
+    let _ = map_icons;
+    h.render();
+    save_app_screenshot(&mut h, "m46-g2-tile-maps.png");
+
+    h.click_widget(map_link);
+    h.render();
+    let map_doc_key = DocKey::Map(expected_map.clone());
+    let map_document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == map_doc_key)
+        .and_then(|document| document.map.as_ref())
+        .expect("map link opens the map document");
+    assert_eq!(
+        map_document.center,
+        (expected_x, expected_y),
+        "map opens centred on the tile from the usage link"
+    );
+    assert_eq!(
+        map_document.highlight,
+        Some((expected_x, expected_y)),
+        "the tile is highlighted/selected on open"
+    );
+
+    // Animated 256x32 tile sheets draw the current map tile frame quarter and
+    // animate through the four frames.
+    let animated_resource = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|resource| source.size(BitmapRef::new(3, *resource)) == Some((256, 32)))
+        .expect("an animated 4-frame gfx003 tile sheet");
+    h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
+    h.render();
+    let animated_row = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == animated_resource)
+            .expect("animated tile row")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: tile_doc.clone(),
+        row: animated_row,
+    }));
+    h.render();
+    let preview = h.app().documents[doc_index(&h, &tile_doc)]
+        .gfx
+        .as_ref()
+        .expect("map tiles document")
+        .preview;
+    let animated_bitmap = BitmapRef::new(3, animated_resource);
+    let frame0 = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        frame0.sprites.len() > 1
+            && frame0
+                .sprites
+                .iter()
+                .all(|sprite| sprite.src == animated_bitmap
+                    && sprite.src_rect == Some(eostudio_render::IRect::new(0, 0, 64, 32))),
+        "animated tile frame 0 is the first 64x32 quarter tiled on the grid"
+    );
+    assert!(
+        h.ui()[preview].is_animating(),
+        "animated tile preview runs its frame clock"
+    );
+    h.send(Msg::Gfx(GfxMsg::DocFrame {
+        doc: tile_doc.clone(),
+        since: Duration::from_millis(600),
+    }));
+    h.render();
+    let frame1 = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        frame1
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src == animated_bitmap
+                && sprite.src_rect == Some(eostudio_render::IRect::new(64, 0, 64, 32))),
+        "600 ms advances the tile sheet to its second quarter"
+    );
+    assert_ne!(frame0, frame1);
+
+    // Other map libraries draw the selected graphic on the iso stage at the
+    // map renderer's centre-tile anchor for that layer.
+    let anchor = crate::iso_stage::stage_anchor(220, 200);
+    for (file, gfx_num) in [
+        ("gfx004", 4u16),
+        ("gfx005", 5),
+        ("gfx006", 6),
+        ("gfx007", 7),
+        ("gfx022", 22),
+    ] {
+        let doc = DocKey::Gfx(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        h.render();
+        let row = {
+            let gfx = h.app().documents[doc_index(&h, &doc)]
+                .gfx
+                .as_ref()
+                .expect("map layer document");
+            gfx.visible
+                .iter()
+                .position(|index| {
+                    let entry = &gfx.entries[*index];
+                    !crate::gfx_preview::entry_is_plain_bitmap(&source, file, entry)
+                        && source.size(BitmapRef::new(gfx_num, entry.id)).is_some_and(
+                            |(width, height)| {
+                                (8..=512).contains(&width) && (8..=512).contains(&height)
+                            },
+                        )
+                })
+                .expect("map layer entry with a bitmap")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row,
+        }));
+        h.render();
+        let (entry_id, preview, iso_ground) = {
+            let gfx = h.app().documents[doc_index(&h, &doc)]
+                .gfx
+                .as_ref()
+                .expect("map layer document");
+            (
+                gfx.entries[gfx.selected.expect("selected map layer entry")].id,
+                gfx.preview,
+                gfx.iso_ground,
+            )
+        };
+        let bitmap = BitmapRef::new(gfx_num, entry_id);
+        let (width, height) = source.size(bitmap).expect("selected bitmap size");
+        let expected_dst = match file {
+            "gfx004" | "gfx005" => (
+                anchor.0 + 30 - width as i32 / 2,
+                anchor.1 + 30 - height as i32,
+            ),
+            "gfx006" => (anchor.0, anchor.1 + 31 - height as i32),
+            "gfx007" => (anchor.0, anchor.1 - 64),
+            "gfx022" => (anchor.0 - 24, anchor.1 - 12),
+            _ => unreachable!(),
+        };
+        assert!(iso_ground.is_some(), "{file} preview has an iso ground");
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "{file} preview draws the iso grid");
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == bitmap)
+            .unwrap_or_else(|| panic!("{file} preview draws the selected graphic"));
+        assert_eq!(sprite.dst, expected_dst, "{file} anchor");
+        let expected_blend = if file == "gfx022" {
+            Blend::Alpha(48)
+        } else {
+            Blend::Keyed
+        };
+        assert_eq!(sprite.blend, expected_blend, "{file} blend");
+    }
+}
+
+#[test]
+fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w4_ancient_wraith: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_w4_ancient_wraith: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-w4-wraith");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let wraith_key =
+        m46_npc_with_graphic(&initial_project, 171).expect("Ancient Wraith graphic 171");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+        let _ = h.render();
+    }
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let doc = m47_v1_open_record(&mut h, "npcs", &wraith_key);
+    let _ = h.render();
+    let _ = h.render();
+
+    // Stand frame is faithfully blank: the gfx021 sprite is all black and keyed out.
+    let viewport = {
+        let editor = w2_editor(&h, &doc);
+        let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
+            panic!("NPC preview");
+        };
+        assert_eq!(preview.state.borrow().graphic, 171);
+        preview.viewport
+    };
+    let visible_npc_pixels = |h: &mut Harness<App>,
+                              viewport: bevel::Handle<
+        bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>,
+    >| {
+        let scene = h.ui()[viewport].renderer().scene();
+        let mut visible = 0usize;
+        for sprite in scene.sprites.iter().filter(|sprite| sprite.src.gfx == 21) {
+            if let Some(image) = source.pixels(sprite.src) {
+                visible += image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+                    .count();
+            }
+        }
+        visible
+    };
+    assert_eq!(
+        visible_npc_pixels(&mut h, viewport),
+        0,
+        "Ancient Wraith stand frame is intentionally blank"
+    );
+
+    // Action = Attack draws its visible attack frames (base + 12..), not blank.
+    h.send(Msg::Preview(PreviewMsg::NpcAction {
+        doc: doc.clone(),
+        action: eostudio_render::NpcAction::Attack,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        visible_npc_pixels(&mut h, viewport) > 0,
+        "Ancient Wraith attack preview draws visible art"
+    );
+    let attack_scene = h.ui()[viewport].renderer().scene().clone();
+    assert!(
+        attack_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 21 && (6913..=6918).contains(&sprite.src.id)),
+        "attack preview uses an attack-frame gfx021 resource: {:?}",
+        attack_scene
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src.gfx == 21)
+            .map(|sprite| sprite.src.id)
+            .collect::<Vec<_>>()
+    );
+
+    // The inline graphic thumbnail falls back to the first non-blank frame of
+    // the same NPC instead of showing an empty transparent button image.
+    let editor = w2_editor(&h, &doc);
+    let gfx = editor
+        .gfx_fields
+        .get(&FieldPath::new("graphic_id"))
+        .expect("NPC graphic field");
+    let thumbnail = crate::editor::record::graphic_field_thumbnail(&source, &gfx.gfx_file, 171)
+        .expect("Ancient Wraith fallback thumbnail");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&thumbnail),
+        "fallback thumbnail has visible opaque pixels"
+    );
+}

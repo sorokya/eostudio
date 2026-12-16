@@ -1,10 +1,10 @@
 //! The EO Studio application state and message loop.
 
+#[cfg(test)]
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
 
 use bevel::{
     Application, Bevel, CommandBarStyle, DockHost, DockLayout, DockPanel, Edit, Font, FormId,
@@ -2907,21 +2907,19 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
 }
 
 #[cfg(test)]
-static TEST_STARTUP_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+thread_local! {
+    /// Per-thread startup path so app tests in parallel each open their own project.
+    static TEST_STARTUP_PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
 
 #[cfg(test)]
 pub(crate) fn set_startup_path_for_test(path: Option<PathBuf>) {
-    if let Ok(mut guard) = TEST_STARTUP_PATH.lock() {
-        *guard = path;
-    }
+    TEST_STARTUP_PATH.with(|slot| *slot.borrow_mut() = path);
 }
 
 #[cfg(test)]
 fn startup_path() -> Option<PathBuf> {
-    TEST_STARTUP_PATH
-        .lock()
-        .ok()
-        .and_then(|mut guard| guard.take())
+    TEST_STARTUP_PATH.with(|slot| slot.borrow_mut().take())
 }
 
 #[cfg(not(test))]
