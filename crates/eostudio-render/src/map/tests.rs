@@ -685,6 +685,13 @@ fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
         .map(|sprite| sprite.dst)
         .collect();
     assert_eq!(chest_markers, vec![tile_to_view((0, 0), item_tile)]);
+    // Every stacked entry is off the centre tile.
+    for count in [2usize, 3, 6, 8] {
+        assert!(
+            stack_offsets(count).iter().all(|&offset| offset != (0, 0)),
+            "count {count}: stacked leaves never sit on the centre tile"
+        );
+    }
     // One thin connector line per leafed entry: 3 spawns + 2 items.
     assert_eq!(scene.lines.len(), 5, "one connector line per leaf");
     let origin = tile_to_view((0, 0), stack_tile);
@@ -694,10 +701,10 @@ fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
         assert!(
             scene.lines.iter().any(|line| {
                 line.start == center
-                    && line.end == (center.0 + offset.0, center.1 + offset.1)
+                    && line.end == (origin.0 + offset.0 + 31, origin.1 + offset.1 + 40)
                     && line.alpha > 0
             }),
-            "spawn leaf {position} has a connector line to the tile centre"
+            "spawn leaf {position} has a connector line to its feet"
         );
     }
     let item_origin = tile_to_view((0, 0), item_tile);

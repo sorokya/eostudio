@@ -878,11 +878,13 @@ struct MapSceneHooks<'a> {
     animate: bool,
     show_npcs: bool,
     show_items: bool,
+    show_editor_overlays: bool,
     source: &'a dyn BitmapSource,
     badges_drawn: HashSet<(i32, i32)>,
 }
 
 impl<'a> MapSceneHooks<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         project: &'a Project,
         map: &'a ProjectMap,
@@ -890,6 +892,7 @@ impl<'a> MapSceneHooks<'a> {
         animate: bool,
         show_npcs: bool,
         show_items: bool,
+        show_editor_overlays: bool,
         source: &'a dyn BitmapSource,
     ) -> Self {
         let mut spawns_by_tile: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
@@ -915,6 +918,7 @@ impl<'a> MapSceneHooks<'a> {
             animate,
             show_npcs,
             show_items,
+            show_editor_overlays,
             source,
             badges_drawn: HashSet::new(),
         }
@@ -941,7 +945,10 @@ impl<'a> MapSceneHooks<'a> {
         count: usize,
         scene: &mut Scene,
     ) {
-        if count <= STACK_BADGE_THRESHOLD || !self.badges_drawn.insert(tile) {
+        if !self.show_editor_overlays
+            || count <= STACK_BADGE_THRESHOLD
+            || !self.badges_drawn.insert(tile)
+        {
             return;
         }
         // The badge sits just above-right of the tile diamond.
@@ -1045,8 +1052,16 @@ pub(crate) fn build_scene_for_camera(
         view_w + 4,
         view_h + 4,
     );
-    let mut hooks =
-        MapSceneHooks::new(project, map, *clock, animate, show_npcs, show_items, source);
+    let mut hooks = MapSceneHooks::new(
+        project,
+        map,
+        *clock,
+        animate,
+        show_npcs,
+        show_items,
+        options.show_editor_overlays,
+        source,
+    );
     let mut scene = map_scene(map, view, clock, source, options, &mut hooks);
     if let Some(tile) = highlight {
         let center = options

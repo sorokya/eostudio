@@ -145,23 +145,40 @@ pub fn stack_badge_ref(count: usize) -> BitmapRef {
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
 }
 
+/// Eight leaf positions around one tile in view-space pixels, clockwise from
+/// the top. They are the eight neighbouring tile centres widened just enough
+/// that a standing NPC's feet clear the centre tile, its marker and the other
+/// leaves. A single entry stays on the tile anchor; two or more leaves use an
+/// evenly spaced subset of these slots, and further entries use outer rings.
+const LEAF_RING_OFFSETS: [(i32, i32); 8] = [
+    (0, -72),
+    (48, -36),
+    (96, 0),
+    (48, 36),
+    (0, 72),
+    (-48, 36),
+    (-96, 0),
+    (-48, -36),
+];
+
 /// Deterministic non-overlapping leaf offset for entry `index` of `count`
 /// stacked entries on one tile. One entry stays on the tile anchor; two or
-/// more leaf evenly around it in an iso ellipse, starting at the top and going
-/// clockwise. The ring grows with the count so actor and item sprites stay
-/// readable around the single tile marker.
+/// more leaf evenly around it, never on the centre tile. Up to eight leaves
+/// use the neighbouring ring, then a second ring further out.
 pub fn stack_offset(index: usize, count: usize) -> (i32, i32) {
     if count <= 1 || index >= count {
         return (0, 0);
     }
-    let count_f = count as f64;
-    let radius_x = 26.0 + count_f * 8.0;
-    let radius_y = radius_x / 2.0;
-    let angle = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (index as f64) / count_f;
-    (
-        (angle.cos() * radius_x).round() as i32,
-        (angle.sin() * radius_y).round() as i32,
-    )
+    let ring = index / 8;
+    let first = ring * 8;
+    let ring_count = (count - first).min(8);
+    let local = index - first;
+    // Spread a partial ring evenly over the eight slots; rounding to the
+    // nearest slot keeps opposite sides balanced for even counts.
+    let slot = ((local * 8 + ring_count / 2) / ring_count).min(7);
+    let (x, y) = LEAF_RING_OFFSETS[slot];
+    let scale = 1 + ring as i32;
+    (x * scale, y * scale)
 }
 
 /// All stack offsets for `count` entries, in deterministic index order.
@@ -1282,12 +1299,14 @@ fn push_editor_overlays(
             } else {
                 [216, 255, 196]
             };
-            scene.lines.push(Line::new(
-                center,
-                (center.0 + offset.0, center.1 + offset.1),
-                color,
-                220,
-            ));
+            // Ground items sit at the shifted tile centre; NPCs are anchored
+            // at their feet (tile origin + (31, 40)).
+            let end = if is_item {
+                (center.0 + offset.0, center.1 + offset.1)
+            } else {
+                (origin.0 + offset.0 + 31, origin.1 + offset.1 + 40)
+            };
+            scene.lines.push(Line::new(center, end, color, 220));
         }
     }
     // Deterministic order: traversal order (y, x), then marker kind.

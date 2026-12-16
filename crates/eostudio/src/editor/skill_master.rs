@@ -530,8 +530,11 @@ fn hidden_detail_field(field: &Field) -> bool {
 }
 
 /// Sizes the six skills columns from their header captions and cell text
-/// (including the reference icon and drop button), then gives the Spell
-/// column all remaining width so no header clips at narrow window sizes.
+/// (including the reference icon and drop button). The Spell column never
+/// shrinks below about twelve characters; the smaller numeric/class columns
+/// stay compact, and Spell takes any spare width. If all columns cannot fit,
+/// the grid keeps the full Requires text visible and scrolls horizontally for
+/// the final count column.
 fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32) {
     if ui[grid].columns().len() != 6 {
         return;
@@ -543,6 +546,8 @@ fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32)
         .collect();
     let rows = ui[grid].rows();
     let mut widths = [0i32; 6];
+    let mut widest_spell_text = 0;
+    let mut widest_spell_chars = 0usize;
     for (col, caption) in captions.iter().enumerate() {
         // Header text is inset 6 px left and 7 px right in the theme; add 1
         // px so the ellipsize measurement never drops a trailing glyph.
@@ -553,19 +558,34 @@ fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32)
             if text.is_empty() {
                 continue;
             }
+            let text_width = ui.text_size(&text, false).width;
+            if col == 0 && text_width >= widest_spell_text {
+                widest_spell_text = text_width;
+                widest_spell_chars = text.chars().count();
+            }
             // Cells have 4 px padding each side; reference columns also
             // reserve 16+4 px for the icon and 17 px for the app-edit drop
             // button (`bevel/src/widgets/grid.rs` CELL_PADDING, IMAGE_GAP,
             // DROP_BUTTON_WIDTH).
             let decoration = if matches!(col, 0 | 2) { 8 + 20 + 17 } else { 8 };
-            cell_width = cell_width.max(ui.text_size(&text, false).width + decoration);
+            cell_width = cell_width.max(text_width + decoration);
         }
         widths[col] = header_width.max(cell_width);
     }
+    // The Spell column fits at least about twelve characters of a typical
+    // spell name, and Requires fits its longest summary ("INT 8, WIS 10").
+    let spell_decoration = 8 + 20 + 17;
+    let spell_min_text = if widest_spell_chars >= 2 {
+        (widest_spell_text * 12 + widest_spell_chars as i32 - 1) / widest_spell_chars as i32
+    } else {
+        ui.text_size("nnnnnnnnnnnn", false).width
+    };
+    widths[0] = widths[0].max(spell_decoration + spell_min_text);
+    widths[4] = widths[4].max(ui.text_size("INT 8, WIS 10", false).width + 8);
     let border = ui.theme_metrics().field_border.max(0) * 2;
     let usable = (grid_width - border).max(160);
     let fixed: i32 = widths[1..].iter().sum();
-    if fixed + 44 <= usable {
+    if fixed + widths[0] <= usable {
         widths[0] = usable - fixed;
     }
     for (col, width) in widths.into_iter().enumerate() {
@@ -928,7 +948,10 @@ pub(crate) fn refresh_ui(ui: &mut Ui<Msg>, editor: &record::RecordEditor, projec
             }
         }
     }
-    let _ = ui;
+    if let Some(rect) = ui.widget_rect(sm.list_grid) {
+        let grid = sm.list_grid;
+        fit_skill_columns(ui, grid, rect.width);
+    }
 }
 
 fn count_required_spells(record: &Record) -> usize {

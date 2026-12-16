@@ -6564,7 +6564,7 @@ fn f2_map_view_fixes_and_screenshots() {
     let badge_map = &project.maps[&badge_key];
     let options = eostudio_render::MapRenderOptions::default()
         .with_center(badge_tile.0, badge_tile.1)
-        .with_editor_overlays(false)
+        .with_editor_overlays(true)
         .with_specs(false)
         .with_animation(false);
     let clock = Clock::default();
@@ -14026,9 +14026,22 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
             );
             assert!(widths[0] > fixed / 2);
         } else {
+            let through_requires: i32 = widths[..5].iter().sum();
             assert!(
-                widths.iter().sum::<i32>() <= usable + 1,
-                "900px: columns fit without clipping a header: {widths:?} in {usable}"
+                through_requires <= usable + 1,
+                "900px: Spell through Requires stay visible without scrolling: {widths:?} in {usable}"
+            );
+            let spell_needed = sh.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
+            assert!(
+                widths[0] >= spell_needed,
+                "900px: Spell column fits about twelve characters: {} < {spell_needed}",
+                widths[0]
+            );
+            let requires_needed = sh.ui().text_size("INT 8, WIS 10", false).width + 8;
+            assert!(
+                widths[4] >= requires_needed,
+                "900px: Requires column shows its longest summary: {} < {requires_needed}",
+                widths[4]
             );
         }
         let _ = sh.render();
@@ -16094,11 +16107,11 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         h.ui()[viewport].renderer().scene().clone()
     };
     assert!(
-        scene.sprites.iter().all(|sprite| {
-            sprite.src != eostudio_render::map::EditorOverlayKind::Spawn.marker_ref()
-                && sprite.src != eostudio_render::map::EditorOverlayKind::Chest.marker_ref()
-        }),
-        "editor overlays toggle hides spawn and chest markers"
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src.gfx != eostudio_render::map::EDITOR_MARKER_GFX),
+        "editor overlays toggle hides markers and stack count badges"
     );
     assert!(
         scene.lines.is_empty(),
@@ -16210,5 +16223,35 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     let _ = small.render();
     let _ = small.render();
     let _ = u1_assert_skill_master_layout(&mut small, &small_doc, "900x700");
+    {
+        let grid = small
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == small_doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+            .expect("skills grid");
+        let widths: Vec<i32> = small.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        let spell_needed = small.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
+        assert!(
+            widths[0] >= spell_needed,
+            "900px Spell column fits 12 chars: {widths:?}"
+        );
+        let requires_needed = small.ui().text_size("INT 8, WIS 10", false).width + 8;
+        assert!(
+            widths[4] >= requires_needed,
+            "900px Requires column shows INT 8, WIS 10: {widths:?}"
+        );
+        assert!(
+            widths[..5].iter().sum::<i32>() <= 331,
+            "900px Spell..Requires visible without scrolling: {widths:?}"
+        );
+    }
     save_app_screenshot(&mut small, "m48-c-skill-master-900.png");
 }
