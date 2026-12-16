@@ -70,6 +70,7 @@ An all-in-one, source-controlled data studio for Endless Online, built on
 | D34 | The tile context menu lists one `Copy <layer>` entry for every layer with content at that coordinate (each graphic layer, Spec, Warp, NPC Spawn, Item Spawn, Sign). Choosing one switches the active layer to it and selects that content as the current palette entry: the bitmap in the tile palette, the spec in the spec list, or the entity's properties loaded into the stamp form, ready to paint. |
 | D35 | **Cursor preview in edit mode.** While a paint tool is active, the cursor draws a semi-transparent preview of the current stamp at every cell of the brush shape: the selected layer's bitmap, spec graphic, or entity (NPC sprites, item graphics, warp/sign markers) exactly as it will render once placed — same anchoring, offsets and draw order as the real render, lining up pixel for pixel. For the Eraser, the preview is the empty client cursor tile at each brush cell. |
 | D36 | Map variants (`00005christmas.emf` and similar) stay passthrough files for v1; modelling them is a post-v1 idea. |
+| D37 | The project schema drives all editor behaviour: enum attributes/flags, field roles and `applies`/`cases`; no vanilla type or field names in code. Every record, map entity and quest catalogue form is generated from the schema, and custom panels only add to it. Maps get a schema (custom graphic layers with gfx library and render rules, extra entity fields). Encodings cover everything the 2013 files use. Projects default to the vanilla schema. (M4.9 for records; M5 schema editor; M7 maps; M8 quests.) |
 
 ## 3. Architecture
 
@@ -267,7 +268,14 @@ writes them all.
   inn, skill master or quest depending on the NPC's type (`ref = { by = "type", ... }`).
 - **Which files** have schemas: items (EIF), NPCs (ENF), spells (ESF), classes (ECF), the Vanilla
   server pubs (shops, skill masters, drops, inns, talk), and the Deep `serv_*.epf` files. Maps
-  (EMF), EDF, EHF and EGF have fixed layouts and are serialised in code.
+  get a schema too (D37, built in M7): graphic layers with their gfx library and render rules,
+  the spec enum, entity layers with extensible fields, and the EMF layout. EDF, EHF and EGF have
+  fixed layouts and are serialised in code.
+- **No vanilla knowledge in code (D37).** Code never compares an enum label, type id or field
+  name from the vanilla data. Behaviour hangs off the schema: enum value attributes and flags
+  (`equip_slot`, `paperdoll`, `gender_field`, NpcType `combat`), field roles (also per `cases`
+  entry), and `applies`. The vanilla presets supply today's behaviour. How things are drawn
+  stays in code to match the 0.3.29K client; which rule applies to which type is schema data.
 - **Presets**: `0.3.x` (the default, matching what PubStudio and the 0.3.x clients write, with no
   private-server additions) and `0.0.28` (the original). Both ship built in. A new project copies
   a preset into `schema/`, and from then on the project's copy is authoritative and versioned in git.
@@ -536,6 +544,7 @@ and acceptance criteria. A task is accepted only after review of its diff and a 
 | M4.6 | Review fixes round 2 | animation/grid/picker fixes, combat simulator document, tooltips, per-map tile usage, editable grids |
 | M4.7 | Quirks, layout, UI review | level cap 253, semantic INT/WIS/STR quirks, compact tabs, master-detail skill masters, screenshot review fixes |
 | M4.8 | Type-aware fields and references | `applies`/`cases` schema rules, designer help text, encoding ranges, references panel, skill requirements panel, spawn-stack markers |
+| M4.9 | Schema-driven semantics | enum attributes/flags (NpcType `combat`, equipment slot/paperdoll/gender), roles in cases, schema-generated tooltips, dynamic custom panels, encoding survey; see `docs/milestones/M4.9.md` |
 
 ### M5 — Record management, schema editor and coordinate picker
 
@@ -585,7 +594,11 @@ replace, export and drag-drop work with reference warnings, validation, undo and
 
 ### M7 — Map editor
 
-Scope (DESIGN §6.5, D24–D36):
+Scope (DESIGN §6.5, D24–D37):
+- `schema/maps.toml` (D37): graphic layers (gfx library, draw order/pass, offsets, anchoring,
+  animation), spec enum with icons, entity layers with fields and editor hints plus user-added
+  fields, and the EMF layout; the renderer, layer list, palettes and entity forms are generated
+  from it, and the vanilla definition reproduces today's goldens.
 - One editing model: active layer list (nine graphic layers, Spec, Warp, NPC Spawn, Item Spawn,
   Sign) with independent visibility eyes; the right-hand Palette / Properties dock follows the
   active layer (tile palettes with thumbnails and animated tiles; spec list with icons; entity
@@ -627,6 +640,8 @@ stacked spawns work; saving edits one map TOML file with line-level diffs; tests
 ### M8 — Quest editor
 
 Scope:
+- The signature catalogue ships as the default; a project may override or extend it in
+  `schema/quests.toml` (D37), and completion, checks and translation use the merged catalogue.
 - `eostudio-quest`: lexer and error-tolerant parser for both dialects (`.oqf` original, `.eqf`
   EO+), signature catalogue (`catalog.toml`) from eo-verity and etheos with dialect, parameter
   names/types and short docs, symbolic-reference resolution (`@item:`, `@npc:`, `@map:`,
