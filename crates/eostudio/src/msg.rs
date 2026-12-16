@@ -178,6 +178,8 @@ pub enum GfxMsg {
     PickerFilter(String),
     /// A picker row was selected.
     PickerSelect(usize),
+    /// The pointer moved over a picker row (or left the rows: `None`).
+    PickerHover(Option<usize>),
     /// A picker row was activated (double click / Enter).
     PickerActivate(usize),
     /// The picker dialog closed with OK/Cancel.
@@ -224,6 +226,7 @@ impl GfxMsg {
             | Self::DocResourceAction { doc, .. } => Some(doc),
             Self::PickerFilter(_)
             | Self::PickerSelect(_)
+            | Self::PickerHover(_)
             | Self::PickerActivate(_)
             | Self::PickerResult(_)
             | Self::PathChanged(_)

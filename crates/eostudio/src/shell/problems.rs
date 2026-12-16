@@ -571,7 +571,7 @@ impl App {
         };
         let token = self.problem_state.generation;
         if self.problem_state.last_full_ms > SLOW_FULL_VALIDATION_MS {
-            let project = open.project.clone();
+            let project = (*open.project).clone();
             let refs = open.refs.clone();
             ui.spawn(async move {
                 let start = Instant::now();
@@ -610,7 +610,7 @@ impl App {
     }
 
     fn refresh_problems_view(&mut self, ui: &mut Ui<Msg>) {
-        let project = self.open.as_ref().map(|open| &open.project);
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
         let mut rows: Vec<ProblemRow> = self
             .problem_state
             .all

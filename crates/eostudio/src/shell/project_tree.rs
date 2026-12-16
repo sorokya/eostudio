@@ -8,23 +8,25 @@
 //! shell only forwards messages.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use bevel::{
-    Align, Edit, Handle, Image, ImageList, KeyEvent, Label, Menu, MenuItem, NodeId, Point,
+    Align, Edit, Handle, Image, ImageList, KeyEvent, Label, Menu, MenuItem, NodeId, Point, Tooltip,
     TreeNode, TreeView, Ui,
 };
 use bevel::{BorderStyle, Button, ModalResult};
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
 use eostudio_core::edit::Command;
 use eostudio_core::gfx_lib;
+use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
 
 use crate::app::App;
+use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::msg::{Msg, TreeAction, TreeMsg, ViewMsg};
 use crate::shell::status;
@@ -134,13 +136,136 @@ fn base_images() -> (ImageList, GenericIcons) {
     )
 }
 
-/// Builds the initial Project `TreeView` (the shell places it inside the dock panel).
-pub(crate) fn initial_tree() -> TreeView<Msg> {
-    let (images, _) = base_images();
-    tree_widget(images)
+/// What a tree node shows in its lazy tooltip.
+#[derive(Debug, Clone)]
+enum NodeTooltipSource {
+    Record { table: String, key: Key },
+    Gfx { file: String },
 }
 
-fn tree_widget(images: ImageList) -> TreeView<Msg> {
+/// Shared state for `TreeView::tooltip_for`: node sources are updated when the
+/// tree is rebuilt and full-size images are decoded and cached on first hover.
+#[derive(Debug, Default)]
+pub(crate) struct TreeTooltipContext {
+    project: Option<Weak<Project>>,
+    refs: Option<Weak<RefIndex>>,
+    source: Option<AppBitmapSource>,
+    nodes: HashMap<NodeId, NodeTooltipSource>,
+    images: HashMap<crate::gfx_preview::ImageSpec, Option<Image>>,
+}
+
+impl TreeTooltipContext {
+    pub(crate) fn set_project(
+        &mut self,
+        project: &Arc<Project>,
+        refs: &Arc<RefIndex>,
+        source: Option<AppBitmapSource>,
+    ) {
+        self.attach_project(project, refs, source);
+        self.nodes.clear();
+        self.images.clear();
+    }
+
+    /// Replaces the weak project/ref handles without dropping the tree's node
+    /// map or the full-size image cache (which is keyed by image resource, not
+    /// by node, so graphic edits cannot return a stale frame).
+    pub(crate) fn attach_project(
+        &mut self,
+        project: &Arc<Project>,
+        refs: &Arc<RefIndex>,
+        source: Option<AppBitmapSource>,
+    ) {
+        self.project = Some(Arc::downgrade(project));
+        self.refs = Some(Arc::downgrade(refs));
+        if source.is_some() {
+            self.source = source;
+        }
+    }
+
+    /// Clears the weak handles while `Arc::make_mut` may replace an allocation;
+    /// `App::edit_project` reattaches fresh weak pointers afterwards.
+    pub(crate) fn detach_project(&mut self) {
+        self.project = None;
+        self.refs = None;
+    }
+
+    fn clear(&mut self) {
+        self.project = None;
+        self.refs = None;
+        self.source = None;
+        self.nodes.clear();
+        self.images.clear();
+    }
+
+    fn tooltip(&mut self, node: NodeId) -> Option<Tooltip> {
+        let source_kind = self.nodes.get(&node)?.clone();
+        match source_kind {
+            NodeTooltipSource::Record { table, key } => {
+                let project = self.project.as_ref()?.upgrade()?;
+                let refs = self.refs.as_ref().and_then(Weak::upgrade);
+                let text = crate::tooltips::record_tooltip(&project, refs.as_deref(), &table, &key);
+                let image = if let Some(source) = self.source.as_ref() {
+                    if let Some(spec) =
+                        crate::tooltips::record_image_spec(&project, source, &table, &key)
+                    {
+                        if let Some(cached) = self.images.get(&spec) {
+                            cached.clone()
+                        } else {
+                            let image = crate::gfx_preview::full_image(&spec, source);
+                            self.images.insert(spec, image.clone());
+                            image
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let tooltip = Tooltip::new(text);
+                Some(match image {
+                    Some(image) => tooltip.image(image),
+                    None => tooltip,
+                })
+            }
+            NodeTooltipSource::Gfx { file } => {
+                let project = self.project.as_ref()?.upgrade()?;
+                Some(Tooltip::new(format!(
+                    "{}\n{} \u{00b7} {} resources",
+                    project.gfx_display_name(&file),
+                    file,
+                    project.gfx_ids(&file).len()
+                )))
+            }
+        }
+    }
+}
+
+fn node_tooltip_source(node_key: &str) -> Option<NodeTooltipSource> {
+    if let Some(rest) = node_key.strip_prefix("record:") {
+        let (table, key) = rest.split_once(':')?;
+        Some(NodeTooltipSource::Record {
+            table: table.to_owned(),
+            key: Key::new(key).ok()?,
+        })
+    } else {
+        node_key
+            .strip_prefix("gfx:")
+            .map(|file| NodeTooltipSource::Gfx {
+                file: file.to_owned(),
+            })
+    }
+}
+
+/// Builds the initial Project `TreeView` (the shell places it inside the dock panel).
+pub(crate) fn initial_tree(tooltip_context: Arc<Mutex<TreeTooltipContext>>) -> TreeView<Msg> {
+    let (images, _) = base_images();
+    tree_widget(images, tooltip_context)
+}
+
+fn tree_widget(
+    images: ImageList,
+    tooltip_context: Arc<Mutex<TreeTooltipContext>>,
+) -> TreeView<Msg> {
     TreeView::new()
         .images(images)
         .show_lines(true)
@@ -150,6 +275,12 @@ fn tree_widget(images: ImageList) -> TreeView<Msg> {
         .on_collapse(|node| Msg::Tree(TreeMsg::Collapse(node)))
         .on_change(|node| Msg::Tree(TreeMsg::Selected(node)))
         .on_activate(|node| Msg::Tree(TreeMsg::Activate(node)))
+        .tooltip_for(move |node| {
+            let mut context = tooltip_context
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            context.tooltip(node)
+        })
 }
 
 /// Shows the empty-project placeholder in the tree.
@@ -192,6 +323,7 @@ pub(crate) fn form_context_menu(point: Point) -> Msg {
 /// The Project tree's app-side state: model, filter, icon list and worker service.
 pub(crate) struct ProjectTreeState {
     filter_edit: Handle<Edit<Msg>>,
+    tooltip_context: Arc<Mutex<TreeTooltipContext>>,
     model: Model,
     filter: String,
     images: ImageList,
@@ -208,10 +340,14 @@ pub(crate) struct ProjectTreeState {
 }
 
 impl ProjectTreeState {
-    pub(crate) fn new(filter_edit: Handle<Edit<Msg>>) -> Self {
+    pub(crate) fn new(
+        filter_edit: Handle<Edit<Msg>>,
+        tooltip_context: Arc<Mutex<TreeTooltipContext>>,
+    ) -> Self {
         let (images, generics) = base_images();
         Self {
             filter_edit,
+            tooltip_context,
             model: Model::default(),
             filter: String::new(),
             images,
@@ -236,6 +372,57 @@ impl ProjectTreeState {
         self.service
             .as_ref()
             .and_then(|service| service.request(key))
+    }
+
+    /// Updates the shared lazy-tooltip context with the open project and
+    /// graphics source after a project load or tree rebuild.
+    pub(crate) fn set_tooltip_context(
+        &self,
+        project: &Arc<Project>,
+        refs: &Arc<RefIndex>,
+        source: Option<AppBitmapSource>,
+    ) {
+        let mut context = self
+            .tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        context.set_project(project, refs, source);
+    }
+
+    /// Reattaches fresh weak project/ref handles after an edit mutated the
+    /// project through `App::edit_project`. Weak pointers must be recreated
+    /// after every edit because `Arc::make_mut` can move the value to a new
+    /// allocation and disassociate older weak pointers.
+    pub(crate) fn attach_tooltip_project(
+        &self,
+        project: &Arc<Project>,
+        refs: &Arc<RefIndex>,
+        source: Option<AppBitmapSource>,
+    ) {
+        let mut context = self
+            .tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        context.attach_project(project, refs, source);
+    }
+
+    /// Drops the weak project/ref handles before an `Arc::make_mut` edit so
+    /// the mutation stays in place and tooltips cannot observe a stale value.
+    pub(crate) fn detach_tooltip_project(&self) {
+        let mut context = self
+            .tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        context.detach_project();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tooltip_for_node(&self, node: NodeId) -> Option<Tooltip> {
+        let mut context = self
+            .tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        context.tooltip(node)
     }
 
     #[cfg(test)]
@@ -288,6 +475,11 @@ impl ProjectTreeState {
         self.expanded.clear();
         self.pending.clear();
         self.thumb_indices.clear();
+        self.tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .nodes
+            .clear();
         let (images, generics) = base_images();
         self.images = images;
         self.generics = generics;
@@ -304,6 +496,10 @@ impl ProjectTreeState {
         self.expanded.clear();
         self.pending.clear();
         self.thumb_indices.clear();
+        self.tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         ui[self.filter_edit].set_text("");
         show_no_project(ui, *tree_handle);
     }
@@ -362,6 +558,11 @@ impl ProjectTreeState {
     /// Rebuilds the TreeView roots/children from the model and current filter.
     fn refresh_tree(&mut self, ui: &mut Ui<Msg>, tree_handle: &mut Handle<TreeView<Msg>>) {
         if self.model.sections.is_empty() && self.model.extra_roots.is_empty() {
+            self.tooltip_context
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .nodes
+                .clear();
             show_no_project(ui, *tree_handle);
             return;
         }
@@ -456,48 +657,68 @@ impl ProjectTreeState {
             self.widget_images_version = self.images_version;
         }
 
-        let tree = &mut ui[*tree_handle];
-        tree.clear();
-        for (section_index, rows, expanded) in &plan {
-            let section = &self.model.sections[*section_index];
-            let caption = format!("{} ({})", section.title, format_count(section.rows.len()));
-            let root = tree.add_root(
-                TreeNode::new(caption)
-                    .key(format!("table:{}", section.id))
-                    .image(self.generics.index(section.icon_table))
-                    .has_children(!section.rows.is_empty()),
-            );
-            if *expanded && !rows.is_empty() {
-                let children: Vec<TreeNode> = rows
-                    .iter()
-                    .map(|&row_index| {
-                        let row = &section.rows[row_index];
-                        let mut node = TreeNode::new(&row.caption)
-                            .key(&row.node_key)
-                            .image(self.row_icon(section, row));
-                        if let Some(detail) = row.id_text.as_deref() {
-                            node = node.detail(detail);
-                        }
-                        node
-                    })
-                    .collect();
-                tree.set_children(root, children);
-                tree.expand(root);
-            }
-        }
-        for row in &extra_roots {
-            let mut node = TreeNode::new(&row.caption)
-                .key(&row.node_key)
-                .image(self.generics.default);
-            if let Some(detail) = row.id_text.as_deref() {
-                node = node.detail(detail);
-            }
-            tree.add_root(node);
-        }
-        if let Some(key) = selected_key
-            && let Some(node) = tree.find(&key)
+        let mut registrations: Vec<(NodeId, NodeTooltipSource)> = Vec::new();
         {
-            tree.select(Some(node));
+            let tree = &mut ui[*tree_handle];
+            tree.clear();
+            for (section_index, rows, expanded) in &plan {
+                let section = &self.model.sections[*section_index];
+                let caption = format!("{} ({})", section.title, format_count(section.rows.len()));
+                let root = tree.add_root(
+                    TreeNode::new(caption)
+                        .key(format!("table:{}", section.id))
+                        .image(self.generics.index(section.icon_table))
+                        .has_children(!section.rows.is_empty()),
+                );
+                if *expanded && !rows.is_empty() {
+                    let children: Vec<TreeNode> = rows
+                        .iter()
+                        .map(|&row_index| {
+                            let row = &section.rows[row_index];
+                            let mut node = TreeNode::new(&row.caption)
+                                .key(&row.node_key)
+                                .image(self.row_icon(section, row));
+                            if let Some(detail) = row.id_text.as_deref() {
+                                node = node.detail(detail);
+                            }
+                            node
+                        })
+                        .collect();
+                    let ids = tree.set_children(root, children);
+                    for (id, &row_index) in ids.iter().zip(rows.iter()) {
+                        let row = &section.rows[row_index];
+                        if let Some(source) = node_tooltip_source(&row.node_key) {
+                            registrations.push((*id, source));
+                        }
+                    }
+                    tree.expand(root);
+                }
+            }
+            for row in &extra_roots {
+                let mut node = TreeNode::new(&row.caption)
+                    .key(&row.node_key)
+                    .image(self.generics.default);
+                if let Some(detail) = row.id_text.as_deref() {
+                    node = node.detail(detail);
+                }
+                let id = tree.add_root(node);
+                if let Some(source) = node_tooltip_source(&row.node_key) {
+                    registrations.push((id, source));
+                }
+            }
+            if let Some(key) = selected_key
+                && let Some(node) = tree.find(&key)
+            {
+                tree.select(Some(node));
+            }
+        }
+        let mut context = self
+            .tooltip_context
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        context.nodes.clear();
+        for (id, source) in registrations {
+            context.nodes.insert(id, source);
         }
     }
 
@@ -781,6 +1002,9 @@ impl App {
         };
         let model = build_model(&open.project);
         let root = open.path.to_string_lossy().into_owned();
+        let project = open.project.clone();
+        let refs = open.refs.clone();
+        let bitmaps = self.bitmaps.clone();
         let fs: Arc<dyn Fs> = Arc::new(NativeFs);
         let source = Arc::new(GfxFsSource::new(fs, root));
         let service = ThumbService::new(
@@ -790,6 +1014,7 @@ impl App {
             ThumbConfig::default(),
         )
         .ok();
+        self.tree.set_tooltip_context(&project, &refs, bitmaps);
         self.tree.load(ui, &mut self.project_tree, model, service);
     }
 
@@ -859,33 +1084,7 @@ impl App {
                 self.tree_context_action(ui, action, &node_key);
             }
             TreeMsg::Selected(node) => {
-                let key = node.and_then(|node| self.tree.key_of(ui, self.project_tree, node));
-                let hint = key
-                    .as_deref()
-                    .and_then(|key| {
-                        let open = self.open.as_ref()?;
-                        if let Some(rest) = key.strip_prefix("record:") {
-                            let (table, key) = rest.split_once(':')?;
-                            let key = Key::new(key).ok()?;
-                            Some(crate::tooltips::record_tooltip(
-                                &open.project,
-                                Some(&open.refs),
-                                table,
-                                &key,
-                            ))
-                        } else {
-                            key.strip_prefix("gfx:").map(|file| {
-                                format!(
-                                    "{}\n{} \u{00b7} {} resources",
-                                    open.project.gfx_display_name(file),
-                                    file,
-                                    open.project.gfx_ids(file).len()
-                                )
-                            })
-                        }
-                    })
-                    .unwrap_or_default();
-                ui[self.project_tree].set_hint(hint);
+                let _ = node;
             }
             TreeMsg::RenameGfxText(text) => {
                 self.rename_gfx_text = text;

@@ -331,7 +331,7 @@ fn opens_imported_project_lists_problems_and_opens_document() {
             document.panel,
             app.dock,
             doc.panel_id(),
-            document_title(app.open.as_ref().map(|open| &open.project), &doc),
+            document_title(app.open.as_ref().map(|open| open.project.as_ref()), &doc),
         )
     };
     assert_eq!(h.ui()[panel].title(), title);
@@ -678,7 +678,10 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
     let doc_id = doc.panel_id();
     assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
     assert_eq!(
-        document_title(h.app().open.as_ref().map(|open| &open.project), &doc),
+        document_title(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &doc
+        ),
         "Formulas"
     );
 
@@ -6872,4 +6875,467 @@ fn doc_index(h: &Harness<App>, doc: &DocKey) -> usize {
         .iter()
         .position(|document| &document.key == doc)
         .expect("document open")
+}
+
+fn f7_record_name(project: &Project, table: &str, key: &Key) -> String {
+    let Some(schema) = project.schema(table) else {
+        return key.as_str().to_owned();
+    };
+    let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name)) else {
+        return key.as_str().to_owned();
+    };
+    let Some(record) = project.tables.get(table).and_then(|table| table.get(key)) else {
+        return key.as_str().to_owned();
+    };
+    match record.get(&field.name) {
+        Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+        _ => key.as_str().to_owned(),
+    }
+}
+
+fn f7_find_graphic_record(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    table: &str,
+) -> Key {
+    let records = project.tables.get(table).expect("record table");
+    let mut keys: Vec<&Key> = records.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    keys.into_iter()
+        .find(|key| {
+            let Some(spec) = crate::tooltips::record_image_spec(project, source, table, key) else {
+                return false;
+            };
+            source.pixels(spec.bitmap).is_some_and(|image| {
+                image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+            })
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("a {table} record with a visible graphic"))
+}
+
+fn f7_tree_node_point(
+    h: &mut Harness<App>,
+    tree: Handle<bevel::TreeView<Msg>>,
+    target: bevel::NodeId,
+) -> Point {
+    let rect = h.widget_rect(tree).expect("project tree visible");
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (0..rect.width).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Point::new(rect.x + x, rect.y + y);
+            }
+        }
+    }
+    panic!("tree node is not visible in the tree viewport");
+}
+
+fn f7_hover_tree_record(
+    h: &mut Harness<App>,
+    project: &Project,
+    table: &str,
+    key: &Key,
+) -> (bevel::NodeId, Point) {
+    let name = f7_record_name(project, table, key);
+    let haystacks = goto_haystacks(project);
+    let filter = unique_name_filter(&name, &haystacks).unwrap_or_else(|| key.as_str().to_owned());
+    h.send(Msg::Tree(TreeMsg::FilterChanged(filter)));
+    let tree = h.app().project_tree;
+    let node_key = format!("record:{table}:{}", key.as_str());
+    let node = h.ui()[tree]
+        .find(&node_key)
+        .unwrap_or_else(|| panic!("tree row for {node_key} after filtering"));
+    let point = f7_tree_node_point(h, tree, node);
+    (node, point)
+}
+
+#[test]
+fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping f7a graphics polish test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping f7a graphics polish test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f7a-gfx");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratchpad");
+
+    let project = (*h.app().open.as_ref().unwrap().project).clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let item_key = f7_find_graphic_record(&project, &source, "items");
+    let npc_key = f7_find_graphic_record(&project, &source, "npcs");
+    let class_key = project
+        .tables
+        .get("classes")
+        .and_then(|classes| {
+            let mut keys: Vec<&Key> = classes.keys().collect();
+            keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+            keys.first().copied().cloned()
+        })
+        .expect("a class record");
+
+    // 1. Tree tooltips: hovering an item and an NPC node shows a rich tooltip
+    // with that record's full-size graphic; a class tooltip is text-only.
+    let tree = h.app().project_tree;
+
+    let (item_node, item_point) = f7_hover_tree_record(&mut h, &project, "items", &item_key);
+    let item_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(item_node)
+        .expect("item tree tooltip content");
+    assert!(
+        item_tip.picture().is_some(),
+        "item tooltip includes its inventory icon"
+    );
+    assert!(
+        item_tip
+            .lines()
+            .iter()
+            .any(|line| line.starts_with("Graphic:")),
+        "item tooltip keeps details: {:?}",
+        item_tip.lines()
+    );
+    h.pointer_move(item_point);
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(item_tip.lines().join("\n").as_str()),
+        "hovering an item row builds its tooltip lazily via tooltip_for"
+    );
+    h.run_timers_after(Duration::from_millis(700));
+    assert!(h.ui().has_tooltip(), "item tooltip is shown");
+    h.render()
+        .save_png(&scratch.join("f7-tree-tooltip-item.png"))
+        .expect("save f7-tree-tooltip-item.png");
+    h.pointer_leave();
+
+    let (npc_node, npc_point) = f7_hover_tree_record(&mut h, &project, "npcs", &npc_key);
+    let npc_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(npc_node)
+        .expect("NPC tree tooltip content");
+    assert!(
+        npc_tip.picture().is_some(),
+        "NPC tooltip includes its standing frame"
+    );
+    h.pointer_move(npc_point);
+    h.run_timers_after(Duration::from_millis(700));
+    assert!(h.ui().has_tooltip(), "NPC tooltip is shown");
+    h.render()
+        .save_png(&scratch.join("f7-tree-tooltip-npc.png"))
+        .expect("save f7-tree-tooltip-npc.png");
+    h.pointer_leave();
+
+    let (class_node, class_point) = f7_hover_tree_record(&mut h, &project, "classes", &class_key);
+    let class_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(class_node)
+        .expect("class tree tooltip content");
+    assert!(
+        class_tip.picture().is_none(),
+        "class tooltip is text-only because classes have no graphic role"
+    );
+    assert!(
+        class_tip
+            .lines()
+            .iter()
+            .any(|line| line.contains("classes/")),
+        "class tooltip has details: {:?}",
+        class_tip.lines()
+    );
+    h.pointer_move(class_point);
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(class_tip.lines().join("\n").as_str())
+    );
+    h.pointer_leave();
+    let _ = tree;
+
+    // 2. Smart picker: opens with the field's current graphic selected; hovering
+    // another row updates the Used by line.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    let (picker_button, item_scroll, current_graphic) = {
+        let index = doc_index(&h, &item_doc);
+        let editor = h.app().documents[index]
+            .editor
+            .as_ref()
+            .expect("item editor");
+        let path = FieldPath::new("graphic_id");
+        let button = *editor
+            .gfx_picker_buttons
+            .get(&path)
+            .expect("graphic picker button");
+        let record = &h.app().open.as_ref().unwrap().project.tables["items"][&item_key];
+        let current = match record.get("graphic_id") {
+            Some(Value::Int(value)) => *value,
+            _ => 0,
+        };
+        (button, editor.scroll, current)
+    };
+    crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
+    h.render();
+    h.click_widget(picker_button);
+    let (picker_list, picker_used) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        (picker.list, picker.used_label)
+    };
+    let expected_row = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"))
+        .iter()
+        .position(|entry| i64::from(entry.id) == current_graphic)
+        .expect("current graphic exists in the item library");
+    assert_eq!(
+        h.ui()[picker_list].selection(),
+        Some(expected_row),
+        "picker opens with the field's current graphic selected"
+    );
+    h.render()
+        .save_png(&scratch.join("f7-picker.png"))
+        .expect("save f7-picker.png");
+
+    let initial_used = h.ui()[picker_used].caption().to_owned();
+    let list_rect = h.widget_rect(picker_list).expect("picker list visible");
+    let mut hovered_change = None;
+    'scan: for y in (0..list_rect.height).step_by(8) {
+        for x in (0..list_rect.width).step_by(8) {
+            let local = Point::new(x, y);
+            let row = {
+                let font = h.ui().font().cloned();
+                let metrics = h.ui().theme_metrics();
+                h.ui()[picker_list].hit_test(local, font.as_ref(), &metrics)
+            };
+            let Some(row) = row else {
+                continue;
+            };
+            h.pointer_move(Point::new(list_rect.x + x, list_rect.y + y));
+            let caption = h.ui()[picker_used].caption().to_owned();
+            if caption != initial_used {
+                hovered_change = Some((row, caption));
+                break 'scan;
+            }
+        }
+    }
+    assert!(
+        hovered_change.is_some(),
+        "hovering a picker row updates Used by from {initial_used:?}"
+    );
+    let (hovered_row, hovered_caption) = hovered_change.unwrap();
+    assert_eq!(h.ui()[picker_list].hovered_row(), Some(hovered_row));
+    assert!(hovered_caption.starts_with("Used by: "));
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+
+    // 3. Graphics documents: 64x64 hat thumbnails have non-trivial opaque
+    // coverage of the cell; save the hat and NPC document screenshots.
+    let hat_doc = DocKey::Gfx("gfx015".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(hat_doc.clone())));
+    h.render();
+    let hat_index = doc_index(&h, &hat_doc);
+    let hat_list = h.app().documents[hat_index]
+        .gfx
+        .as_ref()
+        .expect("hat graphics document")
+        .list;
+    let images = h.ui()[hat_list]
+        .image_list()
+        .cloned()
+        .expect("hat list images");
+    assert!(!images.is_empty(), "hat library has thumbnails");
+    for index in 0..images.len() {
+        let image = images.get(index).expect("thumbnail image");
+        let mut opaque = 0usize;
+        let mut min_x = u32::MAX;
+        let mut min_y = u32::MAX;
+        let mut max_x = 0u32;
+        let mut max_y = 0u32;
+        for y in 0..image.height() {
+            for x in 0..image.width() {
+                let at = ((y * image.width() + x) * 4) as usize;
+                if image.rgba()[at + 3] != 0 {
+                    opaque += 1;
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        let cell_area = (image.width() * image.height()) as f64;
+        let coverage = opaque as f64 / cell_area;
+        assert!(
+            coverage > 0.25,
+            "hat thumbnail {index} has opaque coverage {coverage:.3} of its cell"
+        );
+        assert!(
+            opaque > 0 && max_x >= min_x && max_y >= min_y,
+            "hat thumbnail {index} has non-transparent pixels"
+        );
+    }
+    h.render()
+        .save_png(&scratch.join("f7-gfx-hats.png"))
+        .expect("save f7-gfx-hats.png");
+
+    let npc_doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc)));
+    h.render()
+        .save_png(&scratch.join("f7-gfx-npcs.png"))
+        .expect("save f7-gfx-npcs.png");
+}
+
+#[test]
+fn f7a_tree_tooltip_survives_edits_and_undo() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping f7a tree tooltip persistence test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping f7a tree tooltip persistence test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f7a-tooltip-edit");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = (*h.app().open.as_ref().unwrap().project).clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let item_key = f7_find_graphic_record(&project, &source, "items");
+    let old_name = f7_record_name(&project, "items", &item_key);
+    let new_name = format!("{old_name} Renamed");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+
+    let (node, point) = f7_hover_tree_record(&mut h, &project, "items", &item_key);
+    let before = h
+        .app()
+        .tree
+        .tooltip_for_node(node)
+        .expect("initial tree tooltip");
+    assert!(before.picture().is_some(), "initial tooltip has an image");
+    assert!(
+        before.lines().iter().any(|line| line.contains(&old_name)),
+        "initial tooltip lines: {:?}",
+        before.lines()
+    );
+    h.pointer_move(point);
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(before.lines().join("\n").as_str())
+    );
+    h.pointer_leave();
+
+    // Edit the name through the normal editor message path.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: new_name.clone(),
+        coalesce: false,
+    }));
+    assert_eq!(
+        f7_record_name(&h.app().open.as_ref().unwrap().project, "items", &item_key),
+        new_name
+    );
+    let after_edit = h
+        .app()
+        .tree
+        .tooltip_for_node(node)
+        .expect("tree tooltip survives an edit");
+    assert!(
+        after_edit.picture().is_some(),
+        "tooltip image survives an edit"
+    );
+    assert!(
+        after_edit
+            .lines()
+            .iter()
+            .any(|line| line.contains(&new_name)),
+        "tooltip reflects the edited name: {:?}",
+        after_edit.lines()
+    );
+    h.pointer_move(point);
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(after_edit.lines().join("\n").as_str())
+    );
+    h.pointer_leave();
+
+    // Saving must not disassociate the weak project handles either.
+    h.send(Msg::Menu(MenuMsg::Save));
+    let after_save = h
+        .app()
+        .tree
+        .tooltip_for_node(node)
+        .expect("tree tooltip survives save");
+    assert!(after_save.picture().is_some());
+    assert!(
+        after_save
+            .lines()
+            .iter()
+            .any(|line| line.contains(&new_name))
+    );
+
+    // Undo restores the old name and the tooltip follows it.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    assert_eq!(
+        f7_record_name(&h.app().open.as_ref().unwrap().project, "items", &item_key),
+        old_name
+    );
+    let after_undo = h
+        .app()
+        .tree
+        .tooltip_for_node(node)
+        .expect("tree tooltip survives undo");
+    assert!(
+        after_undo.picture().is_some(),
+        "tooltip image survives undo"
+    );
+    assert!(
+        after_undo
+            .lines()
+            .iter()
+            .any(|line| line.contains(&old_name)),
+        "tooltip reflects the undone name: {:?}",
+        after_undo.lines()
+    );
+    h.pointer_move(point);
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(after_undo.lines().join("\n").as_str())
+    );
 }

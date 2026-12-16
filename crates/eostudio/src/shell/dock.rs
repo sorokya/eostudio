@@ -1,6 +1,8 @@
 //! The docked workspace: Project (left), Problems and Output (bottom tabs) and the central
 //! document area.
 
+use std::sync::{Arc, Mutex};
+
 use bevel::{
     Align, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit, FormBuilder,
     Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
@@ -22,6 +24,7 @@ pub struct DockChrome {
     pub output_panel: Handle<DockPanel>,
     pub project_filter: Handle<Edit<Msg>>,
     pub project_tree: Handle<TreeView<Msg>>,
+    pub tree_tooltip_context: Arc<Mutex<project_tree::TreeTooltipContext>>,
     pub problems_list: Handle<ListView<Msg>>,
     pub problems_widgets: ProblemsWidgets,
     pub output: Handle<Memo<Msg>>,
@@ -67,7 +70,11 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
             .on_change(|text| Msg::Tree(TreeMsg::FilterChanged(text)))
             .on_escape(Msg::Tree(TreeMsg::Escape)),
     );
-    let project_tree = form.add_to(project_body, project_tree::initial_tree());
+    let tree_tooltip_context = Arc::new(Mutex::new(project_tree::TreeTooltipContext::default()));
+    let project_tree = form.add_to(
+        project_body,
+        project_tree::initial_tree(tree_tooltip_context.clone()),
+    );
     project_tree::show_no_project(form.ui(), project_tree);
 
     let problems_body = Panel::new().bevel_outer(bevel::Bevel::None);
@@ -102,6 +109,7 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         output_panel,
         project_filter,
         project_tree,
+        tree_tooltip_context,
         problems_list,
         problems_widgets,
         output,
