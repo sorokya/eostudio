@@ -9,6 +9,7 @@
 //! `docs/rendering/actors.md` and `docs/rendering/effects.md` (derived from
 //! `../eo-verity/client/game-0.3.29k`).
 
+pub mod actors;
 pub mod clock;
 pub mod effects;
 #[cfg(feature = "gpu")]
@@ -19,6 +20,11 @@ pub mod types;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
+pub use actors::{
+    ActorPreview, Appearance, CharacterAction, Direction, DollGraphic, EquipSlot, Equipment,
+    Gender, NpcAction, NpcGraphicInfo, character_frame_for, character_scene, character_sprites,
+    doll_from_item, npc_frame_for, npc_graphic_info, npc_scene, npc_sprites, npc_sprites_with_size,
+};
 pub use clock::{Clock, EffectTiming, effect_timing};
 pub use raster::{RasterStats, rasterise, rasterise_with_stats};
 pub use types::{
