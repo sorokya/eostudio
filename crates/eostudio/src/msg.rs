@@ -501,6 +501,12 @@ pub enum EditorMsg {
         field_name: String,
         delta: i32,
     },
+    /// The user (or focus navigation) selected an editor tab.
+    TabSelected { doc: DocKey, index: usize },
+    /// The record editor's root panel was laid out at this width.
+    Resize { doc: DocKey, width: i32 },
+    /// Periodic focus poll for the description pane.
+    PollHelp,
 }
 
 /// Project tree events: filter edits, lazy expansion, opening and thumbnails.

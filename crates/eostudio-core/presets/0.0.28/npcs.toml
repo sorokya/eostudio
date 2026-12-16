@@ -42,6 +42,7 @@ default = ""
 roles = ["name"]
 label = "Name"
 group = "General"
+tab = "Header"
 help = "NPC name shown in hover labels, talk balloons, chat and the NPC memo."
 order = 1
 
@@ -54,6 +55,7 @@ default = 0
 roles = ["graphic:gfx021"]
 label = "Graphic"
 group = "General"
+tab = "Header"
 help = "gfx021 NPC sprite id; the client draws the sprite block starting at resource 40*id+61. Valid ids are 1-240; 0 draws nothing."
 order = 2
 
@@ -65,6 +67,7 @@ max = 252
 default = 0
 label = "Race"
 group = "General"
+tab = "General"
 help = "Loaded with the NPC record but not used by the original server or the 0.3.29K client; keep 0."
 order = 3
 
@@ -76,6 +79,7 @@ max = 64008
 default = 0
 label = "Boss"
 group = "General"
+tab = "General"
 help = "Non-zero marks a boss: the client shows a boss health bar and status icon, boss 1 gives one rank icon and boss 2 or more gives two, and the server also controls the boss's children. Typical 0 normal, 1 boss, 2 boss with second rank icon."
 order = 4
 
@@ -87,6 +91,7 @@ max = 64008
 default = 0
 label = "Child"
 group = "General"
+tab = "General"
 help = "Non-zero marks a boss child/minion: it waits to respawn until its boss is alive, turns hostile when the boss is hit and dies when the boss dies; the client shows a child minimap marker. Typical 0 or 1."
 order = 5
 
@@ -98,6 +103,7 @@ default = "Friendly"
 roles = ["npc_type"]
 label = "Type"
 group = "Behaviour"
+tab = "Header"
 help = "NPC behaviour category: 0 friendly, 1 passive/attackable, 2 aggressive (auto-attacks), 3-5 monster types (attackable; 3 is untargetable by client click), 6 shop, 7 inn, 9 bank, 10 barber, 11 guild, 12 priest, 13 law, 14 skill trainer, 15 quest. It also selects which behaviour_id table is used and what clicking the NPC opens."
 order = 6
 
@@ -111,6 +117,7 @@ roles = ["behavior_id", "ref"]
 ref = { by = "type", map = { Shop = "shops", Inn = "inns", Trainer = "skill_masters", Quest = "quests" } }
 label = "Behaviour id"
 group = "Behaviour"
+tab = "Associations"
 help = "Record id used by the type's behaviour: the shop, inn, skill master or quest id. Inn lookups use behaviour_id - 1 as the 0-based record index; other types ignore the field."
 order = 7
 
@@ -123,6 +130,7 @@ default = 0
 label = "HP"
 unit = "hp"
 group = "Stats"
+tab = "Combat"
 help = "Maximum hit points when spawned; the server clamps values below 1 to 1 in memory, while the 0.3.29K client keeps the stored value and uses it for health percentages. Typical 50-5000."
 order = 8
 
@@ -135,6 +143,7 @@ default = 0
 label = "TP"
 unit = "tp"
 group = "Stats"
+tab = "Combat"
 help = "Tech points stored on the NPC record; the server ignores it and the client only shows it in the NPC memo. Typically 0."
 order = 9
 
@@ -146,6 +155,7 @@ max = 64008
 default = 0
 label = "Minimum damage"
 group = "Stats"
+tab = "Combat"
 help = "Minimum melee damage per hit dealt by the NPC; combat uses min to max against the target's armor. Typical 1-100."
 order = 10
 
@@ -157,6 +167,7 @@ max = 64008
 default = 0
 label = "Maximum damage"
 group = "Stats"
+tab = "Combat"
 help = "Maximum melee damage per hit dealt by the NPC; keep at least min_damage. Typical 5-200."
 order = 11
 
@@ -168,6 +179,7 @@ max = 64008
 default = 0
 label = "Accuracy"
 group = "Stats"
+tab = "Combat"
 help = "NPC accuracy (hit chance) compared with the target player's evasion. Typical 10-200."
 order = 12
 
@@ -179,6 +191,7 @@ max = 64008
 default = 0
 label = "Evade"
 group = "Stats"
+tab = "Combat"
 help = "NPC evasion compared with the attacker's accuracy. Typical 0-100."
 order = 13
 
@@ -190,6 +203,7 @@ max = 64008
 default = 0
 label = "Armor"
 group = "Stats"
+tab = "Combat"
 help = "NPC armor that reduces incoming physical damage. Typical 0-100."
 order = 14
 
@@ -201,6 +215,7 @@ max = 252
 default = 0
 label = "Return damage"
 group = "Stats"
+tab = "Combat"
 help = "Loaded with the NPC record but not used by the original server or the 0.3.29K client; keep 0."
 order = 15
 
@@ -211,6 +226,7 @@ enum = "Element"
 default = "None"
 label = "Element"
 group = "Combat"
+tab = "Combat"
 help = "Elemental type loaded with the NPC; the 0.3.29K client shows its icon in the hover label, while the server uses element_weakness for combat. 0 none, 1 light, 2 dark, 3 earth, 4 wind/air, 5 water, 6 fire."
 order = 16
 
@@ -222,6 +238,7 @@ max = 64008
 default = 0
 label = "Element damage"
 group = "Combat"
+tab = "Combat"
 help = "Loaded with the NPC record but not used by the server or client beyond loading; keep 0."
 order = 17
 
@@ -232,6 +249,7 @@ enum = "Element"
 default = "None"
 label = "Element weakness"
 group = "Combat"
+tab = "Combat"
 help = "Element the NPC attacks with and is weak to (paired with element_weakness_damage): 0 none, 1 light, 2 dark, 3 earth, 4 wind/air, 5 water, 6 fire. Server combat uses it for both outgoing attacks and incoming weakness; the Discover-spell popup also displays it."
 order = 18
 
@@ -243,6 +261,7 @@ max = 64008
 default = 0
 label = "Element weakness damage"
 group = "Combat"
+tab = "Combat"
 help = "Power paired with element_weakness in the server's elemental combat multiplier for both outgoing NPC attacks and incoming hits. Typical 0-100; 0 disables the bonus."
 order = 19
 
@@ -255,6 +274,7 @@ default = 0
 label = "Level"
 unit = "level"
 group = "Combat"
+tab = "Combat"
 help = "NPC level shown in the client's NPC memo title; the server does not use it in combat. Typical 1-100."
 order = 20
 
@@ -267,6 +287,7 @@ default = 0
 label = "Experience"
 unit = "exp"
 group = "Combat"
+tab = "Combat"
 help = "Experience awarded to the killer (shared by the party) when the NPC dies; three-byte value. Typical 5-1000."
 order = 21
 

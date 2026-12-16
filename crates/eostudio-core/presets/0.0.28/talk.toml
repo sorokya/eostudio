@@ -41,6 +41,7 @@ default = 0
 label = "Talk rate"
 unit = "%"
 group = "General"
+tab = "Talk"
 help = "Chance 0-100 that the NPC says a line when its talk roll occurs (50 = 50%, 100 = always). The server rolls random(100) and speaks when rate is greater than the roll."
 order = 3
 
@@ -54,6 +55,7 @@ help = "List of possible talk lines; one is chosen uniformly when the rate roll 
 order = 4
 label = "Messages"
 group = "Talk"
+tab = "Talk"
 of = { type = "struct", fields = [
   { name = "message", type = "string", max_length = 252, default = "", label = "Message", help = "One talk line shown as an NPC chat message and balloon; keep under 252 bytes.", order = 1 },
 ] }

@@ -36,10 +36,18 @@ pub const NPC_PREVIEW_HEIGHT: u32 = 150;
 /// `Gfx_interface.h:74`, loaded at `Gfxprotection.cpp:758-762`) is 485x119
 /// (`Gfx_interface.cpp:203-206`, drawn at client `(102, 330)` by
 /// `TMainForm.cpp:3171-3176`).
-pub const ITEM_ICON_VIEWPORT: (i32, i32) = (485, 119);
+pub const ITEM_INVENTORY_PANEL: (i32, i32) = (485, 119);
 /// Inventory grid cell size (`INVENTORY_CELL_SIZE 26`, `Ctrl_inventory.h:11-13`;
 /// `Ctrl_inventory.cpp:751-770`).
 pub const INVENTORY_CELL_SIZE: i32 = 26;
+const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 182;
+const ITEM_PREVIEW_LABEL_Y: i32 = 22;
+const ITEM_PREVIEW_VIEW_Y: i32 = 38;
+const ITEM_PREVIEW_INVENTORY_X: i32 = 10;
+const ITEM_PREVIEW_GROUND_X: i32 = 122;
+const ITEM_PREVIEW_PILLOW_X: i32 = 270;
+const ITEM_PREVIEW_CHARACTER_X: i32 = 390;
+const ITEM_PREVIEW_DIRECTION_X: i32 = 548;
 /// The inventory item grid origin relative to the panel at client `(102, 330)`:
 /// item blits use `(26*grid_x + 114, 26*grid_y + 339)`
 /// (`Gfx_interface.cpp:2481-2483`).
@@ -55,7 +63,7 @@ pub const ITEM_SLOT_RESOURCE: u32 = 100;
 pub const ITEM_SLOT_ITEM_ANCHOR: (i32, i32) = (22, 8);
 pub const ITEM_GROUND_VIEWPORT: (i32, i32) = (140, 96);
 pub const ITEM_PILLOW_VIEWPORT: (i32, i32) = (112, 72);
-pub const ITEM_CHARACTER_VIEWPORT: (i32, i32) = (150, 160);
+pub const ITEM_CHARACTER_VIEWPORT: (i32, i32) = (150, 140);
 pub const SPELL_PREVIEW_WIDTH: u32 = 220;
 pub const SPELL_PREVIEW_HEIGHT: u32 = 200;
 
@@ -340,18 +348,25 @@ pub(crate) fn build_preview(
             (Some(record_preview), y + 190)
         }
         "items" => {
-            let group = add_preview_group(ui, scroll, y, 360, "Preview");
+            let group = add_preview_group(ui, scroll, y, ITEM_PREVIEW_GROUP_HEIGHT, "Preview");
+            let size = item_size_value(project, record);
+            let (inventory_w, inventory_h) = compact_inventory_viewport(size);
             ui.add(
                 group,
-                Label::new("Inventory grid (26 px cells)").bounds(10, 24, 220, 14),
+                Label::new("Inventory").bounds(
+                    ITEM_PREVIEW_INVENTORY_X,
+                    ITEM_PREVIEW_LABEL_Y,
+                    104,
+                    14,
+                ),
             );
             let icon_viewport = add_viewport(
                 ui,
                 group,
-                10,
-                40,
-                ITEM_ICON_VIEWPORT.0,
-                ITEM_ICON_VIEWPORT.1,
+                ITEM_PREVIEW_INVENTORY_X,
+                ITEM_PREVIEW_VIEW_Y,
+                inventory_w,
+                inventory_h,
                 doc_key,
                 None,
                 source,
@@ -359,13 +374,18 @@ pub(crate) fn build_preview(
             );
             ui.add(
                 group,
-                Label::new("Ground graphic (iso grid)").bounds(10, 170, 180, 14),
+                Label::new("Ground (iso grid)").bounds(
+                    ITEM_PREVIEW_GROUND_X,
+                    ITEM_PREVIEW_LABEL_Y,
+                    140,
+                    14,
+                ),
             );
             let ground_viewport = add_viewport(
                 ui,
                 group,
-                10,
-                188,
+                ITEM_PREVIEW_GROUND_X,
+                ITEM_PREVIEW_VIEW_Y,
                 ITEM_GROUND_VIEWPORT.0,
                 ITEM_GROUND_VIEWPORT.1,
                 doc_key,
@@ -375,13 +395,13 @@ pub(crate) fn build_preview(
             );
             ui.add(
                 group,
-                Label::new("Pillow (locker/chest/trade)").bounds(160, 170, 190, 14),
+                Label::new("Pillow").bounds(ITEM_PREVIEW_PILLOW_X, ITEM_PREVIEW_LABEL_Y, 112, 14),
             );
             let pillow_viewport = add_viewport(
                 ui,
                 group,
-                160,
-                188,
+                ITEM_PREVIEW_PILLOW_X,
+                ITEM_PREVIEW_VIEW_Y,
                 ITEM_PILLOW_VIEWPORT.0,
                 ITEM_PILLOW_VIEWPORT.1,
                 doc_key,
@@ -391,13 +411,18 @@ pub(crate) fn build_preview(
             );
             let character_label = ui.add(
                 group,
-                Label::new("Equipment preview").bounds(292, 170, 170, 14),
+                Label::new("Equipment").bounds(
+                    ITEM_PREVIEW_CHARACTER_X,
+                    ITEM_PREVIEW_LABEL_Y,
+                    150,
+                    14,
+                ),
             );
             let character_viewport = add_viewport(
                 ui,
                 group,
-                292,
-                188,
+                ITEM_PREVIEW_CHARACTER_X,
+                ITEM_PREVIEW_VIEW_Y,
                 ITEM_CHARACTER_VIEWPORT.0,
                 ITEM_CHARACTER_VIEWPORT.1,
                 doc_key,
@@ -405,7 +430,15 @@ pub(crate) fn build_preview(
                 source,
                 false,
             );
-            let direction_label = ui.add(group, Label::new("Direction:").bounds(450, 172, 90, 14));
+            let direction_label = ui.add(
+                group,
+                Label::new("Direction:").bounds(
+                    ITEM_PREVIEW_DIRECTION_X,
+                    ITEM_PREVIEW_LABEL_Y,
+                    70,
+                    14,
+                ),
+            );
             let mut buttons_vec = Vec::with_capacity(4);
             for (index, direction) in Direction::ALL.iter().enumerate() {
                 let caption = match direction {
@@ -417,7 +450,12 @@ pub(crate) fn build_preview(
                 let button = ui.add(
                     group,
                     Button::new(caption)
-                        .bounds(450, 188 + index as i32 * 26, 70, 21)
+                        .bounds(
+                            ITEM_PREVIEW_DIRECTION_X,
+                            ITEM_PREVIEW_VIEW_Y + index as i32 * 26,
+                            70,
+                            21,
+                        )
                         .on_click(Msg::Preview(PreviewMsg::ItemDirection {
                             doc: doc_key.clone(),
                             direction: *direction,
@@ -429,7 +467,6 @@ pub(crate) fn build_preview(
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("four direction buttons"));
             let graphic = graphic_value(project, "items", record, "gfx023");
-            let size = item_size_value(project, record);
             let equipment = project
                 .schema("items")
                 .and_then(|schema| doll_from_item(record, schema));
@@ -455,7 +492,7 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Item(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + 368)
+            (Some(record_preview), y + 190)
         }
         "spells" => {
             let group = add_preview_group(ui, scroll, y, 236, "Effect preview");
@@ -598,6 +635,18 @@ pub fn item_size_value(project: &Project, record: &Record) -> u8 {
         Some(Value::Int(value)) if (0..=7).contains(value) => *value as u8,
         _ => 0,
     }
+}
+
+/// Size of the compact inventory excerpt: the item's cell span plus one
+/// cell of margin on each side, clamped to the gfx002 panel art.
+pub fn compact_inventory_viewport(size: u8) -> (i32, i32) {
+    let (cols, rows) = gfx_ids::item_grid_span(size);
+    let width = (i32::from(cols) + 2) * INVENTORY_CELL_SIZE;
+    let height = (i32::from(rows) + 2) * INVENTORY_CELL_SIZE;
+    (
+        width.min(ITEM_INVENTORY_PANEL.0),
+        height.min(ITEM_INVENTORY_PANEL.1),
+    )
 }
 
 /// Client-style inventory scene: the inventory panel background, a hover
@@ -751,6 +800,13 @@ fn refresh_item(
     let inventory_key = InventorySceneKey { graphic, size };
     if state.last_inventory.as_ref() != Some(&inventory_key) {
         let scene = inventory_scene(graphic, size, &preview.source);
+        let (width, height) = compact_inventory_viewport(size);
+        ui[preview.icon_viewport].set_bounds(
+            ITEM_PREVIEW_INVENTORY_X,
+            ITEM_PREVIEW_VIEW_Y,
+            width,
+            height,
+        );
         ui[preview.icon_viewport]
             .renderer_mut()
             .set_scene(scene, Camera::identity());

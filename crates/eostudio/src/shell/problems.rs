@@ -749,13 +749,23 @@ impl App {
     }
 
     fn focus_problem_field(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
-        let Some(document) = self.documents.iter().find(|document| &document.key == doc) else {
+        let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(editor) = document.editor.as_ref() else {
+        let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        else {
             return;
         };
-        record_editor::focus_field(ui, editor, path);
+        if record_editor::focus_field(ui, editor, &open.project, path)
+            && let DocKey::Record { table, .. } = doc
+        {
+            self.remembered_tabs
+                .insert(table.clone(), editor.active_tab_caption());
+        }
     }
 }
 
