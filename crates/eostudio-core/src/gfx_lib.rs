@@ -1,0 +1,531 @@
+//! Graphics library names and sheet structure (M4.5 F4).
+//!
+//! The client has 26 EGF graphics libraries, named by `enum GfxLibrary`
+//! (`eo-verity/client/game-0.3.29k/Fileprotection.h:21-56`). This module is
+//! the single, wasm-clean description of those names and of how resource ids
+//! in a library group into *sheets* (the unit shown in the project tree and
+//! graphics document).
+//!
+//! Sheet formulas are from `docs/rendering/actors.md` and
+//! `docs/rendering/effects.md`, derived from the 0.3.29K client:
+//!
+//! | Library | Sheet formula | Resources per sheet |
+//! |---|---|---:|
+//! | NPCs (`gfx021`) | `40*g + 61` (`Gfx_mapnpcs.cpp:68,243`) | 40 |
+//! | Hair (`gfx009`/`gfx010`) | `40*style + 4*color + 61` (`Sys_players.cpp:544`) | 40 (10 colors x 4 frames) |
+//! | Boots (`gfx011`/`gfx012`) | `40*g + 61` (`Sys_players.cpp:545`) | 40 |
+//! | Armour (`gfx013`/`gfx014`) | `50*g + 51` (`Sys_players.cpp:546`) | 50 |
+//! | Hats (`gfx015`/`gfx016`) | `10*g + 91` (`Sys_players.cpp:547`) | 10 |
+//! | Weapons (`gfx017`/`gfx018`) | `100*g + 1` (`Sys_players.cpp:548`) | 100 |
+//! | Shields (`gfx019`/`gfx020`) | `50*g + 51` (`Sys_players.cpp:549`) | 50 |
+//! | Map items (`gfx023`) | ground `2*g + 99`, icon `2*g + 100` (`Gfx_mapitems.cpp:83,123`) | 2 |
+//! | Effects (`gfx024`) | three layers at `3*g + 98` (`Gfx_mapeffects.cpp:60`; `Gfx_effect.cpp:72`) | 3 |
+//! | Map icons (`gfx025`) | icon `g + 100` (`Gfx_mapicons.cpp:60`) | 1 |
+//!
+//! Every formula has resource `101` for graphic value `1`, so a resource `r >=
+//! 101` belongs to sheet `(r - 101) / stride + 1`. Resources below `101`
+//! (for example the standalone resource `1` present in many client EGFs) are
+//! not part of any sheet.
+//!
+//! Tiles (`gfx003`), objects (`gfx004`), masks (`gfx005`), walls (`gfx006`),
+//! tops (`gfx007`), bodies (`gfx008`), shadows (`gfx022`), the interface
+//! libraries and visual documents are resource-based: each bitmap is one
+//! entry and is counted individually.
+
+/// The shape a library's entries take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LibraryLayout {
+    /// Each resource is its own entry (its id is the resource id).
+    Resources,
+    /// Each resource maps 1:1 to a graphic value `resource - offset`
+    /// (`gfx025`: `g + 100`).
+    OffsetResources { offset: u32 },
+    /// Resources group into sheets of `stride` resources starting at 101.
+    Sheets(SheetKind),
+}
+
+/// The per-sheet formula/kind, used to preview and render an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SheetKind {
+    Npc,
+    Hair,
+    Boots,
+    Armor,
+    Hat,
+    Weapon,
+    Shield,
+    MapItem,
+    Effect,
+}
+
+impl SheetKind {
+    /// Resources belonging to one sheet (`stride`).
+    pub const fn stride(self) -> u32 {
+        match self {
+            Self::Npc => 40,
+            Self::Hair => 40,
+            Self::Boots => 40,
+            Self::Armor => 50,
+            Self::Hat => 10,
+            Self::Weapon => 100,
+            Self::Shield => 50,
+            Self::MapItem => 2,
+            Self::Effect => 3,
+        }
+    }
+
+    /// The library number that owns this sheet kind (for previews).
+    pub const fn gender(self, male: bool) -> bool {
+        // Kept as a named helper so callers read clearly; hair/boots/etc. have
+        // distinct male and female files.
+        male
+    }
+}
+
+/// One graphics library's static description.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LibraryInfo {
+    pub number: u32,
+    pub default_name: &'static str,
+    pub layout: LibraryLayout,
+}
+
+impl LibraryInfo {
+    /// Whether this library's entries are sheets rather than resources.
+    pub const fn is_sheet_based(&self) -> bool {
+        matches!(self.layout, LibraryLayout::Sheets(_))
+    }
+
+    /// The sheet kind when sheet-based.
+    pub const fn sheet_kind(&self) -> Option<SheetKind> {
+        match self.layout {
+            LibraryLayout::Sheets(kind) => Some(kind),
+            _ => None,
+        }
+    }
+}
+
+/// The client's `GfxLibrary` names (`Fileprotection.h:21-53`). The enum's
+/// alias values (`First`, `FirstPaperdoll`, `LastPaperdoll`, `LastChecked`)
+/// are not separate libraries.
+const LIBRARIES: &[(u32, &str, LibraryLayout)] = &[
+    (1, "Menu Interface", LibraryLayout::Resources),
+    (2, "Game Interface", LibraryLayout::Resources),
+    (3, "Map Tiles", LibraryLayout::Resources),
+    (4, "Map Objects", LibraryLayout::Resources),
+    (5, "Map Masks", LibraryLayout::Resources),
+    (6, "Map Walls", LibraryLayout::Resources),
+    (7, "Map Tops", LibraryLayout::Resources),
+    (8, "Character Bodies", LibraryLayout::Resources),
+    (9, "Male Hair", LibraryLayout::Sheets(SheetKind::Hair)),
+    (10, "Female Hair", LibraryLayout::Sheets(SheetKind::Hair)),
+    (11, "Male Boots", LibraryLayout::Sheets(SheetKind::Boots)),
+    (12, "Female Boots", LibraryLayout::Sheets(SheetKind::Boots)),
+    (13, "Male Armor", LibraryLayout::Sheets(SheetKind::Armor)),
+    (14, "Female Armor", LibraryLayout::Sheets(SheetKind::Armor)),
+    (15, "Male Hats", LibraryLayout::Sheets(SheetKind::Hat)),
+    (16, "Female Hats", LibraryLayout::Sheets(SheetKind::Hat)),
+    (17, "Male Weapons", LibraryLayout::Sheets(SheetKind::Weapon)),
+    (
+        18,
+        "Female Weapons",
+        LibraryLayout::Sheets(SheetKind::Weapon),
+    ),
+    (19, "Male Shields", LibraryLayout::Sheets(SheetKind::Shield)),
+    (
+        20,
+        "Female Shields",
+        LibraryLayout::Sheets(SheetKind::Shield),
+    ),
+    (21, "NPCs", LibraryLayout::Sheets(SheetKind::Npc)),
+    (22, "Shadows", LibraryLayout::Resources),
+    (23, "Map Items", LibraryLayout::Sheets(SheetKind::MapItem)),
+    (24, "Effects", LibraryLayout::Sheets(SheetKind::Effect)),
+    (
+        25,
+        "Map Icons",
+        LibraryLayout::OffsetResources { offset: 100 },
+    ),
+    (26, "Visual Documents", LibraryLayout::Resources),
+];
+
+/// Parses the library number from a gfx file stem (`gfx015` -> 15).
+pub fn library_number(file: &str) -> Option<u32> {
+    let digits = file.strip_prefix("gfx")?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+/// The static description of a library, if its number is one of the client's
+/// named libraries.
+pub fn library_info(file: &str) -> Option<LibraryInfo> {
+    let number = library_number(file)?;
+    let (number, default_name, layout) = LIBRARIES
+        .iter()
+        .find(|(candidate, _, _)| *candidate == number)?;
+    Some(LibraryInfo {
+        number: *number,
+        default_name,
+        layout: *layout,
+    })
+}
+
+/// The client enum default name for a gfx file, or `None` for an unknown file.
+pub fn default_library_name(file: &str) -> Option<&'static str> {
+    library_info(file).map(|info| info.default_name)
+}
+
+/// The name shown for a library when the project has not renamed it.
+/// Unknown gfx files fall back to their stem.
+pub fn library_name_or_file(file: &str) -> &str {
+    match default_library_name(file) {
+        Some(name) => name,
+        None => file,
+    }
+}
+
+/// One entry in a graphics library: a sheet (for sheet libraries) or a
+/// resource (for resource libraries).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GfxEntry {
+    /// Graphic value for sheet libraries / `gfx025`, or the resource id for
+    /// plain resource libraries.
+    pub id: u32,
+    /// The resource ids present in the store for this entry, ascending.
+    pub resources: Vec<u32>,
+}
+
+impl GfxEntry {
+    /// The primary resource used for a grid thumbnail, when one is known.
+    pub fn primary_resource(&self, file: &str) -> Option<u32> {
+        let layout = library_info(file).map(|info| info.layout);
+        match layout {
+            Some(LibraryLayout::Sheets(SheetKind::MapItem)) => {
+                // Prefer the inventory icon (ground + 1); fall back to ground.
+                let ground = self.id.checked_mul(2)?.checked_add(99)?;
+                let icon = ground.checked_add(1)?;
+                if self.resources.contains(&icon) {
+                    Some(icon)
+                } else if self.resources.contains(&ground) {
+                    Some(ground)
+                } else {
+                    self.resources.first().copied()
+                }
+            }
+            Some(LibraryLayout::Sheets(SheetKind::Effect)) => {
+                // First enabled layer present in the store (the client only
+                // loads enabled layers; `Gfx_effect.cpp:79-105`).
+                let base = crate::gfx_ids::spell_effect_first_frame(i64::from(self.id))?;
+                let effect_id = self.id.checked_sub(1)?;
+                let flags = eostudio_effect_flags(effect_id);
+                // Only mapper-enabled layers are loaded by the client
+                // (`Gfx_effect.cpp:79-105`); pick the first present one.
+                for (offset, enabled) in [(0u32, flags.0), (1, flags.1), (2, flags.2)] {
+                    if !enabled {
+                        continue;
+                    }
+                    let resource = base.checked_add(offset)?;
+                    if self.resources.contains(&resource) {
+                        return Some(resource);
+                    }
+                }
+                self.resources.first().copied()
+            }
+            _ => self.resources.first().copied(),
+        }
+    }
+}
+
+/// Minimal effect-layer flags (base/blend/solid) duplicated here so the core
+/// crate stays independent of the renderer. Mirrors `Sys_magicmap.cpp:10-111`
+/// as recorded in `docs/rendering/effects.md` §3.2 for the enabled layers.
+fn eostudio_effect_flags(effect_id: u32) -> (bool, bool, bool) {
+    // (base, blend, solid)
+    const FLAGS: [(bool, bool, bool); 34] = [
+        (true, true, true),   // 0 None
+        (false, false, true), // 1 Hearts
+        (false, true, true),  // 2 WarpDepart
+        (false, false, true), // 3 WarpArrive
+        (false, false, true), // 4 Confetti
+        (false, true, true),  // 5 Sparkles
+        (true, false, false), // 6 Pentagram
+        (true, false, false), // 7 LargePentagram
+        (true, false, false), // 8 WaterSplash
+        (false, true, true),  // 9 Heal
+        (false, false, true), // 10 SmallThunder
+        (false, false, true), // 11 Twinkle
+        (true, true, false),  // 12 UltimaBlast
+        (true, true, false),  // 13 FireBall
+        (false, true, true),  // 14 MagicShield
+        (true, false, true),  // 15 RingFire
+        (false, true, true),  // 16 IceBlast
+        (false, false, true), // 17 EnergyBall
+        (true, true, true),   // 18 Whirl
+        (false, true, false), // 19 Aura
+        (false, false, true), // 20 Boulders
+        (true, true, false),  // 21 Heaven
+        (true, true, false),  // 22 IceBall
+        (true, true, false),  // 23 DarkBeam
+        (false, false, true), // 24 Vanish
+        (true, true, false),  // 25 DarkHand
+        (true, true, false),  // 26 DarkSkull
+        (false, false, true), // 27 FireBlast
+        (false, false, true), // 28 Tentacles
+        (true, false, true),  // 29 PowerWind
+        (true, false, true),  // 30 MagicWhirl
+        (true, true, false),  // 31 DarkBite
+        (true, true, false),  // 32 Shell
+        (true, true, false),  // 33 GreenFlame
+    ];
+    FLAGS
+        .get(effect_id as usize)
+        .copied()
+        .unwrap_or((false, false, false))
+}
+
+/// Every resource that could belong to an entry (the full nominal block).
+pub fn entry_resources(file: &str, id: u32) -> Vec<u32> {
+    match library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::Sheets(kind)) => {
+            if id == 0 {
+                return Vec::new();
+            }
+            let Some(base) = kind
+                .stride()
+                .checked_mul(id)
+                .and_then(|value| value.checked_add(offset_for(kind)))
+            else {
+                return Vec::new();
+            };
+            if base < 101 {
+                return Vec::new();
+            }
+            (0..kind.stride())
+                .filter_map(|offset| base.checked_add(offset))
+                .collect()
+        }
+        Some(LibraryLayout::OffsetResources { offset }) => match id.checked_add(offset) {
+            Some(resource) => vec![resource],
+            None => Vec::new(),
+        },
+        Some(LibraryLayout::Resources) => vec![id],
+        None => Vec::new(),
+    }
+}
+
+const fn offset_for(kind: SheetKind) -> u32 {
+    match kind {
+        SheetKind::Npc => 61,
+        SheetKind::Hair => 61,
+        SheetKind::Boots => 61,
+        SheetKind::Armor => 51,
+        SheetKind::Hat => 91,
+        SheetKind::Weapon => 1,
+        SheetKind::Shield => 51,
+        SheetKind::MapItem => 99,
+        SheetKind::Effect => 98,
+    }
+}
+
+/// The sheet/entry id a resource belongs to, or `None` when the library is
+/// resource-based or the resource is outside any sheet block (`r < 101`).
+pub fn entry_id_for_resource(file: &str, resource_id: u32) -> Option<u32> {
+    match library_info(file)?.layout {
+        LibraryLayout::Sheets(kind) => {
+            if resource_id < 101 {
+                return None;
+            }
+            Some((resource_id - 101) / kind.stride() + 1)
+        }
+        LibraryLayout::OffsetResources { offset } => resource_id.checked_sub(offset),
+        LibraryLayout::Resources => Some(resource_id),
+    }
+}
+
+/// Groups a library's stored resource ids into its entries (sheets or
+/// resources), sorted by entry id.
+///
+/// For sheet libraries, resources below 101 are ignored and entries with no
+/// stored bitmap are omitted. For resource libraries every stored resource is
+/// one entry.
+pub fn group_entries(file: &str, resource_ids: &[u32]) -> Vec<GfxEntry> {
+    let layout = library_info(file).map(|info| info.layout);
+    match layout {
+        Some(LibraryLayout::Sheets(_)) => {
+            let mut entries: std::collections::BTreeMap<u32, Vec<u32>> =
+                std::collections::BTreeMap::new();
+            for &resource in resource_ids {
+                let Some(id) = entry_id_for_resource(file, resource) else {
+                    continue;
+                };
+                if id == 0 {
+                    continue;
+                }
+                entries.entry(id).or_default().push(resource);
+            }
+            entries
+                .into_iter()
+                .map(|(id, mut resources)| {
+                    resources.sort_unstable();
+                    resources.dedup();
+                    GfxEntry { id, resources }
+                })
+                .collect()
+        }
+        Some(LibraryLayout::OffsetResources { offset }) => {
+            let mut entries: std::collections::BTreeMap<u32, Vec<u32>> =
+                std::collections::BTreeMap::new();
+            for &resource in resource_ids {
+                let Some(id) = resource.checked_sub(offset) else {
+                    continue;
+                };
+                if id == 0 {
+                    continue;
+                }
+                entries.entry(id).or_default().push(resource);
+            }
+            entries
+                .into_iter()
+                .map(|(id, resources)| GfxEntry { id, resources })
+                .collect()
+        }
+        _ => {
+            let mut ids: Vec<u32> = resource_ids.to_vec();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.into_iter()
+                .map(|id| GfxEntry {
+                    id,
+                    resources: vec![id],
+                })
+                .collect()
+        }
+    }
+}
+
+/// A short label for one entry (`#12`).
+pub fn entry_label(id: u32) -> String {
+    format!("#{id}")
+}
+
+/// The default name for `number`, if it is a named library.
+pub fn default_name_for_number(number: u32) -> Option<&'static str> {
+    LIBRARIES
+        .iter()
+        .find(|(candidate, _, _)| *candidate == number)
+        .map(|(_, name, _)| *name)
+}
+
+/// Maps a paperdoll library to its equipment slot, for previews and pickers.
+pub fn paperdoll_slot(file: &str) -> Option<SheetKind> {
+    match library_info(file)?.sheet_kind()? {
+        kind @ (SheetKind::Hair
+        | SheetKind::Boots
+        | SheetKind::Armor
+        | SheetKind::Hat
+        | SheetKind::Weapon
+        | SheetKind::Shield) => Some(kind),
+        _ => None,
+    }
+}
+
+/// Whether a paperdoll library is the male or female variant.
+pub fn paperdoll_is_male(file: &str) -> bool {
+    matches!(library_number(file), Some(9 | 11 | 13 | 15 | 17 | 19))
+}
+
+/// The gfx file for a paperdoll slot and gender.
+pub fn paperdoll_file(kind: SheetKind, male: bool) -> Option<&'static str> {
+    Some(match (kind, male) {
+        (SheetKind::Hair, true) => "gfx009",
+        (SheetKind::Hair, false) => "gfx010",
+        (SheetKind::Boots, true) => "gfx011",
+        (SheetKind::Boots, false) => "gfx012",
+        (SheetKind::Armor, true) => "gfx013",
+        (SheetKind::Armor, false) => "gfx014",
+        (SheetKind::Hat, true) => "gfx015",
+        (SheetKind::Hat, false) => "gfx016",
+        (SheetKind::Weapon, true) => "gfx017",
+        (SheetKind::Weapon, false) => "gfx018",
+        (SheetKind::Shield, true) => "gfx019",
+        (SheetKind::Shield, false) => "gfx020",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_names_follow_the_client_enum() {
+        assert_eq!(default_library_name("gfx001"), Some("Menu Interface"));
+        assert_eq!(default_library_name("gfx015"), Some("Male Hats"));
+        assert_eq!(default_library_name("gfx021"), Some("NPCs"));
+        assert_eq!(default_library_name("gfx026"), Some("Visual Documents"));
+        assert_eq!(default_library_name("gfx999"), None);
+        assert_eq!(library_number("gfx023"), Some(23));
+        assert_eq!(library_number("gfx"), None);
+        assert_eq!(library_name_or_file("gfx999"), "gfx999");
+    }
+
+    #[test]
+    fn sheet_grouping_matches_the_store_formulas() {
+        // NPC sheet 1 owns 101..140; sheet 3 owns 40*3+61 = 181..220.
+        assert_eq!(entry_id_for_resource("gfx021", 101), Some(1));
+        assert_eq!(entry_id_for_resource("gfx021", 140), Some(1));
+        assert_eq!(entry_id_for_resource("gfx021", 141), Some(2));
+        // Resources below the first sheet base (101) are not in any sheet.
+        assert_eq!(entry_id_for_resource("gfx021", 61), None);
+        // Resource 1 is not in any sheet.
+        assert_eq!(entry_id_for_resource("gfx021", 1), None);
+        // Hats stride 10; effects stride 3; items stride 2.
+        assert_eq!(entry_id_for_resource("gfx015", 101), Some(1));
+        assert_eq!(entry_id_for_resource("gfx015", 111), Some(2));
+        assert_eq!(entry_id_for_resource("gfx024", 101), Some(1));
+        assert_eq!(entry_id_for_resource("gfx024", 104), Some(2));
+        assert_eq!(entry_id_for_resource("gfx023", 101), Some(1));
+        assert_eq!(entry_id_for_resource("gfx023", 102), Some(1));
+        assert_eq!(entry_id_for_resource("gfx023", 103), Some(2));
+        // spells icons offset 100.
+        assert_eq!(entry_id_for_resource("gfx025", 101), Some(1));
+        assert_eq!(entry_id_for_resource("gfx025", 100), Some(0));
+        // Resource libraries keep resource ids.
+        assert_eq!(entry_id_for_resource("gfx003", 100), Some(100));
+        assert_eq!(entry_resources("gfx021", 3)[0], 181);
+        assert_eq!(entry_resources("gfx024", 1), vec![101, 102, 103]);
+        assert_eq!(entry_resources("gfx023", 2), vec![103, 104]);
+    }
+
+    #[test]
+    fn groups_entries_and_ignores_stray_resource_one() {
+        let entries = group_entries("gfx021", &[1, 101, 102, 141, 142]);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, 1);
+        assert_eq!(entries[0].resources, vec![101, 102]);
+        assert_eq!(entries[1].id, 2);
+        assert_eq!(entries[1].resources, vec![141, 142]);
+
+        let resources = group_entries("gfx003", &[100, 101, 102]);
+        assert_eq!(resources.len(), 3);
+        assert_eq!(resources[0].id, 100);
+
+        let icons = group_entries("gfx025", &[1, 101, 103]);
+        assert_eq!(icons.len(), 2);
+        assert_eq!(icons[0].id, 1);
+        assert_eq!(icons[1].id, 3);
+    }
+
+    #[test]
+    fn paperdoll_libraries_map_to_slots_and_genders() {
+        assert_eq!(paperdoll_slot("gfx015"), Some(SheetKind::Hat));
+        assert_eq!(paperdoll_slot("gfx016"), Some(SheetKind::Hat));
+        assert_eq!(paperdoll_slot("gfx021"), None);
+        assert!(paperdoll_is_male("gfx015"));
+        assert!(!paperdoll_is_male("gfx016"));
+        assert_eq!(paperdoll_file(SheetKind::Hat, true), Some("gfx015"));
+        assert_eq!(paperdoll_file(SheetKind::Hat, false), Some("gfx016"));
+    }
+}

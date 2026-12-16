@@ -1,0 +1,766 @@
+//! Smart graphic picker (M4.5 F4).
+//!
+//! Every schema field with a `graphic:<file>` or `doll_graphic` role gets a
+//! "..." button that opens a searchable grid of that library's sheets or
+//! graphics. Entries are previewed the way the record will use them (items as
+//! their inventory icon, NPCs as their standing frame, spells as their icon or
+//! effect frame, equipment doll graphics on a default character), and the
+//! chosen value goes through the normal per-document edits and undo stack.
+
+use std::collections::HashMap;
+
+use bevel::{
+    BorderStyle, Button, Edit, FormId, Handle, ImageList, Label, ListItem, ListView, ListViewStyle,
+    ModalResult, Ui,
+};
+use eostudio_core::edit::FieldPath;
+use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
+use eostudio_render::EquipSlot;
+
+use crate::app::App;
+use crate::bitmap_source::AppBitmapSource;
+use crate::documents::DocKey;
+use crate::gfx_doc::{self, GfxUsage};
+use crate::gfx_preview;
+use crate::msg::{GfxMsg, Msg};
+use crate::shell::status;
+use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
+use eostudio_egf::png::decode_png;
+
+pub const PICKER_WIDTH: i32 = 560;
+pub const PICKER_HEIGHT: i32 = 460;
+
+#[derive(Debug, Clone)]
+struct PickerEntry {
+    value: u32,
+    file: String,
+    usage: Vec<GfxUsage>,
+}
+
+/// One open picker dialog.
+pub struct GfxPicker {
+    pub form: FormId,
+    pub list: Handle<ListView<Msg>>,
+    #[allow(dead_code)]
+    pub filter_edit: Handle<Edit<Msg>>,
+    pub used_label: Handle<Label>,
+    pub doc: DocKey,
+    pub path: FieldPath,
+    entries: Vec<PickerEntry>,
+    visible: Vec<usize>,
+    selected: Option<usize>,
+    #[allow(dead_code)]
+    images: ImageList,
+    image_indices: HashMap<usize, usize>,
+    filter: String,
+}
+
+impl std::fmt::Debug for GfxPicker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GfxPicker")
+            .field("form", &self.form)
+            .field("doc", &self.doc)
+            .field("path", &self.path)
+            .field("entries", &self.entries.len())
+            .finish()
+    }
+}
+
+impl GfxPicker {
+    fn entry_matches(&self, index: usize, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let entry = &self.entries[index];
+        entry.value.to_string().contains(query)
+            || format!("#{}", entry.value).contains(query)
+            || entry.usage.iter().any(|usage| {
+                usage.name.to_lowercase().contains(query)
+                    || usage.key.to_lowercase().contains(query)
+                    || usage.table.to_lowercase().contains(query)
+            })
+    }
+
+    fn rebuild_rows(&mut self, ui: &mut Ui<Msg>) {
+        let query = self.filter.trim().to_lowercase();
+        self.visible = (0..self.entries.len())
+            .filter(|index| self.entry_matches(*index, &query))
+            .collect();
+        if self
+            .selected
+            .is_none_or(|index| !self.visible.contains(&index))
+        {
+            self.selected = self.visible.first().copied();
+        }
+        let items: Vec<ListItem> = self
+            .visible
+            .iter()
+            .map(|&index| {
+                let entry = &self.entries[index];
+                let mut caption = format!("#{}", entry.value);
+                if !entry.usage.is_empty() {
+                    caption.push_str(&format!(" \u{00b7} {}", entry.usage.len()));
+                }
+                match self.image_indices.get(&index) {
+                    Some(image) => ListItem::new(caption).image(*image),
+                    None => ListItem::new(caption),
+                }
+            })
+            .collect();
+        ui[self.list].set_items(items);
+        if let Some(selected) = self.selected
+            && let Some(row) = self.visible.iter().position(|index| *index == selected)
+        {
+            ui[self.list].select(Some(row));
+        } else {
+            ui[self.list].select(None);
+        }
+        self.update_used_label(ui);
+    }
+
+    fn update_used_label(&self, ui: &mut Ui<Msg>) {
+        let text = match self.selected.and_then(|index| self.entries.get(index)) {
+            Some(entry) => format!("Used by: {}", gfx_doc::usage_summary(&entry.usage)),
+            None => "Used by: (no entry selected)".to_owned(),
+        };
+        ui[self.used_label].set_caption(text);
+    }
+
+    fn selected_value(&self) -> Option<u32> {
+        self.selected
+            .and_then(|index| self.entries.get(index))
+            .map(|entry| entry.value)
+    }
+}
+
+fn library_for_doll_slot(slot: EquipSlot) -> Option<SheetKind> {
+    Some(match slot {
+        EquipSlot::Weapon => SheetKind::Weapon,
+        EquipSlot::Shield => SheetKind::Shield,
+        EquipSlot::Armor => SheetKind::Armor,
+        EquipSlot::Hat => SheetKind::Hat,
+        EquipSlot::Boots => SheetKind::Boots,
+    })
+}
+
+/// Builds and opens the picker for one graphic role field.
+#[allow(clippy::too_many_arguments)]
+pub fn open_picker(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    doc: DocKey,
+    path: FieldPath,
+    target: &eostudio_core::edit::RecordRef,
+    role: Role,
+) -> Option<GfxPicker> {
+    let mut entries: Vec<PickerEntry> = Vec::new();
+    let library_files: Vec<String>;
+    match role {
+        Role::Graphic(Some(file)) => {
+            let ids = project.gfx_ids(&file);
+            let usage_map = gfx_doc::usage_map(project, &file);
+            for entry in gfx_lib::group_entries(&file, &ids) {
+                entries.push(PickerEntry {
+                    value: entry.id,
+                    file: file.clone(),
+                    usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
+                });
+            }
+            library_files = vec![file];
+        }
+        Role::DollGraphic => {
+            let schema = project.schema(&target.table)?;
+            let record = project.tables.get(&target.table)?.get(&target.key)?;
+            let slot_field = schema
+                .fields
+                .iter()
+                .find(|field| field.role(&Role::EquipSlot) || field.role(&Role::ItemType))?;
+            let slot_name = match record.get(&slot_field.name)? {
+                Value::Enum(name) => name.as_str(),
+                _ => return None,
+            };
+            let slot = EquipSlot::from_item_type(slot_name)?;
+            let kind = library_for_doll_slot(slot)?;
+            let files: Vec<String> = [true, false]
+                .into_iter()
+                .filter_map(|male| gfx_lib::paperdoll_file(kind, male).map(str::to_owned))
+                .collect();
+            library_files = files.clone();
+            let mut seen = std::collections::BTreeMap::<u32, PickerEntry>::new();
+            for file in &files {
+                let ids = project.gfx_ids(file);
+                let usage_map = gfx_doc::usage_map(project, file);
+                for entry in gfx_lib::group_entries(file, &ids) {
+                    let usage = usage_map.get(&entry.id).cloned().unwrap_or_default();
+                    match seen.get_mut(&entry.id) {
+                        Some(existing) => {
+                            for usage in usage {
+                                if !existing.usage.contains(&usage) {
+                                    existing.usage.push(usage);
+                                }
+                            }
+                        }
+                        None => {
+                            seen.insert(
+                                entry.id,
+                                PickerEntry {
+                                    value: entry.id,
+                                    file: file.clone(),
+                                    usage,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            entries.extend(seen.into_values());
+        }
+        _ => return None,
+    }
+    entries.sort_by_key(|entry| entry.value);
+    if entries.is_empty() {
+        return None;
+    }
+    let mut images = ImageList::new(gfx_doc::GFX_THUMB_SIZE, gfx_doc::GFX_THUMB_SIZE);
+    let mut image_indices = HashMap::new();
+    if let Some(source) = source {
+        for (index, entry) in entries.iter().enumerate() {
+            let gfx_entry = GfxEntry {
+                id: entry.value,
+                resources: gfx_lib::entry_resources(&entry.file, entry.value),
+            };
+            if let Some(image) =
+                gfx_preview::entry_thumbnail(project, source, &entry.file, &gfx_entry)
+            {
+                let image_index = images.push(image);
+                image_indices.insert(index, image_index);
+            }
+        }
+    }
+
+    let title = match library_files.first() {
+        Some(file) if library_files.len() == 1 => {
+            format!("Choose {}", project.gfx_display_name(file))
+        }
+        Some(file) => format!("Choose {} graphic", project.gfx_display_name(file)),
+        None => "Choose graphic".to_owned(),
+    };
+    let mut form = ui
+        .form()
+        .caption(title)
+        .size(PICKER_WIDTH, PICKER_HEIGHT)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
+    let form_id = form.id();
+    form.add(
+        Label::new("&Filter:")
+            .show_accel_char(false)
+            .bounds(12, 12, 54, 14),
+    );
+    let filter_edit = form.add(
+        Edit::new("")
+            .hint("Filter by id or by a record using it")
+            .bounds(68, 8, 360, 21)
+            .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
+    );
+    form.ui().focus(filter_edit);
+    let mut picker_for_list = GfxPicker {
+        form: form_id,
+        list: form.add(
+            ListView::new()
+                .style(ListViewStyle::LargeIcon)
+                .show_header(false)
+                .images(images.clone())
+                .bounds(12, 36, PICKER_WIDTH - 24, 346)
+                .on_change(|row| match row {
+                    Some(row) => Msg::Gfx(GfxMsg::PickerSelect(row)),
+                    None => Msg::Gfx(GfxMsg::PickerSelect(usize::MAX)),
+                })
+                .on_activate(|row| Msg::Gfx(GfxMsg::PickerActivate(row))),
+        ),
+        filter_edit,
+        used_label: form.add(Label::new("").show_accel_char(false).bounds(
+            12,
+            388,
+            PICKER_WIDTH - 24,
+            18,
+        )),
+        doc,
+        path,
+        entries,
+        visible: Vec::new(),
+        selected: None,
+        images,
+        image_indices,
+        filter: String::new(),
+    };
+    picker_for_list.selected = (!picker_for_list.entries.is_empty()).then_some(0);
+    form.add(
+        Button::new("&OK")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(PICKER_WIDTH - 188, PICKER_HEIGHT - 82, 80, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(PICKER_WIDTH - 100, PICKER_HEIGHT - 82, 80, 23),
+    );
+    picker_for_list.rebuild_rows(ui);
+    Some(picker_for_list)
+}
+
+impl App {
+    pub(crate) fn handle_gfx_message(&mut self, ui: &mut Ui<Msg>, message: GfxMsg) {
+        match message {
+            GfxMsg::OpenPicker { doc, path } => self.open_gfx_picker(ui, doc, path),
+            GfxMsg::PickerFilter(text) => {
+                if let Some(picker) = self.gfx_picker.as_mut() {
+                    picker.filter = text;
+                    picker.rebuild_rows(ui);
+                }
+            }
+            GfxMsg::PickerSelect(row) => {
+                if let Some(picker) = self.gfx_picker.as_mut() {
+                    picker.selected = if row == usize::MAX {
+                        None
+                    } else {
+                        picker.visible.get(row).copied()
+                    };
+                    picker.update_used_label(ui);
+                }
+            }
+            GfxMsg::PickerActivate(row) => {
+                if let Some(picker) = self.gfx_picker.as_mut() {
+                    if row == usize::MAX {
+                        return;
+                    }
+                    picker.selected = picker.visible.get(row).copied();
+                    picker.update_used_label(ui);
+                }
+                self.finish_gfx_picker(ui, ModalResult::Ok);
+            }
+            GfxMsg::PickerResult(result) => self.finish_gfx_picker(ui, result),
+            GfxMsg::PathChanged(text) => {
+                if let Some(dialog) = self.gfx_dialog.as_mut() {
+                    dialog.path = text;
+                }
+            }
+            GfxMsg::PathResult(result) => self.finish_gfx_path_dialog(ui, result),
+            other => {
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let project = &open.project;
+                // Clone the project is too costly; borrow split by taking the
+                // source clone (cheap, Arc) and using open's project.
+                let source = source.clone();
+                let handled =
+                    gfx_doc::handle_message(ui, &mut self.documents, project, &source, &other);
+                if !handled {
+                    // Resource actions need mutable project access; handle them
+                    // separately below.
+                    if let GfxMsg::DocResourceAction { doc, action } = other {
+                        self.handle_gfx_resource_action(ui, &doc, action);
+                    }
+                }
+            }
+        }
+    }
+
+    fn finish_gfx_picker(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(picker) = self.gfx_picker.take() else {
+            return;
+        };
+        let form = picker.form;
+        ui.close(form);
+        if result != ModalResult::Ok {
+            return;
+        }
+        let Some(value) = picker.selected_value() else {
+            return;
+        };
+        self.apply_new_value(
+            ui,
+            &picker.doc,
+            picker.path.clone(),
+            Value::Int(i64::from(value)),
+            false,
+        );
+    }
+
+    fn open_gfx_picker(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath) {
+        if self.gfx_picker.is_some() {
+            status::set_message(ui, self.status, "A graphic picker is already open");
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(target) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .map(|editor| editor.target.clone())
+        else {
+            return;
+        };
+        let Some(role) = edit_role(&open.project, &target, &path) else {
+            status::set_message(ui, self.status, "This field has no graphics library role");
+            return;
+        };
+        let picker = open_picker(
+            ui,
+            self.form,
+            &open.project,
+            self.bitmaps.as_ref(),
+            doc,
+            path,
+            &target,
+            role,
+        );
+        match picker {
+            Some(picker) => self.gfx_picker = Some(picker),
+            None => {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "No graphics are available for this field's library",
+                );
+            }
+        }
+    }
+
+    fn handle_gfx_resource_action(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        action: crate::msg::GfxResourceAction,
+    ) {
+        if self.open.is_none() {
+            return;
+        }
+        let file = match doc {
+            DocKey::Gfx(file) => file.clone(),
+            _ => return,
+        };
+        let Some(entry_index) = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .and_then(|gfx| gfx.selected)
+        else {
+            status::set_message(ui, self.status, "Select a graphics entry first");
+            return;
+        };
+        let entry = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .and_then(|gfx| gfx.entries.get(entry_index))
+            .cloned();
+        let Some(entry) = entry else {
+            return;
+        };
+        let Some(resource) = entry.primary_resource(&file) else {
+            status::set_message(ui, self.status, "The selected entry has no bitmap");
+            return;
+        };
+        match action {
+            crate::msg::GfxResourceAction::Remove => {
+                let Some(open) = self.open.as_mut() else {
+                    return;
+                };
+                if open.project.gfx_remove_bitmap(&file, resource) {
+                    self.tree_project_loaded(ui);
+                    self.refresh_gfx_doc(ui, doc);
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("Removed {file} resource {resource}"),
+                    );
+                } else {
+                    status::set_message(ui, self.status, "Could not remove bitmap");
+                }
+            }
+            crate::msg::GfxResourceAction::Export => {
+                self.show_gfx_path_dialog(
+                    ui,
+                    "Export PNG",
+                    format!("{file}-{resource}.png"),
+                    doc.clone(),
+                    action,
+                );
+            }
+            crate::msg::GfxResourceAction::Replace => {
+                self.show_gfx_path_dialog(ui, "Replace Bitmap", String::new(), doc.clone(), action);
+            }
+            crate::msg::GfxResourceAction::Add => {
+                self.show_gfx_path_dialog(ui, "Add Bitmap", String::new(), doc.clone(), action);
+            }
+        }
+    }
+
+    fn finish_gfx_path_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.gfx_dialog.take() else {
+            return;
+        };
+        ui.close(dialog.form);
+        if result != ModalResult::Ok {
+            return;
+        }
+        let path = dialog.path.trim().to_owned();
+        if path.is_empty() {
+            status::set_message(ui, self.status, "No file path entered");
+            return;
+        }
+        let DocKey::Gfx(file) = dialog.doc.clone() else {
+            return;
+        };
+        match dialog.action {
+            crate::msg::GfxResourceAction::Export => {
+                let Some(resource) = self.selected_gfx_resource(&dialog.doc) else {
+                    status::set_message(ui, self.status, "Select a graphics entry first");
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let root = open.path.to_string_lossy().into_owned();
+                match open
+                    .project
+                    .gfx_png_bytes(&NativeFs, &root, &file, resource)
+                {
+                    Ok(bytes) => match std::fs::write(&path, bytes) {
+                        Ok(()) => status::set_message(
+                            ui,
+                            self.status,
+                            format!("Exported {file} resource {resource} to {path}"),
+                        ),
+                        Err(error) => status::set_message(
+                            ui,
+                            self.status,
+                            format!("Could not write {path}: {error}"),
+                        ),
+                    },
+                    Err(error) => status::set_message(
+                        ui,
+                        self.status,
+                        format!("Could not read bitmap: {error}"),
+                    ),
+                }
+            }
+            crate::msg::GfxResourceAction::Replace => {
+                let Some(resource) = self.selected_gfx_resource(&dialog.doc) else {
+                    status::set_message(ui, self.status, "Select a graphics entry first");
+                    return;
+                };
+                let bytes = match std::fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Could not read {path}: {error}"),
+                        );
+                        return;
+                    }
+                };
+                match decode_gfx_image(&bytes) {
+                    Ok((image, format)) => {
+                        let Some(open) = self.open.as_mut() else {
+                            return;
+                        };
+                        if let Err(error) = open
+                            .project
+                            .gfx_insert_image(&file, resource, &image, format)
+                        {
+                            status::set_message(
+                                ui,
+                                self.status,
+                                format!("Could not replace bitmap: {error}"),
+                            );
+                            return;
+                        }
+                        self.reload_after_graphics_edit(ui, &file);
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Replaced {file} resource {resource}"),
+                        );
+                    }
+                    Err(error) => status::set_message(ui, self.status, error),
+                }
+            }
+            crate::msg::GfxResourceAction::Add => {
+                let bytes = match std::fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Could not read {path}: {error}"),
+                        );
+                        return;
+                    }
+                };
+                match decode_gfx_image(&bytes) {
+                    Ok((image, format)) => {
+                        let Some(open) = self.open.as_mut() else {
+                            return;
+                        };
+                        let resource = next_free_resource(&open.project, &file);
+                        if let Err(error) = open
+                            .project
+                            .gfx_insert_image(&file, resource, &image, format)
+                        {
+                            status::set_message(
+                                ui,
+                                self.status,
+                                format!("Could not add bitmap: {error}"),
+                            );
+                            return;
+                        }
+                        self.reload_after_graphics_edit(ui, &file);
+                        status::set_message(
+                            ui,
+                            self.status,
+                            format!("Added {file} resource {resource}"),
+                        );
+                    }
+                    Err(error) => status::set_message(ui, self.status, error),
+                }
+            }
+            crate::msg::GfxResourceAction::Remove => {}
+        }
+    }
+
+    fn selected_gfx_resource(&self, doc: &DocKey) -> Option<u32> {
+        let DocKey::Gfx(file) = doc else {
+            return None;
+        };
+        let document = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)?;
+        let gfx = document.gfx.as_ref()?;
+        let entry = gfx.entries.get(gfx.selected?)?;
+        entry.primary_resource(file)
+    }
+
+    fn reload_after_graphics_edit(&mut self, ui: &mut Ui<Msg>, file: &str) {
+        self.tree_project_loaded(ui);
+        let doc = DocKey::Gfx(file.to_owned());
+        self.refresh_gfx_doc(ui, &doc);
+    }
+
+    fn show_gfx_path_dialog(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        caption: &str,
+        initial: String,
+        doc: DocKey,
+        action: crate::msg::GfxResourceAction,
+    ) {
+        let mut form = ui
+            .form()
+            .caption(caption)
+            .size(460, 140)
+            .border(BorderStyle::Dialog)
+            .modal(self.form)
+            .centered()
+            .on_result(|result| Msg::Gfx(GfxMsg::PathResult(result)));
+        let form_id = form.id();
+        self.gfx_dialog = Some(GfxDialog {
+            form: form_id,
+            doc,
+            action,
+            path: initial.clone(),
+        });
+        form.add(
+            Label::new("&File path (PNG or BMP):")
+                .show_accel_char(false)
+                .bounds(12, 12, 180, 14),
+        );
+        let edit = form.add(
+            Edit::new(initial)
+                .bounds(12, 30, 436, 21)
+                .on_change(|text| Msg::Gfx(GfxMsg::PathChanged(text))),
+        );
+        form.ui().focus(edit);
+        form.add(
+            Button::new("&OK")
+                .default(true)
+                .modal_result(ModalResult::Ok)
+                .bounds(288, 92, 75, 23),
+        );
+        form.add(
+            Button::new("Cancel")
+                .cancel(true)
+                .modal_result(ModalResult::Cancel)
+                .bounds(372, 92, 75, 23),
+        );
+    }
+}
+
+/// Dialog state for add/replace/export.
+pub struct GfxDialog {
+    pub form: FormId,
+    pub doc: DocKey,
+    pub action: crate::msg::GfxResourceAction,
+    pub path: String,
+}
+
+fn decode_gfx_image(bytes: &[u8]) -> Result<(Rgba8Image, BitmapFormat), String> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        decode_png(bytes)
+            .map(|image| (image, BitmapFormat::default_new()))
+            .map_err(|error| format!("Could not decode PNG: {error}"))
+    } else if bytes.starts_with(b"BM") && bytes.len() > 54 {
+        decode_dib(&bytes[14..]).map_err(|error| format!("Could not decode BMP: {error}"))
+    } else {
+        Err("The file is neither a PNG nor a BMP image".to_owned())
+    }
+}
+
+fn next_free_resource(project: &Project, file: &str) -> u32 {
+    let ids = project.gfx_ids(file);
+    match gfx_lib::library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::Sheets(_)) | Some(LibraryLayout::OffsetResources { .. }) => {
+            let entries = gfx_lib::group_entries(file, &ids);
+            let next_id = entries.last().map_or(1, |entry| entry.id.saturating_add(1));
+            gfx_lib::entry_resources(file, next_id)
+                .into_iter()
+                .next()
+                .unwrap_or(101)
+        }
+        _ => ids.last().map_or(101, |id| id.saturating_add(1)).max(101),
+    }
+}
+
+fn edit_role(
+    project: &Project,
+    target: &eostudio_core::edit::RecordRef,
+    path: &FieldPath,
+) -> Option<Role> {
+    let info = eostudio_core::edit::type_at(project, target, path).ok()?;
+    let field = info.reference?;
+    field.roles.iter().find_map(|role| match role {
+        Role::Graphic(Some(_)) | Role::DollGraphic => Some(role.clone()),
+        _ => None,
+    })
+}

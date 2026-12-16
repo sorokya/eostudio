@@ -14,6 +14,7 @@ use bevel::{
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
+use eostudio_core::gfx_lib;
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
@@ -31,7 +32,7 @@ use crate::editor::record::FieldBinding;
 use crate::editor::ref_field::RefField;
 use crate::map_doc::{self, LayerGroup};
 use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, MapMsg, MenuMsg, Msg, PreviewMsg, ProblemAction,
+    CommandMsg, DocumentMsg, EditorMsg, GfxMsg, MapMsg, MenuMsg, Msg, PreviewMsg, ProblemAction,
     ProblemsMsg, TreeAction, TreeMsg, ViewMsg,
 };
 use crate::settings::{self, RECENT_LIMIT, Settings};
@@ -3957,11 +3958,23 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
             item.character_viewport,
         )
     };
+    let old_item_graphic = match project.tables["items"][&item_key].get("graphic_id") {
+        Some(Value::Int(value)) => *value,
+        other => panic!("item graphic: {other:?}"),
+    };
+    let expected_icon = eostudio_render::effects::inventory_icon(old_item_graphic)
+        .expect("item icon")
+        .0;
     assert!(has_equipment);
-    assert!(h.ui()[icon_viewport].renderer().scene().sprites.len() <= 1);
+    assert!(!h.ui()[icon_viewport].renderer().scene().sprites.is_empty());
     assert!(h.ui()[char_viewport].is_visible());
     assert!(
-        !h.ui()[icon_viewport].renderer().scene().sprites.is_empty(),
+        h.ui()[icon_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == expected_icon),
         "inventory icon scene"
     );
     assert!(
@@ -3987,10 +4000,6 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
         "direction button updates the character preview"
     );
     // Editing the graphic field updates the icon and ground scenes live.
-    let old_item_graphic = match project.tables["items"][&item_key].get("graphic_id") {
-        Some(Value::Int(value)) => *value,
-        other => panic!("item graphic: {other:?}"),
-    };
     let new_item_graphic = (1..=1000)
         .find(|graphic| {
             *graphic != old_item_graphic
@@ -3998,13 +4007,23 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
                     .is_some_and(|(bitmap, _)| source.size(bitmap).is_some())
         })
         .expect("another item graphic");
-    let old_icon_src = h.ui()[icon_viewport].renderer().scene().sprites[0].src;
+    let item_icon_src = |h: &mut Harness<App>| {
+        h.ui()[icon_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .last()
+            .expect("inventory icon sprite")
+            .src
+    };
+    let old_icon_src = item_icon_src(&mut h);
+    assert_eq!(old_icon_src, expected_icon);
     h.send(Msg::Editor(EditorMsg::Int {
         doc: item_doc.clone(),
         path: FieldPath::new("graphic_id"),
         value: new_item_graphic,
     }));
-    let new_icon_src = h.ui()[icon_viewport].renderer().scene().sprites[0].src;
+    let new_icon_src = item_icon_src(&mut h);
     assert_ne!(new_icon_src, old_icon_src);
     assert_eq!(
         new_icon_src,
@@ -4013,10 +4032,7 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
             .0
     );
     h.send(Msg::Menu(MenuMsg::Undo));
-    assert_eq!(
-        h.ui()[icon_viewport].renderer().scene().sprites[0].src,
-        old_icon_src
-    );
+    assert_eq!(item_icon_src(&mut h), old_icon_src);
 
     let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(scratch).expect("create scratch directory");
@@ -4583,6 +4599,404 @@ fn f2_map_view_fixes_and_screenshots() {
         badge_scene.sprites.iter().any(|sprite| sprite.src == badge),
         "stack of {badge_count} items on {badge_key} gets a count badge"
     );
+}
+
+#[test]
+fn f4_graphics_names_picker_documents_previews_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping f4 graphics test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping f4 graphics test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f4-gfx");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+
+    // 1. Library default names and sheet counts.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let expected_count = |file: &str| {
+        let ids = project.gfx_ids(file);
+        let is_sheet = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
+        if is_sheet {
+            gfx_lib::group_entries(file, &ids).len()
+        } else {
+            ids.len()
+        }
+    };
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    h.send(Msg::Tree(TreeMsg::Expand(graphics_root)));
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    let children = h.ui()[tree]
+        .children(graphics_root)
+        .expect("Graphics children")
+        .to_vec();
+    let mut caption_for = |file: &str| {
+        children
+            .iter()
+            .find(|node| h.ui()[tree].key(**node) == Some(&format!("gfx:{file}")))
+            .and_then(|node| h.ui()[tree].caption(*node))
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert_eq!(
+        caption_for("gfx015"),
+        format!("Male Hats ({} sheets)", expected_count("gfx015"))
+    );
+    assert_eq!(
+        caption_for("gfx021"),
+        format!("NPCs ({} sheets)", expected_count("gfx021"))
+    );
+    assert_eq!(
+        caption_for("gfx024"),
+        format!("Effects ({} sheets)", expected_count("gfx024"))
+    );
+    assert_eq!(
+        caption_for("gfx003"),
+        format!("Map Tiles ({})", expected_count("gfx003"))
+    );
+    assert_eq!(
+        caption_for("gfx025"),
+        format!("Map Icons ({})", expected_count("gfx025"))
+    );
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratchpad");
+    let gfx021_node = h.ui()[tree].find("gfx:gfx021").expect("NPC row");
+    h.ui()[tree].select(Some(gfx021_node));
+    h.render()
+        .save_png(&scratch.join("f4-tree.png"))
+        .expect("save f4-tree.png");
+
+    // 2. Rename via the tree context menu, undo/redo, and save persistence.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameGfx,
+        node_key: "gfx:gfx015".to_owned(),
+    }));
+    h.press_key(InputKey::Char('a'), Modifiers::CTRL);
+    h.type_text("Cool Hats");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(open.project.gfx_display_name("gfx015"), "Cool Hats");
+        let tree = h.app().project_tree;
+        let caption = h.ui()[tree]
+            .find("gfx:gfx015")
+            .and_then(|node| h.ui()[tree].caption(node))
+            .unwrap_or("")
+            .to_owned();
+        assert_eq!(
+            caption,
+            format!("Cool Hats ({} sheets)", expected_count("gfx015"))
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_display_name("gfx015"),
+        "Male Hats"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_display_name("gfx015"),
+        "Cool Hats"
+    );
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    let manifest = fs::read_to_string(project_dir.join("eostudio.toml")).expect("read manifest");
+    assert!(
+        manifest.contains("[gfx.names]\n15 = \"Cool Hats\""),
+        "manifest stores the override:\n{manifest}"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+
+    // 3. NPC library document: sheets, preview and animation.
+    let npc_doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    h.render();
+    let (npc_entries, npc_preview, npc_kind) = {
+        let index = doc_index(&h, &npc_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        (gfx.entries.len(), gfx.preview, gfx.kind)
+    };
+    assert_eq!(npc_entries, expected_count("gfx021"));
+    assert_eq!(npc_kind, crate::gfx_doc::GfxDocKind::Npc);
+    assert!(!h.ui()[npc_preview].renderer().scene().sprites.is_empty());
+    let npc_frame0 = h.ui()[npc_preview].renderer().scene().clone();
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 1,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocFrame {
+        doc: npc_doc.clone(),
+        since: Duration::from_millis(240),
+    }));
+    let npc_frame1 = h.ui()[npc_preview].renderer().scene().clone();
+    assert_ne!(npc_frame0, npc_frame1, "NPC preview animates walk frames");
+    // Select a populated row for the screenshot.
+    let selected_npc_row = (0..npc_entries)
+        .find(|row| {
+            let probe = DocKey::Gfx("gfx021".to_owned());
+            let index = doc_index(&h, &probe);
+            let gfx = h.app().documents[index].gfx.as_ref().unwrap();
+            gfx.entries[*row]
+                .primary_resource("gfx021")
+                .is_some_and(|resource| {
+                    h.app()
+                        .bitmaps
+                        .as_ref()
+                        .unwrap()
+                        .size(BitmapRef::new(21, resource))
+                        .is_some()
+                })
+        })
+        .unwrap_or(0);
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: npc_doc.clone(),
+        row: selected_npc_row,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 0,
+    }));
+    h.render()
+        .save_png(&scratch.join("f4-gfx-npcs.png"))
+        .expect("save f4-gfx-npcs.png");
+
+    // Resource-level export writes the selected resource's PNG.
+    let export_path = temp.path.join("exported.png");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: npc_doc.clone(),
+        action: crate::msg::GfxResourceAction::Export,
+    }));
+    h.send(Msg::Gfx(GfxMsg::PathChanged(
+        export_path.to_string_lossy().into_owned(),
+    )));
+    h.send(Msg::Gfx(GfxMsg::PathResult(bevel::ModalResult::Ok)));
+    assert!(export_path.exists(), "Export PNG writes the bitmap file");
+
+    // 4. Hat library document: paperdoll preview on the male character.
+    let hat_doc = DocKey::Gfx("gfx015".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(hat_doc.clone())));
+    h.render();
+    let (hat_entries, hat_preview, hat_kind) = {
+        let index = doc_index(&h, &hat_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        (gfx.entries.len(), gfx.preview, gfx.kind)
+    };
+    assert_eq!(hat_entries, expected_count("gfx015"));
+    assert_eq!(
+        hat_kind,
+        crate::gfx_doc::GfxDocKind::Paperdoll(gfx_lib::SheetKind::Hat)
+    );
+    assert!(!h.ui()[hat_preview].renderer().scene().sprites.is_empty());
+    h.render()
+        .save_png(&scratch.join("f4-gfx-hats.png"))
+        .expect("save f4-gfx-hats.png");
+
+    // 5. Smart graphic picker on an item graphic field.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    let (picker_button, old_graphic, graphic_path, item_scroll) = {
+        let index = doc_index(&h, &item_doc);
+        let editor = h.app().documents[index].editor.as_ref().expect("editor");
+        let path = FieldPath::new("graphic_id");
+        let button = *editor
+            .gfx_picker_buttons
+            .get(&path)
+            .expect("graphic picker button");
+        let record = h.app().open.as_ref().unwrap().project.tables["items"][&item_key].clone();
+        let old = match record.get("graphic_id") {
+            Some(Value::Int(value)) => *value,
+            _ => 0,
+        };
+        (button, old, path, editor.scroll)
+    };
+    crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
+    h.render();
+    h.click_widget(picker_button);
+    assert!(
+        h.app().gfx_picker.is_some(),
+        "picker opens from the ... button"
+    );
+    h.render()
+        .save_png(&scratch.join("f4-picker.png"))
+        .expect("save f4-picker.png");
+    let item_ids = project.gfx_ids("gfx023");
+    let pick_value = gfx_lib::group_entries("gfx023", &item_ids)
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|value| i64::from(*value) != old_graphic)
+        .expect("another item graphic id");
+    h.send(Msg::Gfx(GfxMsg::PickerFilter(pick_value.to_string())));
+    h.send(Msg::Gfx(GfxMsg::PickerSelect(0)));
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Ok)));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let target = RecordRef::new("items", item_key.clone());
+        assert_eq!(
+            edit::value_at(&open.project, &target, &graphic_path).unwrap(),
+            Value::Int(i64::from(pick_value))
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let target = RecordRef::new("items", item_key.clone());
+        assert_eq!(
+            edit::value_at(&open.project, &target, &graphic_path).unwrap(),
+            Value::Int(old_graphic)
+        );
+    }
+
+    // 6. Item preview: inventory grid cells match the item size, iso ground
+    // and pillow scenes are present.
+    let sized_item = project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items.iter().find_map(|(key, record)| {
+                let size = record.get("size").and_then(|value| match value {
+                    Value::Enum(variant) => project
+                        .schema("items")
+                        .and_then(|schema| schema.fields.iter().find(|f| f.name == "size"))
+                        .and_then(|field| match &field.ty {
+                            eostudio_core::schema::FieldType::Enum { name } => {
+                                project.schema("items").and_then(|s| s.enum_def(name))
+                            }
+                            _ => None,
+                        })
+                        .and_then(|definition| definition.values.get(variant))
+                        .copied(),
+                    Value::Int(value) => Some(*value),
+                    _ => None,
+                })?;
+                (size > 0 && (0..=7).contains(&size)).then_some((key.clone(), size as u8))
+            })
+        })
+        .unwrap_or_else(|| (item_key.clone(), 0));
+    let sized_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: sized_item.0.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(sized_doc.clone())));
+    h.render();
+    let (size, icon_viewport, ground_viewport, pillow_viewport, item_graphic) = {
+        let index = doc_index(&h, &sized_doc);
+        let editor = h.app().documents[index].editor.as_ref().expect("editor");
+        let RecordPreview::Item(item) = editor.preview.as_ref().expect("item preview") else {
+            panic!("item preview");
+        };
+        (
+            item.state.borrow().size,
+            item.icon_viewport,
+            item.ground_viewport,
+            item.pillow_viewport,
+            item.state.borrow().graphic,
+        )
+    };
+    assert_eq!(size as i64, sized_item.1 as i64);
+    let (cols, rows) = eostudio_core::gfx_ids::item_grid_span(size);
+    let inventory_scene = h.ui()[icon_viewport].renderer().scene().clone();
+    let expected_highlights = usize::from(cols) * usize::from(rows);
+    let highlight_count = inventory_scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == BitmapRef::new(2, 127))
+        .count();
+    if inventory_scene
+        .sprites
+        .iter()
+        .any(|sprite| sprite.src == BitmapRef::new(2, 144))
+    {
+        assert_eq!(
+            highlight_count, expected_highlights,
+            "inventory grid cells for size {size} span {cols}x{rows}"
+        );
+    }
+    if let Some((icon, _)) = eostudio_render::effects::inventory_icon(item_graphic) {
+        let icon_sprite = inventory_scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == icon)
+            .expect("inventory icon sprite");
+        assert_eq!(icon_sprite.dst, (12, 9));
+    }
+    let ground_scene = h.ui()[ground_viewport].renderer().scene().clone();
+    assert!(!ground_scene.lines.is_empty(), "iso grid lines present");
+    assert!(
+        ground_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 3 && (101..=110).contains(&sprite.src.id)),
+        "ground tile present"
+    );
+    let pillow_scene = h.ui()[pillow_viewport].renderer().scene().clone();
+    assert!(
+        pillow_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(3, 100)),
+        "pillow sprite present"
+    );
+    h.render()
+        .save_png(&scratch.join("f4-item-preview.png"))
+        .expect("save f4-item-preview.png");
+
+    // 7. Tree tooltip: selected record's key details appear as a text tooltip
+    // (bevel tooltips are text-only and TreeView has no per-node hint).
+    let tree = h.app().project_tree;
+    let items_root = h.ui()[tree].find("table:items").expect("Items root");
+    h.send(Msg::Tree(TreeMsg::Expand(items_root)));
+    let tree = h.app().project_tree;
+    let items_root = h.ui()[tree].find("table:items").expect("Items root");
+    let first_item = h.ui()[tree]
+        .children(items_root)
+        .and_then(|children| children.first().copied())
+        .expect("first item row");
+    h.ui()[tree].select(Some(first_item));
+    h.send(Msg::Tree(TreeMsg::Selected(Some(first_item))));
+    if let Some(rect) = h.widget_rect(h.app().project_tree) {
+        h.pointer_move(Point::new(rect.x + 30, rect.y + 30));
+        h.run_timers_after(Duration::from_millis(700));
+    }
+    assert!(
+        h.ui().tooltip_text().is_some(),
+        "tree shows the selected record's tooltip details"
+    );
+    h.render()
+        .save_png(&scratch.join("f4-tooltip.png"))
+        .expect("save f4-tooltip.png");
 }
 
 fn h_rect(

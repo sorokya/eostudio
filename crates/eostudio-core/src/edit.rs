@@ -75,6 +75,12 @@ pub enum Command {
         from: usize,
         to: usize,
     },
+    /// Rename a graphics library in the project manifest (`[gfx.names]`).
+    SetGfxName {
+        number: u32,
+        old: Option<String>,
+        new: Option<String>,
+    },
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
 }
@@ -87,6 +93,7 @@ impl Command {
             | Self::InsertListItem { target, .. }
             | Self::RemoveListItem { target, .. }
             | Self::MoveListItem { target, .. } => Some(target),
+            Self::SetGfxName { .. } => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
     }
@@ -206,6 +213,7 @@ impl Command {
                 }
                 Ok(())
             }
+            Self::SetGfxName { .. } => Ok(()),
             Self::Composite(commands) => {
                 for command in commands {
                     command.validate(project)?;
@@ -263,6 +271,10 @@ impl Command {
                     to: *to,
                 },
             ),
+            Self::SetGfxName { number, new, .. } => {
+                project.set_gfx_name(*number, new.as_deref());
+                Ok(())
+            }
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
@@ -328,6 +340,10 @@ impl Command {
                     to: *from,
                 },
             ),
+            Self::SetGfxName { number, old, .. } => {
+                project.set_gfx_name(*number, old.as_deref());
+                Ok(())
+            }
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {

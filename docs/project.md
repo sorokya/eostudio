@@ -102,6 +102,25 @@ project drops the record and lock entry, stores its fields in the pub manifest
 metadata, marks the cleanup files dirty and logs a one-time Output note; saving
 completes the migration.
 
+## Graphics library names
+
+A project may name its graphics libraries in `eostudio.toml`:
+
+```toml
+[gfx.names]
+1 = "Menu Interface"
+15 = "Male Hats"
+```
+
+The keys are client `GfxLibrary` numbers (`gfx001` is `1`, matching
+`eo-verity/client/game-0.3.29k/Fileprotection.h:21-53`). Names default to the
+client enum's names ("Menu Interface", "Male Hair", "NPCs", "Visual
+Documents", ...); only overrides that differ from the default are written, in
+ascending numeric order, so an unchanged manifest stays canonical. Renaming a
+library in the project tree updates `[gfx.names]` and marks the manifest
+dirty; the rename is undoable and is used in the tree, document tabs, graphics
+pickers and the status/Output messages.
+
 ## Graphics
 
 `gfx/<file>/<id>.png` holds one deterministic RGBA8 PNG per EGF `RT_BITMAP`

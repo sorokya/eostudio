@@ -4,6 +4,7 @@
 pub mod drops;
 pub mod edit;
 pub mod gfx_ids;
+pub mod gfx_lib;
 pub mod idlock;
 pub mod index;
 pub mod keys;
