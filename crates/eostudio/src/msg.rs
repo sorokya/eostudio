@@ -1,15 +1,18 @@
 //! Application messages, split by area so later milestones can extend each independently.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use bevel::{DockPanelState, ModalResult, NodeId, Point, Rect};
+use bevel::{DockPanelState, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size};
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
 use eostudio_core::validate::{Problem, Severity};
+use eostudio_render::{Direction, NpcAction};
 
 use crate::app::OpenProject;
 use crate::documents::DocKey;
+use crate::map_doc::LayerGroup;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -26,6 +29,105 @@ pub enum Msg {
     #[allow(dead_code)] // exercised by Harness tests and available for scripted edits
     Command(CommandMsg),
     Ref(RefMsg),
+    Map(MapMsg),
+    Preview(PreviewMsg),
+}
+
+/// Events from a read-only map document.
+#[derive(Debug, Clone)]
+pub enum MapMsg {
+    Mouse {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    Key {
+        doc: DocKey,
+        event: KeyEvent,
+    },
+    Resize {
+        doc: DocKey,
+        size: Size,
+    },
+    Frame {
+        doc: DocKey,
+        since: Duration,
+    },
+    ToggleLayer {
+        doc: DocKey,
+        group: LayerGroup,
+        visible: bool,
+    },
+    ToggleOverlays {
+        doc: DocKey,
+        visible: bool,
+    },
+    ToggleAnimate {
+        doc: DocKey,
+        animate: bool,
+    },
+    SetZoom {
+        doc: DocKey,
+        zoom: u8,
+    },
+    HighlightExpired {
+        doc: DocKey,
+        token: u64,
+    },
+}
+
+/// Which animated record preview a frame message belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewPart {
+    Npc,
+    Spell,
+}
+
+/// Events from the record editor's preview panels.
+#[derive(Debug, Clone)]
+pub enum PreviewMsg {
+    NpcDirection {
+        doc: DocKey,
+        direction: Direction,
+    },
+    NpcAction {
+        doc: DocKey,
+        action: NpcAction,
+    },
+    NpcAnimate {
+        doc: DocKey,
+        animate: bool,
+    },
+    ItemDirection {
+        doc: DocKey,
+        direction: Direction,
+    },
+    SpellPlay {
+        doc: DocKey,
+        playing: bool,
+    },
+    SpellLoop {
+        doc: DocKey,
+        looping: bool,
+    },
+    Frame {
+        doc: DocKey,
+        part: PreviewPart,
+        since: Duration,
+    },
+}
+
+impl PreviewMsg {
+    pub fn doc(&self) -> &DocKey {
+        match self {
+            Self::NpcDirection { doc, .. }
+            | Self::NpcAction { doc, .. }
+            | Self::NpcAnimate { doc, .. }
+            | Self::ItemDirection { doc, .. }
+            | Self::SpellPlay { doc, .. }
+            | Self::SpellLoop { doc, .. }
+            | Self::Frame { doc, .. } => doc,
+        }
+    }
 }
 
 /// Events from reference fields and the reusable record picker (M3 A5).

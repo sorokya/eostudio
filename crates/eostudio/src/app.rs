@@ -1,6 +1,7 @@
 //! The EO Studio application state and message loop.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
@@ -17,13 +18,16 @@ use eostudio_core::record::{RefValue, Value};
 use eostudio_core::validate::{self, Problem};
 
 use crate::art;
+use crate::bitmap_source::AppBitmapSource;
 use crate::dialogs;
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
+use crate::editor::preview;
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
 use crate::editor::ref_field::{self, RefUi};
+use crate::map_doc;
 use crate::msg::{
-    CommandMsg, DockMsg, DocumentMsg, EditorMsg, HelpMsg, MenuMsg, Msg, PanelKind, ProjectMsg,
-    ViewMsg,
+    CommandMsg, DockMsg, DocumentMsg, EditorMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
+    PreviewMsg, ProjectMsg, ViewMsg,
 };
 use crate::settings::Settings;
 use crate::shell::project_tree::{self, ProjectTreeState};
@@ -73,6 +77,8 @@ pub struct App {
     pub(crate) open_dialog: bool,
     pub(crate) open_dialog_path: String,
     pub(crate) ref_ui: RefUi,
+    /// Shared renderer bitmap source for the open project.
+    pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
 }
@@ -135,6 +141,7 @@ impl Application for App {
             open_dialog: false,
             open_dialog_path: String::new(),
             ref_ui: RefUi::new(ref_picker),
+            bitmaps: None,
             pending_close: None,
         };
 
@@ -178,6 +185,8 @@ impl App {
             Msg::Problems(message) => self.handle_problems(ui, message),
             Msg::Goto(message) => self.handle_goto_message(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
+            Msg::Map(message) => self.handle_map_message(ui, message),
+            Msg::Preview(message) => self.handle_preview_message(ui, message),
         }
     }
 
@@ -277,7 +286,10 @@ impl App {
             .iter()
             .position(|document| &document.key == key)
         {
-            let document = self.documents.remove(index);
+            let mut document = self.documents.remove(index);
+            if let Some(map) = document.map.as_mut() {
+                map_doc::cancel_timers(ui, map);
+            }
             ui.remove_panel(document.panel);
         }
         self.refresh_window_menu(ui);
@@ -510,6 +522,7 @@ impl App {
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
         self.open = Some(open);
+        self.bitmaps = Some(AppBitmapSource::new(Arc::new(NativeFs), path.clone()));
         self.ref_project_loaded(ui);
 
         self.tree_project_loaded(ui);
@@ -594,6 +607,7 @@ impl App {
         self.discard_documents(ui);
         self.ref_project_closed(ui);
         self.open = None;
+        self.bitmaps = None;
         self.tree_project_closed(ui);
         self.clear_goto_project(ui);
         self.clear_problems(ui);
@@ -611,6 +625,11 @@ impl App {
 
     /// Opens (or reactivates) a record editor or a placeholder document tab.
     pub fn open_document(&mut self, key: DocKey, ui: &mut Ui<Msg>) {
+        if let DocKey::Map(map_key) = &key {
+            let map_key = map_key.clone();
+            self.open_map_at(ui, &map_key, None);
+            return;
+        }
         if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
             let panel = self.documents[index].panel;
             ui.activate_panel(panel);
@@ -639,6 +658,7 @@ impl App {
                     &open.project,
                     &open.refs,
                     self.ref_ui.service(),
+                    self.bitmaps.as_ref(),
                 )
             };
             (panel, Some(editor))
@@ -654,7 +674,7 @@ impl App {
             (panel, None)
         };
         self.documents
-            .push(Document::new(key.clone(), panel, editor));
+            .push(Document::new(key.clone(), panel, editor, None));
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
         self.refresh_window_menu(ui);
@@ -678,15 +698,18 @@ impl App {
     /// Focuses the first field of an open record document, so Tab and document shortcuts
     /// continue from inside the active document.
     pub(crate) fn focus_document(&self, ui: &mut Ui<Msg>, key: &DocKey) {
-        let Some(editor) = self
+        let Some(document) = self
             .documents
             .iter()
             .find(|document| document.open && &document.key == key)
-            .and_then(|document| document.editor.as_ref())
         else {
             return;
         };
-        record_editor::focus_first_field(ui, editor);
+        if let Some(editor) = document.editor.as_ref() {
+            record_editor::focus_first_field(ui, editor);
+        } else if let Some(map) = document.map.as_ref() {
+            ui.focus(map.viewport);
+        }
     }
 
     fn close_all_documents(&mut self, ui: &mut Ui<Msg>) {
@@ -698,7 +721,10 @@ impl App {
                 prompted = true;
                 break;
             }
-            let document = self.documents.remove(0);
+            let mut document = self.documents.remove(0);
+            if let Some(map) = document.map.as_mut() {
+                map_doc::cancel_timers(ui, map);
+            }
             ui.remove_panel(document.panel);
         }
         self.refresh_window_menu(ui);
@@ -717,7 +743,12 @@ impl App {
 
     fn discard_documents(&mut self, ui: &mut Ui<Msg>) {
         self.pending_close = None;
-        let documents = std::mem::take(&mut self.documents);
+        let mut documents = std::mem::take(&mut self.documents);
+        for document in &mut documents {
+            if let Some(map) = document.map.as_mut() {
+                map_doc::cancel_timers(ui, map);
+            }
+        }
         for document in documents {
             ui.remove_panel(document.panel);
         }
@@ -947,7 +978,10 @@ impl App {
             return;
         }
         match table {
-            "maps" => status::set_message(ui, self.status, format!("Map {key} opens in M7")),
+            "maps" => {
+                let key = key.clone();
+                self.open_map_at(ui, &key, None);
+            }
             "quests" => status::set_message(ui, self.status, format!("Quest {key} opens in M8")),
             _ => self.open_document(
                 DocKey::Record {
@@ -1285,13 +1319,336 @@ impl App {
                     ..
                 } => self.open_record_ref(ui, &owner_table, &owner_key),
                 Source::Map { key, .. } => {
-                    status::set_message(ui, self.status, format!("Map {key} opens in M7"));
+                    self.open_map_at(ui, &key, None);
                 }
                 Source::Quest { key, .. } => {
                     status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
                 }
             },
         }
+    }
+
+    /// Opens a map document, or reactivates an existing one, optionally
+    /// centring on a tile and highlighting it briefly.
+    pub(crate) fn open_map_at(&mut self, ui: &mut Ui<Msg>, key: &Key, tile: Option<(i32, i32)>) {
+        let exists = self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.maps.contains_key(key));
+        if !exists {
+            status::set_message(ui, self.status, format!("Map not found: {key}"));
+            return;
+        }
+        let doc_key = DocKey::Map(key.clone());
+        if let Some(index) = self.documents.iter().position(|doc| doc.key == doc_key) {
+            let panel = self.documents[index].panel;
+            ui.activate_panel(panel);
+            {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(map_doc) = document.map.as_mut() else {
+                    return;
+                };
+                if tile.is_some() {
+                    map_doc::center_on(ui, map_doc, map, &open.project, source, tile);
+                } else {
+                    map_doc::refresh_hover(ui, map_doc, map, &open.project);
+                }
+            }
+            self.focus_document(ui, &doc_key);
+            self.refresh_commands(ui);
+            let title = document_title(self.open.as_ref().map(|open| &open.project), &doc_key);
+            status::set_message(ui, self.status, format!("Opened {title}"));
+            return;
+        }
+        self.open_map_document(ui, key, tile);
+    }
+
+    fn open_map_document(&mut self, ui: &mut Ui<Msg>, key: &Key, tile: Option<(i32, i32)>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        if !open.project.maps.contains_key(key) {
+            status::set_message(ui, self.status, format!("Map not found: {key}"));
+            return;
+        }
+        let Some(source) = self.bitmaps.as_ref() else {
+            status::set_message(ui, self.status, "Graphics source is not ready");
+            return;
+        };
+        let doc_key = DocKey::Map(key.clone());
+        let title = document_title(Some(&open.project), &doc_key);
+        let (panel, map_doc) =
+            map_doc::build_map_document(ui, self.dock, key, &open.project, source, tile, tile);
+        self.documents
+            .push(Document::new(doc_key.clone(), panel, None, Some(map_doc)));
+        ui.activate_panel(panel);
+        self.focus_document(ui, &doc_key);
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        status::set_message(ui, self.status, format!("Opened {title}"));
+    }
+
+    fn activate_map_tile(&mut self, ui: &mut Ui<Msg>, from_key: &Key, tile: (i32, i32)) {
+        let target = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(map) = open.project.maps.get(from_key) else {
+                return;
+            };
+            map_doc::activation_at(&open.project, map, tile)
+        };
+        match target {
+            Some(map_doc::TileTarget::Map { key, tile }) => {
+                self.open_map_at(ui, &key, Some(tile));
+            }
+            Some(map_doc::TileTarget::Npc(key)) => {
+                self.open_record_ref(ui, "npcs", &key);
+            }
+            None => {}
+        }
+    }
+
+    fn handle_map_message(&mut self, ui: &mut Ui<Msg>, message: MapMsg) {
+        let doc = match &message {
+            MapMsg::Mouse { doc, .. }
+            | MapMsg::Key { doc, .. }
+            | MapMsg::Resize { doc, .. }
+            | MapMsg::Frame { doc, .. }
+            | MapMsg::ToggleLayer { doc, .. }
+            | MapMsg::ToggleOverlays { doc, .. }
+            | MapMsg::ToggleAnimate { doc, .. }
+            | MapMsg::SetZoom { doc, .. }
+            | MapMsg::HighlightExpired { doc, .. } => doc.clone(),
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        else {
+            return;
+        };
+        let map_key = match &self.documents[index].key {
+            DocKey::Map(key) => key.clone(),
+            _ => return,
+        };
+        let activation = match message {
+            MapMsg::Mouse { event, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::handle_mouse(ui, state, map, &open.project, source, event)
+            }
+            MapMsg::Key { event, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::handle_key(ui, state, map, &open.project, source, &event)
+            }
+            MapMsg::Resize { size, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::handle_resize(ui, state, map, &open.project, source, size);
+                None
+            }
+            MapMsg::Frame { since, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::handle_frame(ui, state, map, &open.project, source, since);
+                None
+            }
+            MapMsg::ToggleLayer { group, visible, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_layer_group(ui, state, map, &open.project, source, group, visible);
+                None
+            }
+            MapMsg::ToggleOverlays { visible, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_editor_overlays(ui, state, map, &open.project, source, visible);
+                None
+            }
+            MapMsg::ToggleAnimate { animate, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_animate(ui, state, map, &open.project, source, animate);
+                None
+            }
+            MapMsg::SetZoom { zoom, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_zoom(ui, state, map, &open.project, source, zoom);
+                None
+            }
+            MapMsg::HighlightExpired { token, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::expire_highlight(ui, state, map, &open.project, source, token);
+                None
+            }
+        };
+        if let Some(tile) = activation {
+            self.activate_map_tile(ui, &map_key, tile);
+        }
+    }
+
+    fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
+        let doc = message.doc().clone();
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(document) = self.documents.get(index) else {
+            return;
+        };
+        let Some(editor) = document.editor.as_ref() else {
+            return;
+        };
+        let Some(preview) = editor.preview.as_ref() else {
+            return;
+        };
+        preview::handle_preview_message(
+            ui,
+            &editor.target.table,
+            &editor.target.key,
+            preview,
+            &open.project,
+            &message,
+        );
     }
 
     fn panel_handle(&self, kind: PanelKind) -> (Handle<DockPanel>, &'static str) {

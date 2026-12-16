@@ -17,7 +17,7 @@ workspace = true
 bevel = { workspace = true, features = ["theme-xp", "theme-vista"] }
 eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf" }
-eostudio-render = { path = "../eostudio-render" }
+eostudio-render = { path = "../eostudio-render", features = ["gpu"] }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true

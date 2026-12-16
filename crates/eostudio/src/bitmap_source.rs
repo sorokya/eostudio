@@ -1,0 +1,593 @@
+//! App bitmap source for the renderer (M4 A9).
+//!
+//! `AppBitmapSource` implements [`eostudio_render::BitmapSource`] over a
+//! project's `gfx/` store. PNG reads and decodes happen on a small worker pool
+//! (reusing the project path layout and `eostudio-egf` PNG decoder from the
+//! thumbnail service); decoded images are kept in a byte-budgeted LRU cache.
+//! `BitmapSource` is synchronous because scene builders need bitmap sizes for
+//! anchoring, so a cache miss queues the decode on a worker and waits for its
+//! result rather than decoding PNGs on the UI thread itself.
+//!
+//! Synthetic bitmaps for the editor overlay markers use the renderer's
+//! reserved library number `gfx = 0` (`EDITOR_MARKER_GFX`) and are drawn from
+//! primitives in code: simple original 32x16 diamond icons for warps, signs,
+//! chests and NPC spawns, plus a 64x32 destination-tile highlight ring.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::thread::{self, JoinHandle};
+
+use eostudio_core::project::Fs;
+use eostudio_egf::png::decode_png;
+use eostudio_render::map::EDITOR_MARKER_GFX;
+use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
+
+/// Default decoded-image cache budget in bytes (128 MiB of RGBA pixels).
+pub const DEFAULT_BITMAP_CACHE_BYTES: usize = 128 * 1024 * 1024;
+/// Number of background PNG decode workers.
+pub const DEFAULT_BITMAP_WORKERS: usize = 2;
+
+/// Synthetic resource ids inside [`EDITOR_MARKER_GFX`]. The first four match
+/// `EditorOverlayKind::marker_id` (`map::EditorOverlayKind`).
+pub const MARKER_WARP: u32 = 1;
+pub const MARKER_SIGN: u32 = 2;
+pub const MARKER_CHEST: u32 = 3;
+pub const MARKER_SPAWN: u32 = 4;
+/// Destination-tile highlight ring drawn by the map document (64x32).
+pub const HIGHLIGHT_MARKER: u32 = 99;
+
+/// A source of synthetic editor marker bitmaps; no bitmap with `gfx == 0`
+/// exists in a project graphics store.
+pub fn synthetic_bitmap(r: BitmapRef) -> Option<Arc<Rgba8>> {
+    if r.gfx != EDITOR_MARKER_GFX {
+        return None;
+    }
+    static SYNTHETIC: OnceLock<HashMap<u32, Arc<Rgba8>>> = OnceLock::new();
+    SYNTHETIC
+        .get_or_init(|| {
+            let mut map = HashMap::new();
+            for id in [MARKER_WARP, MARKER_SIGN, MARKER_CHEST, MARKER_SPAWN] {
+                if let Some(image) = marker_art(id) {
+                    map.insert(id, Arc::new(image));
+                }
+            }
+            if let Some(highlight) = highlight_art() {
+                map.insert(HIGHLIGHT_MARKER, Arc::new(highlight));
+            }
+            map
+        })
+        .get(&r.id)
+        .cloned()
+}
+
+fn marker_art(id: u32) -> Option<Rgba8> {
+    const CLEAR: [u8; 4] = [0, 0, 0, 255];
+    let (fill, edge, detail) = match id {
+        MARKER_WARP => (
+            [0x4a, 0x7c, 0xdc, 255],
+            [0x1b, 0x2f, 0x7a, 255],
+            [0xe8, 0xf4, 0xff, 255],
+        ),
+        MARKER_SIGN => (
+            [0xd8, 0xb0, 0x58, 255],
+            [0x7a, 0x4f, 0x18, 255],
+            [0xff, 0xf3, 0xbf, 255],
+        ),
+        MARKER_CHEST => (
+            [0x9a, 0x62, 0x32, 255],
+            [0x4f, 0x2c, 0x12, 255],
+            [0xf2, 0xc8, 0x4c, 255],
+        ),
+        MARKER_SPAWN => (
+            [0x4f, 0xa8, 0x58, 255],
+            [0x1d, 0x55, 0x28, 255],
+            [0xf4, 0xff, 0xe8, 255],
+        ),
+        _ => return None,
+    };
+    let mut image = Rgba8::filled(32, 16, CLEAR);
+    for y in 0..16 {
+        for x in 0..32 {
+            // Diamond footprint matching the 32x16 header art.
+            let dx = ((2 * x as i32 + 1) - 32).abs();
+            let dy = ((2 * y as i32 + 1) - 16).abs();
+            if dx * 16 + dy * 32 > 512 {
+                continue;
+            }
+            let inner = dx * 16 + dy * 32 <= 512 - 90;
+            image.set_pixel(x, y, if inner { fill } else { edge });
+        }
+    }
+    match id {
+        MARKER_WARP => {
+            // A small right-pointing chevron.
+            for i in 0..4 {
+                for j in 0..=i {
+                    let x = 12 + i;
+                    let y1 = 7 - j;
+                    let y2 = 8 + j;
+                    image.set_pixel(x, y1, detail);
+                    image.set_pixel(x, y2, detail);
+                }
+            }
+        }
+        MARKER_SIGN => {
+            image.set_pixel(15, 5, detail);
+            image.set_pixel(16, 5, detail);
+            for x in 11..=20 {
+                image.set_pixel(x, 6, edge);
+                image.set_pixel(x, 7, detail);
+                image.set_pixel(x, 8, edge);
+                image.set_pixel(x, 9, edge);
+            }
+            for x in 11..=20 {
+                image.set_pixel(x, 6, detail);
+            }
+            image.set_pixel(13, 8, edge);
+            image.set_pixel(14, 8, edge);
+            image.set_pixel(17, 8, edge);
+            image.set_pixel(18, 8, edge);
+            image.set_pixel(15, 10, edge);
+            image.set_pixel(16, 10, edge);
+            image.set_pixel(14, 11, edge);
+            image.set_pixel(17, 11, edge);
+        }
+        MARKER_CHEST => {
+            for x in 11..=20 {
+                for y in 6..=11 {
+                    let border = x == 11 || x == 20 || y == 6 || y == 11;
+                    let lid = y == 8;
+                    let lock = (x == 15 || x == 16) && (y == 8 || y == 9);
+                    let color = if lock {
+                        detail
+                    } else if border || lid {
+                        edge
+                    } else {
+                        fill
+                    };
+                    image.set_pixel(x, y, color);
+                }
+            }
+        }
+        MARKER_SPAWN => {
+            for y in 6..=10 {
+                for x in 14..=17 {
+                    image.set_pixel(x, y, detail);
+                }
+            }
+            image.set_pixel(15, 5, detail);
+            image.set_pixel(16, 5, detail);
+            image.set_pixel(13, 8, detail);
+            image.set_pixel(18, 8, detail);
+        }
+        _ => {}
+    }
+    Some(image)
+}
+
+fn highlight_art() -> Option<Rgba8> {
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    for y in 0..32 {
+        for x in 0..64 {
+            let dx = ((2 * x as i32 + 1) - 64).abs();
+            let dy = ((2 * y as i32 + 1) - 32).abs();
+            let metric = dx * 32 + dy * 64;
+            if metric > 2048 {
+                continue;
+            }
+            if metric >= 2048 - 260 {
+                image.set_pixel(x, y, [0xff, 0xe0, 0x40, 255]);
+            } else if metric >= 2048 - 330 {
+                image.set_pixel(x, y, [0xff, 0xff, 0xff, 255]);
+            }
+        }
+    }
+    Some(image)
+}
+
+struct CacheEntry {
+    image: Option<Arc<Rgba8>>,
+    bytes: usize,
+    seq: u64,
+}
+
+struct Cache {
+    entries: HashMap<BitmapRef, CacheEntry>,
+    order: BTreeMap<u64, BitmapRef>,
+    next_seq: u64,
+    total_bytes: usize,
+    budget_bytes: usize,
+}
+
+impl Cache {
+    fn new(budget_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: BTreeMap::new(),
+            next_seq: 0,
+            total_bytes: 0,
+            budget_bytes,
+        }
+    }
+
+    fn touch(&mut self, key: &BitmapRef) {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return;
+        };
+        let old_seq = entry.seq;
+        self.order.remove(&old_seq);
+        self.next_seq = self.next_seq.wrapping_add(1);
+        entry.seq = self.next_seq;
+        self.order.insert(entry.seq, *key);
+    }
+
+    fn get(&mut self, key: &BitmapRef) -> Option<Option<Arc<Rgba8>>> {
+        let image = self.entries.get(key)?.image.clone();
+        self.touch(key);
+        Some(image)
+    }
+
+    fn insert(&mut self, key: BitmapRef, image: Option<Arc<Rgba8>>) {
+        if let Some(old) = self.entries.remove(&key) {
+            self.order.remove(&old.seq);
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+        let bytes = image.as_ref().map_or(0, |image| image.pixels.len());
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let seq = self.next_seq;
+        self.entries.insert(key, CacheEntry { image, bytes, seq });
+        self.order.insert(seq, key);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        while self.total_bytes > self.budget_bytes && self.entries.len() > 1 {
+            let Some((&oldest_seq, &oldest_key)) = self.order.iter().next() else {
+                break;
+            };
+            self.order.remove(&oldest_seq);
+            if let Some(old) = self.entries.remove(&oldest_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+            }
+        }
+    }
+}
+
+struct State {
+    cache: Cache,
+    pending: HashSet<BitmapRef>,
+    queue: VecDeque<BitmapRef>,
+    shutdown: bool,
+    generation: u64,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    work_ready: Condvar,
+    result_ready: Condvar,
+    fs: Arc<dyn Fs>,
+    root: String,
+}
+
+struct Inner {
+    shared: Arc<Shared>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        {
+            let mut state = lock(&self.shared.state);
+            state.shutdown = true;
+        }
+        self.shared.work_ready.notify_all();
+        self.shared.result_ready.notify_all();
+        let handles: Vec<JoinHandle<()>> = self
+            .workers
+            .lock()
+            .map(|mut workers| workers.drain(..).collect())
+            .unwrap_or_default();
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn decode_bitmap(fs: &dyn Fs, root: &str, r: BitmapRef) -> Option<Arc<Rgba8>> {
+    let file = format!("gfx{:03}", r.gfx);
+    let relative = format!("{}/{file}/{}.png", eostudio_core::project::GFX_DIR, r.id);
+    let path = if root.is_empty() {
+        relative
+    } else {
+        format!("{root}/{relative}")
+    };
+    let bytes = fs.read(&path).ok()?;
+    let image = decode_png(&bytes).ok()?;
+    Some(Arc::new(Rgba8 {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels,
+    }))
+}
+
+fn worker_loop(shared: Arc<Shared>) {
+    loop {
+        let r = {
+            let mut state = lock(&shared.state);
+            loop {
+                if state.shutdown {
+                    return;
+                }
+                if let Some(r) = state.queue.pop_front() {
+                    if state.pending.contains(&r) {
+                        break r;
+                    }
+                    continue;
+                }
+                state = shared
+                    .work_ready
+                    .wait(state)
+                    .unwrap_or_else(|error| error.into_inner());
+            }
+        };
+        let image = decode_bitmap(shared.fs.as_ref(), &shared.root, r);
+        let mut state = lock(&shared.state);
+        if state.shutdown {
+            return;
+        }
+        if state.pending.remove(&r) {
+            state.cache.insert(r, image);
+            state.generation = state.generation.wrapping_add(1);
+            shared.result_ready.notify_all();
+        }
+    }
+}
+
+/// The application's [`BitmapSource`]: project PNGs decoded on a worker pool
+/// and held in an LRU cache, plus synthetic editor marker bitmaps.
+#[derive(Clone)]
+pub struct AppBitmapSource {
+    inner: Arc<Inner>,
+}
+
+impl fmt::Debug for AppBitmapSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppBitmapSource")
+            .field("cached", &self.cached_len())
+            .field("cached_bytes", &self.cached_bytes())
+            .finish()
+    }
+}
+
+impl AppBitmapSource {
+    /// Creates a source over `fs` rooted at `root` with the default cache
+    /// budget and worker count.
+    pub fn new(fs: Arc<dyn Fs>, root: impl Into<String>) -> Self {
+        Self::with_config(fs, root, DEFAULT_BITMAP_CACHE_BYTES, DEFAULT_BITMAP_WORKERS)
+    }
+
+    /// Creates a source with an explicit cache byte budget and worker count.
+    pub fn with_config(
+        fs: Arc<dyn Fs>,
+        root: impl Into<String>,
+        budget_bytes: usize,
+        workers: usize,
+    ) -> Self {
+        let root = root.into();
+        let root = root.trim_end_matches('/').to_owned();
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                cache: Cache::new(budget_bytes.max(1)),
+                pending: HashSet::new(),
+                queue: VecDeque::new(),
+                shutdown: false,
+                generation: 0,
+            }),
+            work_ready: Condvar::new(),
+            result_ready: Condvar::new(),
+            fs,
+            root,
+        });
+        let mut handles = Vec::new();
+        for index in 0..workers.max(1) {
+            let worker_shared = shared.clone();
+            if let Ok(handle) = thread::Builder::new()
+                .name(format!("eo-bitmap-{index}"))
+                .spawn(move || worker_loop(worker_shared))
+            {
+                handles.push(handle);
+            }
+        }
+        Self {
+            inner: Arc::new(Inner {
+                shared,
+                workers: Mutex::new(handles),
+            }),
+        }
+    }
+
+    /// Schedules background decoding for any of `refs` not already cached.
+    pub fn prefetch(&self, refs: impl IntoIterator<Item = BitmapRef>) {
+        if self.worker_count() == 0 {
+            return;
+        }
+        let mut state = lock(&self.inner.shared.state);
+        let mut queued = false;
+        for r in refs {
+            if r.gfx == EDITOR_MARKER_GFX || state.cache.entries.contains_key(&r) {
+                continue;
+            }
+            if state.pending.insert(r) {
+                state.queue.push_back(r);
+                queued = true;
+            }
+        }
+        drop(state);
+        if queued {
+            self.inner.shared.work_ready.notify_all();
+        }
+    }
+
+    fn worker_count(&self) -> usize {
+        self.inner
+            .workers
+            .lock()
+            .map(|workers| workers.len())
+            .unwrap_or(0)
+    }
+
+    fn load(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        if r.gfx == EDITOR_MARKER_GFX {
+            return synthetic_bitmap(r);
+        }
+        let shared = &self.inner.shared;
+        let mut state = lock(&shared.state);
+        if let Some(cached) = state.cache.get(&r) {
+            return cached;
+        }
+        if self.worker_count() == 0 {
+            // Thread spawn failed (or was disabled): decode in place rather than wait forever.
+            let image = decode_bitmap(shared.fs.as_ref(), &shared.root, r);
+            state.cache.insert(r, image.clone());
+            return image;
+        }
+        if state.pending.insert(r) {
+            state.queue.push_back(r);
+            shared.work_ready.notify_one();
+        }
+        loop {
+            if let Some(cached) = state.cache.get(&r) {
+                return cached;
+            }
+            state = shared
+                .result_ready
+                .wait(state)
+                .unwrap_or_else(|error| error.into_inner());
+            if state.shutdown {
+                return None;
+            }
+        }
+    }
+
+    /// Number of decoded (including failed) cache entries.
+    pub fn cached_len(&self) -> usize {
+        lock(&self.inner.shared.state).cache.entries.len()
+    }
+
+    /// Total bytes held in the decoded cache.
+    pub fn cached_bytes(&self) -> usize {
+        lock(&self.inner.shared.state).cache.total_bytes
+    }
+
+    /// Configured cache budget in bytes.
+    #[cfg(test)]
+    pub fn cache_budget_bytes(&self) -> usize {
+        lock(&self.inner.shared.state).cache.budget_bytes
+    }
+
+    /// Number of bitmaps waiting to decode or currently decoding.
+    #[cfg(test)]
+    pub fn pending_len(&self) -> usize {
+        lock(&self.inner.shared.state).pending.len()
+    }
+
+    /// Completion counter, bumped whenever a background decode finishes.
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        lock(&self.inner.shared.state).generation
+    }
+}
+
+impl BitmapSource for AppBitmapSource {
+    fn size(&self, r: BitmapRef) -> Option<(u32, u32)> {
+        self.load(r).map(|image| (image.width, image.height))
+    }
+
+    fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
+        self.load(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::project::MemoryFs;
+    use eostudio_egf::bitmap::Rgba8Image;
+    use eostudio_egf::png::encode_png;
+
+    fn tiny_png() -> Vec<u8> {
+        let image = Rgba8Image::new(
+            2,
+            2,
+            vec![255, 0, 0, 255, 0, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 255],
+        )
+        .expect("2x2 image");
+        encode_png(&image).expect("encode PNG")
+    }
+
+    #[test]
+    fn synthetic_markers_exist_for_each_editor_overlay_kind() {
+        for kind in [
+            eostudio_render::EditorOverlayKind::Warp,
+            eostudio_render::EditorOverlayKind::Sign,
+            eostudio_render::EditorOverlayKind::Chest,
+            eostudio_render::EditorOverlayKind::Spawn,
+        ] {
+            let r = kind.marker_ref();
+            let image = synthetic_bitmap(r).expect("synthetic marker bitmap");
+            assert_eq!((image.width, image.height), (32, 16), "{kind:?}");
+        }
+        let highlight = synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, HIGHLIGHT_MARKER))
+            .expect("highlight bitmap");
+        assert_eq!((highlight.width, highlight.height), (64, 32));
+        // Synthetic black background is keyed; marker art is not all black.
+        assert!(synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, 1234)).is_none());
+    }
+
+    #[test]
+    fn decodes_through_the_worker_pool_and_caches_by_budget() {
+        let memory = Arc::new(MemoryFs::new());
+        let png = tiny_png();
+        memory
+            .write("proj/gfx/gfx023/101.png", &png)
+            .expect("write PNG");
+        let fs: Arc<dyn Fs> = memory;
+        let source = AppBitmapSource::with_config(fs.clone(), "proj", 32, 2);
+        let r = BitmapRef::new(23, 101);
+        let image = source.pixels(r).expect("decoded image");
+        assert_eq!((image.width, image.height), (2, 2));
+        assert_eq!(source.size(r), Some((2, 2)));
+        assert_eq!(source.cached_len(), 1);
+        assert_eq!(source.cached_bytes(), image.pixels.len());
+        assert_eq!(source.cache_budget_bytes(), 32);
+        assert_eq!(source.pending_len(), 0);
+        let generation = source.generation();
+        assert!(source.pixels(BitmapRef::new(23, 999)).is_none());
+        // Failed lookups are cached too, so a missing resource is requested once.
+        assert_eq!(source.size(BitmapRef::new(23, 999)), None);
+        assert_eq!(source.cached_len(), 2);
+        assert_eq!(source.generation(), generation + 1);
+        source.prefetch([BitmapRef::new(23, 101), BitmapRef::new(23, 102)]);
+        assert_eq!(source.pending_len(), 1);
+    }
+
+    #[test]
+    fn lru_cache_evicts_the_least_recently_used_image() {
+        let mut cache = Cache::new(8);
+        let a = BitmapRef::new(1, 1);
+        let b = BitmapRef::new(1, 2);
+        let c = BitmapRef::new(1, 3);
+        let image = Arc::new(Rgba8::filled(2, 1, [1, 2, 3, 255]));
+        cache.insert(a, Some(image.clone()));
+        cache.insert(b, Some(image.clone()));
+        assert_eq!(cache.total_bytes, 8);
+        // Budget 8 kept only the newest single entry.
+        assert!(cache.get(&a).is_none());
+        assert!(cache.get(&b).is_some());
+        cache.insert(c, Some(image));
+        assert!(cache.get(&b).is_none());
+        assert!(cache.get(&c).is_some());
+    }
+}

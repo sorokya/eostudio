@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::testing::Harness;
 use bevel::{
-    Button, Canvas, ColorRole, Grid, Handle, Key as InputKey, Key as BevelKey, Modifiers, Point,
-    ScrollBox, TextColor,
+    Button, Canvas, ColorRole, Grid, Handle, Key as InputKey, Key as BevelKey, Modifiers,
+    MouseButton, Point, ScrollBox, TextColor,
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
@@ -22,14 +22,17 @@ use eostudio_core::schema::{Role, Schema};
 use eostudio_core::validate::{self, Location, Problem, Severity};
 use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
+use eostudio_render::{BitmapRef, BitmapSource, Clock, Direction};
 
 use crate::app::{App, set_startup_path_for_test};
 use crate::documents::{DocKey, document_title};
+use crate::editor::preview::RecordPreview;
 use crate::editor::record::FieldBinding;
 use crate::editor::ref_field::RefField;
+use crate::map_doc::{self, LayerGroup};
 use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, MenuMsg, Msg, ProblemAction, ProblemsMsg, TreeAction,
-    TreeMsg,
+    CommandMsg, DocumentMsg, EditorMsg, MenuMsg, Msg, PreviewMsg, ProblemAction, ProblemsMsg,
+    TreeAction, TreeMsg,
 };
 use crate::settings::{self, RECENT_LIMIT, Settings};
 
@@ -1809,7 +1812,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     assert!(h.ui()[info_button].is_checked());
     assert_eq!(h.ui()[list].len(), total_rows);
 
-    // A map problem shows the placeholder status message rather than opening a document.
+    // A map problem opens the map document now that A9 replaced the placeholder.
     let map_row = h
         .app()
         .problem_state
@@ -1818,9 +1821,21 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .position(|entry| matches!(entry.problem.location, Location::Map { .. }))
         .expect("a map problem in the imported test project");
     let map_message = h.app().problem_state.view[map_row].problem.message.clone();
+    let map_location = h.app().problem_state.view[map_row].problem.location.clone();
     h.send(Msg::Problems(ProblemsMsg::Activate(map_row)));
-    let status = h.app().status;
-    assert_eq!(h.ui()[status].text(0), Some("maps open in M7"));
+    let Location::Map {
+        key: expected_map, ..
+    } = map_location
+    else {
+        unreachable!()
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Map(expected_map.clone())),
+        "activating a map problem opens its map document"
+    );
     h.send(Msg::Problems(ProblemsMsg::ContextAction {
         row: map_row,
         action: ProblemAction::CopyMessage,
@@ -2786,4 +2801,983 @@ struct PickerTarget {
     key: Key,
     name: String,
     filter: String,
+}
+
+// ---------------------------------------------------------------------------
+// M4 A9: map document, map previews and record previews
+// ---------------------------------------------------------------------------
+
+fn find_map_with_ground(project: &Project) -> Option<Key> {
+    let mut best: Option<(usize, Key)> = None;
+    for (key, map) in &project.maps {
+        let ground = map
+            .graphic_layers
+            .first()
+            .map(|layer| layer.rows.iter().map(|row| row.tiles.len()).sum::<usize>())
+            .unwrap_or(0);
+        let score = ground + map.header.fill_tile.max(0) as usize;
+        if score > 0 && best.as_ref().is_none_or(|(old, _)| score > *old) {
+            best = Some((score, key.clone()));
+        }
+    }
+    best.map(|(_, key)| key)
+}
+
+fn find_town_map(project: &Project) -> Option<Key> {
+    let mut best: Option<(bool, usize, Key)> = None;
+    for (key, map) in &project.maps {
+        let warps: usize = map.warp_rows.iter().map(|row| row.tiles.len()).sum();
+        let score = warps * 4 + map.signs.len() * 3 + map.npcs.len() + map.items.len();
+        let preferred = map.header.name.trim().eq_ignore_ascii_case("Aeven");
+        if score > 0
+            && best
+                .as_ref()
+                .is_none_or(|(old_pref, old_score, _)| (preferred, score) > (*old_pref, *old_score))
+        {
+            best = Some((preferred, score, key.clone()));
+        }
+    }
+    best.map(|(_, _, key)| key)
+}
+
+type WarpCandidate = (Key, (i32, i32), Key, (i32, i32));
+
+fn find_visible_warp(project: &Project) -> Option<WarpCandidate> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    let mut fallback = None;
+    for key in keys {
+        let map = &project.maps[key];
+        for row in &map.warp_rows {
+            for tile in &row.tiles {
+                let RefValue::Key(dest) = &tile.warp.destination_map else {
+                    continue;
+                };
+                if !project.maps.contains_key(dest) {
+                    continue;
+                }
+                let dest_tile = (tile.warp.destination_x, tile.warp.destination_y);
+                if fallback.is_none() {
+                    fallback = Some((key.clone(), (tile.x, row.y), dest.clone(), dest_tile));
+                }
+                if dest == key {
+                    continue;
+                }
+                let center = eostudio_render::map::default_view_center(map);
+                let (origin_x, origin_y) = eostudio_render::tile_to_view(center, (tile.x, row.y));
+                let sx = origin_x + 32;
+                let sy = origin_y + 16;
+                if (40..580).contains(&sx) && (30..270).contains(&sy) {
+                    return Some((key.clone(), (tile.x, row.y), dest.clone(), dest_tile));
+                }
+            }
+        }
+    }
+    fallback
+}
+
+fn find_visible_spawn(project: &Project) -> Option<(Key, (i32, i32), Key)> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    let mut fallback = None;
+    for key in keys {
+        let map = &project.maps[key];
+        for spawn in &map.npcs {
+            let RefValue::Key(npc_key) = &spawn.npc else {
+                continue;
+            };
+            if !project
+                .tables
+                .get("npcs")
+                .is_some_and(|npcs| npcs.contains_key(npc_key))
+            {
+                continue;
+            }
+            let tile = (spawn.x, spawn.y);
+            if fallback.is_none() {
+                fallback = Some((key.clone(), tile, npc_key.clone()));
+            }
+            let center = eostudio_render::map::default_view_center(map);
+            let (origin_x, origin_y) = eostudio_render::tile_to_view(center, tile);
+            let sx = origin_x + 32;
+            let sy = origin_y + 16;
+            if (40..580).contains(&sx) && (30..270).contains(&sy) {
+                return Some((key.clone(), tile, npc_key.clone()));
+            }
+        }
+    }
+    fallback
+}
+
+fn scan_npc_with_graphic(project: &Project) -> Option<(Key, i64)> {
+    let schema = project.schema("npcs")?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx021"))
+        })?
+        .name
+        .clone();
+    let mut keys: Vec<&Key> = project.tables.get("npcs")?.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    for key in keys {
+        let record = project.tables.get("npcs")?.get(key)?;
+        if let Some(Value::Int(graphic)) = record.get(&field)
+            && (1..=240).contains(graphic)
+        {
+            return Some((key.clone(), *graphic));
+        }
+    }
+    None
+}
+
+fn scan_equipment_item(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+) -> Option<Key> {
+    let schema = project.schema("items")?;
+    let mut keys: Vec<&Key> = project.tables.get("items")?.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    for key in keys {
+        let record = project.tables.get("items")?.get(key)?;
+        let Some(doll) = eostudio_render::doll_from_item(record, schema) else {
+            continue;
+        };
+        let mut equipment = eostudio_render::Equipment::none();
+        match doll.slot {
+            Some(eostudio_render::EquipSlot::Weapon) => equipment.weapon = Some(doll),
+            Some(eostudio_render::EquipSlot::Shield) => equipment.shield = Some(doll),
+            Some(eostudio_render::EquipSlot::Armor) => equipment.armor = Some(doll),
+            Some(eostudio_render::EquipSlot::Hat) => equipment.hat = Some(doll),
+            Some(eostudio_render::EquipSlot::Boots) => equipment.boots = Some(doll),
+            None => {}
+        }
+        let sprites = eostudio_render::character_sprites(
+            eostudio_render::Appearance::default(),
+            equipment,
+            eostudio_render::Direction::Down,
+            eostudio_render::CharacterAction::Stand,
+            0,
+            (0, 0),
+        );
+        if sprites
+            .iter()
+            .any(|sprite| source.size(sprite.src).is_some())
+        {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+fn scan_spell_with_effect(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+) -> Option<Key> {
+    let schema = project.schema("spells")?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == "gfx024"))
+        })?
+        .name
+        .clone();
+    let mut keys: Vec<&Key> = project.tables.get("spells")?.keys().collect();
+    keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    for key in keys {
+        let record = project.tables.get("spells")?.get(key)?;
+        if let Some(Value::Int(graphic)) = record.get(&field)
+            && (1..=34).contains(graphic)
+        {
+            let scene =
+                eostudio_render::effects::effect_preview_scene(*graphic, 0, 220, 200, source);
+            if scene
+                .sprites
+                .iter()
+                .any(|sprite| source.size(sprite.src).is_some())
+            {
+                return Some(key.clone());
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping map document test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping map document test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-map");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let map_key = find_map_with_ground(&project).expect("a map with ground tiles");
+
+    // Open the map from the Project tree (expand Maps, activate the map row).
+    let tree = h.app().project_tree;
+    let maps_root = h.ui()[tree].find("table:maps").expect("Maps root");
+    h.send(Msg::Tree(TreeMsg::Expand(maps_root)));
+    let map_node = h.ui()[tree]
+        .find(&format!("map:{}", map_key.as_str()))
+        .expect("map tree node");
+    h.send(Msg::Tree(TreeMsg::Activate(map_node)));
+    let doc_key = DocKey::Map(map_key.clone());
+    let index = h
+        .app()
+        .documents
+        .iter()
+        .position(|document| document.key == doc_key)
+        .expect("map document created");
+    let document = &h.app().documents[index];
+    assert!(document.editor.is_none());
+    assert!(document.map.is_some());
+    let viewport = document.map.as_ref().unwrap().viewport;
+    let initial_center = document.map.as_ref().unwrap().center;
+
+    h.render();
+    let initial_sprites = {
+        let map = h.app().documents[index].map.as_ref().unwrap();
+        let vp = map.viewport;
+        h.ui()[vp].renderer().scene().sprites.len()
+    };
+    assert!(initial_sprites > 0, "the map scene has sprites");
+
+    // A layer toggle hides ground tiles and reduces the scene sprite count.
+    let ground_button = h.app().documents[index].map.as_ref().unwrap().layer_buttons
+        [LayerGroup::ALL
+            .iter()
+            .position(|group| *group == LayerGroup::Ground)
+            .unwrap()];
+    h.click_widget(ground_button);
+    assert!(!h.ui()[ground_button].is_checked());
+    let after_toggle = {
+        let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
+        h.ui()[vp].renderer().scene().sprites.len()
+    };
+    assert!(
+        after_toggle < initial_sprites,
+        "hiding ground reduces sprites: {initial_sprites} -> {after_toggle}"
+    );
+    h.click_widget(ground_button);
+    assert!(h.ui()[ground_button].is_checked());
+
+    // Panning by dragging with the left button changes the view centre.
+    let rect = h.widget_rect(viewport).expect("map viewport visible");
+    let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pointer_move(start);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(Point::new(start.x + 64, start.y));
+    h.mouse_button(MouseButton::Left, false);
+    let dragged = h.app().documents[index].map.as_ref().unwrap().center;
+    assert_ne!(dragged, initial_center, "dragging pans the view centre");
+    assert_eq!(
+        (dragged.0 - initial_center.0, dragged.1 - initial_center.1),
+        (-1, 1)
+    );
+
+    // Arrow keys pan too once the viewport has focus.
+    h.focus_widget(viewport);
+    h.press_key(BevelKey::Right, Modifiers::NONE);
+    let keyed = h.app().documents[index].map.as_ref().unwrap().center;
+    assert_eq!((keyed.0 - dragged.0, keyed.1 - dragged.1), (1, -1));
+
+    // Ctrl+wheel and the toolbar buttons switch between 1x and 2x.
+    let wheel = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.hold(Modifiers::CTRL);
+    h.wheel(wheel, 1);
+    h.hold(Modifiers::NONE);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 2);
+    let zoom1 = h.app().documents[index].map.as_ref().unwrap().zoom1_button;
+    h.click_widget(zoom1);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 1);
+
+    // Turning animation off stops the viewport redraws and freezes tiles on frame 0.
+    let animate = h.app().documents[index]
+        .map
+        .as_ref()
+        .unwrap()
+        .animate_button;
+    h.click_widget(animate);
+    assert!(!h.app().documents[index].map.as_ref().unwrap().animate);
+    assert!(!h.ui()[viewport].is_animating());
+    h.click_widget(animate);
+    assert!(h.app().documents[index].map.as_ref().unwrap().animate);
+    assert!(h.ui()[viewport].is_animating());
+
+    // Cursor tile and specials are reflected in the document status bar.
+    h.pointer_move(start);
+    let map = h.app().documents[index].map.as_ref().unwrap();
+    let expected_tile = map.tile_at_point(((start.x - rect.x), (start.y - rect.y)));
+    let status = map.status;
+    assert_eq!(
+        h.ui()[status].text(map_doc::PANEL_TILE),
+        Some(format!("Tile ({}, {})", expected_tile.0, expected_tile.1).as_str())
+    );
+}
+
+#[test]
+fn warp_double_click_opens_destination_centred_and_highlights() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping warp test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping warp test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-warp");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let (source_key, warp_tile, dest_key, dest_tile) =
+        find_visible_warp(&project).expect("a warp with an existing destination");
+    let source_doc = DocKey::Map(source_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
+    h.render();
+    let index = h
+        .app()
+        .documents
+        .iter()
+        .position(|document| document.key == source_doc)
+        .expect("source map open");
+    let (viewport, screen_point) = {
+        let mapdoc = h.app().documents[index].map.as_ref().unwrap();
+        (mapdoc.viewport, mapdoc.tile_screen_point(warp_tile))
+    };
+    let rect = h.widget_rect(viewport).expect("map viewport visible");
+    let click = Point::new(rect.x + screen_point.0, rect.y + screen_point.1);
+    assert!(
+        click.x >= rect.x && click.x < rect.right() && click.y >= rect.y && click.y < rect.bottom(),
+        "warp tile is visible in the viewport: {screen_point:?} in {:?}",
+        rect
+    );
+    h.pointer_move(click);
+    assert!(
+        h.ui()[viewport].hint_text().starts_with("Warp to "),
+        "hover hint shows the destination map and tile: {}",
+        h.ui()[viewport].hint_text()
+    );
+    let status = {
+        let mapdoc = h.app().documents[index].map.as_ref().unwrap();
+        (
+            mapdoc.status,
+            mapdoc.tile_at_point((click.x - rect.x, click.y - rect.y)),
+        )
+    };
+    assert_eq!(status.1, warp_tile);
+    assert!(
+        h.ui()[status.0]
+            .text(map_doc::PANEL_SPECIALS)
+            .unwrap_or("")
+            .contains("Warp ->")
+    );
+    h.double_click(click);
+
+    let dest_doc = DocKey::Map(dest_key.clone());
+    let dest_index = h
+        .app()
+        .documents
+        .iter()
+        .position(|document| document.key == dest_doc)
+        .expect("destination map document opened");
+    let dest_map = h.app().documents[dest_index]
+        .map
+        .as_ref()
+        .expect("destination map state");
+    assert_eq!(
+        dest_map.center, dest_tile,
+        "destination map centred on tile"
+    );
+    assert_eq!(
+        dest_map.highlight,
+        Some(dest_tile),
+        "destination tile highlighted briefly"
+    );
+    let dock = h.app().dock;
+    let active = h.ui()[dock].active_document_id().map(str::to_owned);
+    assert_eq!(active.as_deref(), Some(dest_doc.panel_id().as_str()));
+
+    // The highlight timer clears it after its brief interval.
+    h.run_timers_after(Duration::from_secs(2));
+    let dest_map = h.app().documents[dest_index].map.as_ref().unwrap();
+    assert_eq!(dest_map.highlight, None, "highlight expires after a moment");
+
+    // Double-clicking an NPC spawn opens the NPC record editor.
+    let (spawn_map, spawn_tile, spawn_npc) =
+        find_visible_spawn(&project).expect("a visible NPC spawn");
+    let spawn_doc = DocKey::Map(spawn_map.clone());
+    h.send(Msg::Document(DocumentMsg::Open(spawn_doc.clone())));
+    h.render();
+    let spawn_index = h
+        .app()
+        .documents
+        .iter()
+        .position(|document| document.key == spawn_doc)
+        .expect("spawn map document");
+    let (spawn_viewport, spawn_point) = {
+        let mapdoc = h.app().documents[spawn_index].map.as_ref().unwrap();
+        (mapdoc.viewport, mapdoc.tile_screen_point(spawn_tile))
+    };
+    let spawn_rect = h.widget_rect(spawn_viewport).expect("spawn viewport");
+    let spawn_click = Point::new(spawn_rect.x + spawn_point.0, spawn_rect.y + spawn_point.1);
+    assert!(
+        spawn_click.x >= spawn_rect.x
+            && spawn_click.x < spawn_rect.right()
+            && spawn_click.y >= spawn_rect.y
+            && spawn_click.y < spawn_rect.bottom(),
+        "spawn tile is visible: {spawn_point:?} in {:?}",
+        spawn_rect
+    );
+    h.double_click(spawn_click);
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: spawn_npc.clone(),
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == npc_doc),
+        "double-clicking a spawn opens its NPC record"
+    );
+}
+
+#[test]
+fn map_document_town_snapshot_with_overlays() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping map snapshot: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping map snapshot: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-map-shot");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let key = find_town_map(&project).expect("a town map");
+    let doc = DocKey::Map(key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc)));
+    h.render();
+    let index = h
+        .app()
+        .documents
+        .iter()
+        .position(|document| document.key == DocKey::Map(key.clone()))
+        .expect("town map document");
+    let mapdoc = h.app().documents[index].map.as_ref().unwrap();
+    assert!(mapdoc.show_editor_overlays, "overlays on for the snapshot");
+    let viewport = mapdoc.viewport;
+    let npc_button = mapdoc.layer_buttons[LayerGroup::ALL
+        .iter()
+        .position(|group| *group == LayerGroup::Npcs)
+        .unwrap()];
+    h.focus_widget(viewport);
+    h.render();
+    let with_spawns = {
+        let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
+        h.ui()[vp].renderer().scene().sprites.len()
+    };
+    h.click_widget(npc_button);
+    let without_spawns = {
+        let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
+        h.ui()[vp].renderer().scene().sprites.len()
+    };
+    assert!(
+        without_spawns < with_spawns,
+        "NPC spawn toggle does not hide spawn sprites: {with_spawns} -> {without_spawns}"
+    );
+    h.click_widget(npc_button);
+    h.render();
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a9-map.png"))
+        .expect("save a9-map.png");
+    eprintln!(
+        "a9-map.png: map {} ({}) centre {:?}",
+        key,
+        project.maps[&key].header.name,
+        h.app().documents[index].map.as_ref().unwrap().center
+    );
+
+    // MapHooks draws chest item records as ground items (aeven_11 has chests).
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    if let Some((chest_map_key, chest_map)) =
+        project.maps.iter().find(|(_, map)| !map.items.is_empty())
+    {
+        let first_chest = &chest_map.items[0];
+        let options = eostudio_render::MapRenderOptions::default()
+            .with_center(first_chest.x, first_chest.y)
+            .with_editor_overlays(false)
+            .with_animation(false);
+        let clock = Clock::default();
+        let (with_items, _) = map_doc::build_scene_for_map(
+            chest_map,
+            &project,
+            &source,
+            &options,
+            &clock,
+            false,
+            false,
+            true,
+            None,
+            (1024, 768),
+            1,
+        );
+        let (without_items, _) = map_doc::build_scene_for_map(
+            chest_map,
+            &project,
+            &source,
+            &options,
+            &clock,
+            false,
+            false,
+            false,
+            None,
+            (1024, 768),
+            1,
+        );
+        assert!(
+            with_items.sprites.len() > without_items.sprites.len(),
+            "chest items on {} are drawn by MapHooks",
+            chest_map_key
+        );
+    }
+}
+
+#[test]
+fn npc_preview_updates_on_graphic_edit_and_undo() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping NPC preview test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping NPC preview test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-npc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let (npc_key, old_graphic) = scan_npc_with_graphic(&project).expect("an NPC with a graphic id");
+    let new_graphic = (1..=240)
+        .find(|graphic| {
+            *graphic != old_graphic
+                && source
+                    .size(BitmapRef::new(21, (40 * graphic + 61) as u32))
+                    .is_some()
+        })
+        .expect("another NPC graphic bitmap");
+
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.render();
+    let (preview_viewport, initial_src) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("npc document");
+        let editor = document.editor.as_ref().expect("editor");
+        let preview = editor.preview.as_ref().expect("npc preview");
+        let RecordPreview::Npc(npc) = preview else {
+            panic!("npc table has an NPC preview");
+        };
+        assert_eq!(npc.state.borrow().graphic, old_graphic);
+        let viewport = npc.viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        assert!(!scene.sprites.is_empty(), "NPC preview has a sprite");
+        (viewport, scene.sprites[0].src)
+    };
+    assert_eq!(
+        initial_src,
+        BitmapRef::new(21, (40 * old_graphic + 61) as u32)
+    );
+
+    // Direction buttons rotate the sprite to the back sheet.
+    h.send(Msg::Preview(PreviewMsg::NpcDirection {
+        doc: doc.clone(),
+        direction: Direction::Left,
+    }));
+    assert_eq!(
+        h.ui()[preview_viewport].renderer().scene().sprites[0].src,
+        BitmapRef::new(21, (40 * old_graphic + 63) as u32)
+    );
+    h.send(Msg::Preview(PreviewMsg::NpcDirection {
+        doc: doc.clone(),
+        direction: Direction::Down,
+    }));
+
+    // Editing the graphic field updates the preview live.
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("graphic_id"),
+        value: new_graphic,
+    }));
+    assert_eq!(
+        h.ui()[preview_viewport].renderer().scene().sprites[0].src,
+        BitmapRef::new(21, (40 * new_graphic + 61) as u32)
+    );
+    assert!(matches!(
+        h.app().documents[0]
+            .editor
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap(),
+        RecordPreview::Npc(_)
+    ));
+
+    // Undo restores the graphic and the preview updates back.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let record = open.project.tables["npcs"].get(&npc_key).unwrap();
+        assert_eq!(record.get("graphic_id"), Some(&Value::Int(old_graphic)));
+    }
+    assert_eq!(
+        h.ui()[preview_viewport].renderer().scene().sprites[0].src,
+        BitmapRef::new(21, (40 * old_graphic + 61) as u32)
+    );
+
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a9-npc.png"))
+        .expect("save a9-npc.png");
+}
+
+#[test]
+fn item_equipment_preview_and_spell_preview_snapshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping item/spell preview test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping item/spell preview test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-previews");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let item_key = scan_equipment_item(&project, &source).expect("an equipment item");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    let (has_equipment, icon_viewport, ground_viewport, char_viewport) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("item editor");
+        let RecordPreview::Item(item) = editor.preview.as_ref().expect("item preview") else {
+            panic!("item preview");
+        };
+        (
+            item.state.borrow().equipment.is_some(),
+            item.icon_viewport,
+            item.ground_viewport,
+            item.character_viewport,
+        )
+    };
+    assert!(has_equipment);
+    assert!(h.ui()[icon_viewport].renderer().scene().sprites.len() <= 1);
+    assert!(h.ui()[char_viewport].is_visible());
+    assert!(
+        !h.ui()[icon_viewport].renderer().scene().sprites.is_empty(),
+        "inventory icon scene"
+    );
+    assert!(
+        !h.ui()[ground_viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .is_empty(),
+        "ground graphic scene"
+    );
+    let char_scene_before = h.ui()[char_viewport].renderer().scene().clone();
+    assert!(
+        !char_scene_before.sprites.is_empty(),
+        "character preview has sprites"
+    );
+    h.send(Msg::Preview(PreviewMsg::ItemDirection {
+        doc: item_doc.clone(),
+        direction: Direction::Left,
+    }));
+    assert_ne!(
+        h.ui()[char_viewport].renderer().scene(),
+        &char_scene_before,
+        "direction button updates the character preview"
+    );
+    // Editing the graphic field updates the icon and ground scenes live.
+    let old_item_graphic = match project.tables["items"][&item_key].get("graphic_id") {
+        Some(Value::Int(value)) => *value,
+        other => panic!("item graphic: {other:?}"),
+    };
+    let new_item_graphic = (1..=1000)
+        .find(|graphic| {
+            *graphic != old_item_graphic
+                && eostudio_render::effects::inventory_icon(*graphic)
+                    .is_some_and(|(bitmap, _)| source.size(bitmap).is_some())
+        })
+        .expect("another item graphic");
+    let old_icon_src = h.ui()[icon_viewport].renderer().scene().sprites[0].src;
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: item_doc.clone(),
+        path: FieldPath::new("graphic_id"),
+        value: new_item_graphic,
+    }));
+    let new_icon_src = h.ui()[icon_viewport].renderer().scene().sprites[0].src;
+    assert_ne!(new_icon_src, old_icon_src);
+    assert_eq!(
+        new_icon_src,
+        eostudio_render::effects::inventory_icon(new_item_graphic)
+            .expect("icon")
+            .0
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    assert_eq!(
+        h.ui()[icon_viewport].renderer().scene().sprites[0].src,
+        old_icon_src
+    );
+
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a9-item.png"))
+        .expect("save a9-item.png");
+
+    let spell_key = scan_spell_with_effect(&project, &source).expect("a spell with an effect");
+    let spell_doc = DocKey::Record {
+        table: "spells".to_owned(),
+        key: spell_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
+    h.render();
+    let (spell_playing, spell_looping, spell_viewport) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == spell_doc)
+            .expect("spell document");
+        let editor = document.editor.as_ref().expect("spell editor");
+        let RecordPreview::Spell(spell) = editor.preview.as_ref().expect("spell preview") else {
+            panic!("spell preview");
+        };
+        let state = spell.state.borrow();
+        (state.playing, state.looping, spell.viewport)
+    };
+    assert!(spell_playing);
+    assert!(spell_looping);
+    assert!(!h.ui()[spell_viewport].renderer().scene().sprites.is_empty());
+    let frame0 = h.ui()[spell_viewport].renderer().scene().clone();
+    h.send(Msg::Preview(PreviewMsg::Frame {
+        doc: spell_doc.clone(),
+        part: crate::msg::PreviewPart::Spell,
+        since: Duration::from_millis(120),
+    }));
+    let frame1 = h.ui()[spell_viewport].renderer().scene().clone();
+    assert_ne!(frame1, frame0, "spell preview advances frames");
+    // Editing the effect graphic field rebuilds the preview.
+    let old_spell_graphic = match project.tables["spells"][&spell_key].get("graphic_id") {
+        Some(Value::Int(value)) => *value,
+        other => panic!("spell effect graphic: {other:?}"),
+    };
+    let new_spell_graphic = (1..=34)
+        .find(|graphic| {
+            *graphic != old_spell_graphic
+                && eostudio_render::effects::effect_preview_scene(*graphic, 0, 220, 200, &source)
+                    .sprites
+                    .iter()
+                    .any(|sprite| source.size(sprite.src).is_some())
+        })
+        .expect("another spell effect");
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: spell_doc.clone(),
+        path: FieldPath::new("graphic_id"),
+        value: new_spell_graphic,
+    }));
+    assert_ne!(h.ui()[spell_viewport].renderer().scene(), &frame1);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.render()
+        .save_png(&scratch.join("a9-spell.png"))
+        .expect("save a9-spell.png");
+}
+
+#[test]
+fn busiest_map_release_timing() {
+    if cfg!(debug_assertions) {
+        eprintln!("skipping busiest_map_release_timing in debug; run with --release");
+        return;
+    }
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping busiest map timing: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping busiest map timing: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("a9-perf");
+    let project_dir = temp.path.join("project");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let project = Project::load(&NativeFs, project_dir.to_string_lossy().as_ref())
+        .expect("reload imported project");
+    let fs: std::sync::Arc<dyn eostudio_core::project::Fs> = std::sync::Arc::new(NativeFs);
+    let source =
+        crate::bitmap_source::AppBitmapSource::new(fs, project_dir.to_string_lossy().into_owned());
+    let clock = Clock::from_ticks(0);
+    let mut busiest: Option<(Key, usize)> = None;
+    for (key, map) in &project.maps {
+        let options = eostudio_render::MapRenderOptions::default()
+            .with_center(
+                eostudio_render::map::default_view_center(map).0,
+                eostudio_render::map::default_view_center(map).1,
+            )
+            .with_editor_overlays(true)
+            .with_animation(true);
+        let (scene, _camera) = map_doc::build_scene_for_map(
+            map,
+            &project,
+            &source,
+            &options,
+            &clock,
+            true,
+            true,
+            true,
+            None,
+            (1024, 768),
+            1,
+        );
+        let count = scene.sprites.len();
+        if busiest.as_ref().is_none_or(|(_, old)| count > *old) {
+            busiest = Some((key.clone(), count));
+        }
+    }
+    let (key, expected_count) = busiest.expect("maps in test data");
+    let map = &project.maps[&key];
+    let center = eostudio_render::map::default_view_center(map);
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(center.0, center.1)
+        .with_editor_overlays(true)
+        .with_animation(true);
+    let mut build_times = Vec::new();
+    let mut frame_times = Vec::new();
+    for frame in 0..30u64 {
+        let clock = Clock::from_ticks(frame * 100);
+        let start = std::time::Instant::now();
+        let (scene, camera) = map_doc::build_scene_for_map(
+            map,
+            &project,
+            &source,
+            &options,
+            &clock,
+            true,
+            true,
+            true,
+            None,
+            (1024, 768),
+            1,
+        );
+        build_times.push(start.elapsed().as_secs_f64() * 1000.0);
+        if frame == 0 {
+            assert_eq!(scene.sprites.len(), expected_count);
+        }
+        if frame < 10 {
+            let start = std::time::Instant::now();
+            let image = eostudio_render::rasterise(&scene, &source, 1024, 768, camera);
+            frame_times.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!((image.width, image.height), (1024, 768));
+        }
+    }
+    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+    let build_ms = avg(&build_times);
+    let frame_ms = avg(&frame_times);
+    eprintln!(
+        "busiest map {} ({}): {} sprites in 1024x768; scene build {:.3} ms; CPU frame {:.3} ms ({:.1} fps)",
+        key,
+        map.header.name,
+        expected_count,
+        build_ms,
+        frame_ms,
+        1000.0 / frame_ms.max(0.001)
+    );
+    assert!(build_ms < 100.0, "scene build took {build_ms:.3} ms");
+    assert!(frame_ms < 16.7, "CPU frame took {frame_ms:.3} ms");
 }

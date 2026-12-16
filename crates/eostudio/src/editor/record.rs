@@ -29,7 +29,9 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldType, Role, Schema};
 
+use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
+use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 
@@ -102,6 +104,8 @@ pub struct RecordEditor {
     /// Field paths in the order their widgets were created (the schema's order).
     pub field_order: Vec<FieldPath>,
     pub grids: BTreeMap<FieldPath, GridBinding>,
+    /// NPC, item or spell preview panel when the table has one.
+    pub preview: Option<RecordPreview>,
 }
 
 /// Humanises a schema field name: `min_amount` becomes `Min amount`.
@@ -155,6 +159,7 @@ fn collect_groups<'a>(schema: &'a Schema, skip_owner: bool) -> Vec<(String, Vec<
 }
 
 /// Builds the generated form's group boxes inside `scroll`.
+#[allow(clippy::too_many_arguments)]
 pub fn build_record_editor(
     ui: &mut Ui<Msg>,
     scroll: Handle<ScrollBox>,
@@ -163,6 +168,7 @@ pub fn build_record_editor(
     project: &Project,
     refs: &RefIndex,
     thumbs: Option<&ThumbService>,
+    bitmaps: Option<&AppBitmapSource>,
 ) -> RecordEditor {
     let mut editor = RecordEditor {
         target: target.clone(),
@@ -170,6 +176,7 @@ pub fn build_record_editor(
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
+        preview: None,
     };
     let mut y = 8i32;
 
@@ -179,6 +186,19 @@ pub fn build_record_editor(
             .get(&target.table)
             .and_then(|records| records.get(&target.key));
         if let Some(record) = record {
+            let (preview, next_y) = preview::build_preview(
+                ui,
+                scroll,
+                doc_key,
+                &target.table,
+                &target.key,
+                project,
+                record,
+                bitmaps,
+                y,
+            );
+            editor.preview = preview;
+            y = next_y;
             for (caption, fields) in collect_groups(schema, false) {
                 y = add_group(
                     ui,
@@ -893,6 +913,15 @@ pub fn refresh_record_editor(
     for grid in editor.grids.values() {
         refresh_grid(ui, &editor.target, project, grid, thumbs);
     }
+    if let Some(preview) = &editor.preview {
+        preview::refresh_preview(
+            ui,
+            &editor.target.table,
+            &editor.target.key,
+            preview,
+            project,
+        );
+    }
 }
 
 /// Updates only one field widget.
@@ -905,6 +934,15 @@ pub fn refresh_field(
 ) {
     if let Some(binding) = editor.fields.get(path) {
         refresh_binding(ui, &editor.target, project, path, binding, thumbs);
+    }
+    if let Some(preview) = &editor.preview {
+        preview::refresh_preview(
+            ui,
+            &editor.target.table,
+            &editor.target.key,
+            preview,
+            project,
+        );
     }
 }
 

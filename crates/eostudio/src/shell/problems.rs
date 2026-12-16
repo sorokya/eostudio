@@ -702,15 +702,21 @@ impl App {
 
     fn activate_problem(&mut self, ui: &mut Ui<Msg>, problem: &Problem) {
         match &problem.location {
-            Location::Map { .. } => {
-                status::set_message(ui, self.status, "maps open in M7");
+            Location::Map { key, x, y, .. } => {
+                let tile = match (x, y) {
+                    (Some(x), Some(y)) => Some((*x, *y)),
+                    _ => None,
+                };
+                let key = key.clone();
+                self.open_map_at(ui, &key, tile);
             }
             Location::File { path } => {
                 status::set_message(ui, self.status, path.clone());
             }
             Location::Record { table, key, path } => {
                 if table == "maps" {
-                    status::set_message(ui, self.status, "maps open in M7");
+                    let key = key.clone();
+                    self.open_map_at(ui, &key, None);
                     return;
                 }
                 let doc = DocKey::Record {

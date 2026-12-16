@@ -2,9 +2,11 @@
 
 mod app;
 mod art;
+mod bitmap_source;
 mod dialogs;
 mod documents;
 mod editor;
+mod map_doc;
 mod msg;
 mod settings;
 mod shell;

@@ -9,6 +9,7 @@ use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
 
 use crate::editor::record::RecordEditor;
+use crate::map_doc::MapDocument;
 
 /// What a document tab is for.
 #[allow(dead_code)] // placeholders for later milestones and tests
@@ -33,7 +34,7 @@ impl DocKey {
 }
 
 /// One open (or closed-but-cached) document tab.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Document {
     pub key: DocKey,
     pub panel: Handle<DockPanel>,
@@ -48,10 +49,17 @@ pub struct Document {
     pub save_cursor: usize,
     /// The generated editor for a record document; placeholder documents have none.
     pub editor: Option<RecordEditor>,
+    /// The viewport state for a map document.
+    pub map: Option<MapDocument>,
 }
 
 impl Document {
-    pub fn new(key: DocKey, panel: Handle<DockPanel>, editor: Option<RecordEditor>) -> Self {
+    pub fn new(
+        key: DocKey,
+        panel: Handle<DockPanel>,
+        editor: Option<RecordEditor>,
+        map: Option<MapDocument>,
+    ) -> Self {
         let undo = UndoStack::new();
         let save_point = undo.save_point();
         Self {
@@ -63,6 +71,7 @@ impl Document {
             save_point,
             save_cursor: 0,
             editor,
+            map,
         }
     }
 }
