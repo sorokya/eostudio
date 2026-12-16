@@ -48,8 +48,8 @@ pub const GROUP_X: i32 = 8;
 pub const GROUP_WIDTH: i32 = 624;
 pub const TWO_COLUMN_MIN_WIDTH: i32 = 900;
 
-pub const PREVIEW_HOST_WIDTH: i32 = preview::PREVIEW_GROUP_WIDTH + 2 * GROUP_X;
-const MIN_IDENTITY_WIDTH: i32 = 110;
+pub const PREVIEW_HOST_WIDTH: i32 = preview::ITEM_PREVIEW_GROUP_WIDTH + 2 * GROUP_X;
+const MIN_RECORD_WIDTH: i32 = 280;
 const HEADER_RIGHT_MARGIN: i32 = 8;
 const FALLBACK_WIDTH: i32 = 850;
 const TAB_CONTENT_WIDTH_DELTA: i32 = 30;
@@ -57,10 +57,12 @@ const TAB_MARGIN: i32 = 8;
 const TAB_CONTENT_TOP: i32 = 9;
 const TAB_BOTTOM: i32 = 4;
 const COLUMN_GAP: i32 = 12;
+const HEADER_COLUMN_GAP: i32 = 8;
+const FIELD_GAP: i32 = 6;
 const ROW_HEIGHT: i32 = 28;
 const LABEL_WIDTH: i32 = 140;
 const INPUT_MAX_WIDTH: i32 = 300;
-const MIN_INPUT_WIDTH: i32 = 24;
+const MIN_INPUT_WIDTH: i32 = 120;
 const UNIT_WIDTH: i32 = 42;
 const HINT_WIDTH: i32 = 128;
 const BUTTON_WIDTH: i32 = 70;
@@ -69,7 +71,9 @@ const BUTTON_COLUMN: i32 = BUTTON_WIDTH + BUTTON_GAP;
 const HELP_PANE_HEIGHT: i32 = 58;
 const NESTED_GRID_HEIGHT: i32 = 140;
 const HEADER_FIELDS_Y: i32 = 36;
+const HEADER_FIELDS_Y_STACKED: i32 = 34;
 const HEADER_PAD_BOTTOM: i32 = 12;
+const HEADER_PAD_BOTTOM_STACKED: i32 = 8;
 const FIELD_X: i32 = 8;
 const FOCUS_MARGIN: i32 = 8;
 
@@ -355,6 +359,45 @@ impl RecordEditor {
             .map(|tab| tab.scroll)
     }
 
+    /// The "Record" group box beside (or under) the preview, for tests.
+    pub fn record_group(&self) -> Handle<GroupBox> {
+        self.header_layout.group
+    }
+
+    /// Reports scalar controls whose input is narrower than `min_input_width`
+    /// or whose label text is clipped. Hidden controls are skipped.
+    pub fn readability_violations(&self, ui: &Ui<Msg>, min_input_width: i32) -> Vec<String> {
+        let mut violations = Vec::new();
+        if let Some(preview) = &self.preview {
+            preview.readability_violations(ui, &mut violations);
+        }
+        for (index, cell) in self.header_layout.cells.iter().enumerate() {
+            audit_scalar_readability(
+                ui,
+                &format!("Record field {index}"),
+                cell,
+                &self.fields,
+                min_input_width,
+                &mut violations,
+            );
+        }
+        for tab in &self.tab_layouts {
+            for (index, item) in tab.items.iter().enumerate() {
+                if let TabItem::Scalar(cell) = item {
+                    audit_scalar_readability(
+                        ui,
+                        &format!("{} field {index}", tab.caption),
+                        cell,
+                        &self.fields,
+                        min_input_width,
+                        &mut violations,
+                    );
+                }
+            }
+        }
+        violations
+    }
+
     /// Walks every laid-out control (header, preview and the visible tab) and
     /// reports any that leaves its parent group's inner rect, inset by
     /// `margin`. Hidden controls (inactive tabs, hidden preview parts) are
@@ -480,6 +523,70 @@ fn audit_control<W: Widget<Msg>>(
 ) {
     if let Some(child) = ui.widget_rect(handle) {
         audit_rect(violations, parent_name, child_name, parent, child, margin);
+    }
+}
+
+fn audit_scalar_readability(
+    ui: &Ui<Msg>,
+    parent_name: &str,
+    cell: &ScalarCell,
+    fields: &BTreeMap<FieldPath, FieldBinding>,
+    min_input_width: i32,
+    violations: &mut Vec<String>,
+) {
+    let Some(label_rect) = ui.widget_rect(cell.label) else {
+        return;
+    };
+    let needed = ui.text_size(ui[cell.label].caption(), false).width;
+    if label_rect.width < needed {
+        violations.push(format!(
+            "{parent_name} label `{}`: {} px, needs {needed} px",
+            cell.field.name, label_rect.width
+        ));
+    }
+    let Some(binding) = fields.get(&cell.path) else {
+        return;
+    };
+    let mut check_width = |name: &str, width: i32, minimum: i32| {
+        if width < minimum {
+            violations.push(format!(
+                "{parent_name} {name}: {width} px, minimum {minimum} px"
+            ));
+        }
+    };
+    match binding {
+        FieldBinding::IntSpin { widget } => {
+            if let Some(rect) = ui.widget_rect(*widget) {
+                check_width(&cell.field.name, rect.width, min_input_width);
+            }
+        }
+        FieldBinding::IntEdit { widget } => {
+            if let Some(rect) = ui.widget_rect(*widget) {
+                check_width(&cell.field.name, rect.width, min_input_width);
+            }
+        }
+        FieldBinding::Str { widget } => {
+            if let Some(rect) = ui.widget_rect(*widget) {
+                check_width(&cell.field.name, rect.width, min_input_width);
+            }
+        }
+        FieldBinding::Enum { widget, .. } => {
+            if let Some(rect) = ui.widget_rect(*widget) {
+                check_width(&cell.field.name, rect.width, min_input_width);
+            }
+        }
+        FieldBinding::Bool { widget } | FieldBinding::Checkbox { widget } => {
+            if let Some(rect) = ui.widget_rect(*widget) {
+                check_width(&cell.field.name, rect.width, 17);
+            }
+        }
+        FieldBinding::Ref { field } => {
+            if let (Some(focus), Some(drop)) =
+                (ui.widget_rect(field.focus), ui.widget_rect(field.drop))
+            {
+                check_width(&cell.field.name, drop.right() - focus.x, min_input_width);
+            }
+        }
     }
 }
 
@@ -2237,42 +2344,95 @@ fn add_used_by_tab(
     editor.tab_layouts[index].fixed_height = Some(height);
 }
 
+fn cell_trailing_width(cell: &ScalarCell) -> i32 {
+    let mut width = 0;
+    if cell.picker.is_some() {
+        width += 4 + 22;
+    }
+    if cell.unit.is_some() {
+        width += 4 + UNIT_WIDTH;
+    }
+    if cell.hint.is_some() {
+        width += 4 + HINT_WIDTH;
+    }
+    width
+}
+
+fn measured_label_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
+    let caption = ui[cell.label].caption().to_owned();
+    ui.text_size(&caption, false).width + 2
+}
+
 /// Reflows and redraws every tab for the editor's new width.
 pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     let width = width.max(320);
     editor.width.set(width);
 
     // Header strip: the preview and the identity group sit side by side when
-    // there is room for both; on narrow editors the identity group drops
-    // below the preview so neither leaves the header or overlaps the other.
+    // the Record group can keep at least MIN_RECORD_WIDTH; otherwise the
+    // identity group drops below the preview at full width.
     let preview_h = editor.preview_height;
     let preview_w = if preview_h > 0 {
-        PREVIEW_HOST_WIDTH.min(width)
+        editor
+            .preview
+            .as_ref()
+            .map(RecordPreview::host_width)
+            .unwrap_or(PREVIEW_HOST_WIDTH)
+            .min(width)
     } else {
         0
     };
-    let stacked = preview_h > 0 && width < preview_w + MIN_IDENTITY_WIDTH + HEADER_RIGHT_MARGIN;
+    let stacked = preview_h > 0 && width < preview_w + MIN_RECORD_WIDTH + HEADER_RIGHT_MARGIN;
     let (identity_x, identity_w) = if preview_h > 0 && !stacked {
         (preview_w, (width - preview_w - HEADER_RIGHT_MARGIN).max(1))
     } else {
         (0, (width - HEADER_RIGHT_MARGIN).max(1))
     };
-    let header_cols = if preview_h == 0 && identity_w >= 620 {
-        2
-    } else {
-        1
-    };
     let header_cells = editor.header_layout.cells.clone();
-    let cell_w =
-        ((identity_w - 2 * TAB_MARGIN - COLUMN_GAP * (header_cols - 1)) / header_cols).max(1);
-    for (index, cell) in header_cells.iter().enumerate() {
-        let col = index % header_cols as usize;
-        let x = TAB_MARGIN + col as i32 * (cell_w + COLUMN_GAP);
-        let y = HEADER_FIELDS_Y + (index / header_cols as usize) as i32 * ROW_HEIGHT;
-        layout_scalar_at(ui, editor, cell, x, y, cell_w);
+    let header_label_width = header_cells
+        .iter()
+        .map(|cell| measured_label_width(ui, cell))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let max_trailing = header_cells
+        .iter()
+        .map(cell_trailing_width)
+        .max()
+        .unwrap_or(0);
+    let header_available = (identity_w - 2 * TAB_MARGIN).max(1);
+    let header_required = header_label_width + FIELD_GAP + max_trailing + MIN_INPUT_WIDTH;
+    let max_header_cols = header_cells.len().max(1);
+    let mut header_cols = 1;
+    for candidate in (1..=max_header_cols).rev() {
+        let cell_w =
+            (header_available - HEADER_COLUMN_GAP * (candidate as i32 - 1)) / candidate as i32;
+        if cell_w >= header_required {
+            header_cols = candidate;
+            break;
+        }
     }
-    let header_rows = (header_cells.len() as i32 + header_cols - 1) / header_cols;
-    let identity_height = HEADER_FIELDS_Y + header_rows * ROW_HEIGHT + HEADER_PAD_BOTTOM + 4;
+    let cell_w = ((header_available - HEADER_COLUMN_GAP * (header_cols as i32 - 1))
+        / header_cols as i32)
+        .max(1);
+    let fields_y = if stacked {
+        HEADER_FIELDS_Y_STACKED
+    } else {
+        HEADER_FIELDS_Y
+    };
+    for (index, cell) in header_cells.iter().enumerate() {
+        let col = index % header_cols;
+        let x = TAB_MARGIN + col as i32 * (cell_w + HEADER_COLUMN_GAP);
+        let y = fields_y + (index / header_cols) as i32 * ROW_HEIGHT;
+        layout_scalar_at(ui, editor, cell, x, y, cell_w, header_label_width);
+    }
+    let header_rows = header_cells.len().div_ceil(header_cols) as i32;
+    let pad_bottom = if stacked {
+        HEADER_PAD_BOTTOM_STACKED
+    } else {
+        HEADER_PAD_BOTTOM
+    };
+    let identity_height = fields_y + (header_rows.saturating_sub(1)) * ROW_HEIGHT + 21 + pad_bottom;
     let (header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else {
@@ -2329,10 +2489,27 @@ fn layout_tab(
     };
     let available = (content_width - 2 * TAB_MARGIN).max(1);
     if let Some(height) = tab.fixed_height {
+        let fixed_scalars: Vec<ScalarCell> = tab
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                TabItem::Scalar(cell) => Some(cell.clone()),
+                TabItem::List(_) => None,
+            })
+            .collect();
+        let label_width = scalar_label_width(ui, &fixed_scalars, LABEL_WIDTH);
         for item in &tab.items {
             match item {
                 TabItem::Scalar(cell) => {
-                    layout_scalar_at(ui, editor, cell, TAB_MARGIN, TAB_CONTENT_TOP, available);
+                    layout_scalar_at(
+                        ui,
+                        editor,
+                        cell,
+                        TAB_MARGIN,
+                        TAB_CONTENT_TOP,
+                        available,
+                        label_width,
+                    );
                 }
                 TabItem::List(cell) => {
                     layout_list_cell(ui, cell, TAB_MARGIN, TAB_CONTENT_TOP, available, None);
@@ -2353,13 +2530,24 @@ fn layout_tab(
     }
     let mut y = TAB_CONTENT_TOP;
     if !scalars.is_empty() {
+        let label_width = scalar_label_width(ui, &scalars, LABEL_WIDTH);
+        let max_trailing = scalars.iter().map(cell_trailing_width).max().unwrap_or(0);
+        let required = label_width + FIELD_GAP + max_trailing + MIN_INPUT_WIDTH;
+        let mut cols = cols.max(1);
+        while cols > 1 {
+            let candidate = ((available - COLUMN_GAP * (cols - 1)) / cols).max(1);
+            if candidate >= required {
+                break;
+            }
+            cols = 1;
+        }
         let cell_w = ((available - COLUMN_GAP * (cols - 1)) / cols).max(1);
         for (index, cell) in scalars.iter().enumerate() {
             let col = (index as i32) % cols;
             let row = (index as i32) / cols;
             let x = TAB_MARGIN + col * (cell_w + COLUMN_GAP);
             let cell_y = y + row * ROW_HEIGHT;
-            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w);
+            layout_scalar_at(ui, editor, cell, x, cell_y, cell_w, label_width);
         }
         let rows = (scalars.len() as i32 + cols - 1) / cols;
         y += rows * ROW_HEIGHT;
@@ -2379,6 +2567,15 @@ fn layout_tab(
     ui[tab.group].set_bounds(0, 0, content_width, height);
 }
 
+fn scalar_label_width(ui: &Ui<Msg>, cells: &[ScalarCell], minimum: i32) -> i32 {
+    cells
+        .iter()
+        .map(|cell| measured_label_width(ui, cell))
+        .max()
+        .unwrap_or(0)
+        .max(minimum)
+}
+
 fn layout_scalar_at(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
@@ -2386,30 +2583,12 @@ fn layout_scalar_at(
     x: i32,
     y: i32,
     cell_width: i32,
+    label_width: i32,
 ) {
-    let trailing_width = if cell.picker.is_some() { 4 + 22 } else { 0 }
-        + if cell.unit.is_some() {
-            4 + UNIT_WIDTH
-        } else {
-            0
-        }
-        + if cell.hint.is_some() {
-            4 + HINT_WIDTH
-        } else {
-            0
-        };
-    let gap = 6;
-    let max_label = (cell_width - gap - trailing_width - MIN_INPUT_WIDTH).max(1);
-    let label_width = if max_label >= LABEL_WIDTH {
-        LABEL_WIDTH
-    } else {
-        let caption = ui[cell.label].caption().to_owned();
-        let measured = ui.text_size(&caption, false).width + 2;
-        measured.min(max_label).max(1)
-    };
-    let available = (cell_width - label_width - gap - trailing_width).max(0);
+    let trailing_width = cell_trailing_width(cell);
+    let available = (cell_width - label_width - FIELD_GAP - trailing_width).max(0);
     let input_width = available.min(INPUT_MAX_WIDTH);
-    let input_x = x + label_width + gap;
+    let input_x = x + label_width + FIELD_GAP;
 
     ui[cell.label].set_bounds(x, y + 3, label_width, 14);
 

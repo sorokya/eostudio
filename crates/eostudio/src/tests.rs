@@ -7483,6 +7483,19 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                     violations.is_empty(),
                     "{table} {key} at {width}x{height}, tab {caption:?} has layout violations: {violations:#?}"
                 );
+                let readability = editor.readability_violations(h.ui(), 120);
+                assert!(
+                    readability.is_empty(),
+                    "{table} {key} at {width}x{height}, tab {caption:?} readability violations: {readability:#?}"
+                );
+                let record_rect = h
+                    .widget_rect(editor.record_group())
+                    .expect("Record group visible");
+                assert!(
+                    record_rect.width >= 280,
+                    "{table} {key} at {width}x{height}: Record group {} px, minimum 280 px",
+                    record_rect.width
+                );
             }
             if *table == "items" {
                 // The remaining item previews reflow with no gap between them,
@@ -7532,19 +7545,94 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                         .any(|sprite| sprite.src == BitmapRef::new(3, 100)),
                     "the item ground preview never uses the pillow resource 100"
                 );
+                let source = h.app().bitmaps.clone().expect("bitmap source");
+                let tile_sprite = ground_scene
+                    .sprites
+                    .iter()
+                    .find(|sprite| sprite.src.gfx == 3)
+                    .expect("item ground tile sprite");
+                assert_eq!(
+                    source.size(tile_sprite.src),
+                    Some((64, 32)),
+                    "the item preview uses a single-frame ground tile, not an animated sheet"
+                );
+                assert_eq!(
+                    tile_sprite.dst,
+                    eostudio_render::ActorPreview::new(140, 96).anchor,
+                    "the ground tile is drawn on the centre tile"
+                );
+                assert!(
+                    source.pixels(tile_sprite.src).is_some_and(|image| {
+                        image
+                            .pixels
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+                    }),
+                    "the ground tile is a real non-black tile"
+                );
+                let record_rect = h
+                    .widget_rect(editor.record_group())
+                    .expect("Record group visible");
+                if width == 900 {
+                    let preview_rect = h
+                        .widget_rect(editor.preview.as_ref().expect("item preview").group())
+                        .expect("preview group visible");
+                    assert!(
+                        record_rect.y >= preview_rect.bottom(),
+                        "at 900 px the Record group stacks under the preview: {record_rect:?} vs {preview_rect:?}"
+                    );
+                    assert!(
+                        record_rect.width >= 600,
+                        "stacked Record group uses the full width: {record_rect:?}"
+                    );
+                } else {
+                    let preview_rect = h
+                        .widget_rect(editor.preview.as_ref().expect("item preview").group())
+                        .expect("preview group visible");
+                    assert!(
+                        record_rect.x >= preview_rect.right(),
+                        "at {width} px the Record group sits beside the preview: {record_rect:?} vs {preview_rect:?}"
+                    );
+                }
                 select_doc_tab(&mut h, &doc, "General");
-                focus_with_tab(
-                    &mut h,
-                    match editor.fields.get(&FieldPath::new("name")) {
+                let (name_widget, scroll) = {
+                    let editor = h
+                        .app()
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_ref())
+                        .expect("item editor");
+                    let name = match editor.fields.get(&FieldPath::new("name")) {
                         Some(FieldBinding::Str { widget }) => *widget,
                         other => panic!("item name binding: {other:?}"),
-                    },
-                );
+                    };
+                    (name, editor.scroll)
+                };
+                focus_with_tab(&mut h, name_widget);
+                h.ui()[scroll].scroll_to(Point::new(0, 0));
+                let _ = h.render();
                 if width == 1100 {
                     save_app_screenshot(&mut h, "m46-r1-item-1100.png");
                 } else if width == 900 {
                     save_app_screenshot(&mut h, "m46-r1-item-900.png");
                 }
+            }
+            if *table == "npcs" && width == 900 {
+                select_doc_tab(&mut h, &doc, "General");
+                let scroll = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .expect("NPC editor")
+                    .scroll;
+                h.ui()[scroll].scroll_to(Point::new(0, 0));
+                let _ = h.render();
+                save_app_screenshot(&mut h, "m46-r1-npc-900.png");
             }
         }
     }
@@ -7601,6 +7689,22 @@ fn m46_r1_npc_preview_stands_on_iso_grid_and_screenshot() {
     let tile = crate::editor::preview::preview_ground_tile(&project, &source)
         .expect("a ground tile for the NPC preview");
     assert_ne!(tile, BitmapRef::new(3, 100));
+    assert_eq!(
+        source.size(tile),
+        Some((64, 32)),
+        "the NPC preview picks a single-frame ground tile, not an animated sheet"
+    );
+    assert!(
+        source.pixels(tile).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        }),
+        "the NPC ground tile has visible non-black pixels"
+    );
     let tile_sprite = scene
         .sprites
         .iter()
@@ -7773,6 +7877,182 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
     let _ = h.render();
     assert_eq!(value(&h, "child"), Value::Int(0));
     assert!(!h.ui()[child_widget].is_checked());
+}
+
+#[test]
+fn m46_r1_npc_associations_and_talk_remain_reachable() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m46_r1_npc_associations: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m46_r1_npc_associations: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m46-r1-assoc");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let mappings = [
+        ("Shop", "shops"),
+        ("Inn", "inns"),
+        ("Trainer", "skill_masters"),
+        ("Quest", "quests"),
+    ];
+    let mut candidates = Vec::new();
+    for (npc_type, table) in mappings {
+        let found = initial_project.tables.get("npcs").and_then(|npcs| {
+            npcs.iter().find_map(|(key, record)| {
+                if !matches!(record.get("type"), Some(Value::Enum(kind)) if kind == npc_type) {
+                    return None;
+                }
+                let Some(Value::Ref(RefValue::Key(target))) = record.get("behavior_id") else {
+                    return None;
+                };
+                let exists = if table == "quests" {
+                    initial_project.quests.contains_key(target)
+                } else {
+                    initial_project
+                        .tables
+                        .get(table)
+                        .is_some_and(|records| records.contains_key(target))
+                };
+                exists.then(|| {
+                    (
+                        key.clone(),
+                        target.clone(),
+                        npc_type.to_owned(),
+                        table.to_owned(),
+                    )
+                })
+            })
+        });
+        if let Some(candidate) = found {
+            candidates.push(candidate);
+        }
+    }
+    assert_eq!(
+        candidates.len(),
+        mappings.len(),
+        "the test data has a Shop, Inn, Trainer and Quest NPC with a live association"
+    );
+    let talk_key = initial_project
+        .attached
+        .get("talk")
+        .and_then(|talk| {
+            talk.iter().find_map(|(key, records)| {
+                let has_messages = records
+                    .first()
+                    .and_then(|record| record.get("messages"))
+                    .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+                has_messages.then(|| key.clone())
+            })
+        })
+        .expect("an NPC with talk lines");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    for (npc_key, target_key, npc_type, table) in &candidates {
+        let doc = DocKey::Record {
+            table: "npcs".to_owned(),
+            key: npc_key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        select_doc_tab(&mut h, &doc, "General");
+        let (field, captions) = {
+            let editor = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .expect("NPC editor");
+            let binding = editor
+                .fields
+                .get(&FieldPath::new("behavior_id"))
+                .expect("behaviour id field");
+            let FieldBinding::Ref { field } = binding else {
+                panic!("behaviour id is a reference field: {binding:?}");
+            };
+            (field.clone(), editor.tab_captions())
+        };
+        assert!(
+            captions.iter().any(|caption| caption == "General"),
+            "{npc_type} NPC has General tab: {captions:?}"
+        );
+        assert_eq!(
+            field.current_table().as_deref(),
+            Some(table.as_str()),
+            "{npc_type} NPC association points at {table}"
+        );
+        assert!(
+            h.ui()[field.link].is_visible(),
+            "{npc_type} association link is visible on General"
+        );
+        assert!(
+            !h.ui()[field.link].caption().is_empty(),
+            "{npc_type} association link has a caption"
+        );
+        // The association link opens the linked shop/inn/skill master/quest.
+        h.click_widget(field.link);
+        if table == "quests" {
+            let status = h.app().status;
+            let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+            assert!(
+                message.contains(&format!("Quest {target_key}")),
+                "{npc_type} association link targets the quest: {message}"
+            );
+        } else {
+            let target_doc = DocKey::Record {
+                table: (*table).to_owned(),
+                key: target_key.clone(),
+            };
+            assert!(
+                h.app()
+                    .documents
+                    .iter()
+                    .any(|document| document.key == target_doc),
+                "{npc_type} association link opens {target_doc:?}"
+            );
+        }
+    }
+
+    let talk_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: talk_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(talk_doc.clone())));
+    let _ = h.render();
+    let captions = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == talk_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("talk NPC editor");
+        editor.tab_captions()
+    };
+    assert!(
+        captions.iter().any(|caption| caption == "Talk"),
+        "NPC with talk lines has a Talk tab: {captions:?}"
+    );
+    select_doc_tab(&mut h, &talk_doc, "Talk");
+    let has_talk_fields = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == talk_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("talk NPC editor")
+        .fields
+        .contains_key(&FieldPath::new("talk[0].rate"));
+    assert!(has_talk_fields, "the Talk tab shows the talk fields");
 }
 
 #[test]

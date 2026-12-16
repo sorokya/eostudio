@@ -41,10 +41,13 @@ pub const ITEM_INVENTORY_PANEL: (i32, i32) = (485, 119);
 /// Inventory grid cell size (`INVENTORY_CELL_SIZE 26`, `Ctrl_inventory.h:11-13`;
 /// `Ctrl_inventory.cpp:751-770`).
 pub const INVENTORY_CELL_SIZE: i32 = 26;
-/// Width of every preview group in the record header. The item preview's
-/// widest row (inventory, ground, equipment and direction controls) ends at
-/// x = 500; the group leaves 12 px right and 10 px bottom margins.
-pub const PREVIEW_GROUP_WIDTH: i32 = 512;
+/// Width of the item preview group: its widest row (inventory, ground,
+/// equipment and direction controls) fits with right and bottom margins.
+pub const ITEM_PREVIEW_GROUP_WIDTH: i32 = 512;
+/// Width of the NPC preview group: the direction/action controls end at x=372.
+pub const NPC_PREVIEW_GROUP_WIDTH: i32 = 384;
+/// Width of the spell preview group: the play/loop buttons end at x=312.
+pub const SPELL_PREVIEW_GROUP_WIDTH: i32 = 324;
 const ITEM_PREVIEW_GROUP_HEIGHT: i32 = 188;
 const ITEM_PREVIEW_LABEL_Y: i32 = 22;
 const ITEM_PREVIEW_VIEW_Y: i32 = 38;
@@ -231,6 +234,7 @@ fn add_preview_group(
     ui: &mut Ui<Msg>,
     scroll: Handle<ScrollBox>,
     y: i32,
+    width: i32,
     height: i32,
     caption: &str,
 ) -> Handle<GroupBox> {
@@ -238,7 +242,7 @@ fn add_preview_group(
         scroll,
         GroupBox::new(caption)
             .anchors(Anchors::LEFT | Anchors::TOP)
-            .bounds(GROUP_X, y, PREVIEW_GROUP_WIDTH, height),
+            .bounds(GROUP_X, y, width, height),
     )
 }
 
@@ -261,7 +265,14 @@ pub(crate) fn build_preview(
     match table {
         "npcs" => {
             const GROUP_HEIGHT: i32 = 184;
-            let group = add_preview_group(ui, scroll, y, GROUP_HEIGHT, "Preview");
+            let group = add_preview_group(
+                ui,
+                scroll,
+                y,
+                NPC_PREVIEW_GROUP_WIDTH,
+                GROUP_HEIGHT,
+                "Preview",
+            );
             let viewport = add_viewport(
                 ui,
                 group,
@@ -360,10 +371,17 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Npc(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + GROUP_HEIGHT + 8)
+            (Some(record_preview), y + GROUP_HEIGHT + 4)
         }
         "items" => {
-            let group = add_preview_group(ui, scroll, y, ITEM_PREVIEW_GROUP_HEIGHT, "Preview");
+            let group = add_preview_group(
+                ui,
+                scroll,
+                y,
+                ITEM_PREVIEW_GROUP_WIDTH,
+                ITEM_PREVIEW_GROUP_HEIGHT,
+                "Preview",
+            );
             let size = item_size_value(project, record);
             let (inventory_w, inventory_h) = compact_inventory_viewport(size);
             let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size);
@@ -480,10 +498,17 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Item(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + ITEM_PREVIEW_GROUP_HEIGHT + 8)
+            (Some(record_preview), y + ITEM_PREVIEW_GROUP_HEIGHT + 4)
         }
         "spells" => {
-            let group = add_preview_group(ui, scroll, y, 236, "Effect preview");
+            let group = add_preview_group(
+                ui,
+                scroll,
+                y,
+                SPELL_PREVIEW_GROUP_WIDTH,
+                236,
+                "Effect preview",
+            );
             let viewport = add_viewport(
                 ui,
                 group,
@@ -545,7 +570,7 @@ pub(crate) fn build_preview(
             };
             let record_preview = RecordPreview::Spell(preview);
             refresh_preview(ui, table, key, &record_preview, project);
-            (Some(record_preview), y + 244)
+            (Some(record_preview), y + 240)
         }
         _ => (None, y),
     }
@@ -708,10 +733,29 @@ pub fn inventory_scene(graphic: i64, size: u8, source: &AppBitmapSource) -> Scen
     scene
 }
 
+/// Whether `tile` is a single 64x32 ground tile with visible (non-black)
+/// pixels. Animated ground tiles are 256x32 four-frame sheets (`gfx003`
+/// resource 555 for map graphic 455, for example), which must not be drawn
+/// whole as one tile.
+fn is_single_ground_tile(source: &AppBitmapSource, tile: BitmapRef) -> bool {
+    if tile.gfx != 3 || tile.id == 100 || source.size(tile) != Some((64, 32)) {
+        return false;
+    }
+    source.pixels(tile).is_some_and(|image| {
+        image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+    })
+}
+
 /// Picks a real map ground tile for previews: the most common non-zero
-/// graphic in the ground layer of all project maps, mapped to gfx003 resource
-/// `g + 100` (`docs/rendering/map.md` §3.1). Never returns the item-slot
-/// "pillow" resource 100; falls back to the first present tile 101..=110.
+/// single-frame graphic (64x32, not an animated 256x32 sheet) in the ground
+/// layer of all project maps, mapped to gfx003 resource `g + 100`
+/// (`docs/rendering/map.md` §3.1). Never returns the item-slot "pillow"
+/// resource 100; falls back to the first present 64x32 tile 101..=110.
 pub fn preview_ground_tile(project: &Project, source: &AppBitmapSource) -> Option<BitmapRef> {
     let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
     for map in project.maps.values() {
@@ -735,17 +779,14 @@ pub fn preview_ground_tile(project: &Project, source: &AppBitmapSource) -> Optio
         let Some(id) = graphic.checked_add(100) else {
             continue;
         };
-        if id == 100 {
-            continue;
-        }
         let tile = BitmapRef::new(3, id);
-        if source.size(tile).is_some() {
+        if is_single_ground_tile(source, tile) {
             return Some(tile);
         }
     }
     (101..=110u32)
         .map(|id| BitmapRef::new(3, id))
-        .find(|tile| tile.id != 100 && source.size(*tile).is_some())
+        .find(|tile| is_single_ground_tile(source, *tile))
 }
 
 /// Iso grid lines around the centre tile: tile `(dx, dy)` has top-left
@@ -981,6 +1022,20 @@ impl RecordPreview {
         }
     }
 
+    /// Width of the preview group for this table.
+    pub fn group_width(&self) -> i32 {
+        match self {
+            Self::Npc(_) => NPC_PREVIEW_GROUP_WIDTH,
+            Self::Item(_) => ITEM_PREVIEW_GROUP_WIDTH,
+            Self::Spell(_) => SPELL_PREVIEW_GROUP_WIDTH,
+        }
+    }
+
+    /// Width of the preview host scroll box (group plus its left/right margin).
+    pub fn host_width(&self) -> i32 {
+        self.group_width() + 2 * GROUP_X
+    }
+
     /// Collects preview controls that lie outside their group's inner rect
     /// (inset by `margin`). Hidden controls (for example the equipment
     /// preview of a non-equipment item) are skipped.
@@ -1135,6 +1190,34 @@ impl RecordPreview {
                     violations,
                 );
             }
+        }
+    }
+
+    /// Reports preview labels whose text is wider than the label rectangle.
+    pub fn readability_violations(&self, ui: &Ui<Msg>, violations: &mut Vec<String>) {
+        let check = |name: &str, label: Handle<Label>, violations: &mut Vec<String>| {
+            if let Some(rect) = ui.widget_rect(label) {
+                let needed = ui.text_size(ui[label].caption(), false).width;
+                if rect.width < needed {
+                    violations.push(format!(
+                        "preview {name} label is {} px, needs {needed}: {:?}",
+                        rect.width, rect
+                    ));
+                }
+            }
+        };
+        match self {
+            Self::Npc(preview) => {
+                check("npc direction", preview.direction_label, violations);
+                check("npc action", preview.action_label, violations);
+            }
+            Self::Item(preview) => {
+                check("item inventory", preview.inventory_label, violations);
+                check("item ground", preview.ground_label, violations);
+                check("item equipment", preview.character_label, violations);
+                check("item direction", preview.direction_label, violations);
+            }
+            Self::Spell(_) => {}
         }
     }
 }
