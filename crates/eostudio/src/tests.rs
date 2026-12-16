@@ -25,7 +25,7 @@ use eostudio_core::schema::{Role, Schema};
 use eostudio_core::validate::{self, Location, Problem, Severity};
 use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
-use eostudio_render::{BitmapRef, BitmapSource, Clock, Direction};
+use eostudio_render::{BitmapRef, BitmapSource, Blend, Clock, Direction};
 
 use crate::app::{App, set_startup_path_for_test};
 use crate::documents::{DocKey, document_title};
@@ -8742,6 +8742,28 @@ fn g2_expected_map_usage(
     out
 }
 
+fn g2_assert_picker_buttons_inside(h: &Harness<App>) {
+    let picker = h.app().gfx_picker.as_ref().expect("picker open");
+    let client = h.form_client_rect(picker.form).expect("picker client rect");
+    let ok = h.widget_rect(picker.ok_button).expect("OK button visible");
+    let cancel = h
+        .widget_rect(picker.cancel_button)
+        .expect("Cancel button visible");
+    for (name, rect) in [("OK", ok), ("Cancel", cancel)] {
+        assert!(
+            rect.x >= client.x
+                && rect.y >= client.y
+                && rect.right() <= client.right()
+                && rect.bottom() <= client.bottom(),
+            "{name} button {rect:?} must lie inside dialog client {client:?}"
+        );
+    }
+    let used = h
+        .widget_rect(picker.used_scroll)
+        .expect("used-by scroll box visible");
+    assert_eq!(used.height, 88, "used-by list keeps a fixed ~4-row height");
+}
+
 fn g2_wait_usage_icons(h: &mut Harness<App>, keys: &[ThumbKey]) {
     if keys.is_empty() {
         return;
@@ -9011,7 +9033,59 @@ fn m46_g2_usage_records_links_and_screenshots() {
     );
     g2_wait_usage_icons(&mut h, &picker_icons);
     h.render();
+    g2_assert_picker_buttons_inside(&h);
     save_app_screenshot(&mut h, "m46-g2-picker-usedby.png");
+
+    // The dialog fits smaller windows and resizing keeps the grid flexible
+    // while the fixed Used-by list and buttons stay inside the client rect.
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+    assert!(h.app().gfx_picker.is_none());
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 640, 480);
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: item_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    let (small_picker_form, small_list_height, picker_rect, owner_rect) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        let list = h.widget_rect(picker.list).expect("picker grid visible");
+        let picker_rect = h.form_rect(picker.form).expect("picker dialog rect");
+        let owner_rect = h.form_rect(main_form).expect("main window rect");
+        (picker.form, list.height, picker_rect, owner_rect)
+    };
+    assert!(
+        picker_rect.x >= owner_rect.x
+            && picker_rect.y >= owner_rect.y
+            && picker_rect.right() <= owner_rect.right()
+            && picker_rect.bottom() <= owner_rect.bottom(),
+        "picker {picker_rect:?} fits inside the smaller main window {owner_rect:?}"
+    );
+    assert!(
+        small_list_height > 0 && small_list_height < 345,
+        "grid shrinks to stay the flexible area: {small_list_height}"
+    );
+    let picker_width = picker_rect.width;
+    h.ui().set_form_size(small_picker_form, picker_width, 340);
+    h.render();
+    g2_assert_picker_buttons_inside(&h);
+    let resized_list_height = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        h.widget_rect(picker.list)
+            .expect("picker grid visible")
+            .height
+    };
+    assert!(
+        resized_list_height > 0 && resized_list_height < small_list_height,
+        "resizing the dialog gives the grid the extra/freed height: {resized_list_height} vs {small_list_height}"
+    );
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+    h.ui().set_form_size(main_form, 1100, 720);
+    h.render();
 }
 
 #[test]
@@ -9021,6 +9095,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         eprintln!("skipping M4.6 G2 map usage test: test data is missing");
         return;
     };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
 
     // Full index build time on the real maps (target < 200 ms).
     let start = Instant::now();
@@ -9066,6 +9141,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         .find(|resource| {
             let usage = index.usage("gfx003", *resource);
             usage.len() >= 2
+                && source.size(BitmapRef::new(3, *resource)) == Some((64, 32))
                 && usage.iter().all(|entry| {
                     project.maps[&entry.map].header.fill_tile + 100 != *resource as i32
                 })
@@ -9147,6 +9223,31 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         row: tile_row,
     }));
     h.render();
+    {
+        let preview = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document")
+            .preview;
+        let scene = h.ui()[preview].renderer().scene();
+        let tile_bitmap = BitmapRef::new(3, tile_resource);
+        assert!(
+            scene.sprites.len() > 1,
+            "selected Map Tile is tiled across the iso preview"
+        );
+        assert!(
+            scene.sprites.iter().all(|sprite| sprite.src == tile_bitmap),
+            "every preview tile is the selected resource"
+        );
+        assert!(
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.dst == crate::iso_stage::stage_anchor(220, 200)),
+            "one copy sits on the centre tile"
+        );
+        assert!(!scene.lines.is_empty(), "iso grid lines overlay the tiles");
+    }
     let (map_link, map_link_handles, map_icons) = {
         let gfx = h.app().documents[doc_index(&h, &tile_doc)]
             .gfx
@@ -9203,6 +9304,141 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         Some((expected_x, expected_y)),
         "the tile is highlighted/selected on open"
     );
+
+    // Animated 256x32 tile sheets draw the current map tile frame quarter and
+    // animate through the four frames.
+    let animated_resource = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .into_iter()
+        .map(|entry| entry.id)
+        .find(|resource| source.size(BitmapRef::new(3, *resource)) == Some((256, 32)))
+        .expect("an animated 4-frame gfx003 tile sheet");
+    h.send(Msg::Document(DocumentMsg::Open(tile_doc.clone())));
+    h.render();
+    let animated_row = {
+        let gfx = h.app().documents[doc_index(&h, &tile_doc)]
+            .gfx
+            .as_ref()
+            .expect("map tiles document");
+        gfx.visible
+            .iter()
+            .position(|entry| gfx.entries[*entry].id == animated_resource)
+            .expect("animated tile row")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: tile_doc.clone(),
+        row: animated_row,
+    }));
+    h.render();
+    let preview = h.app().documents[doc_index(&h, &tile_doc)]
+        .gfx
+        .as_ref()
+        .expect("map tiles document")
+        .preview;
+    let animated_bitmap = BitmapRef::new(3, animated_resource);
+    let frame0 = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        frame0.sprites.len() > 1
+            && frame0
+                .sprites
+                .iter()
+                .all(|sprite| sprite.src == animated_bitmap
+                    && sprite.src_rect == Some(eostudio_render::IRect::new(0, 0, 64, 32))),
+        "animated tile frame 0 is the first 64x32 quarter tiled on the grid"
+    );
+    assert!(
+        h.ui()[preview].is_animating(),
+        "animated tile preview runs its frame clock"
+    );
+    h.send(Msg::Gfx(GfxMsg::DocFrame {
+        doc: tile_doc.clone(),
+        since: Duration::from_millis(600),
+    }));
+    h.render();
+    let frame1 = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        frame1
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src == animated_bitmap
+                && sprite.src_rect == Some(eostudio_render::IRect::new(64, 0, 64, 32))),
+        "600 ms advances the tile sheet to its second quarter"
+    );
+    assert_ne!(frame0, frame1);
+
+    // Other map libraries draw the selected graphic on the iso stage at the
+    // map renderer's centre-tile anchor for that layer.
+    let anchor = crate::iso_stage::stage_anchor(220, 200);
+    for (file, gfx_num) in [
+        ("gfx004", 4u16),
+        ("gfx005", 5),
+        ("gfx006", 6),
+        ("gfx007", 7),
+        ("gfx022", 22),
+    ] {
+        let doc = DocKey::Gfx(file.to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        h.render();
+        let row = {
+            let gfx = h.app().documents[doc_index(&h, &doc)]
+                .gfx
+                .as_ref()
+                .expect("map layer document");
+            gfx.visible
+                .iter()
+                .position(|index| {
+                    let id = gfx.entries[*index].id;
+                    source
+                        .size(BitmapRef::new(gfx_num, id))
+                        .is_some_and(|(width, height)| {
+                            (8..=512).contains(&width) && (8..=512).contains(&height)
+                        })
+                })
+                .expect("map layer entry with a bitmap")
+        };
+        h.send(Msg::Gfx(GfxMsg::DocSelect {
+            doc: doc.clone(),
+            row,
+        }));
+        h.render();
+        let (entry_id, preview, iso_ground) = {
+            let gfx = h.app().documents[doc_index(&h, &doc)]
+                .gfx
+                .as_ref()
+                .expect("map layer document");
+            (
+                gfx.entries[gfx.selected.expect("selected map layer entry")].id,
+                gfx.preview,
+                gfx.iso_ground,
+            )
+        };
+        let bitmap = BitmapRef::new(gfx_num, entry_id);
+        let (width, height) = source.size(bitmap).expect("selected bitmap size");
+        let expected_dst = match file {
+            "gfx004" | "gfx005" => (
+                anchor.0 + 30 - width as i32 / 2,
+                anchor.1 + 30 - height as i32,
+            ),
+            "gfx006" => (anchor.0, anchor.1 + 31 - height as i32),
+            "gfx007" => (anchor.0, anchor.1 - 64),
+            "gfx022" => (anchor.0 - 24, anchor.1 - 12),
+            _ => unreachable!(),
+        };
+        assert!(iso_ground.is_some(), "{file} preview has an iso ground");
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "{file} preview draws the iso grid");
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == bitmap)
+            .unwrap_or_else(|| panic!("{file} preview draws the selected graphic"));
+        assert_eq!(sprite.dst, expected_dst, "{file} anchor");
+        let expected_blend = if file == "gfx022" {
+            Blend::Alpha(48)
+        } else {
+            Blend::Keyed
+        };
+        assert_eq!(sprite.blend, expected_blend, "{file} blend");
+    }
 }
 
 fn g2_index_usage_first(project: &Project, index: &MapUsageIndex, file: &str) -> Option<u32> {

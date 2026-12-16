@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    BorderStyle, Button, Edit, FormId, Handle, Image, ImageList, Label, LinkLabel, ListItem,
-    ListView, ListViewStyle, ModalResult, ScrollBox, Tooltip, Ui,
+    Anchors, BorderStyle, Button, Edit, FormId, Handle, Image, ImageList, Label, LinkLabel,
+    ListItem, ListView, ListViewStyle, ModalResult, ScrollBox, Tooltip, Ui,
 };
 use eostudio::thumbs::{ThumbKey, ThumbService};
 use eostudio_core::edit::{self, FieldPath};
@@ -34,10 +34,19 @@ use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
 use eostudio_egf::png::decode_png;
 
 pub const PICKER_WIDTH: i32 = 560;
-pub const PICKER_HEIGHT: i32 = 600;
-pub const PICKER_LIST_HEIGHT: i32 = 346;
-const PICKER_USED_Y: i32 = 408;
-const PICKER_USED_HEIGHT: i32 = 150;
+pub const PICKER_HEIGHT: i32 = 560;
+const PICKER_MARGIN: i32 = 12;
+const PICKER_FILTER_TOP: i32 = 36;
+const PICKER_USED_GAP: i32 = 8;
+const PICKER_USED_LABEL_HEIGHT: i32 = 14;
+const PICKER_USED_LABEL_GAP: i32 = 4;
+/// Fixed Used-by list height: about four 20 px link rows, scrolling beyond.
+const PICKER_USED_HEIGHT: i32 = 88;
+const PICKER_BUTTON_GAP: i32 = 10;
+const PICKER_BUTTON_WIDTH: i32 = 80;
+const PICKER_BUTTON_HEIGHT: i32 = 23;
+const PICKER_BUTTON_SPACING: i32 = 8;
+const PICKER_BOTTOM_MARGIN: i32 = 12;
 
 #[derive(Debug, Clone)]
 struct PickerEntry {
@@ -96,6 +105,10 @@ pub struct GfxPicker {
     pub list: Handle<ListView<Msg>>,
     #[allow(dead_code)]
     pub filter_edit: Handle<Edit<Msg>>,
+    #[allow(dead_code)] // asserted by layout tests
+    pub ok_button: Handle<Button<Msg>>,
+    #[allow(dead_code)] // asserted by layout tests
+    pub cancel_button: Handle<Button<Msg>>,
     pub used_label: Handle<Label>,
     pub used_scroll: Handle<ScrollBox>,
     pub usage_links: Vec<Handle<LinkLabel<Msg>>>,
@@ -242,6 +255,19 @@ fn library_for_doll_slot(slot: EquipSlot) -> Option<SheetKind> {
     })
 }
 
+/// Fixed-dialog frame overhead (border and caption) around the form client.
+fn dialog_chrome(ui: &Ui<Msg>) -> (i32, i32) {
+    let metrics = ui.theme_metrics();
+    let border = metrics.fixed_border_width.max(0);
+    let caption = if metrics.fixed_caption_height > 0 {
+        metrics.fixed_caption_height
+    } else {
+        metrics.caption_height
+    };
+    // Classic fixed dialogs also draw the one-pixel client separator.
+    (2 * border, 2 * border + caption + 1)
+}
+
 /// Builds and opens the picker for one graphic role field.
 #[allow(clippy::too_many_arguments)]
 pub fn open_picker(
@@ -353,24 +379,50 @@ pub fn open_picker(
     let initial_selected = current_value
         .and_then(|value| entries.iter().position(|entry| entry.value == value))
         .or_else(|| (!entries.is_empty()).then_some(0));
+    // Fit inside the owner window on smaller desktops; the grid is the
+    // flexible area between the filter row and the fixed Used-by/buttons.
+    let (chrome_width, chrome_height) = dialog_chrome(ui);
+    let owner_rect = ui.form_rect(owner);
+    let available_width = owner_rect.map_or(PICKER_WIDTH, |rect| rect.width - 16);
+    let available_height = owner_rect.map_or(PICKER_HEIGHT, |rect| rect.height - 16);
+    let picker_width = PICKER_WIDTH.min(available_width).max(360);
+    let picker_height = PICKER_HEIGHT.min(available_height).max(260);
+    let client_width = picker_width - chrome_width;
+    let client_height = picker_height - chrome_height;
+    let grid_width = client_width - 2 * PICKER_MARGIN;
+    let buttons_y = client_height - PICKER_BOTTOM_MARGIN - PICKER_BUTTON_HEIGHT;
+    let cancel_x = client_width - PICKER_MARGIN - PICKER_BUTTON_WIDTH;
+    let ok_x = cancel_x - PICKER_BUTTON_SPACING - PICKER_BUTTON_WIDTH;
+    let used_scroll_y = buttons_y - PICKER_BUTTON_GAP - PICKER_USED_HEIGHT;
+    let used_label_y = used_scroll_y - PICKER_USED_LABEL_GAP - PICKER_USED_LABEL_HEIGHT;
+    let grid_height = (used_label_y - PICKER_USED_GAP - PICKER_FILTER_TOP).max(40);
     let mut form = ui
         .form()
         .caption(title)
-        .size(PICKER_WIDTH, PICKER_HEIGHT)
+        .size(picker_width, picker_height)
         .border(BorderStyle::Dialog)
-        .modal(owner)
-        .centered()
-        .on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
+        .modal(owner);
+    form = match owner_rect {
+        Some(rect) => form.position(
+            (rect.x + (rect.width - picker_width) / 2).max(0),
+            (rect.y + (rect.height - picker_height) / 2).max(0),
+        ),
+        None => form.centered(),
+    };
+    let mut form = form.on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
     let form_id = form.id();
     form.add(
         Label::new("&Filter:")
             .show_accel_char(false)
-            .bounds(12, 12, 54, 14),
+            .bounds(12, 12, 54, 14)
+            .anchors(Anchors::LEFT | Anchors::TOP),
     );
+    let filter_width = (client_width - 68 - PICKER_MARGIN).clamp(120, 360);
     let filter_edit = form.add(
         Edit::new("")
             .hint("Filter by id or by a record using it")
-            .bounds(68, 8, 360, 21)
+            .bounds(68, 8, filter_width, 21)
+            .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
     );
     let list = form.add(
@@ -382,7 +434,8 @@ pub fn open_picker(
                 gfx_doc::GFX_THUMB_SIZE,
                 gfx_doc::GFX_THUMB_SIZE,
             ))
-            .bounds(12, 36, PICKER_WIDTH - 24, PICKER_LIST_HEIGHT)
+            .bounds(PICKER_MARGIN, PICKER_FILTER_TOP, grid_width, grid_height)
+            .anchors(Anchors::ALL)
             .on_change(|row| match row {
                 Some(row) => Msg::Gfx(GfxMsg::PickerSelect(row)),
                 None => Msg::Gfx(GfxMsg::PickerSelect(usize::MAX)),
@@ -402,25 +455,40 @@ pub fn open_picker(
     // Focus the grid so the preselected cell draws the active selection
     // highlight; Enter on the grid keeps activating the selected cell (OK).
     form.ui().focus(list);
-    let used_label = form.add(Label::new("Used by:").show_accel_char(false).bounds(
-        12,
-        390,
-        PICKER_WIDTH - 24,
-        14,
-    ));
-    let used_scroll =
-        form.add(ScrollBox::new().bounds(12, PICKER_USED_Y, PICKER_WIDTH - 24, PICKER_USED_HEIGHT));
-    form.add(
+    let used_label = form.add(
+        Label::new("Used by:")
+            .show_accel_char(false)
+            .bounds(
+                PICKER_MARGIN,
+                used_label_y,
+                grid_width,
+                PICKER_USED_LABEL_HEIGHT,
+            )
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
+    );
+    let used_scroll = form.add(
+        ScrollBox::new()
+            .bounds(PICKER_MARGIN, used_scroll_y, grid_width, PICKER_USED_HEIGHT)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
+    );
+    let ok_button = form.add(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(PICKER_WIDTH - 188, PICKER_HEIGHT - 34, 80, 23),
+            .bounds(ok_x, buttons_y, PICKER_BUTTON_WIDTH, PICKER_BUTTON_HEIGHT)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
-    form.add(
+    let cancel_button = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(PICKER_WIDTH - 100, PICKER_HEIGHT - 34, 80, 23),
+            .bounds(
+                cancel_x,
+                buttons_y,
+                PICKER_BUTTON_WIDTH,
+                PICKER_BUTTON_HEIGHT,
+            )
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let mut images = ImageList::new(gfx_doc::GFX_THUMB_SIZE, gfx_doc::GFX_THUMB_SIZE);
     let mut image_indices = HashMap::new();
@@ -442,6 +510,8 @@ pub fn open_picker(
         form: form_id,
         list,
         filter_edit,
+        ok_button,
+        cancel_button,
         used_label,
         used_scroll,
         usage_links: Vec::new(),
@@ -469,8 +539,8 @@ pub fn open_picker(
         gfx_doc::center_grid_selection(
             ui,
             picker_for_list.list,
-            PICKER_WIDTH - 24,
-            PICKER_LIST_HEIGHT,
+            grid_width,
+            grid_height,
             picker_for_list.visible.len(),
             row,
         );

@@ -24,7 +24,8 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    BitmapRef, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing, npc_frame_for,
+    BitmapRef, BitmapSource, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing,
+    npc_frame_for,
 };
 
 use crate::bitmap_source::AppBitmapSource;
@@ -280,10 +281,10 @@ pub fn build_gfx_document(
     }
 
     let kind = GfxDocKind::for_library(file);
-    let iso_ground = matches!(
+    let iso_ground = (matches!(
         kind,
         GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies | GfxDocKind::Effect
-    )
+    ) || gfx_usage::library_map_layers(file).is_some())
     .then(|| iso_stage::ground_tile(project, source))
     .flatten();
     let ids = project.gfx_ids(file);
@@ -943,6 +944,57 @@ fn character_frame(document: &GfxDocument) -> u8 {
     }
 }
 
+/// Selected map-layer bitmap dimensions and library, for animation checks.
+fn map_layer_selected_bitmap(
+    document: &GfxDocument,
+    source: &AppBitmapSource,
+    entry: &GfxEntry,
+) -> Option<(String, u32, u32)> {
+    let number = gfx_lib::library_number(&document.file)?;
+    let gfx = u16::try_from(number).ok()?;
+    let resource = entry.primary_resource(&document.file)?;
+    let (width, height) = source.size(BitmapRef::new(gfx, resource))?;
+    Some((document.file.clone(), width, height))
+}
+
+/// Whether the selected entry's sheet width marks it animated in the client:
+/// tiles animate at width `>= 250`, walls at `>= 120` (`docs/rendering/map.md`
+/// §6.1, `Gfx_tile.cpp:69-70`, `Gfx_wall.cpp:69-70`).
+fn map_layer_selected_animated(document: &GfxDocument, source: &AppBitmapSource) -> bool {
+    if !document.animate {
+        return false;
+    }
+    let Some(entry) = document
+        .selected
+        .and_then(|index| document.entries.get(index))
+    else {
+        return false;
+    };
+    let Some((file, width, _height)) = map_layer_selected_bitmap(document, source, entry) else {
+        return false;
+    };
+    match file.as_str() {
+        "gfx003" => Clock::tile_is_animated(width),
+        "gfx006" => Clock::wall_is_animated(width),
+        _ => false,
+    }
+}
+
+/// Current `map->tile_frame` for an animated map tile or wall sheet; `(0,
+/// false)` when the selected entry is not animated or animation is paused.
+fn map_layer_frame(document: &GfxDocument, source: &AppBitmapSource) -> (u8, bool) {
+    if !map_layer_selected_animated(document, source) {
+        return (0, false);
+    }
+    let file = document.file.as_str();
+    let frame = if file == "gfx006" {
+        document.clock.map_wall_frame()
+    } else {
+        document.clock.map_tile_frame()
+    };
+    (frame, true)
+}
+
 fn effect_frame(document: &GfxDocument, graphic: i64) -> u32 {
     if graphic <= 0 {
         return 0;
@@ -1134,7 +1186,11 @@ pub fn refresh_document(
             }
             (0, frame, document.playing)
         }
-        GfxDocKind::MapItem | GfxDocKind::Icons | GfxDocKind::Static => (0, 0, false),
+        GfxDocKind::Static => {
+            let (frame, animating) = map_layer_frame(document, source);
+            (frame, 0, animating)
+        }
+        GfxDocKind::MapItem | GfxDocKind::Icons => (0, 0, false),
     };
     let scene = gfx_preview::entry_preview_scene(
         source,
@@ -1306,6 +1362,7 @@ pub fn handle_message(
             let active = match document.kind {
                 GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => document.animate,
                 GfxDocKind::Effect => document.playing,
+                GfxDocKind::Static => map_layer_selected_animated(document, source),
                 _ => false,
             };
             if active {

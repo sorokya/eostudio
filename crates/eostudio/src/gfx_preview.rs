@@ -18,13 +18,14 @@
 use bevel::Image;
 use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_usage;
 use eostudio_core::project::Project;
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites, inventory_icon,
 };
 use eostudio_render::{
-    Appearance, BitmapRef, BitmapSource, Camera, CharacterAction, Direction, Equipment, Gender,
-    IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing, npc_sprites,
+    Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Direction, Equipment,
+    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing, npc_sprites,
     rasterise,
 };
 
@@ -501,6 +502,132 @@ pub fn spell_icon_scene(source: &AppBitmapSource, entry: &GfxEntry, hovered: boo
     scene
 }
 
+/// `TileResource::GetFrameRect`: four-frame quarter crop when `width > 250`
+/// (`Gfx_tile.cpp:33-53`; `docs/rendering/map.md` §6.1).
+fn tile_frame_rect(width: u32, height: u32, frame: u8) -> Option<IRect> {
+    if width <= 250 {
+        return None;
+    }
+    let frame_width = width / 4;
+    if frame_width == 0 {
+        return None;
+    }
+    let left = frame_width.saturating_mul(u32::from(frame & 3));
+    Some(IRect::new(
+        left as i32,
+        0,
+        frame_width as i32,
+        height as i32,
+    ))
+}
+
+/// `WallResource::GetFrameRect`: four-frame quarter crop when `width > 120`
+/// (`Gfx_wall.cpp:33-53`; `docs/rendering/map.md` §6.1).
+fn wall_frame_rect(width: u32, height: u32, frame: u8) -> Option<IRect> {
+    if width <= 120 {
+        return None;
+    }
+    let frame_width = width / 4;
+    if frame_width == 0 {
+        return None;
+    }
+    let left = frame_width.saturating_mul(u32::from(frame & 3));
+    Some(IRect::new(
+        left as i32,
+        0,
+        frame_width as i32,
+        height as i32,
+    ))
+}
+
+/// Preview for a map graphics library: the selected graphic on the iso stage,
+/// anchored to the centre tile the way the map renderer places that layer
+/// (`docs/rendering/map.md` §1.1, §3).
+fn map_graphic_scene(
+    source: &AppBitmapSource,
+    file: &str,
+    entry: &GfxEntry,
+    frame: u8,
+    iso_ground: Option<BitmapRef>,
+) -> Option<Scene> {
+    let resource = entry.primary_resource(file)?;
+    let gfx = u16::try_from(gfx_lib::library_number(file)?).ok()?;
+    let bitmap = BitmapRef::new(gfx, resource);
+    let (width, height) = source.size(bitmap)?;
+    let width = i32::try_from(width).ok()?;
+    let height = i32::try_from(height).ok()?;
+    let keyed = |src_rect| Sprite {
+        src: bitmap,
+        src_rect,
+        dst: (0, 0),
+        flip_x: false,
+        blend: Blend::Keyed,
+    };
+    match file {
+        "gfx003" => {
+            // Ground tiles repeat across the whole iso lattice; animated
+            // 4-frame sheets draw the current `map->tile_frame` quarter
+            // (`Gfx_tile.cpp:33-53,69-70`).
+            let src_rect = tile_frame_rect(width as u32, height as u32, frame);
+            let frame_height = src_rect.map_or(height, |rect| rect.height);
+            if frame_height == 32 {
+                let stage =
+                    iso_stage::iso_stage_with_tile(source, Some((bitmap, src_rect)), 220, 200);
+                Some(stage.scene)
+            } else {
+                // Non-grid stray resources in gfx003 are centred on the stage.
+                let stage = build_iso_stage(source, iso_ground, 220, 200);
+                let frame_width = src_rect.map_or(width, |rect| rect.width);
+                let mut sprite = keyed(src_rect);
+                sprite.dst = (
+                    stage.anchor.0 + 32 - frame_width / 2,
+                    stage.anchor.1 + 16 - frame_height / 2,
+                );
+                Some(iso_stage::with_sprites(stage, [sprite]))
+            }
+        }
+        "gfx004" | "gfx005" => {
+            // Objects (layer 1) and masks/overlays (layers 2 and 8):
+            // `(screen_x + 30 - w/2, screen_y + 30 - h)` (`map.md` §3.2, §3.3, §3.9).
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let mut sprite = keyed(None);
+            sprite.dst = (
+                stage.anchor.0 + 30 - width / 2,
+                stage.anchor.1 + 30 - height,
+            );
+            Some(iso_stage::with_sprites(stage, [sprite]))
+        }
+        "gfx006" => {
+            // Walls (layers 3/4): down wall `(screen_x, screen_y + 31 - h)`
+            // (`map.md` §3.4); the right wall is the same anchor on the next
+            // tile shifted right by 32 (`map.md` §3.5). Animated wall sheets
+            // split into quarters for `tile_frame` (`Gfx_wall.cpp:33-53,69-70`).
+            let src_rect = wall_frame_rect(width as u32, height as u32, frame);
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let mut sprite = keyed(src_rect);
+            sprite.dst = (stage.anchor.0, stage.anchor.1 + 31 - height);
+            Some(iso_stage::with_sprites(stage, [sprite]))
+        }
+        "gfx007" => {
+            // Roof/tops (layer 5): `(screen_x, screen_y - 64)` (`map.md` §3.6).
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let mut sprite = keyed(None);
+            sprite.dst = (stage.anchor.0, stage.anchor.1 - 64);
+            Some(iso_stage::with_sprites(stage, [sprite]))
+        }
+        "gfx022" => {
+            // Shadows (layer 7): `(shadow_x - 24, shadow_y - 12)` at alpha
+            // 48 over the ground (`map.md` §3.8, `TMainForm.cpp:1605-1606`).
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let mut sprite = keyed(None);
+            sprite.dst = (stage.anchor.0 - 24, stage.anchor.1 - 12);
+            sprite.blend = Blend::Alpha(48);
+            Some(iso_stage::with_sprites(stage, [sprite]))
+        }
+        _ => None,
+    }
+}
+
 /// An entry preview scene for the graphics document's detail pane.
 #[allow(clippy::too_many_arguments)]
 pub fn entry_preview_scene(
@@ -516,7 +643,11 @@ pub fn entry_preview_scene(
     male: bool,
     hovered: bool,
 ) -> Option<Scene> {
-    match gfx_lib::library_info(file)?.layout {
+    let layout = gfx_lib::library_info(file)?.layout;
+    if gfx_usage::library_map_layers(file).is_some() {
+        return map_graphic_scene(source, file, entry, frame, iso_ground);
+    }
+    match layout {
         gfx_lib::LibraryLayout::Sheets(SheetKind::Npc) => {
             let stage: IsoStage = build_iso_stage(source, iso_ground, 220, 200);
             let sprites = npc_sprites(
