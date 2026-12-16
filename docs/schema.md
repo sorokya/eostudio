@@ -406,18 +406,19 @@ EO number limits (`char` 0–252, `short` 0–64008, `three` 0–16194276,
 is `TYPE_MAX - 1`. A raw `byte` is 0–255. A string length prefix uses the
 same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes).
 
-**Bounds are exact.** Every preset integer field declares the exact
-`min`/`max` its smallest layout encoding can hold: when a field appears in
-more than one layout the smallest capacity wins (`char` 0–252, `short`
-0–64008, `three` 0–16194276, `int` 0–4097152080; scaled encodings use their
-canonical capacity). Every string declares `max_length` equal to its smallest
-fixed or prefixed capacity. A core test asserts this for every field in both
-presets so the bounds cannot regress. For example char-encoded level fields
-declare `max = 252`, while short-encoded `items.level_requirement` and
-`spells.max_skill_level` declare `max = 64008`. The effective character level
-cap remains `min(formulas.toml max_level, field encoding capacity)`, so with
-the default `max_level = 253` validation still reports values above 253 as
-over the level cap.
+**Bounds are the game range clamped to the encoding.** Preset integer fields
+declare the game's real min/max wherever the game defines a narrower range,
+clamped to the smallest layout encoding capacity; otherwise they declare the
+encoding capacity (`char` 0–252, `short` 0–64008, `three` 0–16194276, `int`
+0–4097152080; scaled encodings use their canonical capacity). Every string
+declares `max_length` equal to its smallest fixed or prefixed capacity. A core
+test asserts this and lists the fields with narrower game ranges (see
+`docs/fields.md`). Values within the encoding capacity but outside a game
+range still import, load and export byte-identically and produce a
+`value-out-of-range` validation warning. The effective character level cap
+remains `min(formulas.toml max_level, field encoding capacity)`, so with the
+default `max_level = 253` validation still reports unencodable or above-lowered-cap
+values as `level-above-cap`.
 
 ### Validation errors
 
@@ -737,11 +738,12 @@ Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
 Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m49e/`,
-`presets/legacy/<version>/m48/`, `presets/legacy/<version>/m47/` and the
-older m46/pre-m46 snapshots) are upgraded to the current preset source on load
-by `presets::upgrade_unmodified_schema`; a core test checks every m47,
-m48 and m49e snapshot. Both presets mark the tooltip fields with `tooltip = true`
+copies from earlier milestones (`presets/legacy/<version>/m49j/`,
+`presets/legacy/<version>/m49e/`, `presets/legacy/<version>/m48/`,
+`presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
+upgraded to the current preset source on load by
+`presets::upgrade_unmodified_schema`; a core test checks every m47, m48, m49e
+and m49j snapshot. Both presets mark the tooltip fields with `tooltip = true`
 and carry the coordinate roles (`items` Teleport `spec1`/`spec2`/`spec3` via
 cases; `inns` spawn, sleep and alternate spawn triples on the base fields).
 `Schema::to_toml()` writes a schema back as canonical, deterministic TOML

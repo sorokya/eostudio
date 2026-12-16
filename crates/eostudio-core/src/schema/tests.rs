@@ -1254,8 +1254,8 @@ fn preset_level_fields_fit_their_encodings() {
             let schema = super::presets::load_table(preset, table).expect("preset table");
             let field = schema.field(field_name).expect("level field");
             assert!(
-                matches!(field.ty, FieldType::Int { max: 64008, .. }),
-                "{preset} {table}.{field_name} max should match the short encoding 64008: {:?}",
+                matches!(field.ty, FieldType::Int { max: 253, .. }),
+                "{preset} {table}.{field_name} max should be the level cap 253: {:?}",
                 field.ty
             );
         }
@@ -2154,6 +2154,30 @@ fn observe_field_type(
     }
 }
 
+/// The fields whose preset bounds are narrower than their layout encoding
+/// because the game defines a smaller range (both presets use the same table).
+/// `(table, field path, min, max)`; every other integer field uses the full
+/// encoding capacity.
+pub(super) const NARROWER_GAME_RANGES: &[(&str, &str, i64, i64)] = &[
+    ("classes", "stat_group", 0, 4),
+    ("drops", "drops[].rate", 0, 64000),
+    ("inns", "alternate_spawn_x", 0, 249),
+    ("inns", "alternate_spawn_y", 0, 249),
+    ("inns", "sleep_x", 0, 249),
+    ("inns", "sleep_y", 0, 249),
+    ("inns", "spawn_x", 0, 249),
+    ("inns", "spawn_y", 0, 249),
+    ("items", "element_damage", 0, 100),
+    ("items", "level_requirement", 0, 253),
+    ("items", "spec2", 0, 249),
+    ("items", "spec3", 0, 249),
+    ("npcs", "element_weakness_damage", 0, 100),
+    ("shops", "trades[].max_amount", 0, 100),
+    ("spells", "element_power", 0, 100),
+    ("spells", "max_skill_level", 0, 253),
+    ("talk", "rate", 0, 100),
+];
+
 #[test]
 fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
     for preset in super::presets::preset_names() {
@@ -2164,6 +2188,7 @@ fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
             }
             let mut expected = Vec::new();
             collect_expected_bounds(&schema.fields, "", &mut expected);
+            let mut seen_narrower = std::collections::BTreeSet::new();
             for bound in expected {
                 let cap = caps.get(&bound.path).unwrap_or_else(|| {
                     panic!(
@@ -2174,20 +2199,45 @@ fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
                 match bound.kind {
                     "int" => {
                         let (min, max) = bound.int.expect("int bounds");
-                        assert_eq!(
-                            cap.int_min,
-                            Some(min),
-                            "{preset} {}.{} min should match encoding capacity",
+                        let cap_min = cap.int_min.expect("int capacity min");
+                        let cap_max = cap.int_max.expect("int capacity max");
+                        assert!(
+                            min >= cap_min && max <= cap_max,
+                            "{preset} {}.{} bounds {min}..={max} exceed encoding capacity \
+                             {cap_min}..={cap_max}",
                             schema.table,
                             bound.path
                         );
-                        assert_eq!(
-                            cap.int_max,
-                            Some(max),
-                            "{preset} {}.{} max should match smallest encoding capacity",
-                            schema.table,
-                            bound.path
-                        );
+                        let narrower = NARROWER_GAME_RANGES.iter().find(|(table, path, _, _)| {
+                            *table == schema.table && *path == bound.path
+                        });
+                        if let Some((_, _, expected_min, expected_max)) = narrower {
+                            assert_eq!(
+                                (min, max),
+                                (*expected_min, *expected_max),
+                                "{preset} {}.{} game range",
+                                schema.table,
+                                bound.path
+                            );
+                            assert!(
+                                min > cap_min || max < cap_max,
+                                "{preset} {}.{} should be narrower than its encoding capacity",
+                                schema.table,
+                                bound.path
+                            );
+                            seen_narrower.insert((schema.table.clone(), bound.path.clone()));
+                        } else {
+                            assert_eq!(
+                                min, cap_min,
+                                "{preset} {}.{} min should match encoding capacity",
+                                schema.table, bound.path
+                            );
+                            assert_eq!(
+                                max, cap_max,
+                                "{preset} {}.{} max should match smallest encoding capacity",
+                                schema.table, bound.path
+                            );
+                        }
                     }
                     "string" => {
                         assert_eq!(
@@ -2199,6 +2249,14 @@ fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
                         );
                     }
                     other => panic!("unexpected bound kind {other}"),
+                }
+            }
+            for (table, path, _, _) in NARROWER_GAME_RANGES {
+                if *table == schema.table {
+                    assert!(
+                        seen_narrower.contains(&((*table).to_owned(), (*path).to_owned())),
+                        "{preset} {table}.{path} should be listed as a narrower game range"
+                    );
                 }
             }
         }
@@ -2244,6 +2302,27 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
                 ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m47", "talk"),
                 other => panic!("missing m47 snapshot for {other:?}"),
             };
+            let m49j = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m49j", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m49j", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "m49j", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "m49j", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "m49j", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "m49j", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "m49j", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "m49j", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "m49j", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "m49j", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "m49j", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "m49j", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "m49j", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "m49j", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "m49j", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "m49j", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "m49j", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m49j", "talk"),
+                other => panic!("missing m49j snapshot for {other:?}"),
+            };
             let m49e = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m49e", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m49e", "npcs"),
@@ -2286,6 +2365,19 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
                 ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m48", "talk"),
                 other => panic!("missing m48 snapshot for {other:?}"),
             };
+            if m49j == source {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m49j),
+                    None,
+                    "{preset} {table} unchanged m49j snapshot equals the current preset"
+                );
+            } else {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m49j).as_deref(),
+                    Some(source),
+                    "{preset} {table} m49j snapshot upgrades to the current preset"
+                );
+            }
             if m49e == source {
                 assert_eq!(
                     super::presets::upgrade_unmodified_schema(preset, table, m49e),
@@ -2954,6 +3046,57 @@ fn legacy_m49e_snapshots_upgrade_to_current_presets() {
                     upgraded.as_deref(),
                     Some(source),
                     "{preset} {table} m49e snapshot upgrades to the current preset"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_m49j_snapshots_upgrade_to_current_presets() {
+    macro_rules! legacy_snapshot {
+        ($version:literal, $table:literal) => {
+            include_str!(concat!(
+                "../../presets/legacy/",
+                $version,
+                "/m49j/",
+                $table,
+                ".toml"
+            ))
+        };
+    }
+    for &preset in super::presets::preset_names() {
+        let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
+        for (table, source) in current {
+            let old = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "talk"),
+                other => panic!("missing m49j snapshot for {other:?}"),
+            };
+            let upgraded = super::presets::upgrade_unmodified_schema(preset, table, old);
+            if old == source {
+                assert_eq!(upgraded, None, "{preset} {table} m49j equals current");
+            } else {
+                assert_eq!(
+                    upgraded.as_deref(),
+                    Some(source),
+                    "{preset} {table} m49j snapshot upgrades to the current preset"
                 );
             }
         }

@@ -35,11 +35,14 @@ group = "Reserved"
 help = "Reserved value stored by some game versions only between the NPC number and talk rate; it has no effect in game and other versions do not have it. Leave 0."
 order = 2
 
+# eo-protocol/xml/pub/server/protocol.xml:204-207: chance 0-100.
+# eo-verity server/src/game/Npcvalues.cpp:231-249 rolls random(100) and
+# compares the rate against the roll.
 [[fields]]
 name = "rate"
 type = "int"
 min = 0
-max = 252
+max = 100
 default = 0
 roles = ["talk_rate"]
 label = "Talk rate"

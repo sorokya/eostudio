@@ -16073,14 +16073,14 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
         let level_range = editor
             .range_label(&FieldPath::new("level_requirement"))
             .expect("level requirement range");
-        assert_eq!(h.ui()[level_range].caption(), "0\u{2013}64008");
+        assert_eq!(h.ui()[level_range].caption(), "0\u{2013}253");
         let Some(FieldBinding::IntSpin { widget }) =
             editor.fields.get(&FieldPath::new("level_requirement"))
         else {
             panic!("level requirement spin edit");
         };
         assert!(
-            h.ui()[*widget].hint_text().contains("Range 0\u{2013}64008"),
+            h.ui()[*widget].hint_text().contains("Range 0\u{2013}253"),
             "level requirement tooltip has the range: {}",
             h.ui()[*widget].hint_text()
         );
@@ -19400,6 +19400,104 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
     let _ = h.render();
     let _ = h.render();
     save_app_screenshot(&mut h, "m49-h-table-extra-fields.png");
+    drop(h);
+    set_startup_path_for_test(None);
+}
+
+// ---------------------------------------------------------------------------
+// M4.9 J: preset game ranges and out-of-range warning screenshot
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
+    let _guard = lock();
+    let temp = TempDir::new("m49-j-ranges");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project_dir).expect("project dir");
+
+    let npc_key = Key::new("range_walker").expect("key");
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::from_preset("0.3.x", "M49 J Ranges", "0.3.x").expect("preset");
+        {
+            let schema = project.schema("npcs").expect("npcs").clone();
+            let mut npc = eostudio_core::project::blank_record(&schema);
+            npc.insert("name".into(), Value::Str("Range Walker".into()));
+            npc.insert("graphic_id".into(), Value::Int(1));
+            npc.insert("type".into(), Value::Enum("Friendly".into()));
+            npc.insert("hp".into(), Value::Int(10));
+            npc.insert("level".into(), Value::Int(1));
+            project.insert_record("npcs", npc_key.clone(), npc);
+        }
+        {
+            let talk_schema = project.schema("talk").expect("talk").clone();
+            let mut talk = eostudio_core::project::blank_record(&talk_schema);
+            talk.insert("npc_id".into(), Value::Ref(RefValue::Key(npc_key.clone())));
+            // 150 fits the char encoding (0..=252) but is outside the
+            // game's talk percentage range (0..=100).
+            talk.insert("rate".into(), Value::Int(150));
+            let mut message = Record::new();
+            message.insert("message".into(), Value::Str("Hello".into()));
+            talk.insert("messages".into(), Value::List(vec![Value::Struct(message)]));
+            project.set_attached("talk", &npc_key, vec![talk]);
+        }
+        project.save(&NativeFs, &root).expect("save project");
+    }
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    // The out-of-range value loaded and is kept as 150 in the project model.
+    assert_eq!(
+        edit::value_at(
+            &h.app().open.as_ref().expect("open project").project,
+            &RecordRef::new("npcs", npc_key.clone()),
+            &FieldPath::new("talk[0].rate"),
+        )
+        .expect("talk rate"),
+        Value::Int(150),
+        "out-of-range value survives project load"
+    );
+
+    let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    select_doc_tab(&mut h, &doc, "Talk");
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    w2_scroll_top(&mut h, &doc);
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    let rate_range = editor
+        .range_label(&FieldPath::new("talk[0].rate"))
+        .expect("talk rate range label");
+    assert_eq!(h.ui()[rate_range].caption(), "0\u{2013}100");
+    assert_eq!(h.ui()[rate_range].hint_text(), "Range 0\u{2013}100");
+
+    let view = h.app().problem_state.view.clone();
+    let warning = view
+        .iter()
+        .find(|row| row.problem.code == "value-out-of-range")
+        .expect("out-of-range warning in Problems");
+    assert_eq!(warning.problem.severity, Severity::Warning);
+    assert!(
+        warning.problem.message.contains("Talk rate")
+            && warning.problem.message.contains("150")
+            && warning.problem.message.contains("0..=100"),
+        "{}",
+        warning.problem.message
+    );
+    save_app_screenshot(&mut h, "m49-j-ranges-out-of-range.png");
     drop(h);
     set_startup_path_for_test(None);
 }

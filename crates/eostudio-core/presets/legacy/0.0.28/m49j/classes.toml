@@ -1,0 +1,198 @@
+# Class records (ECF), preset 0.0.28.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:213-234, checked
+# against eo-verity server/src/game/Classvalues.cpp:27-96 and the 0.3.29K
+# client loaders client/game-0.3.29k/Classvalues.cpp:140-168.
+table = "classes"
+description = "Character classes and their base stats."
+
+[groups.Stats]
+help = "Bonus stat points every character of this class has, on top of the points they spend."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "Class name shown in the character book, paperdoll, player list, shop and trainer requirements, and item tooltips."
+order = 1
+
+# eo-verity server/src/game/Classvalues.cpp:119-131; client Classvalues.cpp:235-246.
+[[fields]]
+name = "parent_type"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["ref"]
+ref = "classes"
+label = "Parent class"
+group = "General"
+tab = "General"
+help = "Parent class number used only for requirement checks: a character with this class also qualifies for requirements naming any ancestor. 0 means no parent; stats are not inherited from the parent class."
+order = 2
+
+# eo-verity server/src/game/Packets.cpp:8428-8468.
+[[fields]]
+name = "stat_group"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["stat_group"]
+label = "Stat group"
+group = "General"
+tab = "General"
+help = "Combat stat group (0-3) that selects how strength, intelligence, wisdom, agility and constitution convert into damage, accuracy, evasion and armor; values outside 0-3 add only the class's flat stats and no group bonus. Typical 0-3."
+order = 3
+
+# eo-verity server/src/game/Classvalues.cpp:105-110; Packets.cpp:8413-8419.
+[[fields]]
+name = "str"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.str"]
+label = "STR"
+group = "Stats"
+tab = "General"
+help = "Bonus strength granted to every character of this class on top of the points they spend. Typical 1-30."
+order = 4
+tooltip = true
+
+[[fields]]
+name = "intl"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.intl"]
+label = "INT"
+group = "Stats"
+tab = "General"
+help = "Bonus intelligence granted to every character of this class on top of the points they spend. Typical 1-30."
+order = 5
+tooltip = true
+
+[[fields]]
+name = "wis"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.wis"]
+label = "WIS"
+group = "Stats"
+tab = "General"
+help = "Bonus wisdom granted to every character of this class on top of the points they spend. Typical 1-30."
+order = 6
+tooltip = true
+
+[[fields]]
+name = "agi"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.agi"]
+label = "AGI"
+group = "Stats"
+tab = "General"
+help = "Bonus agility granted to every character of this class on top of the points they spend. Typical 1-30."
+order = 7
+tooltip = true
+
+[[fields]]
+name = "con"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.con"]
+label = "CON"
+group = "Stats"
+tab = "General"
+help = "Bonus constitution granted to every character of this class on top of the points they spend. Typical 1-30."
+order = 8
+tooltip = true
+
+[[fields]]
+name = "cha"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.cha"]
+label = "CHA"
+group = "Stats"
+tab = "General"
+help = "Bonus charisma granted to every character of this class on top of the points they spend. Typical 1-30."
+order = 9
+tooltip = true
+[layouts.vanilla.header]
+magic = "ECF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "parent_type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "stat_group"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "str"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "intl"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "wis"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "agi"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "con"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cha"
+encoding = "short"

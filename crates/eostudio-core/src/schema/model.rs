@@ -88,6 +88,44 @@ impl Schema {
         self.layouts.get(format)
     }
 
+    /// The storage capacity of the integer field at `path` across this
+    /// schema's layouts: the smallest `(min, max)` any layout encoding can
+    /// hold. List indexes in `path` (for example `trades[0].max_amount`) are
+    /// ignored. Returns `None` when no layout encodes the path as an integer.
+    pub fn int_storage_capacity(&self, path: &str) -> Option<(i64, i64)> {
+        let mut segments: Vec<&str> = path
+            .split('.')
+            .filter_map(|segment| {
+                let name = segment.split('[').next().unwrap_or(segment);
+                (!name.is_empty()).then_some(name)
+            })
+            .collect();
+        if segments.is_empty() {
+            return None;
+        }
+        // Attached records are parsed with their table name as a path prefix.
+        if self.attach_to.is_some() && segments.first() == Some(&self.table.as_str()) {
+            let table_is_field = self.fields.iter().any(|field| field.name == self.table);
+            let next_is_field = segments
+                .get(1)
+                .is_some_and(|name| self.fields.iter().any(|field| field.name == *name));
+            if !table_is_field || next_is_field {
+                segments.remove(0);
+            }
+        }
+        let mut cap_min: Option<i64> = None;
+        let mut cap_max: Option<i64> = None;
+        for layout in self.layouts.values() {
+            let mut found = Vec::new();
+            collect_int_capacity(&layout.items, &self.fields, &segments, &mut found);
+            for (min, max) in found {
+                cap_min = Some(cap_min.map_or(min, |current: i64| current.max(min)));
+                cap_max = Some(cap_max.map_or(max, |current: i64| current.min(max)));
+            }
+        }
+        cap_min.zip(cap_max)
+    }
+
     /// Serialises this schema to canonical, deterministic TOML.
     pub fn to_toml(&self) -> String {
         crate::schema::write::schema_to_toml(self)
@@ -1118,4 +1156,82 @@ pub enum ArrayCount {
     FixedPadded(u32),
     /// Count read from an earlier layout-local `length` item in the same scope.
     Length(String),
+}
+
+fn encoding_int_capacity(encoding: &Encoding) -> Option<(i64, i64)> {
+    match encoding {
+        Encoding::Char => Some((0, ScalarEncoding::Char.max_value())),
+        Encoding::Short => Some((0, ScalarEncoding::Short.max_value())),
+        Encoding::Three => Some((0, ScalarEncoding::Three.max_value())),
+        Encoding::Int => Some((0, ScalarEncoding::Int.max_value())),
+        Encoding::Byte => Some((0, ScalarEncoding::Byte.max_value())),
+        Encoding::Scaled {
+            encoding,
+            numerator,
+            denominator,
+        } => {
+            let max = (i128::from(encoding.max_value()) * i128::from(*denominator)
+                / i128::from(*numerator))
+            .try_into()
+            .ok()?;
+            Some((0, max))
+        }
+        _ => None,
+    }
+}
+
+fn collect_int_capacity(
+    items: &[LayoutItem],
+    fields: &[Field],
+    segments: &[&str],
+    out: &mut Vec<(i64, i64)>,
+) {
+    let Some(first) = segments.first().copied() else {
+        return;
+    };
+    for item in items {
+        let Some(field_name) = item.field.as_deref() else {
+            continue;
+        };
+        if field_name != first {
+            continue;
+        }
+        let Some(field) = fields.iter().find(|field| field.name == field_name) else {
+            continue;
+        };
+        if segments.len() == 1 {
+            if let Some(capacity) = encoding_int_capacity(&item.encoding) {
+                out.push(capacity);
+            } else if matches!(field.ty, FieldType::List { .. })
+                && let Encoding::Array {
+                    items: elements, ..
+                } = &item.encoding
+                && let Some(element) = elements.first()
+                && let Some(capacity) = encoding_int_capacity(&element.encoding)
+            {
+                out.push(capacity);
+            }
+            continue;
+        }
+        let rest = &segments[1..];
+        match (&field.ty, &item.encoding) {
+            (FieldType::Struct(subfields), Encoding::Struct { items: nested }) => {
+                collect_int_capacity(nested, subfields, rest, out);
+            }
+            (FieldType::List { item: element, .. }, Encoding::Array { items: nested, .. }) => {
+                let FieldType::Struct(subfields) = element.as_ref() else {
+                    continue;
+                };
+                if nested.len() == 1
+                    && nested[0].field.is_none()
+                    && let Encoding::Struct { items: inner } = &nested[0].encoding
+                {
+                    collect_int_capacity(inner, subfields, rest, out);
+                } else {
+                    collect_int_capacity(nested, subfields, rest, out);
+                }
+            }
+            _ => {}
+        }
+    }
 }

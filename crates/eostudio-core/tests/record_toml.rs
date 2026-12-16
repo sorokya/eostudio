@@ -395,6 +395,15 @@ fn load_validation_reports_line_column_path_and_kind() {
     assert_eq!(error.path, "graphic_id");
     assert!(matches!(error.kind, RecordTomlErrorKind::OutOfRange { .. }));
 
+    // Values outside the game range but inside the encoding capacity load,
+    // and validation reports them as warnings instead of load errors.
+    let range = golden.replace("level_requirement = 1", "level_requirement = 300");
+    let (loaded, _) = record_from_toml(&schema, &range, &[]).expect("game range value loads");
+    assert_eq!(loaded["level_requirement"], Value::Int(300));
+    let range = golden.replace("element_damage = 0", "element_damage = 150");
+    let (loaded, _) = record_from_toml(&schema, &range, &[]).expect("game range value loads");
+    assert_eq!(loaded["element_damage"], Value::Int(150));
+
     let enum_name = golden.replace("type = \"General\"", "type = \"Nonsense\"");
     let error = record_from_toml(&schema, &enum_name, &[]).expect_err("unknown enum");
     assert_eq!(error.path, "type");
@@ -409,6 +418,60 @@ fn load_validation_reports_line_column_path_and_kind() {
     let error = record_from_toml(&shop_schema, &nested, &[]).expect_err("nested wrong type");
     assert_eq!(error.path, "trades[0].item_id");
     assert!(matches!(error.kind, RecordTomlErrorKind::WrongType { .. }));
+}
+
+#[test]
+fn nested_and_attached_values_use_storage_capacity_for_load_bounds() {
+    let (npc_schema, npc, drops_schema, drops, talk_schema, talk) = npc_case();
+    let npc_key = key("harbor_guide");
+    let mut drops = drops.clone();
+    if let Some(Value::List(rows)) = drops.get_mut("drops")
+        && let Some(Value::Struct(row)) = rows.first_mut()
+    {
+        row.insert("rate".into(), Value::Int(64_005));
+    }
+    let mut talk = talk.clone();
+    talk.insert("rate".into(), Value::Int(150));
+    let text = record_to_toml(
+        &npc_schema,
+        &npc,
+        &[
+            (&drops_schema, std::slice::from_ref(&drops)),
+            (&talk_schema, std::slice::from_ref(&talk)),
+        ],
+    );
+    let (_loaded, attached) =
+        record_from_toml_with_owner(&npc_schema, &npc_key, &text, &[&drops_schema, &talk_schema])
+            .expect("out-of-game-range attached values load");
+    let drop_rate = match &attached[0].1[0]["drops"] {
+        Value::List(rows) => match rows.first() {
+            Some(Value::Struct(row)) => row["rate"].clone(),
+            _ => panic!("drop row"),
+        },
+        _ => panic!("drops list"),
+    };
+    assert_eq!(drop_rate, Value::Int(64_005));
+    assert_eq!(attached[1].1[0]["rate"], Value::Int(150));
+
+    // Beyond the short capacity (64008) is still a load error.
+    let mut bad_drops = drops.clone();
+    if let Some(Value::List(rows)) = bad_drops.get_mut("drops")
+        && let Some(Value::Struct(row)) = rows.first_mut()
+    {
+        row.insert("rate".into(), Value::Int(64_009));
+    }
+    let bad = record_to_toml(
+        &npc_schema,
+        &npc,
+        &[
+            (&drops_schema, std::slice::from_ref(&bad_drops)),
+            (&talk_schema, &[]),
+        ],
+    );
+    let error =
+        record_from_toml_with_owner(&npc_schema, &npc_key, &bad, &[&drops_schema, &talk_schema])
+            .expect_err("beyond encoding capacity");
+    assert!(error.to_string().contains("64009"), "{error}");
 }
 
 #[test]

@@ -172,6 +172,54 @@ fn current_source(preset: &str, table: &str) -> Option<&'static str> {
 fn legacy_sources(preset: &str, table: &str) -> Option<Vec<&'static str>> {
     macro_rules! legacy_table {
         ($version:literal) => {{
+            let m49j = match table {
+                "items" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/items.toml"
+                )),
+                "npcs" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/npcs.toml"
+                )),
+                "spells" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/spells.toml"
+                )),
+                "classes" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/classes.toml"
+                )),
+                "shops" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/shops.toml"
+                )),
+                "skill_masters" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/skill_masters.toml"
+                )),
+                "drops" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/drops.toml"
+                )),
+                "inns" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/inns.toml"
+                )),
+                "talk" => include_str!(concat!(
+                    "../../presets/legacy/",
+                    $version,
+                    "/m49j/talk.toml"
+                )),
+                _ => return None,
+            };
             let m49e = match table {
                 "items" => include_str!(concat!(
                     "../../presets/legacy/",
@@ -304,7 +352,7 @@ fn legacy_sources(preset: &str, table: &str) -> Option<Vec<&'static str>> {
                 }
                 _ => return None,
             };
-            let mut legacy = vec![m49e, m48, m47];
+            let mut legacy = vec![m49j, m49e, m48, m47];
             match table {
                 "items" => legacy.push(include_str!(concat!(
                     "../../presets/legacy/",

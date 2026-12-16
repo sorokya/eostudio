@@ -204,11 +204,13 @@ help = "Element of the spell: None (0), Light (1), Dark (2), Earth (3), Wind (4)
 order = 11
 tooltip = true
 
+# eo-verity server/src/game/Gamecontrol.cpp:108-114 caps the element score
+# operands at 100 (docs/combat.md:1281-1283).
 [[fields]]
 name = "element_power"
 type = "int"
 min = 0
-max = 64008
+max = 100
 default = 0
 applies = { field = "type", values = ["Attack"] }
 label = "Element power"
@@ -268,11 +270,13 @@ group = "Reserved"
 help = "Reserved value with no effect in game. Leave it as imported."
 order = 16
 
+# The game level cap is 253 (M4.7 Q1; the exp table overflows past it:
+# eo-verity server/src/game/Gamecontrol.cpp:18-24, docs/milestones/M4.7.md:7-8).
 [[fields]]
 name = "max_skill_level"
 type = "int"
 min = 0
-max = 64008
+max = 253
 default = 0
 label = "Maximum skill level"
 group = "Combat"

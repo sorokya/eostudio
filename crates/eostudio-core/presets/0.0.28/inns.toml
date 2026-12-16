@@ -70,11 +70,13 @@ help = "Map where citizens of this inn respawn after death, on login rescue and 
 order = 4
 tooltip = true
 
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "spawn_x"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 roles = ["coord_x:spawn"]
 label = "Spawn X"
@@ -83,11 +85,13 @@ tab = "General"
 help = "X tile of the inn spawn point on the spawn map."
 order = 5
 
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "spawn_y"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 roles = ["coord_y:spawn"]
 label = "Spawn Y"
@@ -111,11 +115,13 @@ help = "Map the player is sent to after sleeping at the inn; 0 or a missing map 
 order = 7
 tooltip = true
 
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "sleep_x"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 roles = ["coord_x:sleep"]
 label = "Sleep X"
@@ -124,11 +130,13 @@ tab = "General"
 help = "X tile where the player arrives after sleeping at the inn."
 order = 8
 
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "sleep_y"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 roles = ["coord_y:sleep"]
 label = "Sleep Y"
@@ -166,11 +174,13 @@ help = "Map of the alternate spawn point used from the alternate spawn level onw
 order = 11
 tooltip = true
 
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "alternate_spawn_x"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 roles = ["coord_x:alternate_spawn"]
 label = "Alternate spawn X"
@@ -179,11 +189,13 @@ tab = "General"
 help = "X tile of the alternate spawn point on its map."
 order = 12
 
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "alternate_spawn_y"
 type = "int"
 min = 0
-max = 252
+max = 249
 default = 0
 roles = ["coord_y:alternate_spawn"]
 label = "Alternate spawn Y"

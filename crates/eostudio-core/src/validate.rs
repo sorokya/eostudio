@@ -18,10 +18,7 @@ use crate::project::Project;
 use crate::record::owner_field_name;
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value};
-use crate::schema::{
-    BYTE_MAX, EO_CHAR_MAX, EO_INT_MAX, EO_SHORT_MAX, EO_THREE_MAX, Encoding, Field, FieldRef,
-    FieldType, Role, Schema,
-};
+use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Role, Schema};
 
 /// The stable code for a dangling numeric reference.
 pub const DANGLING_REF: &str = "dangling-ref";
@@ -29,6 +26,9 @@ pub const DANGLING_REF: &str = "dangling-ref";
 pub const MISSING_REF: &str = "missing-ref";
 /// The stable code for a value outside its schema bounds.
 pub const VALUE_OUT_OF_BOUNDS: &str = "value-out-of-bounds";
+/// The stable code for a value within its field's encoding capacity but
+/// outside the game range declared by the schema bounds.
+pub const VALUE_OUT_OF_RANGE: &str = "value-out-of-range";
 /// The stable code for an integer stored where an enum name is expected, or
 /// an enum name outside the enum definition.
 pub const UNKNOWN_ENUM_VALUE: &str = "unknown-enum-value";
@@ -62,6 +62,7 @@ pub const CODE_NAMES: &[&str] = &[
     DANGLING_REF,
     MISSING_REF,
     VALUE_OUT_OF_BOUNDS,
+    VALUE_OUT_OF_RANGE,
     UNKNOWN_ENUM_VALUE,
     LIST_SIZE,
     WARP_OFF_MAP,
@@ -557,49 +558,76 @@ fn validate_fields(
             continue;
         };
         let path = prefix.field(&field.name);
-        if let (Value::Int(number), FieldType::Int { min, .. }) = (value, &field.ty)
-            && is_level_field(field)
-        {
-            let max_level = i64::from(project.formulas.max_level);
-            let capacity = level_field_capacity(schema, &field.name);
-            let cap = max_level.min(capacity);
-            if *number > cap {
-                push(
-                    problems,
-                    Severity::Error,
-                    LEVEL_ABOVE_CAP,
-                    origin.location(&path),
-                    level_cap_message(*number, cap, max_level, capacity),
-                );
-                if *number < *min {
+        if let (Value::Int(number), FieldType::Int { min, max }) = (value, &field.ty) {
+            let (capacity_min, capacity_max) = schema
+                .int_storage_capacity(path.as_str())
+                .unwrap_or((*min, *max));
+            if is_level_field(field) {
+                let max_level = i64::from(project.formulas.max_level);
+                if *number < capacity_min || *number > capacity_max {
+                    if *number > capacity_max {
+                        let cap = max_level.min(capacity_max);
+                        push(
+                            problems,
+                            Severity::Error,
+                            LEVEL_ABOVE_CAP,
+                            origin.location(&path),
+                            level_cap_message(*number, cap, max_level, capacity_max),
+                        );
+                    } else {
+                        push(
+                            problems,
+                            Severity::Error,
+                            VALUE_OUT_OF_BOUNDS,
+                            origin.location(&path),
+                            format!(
+                                "value {number} is outside the encoding capacity \
+                                 {capacity_min}..={capacity_max}"
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                if *number < *min || *number > *max {
+                    push_out_of_range(problems, origin, &path, field, *number, *min, *max);
+                    continue;
+                }
+                if *number > max_level {
+                    let cap = max_level.min(capacity_max);
                     push(
                         problems,
                         Severity::Error,
-                        VALUE_OUT_OF_BOUNDS,
+                        LEVEL_ABOVE_CAP,
                         origin.location(&path),
-                        format!("value {number} is below the minimum {min}"),
+                        level_cap_message(*number, cap, max_level, capacity_max),
                     );
+                    continue;
                 }
-                continue;
+            } else {
+                validate_int_bounds(
+                    problems,
+                    schema,
+                    origin,
+                    &path,
+                    Some(field),
+                    *number,
+                    *min,
+                    *max,
+                );
             }
+            if field.reference.is_some() {
+                let target = target_table(field, fields, schema, record);
+                validate_reference(
+                    project, schema, origin, field, target, value, &path, problems,
+                );
+            }
+            continue;
         }
         if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
             let target = target_table(field, fields, schema, record);
             validate_reference(
                 project, schema, origin, field, target, value, &path, problems,
             );
-            if let Value::Int(number) = value
-                && let FieldType::Int { min, max } = &field.ty
-                && (*number < *min || *number > *max)
-            {
-                push(
-                    problems,
-                    Severity::Error,
-                    VALUE_OUT_OF_BOUNDS,
-                    origin.location(&path),
-                    format!("value {number} is outside {min}..={max}"),
-                );
-            }
             continue;
         }
         validate_type_value(project, schema, origin, &field.ty, value, &path, problems);
@@ -764,49 +792,6 @@ fn is_level_field(field: &Field) -> bool {
         && (field.hints.unit.as_deref() == Some("level") || field.name.contains("level"))
 }
 
-/// The smallest integer capacity of any layout encoding bound to `field_name`.
-fn level_field_capacity(schema: &Schema, field_name: &str) -> i64 {
-    let mut capacity: Option<i64> = None;
-    for layout in schema.layouts.values() {
-        collect_field_capacity(&layout.items, field_name, &mut capacity);
-    }
-    capacity.unwrap_or(i64::MAX)
-}
-
-fn collect_field_capacity(
-    items: &[crate::schema::LayoutItem],
-    field_name: &str,
-    cap: &mut Option<i64>,
-) {
-    for item in items {
-        if item.field.as_deref() == Some(field_name)
-            && let Some(encoding_cap) = encoding_capacity(&item.encoding)
-        {
-            *cap = Some(cap.map_or(encoding_cap, |current| current.min(encoding_cap)));
-        }
-        match &item.encoding {
-            Encoding::Array { items, .. } | Encoding::Struct { items } => {
-                collect_field_capacity(items, field_name, cap);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn encoding_capacity(encoding: &Encoding) -> Option<i64> {
-    match encoding {
-        Encoding::Char => Some(EO_CHAR_MAX),
-        Encoding::Short => Some(EO_SHORT_MAX),
-        Encoding::Three => Some(EO_THREE_MAX),
-        Encoding::Int => Some(EO_INT_MAX),
-        Encoding::Byte => Some(BYTE_MAX),
-        Encoding::Scaled { encoding, .. } | Encoding::Length { encoding, .. } => {
-            Some(encoding.max_value())
-        }
-        _ => None,
-    }
-}
-
 fn level_cap_message(number: i64, cap: i64, max_level: i64, capacity: i64) -> String {
     if max_level > capacity {
         format!(
@@ -829,6 +814,78 @@ fn target_exists(project: &Project, table: &str, key: &Key) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn validate_int_bounds(
+    problems: &mut Vec<Problem>,
+    schema: &Schema,
+    origin: &Origin,
+    path: &FieldPath,
+    field: Option<&Field>,
+    number: i64,
+    min: i64,
+    max: i64,
+) {
+    let (capacity_min, capacity_max) = schema
+        .int_storage_capacity(path.as_str())
+        .unwrap_or((min, max));
+    if number < capacity_min || number > capacity_max {
+        push(
+            problems,
+            Severity::Error,
+            VALUE_OUT_OF_BOUNDS,
+            origin.location(path),
+            format!(
+                "value {number} is outside the encoding capacity {capacity_min}..={capacity_max}"
+            ),
+        );
+    } else if number < min || number > max {
+        let label = field
+            .and_then(|field| field.hints.label.as_deref())
+            .or_else(|| field.map(|field| field.name.as_str()))
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                path.as_str()
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(path.as_str())
+                    .split('[')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned()
+            });
+        let name = field.map(|field| field.name.as_str()).unwrap_or(&label);
+        push(
+            problems,
+            Severity::Warning,
+            VALUE_OUT_OF_RANGE,
+            origin.location(path),
+            format!("{label}: value {number} is outside the game range {min}..={max} ({name})"),
+        );
+    }
+}
+
+fn push_out_of_range(
+    problems: &mut Vec<Problem>,
+    origin: &Origin,
+    path: &FieldPath,
+    field: &Field,
+    number: i64,
+    min: i64,
+    max: i64,
+) {
+    let label = field.hints.label.as_deref().unwrap_or(field.name.as_str());
+    push(
+        problems,
+        Severity::Warning,
+        VALUE_OUT_OF_RANGE,
+        origin.location(path),
+        format!(
+            "{label}: value {number} is outside the game range {min}..={max} ({})",
+            field.name
+        ),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn validate_type_value(
     project: &Project,
     schema: &Schema,
@@ -840,16 +897,8 @@ fn validate_type_value(
 ) {
     match ty {
         FieldType::Int { min, max } => {
-            if let Value::Int(number) = value
-                && (*number < *min || *number > *max)
-            {
-                push(
-                    problems,
-                    Severity::Error,
-                    VALUE_OUT_OF_BOUNDS,
-                    origin.location(path),
-                    format!("value {number} is outside {min}..={max}"),
-                );
+            if let Value::Int(number) = value {
+                validate_int_bounds(problems, schema, origin, path, None, *number, *min, *max);
             }
         }
         FieldType::String { max_length } => {
@@ -1559,6 +1608,54 @@ mod tests {
             .expect("value-out-of-bounds problem");
         assert_eq!(problem.severity, Severity::Error);
         assert!(problem.message.contains("999"));
+    }
+
+    #[test]
+    fn value_out_of_game_range_is_a_warning_naming_field_and_range() {
+        let mut project = project();
+        let schema = project.schema("items").unwrap().clone();
+        let mut item = blank_record(&schema);
+        item.insert("name".to_owned(), Value::Str("Hot".to_owned()));
+        item.insert("element_damage".to_owned(), Value::Int(150));
+        item.insert("level_requirement".to_owned(), Value::Int(300));
+        project.insert_record("items", key("hot"), item);
+        let found = problems(&project);
+        let damage = found
+            .iter()
+            .find(|problem| {
+                matches!(
+                    &problem.location,
+                    Location::Record { path, .. } if path.as_str() == "element_damage"
+                )
+            })
+            .expect("element_damage warning");
+        assert_eq!(damage.severity, Severity::Warning);
+        assert_eq!(damage.code, VALUE_OUT_OF_RANGE);
+        assert!(
+            damage.message.contains("Element damage"),
+            "{}",
+            damage.message
+        );
+        assert!(damage.message.contains("150"), "{}", damage.message);
+        assert!(damage.message.contains("0..=100"), "{}", damage.message);
+        let level = found
+            .iter()
+            .find(|problem| {
+                matches!(
+                    &problem.location,
+                    Location::Record { path, .. } if path.as_str() == "level_requirement"
+                )
+            })
+            .expect("level warning");
+        assert_eq!(level.severity, Severity::Warning);
+        assert_eq!(level.code, VALUE_OUT_OF_RANGE);
+        assert!(
+            level.message.contains("Level requirement"),
+            "{}",
+            level.message
+        );
+        assert!(level.message.contains("300"), "{}", level.message);
+        assert!(level.message.contains("0..=253"), "{}", level.message);
     }
 
     #[test]
@@ -2342,10 +2439,20 @@ mod tests {
             .iter()
             .filter(|problem| problem.code == LEVEL_ABOVE_CAP)
             .collect();
-        assert_eq!(cap_errors.len(), 7, "{found:#?}");
+        assert_eq!(cap_errors.len(), 5, "{found:#?}");
         for problem in &cap_errors {
             assert_eq!(problem.severity, Severity::Error);
             assert!(problem.message.contains("level cap"), "{}", problem.message);
+        }
+        let range_warnings: Vec<_> = found
+            .iter()
+            .filter(|problem| problem.code == VALUE_OUT_OF_RANGE)
+            .collect();
+        assert_eq!(range_warnings.len(), 2, "{found:#?}");
+        for problem in &range_warnings {
+            assert_eq!(problem.severity, Severity::Warning);
+            assert!(problem.message.contains("253"), "{}", problem.message);
+            assert!(problem.message.contains("254"), "{}", problem.message);
         }
         let message_for = |key_name: &str| {
             cap_errors
@@ -2359,12 +2466,6 @@ mod tests {
                 .map(|problem| problem.message.as_str())
                 .expect("cap error")
         };
-        // Short-encoded level fields use the 253 formula cap.
-        for key_name in ["too_high", "overcap"] {
-            let message = message_for(key_name);
-            assert!(message.contains("253"), "{message}");
-            assert!(!message.contains("252"), "{message}");
-        }
         // Char-encoded fields are limited to 252 even though max_level is 253.
         for key_name in ["huge", "inn", "trainer", "char_cap"] {
             let message = message_for(key_name);

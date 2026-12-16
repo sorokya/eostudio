@@ -1,6 +1,6 @@
 # NPC drop records, preset 0.3.x. Attached to NPCs.
 # Vanilla layout: dtd001.edf, eolib eo-protocol/xml/pub/server/protocol.xml:3-24
-# and eo-verity server/src/game/Npcvalues.cpp:110-153, 256-280.
+# and eo-verity server/src/game/Npcvalues.cpp:110-153, 256-286 (rolls once in 64000).
 # Deep layout: serv_drops.epf branch of reoserv src/utils/load_drop_file.rs:57-100.
 # Drops belong to fightable NPCs: the NPC schema's combat flag defaults to types
 # 1-5 (eo-verity server Packets.cpp:9229-9230, 9739); the 0.3.29K client can
@@ -40,11 +40,13 @@ order = 2
 label = "Drops"
 group = "Drops"
 tab = "Drops"
+# drops.rate is a chance out of 64000: eo-verity server/src/game/Npcvalues.cpp:256-286
+# rolls random(64000) (0..63999) and walks the summed rates against it.
 of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item put on the ground when this row wins.", order = 1 },
   { name = "min_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Minimum amount", help = "Minimum stack size when this row wins; 0 makes the row drop nothing even when it wins. Typical 1.", order = 2 },
   { name = "max_amount", type = "int", min = 0, max = 16194276, default = 0, label = "Maximum amount", help = "Maximum stack size when this row wins, inclusive; if it is not above the minimum amount, the amount is exactly the minimum. Typical 1-10.", order = 3 },
-  { name = "rate", type = "int", min = 0, max = 64008, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance out of 64000 that this row is chosen (640 = 1%, 19200 = 30%, 64000 = 100%). Rows are summed top to bottom; the row that crosses 64000 keeps only the remainder and later rows never drop.", order = 4 },
+  { name = "rate", type = "int", min = 0, max = 64000, default = 0, roles = ["drop_rate"], label = "Rate", unit = "1/64000", help = "Chance out of 64000 that this row is chosen (640 = 1%, 19200 = 30%, 64000 = 100%). Rows are summed top to bottom; the row that crosses 64000 keeps only the remainder and later rows never drop.", order = 4 },
 ] }
 [layouts.vanilla.header]
 magic = "EDF"
