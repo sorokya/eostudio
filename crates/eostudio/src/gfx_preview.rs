@@ -328,7 +328,7 @@ fn effect_best_frame(source: &AppBitmapSource, gfx: u16, entry: &GfxEntry) -> Op
 /// centred on the centre tile diamond.
 const CHARACTER_STAGE_SHIFT_X: i32 = -9;
 
-fn character_stage_anchor(stage_anchor: (i32, i32)) -> (i32, i32) {
+pub(crate) fn character_stage_anchor(stage_anchor: (i32, i32)) -> (i32, i32) {
     (stage_anchor.0 + CHARACTER_STAGE_SHIFT_X, stage_anchor.1)
 }
 

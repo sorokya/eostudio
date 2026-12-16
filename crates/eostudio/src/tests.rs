@@ -7793,10 +7793,6 @@ fn assert_character_on_centre_tile(
     let centre = (anchor.0 + 32, anchor.1 + 16);
     let mid_x = (min_x + max_x) as f32 / 2.0;
     let mid_y = (min_y + max_y) as f32 / 2.0;
-    assert!(
-        (mid_x - centre.0 as f32).abs() <= 4.0,
-        "{label}: character bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
-    );
     match anchor_kind {
         CentreTileAnchor::Feet => {
             let lowest: Vec<u32> = pixels
@@ -7804,6 +7800,13 @@ fn assert_character_on_centre_tile(
                 .filter(|(_, y)| *y == max_y)
                 .map(|(x, _)| *x)
                 .collect();
+            let feet_min = *lowest.iter().min().unwrap();
+            let feet_max = *lowest.iter().max().unwrap();
+            let feet_mid = (feet_min + feet_max) as f32 / 2.0;
+            assert!(
+                (feet_mid - centre.0 as f32).abs() <= 4.0,
+                "{label}: character feet x {feet_min}..={feet_max} centred at {feet_mid},          centre tile diamond at {centre:?}"
+            );
             for x in &lowest {
                 let dx = (*x as i32 - centre.0).abs();
                 let dy = (max_y as i32 - centre.1).abs();
@@ -7818,6 +7821,10 @@ fn assert_character_on_centre_tile(
             );
         }
         CentreTileAnchor::Centred => {
+            assert!(
+                (mid_x - centre.0 as f32).abs() <= 4.0,
+                "{label}: ground item bbox x {min_x}..={max_x} centred at {mid_x},          centre tile diamond at {centre:?}"
+            );
             assert!(
                 (mid_y - centre.1 as f32).abs() <= 4.0,
                 "{label}: ground item bbox y {min_y}..={max_y} centred at {mid_y},          centre tile diamond at {centre:?}"
@@ -8912,6 +8919,17 @@ fn m46_r1_record_editor_layout_fits_groups_across_sizes_and_screenshots() {
                     96,
                     CentreTileAnchor::Centred,
                     "Item Ground",
+                );
+                let character_scene = h.ui()[character].renderer().scene().clone();
+                assert_iso_fills_view(&character_scene, &source, 150, 140, "Item Equipment");
+                assert_character_on_centre_tile(
+                    &character_scene,
+                    &source,
+                    Some(ground),
+                    150,
+                    140,
+                    CentreTileAnchor::Feet,
+                    "Item Equipment",
                 );
                 let record_rect = h
                     .widget_rect(editor.record_group())

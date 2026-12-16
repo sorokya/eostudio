@@ -20,8 +20,8 @@ use eostudio_core::schema::{FieldType, Role};
 use eostudio_render::effects::{effect_preview_scene, ground_item_sprites, inventory_icon};
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    ActorPreview, Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock,
-    Direction, DollGraphic, EquipSlot, Equipment, Gender, IRect, NpcAction, Scene, Sprite,
+    Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock, Direction,
+    DollGraphic, EquipSlot, Equipment, Gender, IRect, NpcAction, Scene, Sprite, character_sprites,
     doll_from_item, effect_timing, npc_frame_for, npc_sprites,
 };
 
@@ -844,17 +844,23 @@ fn refresh_item(
     };
     if state.last_character.as_ref() != Some(&char_key) {
         let scene = match equipment {
-            Some(doll) => ActorPreview::new(
-                ITEM_CHARACTER_VIEWPORT.0 as u32,
-                ITEM_CHARACTER_VIEWPORT.1 as u32,
-            )
-            .character_scene(
-                Appearance::new(Gender::Female),
-                equipment_with(doll),
-                state.direction,
-                CharacterAction::Stand,
-                0,
-            ),
+            Some(doll) => {
+                let stage = iso_stage::iso_stage(
+                    &preview.source,
+                    preview.ground_tile,
+                    ITEM_CHARACTER_VIEWPORT.0,
+                    ITEM_CHARACTER_VIEWPORT.1,
+                );
+                let sprites = character_sprites(
+                    Appearance::new(Gender::Female),
+                    equipment_with(doll),
+                    state.direction,
+                    CharacterAction::Stand,
+                    0,
+                    crate::gfx_preview::character_stage_anchor(stage.anchor),
+                );
+                iso_stage::with_sprites(stage, sprites)
+            }
             None => Scene::new(),
         };
         ui[preview.character_viewport]
