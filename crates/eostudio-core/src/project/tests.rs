@@ -3,7 +3,7 @@ use crate::edit::{Command, RecordRef};
 use crate::formulas::{FormulaField, Formulas};
 use crate::keys::Key;
 use crate::record::Value;
-use crate::schema::presets;
+use crate::schema::{Encoding, FieldType, presets};
 
 fn key(name: &str) -> Key {
     Key::new(name).expect("valid key")
@@ -100,6 +100,215 @@ fn formulas_toml_is_created_with_defaults_canonical_and_set_formula_undoes() {
     };
     assert!(bad.validate(&again).is_err());
     let _ = RecordRef::new("items", Key::new("x").unwrap());
+}
+
+#[test]
+fn legacy_skill_master_int_wis_values_swap_once_and_upgrade_schema() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Legacy Skill", "0.3.x").unwrap();
+    let schema = project.schema("skill_masters").unwrap().clone();
+    let mut master = blank_record(&schema);
+    master.insert("name".into(), Value::Str("Trainer".into()));
+    let FieldType::List { item, .. } = &schema.field("skills").unwrap().ty else {
+        panic!("skills list");
+    };
+    let FieldType::Struct(fields) = item.as_ref() else {
+        panic!("skill struct");
+    };
+    let mut skill = Record::new();
+    for field in fields {
+        skill.insert(
+            field.name.clone(),
+            crate::record::toml::type_default(&field.ty, &schema),
+        );
+    }
+    skill.insert("skill_id".into(), Value::Int(5));
+    // Old naming: int_requirement held the WIS value (11), wis_requirement
+    // held the INT value (12).
+    skill.insert("int_requirement".into(), Value::Int(11));
+    skill.insert("wis_requirement".into(), Value::Int(12));
+    master.insert("skills".into(), Value::List(vec![Value::Struct(skill)]));
+    let trainer_key = key("trainer");
+    project.insert_record("skill_masters", trainer_key.clone(), master);
+    project.save(&fs, "legacy").unwrap();
+
+    // Downgrade to a version 1 project with the old preset schema copy.
+    let manifest = fs.read("legacy/eostudio.toml").unwrap();
+    let text = String::from_utf8(manifest).unwrap();
+    assert!(text.contains("format_version = 2"), "{text}");
+    fs.write(
+        "legacy/eostudio.toml",
+        text.replace("format_version = 2", "format_version = 1")
+            .as_bytes(),
+    )
+    .unwrap();
+    fs.write(
+        "legacy/schema/skill_masters.toml",
+        include_bytes!("../../presets/legacy/0.3.x/skill_masters.toml"),
+    )
+    .unwrap();
+
+    let mut loaded = Project::load(&fs, "legacy").unwrap();
+    assert_eq!(loaded.manifest.format_version, 2);
+    assert!(
+        loaded.is_dirty(),
+        "migration marks records and manifest dirty"
+    );
+    assert!(
+        loaded
+            .load_notes
+            .iter()
+            .any(|note| note.contains("Swapped INT/WIS requirements")),
+        "{:?}",
+        loaded.load_notes
+    );
+    let skill = match &loaded.tables["skill_masters"][&trainer_key]["skills"] {
+        Value::List(skills) => match &skills[0] {
+            Value::Struct(skill) => skill.clone(),
+            _ => panic!("skill struct"),
+        },
+        _ => panic!("skills list"),
+    };
+    assert_eq!(skill["int_requirement"], Value::Int(12));
+    assert_eq!(skill["wis_requirement"], Value::Int(11));
+    assert_eq!(
+        loaded.schema_files["skill_masters"],
+        include_bytes!("../../presets/0.3.x/skill_masters.toml"),
+        "the unmodified legacy schema upgrades to the current preset"
+    );
+    let layout = loaded
+        .schema("skill_masters")
+        .unwrap()
+        .layout("vanilla")
+        .unwrap();
+    let Encoding::Array { items, .. } = &layout.items.last().unwrap().encoding else {
+        panic!("skills array");
+    };
+    let fields: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item.field.as_deref())
+        .collect();
+    let int_pos = fields
+        .iter()
+        .position(|field| *field == "int_requirement")
+        .unwrap();
+    let wis_pos = fields
+        .iter()
+        .position(|field| *field == "wis_requirement")
+        .unwrap();
+    assert!(
+        wis_pos < int_pos,
+        "vanilla layout maps WIS first/INT later: {fields:?}"
+    );
+
+    loaded.save(&fs, "legacy").unwrap();
+    // Idempotent: a second load keeps the migrated values and is clean.
+    let again = Project::load(&fs, "legacy").unwrap();
+    assert_eq!(again.manifest.format_version, 2);
+    assert!(
+        !again.is_dirty(),
+        "second load does not re-run the migration"
+    );
+    assert!(again.load_notes.is_empty(), "{:?}", again.load_notes);
+    let skill = match &again.tables["skill_masters"][&trainer_key]["skills"] {
+        Value::List(skills) => match &skills[0] {
+            Value::Struct(skill) => skill.clone(),
+            _ => panic!("skill struct"),
+        },
+        _ => panic!("skills list"),
+    };
+    assert_eq!(skill["int_requirement"], Value::Int(12));
+    assert_eq!(skill["wis_requirement"], Value::Int(11));
+}
+
+#[test]
+fn modified_legacy_skill_schema_layout_is_rewritten_on_load() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.0.28", "Custom Skill", "0.0.28").unwrap();
+    let schema = project.schema("skill_masters").unwrap().clone();
+    let mut master = blank_record(&schema);
+    master.insert("name".into(), Value::Str("Trainer".into()));
+    let FieldType::List { item, .. } = &schema.field("skills").unwrap().ty else {
+        panic!("skills list");
+    };
+    let FieldType::Struct(fields) = item.as_ref() else {
+        panic!("skill struct");
+    };
+    let mut skill = Record::new();
+    for field in fields {
+        skill.insert(
+            field.name.clone(),
+            crate::record::toml::type_default(&field.ty, &schema),
+        );
+    }
+    skill.insert("skill_id".into(), Value::Int(5));
+    skill.insert("int_requirement".into(), Value::Int(21));
+    skill.insert("wis_requirement".into(), Value::Int(22));
+    master.insert("skills".into(), Value::List(vec![Value::Struct(skill)]));
+    let trainer_key = key("trainer");
+    project.insert_record("skill_masters", trainer_key.clone(), master);
+    project.save(&fs, "custom").unwrap();
+
+    let manifest = fs.read("custom/eostudio.toml").unwrap();
+    let text = String::from_utf8(manifest).unwrap();
+    fs.write(
+        "custom/eostudio.toml",
+        text.replace("format_version = 2", "format_version = 1")
+            .as_bytes(),
+    )
+    .unwrap();
+    let legacy = include_str!("../../presets/legacy/0.0.28/skill_masters.toml");
+    let custom = legacy.replace(
+        "help = \"Minimum adjusted WIS to learn; the original server and client check WIS against this field despite its name. 0 means none; typical 0-50.\"",
+        "help = \"My custom INT help\"",
+    );
+    assert!(custom != legacy, "custom edit applied");
+    fs.write("custom/schema/skill_masters.toml", custom.as_bytes())
+        .unwrap();
+
+    let mut loaded = Project::load(&fs, "custom").unwrap();
+    let skill = match &loaded.tables["skill_masters"][&trainer_key]["skills"] {
+        Value::List(skills) => match &skills[0] {
+            Value::Struct(skill) => skill.clone(),
+            _ => panic!("skill struct"),
+        },
+        _ => panic!("skills list"),
+    };
+    assert_eq!(skill["int_requirement"], Value::Int(22));
+    assert_eq!(skill["wis_requirement"], Value::Int(21));
+    let upgraded = String::from_utf8(loaded.schema_files["skill_masters"].clone()).unwrap();
+    assert!(upgraded.contains("My custom INT help"), "{upgraded}");
+    let schema = loaded.schema("skill_masters").unwrap();
+    let layout = schema.layout("vanilla").unwrap();
+    let crate::schema::Encoding::Array { items, .. } = &layout.items.last().unwrap().encoding
+    else {
+        panic!("skills array");
+    };
+    let fields: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item.field.as_deref())
+        .collect();
+    let int_pos = fields
+        .iter()
+        .position(|field| *field == "int_requirement")
+        .unwrap();
+    let wis_pos = fields
+        .iter()
+        .position(|field| *field == "wis_requirement")
+        .unwrap();
+    assert!(wis_pos < int_pos, "{fields:?}");
+    loaded.save(&fs, "custom").unwrap();
+    let again = Project::load(&fs, "custom").unwrap();
+    assert!(!again.is_dirty());
+    let skill = match &again.tables["skill_masters"][&trainer_key]["skills"] {
+        Value::List(skills) => match &skills[0] {
+            Value::Struct(skill) => skill.clone(),
+            _ => panic!("skill struct"),
+        },
+        _ => panic!("skills list"),
+    };
+    assert_eq!(skill["int_requirement"], Value::Int(22));
+    assert_eq!(skill["wis_requirement"], Value::Int(21));
 }
 
 #[test]

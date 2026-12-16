@@ -287,6 +287,91 @@ fn deep_roundtrip(schema: &Schema, table: &str, record: Record, record_count: us
     assert_eq!(bytes, reencoded, "deep bytes differ for {table}");
 }
 
+#[test]
+fn skill_master_int_wis_fields_map_to_each_runtime_offsets() {
+    // Original server and 0.3.29K client wire order after STR:
+    // offset +18 holds the WIS check and offset +20 holds the INT check
+    // (Learnvalues.cpp:66-68, Packets.cpp:5570-5572, Packetproces.cpp:4368-4376).
+    let vanilla = Builder::new()
+        .magic("EMF")
+        .short(3)
+        .string("Trainer")
+        .char(1)
+        .char(99)
+        .char(0)
+        .short(1)
+        .short(5)
+        .char(12)
+        .char(2)
+        .int(1000)
+        .short(1)
+        .short(2)
+        .short(0)
+        .short(0)
+        .short(10) // str_requirement at +16
+        .short(11) // +18: runtime WIS requirement
+        .short(12) // +20: runtime INT requirement
+        .short(13)
+        .short(14)
+        .short(15)
+        .finish();
+    let schema = load_schema("0.3.x", "skill_masters");
+    let (header, records) =
+        decode(&schema, "vanilla", &vanilla).expect("decode vanilla skill master");
+    let Value::List(skills) = &records[0]["skills"] else {
+        panic!("skills");
+    };
+    let Value::Struct(skill) = &skills[0] else {
+        panic!("skill");
+    };
+    assert_eq!(skill["str_requirement"], Value::Int(10));
+    assert_eq!(skill["wis_requirement"], Value::Int(11));
+    assert_eq!(skill["int_requirement"], Value::Int(12));
+    assert_eq!(skill["agi_requirement"], Value::Int(13));
+    assert_eq!(
+        encode(&schema, "vanilla", &header, &records).unwrap(),
+        vanilla
+    );
+
+    // Deep/reoserv checks INT against +18 and WIS against +20, so its layout
+    // binds int_requirement first even though the canonical field order is
+    // int, wis.
+    let deep = Builder::new()
+        .magic("ETF")
+        .header(0, 0, 1, 1)
+        .short(3)
+        .string("Trainer")
+        .short(1)
+        .short(99)
+        .char(0)
+        .short(1)
+        .short(5)
+        .short(12)
+        .char(2)
+        .three(1000)
+        .short(1)
+        .short(2)
+        .short(0)
+        .short(0)
+        .short(10) // str_requirement
+        .short(11) // +18: Deep INT requirement
+        .short(12) // +20: Deep WIS requirement
+        .short(13)
+        .short(14)
+        .short(15)
+        .finish();
+    let (header, records) = decode(&schema, "deep", &deep).expect("decode deep skill master");
+    let Value::List(skills) = &records[0]["skills"] else {
+        panic!("skills");
+    };
+    let Value::Struct(skill) = &skills[0] else {
+        panic!("skill");
+    };
+    assert_eq!(skill["int_requirement"], Value::Int(11));
+    assert_eq!(skill["wis_requirement"], Value::Int(12));
+    assert_eq!(encode(&schema, "deep", &header, &records).unwrap(), deep);
+}
+
 struct Builder {
     writer: EoWriter,
 }
@@ -312,6 +397,11 @@ impl Builder {
 
     fn char(mut self, value: i32) -> Self {
         self.writer.add_char(value).expect("char");
+        self
+    }
+
+    fn int(mut self, value: i32) -> Self {
+        self.writer.add_int(value).expect("int");
         self
     }
 
@@ -442,6 +532,11 @@ fn deep_hand_assembled_bytes_decode_like_reoserv() {
             Value::Int(0)
         ])
     );
+    // Deep/reoserv reads offset +18 as int_requirement and checks INT against
+    // it, and offset +20 as wis_requirement and checks WIS (learn_skill.rs:66-68).
+    assert_eq!(skill["int_requirement"], Value::Int(11));
+    assert_eq!(skill["wis_requirement"], Value::Int(12));
+    assert_eq!(skill["str_requirement"], Value::Int(10));
     assert_eq!(skill["cha_requirement"], Value::Int(15));
 
     // Drops, reoserv src/utils/load_drop_file.rs:57-100: stored 1000 in
@@ -607,6 +702,29 @@ fn random_bytes_and_every_truncation_are_errors() {
             assert_eq!(encoded, bytes);
         }
     }
+}
+
+#[test]
+fn item_str_requirement_round_trips_aligned() {
+    let schema = load_schema("0.3.x", "items");
+    let mut record = full_record(&schema);
+    record.insert("class_requirement".into(), Value::Int(3));
+    record.insert("str_requirement".into(), Value::Int(4660));
+    record.insert("int_requirement".into(), Value::Int(21));
+    record.insert("wis_requirement".into(), Value::Int(22));
+    record.insert("level_requirement".into(), Value::Int(253));
+    let bytes = encode(&schema, "vanilla", &Header::default(), &[record.clone()])
+        .expect("encode aligned item");
+    let (header, decoded) = decode(&schema, "vanilla", &bytes).expect("decode aligned item");
+    assert_eq!(decoded[0]["class_requirement"], Value::Int(3));
+    assert_eq!(decoded[0]["str_requirement"], Value::Int(4660));
+    assert_eq!(decoded[0]["int_requirement"], Value::Int(21));
+    assert_eq!(decoded[0]["wis_requirement"], Value::Int(22));
+    assert_eq!(decoded[0]["level_requirement"], Value::Int(253));
+    assert_eq!(
+        encode(&schema, "vanilla", &header, &decoded).unwrap(),
+        bytes
+    );
 }
 
 #[test]

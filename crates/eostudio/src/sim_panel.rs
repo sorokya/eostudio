@@ -17,6 +17,7 @@ use eostudio_core::combat::{
     self, Character, CharacterInput, ClassInfo, EquipSlot, HealResult, ItemStats, NpcStats,
     SimOptions, SimResult, SpellStats, Stats,
 };
+use eostudio_core::formulas::DEFAULT_MAX_LEVEL;
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 
@@ -122,7 +123,7 @@ impl SimState {
         let mut equipment = BTreeMap::new();
         equipment.insert(EquipSlot::Weapon, weapon);
         equipment.insert(EquipSlot::Armor, armor);
-        let level = 10;
+        let level = project.formulas.clamp_level(10);
         let base_stats = if let Some(key) = &attacker_class {
             ClassInfo::from_project(project, key)
                 .map(|class| auto_base_stats(level, &class))
@@ -571,8 +572,8 @@ fn add_sim_widgets(
     let level_spin = ui.add(
         group,
         SpinEdit::new()
-            .range(0, 252)
-            .value(state.level.clamp(0, 252))
+            .range(1, DEFAULT_MAX_LEVEL)
+            .value(state.level.clamp(1, DEFAULT_MAX_LEVEL))
             .bounds(42, controls_y, 46, 21)
             .on_change({
                 let owner = owner.clone();
@@ -825,7 +826,7 @@ fn add_sim_widgets(
         defender: state.defender,
         spell: state.spell,
         mode: state.mode,
-        level: state.level,
+        level: state.level.clamp(1, DEFAULT_MAX_LEVEL),
         auto_stats: state.auto_stats,
         base_stats: state.base_stats,
         rounds: state.rounds,
@@ -1063,6 +1064,11 @@ fn display_name(name: &str, fallback: &str) -> String {
 /// Updates the panel's labels, controls, stats enablement, result grid and
 /// histogram from the model and the stored simulation result.
 pub fn refresh_sim_panel(ui: &mut Ui<Msg>, panel: &mut SimPanel, project: &Project) {
+    let max_level = project.formulas.max_level.max(1);
+    if ui[panel.level_spin].min() != 1 || ui[panel.level_spin].max() != max_level {
+        ui[panel.level_spin].set_range(1, max_level);
+    }
+    panel.level = project.formulas.clamp_level(panel.level);
     let class_info = panel
         .attacker_class
         .as_ref()
@@ -1595,7 +1601,7 @@ impl App {
             }
             SimMsg::Level { owner, value } => {
                 self.update_sim_panel(ui, &owner, |panel| {
-                    panel.level = value.clamp(0, 252);
+                    panel.level = value;
                 });
                 self.after_sim_change(ui, &owner);
             }

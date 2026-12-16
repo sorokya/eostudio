@@ -817,7 +817,14 @@ impl Project {
         let formulas = if fs.exists(&formulas_path)? {
             let bytes = fs.read(&formulas_path)?;
             let text = utf8(&formulas_path, &bytes)?;
-            Formulas::from_toml(&text)?
+            let formulas = Formulas::from_toml(&text)?;
+            if !text
+                .lines()
+                .any(|line| line.trim_start().starts_with("max_level"))
+            {
+                dirty.formulas = true;
+            }
+            formulas
         } else {
             dirty.formulas = true;
             Formulas::defaults()
@@ -893,7 +900,32 @@ impl Project {
             }
             migrated_tables.push(table);
         }
+        // Manifest version 1 stored the original vanilla-field naming for
+        // skill-master INT/WIS requirements (the field called
+        // int_requirement held WIS and vice versa). Swap each skill's two
+        // values once and bump the manifest version; the upgraded preset
+        // layout now maps the canonical fields to the runtime offsets.
+        let mut migrated_skill_requirements = 0usize;
+        if manifest.format_version < MANIFEST_FORMAT_VERSION {
+            if let Some(records) = tables.get_mut("skill_masters") {
+                for (key, record) in records.iter_mut() {
+                    if swap_skill_master_requirements(record) {
+                        dirty
+                            .records
+                            .insert(("skill_masters".to_owned(), key.clone()));
+                        migrated_skill_requirements += 1;
+                    }
+                }
+            }
+            manifest.format_version = MANIFEST_FORMAT_VERSION;
+            dirty.manifest = true;
+        }
         let mut load_notes = Vec::new();
+        if migrated_skill_requirements > 0 {
+            load_notes.push(format!(
+                "Swapped INT/WIS requirements on {migrated_skill_requirements} skill master record(s) (save to apply)"
+            ));
+        }
         if !migrated_tables.is_empty() {
             load_notes.push(format!(
                 "Dropped trailing `eof` export artifact from {} (removed from records and id lock; save to apply)",
@@ -1459,6 +1491,28 @@ pub fn create_project_files_with_lfs(
 /// Builds a blank record for a schema (useful for placeholder exports).
 pub fn blank_record(schema: &Schema) -> Record {
     default_record(schema)
+}
+
+fn swap_skill_master_requirements(record: &mut Record) -> bool {
+    let Some(Value::List(skills)) = record.get_mut("skills") else {
+        return false;
+    };
+    let mut changed = false;
+    for skill in skills {
+        let Value::Struct(skill) = skill else {
+            continue;
+        };
+        let int = skill.get("int_requirement").cloned();
+        let wis = skill.get("wis_requirement").cloned();
+        if let (Some(int), Some(wis)) = (int, wis)
+            && int != wis
+        {
+            skill.insert("int_requirement".to_owned(), wis);
+            skill.insert("wis_requirement".to_owned(), int);
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

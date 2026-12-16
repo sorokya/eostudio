@@ -522,6 +522,45 @@ encoding = "short"
 }
 
 #[test]
+fn char_level_fields_may_declare_the_253_cap() {
+    let source = r#"
+table = "test"
+
+[[fields]]
+name = "level_requirement"
+type = "int"
+min = 0
+max = 253
+unit = "level"
+
+[[fields]]
+name = "level"
+type = "int"
+min = 0
+max = 253
+unit = "level"
+
+[layouts.vanilla]
+
+[[layouts.vanilla.items]]
+field = "level_requirement"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "level"
+encoding = "char"
+"#;
+    let schema = parse(source, &[]).expect("level max 253 on char is accepted");
+    assert!(matches!(
+        schema.field("level_requirement").map(|field| &field.ty),
+        Some(FieldType::Int { max: 253, .. })
+    ));
+    let too_high = source.replace("max = 253", "max = 254");
+    let errors = errors(&too_high, &[]);
+    assert!(has_kind(&errors, "bound_exceeds_encoding"), "{errors:?}");
+}
+
+#[test]
 fn incompatible_field_type_for_encoding_is_rejected() {
     let source = r#"
 table = "test"
@@ -1191,5 +1230,46 @@ roles = ["id"]
                 "{preset} {table} should mark behavior_id with the id role"
             );
         }
+    }
+}
+
+#[test]
+fn preset_level_fields_use_the_253_cap() {
+    for preset in super::presets::preset_names() {
+        let expectations = [
+            ("items", "level_requirement"),
+            ("npcs", "level"),
+            ("spells", "max_skill_level"),
+            ("shops", "min_level"),
+            ("shops", "max_level"),
+            ("skill_masters", "min_level"),
+            ("skill_masters", "max_level"),
+            ("inns", "alternate_spawn_level"),
+        ];
+        for (table, field_name) in expectations {
+            let schema = super::presets::load_table(preset, table).expect("preset table");
+            let field = schema.field(field_name).expect("level field");
+            assert!(
+                matches!(field.ty, FieldType::Int { max: 253, .. }),
+                "{preset} {table}.{field_name} max should be 253: {:?}",
+                field.ty
+            );
+        }
+        let skill_masters = super::presets::load_table(preset, "skill_masters").expect("table");
+        let FieldType::List { item, .. } = &skill_masters.field("skills").expect("skills").ty
+        else {
+            panic!("skills list");
+        };
+        let FieldType::Struct(fields) = item.as_ref() else {
+            panic!("skills struct");
+        };
+        let level = fields
+            .iter()
+            .find(|field| field.name == "level_requirement")
+            .expect("nested level requirement");
+        assert!(
+            matches!(level.ty, FieldType::Int { max: 253, .. }),
+            "{preset} skills.level_requirement max should be 253"
+        );
     }
 }

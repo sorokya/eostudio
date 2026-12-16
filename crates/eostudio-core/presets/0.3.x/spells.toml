@@ -235,12 +235,12 @@ order = 16
 name = "max_skill_level"
 type = "int"
 min = 0
-max = 64008
+max = 253
 default = 0
 label = "Maximum skill level"
 group = "Combat"
 tab = "Combat"
-help = "Stored with the spell record but not read by the original server or client; keep the imported value or 0."
+help = "Stored with the spell record but not read by the original server or client; capped at 253. Keep the imported value or 0."
 order = 17
 
 [[fields]]

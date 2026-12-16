@@ -11,12 +11,14 @@ use std::fmt;
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use crate::formula::Value;
+use crate::formula::{BorlandRng, Expr, Value, Vars};
 
 /// The project file name for the formula set.
 pub const FORMULAS_FILE: &str = "formulas.toml";
 /// Current formulas.toml format version.
 pub const FORMULAS_FORMAT_VERSION: u32 = 1;
+/// Default character level cap (`max_level` in `formulas.toml`).
+pub const DEFAULT_MAX_LEVEL: i32 = 253;
 
 /// The canonical order of the built-in named formulas.
 pub const DEFAULT_FORMULA_ORDER: &[&str] = &[
@@ -137,6 +139,9 @@ pub enum FormulasError {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Formulas {
     pub format_version: u32,
+    /// Character level cap; the experience table stops here and the
+    /// simulator clamps levels to `1..=max_level`.
+    pub max_level: i32,
     pub formulas: IndexMap<String, FormulaDef>,
     pub stat_groups: std::collections::BTreeMap<u32, StatGroup>,
 }
@@ -204,7 +209,7 @@ impl Formulas {
         add(
             "exp_to_level",
             "level > 0 ? trunc(((level * 1.1) * (level * 1.1)) * (level * 1.1) * 100.0) : 0",
-            "Experience required to reach a level (combat.md §1.6): Game::Exp_RequiredForLevel truncates level*1.1*(level*1.1)*(level*1.1)*100.0; level <= 0 gives 0. original-server quirk; see combat.md §9.2 (level 253 overflows the original int).",
+            "Experience required to reach a level (combat.md §1.6): Game::Exp_RequiredForLevel truncates level*1.1*(level*1.1)*(level*1.1)*100.0; level <= 0 gives 0. The exp table stops at max_level (253); original-server quirk; see combat.md §9.2.",
         );
         add(
             "hp_regen",
@@ -238,8 +243,8 @@ impl Formulas {
         );
         add(
             "equip_min_damage",
-            "weapon_min_damage + shield_min_damage + armor_min_damage + hat_min_damage + boots_min_damage + gloves_min_damage + accessory_min_damage + belt_min_damage + necklace_min_damage + ring1_min_damage + ring2_min_damage + armlet1_min_damage + armlet2_min_damage + bracer1_min_damage * 2 + bracer2_min_damage",
-            "Sum of equipped items' min_damage (combat.md §1.5). Player_ApplyEquipmentBonuses adds bracer1's min_damage twice at V/Packets.cpp:8826-8827; the default preserves that. original-server quirk; see combat.md §9.5",
+            "weapon_min_damage + shield_min_damage + armor_min_damage + hat_min_damage + boots_min_damage + gloves_min_damage + accessory_min_damage + belt_min_damage + necklace_min_damage + ring1_min_damage + ring2_min_damage + armlet1_min_damage + armlet2_min_damage + bracer1_min_damage + bracer2_min_damage",
+            "Sum of equipped items' min_damage (combat.md §1.5). Each slot, including bracer1, is counted once; the original server's double bracer1 count at V/Packets.cpp:8826-8827 is a bug and is not inherited (combat.md §9.5).",
         );
         add(
             "hit_rate",
@@ -362,6 +367,7 @@ impl Formulas {
 
         Self {
             format_version: FORMULAS_FORMAT_VERSION,
+            max_level: DEFAULT_MAX_LEVEL,
             formulas: ordered,
             stat_groups,
         }
@@ -384,6 +390,16 @@ impl Formulas {
                 expected: FORMULAS_FORMAT_VERSION,
             });
         }
+        let max_level = match table.get("max_level") {
+            Some(value) => value
+                .as_integer()
+                .and_then(|number| i32::try_from(number).ok())
+                .filter(|number| *number >= 1)
+                .ok_or_else(|| {
+                    FormulasError::Invalid("max_level must be a positive integer".to_owned())
+                })?,
+            None => DEFAULT_MAX_LEVEL,
+        };
         let formulas_table = table
             .get("formulas")
             .and_then(toml::Value::as_table)
@@ -449,6 +465,7 @@ impl Formulas {
         }
         let mut parsed = Self {
             format_version: FORMULAS_FORMAT_VERSION,
+            max_level,
             formulas,
             stat_groups,
         };
@@ -463,6 +480,9 @@ impl Formulas {
         let mut out = String::new();
         out.push_str("format_version = ");
         out.push_str(&self.format_version.to_string());
+        out.push('\n');
+        out.push_str("max_level = ");
+        out.push_str(&self.max_level.to_string());
         out.push('\n');
 
         let ordered = self.ordered_names();
@@ -528,6 +548,37 @@ impl Formulas {
                 self.formulas.insert(name, def.clone());
             }
         }
+    }
+
+    /// Clamps a character level to the simulator's `1..=max_level` range.
+    pub fn clamp_level(&self, level: i32) -> i32 {
+        level.clamp(1, self.max_level.max(1))
+    }
+
+    /// Experience required for levels `0..=max_level`, from `exp_to_level`.
+    ///
+    /// The table stops at `max_level` (default 253); there are no entries
+    /// above the cap.
+    pub fn exp_table(&self) -> Result<Vec<i64>, FormulasError> {
+        let def = self
+            .formulas
+            .get("exp_to_level")
+            .ok_or_else(|| FormulasError::Invalid("missing formula `exp_to_level`".to_owned()))?;
+        let expr = Expr::parse(&def.expr)
+            .map_err(|error| FormulasError::Invalid(format!("exp_to_level: {error}")))?;
+        let mut rng = BorlandRng::seeded(1);
+        let mut table = Vec::with_capacity((self.max_level.max(0) as usize) + 1);
+        for level in 0..=self.max_level {
+            let mut vars = Vars::new();
+            vars.insert("level".to_owned(), Value::Number(f64::from(level)));
+            let value = expr
+                .eval(&vars, &mut rng)
+                .map_err(|error| FormulasError::Invalid(format!("exp_to_level: {error}")))?
+                .as_number()
+                .map_err(|error| FormulasError::Invalid(format!("exp_to_level: {error}")))?;
+            table.push(value.trunc() as i64);
+        }
+        Ok(table)
     }
 
     pub fn get(&self, field: &FormulaField) -> Option<&str> {
@@ -714,15 +765,26 @@ mod tests {
             }
         }
         assert_eq!(formulas.stat_groups.len(), 5);
+        assert_eq!(formulas.max_level, DEFAULT_MAX_LEVEL);
+        assert_eq!(formulas.max_level, 253);
     }
 
     #[test]
     fn formulas_toml_round_trips_canonically() {
         let formulas = Formulas::defaults();
         let text = formulas.to_toml();
+        assert!(
+            text.starts_with("format_version = 1\nmax_level = 253\n"),
+            "{text}"
+        );
         let parsed = Formulas::from_toml(&text).expect("parse formulas.toml");
         assert_eq!(parsed, formulas);
         assert_eq!(parsed.to_toml(), text, "canonical bytes are stable");
+        // Older files without max_level load the 253 cap and canonicalise it.
+        let legacy = text.replace("max_level = 253\n", "");
+        let legacy_parsed = Formulas::from_toml(&legacy).expect("legacy formulas.toml");
+        assert_eq!(legacy_parsed.max_level, 253);
+        assert_eq!(legacy_parsed.to_toml(), text);
         // Reordering whole formula sections in the input still serialises canonically.
         let hp_start = text.find("[formulas.hp]").unwrap();
         let tp_start = text.find("[formulas.tp]").unwrap();
@@ -785,6 +847,55 @@ mod tests {
         assert_eq!(eval_formula(&f, "exp_to_level", &[("level", 1.0)]), 133.0);
         assert_eq!(eval_formula(&f, "exp_to_level", &[("level", 2.0)]), 1064.0);
         assert_eq!(eval_formula(&f, "exp_to_level", &[("level", 3.0)]), 3593.0);
+        // The exp table stops at max_level = 253 (levels 0..=253).
+        let table = f.exp_table().expect("exp table");
+        assert_eq!(table.len(), 254);
+        assert_eq!(table[0], 0);
+        assert_eq!(table[1], 133);
+        assert_eq!(table[2], 1064);
+        assert_eq!(table[3], 3593);
+        assert_eq!(
+            table[253],
+            eval_formula(&f, "exp_to_level", &[("level", 253.0)]) as i64
+        );
+        let short = Formulas::from_toml(&f.to_toml().replace("max_level = 253", "max_level = 10"))
+            .expect("custom cap");
+        assert_eq!(short.exp_table().expect("short table").len(), 11);
+        // Simulator levels clamp to 1..=max_level.
+        assert_eq!(f.clamp_level(0), 1);
+        assert_eq!(f.clamp_level(-5), 1);
+        assert_eq!(f.clamp_level(252), 252);
+        assert_eq!(f.clamp_level(253), 253);
+        assert_eq!(f.clamp_level(999), 253);
+        // Bracer slot 1 is counted once, not twice (M4.7 Q1).
+        let slots = [
+            "weapon",
+            "shield",
+            "armor",
+            "hat",
+            "boots",
+            "gloves",
+            "accessory",
+            "belt",
+            "necklace",
+            "ring1",
+            "ring2",
+            "armlet1",
+            "armlet2",
+            "bracer1",
+            "bracer2",
+        ];
+        let mut pairs: Vec<(String, f64)> = slots
+            .iter()
+            .map(|slot| (format!("{slot}_min_damage"), 0.0))
+            .collect();
+        pairs.push(("weapon_min_damage".to_owned(), 5.0));
+        pairs.push(("bracer1_min_damage".to_owned(), 4.0));
+        let pairs_ref: Vec<(&str, f64)> = pairs
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect();
+        assert_eq!(eval_formula(&f, "equip_min_damage", &pairs_ref), 9.0);
         // §2.1 helpers.
         assert_eq!(
             eval_formula(
@@ -885,15 +996,14 @@ mod tests {
                 "element_target_index",
                 "original-server quirk; see combat.md §9.3",
             ),
-            (
-                "equip_min_damage",
-                "original-server quirk; see combat.md §9.5",
-            ),
             ("weight_limit", "original-server quirk; see combat.md §9.6"),
         ];
         for (name, marker) in checks {
             let doc = &formulas.formulas[name].doc;
             assert!(doc.contains(marker), "{name}: {doc}");
         }
+        let equip = &formulas.formulas["equip_min_damage"].doc;
+        assert!(equip.contains("counted once"), "{equip}");
+        assert!(!equip.contains("original-server quirk"), "{equip}");
     }
 }

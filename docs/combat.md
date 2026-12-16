@@ -370,6 +370,9 @@ weight changes in `V/Packets.cpp:3110-3130, 3188-3208`).
   login rebuild; live equip/unequip/stat recalculations do not rebuild from zero, so the
   extra copy persists for that session (unequip subtracts once, leaving one extra; a
   relogin rebuild applies the double again).
+  **EO Studio decision (M4.7 Q1):** this is a server bug and is not inherited. The default
+  `formulas.toml` `equip_min_damage` counts the bracer1 slot once, like every other
+  equipment slot, and the simulator uses that sum.
 - Item fields `return_damage` and the six explicit resistance fields
   `light_resistance, dark_resistance, earth_resistance, air_resistance, water_resistance,
   fire_resistance` are stored in `ItemValue` (`V/Itemvalue.h:59,66-71`,
@@ -438,6 +441,16 @@ Progression mechanics:
   (`V/Players.cpp:297`, `V/Packets.cpp:9392`); there is no explicit `MaxExp` clamp in
   eo-verity's `Player_TryLevelUp` path (contrast EOSERV's `MaxExp` default 2,000,000,000,
   `T/eoserv_config.cpp:145`). (**Verified** absence of clamp in the cited original path.)
+
+**Level cap (EO Studio decision, M4.7 Q1).** `formulas.toml` carries `max_level = 253`
+(see `Formulas::max_level`; older files without the key load the same default). The
+experience table generated from `exp_to_level` covers levels `0..=max_level` and stops at
+253; there are no rows above the cap. This matches the original overflow ceiling
+(level 253 is the last level before the `int` requirement overflows) and EOSERV's
+`std::array<int, 254> exp_table` (`T/world.hpp:132`, `T/world.cpp:519-523`). The simulator
+clamps character levels to `1..=max_level`, validation reports any level field or map warp
+level above the cap as `level-above-cap`, and the preset schema level fields declare
+`max = 253` for their spin boxes.
 
 ### 1.7 Simulator "Auto stats" rule (EO Studio)
 
@@ -1621,7 +1634,8 @@ group 4 zero exactly (**verified** by comparing `TD/formulas.ini:38-66` with
   "improved EO clone" line uses `exp`/`target_sitting` etc. A project formula editor
   should expose them only as presets/comments, not active defaults.
 - EOSERV's `ExpRequired` is separate from `formulas.ini`: it builds
-  `exp_table[i] = int(util::round(pow(double(i),3.0) * 133.1))` for i=1..253
+  `exp_table[i] = int(util::round(pow(double(i),3.0) * 133.1))` for i=1..253 (the table
+  stops at 253, matching EO Studio's `max_level = 253`)
   (`T/world.cpp:519-523`; `T/util.hpp:95`, `T/util.cpp:321-324`). `util::round` is
   `floor(x+0.5)`, so this rounds to nearest, unlike original's truncation
   (`V/Gamecontrol.cpp:22`). Example difference: level 2 original 1064, EOSERV
@@ -1910,13 +1924,13 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
    Which `stat_group` do the shipped 0.3.x classes use, and should the simulator expose
    the class name/group mapping read from the project data? (`P/classes.toml:18-105`;
    `V/Classvalues.cpp:98-112`.)
-2. **Level cap and overflow.** The original server has no explicit `MaxLevel`/`MaxExp`
-   clamp in `Players.cpp:1444-1454`, while `Exp_RequiredForLevel` overflows `int` at level
-   253 (`V/Gamecontrol.cpp:18-24`) and the protocol saves/encodes level in one byte in
-   many packets (`V/Packets.cpp:1546, 1717`). Should `formulas.toml` define `max_level`
-   (original default 255? unlimited?) and how should level 253+ experience be represented?
-   EOSERV defaults `MaxLevel=250`, `MaxExp=2,000,000,000`
-   (`T/eoserv_config.cpp:144-145`).
+2. **Level cap and overflow — resolved (M4.7 Q1).** The decision is `max_level = 253` in
+   `formulas.toml` and its defaults. The exp table stops at 253, the simulator clamps
+   levels to `1..=max_level`, validation errors above the cap (`level-above-cap`), and
+   level spin boxes declare schema `max = 253`. Original code has no explicit `MaxLevel`
+   clamp in `Players.cpp:1444-1454`; `Exp_RequiredForLevel` overflows `int` at level 253
+   (`V/Gamecontrol.cpp:18-24`). EOSERV defaults `MaxLevel=250`, `MaxExp=2,000,000,000`
+   (`T/eoserv_config.cpp:144-145`) and its exp table array has entries 0..=253.
 3. **Element mapping oddities.** The original mapping sends `Earth` to defender index 6,
    `Wind` to 3, `Water` to 4, `Fire` to 5, and grants `Dark` a special
    `atk_power + element.y/10 + 8` branch that ignores `target_value`
@@ -1931,11 +1945,11 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
    (`V/Skillvalues.cpp:160-249`, `V/Mapcontrol.cpp:932-943`, `V/Itemvalues.cpp:122-153`).
    Confirm they should be shown as unused in the formula editor and omitted from simulator
    variables (as opposed to future formula slots).
-5. **Bracer1 double `min_damage` bug.** `V/Packets.cpp:8826-8827` adds bracer slot 1's
-   min damage twice only in `Player_ApplyEquipmentBonuses` (login rebuild). Live equip
-   adds once (`V/Packets.cpp:3115`). Should the default formula preserve this bug for
-   bit-identical simulation of login-rebuilt characters, or is it a server bug to
-   normalize? This affects equipment sum `min_damage` for bracer1.
+5. **Bracer1 double `min_damage` bug — resolved (M4.7 Q1).** It is a server bug and is
+   not inherited: the default `equip_min_damage` formula counts the bracer1 slot's
+   `min_damage` once, matching live equip (`V/Packets.cpp:3115`), and the simulator uses
+   that single count. `V/Packets.cpp:8826-8827` still documents the original login-rebuild
+   double addition for reference.
 6. **Encumbrance threshold and weight tracking.** Attack/spell refuses when
    `weight_max + 2 < weight_current`, i.e. allows up to 252 if `weight_max=250`
    (`V/Packets.cpp:9090-9091, 9511-9512`). Should the simulator's weight check use this

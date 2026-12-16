@@ -271,13 +271,13 @@ order = 19
 name = "level"
 type = "int"
 min = 0
-max = 252
+max = 253
 default = 0
 label = "Level"
 unit = "level"
 group = "Combat"
 tab = "Combat"
-help = "NPC level shown in the client's NPC memo title; the server does not use it in combat. Typical 1-100."
+help = "NPC level shown in the client's NPC memo title; the server does not use it in combat. Capped at the level cap 253 (formulas.toml max_level); typical 1-100."
 order = 20
 
 [[fields]]

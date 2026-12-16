@@ -424,13 +424,13 @@ order = 28
 name = "level_requirement"
 type = "int"
 min = 0
-max = 64008
+max = 253
 default = 0
 label = "Level requirement"
 unit = "level"
 group = "Requirements"
 tab = "Requirements"
-help = "Minimum character level to equip this item or read a Teleport scroll. 0 means no level requirement; typical 1-200."
+help = "Minimum character level to equip this item or read a Teleport scroll. 0 means no level requirement; capped at the level cap 253 (formulas.toml max_level). Typical 1-200."
 order = 29
 
 [[fields]]
@@ -456,7 +456,7 @@ default = 0
 label = "STR requirement"
 group = "Requirements"
 tab = "Requirements"
-help = "Minimum adjusted STR to equip; the original server reads this field one byte early (misaligned), so its check does not reliably match this value, while the 0.3.29K client reads it aligned. Typical 0-200."
+help = "Minimum adjusted STR to equip. The editor, tooltips and 0.3.29K client read this aligned field; the original server's one-byte-early read is not reproduced. 0 means none; typical 0-200."
 order = 31
 
 [[fields]]

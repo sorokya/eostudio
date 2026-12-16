@@ -72,25 +72,95 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
     }
 }
 
-/// Upgrades a per-project schema file that is still byte-for-byte the built-in
-/// preset from before the M4.6 R1 NPC editor changes. A file the user has
-/// edited does not match and is left untouched.
+/// Upgrades a per-project schema file that is still byte-for-byte an older
+/// built-in preset.
+///
+/// - `npcs`: the M4.6 R1 NPC editor changes.
+/// - `skill_masters`: the M4.7 Q1 INT/WIS requirement layout mapping. A
+///   modified copy whose vanilla layout still has the old order is rewritten
+///   through TOML as a fallback.
 pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Option<String> {
-    if table != "npcs" {
-        return None;
-    }
-    let (current, legacy) = match preset {
-        "0.3.x" => (
+    let (current, legacy) = match (preset, table) {
+        ("0.3.x", "npcs") => (
             include_str!("../../presets/0.3.x/npcs.toml"),
             include_str!("../../presets/legacy/0.3.x/npcs.toml"),
         ),
-        "0.0.28" => (
+        ("0.0.28", "npcs") => (
             include_str!("../../presets/0.0.28/npcs.toml"),
             include_str!("../../presets/legacy/0.0.28/npcs.toml"),
         ),
+        ("0.3.x", "skill_masters") => (
+            include_str!("../../presets/0.3.x/skill_masters.toml"),
+            include_str!("../../presets/legacy/0.3.x/skill_masters.toml"),
+        ),
+        ("0.0.28", "skill_masters") => (
+            include_str!("../../presets/0.0.28/skill_masters.toml"),
+            include_str!("../../presets/legacy/0.0.28/skill_masters.toml"),
+        ),
         _ => return None,
     };
-    (source == legacy).then(|| current.to_owned())
+    if source == legacy {
+        return Some(current.to_owned());
+    }
+    if table == "skill_masters" {
+        return rewrite_skill_master_vanilla_layout(source);
+    }
+    None
+}
+
+/// Rewrites the vanilla skill-master layout of a modified schema copy when
+/// its INT/WIS requirement fields still use the old order.
+fn rewrite_skill_master_vanilla_layout(source: &str) -> Option<String> {
+    let mut value: toml::Value = toml::from_str(source).ok()?;
+    let items = value
+        .get_mut("layouts")?
+        .get_mut("vanilla")?
+        .get_mut("items")?
+        .as_array_mut()?;
+    let mut swapped = false;
+    swap_requirement_fields(items, &mut swapped);
+    if !swapped {
+        return None;
+    }
+    toml::to_string(&value).ok().map(|mut text| {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    })
+}
+
+fn swap_requirement_fields(items: &mut [toml::Value], swapped: &mut bool) {
+    let mut int_index = None;
+    let mut wis_index = None;
+    for (index, item) in items.iter().enumerate() {
+        let Some(field) = item.get("field").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        match field {
+            "int_requirement" => int_index = Some(index),
+            "wis_requirement" => wis_index = Some(index),
+            _ => {}
+        }
+    }
+    if let (Some(int_index), Some(wis_index)) = (int_index, wis_index)
+        && int_index < wis_index
+    {
+        let int_value = toml::Value::String("int_requirement".to_owned());
+        let wis_value = toml::Value::String("wis_requirement".to_owned());
+        if let Some(table) = items[int_index].as_table_mut() {
+            table.insert("field".to_owned(), wis_value.clone());
+        }
+        if let Some(table) = items[wis_index].as_table_mut() {
+            table.insert("field".to_owned(), int_value);
+        }
+        *swapped = true;
+    }
+    for item in items.iter_mut() {
+        if let Some(nested) = item.get_mut("items").and_then(toml::Value::as_array_mut) {
+            swap_requirement_fields(nested, swapped);
+        }
+    }
 }
 
 /// Loads every schema of a built-in preset in canonical table order.

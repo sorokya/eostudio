@@ -14,7 +14,10 @@ use crate::keys::Key;
 use crate::schema::ScalarEncoding;
 
 /// Current manifest format version.
-pub const MANIFEST_FORMAT_VERSION: u32 = 1;
+///
+/// Version 2 adds the skill-master INT/WIS requirement migration; version 1
+/// projects load and migrate on save.
+pub const MANIFEST_FORMAT_VERSION: u32 = 2;
 
 /// The two target game versions a project may name.
 pub const TARGET_GAME_VERSIONS: &[&str] = &["0.3.x", "0.0.28"];
@@ -129,7 +132,7 @@ impl Manifest {
     pub fn from_toml(text: &str) -> Result<Self, ManifestError> {
         let raw: RawManifest = toml::from_str(text)
             .map_err(|error| ManifestError::Toml(error.message().to_owned()))?;
-        if raw.format_version != MANIFEST_FORMAT_VERSION {
+        if raw.format_version == 0 || raw.format_version > MANIFEST_FORMAT_VERSION {
             return Err(ManifestError::UnsupportedVersion {
                 version: raw.format_version,
                 expected: MANIFEST_FORMAT_VERSION,
@@ -424,7 +427,7 @@ mod tests {
     #[test]
     fn manifest_rejects_bad_version_and_target() {
         let text = Manifest::new("P", "0.3.x", "0.3.x").to_toml();
-        let bad_version = text.replace("format_version = 1", "format_version = 2");
+        let bad_version = text.replace("format_version = 2", "format_version = 3");
         assert!(matches!(
             Manifest::from_toml(&bad_version),
             Err(ManifestError::UnsupportedVersion { .. })
@@ -437,6 +440,9 @@ mod tests {
             Manifest::from_toml(&bad_target),
             Err(ManifestError::InvalidTargetGameVersion { .. })
         ));
+        let old = text.replace("format_version = 2", "format_version = 1");
+        let parsed = Manifest::from_toml(&old).expect("version 1 manifest loads for migration");
+        assert_eq!(parsed.format_version, 1);
     }
 
     #[test]

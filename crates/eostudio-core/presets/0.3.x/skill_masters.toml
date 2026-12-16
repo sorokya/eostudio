@@ -34,7 +34,7 @@ order = 2
 name = "min_level"
 type = "int"
 min = 0
-max = 252
+max = 253
 default = 0
 label = "Minimum level"
 unit = "level"
@@ -47,7 +47,7 @@ order = 3
 name = "max_level"
 type = "int"
 min = 0
-max = 252
+max = 253
 default = 252
 label = "Maximum level"
 unit = "level"
@@ -83,13 +83,13 @@ group = "Skills"
 tab = "Spells"
 of = { type = "struct", fields = [
   { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", help = "Spell id taught by this row; must exist in the spell table.", order = 1 },
-  { name = "level_requirement", type = "int", min = 0, max = 252, default = 0, label = "Level requirement", unit = "level", help = "Minimum character level to learn this spell. Typical 1-100.", order = 2 },
+  { name = "level_requirement", type = "int", min = 0, max = 253, default = 0, label = "Level requirement", unit = "level", help = "Minimum character level to learn this spell. Capped at the level cap 253 (formulas.toml max_level). Typical 1-100.", order = 2 },
   { name = "class_requirement", type = "int", min = 0, max = 252, default = 0, roles = ["ref"], ref = "classes", label = "Class requirement", help = "Class id required to learn; 0 means any class and descendant classes also qualify.", order = 3 },
   { name = "price", type = "int", min = 0, max = 16194276, default = 0, label = "Price", unit = "gold", help = "Gold paid to the trainer to learn the spell; 0 is free. Typical 100-10000.", order = 4 },
   { name = "skill_requirements", type = "list", min_items = 4, max_items = 4, default = [0, 0, 0, 0], label = "Required spells", help = "Four spell ids that must already be known before learning; each 0 slot is ignored. Typical prerequisite spells or all 0.", order = 5, of = { type = "int", min = 0, max = 64008 } },
   { name = "str_requirement", type = "int", min = 0, max = 64008, default = 0, label = "STR requirement", help = "Minimum adjusted STR to learn; 0 means none. Typical 0-50.", order = 6 },
-  { name = "int_requirement", type = "int", min = 0, max = 64008, default = 0, label = "INT requirement", help = "Minimum adjusted WIS to learn; the original server and client check WIS against this field despite its name. 0 means none; typical 0-50.", order = 7 },
-  { name = "wis_requirement", type = "int", min = 0, max = 64008, default = 0, label = "WIS requirement", help = "Minimum adjusted INT to learn; the original server and client check INT against this field despite its name. 0 means none; typical 0-50.", order = 8 },
+  { name = "int_requirement", type = "int", min = 0, max = 64008, default = 0, label = "INT requirement", help = "Minimum adjusted INT required to learn this spell; 0 means none. Typical 0-50.", order = 7 },
+  { name = "wis_requirement", type = "int", min = 0, max = 64008, default = 0, label = "WIS requirement", help = "Minimum adjusted WIS required to learn this spell; 0 means none. Typical 0-50.", order = 8 },
   { name = "agi_requirement", type = "int", min = 0, max = 64008, default = 0, label = "AGI requirement", help = "Minimum adjusted AGI to learn; 0 means none. Typical 0-50.", order = 9 },
   { name = "con_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CON requirement", help = "Minimum adjusted CON to learn; 0 means none. Typical 0-50.", order = 10 },
   { name = "cha_requirement", type = "int", min = 0, max = 64008, default = 0, label = "CHA requirement", help = "Minimum adjusted CHA to learn; 0 means none. Typical 0-50.", order = 11 },
@@ -140,8 +140,8 @@ items = [
     { encoding = "short" },
   ] },
   { field = "str_requirement", encoding = "short" },
-  { field = "int_requirement", encoding = "short" },
   { field = "wis_requirement", encoding = "short" },
+  { field = "int_requirement", encoding = "short" },
   { field = "agi_requirement", encoding = "short" },
   { field = "con_requirement", encoding = "short" },
   { field = "cha_requirement", encoding = "short" },

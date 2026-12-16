@@ -49,6 +49,8 @@ pub const BEHAVIOR_TARGET_MISSING: &str = "behavior-target-missing";
 pub const UNREACHABLE_DROP: &str = "unreachable-drop";
 /// The stable code for an attached record whose owner does not exist.
 pub const ORPHAN_ATTACHED: &str = "orphan-attached";
+/// The stable code for a level value above the project's level cap.
+pub const LEVEL_ABOVE_CAP: &str = "level-above-cap";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -66,6 +68,7 @@ pub const CODE_NAMES: &[&str] = &[
     BEHAVIOR_TARGET_MISSING,
     UNREACHABLE_DROP,
     ORPHAN_ATTACHED,
+    LEVEL_ABOVE_CAP,
 ];
 
 /// The severity of a validation problem.
@@ -548,6 +551,30 @@ fn validate_fields(
             continue;
         };
         let path = prefix.field(&field.name);
+        if let (Value::Int(number), FieldType::Int { min, .. }) = (value, &field.ty)
+            && is_level_field(field)
+        {
+            let cap = i64::from(project.formulas.max_level);
+            if *number > cap {
+                push(
+                    problems,
+                    Severity::Error,
+                    LEVEL_ABOVE_CAP,
+                    origin.location(&path),
+                    format!("level {number} exceeds the level cap {cap} (formulas.toml max_level)"),
+                );
+                if *number < *min {
+                    push(
+                        problems,
+                        Severity::Error,
+                        VALUE_OUT_OF_BOUNDS,
+                        origin.location(&path),
+                        format!("value {number} is below the minimum {min}"),
+                    );
+                }
+                continue;
+            }
+        }
         if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
             let target = target_table(field, fields, schema, record);
             validate_reference(
@@ -635,6 +662,13 @@ fn validate_reference(
         _ => {}
     }
     let _ = schema;
+}
+
+/// Whether a schema field holds a character level (NPC level, level
+/// requirement, level threshold or maximum skill level).
+fn is_level_field(field: &Field) -> bool {
+    matches!(field.ty, FieldType::Int { .. })
+        && (field.hints.unit.as_deref() == Some("level") || field.name.contains("level"))
 }
 
 fn target_exists(project: &Project, table: &str, key: &Key) -> bool {
@@ -833,6 +867,24 @@ fn validate_map(project: &Project, map_key: &Key, map: &ProjectMap, problems: &m
         for tile in &row.tiles {
             let path = FieldPath::new(format!("warps[{},{}]", tile.x, row.y));
             let location = map_location(map_key, Some(tile.x), Some(row.y), &path);
+            let cap = project.formulas.max_level;
+            if tile.warp.level_required > cap {
+                push(
+                    problems,
+                    Severity::Error,
+                    LEVEL_ABOVE_CAP,
+                    map_location(
+                        map_key,
+                        Some(tile.x),
+                        Some(row.y),
+                        &path.field("level_required"),
+                    ),
+                    format!(
+                        "level {} exceeds the level cap {cap} (formulas.toml max_level)",
+                        tile.warp.level_required
+                    ),
+                );
+            }
             if !map_in_bounds(map, tile.x, row.y) {
                 push(
                     problems,
@@ -2080,6 +2132,126 @@ mod tests {
                 validate_records(&project, &refs, std::slice::from_ref(&changed))
             );
         }
+    }
+
+    #[test]
+    fn level_fields_above_the_cap_are_errors() {
+        let mut fixture = project();
+        let item_schema = fixture.schema("items").unwrap().clone();
+        let mut item = blank_record(&item_schema);
+        item.insert("name".to_owned(), Value::Str("Too High".to_owned()));
+        item.insert("level_requirement".to_owned(), Value::Int(254));
+        fixture.insert_record("items", key("too_high"), item);
+
+        let npc_schema = fixture.schema("npcs").unwrap().clone();
+        let mut npc = blank_record(&npc_schema);
+        npc.insert("name".to_owned(), Value::Str("Huge".to_owned()));
+        npc.insert("level".to_owned(), Value::Int(300));
+        fixture.insert_record("npcs", key("huge"), npc);
+
+        let spell_schema = fixture.schema("spells").unwrap().clone();
+        let mut spell = blank_record(&spell_schema);
+        spell.insert("name".to_owned(), Value::Str("Overcap".to_owned()));
+        spell.insert("max_skill_level".to_owned(), Value::Int(254));
+        fixture.insert_record("spells", key("overcap"), spell);
+
+        let inn_schema = fixture.schema("inns").unwrap().clone();
+        let mut inn = blank_record(&inn_schema);
+        inn.insert("name".to_owned(), Value::Str("Inn".to_owned()));
+        inn.insert("alternate_spawn_level".to_owned(), Value::Int(254));
+        fixture.insert_record("inns", key("inn"), inn);
+
+        let master_schema = fixture.schema("skill_masters").unwrap().clone();
+        let mut master = blank_record(&master_schema);
+        master.insert("name".to_owned(), Value::Str("Trainer".to_owned()));
+        let mut skill = Record::new();
+        skill.insert("level_requirement".to_owned(), Value::Int(254));
+        master.insert("skills".to_owned(), Value::List(vec![Value::Struct(skill)]));
+        fixture.insert_record("skill_masters", key("trainer"), master);
+
+        let mut map = empty_map(10, 10);
+        map.warp_rows.push(MapWarpRow {
+            y: 1,
+            tiles: vec![MapWarpRowTile {
+                x: 2,
+                warp: MapWarp {
+                    destination_map: RefValue::None,
+                    destination_x: 0,
+                    destination_y: 0,
+                    level_required: 254,
+                    door: 0,
+                },
+            }],
+        });
+        fixture.insert_map(key("test_map"), map);
+
+        let found = problems(&fixture);
+        let cap_errors: Vec<_> = found
+            .iter()
+            .filter(|problem| problem.code == LEVEL_ABOVE_CAP)
+            .collect();
+        assert_eq!(cap_errors.len(), 6, "{found:#?}");
+        for problem in &cap_errors {
+            assert_eq!(problem.severity, Severity::Error);
+            assert!(problem.message.contains("253"), "{}", problem.message);
+            assert!(problem.message.contains("level cap"), "{}", problem.message);
+        }
+        assert!(cap_errors.iter().any(|problem| {
+            problem.location
+                == Location::Record {
+                    table: "items".into(),
+                    key: key("too_high"),
+                    path: FieldPath::new("level_requirement"),
+                }
+        }));
+        assert!(cap_errors.iter().any(|problem| {
+            problem.location
+                == Location::Record {
+                    table: "npcs".into(),
+                    key: key("huge"),
+                    path: FieldPath::new("level"),
+                }
+        }));
+        assert!(cap_errors.iter().any(|problem| matches!(
+            &problem.location,
+            Location::Record { table, key: record_key, path }
+                if table == "skill_masters"
+                    && record_key == &key("trainer")
+                    && path.as_str() == "skills[0].level_requirement"
+        )));
+        assert!(cap_errors.iter().any(|problem| matches!(
+            &problem.location,
+            Location::Map { key: map_key, path, .. }
+                if map_key == &key("test_map")
+                    && path.as_str() == "warps[2,1].level_required"
+        )));
+        // Values at the cap are accepted.
+        let mut ok = project();
+        let schema = ok.schema("items").unwrap().clone();
+        let mut item = blank_record(&schema);
+        item.insert("name".to_owned(), Value::Str("Capped".to_owned()));
+        item.insert("level_requirement".to_owned(), Value::Int(253));
+        ok.insert_record("items", key("capped"), item);
+        assert!(
+            !problems(&ok)
+                .iter()
+                .any(|problem| problem.code == LEVEL_ABOVE_CAP)
+        );
+        // The cap comes from formulas.toml max_level.
+        let mut lowered = project();
+        lowered.formulas.max_level = 100;
+        let schema = lowered.schema("items").unwrap().clone();
+        let mut item = blank_record(&schema);
+        item.insert("name".to_owned(), Value::Str("Above Lowered".to_owned()));
+        item.insert("level_requirement".to_owned(), Value::Int(101));
+        lowered.insert_record("items", key("above_lowered"), item);
+        let found = problems(&lowered);
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.code == LEVEL_ABOVE_CAP && problem.message.contains("100")),
+            "{found:#?}"
+        );
     }
 
     #[test]

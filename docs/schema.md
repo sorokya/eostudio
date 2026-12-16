@@ -159,7 +159,11 @@ EO number limits (`char` 0–252, `short` 0–64008, `three` 0–16194276,
 `int` 0–4097152080) come from eolib 3.4.0 `src/data/mod.rs:3-12` and
 `eo-protocol/docs/encoding.md`: `CHAR_MAX = 253` and the largest valid value
 is `TYPE_MAX - 1`. A raw `byte` is 0–255. A string length prefix uses the
-same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes).
+same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes). Level
+fields (`level`, `*_level`, `level_requirement`) declare `max = 253` for the
+character level cap even when a layout encodes them as `char`; the schema
+parser accepts that one extra model bound, and the codec still reports the
+char capacity if a value above 252 is exported to a char field.
 
 ### Validation errors
 
@@ -470,7 +474,7 @@ names and version handling, described below.
 
 | Area | 0.0.28 | 0.3.x | Source |
 |---|---|---|---|
-| Item STR requirement | The server reads two bytes one byte early, at `name_end+41`: the top byte of `class_requirement` followed by the low byte of the real field, skipping the high byte of `str_requirement`. The file layout is unchanged. | The 0.3.29K client reads the aligned field at `name_end+42`. | `server/src/game/Itemvalues.cpp:98`; `client/game-0.3.29k/Itemvalues.cpp:185-186`; `EOSERV_IMPORT.md` §4.2 |
+| Item STR requirement | The server reads two bytes one byte early, at `name_end+41`: the top byte of `class_requirement` followed by the low byte of the real field, skipping the high byte of `str_requirement`. EO Studio does not emulate this misread anywhere: `str_requirement` is always the aligned field at `name_end+42`, which the 0.3.29K client reads. The file layout is unchanged. | The 0.3.29K client reads the aligned field at `name_end+42`. | `server/src/game/Itemvalues.cpp:98`; `client/game-0.3.29k/Itemvalues.cpp:185-186`; `EOSERV_IMPORT.md` §4.2 |
 | NPC HP | The server clamps `hp < 1` to 1 in memory when loading; the stored bytes are kept. | The 0.3.29K client keeps the stored value. | `server/src/game/Npcvalues.cpp:317-318`; `client/game-0.3.29k/Npcvalues.cpp:167` |
 | EIF `weapon_target_area` / 0.3.29K `spare_byte` | Unused; the server calls it `weapon_target_area` and the client `spare_byte`. Test data stores 0 or 100. | The 0.3.29K client shows values 1..5 as item AOE (`aoe:`, 3x3..9x9) in tooltips. It is reserved in both presets and hidden; it is intentionally **not** named `aoe_area`. | `protocol.xml:141-142`; `server/src/game/Itemvalues.cpp:103`; `client/game-0.3.29k/Ctrl_tooltip.cpp:237-249` |
 | ESF `esf_constant` / `spare_byte` | The server calls it `esf_constant`; 21 of 32 test spells store 0 instead of eo-protocol's "always 1". | The 0.3.29K client calls it `spare_byte` and preserves it. Reserved and hidden in both presets. | `protocol.xml:272-273`; `server/src/game/Skillvalues.cpp:82,113`; `client/game-0.3.29k/Skillvalues.cpp:170` |
@@ -494,6 +498,19 @@ The `deep` layouts come from the `serv_*.epf` branches of reoserv
   `level_requirement` and `class_requirement` handling differs from vanilla
   (`min_level`/`max_level`/`level_requirement` are shorts, `price` is a three
   instead of an int). (`load_skill_master_file.rs:75-139`.)
+  **INT/WIS requirement offsets:** the canonical fields are `int_requirement`
+  (INT) and `wis_requirement` (WIS). The original server and 0.3.29K client
+  wire format puts WIS at offset +18 and INT at +20
+  (`S/Learnvalues.cpp:66-68`, `S/Packets.cpp:5570-5572`,
+  `K/Packetproces.cpp:4368-4376`), so both presets' **vanilla** layouts bind
+  `wis_requirement` before `int_requirement` (while eo-protocol/eolib call
+  those wire slots `int_requirement` and `wis_requirement`). Deep/reoserv
+  reads +18 into `int_requirement` and checks INT against it, and +20 into
+  `wis_requirement` and checks WIS (`load_skill_master_file.rs:123-127`,
+  `learn_skill.rs:66-68`), so the **deep** layouts bind `int_requirement`
+  before `wis_requirement`. EOSERV `skills.ini` lists `str,int,wis`
+  semantically and `StatSkill_Open` sends `str,wis,int` on the wire
+  (`npc_data.cpp:223-225`, `StatSkill.cpp:49-51`).
 - **Drops** (`serv_drops.epf`): magic `EDF`, common header; identical record
   bytes except that the stored drop rate is in 1/10000 units and reoserv
   computes `rate = floor(stored / 10000 * 64000)`. The layout uses

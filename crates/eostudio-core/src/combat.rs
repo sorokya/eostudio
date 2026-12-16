@@ -558,12 +558,13 @@ impl Character {
         let equip_min_damage = eval_i32(&equip_min_damage_expr, &slot_min_vars, &mut rng)?;
 
         let adj_stats = input.base_stats.plus(equip_stats).plus(input.class.stats);
+        let level = formulas.clamp_level(input.level);
         let mut vars = character_vars(
             &input.base_stats,
             &equip_stats,
             &input.class.stats,
             adj_stats,
-            input.level,
+            level,
             input.experience,
             input.base_hp,
             input.base_tp,
@@ -622,7 +623,7 @@ impl Character {
         Ok(Self {
             name: input.class.name.clone(),
             class: input.class,
-            level: input.level,
+            level,
             base_stats: input.base_stats,
             equip_stats,
             class_stats,
@@ -1773,6 +1774,40 @@ mod tests {
     }
 
     #[test]
+    fn character_level_clamps_to_the_formula_cap() {
+        let formulas = Formulas::defaults();
+        let high = Character::build(
+            &formulas,
+            CharacterInput {
+                level: 300,
+                ..CharacterInput::default()
+            },
+        )
+        .expect("clamped character");
+        assert_eq!(high.level, 253);
+        let low = Character::build(
+            &formulas,
+            CharacterInput {
+                level: 0,
+                ..CharacterInput::default()
+            },
+        )
+        .expect("clamped low character");
+        assert_eq!(low.level, 1);
+        let mut lowered = formulas.clone();
+        lowered.max_level = 100;
+        let custom = Character::build(
+            &lowered,
+            CharacterInput {
+                level: 300,
+                ..CharacterInput::default()
+            },
+        )
+        .expect("custom cap character");
+        assert_eq!(custom.level, 100);
+    }
+
+    #[test]
     fn worked_example_hit_rate_damage_table_and_bonus() {
         let formulas = Formulas::defaults();
         let character = worked_example_character(&formulas);
@@ -2102,9 +2137,33 @@ mod tests {
             &[weapon_key, bracer_key],
         )
         .unwrap();
-        // Weapon 5 + bracer 4 counted twice (the login-rebuild quirk) + class 8.
-        assert_eq!(character.equip_min_damage, 13);
-        assert_eq!(character.min_damage, 21);
+        // Weapon 5 + bracer 4 counted once + class 8: the original server's
+        // double bracer1 count is not inherited (M4.7 Q1).
+        assert_eq!(character.equip_min_damage, 9);
+        assert_eq!(character.min_damage, 17);
+
+        // The simulator uses the same single-count equipment sum. Face the
+        // target away so most hits do not add the facing bonus; the minimum
+        // landed damage is 15 (90% * 17), not 19 from a doubled bracer.
+        let mut npc = npc;
+        npc.facing = 1;
+        let result =
+            simulate_player_melee(&formulas, &character, &npc, 2000, 7, &SimOptions::default())
+                .unwrap();
+        assert!(result.hits > 0 && result.misses > 0, "{result:?}");
+        assert!(
+            result
+                .histogram
+                .keys()
+                .any(|damage| (15..=17).contains(damage)),
+            "single-counted bracer damage range missing: {:?}",
+            result.histogram.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            result.histogram.keys().all(|damage| *damage != 19),
+            "doubled bracer min damage should not appear: {:?}",
+            result.histogram.keys().collect::<Vec<_>>()
+        );
         // Kit out sanity: NPC vars and character vars evaluate formulas.
         assert!(character.formula_vars().contains_key("adj_str"));
         assert!(npc.formula_vars().contains_key("npc_max_hp"));

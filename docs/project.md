@@ -35,10 +35,11 @@ passthrough/client/<path>  client files kept verbatim under their original path
 .gitattributes             ids.lock.toml merge=eostudio-ids
 ```
 
-`formulas.toml` holds the project's named combat/progression formulas and
-class stat groups (`docs/combat.md`); when missing from an older project it is
-created with the original-server defaults on the next save. It is canonical
-TOML with a stable formula order.
+`formulas.toml` holds the project's named combat/progression formulas, class
+stat groups and `max_level = 253` level cap (`docs/combat.md`); older files
+without `max_level` load the 253 default and are rewritten on save. When
+missing from an older project it is created with the original-server defaults
+on the next save. It is canonical TOML with a stable formula order.
 
 `new` also runs `git init` and sets the local `merge.eostudio-ids.name` /
 `merge.eostudio-ids.driver` config entries when `git` is on `PATH`; otherwise
@@ -54,7 +55,7 @@ back to the original relative path.
 ## `eostudio.toml`
 
 ```toml
-format_version = 1
+format_version = 2
 name = "Harbor World"
 preset = "0.0.28"
 target_game_version = "0.0.28"
@@ -68,7 +69,12 @@ content_hash = "0d4a2f4c9a1b7e55"
 order = ["iron_sword", "wooden_sword"]
 ```
 
-- `format_version` is `1`. A future incompatible format bumps it.
+- `format_version` is `2`. A future incompatible format bumps it. Version 1
+  projects load and migrate once: skill-master skill rows had their
+  `int_requirement` and `wis_requirement` values swapped to the canonical
+  model (INT means INT, WIS means WIS), the unmodified/legacy `skill_masters`
+  schema layout is upgraded to the current preset, and the manifest is saved
+  as version 2. Loading again is idempotent and does not swap values twice.
 - `name` is the project display name (`--name` on `new`, otherwise the
   directory name).
 - `preset` is the built-in schema preset the project's `schema/` was copied
