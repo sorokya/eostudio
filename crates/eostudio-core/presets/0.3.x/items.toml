@@ -341,6 +341,7 @@ type = "int"
 min = 0
 max = 16194276
 default = 0
+roles = ["doll_graphic"]
 label = "Special value"
 group = "Special"
 help = "spec_value: scroll map, doll graphic, exp reward, hair colour, effect, key number or alcohol potency by item type (protocol.xml:112-117; Itemvalues.cpp:154)."

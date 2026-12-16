@@ -121,6 +121,11 @@ pub enum Blend {
     /// `BlitClippedHalfBlend`: black is skipped; per channel
     /// `(d >> 1) + (s >> 1)` (`map.md` §5.3, `Gfx_alpha.cpp:3162-3185`).
     Half,
+    /// `DrawFrontLayerPixelKeyed` / `DrawBackLayerPixelKeyed`: the hat layers are
+    /// transparent on the source bitmap's pixel `(1, 32)` instead of pure black
+    /// (`docs/rendering/actors.md` §0.1, §2.2; `K/Gfx_player.cpp:123-159`;
+    /// `K/Gfxtransfers.cpp:49-59`). Every other pixel is copied opaque.
+    PixelKeyed,
 }
 
 /// One sprite draw in client order. There is no depth key: the order of
