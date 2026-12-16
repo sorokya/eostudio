@@ -1275,43 +1275,52 @@ impl App {
         }
     }
 
-    fn refresh_field_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
+    fn refresh_field_for_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(document) = self.documents.iter().find(|document| &document.key == key) else {
+        let Some(document) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == key)
+        else {
             return;
         };
-        if let Some(editor) = document.editor.as_ref() {
+        if let Some(editor) = document.editor.as_mut() {
             record_editor::refresh_field(ui, editor, &open.project, path, self.ref_ui.service());
         }
     }
 
-    fn refresh_fields_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey) {
+    fn refresh_fields_for_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(document) = self.documents.iter().find(|document| &document.key == key) else {
+        let Some(document) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == key)
+        else {
             return;
         };
-        if let Some(editor) = document.editor.as_ref() {
-            for path in editor.fields.keys() {
-                record_editor::refresh_field(
-                    ui,
-                    editor,
-                    &open.project,
-                    path,
-                    self.ref_ui.service(),
-                );
-            }
+        if let Some(editor) = document.editor.as_mut() {
+            record_editor::refresh_fields(ui, editor, &open.project, self.ref_ui.service());
         }
     }
 
-    pub(crate) fn refresh_grid_for_doc(&self, ui: &mut Ui<Msg>, key: &DocKey, path: &FieldPath) {
+    pub(crate) fn refresh_grid_for_doc(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &DocKey,
+        path: &FieldPath,
+    ) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(document) = self.documents.iter().find(|document| &document.key == key) else {
+        let Some(document) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == key)
+        else {
             return;
         };
         if let Some(editor) = document.editor.as_ref() {
@@ -2107,6 +2116,22 @@ impl App {
                 }
             }
             EditorMsg::OpenRef { doc, path } => {
+                let resolved = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    self.documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_ref())
+                        .and_then(|editor| {
+                            record_editor::ref_open_target(&open.project, editor, &path)
+                        })
+                };
+                if let Some((table, key)) = resolved {
+                    self.open_record_ref(ui, &table, &key);
+                    return;
+                }
                 let result = {
                     let Some(open) = self.open.as_ref() else {
                         return;
