@@ -51,80 +51,25 @@ use std::collections::BTreeMap;
 use crate::gfx_lib::SheetKind;
 use crate::keys::Key;
 use crate::project::Project;
-use crate::record::{Record, Value};
-use crate::schema::{Field, FieldType, Role, Schema};
+use crate::record::Record;
+use crate::schema::{Role, Schema};
 
 /// Raw map graphic id to EGF resource id (`Gfx_maptiles.cpp:66` and the
 /// other map layer loaders; `docs/rendering/map.md` §1.1).
 pub const MAP_RESOURCE_OFFSET: i64 = 100;
 
-/// The paperdoll sheet an equipment item type draws, if any.
-///
-/// Values are the EO protocol `ItemType` enum (`P/items.toml:19-50`);
-/// `docs/rendering/actors.md` §0.2 and §2.1 list the five actor layers.
-pub fn item_slot_kind(item_type: i64) -> Option<SheetKind> {
-    match item_type {
-        10 => Some(SheetKind::Weapon),
-        11 => Some(SheetKind::Shield),
-        12 => Some(SheetKind::Armor),
-        13 => Some(SheetKind::Hat),
-        14 => Some(SheetKind::Boots),
-        _ => None,
-    }
-}
-
-/// Fallback for a schema whose enum variant names match the protocol but
-/// whose enum definition is not available.
-fn item_slot_kind_name(name: &str) -> Option<SheetKind> {
-    match name {
-        "Weapon" => Some(SheetKind::Weapon),
-        "Shield" => Some(SheetKind::Shield),
-        "Armor" => Some(SheetKind::Armor),
-        "Hat" => Some(SheetKind::Hat),
-        "Boots" => Some(SheetKind::Boots),
-        _ => None,
-    }
-}
-
-/// The actor layer an item record draws from its `spec1` doll graphic.
+/// The paperdoll library pair an item record draws its worn graphic from,
+/// taken from the item type's `paperdoll` enum attribute (`docs/rendering/actors.md`
+/// §0.2 and §2.1 list the five actor layers; `K/Sys_players.cpp:542-549`).
 pub fn item_slot_kind_for_record(schema: &Schema, record: &Record) -> Option<SheetKind> {
-    let mut fields: Vec<&Field> = schema
+    let field = schema
         .fields
         .iter()
-        .filter(|field| field.role(&Role::ItemType))
-        .collect();
-    if fields.is_empty() {
-        fields.extend(
-            schema
-                .fields
-                .iter()
-                .filter(|field| field.role(&Role::EquipSlot)),
-        );
-    }
-    for field in fields {
-        match record.get(&field.name) {
-            Some(Value::Int(value)) => {
-                if let Some(kind) = item_slot_kind(*value) {
-                    return Some(kind);
-                }
-            }
-            Some(Value::Enum(variant)) => {
-                if let FieldType::Enum { name } = &field.ty
-                    && let Some(value) = schema
-                        .enum_def(name)
-                        .and_then(|definition| definition.value(variant))
-                    && let Some(kind) = item_slot_kind(value)
-                {
-                    return Some(kind);
-                }
-                if let Some(kind) = item_slot_kind_name(variant) {
-                    return Some(kind);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+        .find(|field| field.role(&Role::ItemType))?;
+    schema
+        .field_enum_attr(field, record, "paperdoll")
+        .and_then(|value| value.as_str())
+        .and_then(SheetKind::from_paperdoll_name)
 }
 
 /// The paperdoll slot a graphics library is worn in, or `None` for hair
@@ -380,16 +325,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn equipment_types_map_to_the_five_actor_layers() {
-        assert_eq!(item_slot_kind(10), Some(SheetKind::Weapon));
-        assert_eq!(item_slot_kind(11), Some(SheetKind::Shield));
-        assert_eq!(item_slot_kind(12), Some(SheetKind::Armor));
-        assert_eq!(item_slot_kind(13), Some(SheetKind::Hat));
-        assert_eq!(item_slot_kind(14), Some(SheetKind::Boots));
-        for value in 0..=30 {
-            if !(10..=14).contains(&value) {
-                assert_eq!(item_slot_kind(value), None, "item type {value}");
-            }
+    fn equipment_types_map_to_the_five_actor_layers_from_schema_attributes() {
+        let schema = crate::schema::presets::load_table("0.3.x", "items").expect("items schema");
+        let record = |label: &str| {
+            Record::from_iter([(
+                "type".to_owned(),
+                crate::record::Value::Enum(label.to_owned()),
+            )])
+        };
+        for (label, kind) in [
+            ("Weapon", SheetKind::Weapon),
+            ("Shield", SheetKind::Shield),
+            ("Armor", SheetKind::Armor),
+            ("Hat", SheetKind::Hat),
+            ("Boots", SheetKind::Boots),
+        ] {
+            assert_eq!(
+                item_slot_kind_for_record(&schema, &record(label)),
+                Some(kind),
+                "{label}"
+            );
+        }
+        for label in ["General", "Gloves", "Accessory", "Belt", "Ring", "Bracer"] {
+            assert_eq!(
+                item_slot_kind_for_record(&schema, &record(label)),
+                None,
+                "{label}"
+            );
         }
     }
 

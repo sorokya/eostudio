@@ -980,6 +980,16 @@ fn doll_from_item_reads_schema_roles_and_presets_declare_them() {
             .find(|field| field.role(&Role::DollGraphic))
             .expect("doll_graphic role");
         assert_eq!(field.name, "spec1", "preset {preset}");
+        assert_eq!(
+            schema.enum_attr_str("ItemType", "Armor", "doll_field"),
+            Some("spec1"),
+            "preset {preset} Armor doll_field attribute"
+        );
+        assert_eq!(
+            schema.enum_attr_str("ItemType", "Armor", "gender_field"),
+            Some("spec2"),
+            "preset {preset} Armor gender_field attribute"
+        );
     }
 
     let schema: Schema = presets::load_table("0.3.x", "items").expect("items schema");
@@ -987,7 +997,7 @@ fn doll_from_item_reads_schema_roles_and_presets_declare_them() {
     record.insert("type".to_owned(), Value::Enum("Armor".to_owned()));
     record.insert("spec1".to_owned(), Value::Int(3));
     assert_eq!(
-        doll_from_item(&record, &schema),
+        doll_from_item(&record, &schema, EquipSlot::Armor),
         Some(DollGraphic {
             value: 3,
             slot: Some(EquipSlot::Armor)
@@ -1000,15 +1010,15 @@ fn doll_from_item_reads_schema_roles_and_presets_declare_them() {
         ("Boots", EquipSlot::Boots),
     ] {
         record.insert("type".to_owned(), Value::Enum(type_name.to_owned()));
-        let doll = doll_from_item(&record, &schema).expect("equipment doll");
+        let doll = doll_from_item(&record, &schema, slot).expect("equipment doll");
         assert_eq!(doll.slot, Some(slot));
         assert_eq!(doll.value, 3);
     }
     record.insert("type".to_owned(), Value::Enum("General".to_owned()));
-    assert_eq!(doll_from_item(&record, &schema), None);
+    assert_eq!(doll_from_item(&record, &schema, EquipSlot::Armor), None);
     record.shift_remove("spec1");
     record.insert("type".to_owned(), Value::Enum("Armor".to_owned()));
-    assert_eq!(doll_from_item(&record, &schema), None);
+    assert_eq!(doll_from_item(&record, &schema, EquipSlot::Armor), None);
 }
 
 #[test]
@@ -1301,14 +1311,26 @@ fn choose_full_equipment(project: &Project, source: &ProjectBitmapSource) -> Equ
         // Prefer a visible hair layer with the hat, a melee weapon (so the
         // sheet exercises the melee Attack2 layers) and a held shield; fall
         // back to any usable item for the slot.
+        let type_field = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&Role::ItemType))
+            .expect("item type field");
         for prefer in [true, false] {
             for (key, record) in items {
-                let Some(doll) = doll_from_item(record, schema) else {
+                let paperdoll = schema
+                    .field_enum_attr(type_field, record, "paperdoll")
+                    .and_then(|value| value.as_str())
+                    .and_then(eostudio_core::gfx_lib::SheetKind::from_paperdoll_name);
+                let Some(item_slot) = paperdoll.and_then(EquipSlot::from_sheet_kind) else {
                     continue;
                 };
-                if doll.slot != Some(slot) {
+                if item_slot != slot {
                     continue;
                 }
+                let Some(doll) = doll_from_item(record, schema, item_slot) else {
+                    continue;
+                };
                 if prefer {
                     let preferred = match slot {
                         EquipSlot::Hat => !doll.hair_hidden(),

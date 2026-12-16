@@ -31,7 +31,9 @@ use std::collections::BTreeSet;
 use indexmap::IndexMap;
 use thiserror::Error;
 
+use crate::combat::{EquipSlot, EquipSlotKind};
 use crate::formulas::{FORMULAS_FILE, FormulaField, Formulas, FormulasError};
+use crate::gfx_lib::SheetKind;
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map::ProjectMap;
@@ -39,7 +41,7 @@ use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
 };
 use crate::record::{Record, Value, default_record, record_to_toml_table, refs_to_ids};
-use crate::schema::{Role, Schema, presets};
+use crate::schema::{EnumAttrValue, PreviewPane, Role, Schema, presets};
 use crate::text::decode_cp1252;
 
 pub use fs::{DirEntry, Fs, FsError, MemoryFs};
@@ -277,6 +279,101 @@ impl Project {
             return false;
         };
         schema.field_has_flag(field, record, "combat")
+    }
+
+    /// The item type enum attribute `attr` for an item record, resolved
+    /// through the field with the `item_type` role and that field's enum.
+    pub fn item_type_attr(&self, record: &Record, attr: &str) -> Option<&EnumAttrValue> {
+        let schema = self.schema("items")?;
+        let field = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&Role::ItemType))?;
+        schema.field_enum_attr(field, record, attr)
+    }
+
+    /// The combat/simulator equipment slot from the item type's `equip_slot`
+    /// attribute. For two-slot types (`ring`, `armlet`, `bracer`) this is the
+    /// first slot; use [`Self::item_equip_slot_kind`] to find all candidates.
+    pub fn item_equip_slot(&self, record: &Record) -> Option<EquipSlot> {
+        self.item_equip_slot_kind(record)
+            .map(|kind| kind.candidates()[0])
+    }
+
+    /// The equipment slot kind from the item type's `equip_slot` attribute.
+    pub fn item_equip_slot_kind(&self, record: &Record) -> Option<EquipSlotKind> {
+        self.item_type_attr(record, "equip_slot")
+            .and_then(EnumAttrValue::as_str)
+            .and_then(EquipSlotKind::parse)
+    }
+
+    /// The worn paperdoll graphic library pair from the item type's
+    /// `paperdoll` attribute (`None` means no worn graphic).
+    pub fn item_paperdoll(&self, record: &Record) -> Option<SheetKind> {
+        self.item_type_attr(record, "paperdoll")
+            .and_then(EnumAttrValue::as_str)
+            .and_then(SheetKind::from_paperdoll_name)
+    }
+
+    /// The field holding the item type's doll graphic (`doll_field`).
+    pub fn item_doll_field(&self, record: &Record) -> Option<&str> {
+        self.item_type_attr(record, "doll_field")
+            .and_then(EnumAttrValue::as_str)
+    }
+
+    /// The field holding the item type's gender value (`gender_field`).
+    pub fn item_gender_field(&self, record: &Record) -> Option<&str> {
+        self.item_type_attr(record, "gender_field")
+            .and_then(EnumAttrValue::as_str)
+    }
+
+    /// The worn doll graphic value from the field named by `doll_field`.
+    pub fn item_doll_graphic(&self, record: &Record) -> Option<i64> {
+        let field = self.item_doll_field(record)?;
+        match record.get(field) {
+            Some(Value::Int(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// Whether the item type's gender field selects male (`true`) or female
+    /// (`false`). `None` when the type has no `gender_field` or the field
+    /// value is absent.
+    pub fn item_gender(&self, record: &Record) -> Option<bool> {
+        let field = self.item_gender_field(record)?;
+        match record.get(field) {
+            Some(Value::Int(value)) => Some(*value != 0),
+            Some(Value::Bool(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The preview panes requested by the item type's `previews` attribute.
+    /// Item types without the attribute show the inventory and ground panes,
+    /// plus the equipment pane when the type has a `paperdoll` library.
+    pub fn item_previews(&self, record: &Record) -> Vec<PreviewPane> {
+        let default_panes = || {
+            let mut panes = vec![PreviewPane::Inventory, PreviewPane::Ground];
+            if self.item_paperdoll(record).is_some() {
+                panes.push(PreviewPane::Equipment);
+            }
+            panes
+        };
+        let Some(value) = self.item_type_attr(record, "previews") else {
+            return default_panes();
+        };
+        let Some(values) = value.as_list() else {
+            return default_panes();
+        };
+        let mut panes = Vec::with_capacity(values.len());
+        for value in values {
+            if let Some(pane) = PreviewPane::parse(value)
+                && !panes.contains(&pane)
+            {
+                panes.push(pane);
+            }
+        }
+        panes
     }
 
     /// Whether the project has unsaved additions, changes or deletions.
@@ -1050,6 +1147,11 @@ impl Project {
             dirty.manifest = true;
         }
         let mut load_notes = Vec::new();
+        for schema in schemas.values() {
+            for warning in &schema.warnings {
+                load_notes.push(warning.to_string());
+            }
+        }
         if migrated_skill_requirements > 0 {
             load_notes.push(format!(
                 "Swapped INT/WIS requirements on {migrated_skill_requirements} skill master record(s) (save to apply)"

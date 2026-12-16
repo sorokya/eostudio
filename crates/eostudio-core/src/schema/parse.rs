@@ -8,14 +8,20 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 
-use super::error::{SchemaError, SchemaErrorKind, SchemaErrors, location};
+use super::error::{
+    SchemaError, SchemaErrorKind, SchemaErrors, SchemaWarning, SchemaWarningKind, location,
+};
 use super::model::{
-    ArrayCount, Attachment, Condition, ConditionValue, DefaultValue, EditorHints, Encoding,
-    EnumDef, Field, FieldCase, FieldRef, FieldType, GroupHints, Header, HeaderItem, HeaderRole,
-    Layout, LayoutItem, LengthPrefix, Role, ScalarEncoding, Schema, StringLength,
+    ArrayCount, Attachment, Condition, ConditionValue, DefaultValue, ENUM_ATTR_NAMES,
+    EQUIP_SLOT_ATTR_VALUES, EditorHints, Encoding, EnumAttrValue, EnumDef, Field, FieldCase,
+    FieldRef, FieldType, GroupHints, Header, HeaderItem, HeaderRole, Layout, LayoutItem,
+    LengthPrefix, PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role, ScalarEncoding, Schema,
+    StringLength,
 };
 
 type RawEnumFlags = IndexMap<String, Spanned<IndexMap<String, Spanned<Vec<Spanned<String>>>>>>;
+type RawEnumAttrs =
+    IndexMap<String, Spanned<IndexMap<String, Spanned<IndexMap<String, Spanned<toml::Value>>>>>>;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +37,8 @@ struct RawSchema {
     enums: IndexMap<String, Spanned<IndexMap<String, Spanned<i64>>>>,
     #[serde(default)]
     enum_flags: RawEnumFlags,
+    #[serde(default)]
+    enum_attrs: RawEnumAttrs,
     #[serde(default)]
     fields: Vec<Spanned<RawField>>,
     #[serde(default)]
@@ -519,6 +527,7 @@ pub(crate) fn parse_schema_with_owner(
         known_tables,
         owner,
         errors: Vec::new(),
+        warnings: Vec::new(),
     };
     let schema = validator.build(raw);
     if validator.errors.is_empty() {
@@ -534,6 +543,7 @@ struct Validator<'a> {
     known_tables: &'a [&'a str],
     owner: Option<&'a Schema>,
     errors: Vec<SchemaError>,
+    warnings: Vec<SchemaWarning>,
 }
 
 struct TypeParts<'a> {
@@ -560,6 +570,17 @@ impl<'a> Validator<'a> {
         });
     }
 
+    fn warning(&mut self, span: Range<usize>, path: impl Into<String>, kind: SchemaWarningKind) {
+        let (line, column) = location(self.source, span.start);
+        self.warnings.push(SchemaWarning {
+            file: self.file.clone(),
+            line: Some(line),
+            column: Some(column),
+            path: path.into(),
+            kind,
+        });
+    }
+
     fn build(&mut self, raw: RawSchema) -> Schema {
         let mut enums = IndexMap::new();
         for (name, spanned_values) in raw.enums {
@@ -572,6 +593,7 @@ impl<'a> Validator<'a> {
                 EnumDef {
                     values,
                     flags: IndexMap::new(),
+                    attrs: IndexMap::new(),
                 },
             );
         }
@@ -606,6 +628,65 @@ impl<'a> Validator<'a> {
                     }
                 }
                 definition.flags.insert(flag_name, members);
+            }
+        }
+        for (enum_name, spanned_labels) in raw.enum_attrs {
+            let enum_span = spanned_labels.span();
+            let Some(definition) = enums.get_mut(&enum_name) else {
+                self.error(
+                    enum_span,
+                    format!("enum_attrs.{enum_name}"),
+                    SchemaErrorKind::UnknownEnum {
+                        name: enum_name.clone(),
+                    },
+                );
+                continue;
+            };
+            for (label, spanned_attrs) in spanned_labels.into_inner() {
+                let label_span = spanned_attrs.span();
+                let label_path = format!("enum_attrs.{enum_name}.{label}");
+                if !definition.values.contains_key(&label) {
+                    self.error(
+                        label_span,
+                        label_path,
+                        SchemaErrorKind::EnumAttrUnknownValue {
+                            enum_name: enum_name.clone(),
+                            value: label,
+                        },
+                    );
+                    continue;
+                }
+                let mut attrs = IndexMap::new();
+                for (attr_name, spanned_value) in spanned_attrs.into_inner() {
+                    let value_span = spanned_value.span();
+                    let value = spanned_value.into_inner();
+                    let path = format!("enum_attrs.{enum_name}.{label}.{attr_name}");
+                    let Some(attr_value) = self.convert_enum_attr(
+                        &enum_name,
+                        &label,
+                        &attr_name,
+                        &value,
+                        value_span.clone(),
+                        &path,
+                    ) else {
+                        continue;
+                    };
+                    if !ENUM_ATTR_NAMES.contains(&attr_name.as_str()) {
+                        self.warning(
+                            value_span,
+                            path,
+                            SchemaWarningKind::UnknownEnumAttr {
+                                enum_name: enum_name.clone(),
+                                value: label.clone(),
+                                attr: attr_name.clone(),
+                            },
+                        );
+                    }
+                    attrs.insert(attr_name, attr_value);
+                }
+                if !attrs.is_empty() {
+                    definition.attrs.insert(label, attrs);
+                }
             }
         }
 
@@ -757,7 +838,105 @@ impl<'a> Validator<'a> {
             fields,
             groups,
             layouts,
+            warnings: std::mem::take(&mut self.warnings),
         }
+    }
+
+    fn convert_enum_attr(
+        &mut self,
+        enum_name: &str,
+        label: &str,
+        attr_name: &str,
+        value: &toml::Value,
+        span: Range<usize>,
+        path: &str,
+    ) -> Option<EnumAttrValue> {
+        let invalid = |validator: &mut Self, message: String| {
+            validator.error(
+                span.clone(),
+                path,
+                SchemaErrorKind::EnumAttrInvalidValue {
+                    enum_name: enum_name.to_owned(),
+                    value: label.to_owned(),
+                    attr: attr_name.to_owned(),
+                    message,
+                },
+            );
+        };
+        let converted = match value {
+            toml::Value::String(text) => EnumAttrValue::String(text.clone()),
+            toml::Value::Integer(number) => EnumAttrValue::Int(*number),
+            toml::Value::Array(items) => {
+                let mut strings = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        toml::Value::String(text) => strings.push(text.clone()),
+                        _ => {
+                            invalid(self, "list values must be strings".to_owned());
+                            return None;
+                        }
+                    }
+                }
+                EnumAttrValue::List(strings)
+            }
+            other => {
+                invalid(
+                    self,
+                    format!(
+                        "expected a string, integer or string list, got {}",
+                        other.type_str()
+                    ),
+                );
+                return None;
+            }
+        };
+        match attr_name {
+            "equip_slot" => match &converted {
+                EnumAttrValue::String(text) if EQUIP_SLOT_ATTR_VALUES.contains(&text.as_str()) => {}
+                EnumAttrValue::String(text) => {
+                    invalid(self, format!("unknown equip slot `{text}`"));
+                    return None;
+                }
+                _ => {
+                    invalid(self, "expected a string equip slot name".to_owned());
+                    return None;
+                }
+            },
+            "paperdoll" => match &converted {
+                EnumAttrValue::String(text) if PAPERDOLL_ATTR_VALUES.contains(&text.as_str()) => {}
+                EnumAttrValue::String(text) => {
+                    invalid(self, format!("unknown paperdoll library `{text}`"));
+                    return None;
+                }
+                _ => {
+                    invalid(self, "expected a string paperdoll library name".to_owned());
+                    return None;
+                }
+            },
+            "doll_field" | "gender_field" => match &converted {
+                EnumAttrValue::String(text) if !text.is_empty() => {}
+                _ => {
+                    invalid(self, "expected a non-empty field name string".to_owned());
+                    return None;
+                }
+            },
+            "previews" => match &converted {
+                EnumAttrValue::List(values) => {
+                    for value in values {
+                        if !PREVIEW_ATTR_VALUES.contains(&value.as_str()) {
+                            invalid(self, format!("unknown preview pane `{value}`"));
+                            return None;
+                        }
+                    }
+                }
+                _ => {
+                    invalid(self, "expected a list of preview pane names".to_owned());
+                    return None;
+                }
+            },
+            _ => {}
+        }
+        Some(converted)
     }
 
     fn build_fields(

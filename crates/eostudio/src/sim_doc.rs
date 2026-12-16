@@ -7,7 +7,7 @@
 //! the session and are prefilled from the project tree's "Simulate combat…".
 
 use bevel::{Align, Anchors, Bevel, Canvas, DockHost, DockPanel, Handle, Panel, ScrollBox, Ui};
-use eostudio_core::combat::{ClassInfo, ItemStats, NpcStats};
+use eostudio_core::combat::{ClassInfo, NpcStats};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 
@@ -16,7 +16,6 @@ use crate::documents::DocKey;
 use crate::msg::{Msg, SimMsg};
 use crate::sim_panel::{
     self, SimMode, SimPanel, SimState, mid_level_npc, refresh_sim_panel, run_sim_panel,
-    slot_for_item_type,
 };
 
 /// Widgets and layout size for one open Combat Simulator document.
@@ -131,8 +130,7 @@ impl App {
                 else {
                     return;
                 };
-                let stats = ItemStats::from_record(&project, Some(key.clone()), record);
-                if let Some(slot) = slot_for_item_type(stats.item_type) {
+                if let Some(slot) = project.item_equip_slot(record) {
                     state.equipment.insert(slot, Some(key.clone()));
                 }
                 state.mode = SimMode::PlayerMeleeNpc;

@@ -100,20 +100,20 @@ impl EquipSlot {
         Self::Bracer2,
     ];
 
-    pub fn item_type(self) -> i32 {
+    pub fn kind(self) -> EquipSlotKind {
         match self {
-            Self::Boots => 14,
-            Self::Accessory => 16,
-            Self::Gloves => 15,
-            Self::Armor => 12,
-            Self::Belt => 17,
-            Self::Necklace => 18,
-            Self::Hat => 13,
-            Self::Shield => 11,
-            Self::Weapon => 10,
-            Self::Ring1 | Self::Ring2 => 19,
-            Self::Armlet1 | Self::Armlet2 => 20,
-            Self::Bracer1 | Self::Bracer2 => 21,
+            Self::Boots => EquipSlotKind::Boots,
+            Self::Accessory => EquipSlotKind::Accessory,
+            Self::Gloves => EquipSlotKind::Gloves,
+            Self::Armor => EquipSlotKind::Armor,
+            Self::Belt => EquipSlotKind::Belt,
+            Self::Necklace => EquipSlotKind::Necklace,
+            Self::Hat => EquipSlotKind::Hat,
+            Self::Shield => EquipSlotKind::Shield,
+            Self::Weapon => EquipSlotKind::Weapon,
+            Self::Ring1 | Self::Ring2 => EquipSlotKind::Ring,
+            Self::Armlet1 | Self::Armlet2 => EquipSlotKind::Armlet,
+            Self::Bracer1 | Self::Bracer2 => EquipSlotKind::Bracer,
         }
     }
 
@@ -158,31 +158,98 @@ impl EquipSlot {
     }
 }
 
-fn next_free_slot(slot_type: i32, used: &[EquipSlot]) -> Option<EquipSlot> {
-    let candidates: &[EquipSlot] = match slot_type {
-        10 => &[EquipSlot::Weapon],
-        11 => &[EquipSlot::Shield],
-        12 => &[EquipSlot::Armor],
-        13 => &[EquipSlot::Hat],
-        14 => &[EquipSlot::Boots],
-        15 => &[EquipSlot::Gloves],
-        16 => &[EquipSlot::Accessory],
-        17 => &[EquipSlot::Belt],
-        18 => &[EquipSlot::Necklace],
-        19 => &[EquipSlot::Ring1, EquipSlot::Ring2],
-        20 => &[EquipSlot::Armlet1, EquipSlot::Armlet2],
-        21 => &[EquipSlot::Bracer1, EquipSlot::Bracer2],
-        _ => return None,
-    };
-    candidates.iter().copied().find(|slot| !used.contains(slot))
+/// One equipment slot family from the schema's `equip_slot` attribute
+/// (`weapon`, `shield`, ..., `ring`, `armlet`, `bracer`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EquipSlotKind {
+    Boots,
+    Accessory,
+    Gloves,
+    Armor,
+    Belt,
+    Necklace,
+    Hat,
+    Shield,
+    Weapon,
+    Ring,
+    Armlet,
+    Bracer,
 }
 
-/// Equips a list of items into the first matching free slots.
+impl EquipSlotKind {
+    /// Parses an `equip_slot` enum attribute value.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "weapon" => Some(Self::Weapon),
+            "shield" => Some(Self::Shield),
+            "armor" => Some(Self::Armor),
+            "hat" => Some(Self::Hat),
+            "boots" => Some(Self::Boots),
+            "gloves" => Some(Self::Gloves),
+            "accessory" => Some(Self::Accessory),
+            "belt" => Some(Self::Belt),
+            "necklace" => Some(Self::Necklace),
+            "ring" => Some(Self::Ring),
+            "armlet" => Some(Self::Armlet),
+            "bracer" => Some(Self::Bracer),
+            _ => None,
+        }
+    }
+
+    /// The canonical `equip_slot` attribute spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Weapon => "weapon",
+            Self::Shield => "shield",
+            Self::Armor => "armor",
+            Self::Hat => "hat",
+            Self::Boots => "boots",
+            Self::Gloves => "gloves",
+            Self::Accessory => "accessory",
+            Self::Belt => "belt",
+            Self::Necklace => "necklace",
+            Self::Ring => "ring",
+            Self::Armlet => "armlet",
+            Self::Bracer => "bracer",
+        }
+    }
+
+    /// The concrete equipment slots this kind can occupy (two for ring,
+    /// armlet and bracer).
+    pub fn candidates(self) -> &'static [EquipSlot] {
+        match self {
+            Self::Weapon => &[EquipSlot::Weapon],
+            Self::Shield => &[EquipSlot::Shield],
+            Self::Armor => &[EquipSlot::Armor],
+            Self::Hat => &[EquipSlot::Hat],
+            Self::Boots => &[EquipSlot::Boots],
+            Self::Gloves => &[EquipSlot::Gloves],
+            Self::Accessory => &[EquipSlot::Accessory],
+            Self::Belt => &[EquipSlot::Belt],
+            Self::Necklace => &[EquipSlot::Necklace],
+            Self::Ring => &[EquipSlot::Ring1, EquipSlot::Ring2],
+            Self::Armlet => &[EquipSlot::Armlet1, EquipSlot::Armlet2],
+            Self::Bracer => &[EquipSlot::Bracer1, EquipSlot::Bracer2],
+        }
+    }
+}
+
+fn next_free_slot(kind: EquipSlotKind, used: &[EquipSlot]) -> Option<EquipSlot> {
+    kind.candidates()
+        .iter()
+        .copied()
+        .find(|slot| !used.contains(slot))
+}
+
+/// Equips a list of items into the first matching free slots. The slot comes
+/// from each item's schema `equip_slot` attribute.
 pub fn assign_slots(items: &[ItemStats]) -> Vec<(EquipSlot, ItemStats)> {
     let mut used = Vec::new();
     let mut out = Vec::new();
     for item in items {
-        if let Some(slot) = next_free_slot(item.item_type, &used) {
+        if let Some(kind) = item.equip_slot
+            && let Some(slot) = next_free_slot(kind, &used)
+        {
             used.push(slot);
             out.push((slot, item.clone()));
         }
@@ -196,6 +263,8 @@ pub struct ItemStats {
     pub key: Option<Key>,
     pub name: String,
     pub item_type: i32,
+    /// Equipment slot from the item type's schema `equip_slot` attribute.
+    pub equip_slot: Option<EquipSlotKind>,
     pub subtype: i32,
     pub hp: i32,
     pub tp: i32,
@@ -221,6 +290,7 @@ impl ItemStats {
             key,
             name: record_string(record, "name"),
             item_type: enum_int("type", "ItemType"),
+            equip_slot: project.item_equip_slot_kind(record),
             subtype: enum_int("subtype", "ItemSubtype"),
             hp: record_int(record, "hp"),
             tp: record_int(record, "tp"),
@@ -1707,6 +1777,7 @@ mod tests {
             key: None,
             name: "Short Sword".to_owned(),
             item_type: 10,
+            equip_slot: Some(EquipSlotKind::Weapon),
             subtype: 0,
             min_damage: 5,
             max_damage: 10,

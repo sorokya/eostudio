@@ -4828,75 +4828,12 @@ fn enable_binding(ui: &mut Ui<Msg>, binding: &FieldBinding, enabled: bool) {
     }
 }
 
-fn item_doll_slot_for_record(
-    record: &Record,
-    schema: Option<&Schema>,
-) -> Option<eostudio_render::EquipSlot> {
-    let schema = schema?;
-    let slot_field = schema
-        .fields
-        .iter()
-        .find(|field| field.role(&Role::EquipSlot) || field.role(&Role::ItemType))?;
-    match record.get(&slot_field.name)? {
-        Value::Enum(name) => eostudio_render::EquipSlot::from_item_type(name),
-        _ => None,
-    }
-}
-
-/// Paperdoll library kind for an item record (`None` for non-actor types).
-pub(crate) fn item_doll_kind(
-    record: &Record,
-    schema: Option<&Schema>,
-) -> Option<eostudio_core::gfx_lib::SheetKind> {
-    use eostudio_core::gfx_lib::SheetKind;
-    use eostudio_render::EquipSlot;
-    Some(match item_doll_slot_for_record(record, schema)? {
-        EquipSlot::Weapon => SheetKind::Weapon,
-        EquipSlot::Shield => SheetKind::Shield,
-        EquipSlot::Armor => SheetKind::Armor,
-        EquipSlot::Hat => SheetKind::Hat,
-        EquipSlot::Boots => SheetKind::Boots,
-    })
-}
-
-/// Whether an armor item's gender field selects male (true) or female (false).
-/// Non-armor equipment has no gender and returns `None`.
-pub(crate) fn item_gender_male(record: &Record, schema: &Schema) -> Option<bool> {
-    use eostudio_core::gfx_lib::SheetKind;
-    if item_doll_kind(record, Some(schema)) != Some(SheetKind::Armor) {
-        return None;
-    }
-    let field = schema
-        .fields
-        .iter()
-        .find(|field| {
-            let presentation = field.presentation_for(record);
-            presentation.label.as_deref() == Some("Gender")
-                || (field.name == "spec2" && !presentation.labels.is_empty())
-        })
-        .or_else(|| schema.field("spec2"))?;
-    let Value::Int(value) = record.get(&field.name)? else {
-        return None;
-    };
-    let presentation = field.presentation_for(record);
-    let labels = if presentation.labels.is_empty() {
-        field.hints.labels.clone()
-    } else {
-        presentation.labels
-    };
-    if *value >= 0 && (*value as usize) < labels.len() {
-        return Some(labels[*value as usize].eq_ignore_ascii_case("Male"));
-    }
-    Some(*value != 0)
-}
-
-/// The male/gender-matched paperdoll library used for an item field's single
-/// inline thumbnail (male for equipment with no gender, own gender for armor).
-pub(crate) fn item_doll_thumbnail_file(record: &Record, schema: &Schema) -> Option<String> {
-    use eostudio_core::gfx_lib::SheetKind;
-    let kind = item_doll_kind(record, Some(schema))?;
-    let male = if kind == SheetKind::Armor {
-        item_gender_male(record, schema).unwrap_or(false)
+/// The paperdoll library pair used for an item field's inline doll thumbnail:
+/// the item's own gender when the type has a `gender_field`, otherwise male.
+pub(crate) fn item_doll_thumbnail_file(record: &Record, project: &Project) -> Option<String> {
+    let kind = project.item_paperdoll(record)?;
+    let male = if project.item_gender_field(record).is_some() {
+        project.item_gender(record).unwrap_or(false)
     } else {
         true
     };
@@ -4939,7 +4876,6 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         .and_then(|records| records.get(&editor.target.key))
         .cloned()
         .unwrap_or_default();
-    let target_schema = project.schema(&editor.target.table).cloned();
 
     let mut cells: Vec<ScalarCell> = editor.header_layout.cells.clone();
     for tab in &editor.tab_layouts {
@@ -4984,13 +4920,10 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         );
         let gfx_binding = editor.gfx_fields.get(&cell.path);
         let gfx_is_doll = gfx_binding.is_some_and(|gfx| gfx.doll);
-        let item_slot = if editor.target.table == "items" {
-            item_doll_slot_for_record(&record, target_schema.as_ref())
-        } else {
-            None
-        };
+        let has_paperdoll =
+            editor.target.table == "items" && project.item_paperdoll(&record).is_some();
         let gfx_visible =
-            cell.picker.is_some() && active_is_numeric && (!gfx_is_doll || item_slot.is_some());
+            cell.picker.is_some() && active_is_numeric && (!gfx_is_doll || has_paperdoll);
 
         set_scalar_variants_hint(ui, &cell.variants, &help);
         ui[cell.label].set_caption(format!("{label}:"));
@@ -5451,7 +5384,6 @@ fn refresh_gfx_fields(
     only: Option<&FieldPath>,
 ) {
     let fallback = table_icon(&editor.target.table);
-    let schema = project.schema(&editor.target.table);
     let record = project
         .tables
         .get(&editor.target.table)
@@ -5465,9 +5397,7 @@ fn refresh_gfx_fields(
             _ => 0,
         };
         let doll_file = if gfx.doll {
-            record
-                .zip(schema)
-                .and_then(|(record, schema)| item_doll_thumbnail_file(record, schema))
+            record.and_then(|record| item_doll_thumbnail_file(record, project))
         } else {
             Some(gfx.gfx_file.clone())
         };
