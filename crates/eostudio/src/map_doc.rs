@@ -349,11 +349,38 @@ impl MapDocument {
         )
     }
 
+    /// Tile currently under the pointer in this document.
+    #[allow(dead_code)]
+    pub fn hovered_tile(&self) -> Option<(i32, i32)> {
+        self.hover_tile
+    }
+
     /// Tile under a viewport-relative screen point.
+    #[allow(dead_code)]
     pub fn tile_at_point(&self, point: (i32, i32)) -> (i32, i32) {
         let zoom = f64::from(self.zoom.max(1));
         let view_x = self.camera.0 + f64::from(point.0) * 100.0 / zoom;
         let view_y = self.camera.1 + f64::from(point.1) * 100.0 / zoom;
+        view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
+    }
+
+    /// Tile under a viewport-relative screen point, preferring the leaf of a
+    /// stacked spawn/item when the pointer is on it. Leaf hit-testing returns
+    /// the shared centre tile so tooltips and the stack chooser target that
+    /// tile.
+    fn stack_hit_tile(
+        &self,
+        map: &ProjectMap,
+        project: &Project,
+        source: &AppBitmapSource,
+        point: (i32, i32),
+    ) -> (i32, i32) {
+        let zoom = f64::from(self.zoom.max(1));
+        let view_x = self.camera.0 + f64::from(point.0) * 100.0 / zoom;
+        let view_y = self.camera.1 + f64::from(point.1) * 100.0 / zoom;
+        if let Some(tile) = leaf_stack_tile_at(self, map, project, source, (view_x, view_y)) {
+            return tile;
+        }
         view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
     }
 
@@ -395,6 +422,8 @@ impl MapDocument {
             show_specs: self.show_specs,
             show_iso_grid: self.show_iso_grid,
             cursor_tile: self.hover_tile,
+            show_npcs: self.show_npcs,
+            show_items: self.show_items,
         }
     }
 
@@ -731,6 +760,113 @@ pub fn activation_at(project: &Project, map: &ProjectMap, tile: (i32, i32)) -> O
         .into_iter()
         .next()
         .map(|entry| entry.target)
+}
+
+fn sprite_contains(source: &AppBitmapSource, point: (f64, f64), sprite: &Sprite) -> Option<f64> {
+    let (width, height) = source.size(sprite.src)?;
+    let left = f64::from(sprite.dst.0);
+    let top = f64::from(sprite.dst.1);
+    let right = left + f64::from(width);
+    let bottom = top + f64::from(height);
+    if point.0 >= left - 1.0
+        && point.0 < right + 1.0
+        && point.1 >= top - 1.0
+        && point.1 < bottom + 1.0
+    {
+        let cx = (left + right) / 2.0;
+        let cy = (top + bottom) / 2.0;
+        Some((point.0 - cx).powi(2) + (point.1 - cy).powi(2))
+    } else {
+        None
+    }
+}
+
+fn leaf_stack_tile_at(
+    doc: &MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    point: (f64, f64),
+) -> Option<(i32, i32)> {
+    let mut spawn_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    if doc.show_npcs {
+        for (index, spawn) in map.npcs.iter().enumerate() {
+            spawn_tiles
+                .entry((spawn.x, spawn.y))
+                .or_default()
+                .push(index);
+        }
+    }
+    let mut item_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    if doc.show_items {
+        for (index, item) in map.items.iter().enumerate() {
+            item_tiles.entry((item.x, item.y)).or_default().push(index);
+        }
+    }
+    let mut tiles: BTreeMap<(i32, i32), ()> = BTreeMap::new();
+    for tile in spawn_tiles.keys().chain(item_tiles.keys()) {
+        tiles.insert(*tile, ());
+    }
+    let mut best: Option<(f64, (i32, i32))> = None;
+    for tile in tiles.keys() {
+        let spawn_indices = spawn_tiles.get(tile).map_or(&[][..], Vec::as_slice);
+        let item_indices = item_tiles.get(tile).map_or(&[][..], Vec::as_slice);
+        let spawn_count = spawn_indices.len();
+        let total = spawn_count + item_indices.len();
+        if total <= 1 {
+            continue;
+        }
+        let origin = tile_to_view((0, 0), *tile);
+        for position in 0..total {
+            let offset = stack_offset(position, total);
+            let shifted = (origin.0 + offset.0, origin.1 + offset.1);
+            let sprites = if position >= spawn_count {
+                let Some(item) = item_indices
+                    .get(position - spawn_count)
+                    .and_then(|index| map.items.get(*index))
+                else {
+                    continue;
+                };
+                let Some((graphic, is_gold)) = item_graphic_from_ref(project, &item.item) else {
+                    continue;
+                };
+                ground_item_sprites(
+                    source,
+                    graphic,
+                    i64::from(item.amount.max(1)),
+                    is_gold,
+                    shifted,
+                )
+            } else {
+                let Some(spawn) = spawn_indices
+                    .get(position)
+                    .and_then(|index| map.npcs.get(*index))
+                else {
+                    continue;
+                };
+                let Some(graphic) = npc_graphic_from_ref(project, &spawn.npc) else {
+                    continue;
+                };
+                npc_sprites(
+                    graphic,
+                    Direction::Down,
+                    NpcAction::Stand,
+                    0,
+                    shifted,
+                    None,
+                    source,
+                )
+            };
+            for sprite in &sprites {
+                if let Some(distance) = sprite_contains(source, point, sprite)
+                    && best.as_ref().is_none_or(|(old, _)| distance < *old)
+                {
+                    best = Some((distance, *tile));
+                }
+            }
+        }
+    }
+    best.map(|(_, tile)| tile)
 }
 
 struct MapSceneHooks<'a> {
@@ -1073,7 +1209,9 @@ fn update_hover(
     project: &Project,
     source: &AppBitmapSource,
 ) {
-    let tile = doc.last_pointer.map(|(x, y)| doc.tile_at_point((x, y)));
+    let tile = doc
+        .last_pointer
+        .map(|point| doc.stack_hit_tile(map, project, source, point));
     let tile_changed = doc.hover_tile != tile;
     doc.hover_tile = tile;
     if tile_changed {
@@ -1744,7 +1882,7 @@ pub fn handle_mouse(
             doc.drag = None;
             doc.last_pointer = Some(point);
             update_hover(ui, doc, map, project, source);
-            return Some(doc.tile_at_point(point));
+            return Some(doc.stack_hit_tile(map, project, source, point));
         }
         MouseKind::Down(MouseButton::Left) | MouseKind::Down(MouseButton::Middle) => {
             doc.drag = Some(DragState {
@@ -1754,7 +1892,7 @@ pub fn handle_mouse(
             });
             doc.last_pointer = Some(point);
             if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
-                doc.selected_tile = Some(doc.tile_at_point(point));
+                doc.selected_tile = Some(doc.stack_hit_tile(map, project, source, point));
             }
             update_hover(ui, doc, map, project, source);
         }
