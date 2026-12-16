@@ -21,7 +21,7 @@ use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::gfx_usage;
 use eostudio_core::project::Project;
 use eostudio_render::effects::{
-    EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites, inventory_icon,
+    EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites,
 };
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Direction, Equipment,
@@ -222,6 +222,85 @@ pub fn entry_interface_preview(
 ) -> Option<Image> {
     let image = entry_keyed_image(source, file, entry)?;
     Some(scale_rgba_to_fit(&image, width, height, [0, 0, 0, 255]))
+}
+
+/// Whether `entry` is standalone artwork rather than a sprite of its
+/// library's kind, so it should be shown as a plain bitmap on the black
+/// backdrop instead of stretched over the isometric stage.
+///
+/// Besides the interface libraries (`gfx001`/`gfx002`), map layer libraries
+/// address sprites by resource `graphic + 100` with graphic >= 1
+/// (`Gfx_maptiles.cpp:66`, `docs/rendering/map.md` §1.1), so resources below
+/// 101 — the copyright bitmap at resource 1, and the `gfx003` item-slot
+/// pillow at 100 — are not map sprites. A resource whose dimensions cannot
+/// be a sprite of its layer kind (for example a 236×130 bitmap in the 64×32
+/// tile library) is also shown plain.
+pub fn entry_is_plain_bitmap(source: &AppBitmapSource, file: &str, entry: &GfxEntry) -> bool {
+    if gfx_lib::is_interface_library(file) {
+        return true;
+    }
+    if gfx_usage::library_map_layers(file).is_none() {
+        return false;
+    }
+    let Some(resource) = entry.primary_resource(file) else {
+        return true;
+    };
+    if resource < 101 {
+        return true;
+    }
+    let Some(gfx) = gfx_lib::library_number(file).and_then(|n| u16::try_from(n).ok()) else {
+        return true;
+    };
+    let Some((width, height)) = source.size(BitmapRef::new(gfx, resource)) else {
+        return true;
+    };
+    !is_map_layer_sprite(file, width, height)
+}
+
+fn is_map_layer_sprite(file: &str, width: u32, height: u32) -> bool {
+    if width == 0 || height == 0 {
+        return false;
+    }
+    match file {
+        // Ground/top tiles are 64×32 bitmaps, or 4-frame strips of 64×32
+        // frames (`Gfx_tile.cpp:33-53`, `docs/rendering/map.md` §6.1). The
+        // client art has a few 63/65 px tiles, so allow a small margin.
+        "gfx003" => {
+            height == 32
+                && ((60..=100).contains(&width)
+                    || (width > 250
+                        && width.is_multiple_of(4)
+                        && (60..=100).contains(&(width / 4))))
+        }
+        // Walls are 32 px wide frames, either single bitmaps or a 4-frame
+        // sheet split at width > 120 (`Gfx_wall.cpp:33-53`).
+        "gfx006" => {
+            (20..=80).contains(&width)
+                || (width > 120 && width.is_multiple_of(4) && (20..=80).contains(&(width / 4)))
+        }
+        // Roof/top tiles are 64 px wide (`docs/rendering/map.md` §3.6).
+        "gfx007" => width == 64 && (8..=64).contains(&height),
+        // Objects, masks and shadows vary in size, but a bitmap larger than
+        // half a tile viewport is not a map sprite/overlay of that layer.
+        _ => width <= 512 && height <= 512,
+    }
+}
+
+/// Full-size preview of a standalone/plain bitmap on an opaque black canvas
+/// of `width`×`height`, scaled to fit with nearest-neighbour sampling. Unlike
+/// [`entry_interface_preview`] no colour key or crop is applied: the source
+/// bitmap is drawn as stored on the black backdrop.
+pub fn entry_plain_preview(
+    source: &AppBitmapSource,
+    file: &str,
+    entry: &GfxEntry,
+    width: u32,
+    height: u32,
+) -> Option<Image> {
+    let resource = entry.primary_resource(file)?;
+    let gfx = u16::try_from(gfx_lib::library_number(file)?).ok()?;
+    let raw = source.pixels(BitmapRef::new(gfx, resource))?;
+    Some(scale_rgba_to_fit(&raw, width, height, [0, 0, 0, 255]))
 }
 
 /// A keyed paperdoll layer frame at native resolution: the first resource in
@@ -687,28 +766,12 @@ pub fn entry_preview_scene(
             }
         }
         gfx_lib::LibraryLayout::Sheets(SheetKind::MapItem) => {
-            let mut scene = Scene::new();
-            // Inventory icon on the left, ground graphic on a tile on the right.
-            if let Some(icon) = inventory_icon(i64::from(entry.id))
-                && let Some((w, h)) = source.size(icon.0)
-            {
-                scene.sprites.push(Sprite {
-                    src: icon.0,
-                    src_rect: icon.1,
-                    dst: (36 - w as i32 / 2, 48 - h as i32 / 2),
-                    flip_x: false,
-                    blend: eostudio_render::Blend::Keyed,
-                });
-            }
-            let tile_anchor = (150, 48);
-            scene.sprites.extend(ground_item_sprites(
-                source,
-                i64::from(entry.id),
-                1,
-                false,
-                tile_anchor,
-            ));
-            Some(scene)
+            // Draw the ground item centred on the isometric stage tile, the
+            // same way the item editor's Ground preview does (`TMainForm.cpp:
+            // 1679-1688`, `docs/rendering/effects.md` §1.3).
+            let stage = build_iso_stage(source, iso_ground, 220, 200);
+            let sprites = ground_item_sprites(source, i64::from(entry.id), 1, false, stage.anchor);
+            Some(iso_stage::with_sprites(stage, sprites))
         }
         gfx_lib::LibraryLayout::Sheets(SheetKind::Effect) => {
             let stage = build_iso_stage(source, iso_ground, 220, 200);

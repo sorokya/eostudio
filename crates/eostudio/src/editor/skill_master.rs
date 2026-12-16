@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use bevel::{
     BorderStyle, Button, FormId, Grid, GridColumn, Handle, Image, Label, ModalResult, PickList,
-    PickRow, Point, SpinEdit, Ui,
+    PickRow, SpinEdit, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
@@ -150,7 +150,7 @@ fn skill_list_columns(item_fields: &[Field]) -> Vec<GridColumnSpec> {
     if let Some(field) = by_name("level_requirement") {
         columns.push(GridColumnSpec {
             field: Some(field.clone()),
-            label: "Level".to_owned(),
+            label: "Lvl".to_owned(),
             ty: field.ty.clone(),
             reference: false,
             ref_table: None,
@@ -187,7 +187,7 @@ fn skill_list_columns(item_fields: &[Field]) -> Vec<GridColumnSpec> {
     });
     columns.push(GridColumnSpec {
         field: None,
-        label: "Prereq.".to_owned(),
+        label: "Req.".to_owned(),
         ty: FieldType::Int { min: 0, max: 4 },
         reference: false,
         ref_table: None,
@@ -475,6 +475,52 @@ fn hidden_detail_field(field: &Field) -> bool {
     field.reserved || field.role(&Role::Id)
 }
 
+/// Sizes the six skills columns from their header captions and cell text
+/// (including the reference icon and drop button), then gives the Spell
+/// column all remaining width so no header clips at narrow window sizes.
+fn fit_skill_columns(ui: &mut Ui<Msg>, grid: Handle<Grid<Msg>>, grid_width: i32) {
+    if ui[grid].columns().len() != 6 {
+        return;
+    }
+    let captions: Vec<String> = ui[grid]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    let rows = ui[grid].rows();
+    let mut widths = [0i32; 6];
+    for (col, caption) in captions.iter().enumerate() {
+        // Header text is inset 6 px left and 7 px right in the theme; add 1
+        // px so the ellipsize measurement never drops a trailing glyph.
+        let header_width = ui.text_size(caption, false).width + 14;
+        let mut cell_width = 0;
+        for row in 0..rows {
+            let text = ui[grid].cell(row, col);
+            if text.is_empty() {
+                continue;
+            }
+            // Cells have 4 px padding each side; reference columns also
+            // reserve 16+4 px for the icon and 17 px for the app-edit drop
+            // button (`bevel/src/widgets/grid.rs` CELL_PADDING, IMAGE_GAP,
+            // DROP_BUTTON_WIDTH).
+            let decoration = if matches!(col, 0 | 2) { 8 + 20 + 17 } else { 8 };
+            cell_width = cell_width.max(ui.text_size(&text, false).width + decoration);
+        }
+        widths[col] = header_width.max(cell_width);
+    }
+    let border = ui.theme_metrics().field_border.max(0) * 2;
+    let usable = (grid_width - border).max(160);
+    let fixed: i32 = widths[1..].iter().sum();
+    if fixed + 44 <= usable {
+        widths[0] = usable - fixed;
+    }
+    for (col, width) in widths.into_iter().enumerate() {
+        if ui[grid].columns()[col].get_width() != width {
+            ui[grid].set_column_width(col, width);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn layout_detail_cell(
     ui: &mut Ui<Msg>,
@@ -546,8 +592,10 @@ pub(crate) fn layout(
     };
     let body_top = 4;
     let column_gap = 12;
-    let left_width = ((available_width - column_gap) * 58 / 100).max(280);
-    let right_width = (available_width - left_width - column_gap).max(220);
+    // Keep the detail pane at least 240 px wide (its three-column stat
+    // rows) and give the skills list the remaining width.
+    let right_width = ((available_width - column_gap) * 36 / 100).max(240);
+    let left_width = (available_width - right_width - column_gap).max(280);
     let body_height = (max_tab_height - body_top - footer_height - 8).max(100);
     let footer_y = body_top + body_height + 4;
     let container_height = footer_y + footer_height + record::TAB_BOTTOM;
@@ -574,19 +622,7 @@ pub(crate) fn layout(
         grid_width,
         grid_height,
     );
-    if ui[list_grid].columns().len() == 6 {
-        let usable = (grid_width - 16).max(160);
-        let widths: [i32; 6] = if grid_width >= 380 {
-            let fixed = 48 + 74 + 50 + 84 + 64;
-            [(usable - fixed).max(86), 48, 74, 50, 84, 64]
-        } else {
-            let fixed = 42 + 64 + 46 + 76 + 56;
-            [(usable - fixed).max(64), 42, 64, 46, 76, 56]
-        };
-        for (col, width) in widths.into_iter().enumerate() {
-            ui[list_grid].set_column_width(col, width);
-        }
-    }
+    fit_skill_columns(ui, list_grid, grid_width);
     for (index, button) in list_buttons.iter().enumerate() {
         ui[*button].set_bounds(
             DETAIL_LEFT_MARGIN + index as i32 * (LIST_BUTTON_WIDTH + LIST_BUTTON_GAP),
@@ -1084,14 +1120,14 @@ pub(crate) fn open_modal_pick(
         })
         .collect();
     let pick = modal.pick_list;
-    let form = modal.form;
     let button = modal.slot_buttons.get(slot).copied();
     ui[pick].set_rows(rows);
-    if let Some(button) = button
-        && let (Some(rect), Some(origin)) = (ui.widget_rect(button), ui.form_client_origin(form))
-    {
-        let anchor = rect.translate(Point::new(-origin.x, -origin.y));
-        ui.open_pick_list(pick, anchor);
+    if let Some(button) = button {
+        // Anchor the popup directly to the slot button in the modal's own
+        // client coordinates. `widget_rect` is window-relative while the
+        // modal's window sits at a non-zero desktop origin, so subtracting
+        // `form_client_origin` placed the list at the main window's top-left.
+        ui.open_pick_list_below(pick, button);
     }
 }
 

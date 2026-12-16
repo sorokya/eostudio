@@ -283,7 +283,11 @@ pub fn build_gfx_document(
     let kind = GfxDocKind::for_library(file);
     let iso_ground = (matches!(
         kind,
-        GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies | GfxDocKind::Effect
+        GfxDocKind::Npc
+            | GfxDocKind::Paperdoll(_)
+            | GfxDocKind::Bodies
+            | GfxDocKind::Effect
+            | GfxDocKind::MapItem
     ) || gfx_usage::library_map_layers(file).is_some())
     .then(|| iso_stage::ground_tile(project, source))
     .flatten();
@@ -1138,18 +1142,32 @@ pub fn refresh_document(
         sync_usage_links(ui, document, project, entry_index, thumbs);
     }
 
-    // Interface libraries are standalone artwork drawn unkeyed on an opaque
-    // black background, not scenes with black as transparency.
+    // Interface artwork and other non-sprite resources (for example the
+    // copyright bitmap at resource 1 in the map layer libraries) are plain
+    // bitmaps on an opaque black backdrop, not scenes with black as
+    // transparency.
     let interface = gfx_lib::is_interface_library(&document.file);
+    let plain = interface || gfx_preview::entry_is_plain_bitmap(source, &document.file, &entry);
     if let Some(image_view) = document.image_preview {
-        if interface {
-            ui[image_view].set_image(gfx_preview::entry_interface_preview(
-                source,
-                &document.file,
-                &entry,
-                GFX_PREVIEW_SIZE.0 as u32,
-                GFX_PREVIEW_SIZE.1 as u32,
-            ));
+        if plain {
+            let image = if interface {
+                gfx_preview::entry_interface_preview(
+                    source,
+                    &document.file,
+                    &entry,
+                    GFX_PREVIEW_SIZE.0 as u32,
+                    GFX_PREVIEW_SIZE.1 as u32,
+                )
+            } else {
+                gfx_preview::entry_plain_preview(
+                    source,
+                    &document.file,
+                    &entry,
+                    GFX_PREVIEW_SIZE.0 as u32,
+                    GFX_PREVIEW_SIZE.1 as u32,
+                )
+            };
+            ui[image_view].set_image(image);
             if !ui[image_view].is_visible() {
                 ui[image_view].set_visible(true);
             }

@@ -209,6 +209,10 @@ pub struct SimPanel {
     pub histogram_canvas: Handle<Canvas<Msg>>,
     pub histogram_w: i32,
     pub histogram_h: i32,
+    /// Last size passed to `layout_sim_document`, so switching modes can
+    /// reflow the results area without waiting for a resize.
+    pub layout_width: i32,
+    pub layout_height: i32,
     pub sim_error_label: Handle<Label>,
     pub comparison_label: Handle<Label>,
     pub attacker_class: Option<Key>,
@@ -436,7 +440,7 @@ pub fn auto_base_stats(level: i32, class: &ClassInfo) -> Stats {
 }
 
 /// Builds the inline simulator panel as a `GroupBox` child of `parent`.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn build_sim_panel<P: Container + 'static>(
     ui: &mut Ui<Msg>,
     parent: Handle<P>,
@@ -819,6 +823,8 @@ fn add_sim_widgets(
         histogram_canvas,
         histogram_w: HIST_W,
         histogram_h: HIST_H,
+        layout_width: 780,
+        layout_height: 560,
         sim_error_label,
         comparison_label,
         attacker_class: state.attacker_class,
@@ -855,6 +861,8 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
 
     let avail_w = width.max(340);
     let avail_h = height.max(240);
+    panel.layout_width = avail_w;
+    panel.layout_height = avail_h;
     let inner_w = (avail_w - 2 * MARGIN).max(300);
     let inner_h = (avail_h - TOP_MARGIN - MARGIN).max(160);
     let two_cols = inner_w >= 560;
@@ -982,8 +990,11 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
     ui[panel.results_label].set_bounds(MARGIN, results_top, inner_w, HEADER_H);
     let content_y = results_top + HEADER_STEP + 4;
     let viewport_bottom = TOP_MARGIN + inner_h;
-    let two_results = inner_w >= 520;
-    let results_h = if two_results {
+    // Heal mode has no attack histogram, so the results grid takes the full
+    // width and height instead of leaving an empty plot beside it.
+    let show_histogram = panel.mode != SimMode::Heal;
+    let two_results = show_histogram && inner_w >= 520;
+    let results_h = if two_results || !show_histogram {
         (viewport_bottom - content_y).max(MIN_RESULTS_H)
     } else {
         MIN_RESULTS_H
@@ -1037,11 +1048,12 @@ pub fn layout_sim_document(ui: &mut Ui<Msg>, panel: &mut SimPanel, width: i32, h
         inner_w
     };
     ui[panel.histogram_canvas].set_bounds(hist_x, hist_y, hist_w, results_h);
+    ui[panel.histogram_canvas].set_visible(show_histogram);
     panel.histogram_w = hist_w;
     panel.histogram_h = results_h;
 
     let needed_h = content_y
-        + if two_results {
+        + if two_results || !show_histogram {
             MIN_RESULTS_H
         } else {
             2 * MIN_RESULTS_H + GAP
@@ -1178,6 +1190,10 @@ fn refresh_sim_result(ui: &mut Ui<Msg>, panel: &SimPanel) {
         ui[panel.comparison_label].set_visible(false);
     }
 
+    let show_histogram = panel.mode != SimMode::Heal;
+    if ui[panel.histogram_canvas].is_visible() != show_histogram {
+        ui[panel.histogram_canvas].set_visible(show_histogram);
+    }
     if let Some(heal) = &panel.last_heal {
         let rows = vec![
             vec![
@@ -1193,25 +1209,22 @@ fn refresh_sim_result(ui: &mut Ui<Msg>, panel: &SimPanel) {
             vec!["Target".to_owned(), "Player (half HP)".to_owned()],
         ];
         ui[panel.result_grid].set_cells(rows);
-        draw_histogram(
-            ui,
-            panel.histogram_canvas,
-            panel.histogram_w,
-            panel.histogram_h,
-            None,
-        );
+        // Heal mode has no damage distribution; the histogram is hidden
+        // above instead of showing the empty attack-mode prompt.
         return;
     }
 
     let Some(result) = &panel.last_result else {
         ui[panel.result_grid].set_cells(Vec::<Vec<String>>::new());
-        draw_histogram(
-            ui,
-            panel.histogram_canvas,
-            panel.histogram_w,
-            panel.histogram_h,
-            None,
-        );
+        if show_histogram {
+            draw_histogram(
+                ui,
+                panel.histogram_canvas,
+                panel.histogram_w,
+                panel.histogram_h,
+                None,
+            );
+        }
         return;
     };
     let time_label = match panel.mode {
@@ -1259,13 +1272,15 @@ fn refresh_sim_result(ui: &mut Ui<Msg>, panel: &SimPanel) {
         ],
     ];
     ui[panel.result_grid].set_cells(rows);
-    draw_histogram(
-        ui,
-        panel.histogram_canvas,
-        panel.histogram_w,
-        panel.histogram_h,
-        Some(&result.histogram),
-    );
+    if show_histogram {
+        draw_histogram(
+            ui,
+            panel.histogram_canvas,
+            panel.histogram_w,
+            panel.histogram_h,
+            Some(&result.histogram),
+        );
+    }
 }
 
 fn draw_histogram(
@@ -1555,9 +1570,6 @@ impl App {
             .documents
             .iter()
             .find(|document| &document.key == owner)?;
-        if let Some(formula) = document.formula.as_ref() {
-            return Some(&formula.sim);
-        }
         if let Some(sim_doc) = document.sim_doc.as_ref() {
             return Some(&sim_doc.sim);
         }
@@ -1653,6 +1665,11 @@ impl App {
                         panel.comparison = None;
                     }
                 });
+                if let Some(panel) = panel_mut(&mut self.documents, &owner) {
+                    let width = panel.layout_width;
+                    let height = panel.layout_height;
+                    layout_sim_document(ui, panel, width, height);
+                }
                 self.after_sim_change(ui, &owner);
             }
             SimMsg::Run { owner } => {
@@ -1797,9 +1814,6 @@ fn panel_mut<'a>(
     let document = documents
         .iter_mut()
         .find(|document| &document.key == owner)?;
-    if let Some(formula) = document.formula.as_mut() {
-        return Some(&mut formula.sim);
-    }
     if let Some(sim_doc) = document.sim_doc.as_mut() {
         return Some(&mut sim_doc.sim);
     }
