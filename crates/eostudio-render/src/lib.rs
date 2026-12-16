@@ -14,6 +14,7 @@ pub mod clock;
 pub mod effects;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub mod map;
 pub mod raster;
 pub mod types;
 
@@ -26,6 +27,10 @@ pub use actors::{
     doll_from_item, npc_frame_for, npc_graphic_info, npc_scene, npc_sprites, npc_sprites_with_size,
 };
 pub use clock::{Clock, EffectTiming, effect_timing};
+pub use map::{
+    EditorOverlayKind, MapHooks, MapRenderOptions, map_scene, map_view_origin,
+    tile_diamond_contains, tile_to_view, view_to_tile,
+};
 pub use raster::{RasterStats, rasterise, rasterise_with_stats};
 pub use types::{
     BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Rgba8, Scene, Sprite,

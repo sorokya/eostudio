@@ -1,0 +1,983 @@
+//! Unit and real-data tests for the map scene builder (M4 R2).
+
+use std::array;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use eostudio_core::map::{
+    MapGraphicLayer, MapGraphicRow, MapGraphicRowTile, MapHeader, MapSign, ProjectMap,
+};
+use eostudio_core::project::{NativeFs, Project};
+use eostudio_formats::client::{self, ClientFile};
+use eostudio_formats::vanilla::{self, VanillaFile};
+
+use crate::map::{
+    EditorOverlayKind, LAYER_DOWN_WALL, LAYER_GROUND, LAYER_OBJECTS, LAYER_OVERLAY2, LAYER_ROOF,
+    LAYER_SHADOW, LAYER_TOP, MapHooks, MapRenderOptions, map_scene, map_view_origin,
+    tile_diamond_contains, tile_to_view, view_to_tile,
+};
+use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_local_golden};
+use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Rgba8, Scene, Sprite};
+use crate::{Clock, rasterise};
+
+fn solid(w: u32, h: u32, color: [u8; 4]) -> Rgba8 {
+    Rgba8::filled(w, h, color)
+}
+
+fn empty_header(width: i32, height: i32, fill_tile: i32) -> MapHeader {
+    MapHeader {
+        rid: [0, 0],
+        name: "test".to_owned(),
+        map_type: 0,
+        timed_effect: 0,
+        music_id: 0,
+        music_control: 0,
+        ambient_sound_id: 0,
+        width,
+        height,
+        fill_tile,
+        map_available: true,
+        can_scroll: false,
+        relog_x: 0,
+        relog_y: 0,
+        reserved_header_byte: 0,
+    }
+}
+
+fn empty_map(width: i32, height: i32, fill_tile: i32) -> ProjectMap {
+    ProjectMap {
+        header: empty_header(width, height, fill_tile),
+        npcs: Vec::new(),
+        legacy_door_keys: Vec::new(),
+        items: Vec::new(),
+        tile_spec_rows: Vec::new(),
+        warp_rows: Vec::new(),
+        graphic_layers: array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
+        signs: Vec::new(),
+    }
+}
+
+fn set_tiles(map: &mut ProjectMap, layer: usize, y: i32, tiles: &[(i32, i32)]) {
+    map.graphic_layers[layer].rows.push(MapGraphicRow {
+        y,
+        tiles: tiles
+            .iter()
+            .map(|&(x, graphic)| MapGraphicRowTile { x, graphic })
+            .collect(),
+    });
+}
+
+fn key(gfx: u16, id: u32) -> BitmapRef {
+    BitmapRef::new(gfx, id)
+}
+
+type HookCall = (&'static str, (i32, i32), (i32, i32));
+
+#[derive(Default)]
+struct RecordingHook {
+    calls: Vec<HookCall>,
+    markers: Vec<(i32, i32)>,
+    post_map: bool,
+    has_player: Option<(i32, i32)>,
+}
+
+impl MapHooks for RecordingHook {
+    fn ground_items(&mut self, tile: (i32, i32), anchor: (i32, i32), _scene: &mut Scene) {
+        self.calls.push(("items", tile, anchor));
+    }
+
+    fn players(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
+        self.calls.push(("players", tile, anchor));
+        if self.markers.contains(&tile) {
+            scene.sprites.push(Sprite::new(key(9, 1), anchor));
+        }
+    }
+
+    fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), _scene: &mut Scene) {
+        self.calls.push(("npcs", tile, anchor));
+    }
+
+    fn map_effects(&mut self, tile: (i32, i32), anchor: (i32, i32), _scene: &mut Scene) {
+        self.calls.push(("effects", tile, anchor));
+    }
+
+    fn has_player_at(&self, tile: (i32, i32)) -> bool {
+        self.has_player == Some(tile)
+    }
+
+    fn post_map(&mut self, _scene: &mut Scene) {
+        self.post_map = true;
+    }
+}
+
+#[test]
+fn projection_and_inverse_match_the_worked_example() {
+    let map = empty_map(20, 20, 0);
+    let center = (10, 10);
+    assert_eq!(crate::map::view_scroll_offset(center), (0, -320));
+    assert_eq!(tile_to_view(center, (10, 10)), (278, 134));
+    assert_eq!(tile_to_view(center, (11, 10)), (310, 150));
+    assert_eq!(tile_to_view(center, (10, 11)), (246, 150));
+    assert_eq!(map_view_origin(&map, (10, 10)), (278, 134));
+    assert_eq!(map_view_origin(&map, (11, 10)), (310, 150));
+
+    // Tile centres round-trip through the diamond inverse.
+    for y in -3..=23 {
+        for x in -3..=23 {
+            let origin = tile_to_view(center, (x, y));
+            let centre = (origin.0 + 32, origin.1 + 16);
+            assert_eq!(view_to_tile(center, centre), (x, y));
+            assert!(tile_diamond_contains(center, (x, y), centre));
+        }
+    }
+
+    // Points just inside the diamonds around the centre map to their own
+    // tile; the diamond test agrees with the inverse at the tested pixels.
+    for (tile, point) in [
+        ((10, 10), (310, 150)),
+        ((10, 10), (338, 150)),
+        ((10, 10), (310, 136)),
+        ((11, 10), (342, 166)),
+        ((11, 10), (338, 168)),
+        ((10, 11), (278, 166)),
+        ((10, 11), (282, 164)),
+        ((9, 10), (278, 134)),
+        ((9, 10), (274, 136)),
+        ((9, 11), (246, 150)),
+        ((9, 11), (250, 148)),
+    ] {
+        assert_eq!(view_to_tile(center, point), tile, "point {point:?}");
+        assert!(tile_diamond_contains(center, tile, point));
+    }
+    let origin = tile_to_view(center, (10, 10));
+    let tile_centre = (origin.0 + 32, origin.1 + 16);
+    assert!(tile_diamond_contains(center, (10, 10), tile_centre));
+    assert!(tile_diamond_contains(
+        center,
+        (10, 10),
+        (origin.0 + 32, origin.1)
+    ));
+    assert!(!tile_diamond_contains(
+        center,
+        (10, 10),
+        (tile_centre.0, tile_centre.1 + 17)
+    ));
+    assert!(!tile_diamond_contains(
+        center,
+        (10, 10),
+        (tile_centre.0 + 33, tile_centre.1)
+    ));
+}
+
+fn worked_example() -> (ProjectMap, MemoryBitmapSource) {
+    let mut map = empty_map(20, 20, 0);
+    set_tiles(&mut map, LAYER_GROUND, 10, &[(10, 1)]);
+    set_tiles(&mut map, LAYER_SHADOW, 10, &[(10, 3)]);
+    set_tiles(&mut map, LAYER_OBJECTS, 10, &[(10, 2)]);
+    set_tiles(&mut map, LAYER_DOWN_WALL, 10, &[(10, 4)]);
+    set_tiles(&mut map, 4, 11, &[(10, 5)]);
+    set_tiles(&mut map, LAYER_ROOF, 10, &[(10, 6)]);
+
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(3, 101), solid(64, 32, [10, 20, 30, 255]));
+    source.insert(key(22, 103), solid(64, 32, [0, 0, 0, 255]));
+    source.insert(key(4, 102), solid(32, 64, [40, 50, 60, 255]));
+    source.insert(key(6, 104), solid(64, 96, [70, 80, 90, 255]));
+    source.insert(key(6, 105), solid(64, 96, [100, 110, 120, 255]));
+    source.insert(key(7, 106), solid(64, 64, [130, 140, 150, 255]));
+    (map, source)
+}
+
+#[test]
+fn worked_example_has_exact_sprite_order_and_positions() {
+    let (map, source) = worked_example();
+    let options = MapRenderOptions::default().with_center(10, 10);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    assert_eq!(scene.clear, Some(crate::CLIENT_CLEAR));
+    assert!(hooks.post_map);
+    let expected = vec![
+        Sprite::new(key(3, 101), (278, 134)),
+        Sprite {
+            blend: Blend::Alpha(48),
+            ..Sprite::new(key(22, 103), (254, 122))
+        },
+        Sprite::new(key(4, 102), (292, 100)),
+        Sprite::new(key(6, 104), (278, 69)),
+        Sprite::new(key(6, 105), (278, 85)),
+        Sprite::new(key(7, 106), (278, 70)),
+    ];
+    assert_eq!(scene.sprites, expected);
+
+    // Hooks ran at the exact per-cell order and received the tile origin.
+    let cell_calls: Vec<&str> = hooks
+        .calls
+        .iter()
+        .filter(|(_, tile, _)| *tile == (10, 10))
+        .map(|(name, _, _)| *name)
+        .collect();
+    assert_eq!(cell_calls, ["items", "players", "npcs", "effects"]);
+    for (_, tile, anchor) in &hooks.calls {
+        assert_eq!(*anchor, tile_to_view((10, 10), *tile));
+    }
+}
+
+#[test]
+fn hook_marker_is_ordered_against_walls_behind_and_in_front() {
+    let mut map = empty_map(20, 20, 0);
+    set_tiles(&mut map, LAYER_GROUND, 10, &[(9, 1), (10, 1)]);
+    // Wall at (9,10) is earlier in row order: behind the marker. Wall at
+    // (10,10) is drawn after players in the same cell: in front of the marker.
+    set_tiles(&mut map, LAYER_DOWN_WALL, 10, &[(9, 4), (10, 4)]);
+
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(3, 101), solid(64, 32, [10, 20, 30, 255]));
+    source.insert(key(6, 104), solid(64, 96, [70, 80, 90, 255]));
+    source.insert(key(9, 1), solid(8, 8, [255, 0, 0, 255]));
+
+    let options = MapRenderOptions::default().with_center(10, 10);
+    let mut hooks = RecordingHook {
+        markers: vec![(10, 10)],
+        ..RecordingHook::default()
+    };
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let pos = |pred: &dyn Fn(&Sprite) -> bool| {
+        scene.sprites.iter().position(pred).expect("sprite present")
+    };
+    let wall_behind = pos(&|s| s.src == key(6, 104) && s.dst == (246, 53));
+    let marker = pos(&|s| s.src == key(9, 1));
+    let wall_front = pos(&|s| s.src == key(6, 104) && s.dst == (278, 69));
+    let ground = pos(&|s| s.src == key(3, 101) && s.dst == (246, 118));
+    assert!(ground < wall_behind, "ground before wall");
+    assert!(
+        wall_behind < marker && marker < wall_front,
+        "wall behind {wall_behind} < marker {marker} < wall front {wall_front}"
+    );
+}
+
+#[test]
+fn animated_ground_and_wall_frames_follow_clock_and_thresholds() {
+    let mut map = empty_map(0, 0, 0);
+    set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 1)]);
+    set_tiles(&mut map, LAYER_DOWN_WALL, 0, &[(0, 2)]);
+    let mut source = MemoryBitmapSource::new();
+    // 256 wide tile: 4 frames of 64x32 (split threshold > 250).
+    source.insert(key(3, 101), solid(256, 32, [1, 2, 3, 255]));
+    // 128 wide wall: 4 frames of 32x96 (split threshold > 120).
+    source.insert(key(6, 102), solid(128, 96, [4, 5, 6, 255]));
+    let options = MapRenderOptions::default().with_center(0, 0);
+    let mut hooks = RecordingHook::default();
+    for (ticks, frame) in [(0, 0), (99, 0), (100, 1), (200, 2), (300, 3), (400, 0)] {
+        let scene = map_scene(
+            &map,
+            IRect::new(0, 0, 620, 300),
+            &Clock::from_ticks(ticks),
+            &source,
+            &options,
+            &mut hooks,
+        );
+        let ground = scene
+            .sprites
+            .iter()
+            .find(|s| s.src == key(3, 101))
+            .expect("ground sprite");
+        assert_eq!(
+            ground.src_rect,
+            Some(IRect::new(64 * frame, 0, 64, 32)),
+            "ground frame at tick {ticks}"
+        );
+        let wall = scene
+            .sprites
+            .iter()
+            .find(|s| s.src == key(6, 102))
+            .expect("wall sprite");
+        assert_eq!(
+            wall.src_rect,
+            Some(IRect::new(32 * frame, 0, 32, 96)),
+            "wall frame at tick {ticks}"
+        );
+    }
+
+    // Animation off freezes at frame 0 but still crops the first quarter.
+    let frozen = options.clone().with_animation(false);
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(200),
+        &source,
+        &frozen,
+        &mut hooks,
+    );
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .find(|s| s.src == key(3, 101))
+            .unwrap()
+            .src_rect,
+        Some(IRect::new(0, 0, 64, 32))
+    );
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .find(|s| s.src == key(6, 102))
+            .unwrap()
+            .src_rect,
+        Some(IRect::new(0, 0, 32, 96))
+    );
+
+    // At the exact thresholds the client marks the sheet animated but draws
+    // the whole sheet (Gfx_tile.cpp:37,69-70; Gfx_wall.cpp:37,69-70).
+    let mut edge_map = empty_map(0, 0, 0);
+    set_tiles(&mut edge_map, LAYER_GROUND, 0, &[(0, 1)]);
+    set_tiles(&mut edge_map, LAYER_DOWN_WALL, 0, &[(0, 2)]);
+    let mut edge_source = MemoryBitmapSource::new();
+    edge_source.insert(key(3, 101), solid(250, 32, [1, 2, 3, 255]));
+    edge_source.insert(key(6, 102), solid(120, 96, [4, 5, 6, 255]));
+    let scene = map_scene(
+        &edge_map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(200),
+        &edge_source,
+        &options,
+        &mut hooks,
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .find(|s| s.src == key(3, 101))
+            .unwrap()
+            .src_rect
+            .is_none()
+    );
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .find(|s| s.src == key(6, 102))
+            .unwrap()
+            .src_rect
+            .is_none()
+    );
+}
+
+#[test]
+fn fill_tile_prefill_and_explicit_ground_zero_hole() {
+    let mut map = empty_map(2, 0, 7);
+    // Explicit ground zero overwrites the fill tile and shows the clear colour.
+    set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 0)]);
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(3, 107), solid(64, 32, [200, 0, 0, 255]));
+    let options = MapRenderOptions::default().with_center(0, 0);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let ground: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|s| s.src == key(3, 107))
+        .collect();
+    assert_eq!(ground.len(), 2, "tiles (1,0) and (2,0) inherit fill 7");
+    assert!(ground.iter().all(|s| s.dst != (278, 134)));
+    assert!(ground.iter().any(|s| s.dst == tile_to_view((0, 0), (1, 0))));
+    assert!(ground.iter().any(|s| s.dst == tile_to_view((0, 0), (2, 0))));
+}
+
+#[test]
+fn layer_toggles_editor_overlays_and_object_spec_hiding() {
+    let mut map = empty_map(4, 4, 0);
+    set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 1)]);
+    set_tiles(&mut map, LAYER_SHADOW, 0, &[(0, 3)]);
+    set_tiles(&mut map, LAYER_OBJECTS, 0, &[(0, 2)]);
+    set_tiles(&mut map, LAYER_TOP, 0, &[(0, 2)]);
+    set_tiles(&mut map, LAYER_ROOF, 0, &[(0, 2)]);
+    set_tiles(&mut map, LAYER_OVERLAY2, 0, &[(0, 2)]);
+    // Stored spec 9 (chest) clears the objects layer at (0, 0).
+    map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
+        y: 0,
+        tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 0, tile_spec: 9 }],
+    });
+    map.warp_rows.push(eostudio_core::map::MapWarpRow {
+        y: 1,
+        tiles: vec![eostudio_core::map::MapWarpRowTile {
+            x: 2,
+            warp: eostudio_core::map::MapWarp {
+                destination_map: eostudio_core::record::RefValue::None,
+                destination_x: 0,
+                destination_y: 0,
+                level_required: 0,
+                door: 0,
+            },
+        }],
+    });
+    map.signs.push(MapSign {
+        x: 1,
+        y: 1,
+        title: "t".to_owned(),
+        message: "m".to_owned(),
+        raw: None,
+    });
+    map.items.push(eostudio_core::map::MapItem {
+        x: 2,
+        y: 2,
+        key: 0,
+        chest_slot: 0,
+        item: eostudio_core::record::RefValue::None,
+        spawn_time: 0,
+        amount: 1,
+    });
+    map.npcs.push(eostudio_core::map::MapSpawn {
+        x: 3,
+        y: 3,
+        npc: eostudio_core::record::RefValue::None,
+        spawn_type: 0,
+        spawn_time: 0,
+        amount: 1,
+    });
+
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(3, 101), solid(64, 32, [1, 1, 1, 255]));
+    source.insert(key(22, 103), solid(64, 32, [2, 2, 2, 255]));
+    source.insert(key(4, 102), solid(32, 32, [3, 3, 3, 255]));
+    source.insert(key(5, 102), solid(32, 32, [4, 4, 4, 255]));
+    source.insert(key(7, 102), solid(32, 32, [5, 5, 5, 255]));
+    let mut hooks = RecordingHook::default();
+    let view = IRect::new(0, 0, 1000, 1000);
+
+    let scene = map_scene(
+        &map,
+        view,
+        &Clock::from_ticks(0),
+        &source,
+        &MapRenderOptions::default()
+            .with_center(0, 0)
+            .with_layer(LAYER_SHADOW, false)
+            .with_layer(LAYER_OBJECTS, false)
+            .with_layer(LAYER_ROOF, false)
+            .with_editor_overlays(true),
+        &mut hooks,
+    );
+    assert!(!scene.sprites.iter().any(|s| s.src == key(22, 103)));
+    assert!(!scene.sprites.iter().any(|s| s.src == key(7, 102)));
+    // Spec 9 clears objects; layer 1 is also disabled explicitly here.
+    assert!(!scene.sprites.iter().any(|s| s.src == key(4, 102)));
+    // Top layer 6 and overlay2 layer 8 use the other layer's bitmaps.
+    assert!(scene.sprites.iter().any(|s| s.src == key(3, 101)));
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .filter(|s| s.src == key(5, 102))
+            .count(),
+        1
+    );
+    let marker_positions: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|s| s.src.gfx == crate::map::EDITOR_MARKER_GFX)
+        .map(|s| (s.src.id, s.dst))
+        .collect();
+    assert_eq!(
+        marker_positions,
+        vec![
+            (
+                EditorOverlayKind::Sign.marker_id(),
+                tile_to_view((0, 0), (1, 1))
+            ),
+            (
+                EditorOverlayKind::Warp.marker_id(),
+                tile_to_view((0, 0), (2, 1))
+            ),
+            (
+                EditorOverlayKind::Chest.marker_id(),
+                tile_to_view((0, 0), (2, 2))
+            ),
+            (
+                EditorOverlayKind::Spawn.marker_id(),
+                tile_to_view((0, 0), (3, 3))
+            ),
+        ]
+    );
+    let last_client = scene
+        .sprites
+        .iter()
+        .rposition(|s| s.src.gfx != crate::map::EDITOR_MARKER_GFX)
+        .unwrap_or(0);
+    let first_marker = scene
+        .sprites
+        .iter()
+        .position(|s| s.src.gfx == crate::map::EDITOR_MARKER_GFX)
+        .expect("marker present");
+    assert!(
+        last_client < first_marker,
+        "editor markers stay after the client layers"
+    );
+}
+
+#[test]
+fn object_layer_is_suppressed_for_clearing_specs() {
+    let mut map = empty_map(0, 0, 0);
+    set_tiles(&mut map, LAYER_OBJECTS, 0, &[(0, 2)]);
+    map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
+        y: 0,
+        tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 0, tile_spec: 9 }],
+    });
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(4, 102), solid(32, 32, [3, 3, 3, 255]));
+    let options = MapRenderOptions::default().with_center(0, 0);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    assert!(scene.sprites.is_empty());
+}
+
+#[test]
+fn view_culling_skips_offscreen_tiles_but_keeps_tall_bitmap_margins() {
+    // A tall object anchored below the view can reach into it: the object's
+    // bitmap is 64x400, anchored at tile origin + (30 - 32, 30 - 400). Place
+    // it at a tile whose origin y is beyond the view but whose bitmap reaches
+    // the top rows of the view.
+    let mut map = empty_map(40, 40, 0);
+    // Tile (26, 26) has origin (278, 326), below the 620x300 view, but its
+    // 64x400 object at (276, -44) reaches into the view.
+    set_tiles(&mut map, LAYER_OBJECTS, 26, &[(26, 2)]);
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(4, 102), solid(64, 400, [3, 3, 3, 255]));
+    let options = MapRenderOptions::default().with_center(20, 20);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    assert_eq!(scene.sprites.len(), 1);
+    assert_eq!(scene.sprites[0].src, key(4, 102));
+    assert_eq!(scene.sprites[0].dst, (276, -44));
+
+    // Only a small set of tiles is visited for a small view on a big map.
+    let map_big = empty_map(240, 240, 0);
+    let mut small_hooks = RecordingHook::default();
+    let _ = map_scene(
+        &map_big,
+        IRect::new(300, 140, 20, 20),
+        &Clock::from_ticks(0),
+        &source,
+        &MapRenderOptions::default().with_center(120, 120),
+        &mut small_hooks,
+    );
+    assert!(
+        small_hooks.calls.len() < 500,
+        "visited {} hook calls, expected a small visible window",
+        small_hooks.calls.len()
+    );
+}
+
+#[test]
+fn map_scene_rasterises_in_release_budget() {
+    // Synthetic busy map view: fill tile 64x32 plus objects/shadows on a
+    // 25x25 tile area inside a 640x480 view. The release check is on elapsed
+    // time; debug builds still exercise the path and assert correctness.
+    let mut map = empty_map(60, 60, 1);
+    let mut row_tiles = Vec::new();
+    for x in 0..=60 {
+        row_tiles.push((x, 1));
+    }
+    for y in 0..=60 {
+        set_tiles(&mut map, LAYER_GROUND, y, &row_tiles);
+        let mut shadows = Vec::new();
+        let mut objects = Vec::new();
+        for x in 0..=60 {
+            if (x + y) % 3 == 0 {
+                shadows.push((x, 3));
+            }
+            if (x * 7 + y * 5) % 4 == 0 {
+                objects.push((x, 2));
+            }
+        }
+        if !shadows.is_empty() {
+            set_tiles(&mut map, LAYER_SHADOW, y, &shadows);
+        }
+        if !objects.is_empty() {
+            set_tiles(&mut map, LAYER_OBJECTS, y, &objects);
+        }
+    }
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(3, 101), solid(64, 32, [30, 80, 40, 255]));
+    source.insert(key(22, 103), solid(64, 32, [0, 0, 0, 255]));
+    source.insert(key(4, 102), solid(32, 64, [120, 90, 50, 255]));
+    let options = MapRenderOptions::default().with_center(30, 30);
+    let clock = Clock::from_ticks(0);
+    let mut hooks = RecordingHook::default();
+    let view = IRect::new(0, 0, 640, 480);
+
+    let mut best_build = f64::MAX;
+    let mut best_raster = f64::MAX;
+    let mut sprites = 0usize;
+    for _ in 0..3 {
+        let start = Instant::now();
+        let scene = map_scene(&map, view, &clock, &source, &options, &mut hooks);
+        best_build = best_build.min(start.elapsed().as_secs_f64() * 1000.0);
+        sprites = scene.sprites.len();
+        let start = Instant::now();
+        let _image = rasterise(&scene, &source, 640, 480, Camera::identity());
+        best_raster = best_raster.min(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    eprintln!("map scene: {sprites} sprites, build {best_build:.3} ms, raster {best_raster:.3} ms");
+    assert!(sprites > 0);
+    if !cfg!(debug_assertions) {
+        assert!(
+            best_raster < 5.0,
+            "raster took {best_raster:.3} ms, over the 5 ms release budget"
+        );
+    }
+}
+
+fn read_test_tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .expect("read directory")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("path under root")
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push((relative, std::fs::read(&path).expect("read file")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let counter = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "eostudio-render-map-{label}-{}-{counter}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("create temp directory");
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn import_map_project(server: &Path, client_dir: &Path, root: &Path) -> Project {
+    let server_files: Vec<VanillaFile> = read_test_tree(server)
+        .into_iter()
+        .map(|(path, bytes)| VanillaFile { path, bytes })
+        .collect();
+    let mut project =
+        Project::from_preset("0.0.28", "R2 Map Test", "0.0.28").expect("create preset project");
+    vanilla::import(&server_files, &mut project).expect("import vanilla server data");
+    let mut client_files = Vec::new();
+    for stem in ["gfx003", "gfx004", "gfx005", "gfx006", "gfx007", "gfx022"] {
+        let path = client_dir.join(format!("gfx/{stem}.egf"));
+        if path.is_file() {
+            client_files.push(ClientFile {
+                path: format!("gfx/{stem}.egf"),
+                bytes: std::fs::read(&path).expect("read client gfx"),
+            });
+        }
+    }
+    client::import(&client_files, &mut project).expect("import client map graphics");
+    let root_text = root.to_string_lossy().into_owned();
+    project
+        .save(&NativeFs, &root_text)
+        .expect("save test project");
+    Project::load(&NativeFs, &root_text).expect("load test project")
+}
+
+fn save_scratch_png(name: &str, image: &Rgba8) {
+    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    std::fs::create_dir_all(dir).expect("create scratchpad directory");
+    let png_image = eostudio_egf::bitmap::Rgba8Image {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels.clone(),
+    };
+    let bytes = eostudio_egf::png::encode_png(&png_image).expect("encode scratch PNG");
+    std::fs::write(dir.join(name), bytes).expect("write scratch PNG");
+}
+
+fn run_real_render(
+    source: &ProjectBitmapSource,
+    key: &str,
+    center: Option<(i32, i32)>,
+    view: IRect,
+    golden_name: &str,
+    scratch_name: &str,
+) -> (Rgba8, usize, f64, f64) {
+    let project = source.project();
+    let map = project
+        .maps
+        .get(&eostudio_core::keys::Key::new(key).expect("valid map key"))
+        .unwrap_or_else(|| panic!("test data map `{key}` is missing"));
+    let options = match center {
+        Some((x, y)) => MapRenderOptions::default().with_center(x, y),
+        None => MapRenderOptions::default(),
+    };
+    let clock = Clock::from_ticks(0);
+    let mut hooks = RecordingHook::default();
+    let start = Instant::now();
+    let scene = map_scene(map, view, &clock, source, &options, &mut hooks);
+    let build_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let image = rasterise(
+        &scene,
+        source,
+        view.width as u32,
+        view.height as u32,
+        Camera::new(view.x, view.y, 1),
+    );
+    let raster_ms = start.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "map {key}: {} sprites, build {build_ms:.3} ms, raster {raster_ms:.3} ms ({} build)",
+        scene.sprites.len(),
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+    assert_local_golden(golden_name, &image);
+    save_scratch_png(scratch_name, &image);
+    (image, scene.sprites.len(), build_ms, raster_ms)
+}
+
+#[test]
+fn real_maps_render_and_match_local_goldens() {
+    let Some(root) = eostudio_testdata::path() else {
+        eprintln!("skipping real map renders: EOSTUDIO_TESTDATA/testdata is missing");
+        return;
+    };
+    let server = root.join("server");
+    let client = root.join("client");
+    if !server.is_dir() || !client.join("gfx/gfx003.egf").is_file() {
+        eprintln!("skipping real map renders: test data is incomplete");
+        return;
+    }
+    let temp = TempDir::new("real");
+    let project_dir = temp.path.join("project");
+    std::fs::create_dir_all(&project_dir).expect("create temp project directory");
+    let project = import_map_project(&server, &client, &project_dir);
+    let root_text = project_dir.to_string_lossy().into_owned();
+    let source = ProjectBitmapSource::new(project, Arc::new(NativeFs), root_text);
+
+    let view = IRect::new(0, 0, 620, 300);
+    let map = |key: &str| {
+        source
+            .project()
+            .maps
+            .get(&eostudio_core::keys::Key::new(key).expect("key"))
+            .unwrap_or_else(|| panic!("missing map {key}"))
+    };
+    let count_layer = |map: &ProjectMap, layer: usize| -> usize {
+        map.graphic_layers[layer]
+            .rows
+            .iter()
+            .map(|row| row.tiles.len())
+            .sum()
+    };
+    // Identified by scanning the test maps' layer data:
+    // - limbo_desert: desert port settlement with clustered houses: 109
+    //   down_wall tiles (layer 3), 35 right_wall tiles (layer 4) and 75 roof
+    //   tiles (layer 5), plus 125 shadows. Center (13, 6) is the densest
+    //   wall/roof cluster and frames two houses with roofs and standing walls;
+    //   also used for the full-map render.
+    // - west_woodlands: outdoor map with 25 shadow tiles and 88 object tiles
+    //   (trees/rocks).
+    // - cyclops_cave: cave/dungeon with fill_tile 0, 164 wall tiles and 61
+    //   shadows; center (40, 11) frames the cave walls, door and crystal.
+    // - meeting_room: animated ground tiles (gfx003 resource 396, width 256)
+    //   at (5, 11) and (8, 11), plus 25 roof tiles.
+    // - aeven: busy town view centered on a building/wall cluster for the
+    //   release scene-build measurement.
+    // (Aeven has walls but no layer-5 roof tiles in this test data; the
+    // scans above picked limbo_desert for the walls+roofs town render.)
+    let town = map("limbo_desert");
+    assert!(
+        count_layer(town, 3) > 0 && count_layer(town, 4) > 0 && count_layer(town, 5) > 0,
+        "limbo_desert has clustered down_wall, right_wall and roof tiles"
+    );
+    let woodlands = map("west_woodlands");
+    assert!(count_layer(woodlands, 7) > 0 && count_layer(woodlands, 1) > 0);
+    let cave = map("cyclops_cave");
+    assert_eq!(cave.header.fill_tile, 0);
+    assert!(count_layer(cave, 3) > 0 && count_layer(cave, 4) > 0);
+    let meeting = map("meeting_room");
+    let has_animated_ground = meeting.graphic_layers[0]
+        .rows
+        .iter()
+        .flat_map(|row| row.tiles.iter())
+        .filter(|tile| tile.graphic >= 1)
+        .any(|tile| {
+            source
+                .size(key(3, (tile.graphic + 100) as u32))
+                .is_some_and(|(w, _)| Clock::tile_is_animated(w))
+        });
+    assert!(has_animated_ground, "meeting_room has animated ground");
+
+    run_real_render(
+        &source,
+        "limbo_desert",
+        Some((13, 6)),
+        view,
+        "map_limbo_desert",
+        "map-limbo_desert.png",
+    );
+    run_real_render(
+        &source,
+        "west_woodlands",
+        Some((13, 19)),
+        view,
+        "map_west_woodlands",
+        "map-west_woodlands.png",
+    );
+    run_real_render(
+        &source,
+        "cyclops_cave",
+        Some((40, 11)),
+        view,
+        "map_cyclops_cave",
+        "map-cyclops_cave.png",
+    );
+    run_real_render(
+        &source,
+        "meeting_room",
+        Some((7, 10)),
+        view,
+        "map_meeting_room",
+        "map-meeting_room.png",
+    );
+    let (_, _, build_ms, raster_ms) = run_real_render(
+        &source,
+        "aeven",
+        Some((65, 50)),
+        view,
+        "map_aeven",
+        "map-aeven.png",
+    );
+    eprintln!("busy map aeven view: build {build_ms:.3} ms, raster {raster_ms:.3} ms");
+    {
+        let map = map("aeven");
+        let options = MapRenderOptions::default().with_center(65, 50);
+        let clock = Clock::from_ticks(0);
+        let mut hooks = RecordingHook::default();
+        let start = Instant::now();
+        let warm_scene = map_scene(map, view, &clock, &source, &options, &mut hooks);
+        let warm_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        let warm_image = rasterise(&warm_scene, &source, 620, 300, Camera::identity());
+        let warm_raster_ms = start.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "busy map aeven warm cache: {} sprites, build {warm_ms:.3} ms, raster {warm_raster_ms:.3} ms",
+            warm_scene.sprites.len()
+        );
+        let _ = warm_image;
+    }
+    if !cfg!(debug_assertions) {
+        assert!(
+            raster_ms < 5.0,
+            "aeven 620x300 view raster took {raster_ms:.3} ms, over 5 ms"
+        );
+    }
+
+    // Whole-map render of the town: compute a view-space rect covering every
+    // tile origin plus generous margins for tall walls/roofs and shadows.
+    let center = (town.header.width.max(0) / 2, town.header.height.max(0) / 2);
+    let corners = [
+        (0, 0),
+        (town.header.width, 0),
+        (0, town.header.height),
+        (town.header.width, town.header.height),
+    ];
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for corner in corners {
+        let (x, y) = tile_to_view(center, corner);
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x + crate::map::TILE_WIDTH);
+        max_y = max_y.max(y + crate::map::TILE_HEIGHT);
+    }
+    let left = min_x - 128;
+    let top = min_y - 420;
+    let right = max_x + 256;
+    let bottom = max_y + 192;
+    let full_view = IRect::new(left, top, right - left, bottom - top);
+    let map_options = MapRenderOptions::default().with_center(center.0, center.1);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        town,
+        full_view,
+        &Clock::from_ticks(0),
+        &source,
+        &map_options,
+        &mut hooks,
+    );
+    let image = rasterise(
+        &scene,
+        &source,
+        full_view.width as u32,
+        full_view.height as u32,
+        Camera::new(full_view.x, full_view.y, 1),
+    );
+    assert_local_golden("map_full_limbo_desert", &image);
+    save_scratch_png("map-full-limbo_desert.png", &image);
+}

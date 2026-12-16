@@ -168,6 +168,25 @@ mod golden {
             .join("target/goldens")
     }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum GoldenKind {
+        Synthetic,
+        Local,
+    }
+
+    impl GoldenKind {
+        fn label(self) -> &'static str {
+            match self {
+                Self::Synthetic => "synthetic",
+                Self::Local => "local",
+            }
+        }
+
+        fn missing_is_created(self) -> bool {
+            matches!(self, Self::Local)
+        }
+    }
+
     /// Compares `actual` against the committed synthetic golden
     /// `crates/eostudio-render/tests/golden/<name>.png`.
     ///
@@ -176,18 +195,36 @@ mod golden {
     /// this for images made from test-authored bitmaps; real game art must use
     /// [`assert_local_golden`].
     pub fn assert_golden(name: &str, actual: &Rgba8) {
-        assert_golden_at(&synthetic_golden_dir(), name, actual, "synthetic");
+        assert_golden_at(
+            &synthetic_golden_dir(),
+            name,
+            actual,
+            GoldenKind::Synthetic,
+            bless_from_env(),
+        );
     }
 
     /// Compares `actual` against the local, gitignored golden
     /// `target/goldens/<name>.png`.
     ///
-    /// Use this for renders from real test data. Mismatches write
-    /// `<name>.actual.png` in the same directory and panic; `EOSTUDIO_BLESS=1`
-    /// updates the local baseline. Real-data goldens are local, human-reviewed
-    /// baselines and are never committed.
+    /// Use this for renders from real test data. A missing local baseline is
+    /// created from `actual` and the test passes with a notice to review it
+    /// (fresh checkouts do not have local goldens). A present-but-different
+    /// baseline writes `<name>.actual.png` and panics; `EOSTUDIO_BLESS=1`
+    /// updates an existing local baseline. Real-data goldens are local,
+    /// human-reviewed baselines and are never committed.
     pub fn assert_local_golden(name: &str, actual: &Rgba8) {
-        assert_golden_at(&local_golden_dir(), name, actual, "local");
+        assert_golden_at(
+            &local_golden_dir(),
+            name,
+            actual,
+            GoldenKind::Local,
+            bless_from_env(),
+        );
+    }
+
+    fn bless_from_env() -> bool {
+        std::env::var_os("EOSTUDIO_BLESS").is_some_and(|value| value == "1")
     }
 
     fn encode(image: &Rgba8) -> Vec<u8> {
@@ -239,45 +276,229 @@ mod golden {
         }
     }
 
-    fn assert_golden_at(dir: &Path, name: &str, actual: &Rgba8, kind: &str) {
+    fn write_baseline(path: &Path, actual: &Rgba8) {
+        let encoded = encode(actual);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create golden directory");
+        }
+        std::fs::write(path, encoded).expect("write golden baseline");
+    }
+
+    fn assert_golden_at(dir: &Path, name: &str, actual: &Rgba8, kind: GoldenKind, bless: bool) {
         let baseline_path = dir.join(format!("{name}.png"));
         let actual_path = dir.join(format!("{name}.actual.png"));
-        let bless = std::env::var_os("EOSTUDIO_BLESS").is_some_and(|value| value == "1");
 
-        let mismatch = match std::fs::read(&baseline_path) {
-            Ok(bytes) => match decode(&bytes) {
-                Ok(expected) => {
-                    if expected == *actual {
-                        let _ = std::fs::remove_file(&actual_path);
-                        return;
-                    }
-                    Some(describe_difference(&expected, actual))
+        let bytes = match std::fs::read(&baseline_path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if kind.missing_is_created() {
+                    write_baseline(&baseline_path, actual);
+                    let _ = std::fs::remove_file(&actual_path);
+                    eprintln!(
+                        "created local golden {}; review it",
+                        baseline_path.display()
+                    );
+                    return;
                 }
-                Err(error) => Some(format!("baseline is not a valid PNG: {error}")),
-            },
-            Err(_) => Some("baseline is missing".to_owned()),
+                let mismatch = "baseline is missing".to_owned();
+                if bless {
+                    write_baseline(&baseline_path, actual);
+                    let _ = std::fs::remove_file(&actual_path);
+                    return;
+                }
+                let encoded = encode(actual);
+                if let Some(parent) = actual_path.parent() {
+                    std::fs::create_dir_all(parent).expect("create golden actual directory");
+                }
+                std::fs::write(&actual_path, encoded).expect("write golden actual PNG");
+                panic!(
+                    "{} golden `{name}` mismatch ({mismatch}) at {}; wrote {}; run with EOSTUDIO_BLESS=1 to update",
+                    kind.label(),
+                    baseline_path.display(),
+                    actual_path.display(),
+                );
+            }
+            Err(error) => {
+                panic!(
+                    "cannot read {} golden baseline {}: {error}",
+                    kind.label(),
+                    baseline_path.display()
+                );
+            }
         };
 
-        let encoded = encode(actual);
-        if bless {
-            if let Some(parent) = baseline_path.parent() {
-                std::fs::create_dir_all(parent).expect("create golden directory");
+        let mismatch = match decode(&bytes) {
+            Ok(expected) => {
+                if expected == *actual {
+                    let _ = std::fs::remove_file(&actual_path);
+                    return;
+                }
+                describe_difference(&expected, actual)
             }
-            std::fs::write(&baseline_path, &encoded).expect("write golden baseline");
+            Err(error) => format!("baseline is not a valid PNG: {error}"),
+        };
+
+        if bless {
+            write_baseline(&baseline_path, actual);
             let _ = std::fs::remove_file(&actual_path);
             return;
         }
 
+        let encoded = encode(actual);
         if let Some(parent) = actual_path.parent() {
             std::fs::create_dir_all(parent).expect("create golden actual directory");
         }
-        std::fs::write(&actual_path, &encoded).expect("write golden actual PNG");
+        std::fs::write(&actual_path, encoded).expect("write golden actual PNG");
         panic!(
-            "{kind} golden `{name}` mismatch ({}) at {}; wrote {}; run with EOSTUDIO_BLESS=1 to update",
-            mismatch.unwrap_or_else(|| "images differ".to_owned()),
+            "{} golden `{name}` mismatch ({mismatch}) at {}; wrote {}; run with EOSTUDIO_BLESS=1 to update",
+            kind.label(),
             baseline_path.display(),
             actual_path.display(),
         );
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::{Path, PathBuf};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        use super::{GoldenKind, assert_golden_at, decode};
+        use crate::types::Rgba8;
+
+        struct TempDir {
+            path: PathBuf,
+        }
+
+        impl TempDir {
+            fn new(label: &str) -> Self {
+                static NEXT: AtomicU64 = AtomicU64::new(0);
+                let counter = NEXT.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!(
+                    "eostudio-render-golden-{label}-{}-{counter}",
+                    std::process::id()
+                ));
+                std::fs::create_dir_all(&path).expect("create temp golden directory");
+                Self { path }
+            }
+
+            fn path(&self) -> &Path {
+                &self.path
+            }
+        }
+
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.path);
+            }
+        }
+
+        fn read_image(path: &Path) -> Rgba8 {
+            let bytes = std::fs::read(path).expect("read PNG");
+            decode(&bytes).expect("decode PNG")
+        }
+
+        #[test]
+        fn local_missing_baseline_is_created_and_present_mismatch_fails() {
+            let temp = TempDir::new("local");
+            let actual = Rgba8::filled(2, 2, [10, 20, 30, 255]);
+            let baseline = temp.path().join("local_missing.png");
+            assert!(!baseline.exists());
+
+            // Missing local baseline: created from actual and the test passes.
+            assert_golden_at(
+                temp.path(),
+                "local_missing",
+                &actual,
+                GoldenKind::Local,
+                false,
+            );
+            assert!(baseline.exists());
+            assert_eq!(read_image(&baseline), actual);
+            assert!(!temp.path().join("local_missing.actual.png").exists());
+
+            // Matching local baseline passes.
+            assert_golden_at(
+                temp.path(),
+                "local_missing",
+                &actual,
+                GoldenKind::Local,
+                false,
+            );
+
+            // Present-but-different local baseline fails and writes .actual.
+            let different = Rgba8::filled(2, 2, [40, 50, 60, 255]);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert_golden_at(
+                    temp.path(),
+                    "local_missing",
+                    &different,
+                    GoldenKind::Local,
+                    false,
+                );
+            }));
+            assert!(result.is_err(), "different local baseline must fail");
+            assert_eq!(read_image(&baseline), actual);
+            assert_eq!(
+                read_image(&temp.path().join("local_missing.actual.png")),
+                different
+            );
+
+            // Bless updates an existing local baseline in place.
+            assert_golden_at(
+                temp.path(),
+                "local_missing",
+                &different,
+                GoldenKind::Local,
+                true,
+            );
+            assert_eq!(read_image(&baseline), different);
+            assert!(!temp.path().join("local_missing.actual.png").exists());
+        }
+
+        #[test]
+        fn synthetic_missing_baseline_still_fails() {
+            let temp = TempDir::new("synthetic");
+            let actual = Rgba8::filled(2, 2, [10, 20, 30, 255]);
+            let baseline = temp.path().join("synthetic_missing.png");
+            assert!(!baseline.exists());
+
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert_golden_at(
+                    temp.path(),
+                    "synthetic_missing",
+                    &actual,
+                    GoldenKind::Synthetic,
+                    false,
+                );
+            }));
+            assert!(result.is_err(), "missing synthetic baseline must fail");
+            assert!(!baseline.exists());
+
+            // Present synthetic baseline matches and a different one fails.
+            assert_golden_at(
+                temp.path(),
+                "synthetic_missing",
+                &actual,
+                GoldenKind::Synthetic,
+                true,
+            );
+            assert_eq!(read_image(&baseline), actual);
+            let different = Rgba8::filled(2, 2, [40, 50, 60, 255]);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert_golden_at(
+                    temp.path(),
+                    "synthetic_missing",
+                    &different,
+                    GoldenKind::Synthetic,
+                    false,
+                );
+            }));
+            assert!(result.is_err(), "different synthetic baseline must fail");
+            assert_eq!(
+                read_image(&temp.path().join("synthetic_missing.actual.png")),
+                different
+            );
+        }
     }
 }
 
