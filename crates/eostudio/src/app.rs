@@ -1945,16 +1945,6 @@ impl App {
             EditorMsg::FocusChanged { new } => {
                 self.refresh_help_after_focus(ui, new);
             }
-            EditorMsg::ToggleUsedBy { doc } => {
-                if let Some(editor) = self
-                    .documents
-                    .iter_mut()
-                    .find(|document| document.key == doc)
-                    .and_then(|document| document.editor.as_mut())
-                {
-                    record_editor::toggle_used_by(ui, editor);
-                }
-            }
             EditorMsg::ToggleHelp { doc } => {
                 if let Some(editor) = self
                     .documents

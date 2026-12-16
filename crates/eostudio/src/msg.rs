@@ -593,9 +593,6 @@ pub enum EditorMsg {
     Resize { doc: DocKey, width: i32 },
     /// The form focus moved to another widget (Tab, click, arrow key or accelerator).
     FocusChanged { new: Option<WidgetId> },
-    /// Show or hide the bottom "Used by" section.
-    #[allow(dead_code)]
-    ToggleUsedBy { doc: DocKey },
     /// Collapse or expand the compact bottom help strip.
     ToggleHelp { doc: DocKey },
     /// Open the map a coordinate field belongs to, centred on (x, y).

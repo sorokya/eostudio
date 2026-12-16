@@ -669,10 +669,6 @@ pub(crate) fn layout(
     let detail_top = sm.detail_top.clone();
     let detail_stats = sm.detail_stats.clone();
     let requires_button = sm.requires_button;
-    let used_by = editor
-        .tab_layouts
-        .get(page_index)
-        .and_then(|tab| tab.used_by.clone());
     let selected_row = if sm.selected_row.get() == usize::MAX {
         0
     } else {
@@ -680,27 +676,15 @@ pub(crate) fn layout(
     };
 
     let available_width = (content_width - 2 * record::TAB_MARGIN).max(200);
-    let footer_height = if editor.used_by_expanded.get() {
-        30 + 104 + 6
-    } else {
-        30
-    };
     let body_top = 4;
     let column_gap = 12;
     // Keep the detail pane at least 240 px wide (its three-column stat
     // rows) and give the skills list the remaining width.
     let right_width = ((available_width - column_gap) * 36 / 100).max(240);
     let left_width = (available_width - right_width - column_gap).max(280);
-    let body_height = (max_tab_height - body_top - footer_height - 8).max(100);
-    let footer_y = body_top + body_height + 4;
-    let container_height = footer_y + footer_height + record::TAB_BOTTOM;
+    let body_height = (max_tab_height - body_top - 8).max(100);
+    let container_height = (body_top + body_height + 4 + record::TAB_BOTTOM).max(60);
     ui[container].set_bounds(0, 0, content_width, container_height);
-    if let Some(used_by) = &used_by {
-        ui[used_by.panel].set_bounds(record::TAB_MARGIN, footer_y, available_width, footer_height);
-        let toggle_width = record::used_by_button_width(ui, used_by.button);
-        ui[used_by.button].set_bounds(8, 4, toggle_width, 21);
-        ui[used_by.scroll].set_bounds(8, 30, (available_width - 16).max(40), 104);
-    }
     ui[list_group].set_bounds(record::TAB_MARGIN, body_top, left_width, body_height);
     ui[detail_group].set_bounds(
         record::TAB_MARGIN + left_width + column_gap,
