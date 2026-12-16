@@ -66,6 +66,13 @@ pub struct Manifest {
     pub files: BTreeMap<String, BinaryFileMeta>,
 }
 
+/// Whether `name` is an old default for library `number` that is normalised
+/// away as unchanged: `gfx025` used to default to "Map Icons" before it was
+/// renamed Spell Icons.
+fn is_legacy_default_gfx_name(number: u32, name: &str) -> bool {
+    number == 25 && name == crate::gfx_lib::LEGACY_SPELL_ICON_NAME
+}
+
 impl Manifest {
     /// Creates an empty manifest for a new project.
     pub fn new(
@@ -101,7 +108,10 @@ impl Manifest {
     pub fn set_gfx_name(&mut self, number: u32, name: Option<&str>) {
         let trimmed = name.map(str::trim).filter(|name| !name.is_empty());
         match trimmed {
-            Some(name) if crate::gfx_lib::default_name_for_number(number) != Some(name) => {
+            Some(name)
+                if crate::gfx_lib::default_name_for_number(number) != Some(name)
+                    && !is_legacy_default_gfx_name(number, name) =>
+            {
                 self.gfx_names.insert(number, name.to_owned());
             }
             _ => {
@@ -155,6 +165,7 @@ impl Manifest {
                 let trimmed = name.trim();
                 if trimmed.is_empty()
                     || crate::gfx_lib::default_name_for_number(number) == Some(trimmed)
+                    || is_legacy_default_gfx_name(number, trimmed)
                 {
                     continue;
                 }
@@ -455,6 +466,12 @@ mod tests {
         let parsed = Manifest::from_toml(old).expect("old manifest");
         assert!(parsed.gfx_names.is_empty());
         assert_eq!(parsed.gfx_name("gfx003"), "Map Tiles");
+        // A project that stored the old default name for gfx025 stores no
+        // override and shows the new Spell Icons default.
+        let legacy = "format_version = 1\nname = \"Old\"\npreset = \"0.3.x\"\ntarget_game_version = \"0.3.x\"\n\n[targets]\n\n[gfx.names]\n25 = \"Map Icons\"\n";
+        let parsed = Manifest::from_toml(legacy).expect("legacy name manifest");
+        assert!(parsed.gfx_names.is_empty(), "{:?}", parsed.gfx_names);
+        assert_eq!(parsed.gfx_name("gfx025"), "Spell Icons");
     }
 
     #[test]

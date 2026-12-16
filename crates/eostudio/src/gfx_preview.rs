@@ -19,12 +19,18 @@ use bevel::Image;
 use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::Project;
-use eostudio_render::effects::{EffectLayer, effect_flags};
+use eostudio_render::effects::{
+    EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites, inventory_icon,
+};
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, IRect, Rgba8, Scene, effect_timing, rasterise,
+    Appearance, BitmapRef, BitmapSource, Camera, CharacterAction, Direction, Equipment, Gender,
+    IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing, npc_sprites,
+    rasterise,
 };
 
 use crate::bitmap_source::AppBitmapSource;
+use crate::iso_stage::iso_stage as build_iso_stage;
+use crate::iso_stage::{self, IsoStage};
 
 /// Edge of the square thumbnail cell for graphics documents and pickers.
 pub const THUMBNAIL_CELL: u32 = 64;
@@ -48,7 +54,13 @@ pub fn full_image(spec: &ImageSpec, source: &AppBitmapSource) -> Option<Image> {
     if let Some((x, y, width, height)) = spec.crop {
         image = crop_irect(&image, IRect::new(x, y, width, height))?;
     }
-    key_image_in_place(&mut image, pixel_key);
+    if matches!(spec.bitmap.gfx, 1 | 2) {
+        // Interface libraries (gfx001/gfx002) mostly use black as paint, not
+        // transparency (`docs/rendering/actors.md` §0.1; M4.6 note 13).
+        opaque_in_place(&mut image);
+    } else {
+        key_image_in_place(&mut image, pixel_key);
+    }
     Some(image_from_rgba8(&image))
 }
 
@@ -67,7 +79,7 @@ pub fn scene_thumbnail(
     let rendered = rasterise(&scene, source, width, height, Camera::identity());
     let keyed = key_black(rendered);
     match fit {
-        Some(target) => scale_to_square(&keyed, target),
+        Some(target) => scale_to_square_with_bg(&keyed, target, [0, 0, 0, 0]),
         None => image_from_rgba8(&keyed),
     }
 }
@@ -84,9 +96,22 @@ pub fn bitmap_thumbnail(
         Some((x, y, width, height)) => crop_rgba(&image, x, y, width, height),
         None => (*image).clone(),
     };
-    let keyed = key_black(cropped);
+    let mut keyed = cropped;
+    let interface = matches!(bitmap.gfx, 1 | 2);
+    if interface {
+        opaque_in_place(&mut keyed);
+    } else {
+        key_black_in_place(&mut keyed);
+    }
     Some(match fit {
-        Some(target) => scale_to_square(&keyed, target),
+        Some(target) => {
+            let background = if interface {
+                [0, 0, 0, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            scale_to_square_with_bg(&keyed, target, background)
+        }
         None => image_from_rgba8(&keyed),
     })
 }
@@ -100,6 +125,20 @@ pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry)
         LibraryLayout::Sheets(SheetKind::Effect) => effect_best_frame(source, gfx, entry),
         LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
             paperdoll_representative(source, gfx, kind, entry)
+        }
+        LibraryLayout::CharacterBodies => {
+            if entry.resources.is_empty() {
+                body_representative(source, entry.id)
+            } else {
+                let raw = source.pixels(BitmapRef::new(gfx, entry.id))?;
+                let mut image = (*raw).clone();
+                if gfx_lib::uses_black_color_key(file) {
+                    key_black_in_place(&mut image);
+                } else {
+                    opaque_in_place(&mut image);
+                }
+                Some(image)
+            }
         }
         LibraryLayout::Sheets(_)
         | LibraryLayout::OffsetResources { .. }
@@ -119,7 +158,11 @@ pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry)
                 )
                 .unwrap_or(image);
             }
-            key_black_in_place(&mut image);
+            if gfx_lib::uses_black_color_key(file) {
+                key_black_in_place(&mut image);
+            } else {
+                opaque_in_place(&mut image);
+            }
             Some(image)
         }
     }
@@ -143,7 +186,31 @@ pub fn entry_thumbnail(
     entry: &GfxEntry,
 ) -> Option<Image> {
     let keyed = entry_keyed_image(source, file, entry)?;
-    Some(crop_and_scale_to_square(&keyed, THUMBNAIL_CELL))
+    let background = if gfx_lib::uses_black_color_key(file) {
+        [0, 0, 0, 0]
+    } else {
+        [0, 0, 0, 255]
+    };
+    Some(crop_and_scale_to_square_with_bg(
+        &keyed,
+        THUMBNAIL_CELL,
+        background,
+    ))
+}
+
+/// Full-size preview of a standalone interface bitmap (`gfx001`/`gfx002`) on
+/// an opaque black canvas of `width`×`height`, scaled to fit with
+/// nearest-neighbour sampling. Interface art uses black as paint, so black
+/// pixels and the surrounding canvas stay opaque.
+pub fn entry_interface_preview(
+    source: &AppBitmapSource,
+    file: &str,
+    entry: &GfxEntry,
+    width: u32,
+    height: u32,
+) -> Option<Image> {
+    let image = entry_keyed_image(source, file, entry)?;
+    Some(scale_rgba_to_fit(&image, width, height, [0, 0, 0, 255]))
 }
 
 /// A keyed paperdoll layer frame at native resolution: the first resource in
@@ -171,6 +238,20 @@ fn paperdoll_representative(
         }
     }
     first_keyed
+}
+
+/// A `gfx008` skin's standing body crop from `StandSheet` resource 101.
+///
+/// `GetStandFrameRect(gender=0, Down, skin)` is `left = 36*g + 18*facing = 0`,
+/// `top = 58 * clamp(skin, 0, 11)`, 18×58 (`K/Gfx_global_sprites.cpp:115-132`;
+/// `docs/rendering/actors.md` §2.2).
+fn body_representative(source: &AppBitmapSource, skin: u32) -> Option<Rgba8> {
+    let raw = source.pixels(BitmapRef::new(8, 101))?;
+    let skin = i64::from(skin.min(gfx_lib::BODY_SKIN_COUNT.saturating_sub(1)));
+    let crop = crop_irect(&raw, IRect::new(0, i32::try_from(58 * skin).ok()?, 18, 58))?;
+    let mut image = crop;
+    key_black_in_place(&mut image);
+    Some(image)
 }
 
 /// The most opaque frame across an effect's enabled layers, keyed and cropped
@@ -229,18 +310,20 @@ fn effect_best_frame(source: &AppBitmapSource, gfx: u16, entry: &GfxEntry) -> Op
     best.map(|(_, image)| image)
 }
 
-/// Scene for a paperdoll sheet on a default character of the library's gender.
+/// Scene for a paperdoll sheet on a default character of the library's gender,
+/// drawn over the isometric preview stage.
+#[allow(clippy::too_many_arguments)]
 pub fn paperdoll_scene(
+    source: &AppBitmapSource,
+    iso_ground: Option<BitmapRef>,
     file: &str,
     kind: SheetKind,
     value: u32,
-    direction: eostudio_render::Direction,
-    action: eostudio_render::CharacterAction,
+    direction: Direction,
+    action: CharacterAction,
     frame: u8,
 ) -> Scene {
-    use eostudio_render::{
-        ActorPreview, Appearance, CharacterAction, DollGraphic, EquipSlot, Equipment, Gender,
-    };
+    use eostudio_render::{DollGraphic, EquipSlot};
     let male = gfx_lib::paperdoll_is_male(file);
     let gender = if male { Gender::Male } else { Gender::Female };
     let mut appearance = Appearance::new(gender);
@@ -260,41 +343,171 @@ pub fn paperdoll_scene(
         SheetKind::Shield => equipment.shield = doll(EquipSlot::Shield),
         _ => {}
     }
-    let _ = CharacterAction::Stand;
-    ActorPreview::new(150, 160).character_scene(appearance, equipment, direction, action, frame)
+    let stage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+    let sprites = character_sprites(
+        appearance,
+        equipment,
+        direction,
+        action,
+        frame,
+        stage.anchor,
+    );
+    iso_stage::with_sprites(stage, sprites)
+}
+
+/// Scene for one character-body skin (`gfx008` resources 101–109), drawn over
+/// the iso stage with the client's sheet crops and kind layers.
+#[allow(clippy::too_many_arguments)]
+pub fn body_scene(
+    source: &AppBitmapSource,
+    iso_ground: Option<BitmapRef>,
+    skin: u32,
+    male: bool,
+    direction: Direction,
+    action: CharacterAction,
+    frame: u8,
+) -> Scene {
+    let appearance = Appearance {
+        gender: if male { Gender::Male } else { Gender::Female },
+        skin: i64::from(skin),
+        hair_style: 0,
+        hair_color: 0,
+    };
+    let stage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+    let sprites = character_sprites(
+        appearance,
+        Equipment::none(),
+        direction,
+        action,
+        frame,
+        stage.anchor,
+    );
+    iso_stage::with_sprites(stage, sprites)
+}
+
+/// The client's spell/skill panel cell for one `gfx025` icon
+/// (`docs/rendering/effects.md` §2.4): the skills panel background
+/// (`gfx002` resource 162, `PanelBackground_Skills`, `Gfx_interface.h:77`),
+/// the hovered slot frame from `control_sheet` (`gfx002` resource 127,
+/// state 1 at source `(49, 442)-(91, 478)`, `Gfx_interface.cpp:696-704`), and
+/// the icon at panel-relative `(105, 11)` (`Gfx_interface.cpp:2306-2321`).
+/// Hovering selects frame 1 of the icon sheet (`GetIconRect(1)`).
+pub fn spell_icon_scene(
+    source: &AppBitmapSource,
+    entry: &GfxEntry,
+    hovered: bool,
+    width: i32,
+    height: i32,
+) -> Scene {
+    let mut scene = Scene::new();
+    // Panel background black pixels are paint, so keying them against an
+    // opaque black clear keeps them black.
+    scene.clear = Some([0, 0, 0]);
+    let panel = BitmapRef::new(2, 162);
+    // Cell centre in panel space: slot frame `(101, 9)` 42×36, icon
+    // `(105, 11)` 34×32; centre it in the preview.
+    let panel_origin = (width / 2 - 122, height / 2 - 27);
+    if source.size(panel).is_some() {
+        scene.sprites.push(Sprite::new(panel, panel_origin));
+    }
+    let Some(resource) = entry
+        .primary_resource("gfx025")
+        .or_else(|| gfx_ids::spell_icon(i64::from(entry.id)))
+    else {
+        return scene;
+    };
+    let icon = BitmapRef::new(25, resource);
+    if hovered {
+        let slot = BitmapRef::new(2, 127);
+        if source.size(slot).is_some() {
+            scene.sprites.push(Sprite {
+                src: slot,
+                src_rect: Some(IRect::new(49, 442, 42, 36)),
+                dst: (panel_origin.0 + 101, panel_origin.1 + 9),
+                flip_x: false,
+                blend: eostudio_render::Blend::Keyed,
+            });
+        }
+    }
+    if source.size(icon).is_some() {
+        let rect = gfx_ids::spell_icon_frame_rect(if hovered { 1 } else { 0 });
+        scene.sprites.push(Sprite {
+            src: icon,
+            src_rect: Some(IRect::new(
+                rect.x as i32,
+                rect.y as i32,
+                rect.width as i32,
+                rect.height as i32,
+            )),
+            dst: (panel_origin.0 + 105, panel_origin.1 + 11),
+            flip_x: false,
+            blend: eostudio_render::Blend::Keyed,
+        });
+    }
+    scene
 }
 
 /// An entry preview scene for the graphics document's detail pane.
 #[allow(clippy::too_many_arguments)]
 pub fn entry_preview_scene(
-    _project: &Project,
     source: &AppBitmapSource,
     file: &str,
     entry: &GfxEntry,
-    direction: eostudio_render::Direction,
-    npc_action: eostudio_render::NpcAction,
-    character_action: eostudio_render::CharacterAction,
+    direction: Direction,
+    npc_action: NpcAction,
+    character_action: CharacterAction,
     frame: u8,
     effect_frame: u32,
+    iso_ground: Option<BitmapRef>,
+    male: bool,
+    hovered: bool,
 ) -> Option<Scene> {
     match gfx_lib::library_info(file)?.layout {
         gfx_lib::LibraryLayout::Sheets(SheetKind::Npc) => {
-            Some(eostudio_render::ActorPreview::new(150, 150).npc_scene(
+            let stage: IsoStage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+            let sprites = npc_sprites(
                 i64::from(entry.id),
                 direction,
                 npc_action,
                 frame,
+                stage.anchor,
                 None,
                 source,
-            ))
+            );
+            Some(iso_stage::with_sprites(stage, sprites))
+        }
+        gfx_lib::LibraryLayout::CharacterBodies => {
+            if entry.resources.is_empty() {
+                Some(body_scene(
+                    source,
+                    iso_ground,
+                    entry.id,
+                    male,
+                    direction,
+                    character_action,
+                    frame,
+                ))
+            } else {
+                let bitmap = BitmapRef::new(8, entry.id);
+                source.size(bitmap)?;
+                let mut scene = Scene::new();
+                scene.sprites.push(Sprite {
+                    src: bitmap,
+                    src_rect: None,
+                    dst: (0, 0),
+                    flip_x: false,
+                    blend: eostudio_render::Blend::Keyed,
+                });
+                Some(scene)
+            }
         }
         gfx_lib::LibraryLayout::Sheets(SheetKind::MapItem) => {
             let mut scene = Scene::new();
             // Inventory icon on the left, ground graphic on a tile on the right.
-            if let Some(icon) = eostudio_render::effects::inventory_icon(i64::from(entry.id))
+            if let Some(icon) = inventory_icon(i64::from(entry.id))
                 && let Some((w, h)) = source.size(icon.0)
             {
-                scene.sprites.push(eostudio_render::Sprite {
+                scene.sprites.push(Sprite {
                     src: icon.0,
                     src_rect: icon.1,
                     dst: (36 - w as i32 / 2, 48 - h as i32 / 2),
@@ -303,25 +516,28 @@ pub fn entry_preview_scene(
                 });
             }
             let tile_anchor = (150, 48);
-            scene
-                .sprites
-                .extend(eostudio_render::effects::ground_item_sprites(
-                    source,
-                    i64::from(entry.id),
-                    1,
-                    false,
-                    tile_anchor,
-                ));
+            scene.sprites.extend(ground_item_sprites(
+                source,
+                i64::from(entry.id),
+                1,
+                false,
+                tile_anchor,
+            ));
             Some(scene)
         }
         gfx_lib::LibraryLayout::Sheets(SheetKind::Effect) => {
-            Some(eostudio_render::effects::effect_preview_scene(
-                i64::from(entry.id),
-                effect_frame,
-                220,
-                200,
-                source,
-            ))
+            let stage = build_iso_stage(source, iso_ground, 3, 3, 220, 200);
+            let mut sprites = Vec::new();
+            for layer in EffectLayer::ALL {
+                sprites.extend(effect_sprites(
+                    i64::from(entry.id),
+                    effect_frame,
+                    EffectAnchor::Actor(stage.anchor),
+                    layer,
+                    source,
+                ));
+            }
+            Some(iso_stage::with_sprites(stage, sprites))
         }
         gfx_lib::LibraryLayout::Sheets(kind)
             if matches!(
@@ -335,6 +551,8 @@ pub fn entry_preview_scene(
             ) =>
         {
             Some(paperdoll_scene(
+                source,
+                iso_ground,
                 file,
                 kind,
                 entry.id,
@@ -344,22 +562,7 @@ pub fn entry_preview_scene(
             ))
         }
         gfx_lib::LibraryLayout::OffsetResources { .. } => {
-            let resource = entry.primary_resource(file)?;
-            let rect = gfx_ids::spell_icon_frame_rect(0);
-            let mut scene = Scene::new();
-            scene.sprites.push(eostudio_render::Sprite {
-                src: BitmapRef::new(25, resource),
-                src_rect: Some(eostudio_render::IRect::new(
-                    rect.x as i32,
-                    rect.y as i32,
-                    rect.width as i32,
-                    rect.height as i32,
-                )),
-                dst: (20, 20),
-                flip_x: false,
-                blend: eostudio_render::Blend::Keyed,
-            });
-            Some(scene)
+            Some(spell_icon_scene(source, entry, hovered, 220, 200))
         }
         _ => {
             let resource = entry.primary_resource(file)?;
@@ -367,7 +570,7 @@ pub fn entry_preview_scene(
             let bitmap = BitmapRef::new(gfx, resource);
             source.size(bitmap)?;
             let mut scene = Scene::new();
-            scene.sprites.push(eostudio_render::Sprite {
+            scene.sprites.push(Sprite {
                 src: bitmap,
                 src_rect: None,
                 dst: (0, 0),
@@ -393,6 +596,14 @@ fn key_black_in_place(image: &mut Rgba8) {
 /// Applies the client colour key (pure black and an optional extra pixel key)
 /// and forces every other pixel opaque, matching the rasteriser, which ignores
 /// the source alpha byte (`docs/rendering/actors.md` §0.1).
+/// Makes every pixel opaque without changing RGB, for interface artwork
+/// drawn unkeyed on an opaque black background.
+fn opaque_in_place(image: &mut Rgba8) {
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
+        pixel[3] = 255;
+    }
+}
+
 fn key_image_in_place(image: &mut Rgba8, pixel_key: Option<[u8; 3]>) {
     let pixel_key = pixel_key.filter(|color| *color != [0, 0, 0]);
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
@@ -507,40 +718,51 @@ fn alpha_bounds(image: &Rgba8) -> Option<(u32, u32, u32, u32)> {
 /// Crops `image` to the non-transparent bounding box and scales it with
 /// nearest-neighbour sampling to fill a `target` square cell, centred.
 fn crop_and_scale_to_square(image: &Rgba8, target: u32) -> Image {
-    let Some((x, y, width, height)) = alpha_bounds(image) else {
-        return Image::from_rgba(target, target, vec![0; (target * target * 4) as usize])
-            .expect("transparent square");
-    };
-    let cropped = crop_rgba(image, x, y, width, height);
-    scale_to_square(&cropped, target)
+    crop_and_scale_to_square_with_bg(image, target, [0, 0, 0, 0])
 }
 
-fn scale_to_square(image: &Rgba8, target: u32) -> Image {
+fn crop_and_scale_to_square_with_bg(image: &Rgba8, target: u32, background: [u8; 4]) -> Image {
+    let Some((x, y, width, height)) = alpha_bounds(image) else {
+        return scale_rgba_to_fit(image, target, target, background);
+    };
+    let cropped = crop_rgba(image, x, y, width, height);
+    scale_to_square_with_bg(&cropped, target, background)
+}
+
+fn scale_to_square_with_bg(image: &Rgba8, target: u32, background: [u8; 4]) -> Image {
+    scale_rgba_to_fit(image, target, target, background)
+}
+
+/// Scales `image` with nearest-neighbour sampling to fit `width` × `height`
+/// preserving aspect, centred on a `background` canvas.
+fn scale_rgba_to_fit(image: &Rgba8, width: u32, height: u32, background: [u8; 4]) -> Image {
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for _ in 0..width.saturating_mul(height) {
+        pixels.extend_from_slice(&background);
+    }
     let sw = u64::from(image.width);
     let sh = u64::from(image.height);
-    if sw == 0 || sh == 0 {
-        return Image::from_rgba(target, target, vec![0; (target * target * 4) as usize])
-            .expect("transparent square");
+    if sw == 0 || sh == 0 || width == 0 || height == 0 {
+        return Image::from_rgba(width.max(1), height.max(1), pixels).expect("background canvas");
     }
-    let target64 = u64::from(target);
-    let (dw, dh) = if sw >= sh {
-        let h = ((sh * target64 + sw / 2) / sw).clamp(1, target64);
-        (target64, h)
+    let target_w = u64::from(width);
+    let target_h = u64::from(height);
+    let (dw, dh) = if sw * target_h >= sh * target_w {
+        let h = ((sh * target_w * 2 + sw) / (sw * 2)).clamp(1, target_h);
+        (target_w, h)
     } else {
-        let w = ((sw * target64 + sh / 2) / sh).clamp(1, target64);
-        (w, target64)
+        let w = ((sw * target_h * 2 + sh) / (sh * 2)).clamp(1, target_w);
+        (w, target_h)
     };
     let (dw, dh) = (dw as u32, dh as u32);
-    let side = target as usize;
-    let mut pixels = vec![0u8; side * side * 4];
-    let ox = (target - dw) / 2;
-    let oy = (target - dh) / 2;
+    let ox = (width - dw) / 2;
+    let oy = (height - dh) / 2;
     for y in 0..dh {
         let sy = ((u64::from(y) * 2 + 1) * sh / (u64::from(dh) * 2)) as u32;
         for x in 0..dw {
             let sx = ((u64::from(x) * 2 + 1) * sw / (u64::from(dw) * 2)) as u32;
             let from = ((sy * image.width + sx) * 4) as usize;
-            let to = (((y + oy) * target + x + ox) * 4) as usize;
+            let to = (((y + oy) * width + x + ox) * 4) as usize;
             if let (Some(src), Some(dst)) =
                 (image.pixels.get(from..from + 4), pixels.get_mut(to..to + 4))
             {
@@ -548,7 +770,7 @@ fn scale_to_square(image: &Rgba8, target: u32) -> Image {
             }
         }
     }
-    Image::from_rgba(target, target, pixels).expect("scaled thumbnail")
+    Image::from_rgba(width, height, pixels).expect("scaled image")
 }
 
 /// Image for a `gfx025` spell icon frame 0 at native size.

@@ -16,10 +16,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use bevel::{Image, Sender};
-use eostudio_core::gfx_ids;
 use eostudio_core::project::{Fs, GFX_DIR, Project};
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
+use eostudio_core::{gfx_ids, gfx_lib};
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::decode_png;
 use eostudio_render::effects::{record_icon_bitmap, record_icon_source_rect};
@@ -182,7 +182,9 @@ impl ThumbSource for GfxFsSource {
     }
 }
 
-/// Decodes a project PNG, applies the EO black colour key and scales it.
+/// Decodes a project PNG, applies the EO black colour key (except for the
+/// interface libraries `gfx001`/`gfx002`, which are drawn unkeyed on opaque
+/// black) and scales it.
 ///
 /// EO graphics use pure black `(0, 0, 0)` as their transparency colour. The
 /// 0.3.29K client initialises its `TDDColorKey` with `ColorSpaceLowValue = 0`
@@ -191,10 +193,14 @@ impl ThumbSource for GfxFsSource {
 /// `Gfx_effect.cpp:17-19`) and applies it when drawing surfaces
 /// (`Tmainform.h:276-298`, `DEFINE_LOAD_SURFACE`); NPC frame drawing also
 /// explicitly sets `clBlack` transparent (`Gfx_npc.cpp:103-108`).
+/// `gfx001`/`gfx002` interface art mostly uses black as paint
+/// (`docs/rendering/actors.md` §0.1; M4.6 note 13), so their thumbnails keep
+/// every pixel opaque.
 ///
 /// For [`ThumbSize::Small16`] and [`ThumbSize::Large32`] the result is a
-/// square transparent canvas of that size with the source scaled to fit
-/// (preserving aspect ratio, nearest-neighbour) and centred.
+/// square canvas of that size with the source scaled to fit (preserving aspect
+/// ratio, nearest-neighbour) and centred; non-interface thumbnails have
+/// transparent padding.
 ///
 /// `source_rect` is the role's first-frame crop from
 /// [`gfx_ids::source_rect`] (for example the normal frame of a two-frame
@@ -203,16 +209,33 @@ fn decode_png_to_thumbnail(
     bytes: &[u8],
     size: ThumbSize,
     source_rect: Option<gfx_ids::SourceRect>,
+    key_black: bool,
 ) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoded = decode_png(bytes).map_err(|error| error.to_string())?;
     if let Some(rect) = source_rect {
         decoded = crop_source_rect(&decoded, rect)?;
     }
-    apply_black_color_key(&mut decoded);
+    apply_color_key_mode(&mut decoded, key_black);
     match size {
         ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels)),
-        ThumbSize::Small16 => Ok(scale_to_fit(&decoded, 16)),
-        ThumbSize::Large32 => Ok(scale_to_fit(&decoded, 32)),
+        ThumbSize::Small16 => Ok(scale_to_fit(
+            &decoded,
+            16,
+            if key_black {
+                [0, 0, 0, 0]
+            } else {
+                [0, 0, 0, 255]
+            },
+        )),
+        ThumbSize::Large32 => Ok(scale_to_fit(
+            &decoded,
+            32,
+            if key_black {
+                [0, 0, 0, 0]
+            } else {
+                [0, 0, 0, 255]
+            },
+        )),
     }
 }
 
@@ -240,10 +263,14 @@ fn crop_source_rect(image: &Rgba8Image, rect: gfx_ids::SourceRect) -> Result<Rgb
     Rgba8Image::new(width, height, pixels).map_err(|error| error.to_string())
 }
 
-fn apply_black_color_key(image: &mut Rgba8Image) {
+fn apply_color_key_mode(image: &mut Rgba8Image, key_black: bool) {
     for pixel in image.pixels.as_chunks_mut::<4>().0 {
-        if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
-            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        if key_black {
+            if pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+                pixel.copy_from_slice(&[0, 0, 0, 0]);
+            }
+        } else {
+            pixel[3] = 255;
         }
     }
 }
@@ -262,10 +289,13 @@ fn scaled_dimensions(source_width: u32, source_height: u32, target: u32) -> (u32
     (width as u32, height as u32)
 }
 
-fn scale_to_fit(image: &Rgba8Image, target: u32) -> (u32, u32, Vec<u8>) {
+fn scale_to_fit(image: &Rgba8Image, target: u32, background: [u8; 4]) -> (u32, u32, Vec<u8>) {
     let (dest_width, dest_height) = scaled_dimensions(image.width, image.height, target);
     let side = target as usize;
-    let mut pixels = vec![0u8; side * side * 4];
+    let mut pixels = Vec::with_capacity(side * side * 4);
+    for _ in 0..side * side {
+        pixels.extend_from_slice(&background);
+    }
     let offset_x = (target - dest_width) / 2;
     let offset_y = (target - dest_height) / 2;
 
@@ -394,12 +424,17 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
         width: rect.width as u32,
         height: rect.height as u32,
     });
-    let (width, height, pixels) =
-        decode_png_to_thumbnail(&bytes, key.size, rect).map_err(|message| ThumbError::Decode {
-            gfx_file: key.gfx_file.clone(),
-            resource_id: key.resource_id,
-            message,
-        })?;
+    let (width, height, pixels) = decode_png_to_thumbnail(
+        &bytes,
+        key.size,
+        rect,
+        gfx_lib::uses_black_color_key(&key.gfx_file),
+    )
+    .map_err(|message| ThumbError::Decode {
+        gfx_file: key.gfx_file.clone(),
+        resource_id: key.resource_id,
+        message,
+    })?;
     let image = make_image(width, height, pixels).map_err(|message| ThumbError::Decode {
         gfx_file: key.gfx_file.clone(),
         resource_id: key.resource_id,
@@ -665,7 +700,7 @@ mod tests {
         let png = tiny_png();
 
         let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Native, None).expect("native decode");
+            decode_png_to_thumbnail(&png, ThumbSize::Native, None, true).expect("native decode");
         assert_eq!((width, height), (4, 2));
         // Pure black is transparent; near black (0, 0, 1) is opaque.
         assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
@@ -673,7 +708,7 @@ mod tests {
         assert_eq!(&pixels[20..24], &[0, 0, 0, 0]);
 
         let (width, height, pixels) =
-            decode_png_to_thumbnail(&png, ThumbSize::Small16, None).expect("small decode");
+            decode_png_to_thumbnail(&png, ThumbSize::Small16, None, true).expect("small decode");
         assert_eq!((width, height), (16, 16));
         let at = |x: usize, y: usize| {
             let start = (y * 16 + x) * 4;
@@ -688,7 +723,7 @@ mod tests {
         assert_eq!(at(0, 11), &[1, 2, 3, 255]);
 
         let (width, height, _) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32, None).expect("large decode");
+            decode_png_to_thumbnail(&png, ThumbSize::Large32, None, true).expect("large decode");
         assert_eq!((width, height), (32, 32));
     }
 
@@ -712,9 +747,13 @@ mod tests {
         let sheet = Rgba8Image::new(68, 32, pixels).expect("68x32 sheet");
         let png = encode_png(&sheet).expect("encode sheet");
 
-        let (width, height, cropped) =
-            decode_png_to_thumbnail(&png, ThumbSize::Large32, gfx_ids::source_rect("gfx025"))
-                .expect("cropped decode");
+        let (width, height, cropped) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Large32,
+            gfx_ids::source_rect("gfx025"),
+            true,
+        )
+        .expect("cropped decode");
         assert_eq!((width, height), (32, 32));
         let corner = |x: usize, y: usize| {
             let at = (y * 32 + x) * 4;
@@ -733,12 +772,77 @@ mod tests {
         assert_eq!(corner(31, 16), [255, 0, 0, 255]);
 
         // A native thumbnail is cropped too, retaining the 34x32 frame shape.
-        let (width, height, native) =
-            decode_png_to_thumbnail(&png, ThumbSize::Native, gfx_ids::source_rect("gfx025"))
-                .expect("cropped native decode");
+        let (width, height, native) = decode_png_to_thumbnail(
+            &png,
+            ThumbSize::Native,
+            gfx_ids::source_rect("gfx025"),
+            true,
+        )
+        .expect("cropped native decode");
         assert_eq!((width, height), (34, 32));
         assert_eq!(&native[..4], &[255, 0, 0, 255]);
         assert_eq!(&native[native.len() - 4..], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn interface_thumbnails_keep_black_opaque() {
+        // gfx002 interface art draws black as paint: no pixel may be keyed out.
+        let png = tiny_png();
+        let (width, height, pixels) = decode_png_to_thumbnail(&png, ThumbSize::Native, None, false)
+            .expect("interface native decode");
+        assert_eq!((width, height), (4, 2));
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
+        assert_eq!(&pixels[4..8], &[0, 0, 0, 255]);
+        let (width, height, pixels) =
+            decode_png_to_thumbnail(&png, ThumbSize::Large32, None, false)
+                .expect("interface large decode");
+        assert_eq!((width, height), (32, 32));
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
+
+        // Through the service's decode path, keyed from the gfx file name.
+        let source: Arc<dyn ThumbSource> = Arc::new(move |_file: &str, _id: u32| Ok(png.clone()));
+        let (tx, rx) = mpsc::channel();
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("service");
+        let key = ThumbKey::new("gfx002", 127, ThumbSize::Native);
+        assert!(service.request(key.clone()).is_none());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).expect("ready"),
+            ThumbReady(key.clone())
+        );
+        let image = service.get(&key).expect("decoded interface bitmap");
+        assert!((0..image.height()).any(|y| {
+            (0..image.width()).any(|x| {
+                let at = ((y * image.width() + x) * 4) as usize;
+                image.rgba()[at..at + 4] == [0, 0, 0, 255]
+            })
+        }));
+        assert!(
+            image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod editor;
 mod formula_doc;
 mod gfx_doc;
 mod gfx_preview;
+mod iso_stage;
 mod map_doc;
 mod msg;
 mod settings;

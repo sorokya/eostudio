@@ -33,6 +33,7 @@ use eostudio_egf::png::decode_png;
 
 pub const PICKER_WIDTH: i32 = 560;
 pub const PICKER_HEIGHT: i32 = 460;
+pub const PICKER_LIST_HEIGHT: i32 = 346;
 
 #[derive(Debug, Clone)]
 struct PickerEntry {
@@ -341,7 +342,7 @@ pub fn open_picker(
                 gfx_doc::GFX_THUMB_SIZE,
                 gfx_doc::GFX_THUMB_SIZE,
             ))
-            .bounds(12, 36, PICKER_WIDTH - 24, 346)
+            .bounds(12, 36, PICKER_WIDTH - 24, PICKER_LIST_HEIGHT)
             .on_change(|row| match row {
                 Some(row) => Msg::Gfx(GfxMsg::PickerSelect(row)),
                 None => Msg::Gfx(GfxMsg::PickerSelect(usize::MAX)),
@@ -410,6 +411,21 @@ pub fn open_picker(
     };
     ui[picker_for_list.list].set_images(picker_for_list.images.clone());
     picker_for_list.rebuild_rows(ui);
+    if let Some(selected) = picker_for_list.selected
+        && let Some(row) = picker_for_list
+            .visible
+            .iter()
+            .position(|index| *index == selected)
+    {
+        gfx_doc::center_grid_selection(
+            ui,
+            picker_for_list.list,
+            PICKER_WIDTH - 24,
+            PICKER_LIST_HEIGHT,
+            picker_for_list.visible.len(),
+            row,
+        );
+    }
     Some(picker_for_list)
 }
 

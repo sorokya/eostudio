@@ -6533,7 +6533,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
     );
     assert_eq!(
         caption_for("gfx025"),
-        format!("Map Icons ({})", expected_count("gfx025"))
+        format!("Spell Icons ({})", expected_count("gfx025"))
     );
     let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(scratch).expect("create scratchpad");
@@ -7338,4 +7338,740 @@ fn f7a_tree_tooltip_survives_edits_and_undo() {
         h.ui().tooltip_text(),
         Some(after_undo.lines().join("\n").as_str())
     );
+}
+
+fn g1_import_project(
+    label: &str,
+) -> Option<(Harness<App>, TempDir, TestHooks, std::sync::Arc<Project>)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    Some((h, temp, hooks, project))
+}
+
+#[test]
+fn m46_g1_picker_grid_animation_iso_spell_interface_and_screenshots() {
+    let _guard = lock();
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g1-a") else {
+        eprintln!("skipping M4.6 G1 test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratchpad");
+
+    // 1. Picker preselection: current value selected, visible and centred
+    // before the dialog is first shown.
+    let (item_key, item_graphic) = project
+        .tables
+        .get("items")
+        .and_then(|items| {
+            items
+                .iter()
+                .find_map(|(key, record)| match record.get("graphic_id") {
+                    Some(Value::Int(graphic)) if *graphic > 300 => Some((key.clone(), *graphic)),
+                    _ => None,
+                })
+        })
+        .expect("an item with graphic > 300");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    h.render();
+    let (picker_button, item_scroll) = {
+        let index = doc_index(&h, &item_doc);
+        let editor = h.app().documents[index]
+            .editor
+            .as_ref()
+            .expect("item editor");
+        (
+            *editor
+                .gfx_picker_buttons
+                .get(&FieldPath::new("graphic_id"))
+                .expect("graphic picker button"),
+            editor.scroll,
+        )
+    };
+    crate::editor::record::focus_and_reveal(h.ui(), item_scroll, picker_button);
+    h.render();
+    h.click_widget(picker_button);
+    h.render();
+    let picker_list = h.app().gfx_picker.as_ref().expect("picker open").list;
+    let picker_entries = gfx_lib::group_entries("gfx023", &project.gfx_ids("gfx023"));
+    let expected_row = picker_entries
+        .iter()
+        .position(|entry| i64::from(entry.id) == item_graphic)
+        .expect("current graphic in library");
+    assert_eq!(
+        h.ui()[picker_list].selection(),
+        Some(expected_row),
+        "picker highlights the field's current graphic"
+    );
+    assert!(
+        h.ui()[picker_list]
+            .item(expected_row)
+            .caption()
+            .starts_with(&format!("#{item_graphic}")),
+        "selected picker cell is #{item_graphic}"
+    );
+    let picker_rect = h.widget_rect(picker_list).expect("picker list visible");
+    let (cols, page, _bands) = crate::gfx_doc::icon_grid_geometry(
+        h.ui(),
+        picker_rect.width,
+        picker_rect.height,
+        picker_entries.len(),
+    );
+    let top = h.ui()[picker_list].top_row();
+    let band = expected_row / cols.max(1);
+    assert!(
+        band >= top && band < top + page,
+        "selected band {band} lies in visible bands {top}..{}",
+        top + page
+    );
+    assert!(
+        band <= top + page / 2 + 1,
+        "selected cell is centred (band {band}, top {top}, page {page})"
+    );
+    save_app_screenshot(&mut h, "m46-g1-picker-preselect.png");
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    h.render();
+
+    // 2 & 3. Female Armor: animation action stays selected across many frames
+    // and the preview is anchored on the iso stage.
+    let armor_doc = DocKey::Gfx("gfx014".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(armor_doc.clone())));
+    h.render();
+    let (armor_preview, armor_combo, armor_ground_id) = {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .expect("armor document");
+        assert_eq!(
+            gfx.kind,
+            crate::gfx_doc::GfxDocKind::Paperdoll(gfx_lib::SheetKind::Armor)
+        );
+        (gfx.preview, gfx.action_combo, gfx.iso_ground.map(|b| b.id))
+    };
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: armor_doc.clone(),
+        row: 1,
+    }));
+    for tick in 0..40 {
+        h.send(Msg::Gfx(GfxMsg::DocFrame {
+            doc: armor_doc.clone(),
+            since: Duration::from_millis(120),
+        }));
+        let action = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .character_action;
+        assert_eq!(
+            action,
+            eostudio_render::CharacterAction::Walk,
+            "animation tick {tick} keeps the chosen action"
+        );
+        assert_eq!(
+            h.ui()[armor_combo].selection(),
+            Some(1),
+            "animation tick {tick} keeps Walk selected"
+        );
+    }
+    {
+        let gfx = h.app().documents[doc_index(&h, &armor_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        let entry_id = gfx.entries[gfx.selected.expect("selected entry")].id;
+        let frame = (gfx.clock.animate_passes() % 4) as u8;
+        let expected = crate::gfx_preview::paperdoll_scene(
+            &source,
+            gfx.iso_ground,
+            &gfx.file,
+            gfx_lib::SheetKind::Armor,
+            entry_id,
+            gfx.direction,
+            gfx.character_action,
+            frame,
+        );
+        assert_eq!(
+            h.ui()[armor_preview].renderer().scene(),
+            &expected,
+            "rendered preview is the Walk equipment scene"
+        );
+    }
+    let armor_scene = h.ui()[armor_preview].renderer().scene().clone();
+    let ground = crate::iso_stage::ground_tile(&project, &source).expect("real ground tile");
+    assert_ne!(ground.id, crate::iso_stage::PILLOW_RESOURCE);
+    assert_eq!(
+        source.size(ground),
+        Some(crate::iso_stage::GROUND_TILE_SIZE)
+    );
+    assert_eq!(armor_ground_id, Some(ground.id));
+    assert!(!armor_scene.lines.is_empty(), "iso grid lines present");
+    assert!(
+        armor_scene.sprites.iter().any(|sprite| {
+            sprite.src == ground && sprite.dst == crate::iso_stage::stage_anchor(220, 200)
+        }),
+        "real ground tile sits on the centre tile"
+    );
+    save_app_screenshot(&mut h, "m46-g1-female-armor.png");
+
+    // NPC sheet: iso backdrop, anchored NPC and stable action selection.
+    let npc_doc = DocKey::Gfx("gfx021".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    h.render();
+    let (npc_list, npc_preview, npc_combo) = {
+        let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+            .gfx
+            .as_ref()
+            .expect("npc document");
+        (gfx.list, gfx.preview, gfx.action_combo)
+    };
+    // 5. Grid scroll: selecting a visible cell does not scroll; keyboard
+    // navigation scrolls only as far as needed.
+    let npc_count = h.app().documents[doc_index(&h, &npc_doc)]
+        .gfx
+        .as_ref()
+        .unwrap()
+        .visible
+        .len();
+    let list_rect = h.widget_rect(npc_list).expect("npc grid visible");
+    h.wheel_notches(
+        Point::new(
+            list_rect.x + list_rect.width / 2,
+            list_rect.y + list_rect.height / 2,
+        ),
+        -10.0,
+    );
+    h.render();
+    let scrolled_top = h.ui()[npc_list].top_row();
+    assert!(scrolled_top > 0, "wheel scrolled the grid");
+    let (cols, page, _) =
+        crate::gfx_doc::icon_grid_geometry(h.ui(), list_rect.width, list_rect.height, npc_count);
+    let click_point = Point::new(list_rect.x + 10, list_rect.y + 10);
+    h.click(click_point);
+    h.render();
+    assert_eq!(
+        h.ui()[npc_list].top_row(),
+        scrolled_top,
+        "clicking a visible cell must not scroll the grid"
+    );
+    assert_eq!(
+        h.ui()[npc_list].selection(),
+        Some(scrolled_top * cols),
+        "the clicked cell is in the top visible band"
+    );
+    for step in 0..page - 1 {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+        h.render();
+        assert_eq!(
+            h.ui()[npc_list].top_row(),
+            scrolled_top,
+            "Down step {step} stays within the visible bands"
+        );
+    }
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    h.render();
+    assert_eq!(
+        h.ui()[npc_list].top_row(),
+        scrolled_top + 1,
+        "crossing the bottom edge scrolls just one band"
+    );
+
+    h.wheel_notches(Point::new(list_rect.x + 50, list_rect.y + 100), 20.0);
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: npc_doc.clone(),
+        row: 1,
+    }));
+    h.render();
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 1,
+    }));
+    for _ in 0..20 {
+        h.send(Msg::Gfx(GfxMsg::DocFrame {
+            doc: npc_doc.clone(),
+            since: Duration::from_millis(120),
+        }));
+        let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert_eq!(gfx.npc_action, eostudio_render::NpcAction::Walk);
+        assert_eq!(h.ui()[npc_combo].selection(), Some(1));
+    }
+    {
+        let gfx = h.app().documents[doc_index(&h, &npc_doc)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        let entry_id = gfx.entries[gfx.selected.expect("npc selected")].id;
+        let frame = (gfx.clock.animate_passes() % 4) as u8;
+        let expected = eostudio_render::npc_sprites(
+            i64::from(entry_id),
+            gfx.direction,
+            eostudio_render::NpcAction::Walk,
+            frame,
+            crate::iso_stage::stage_anchor(220, 200),
+            None,
+            &source,
+        );
+        let scene = h.ui()[npc_preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "NPC preview uses iso stage");
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src == ground
+                && sprite.dst == crate::iso_stage::stage_anchor(220, 200))
+        );
+        for sprite in &expected {
+            assert!(
+                scene.sprites.contains(sprite),
+                "NPC anchored on centre tile"
+            );
+        }
+    }
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: npc_doc.clone(),
+        row: 4,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: npc_doc.clone(),
+        row: 0,
+    }));
+    h.render();
+    save_app_screenshot(&mut h, "m46-g1-npc-sheet.png");
+
+    // Effects also render over the iso stage.
+    let effect_doc = DocKey::Gfx("gfx024".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(effect_doc.clone())));
+    h.render();
+    let effect_preview = h.app().documents[doc_index(&h, &effect_doc)]
+        .gfx
+        .as_ref()
+        .unwrap()
+        .preview;
+    let effect_scene = h.ui()[effect_preview].renderer().scene().clone();
+    assert!(
+        !effect_scene.lines.is_empty(),
+        "effect preview uses iso stage"
+    );
+    assert!(
+        effect_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == ground)
+    );
+
+    // 4. Spell Icons: renamed, first frame only in thumbnails, client cell
+    // preview with the client's hover frame switch.
+    assert_eq!(gfx_lib::default_library_name("gfx025"), Some("Spell Icons"));
+    let icon_doc = DocKey::Gfx("gfx025".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(icon_doc.clone())));
+    h.render();
+    let (icon_preview, icon_entry) = {
+        let gfx = h.app().documents[doc_index(&h, &icon_doc)]
+            .gfx
+            .as_ref()
+            .expect("icon document");
+        assert_eq!(gfx.kind, crate::gfx_doc::GfxDocKind::Icons);
+        (
+            gfx.preview,
+            gfx.entries[gfx.selected.expect("icon selected")].clone(),
+        )
+    };
+    let keyed = crate::gfx_preview::entry_keyed_image(&source, "gfx025", &icon_entry)
+        .expect("spell icon crop");
+    let icon_resource = icon_entry
+        .primary_resource("gfx025")
+        .expect("spell icon resource");
+    let raw_icon = source
+        .pixels(BitmapRef::new(25, icon_resource))
+        .expect("spell icon sheet");
+    assert_eq!((keyed.width, keyed.height), (34, 32));
+    if raw_icon.width > 34 {
+        assert_ne!(keyed.width, raw_icon.width, "thumbnail crops frame 0");
+    }
+    let normal_scene = h.ui()[icon_preview].renderer().scene().clone();
+    assert!(
+        normal_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(2, 162))
+    );
+    assert!(normal_scene.sprites.iter().any(|sprite| {
+        sprite.src == BitmapRef::new(25, icon_resource)
+            && sprite.src_rect == Some(eostudio_render::IRect::new(0, 0, 34, 32))
+    }));
+    let preview_rect = h.widget_rect(icon_preview).expect("icon preview visible");
+    h.pointer_move(Point::new(
+        preview_rect.x + preview_rect.width / 2,
+        preview_rect.y + preview_rect.height / 2,
+    ));
+    h.render();
+    assert!(
+        h.app().documents[doc_index(&h, &icon_doc)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .preview_hovered,
+        "hovering the preview switches to the client's hover icon"
+    );
+    let hover_scene = h.ui()[icon_preview].renderer().scene().clone();
+    assert!(hover_scene.sprites.iter().any(|sprite| {
+        sprite.src == BitmapRef::new(25, icon_resource)
+            && sprite.src_rect == Some(eostudio_render::IRect::new(34, 0, 34, 32))
+    }));
+    assert!(hover_scene.sprites.iter().any(|sprite| {
+        sprite.src == BitmapRef::new(2, 127)
+            && sprite.src_rect == Some(eostudio_render::IRect::new(49, 442, 42, 36))
+    }));
+    save_app_screenshot(&mut h, "m46-g1-spell-icons.png");
+    h.pointer_leave();
+
+    // 7. Interface libraries: standalone images stay unkeyed and opaque.
+    let iface_doc = DocKey::Gfx("gfx002".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(iface_doc.clone())));
+    h.render();
+    let (iface_row, iface_id, iface_preview, iface_image_view, iface_images, iface_indices) = {
+        let gfx = h.app().documents[doc_index(&h, &iface_doc)]
+            .gfx
+            .as_ref()
+            .expect("interface document");
+        let row = gfx
+            .entries
+            .iter()
+            .position(|entry| entry.id == 125)
+            .expect("gfx002 resource 125");
+        (
+            row,
+            gfx.entries[row].id,
+            gfx.preview,
+            gfx.image_preview.expect("interface image preview"),
+            gfx.images.clone(),
+            gfx.image_indices.clone(),
+        )
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: iface_doc.clone(),
+        row: iface_row,
+    }));
+    h.render();
+    let raw_iface = source
+        .pixels(BitmapRef::new(2, iface_id))
+        .expect("gfx002 source bitmap");
+    assert!(
+        raw_iface
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0),
+        "gfx002 source has black pixels"
+    );
+    let thumb = iface_images
+        .get(*iface_indices.get(&iface_id).expect("thumbnail index"))
+        .expect("gfx002 thumbnail");
+    assert!(
+        thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "gfx002 thumbnail has no transparent pixels"
+    );
+    assert!(
+        thumb
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0),
+        "gfx002 thumbnail draws source black opaque"
+    );
+    let full_spec = crate::gfx_preview::ImageSpec {
+        bitmap: BitmapRef::new(2, iface_id),
+        crop: None,
+        key_pixel: false,
+    };
+    let full = crate::gfx_preview::full_image(&full_spec, &source).expect("gfx002 full image");
+    assert!(
+        full.rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255)
+    );
+    assert!(!h.ui()[iface_preview].is_visible(), "scene viewport hidden");
+    let iface_image = h.ui()[iface_image_view]
+        .image()
+        .expect("interface preview image")
+        .clone();
+    assert_eq!(
+        (iface_image.width(), iface_image.height()),
+        (
+            crate::gfx_doc::GFX_PREVIEW_SIZE.0 as u32,
+            crate::gfx_doc::GFX_PREVIEW_SIZE.1 as u32
+        )
+    );
+    assert!(
+        iface_image
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255),
+        "standalone interface preview is opaque black-backed"
+    );
+    save_app_screenshot(&mut h, "m46-g1-interface.png");
+}
+
+#[test]
+fn m46_g1_character_bodies_and_screenshot() {
+    let _guard = lock();
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m46-g1-bodies") else {
+        eprintln!("skipping M4.6 G1 bodies test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let ground = crate::iso_stage::ground_tile(&project, &source).expect("real ground tile");
+
+    // Tree caption shows the skin count.
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    h.send(Msg::Tree(TreeMsg::Expand(graphics_root)));
+    let tree = h.app().project_tree;
+    let graphics_root = h.ui()[tree].find("table:graphics").expect("Graphics root");
+    let children = h.ui()[tree]
+        .children(graphics_root)
+        .expect("Graphics children")
+        .to_vec();
+    let caption = children
+        .iter()
+        .find(|node| h.ui()[tree].key(**node) == Some("gfx:gfx008"))
+        .and_then(|node| h.ui()[tree].caption(*node))
+        .unwrap_or_default();
+    assert_eq!(
+        caption, "Character Bodies (12 skins)",
+        "tree caption: {caption}"
+    );
+
+    let doc_key = DocKey::Gfx("gfx008".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
+    h.render();
+    let (list, preview, combo, gender_combo) = {
+        let gfx = h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .expect("bodies document");
+        assert_eq!(gfx.kind, crate::gfx_doc::GfxDocKind::Bodies);
+        assert_eq!(gfx.entries.len(), 12, "12 skin entries");
+        assert_eq!(
+            gfx.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
+            (0..12).collect::<Vec<_>>()
+        );
+        (gfx.list, gfx.preview, gfx.action_combo, gfx.gender_combo)
+    };
+    assert_eq!(h.ui()[list].item(0).caption(), "Skin 0");
+    assert_eq!(h.ui()[list].item(11).caption(), "Skin 11");
+
+    // Every action previews on the iso stage with its body sheet crop.
+    let actions = [
+        (0, eostudio_render::CharacterAction::Stand, 101u32, false),
+        (1, eostudio_render::CharacterAction::Walk, 102, false),
+        (2, eostudio_render::CharacterAction::Attack, 103, false),
+        (3, eostudio_render::CharacterAction::Cast, 104, false),
+        (4, eostudio_render::CharacterAction::SitChair, 105, false),
+        (5, eostudio_render::CharacterAction::SitFloor, 106, false),
+        (6, eostudio_render::CharacterAction::Ranged, 107, true),
+    ];
+    for (row, expected_action, body_resource, needs_frame) in actions {
+        h.send(Msg::Gfx(GfxMsg::DocAction {
+            doc: doc_key.clone(),
+            row,
+        }));
+        if needs_frame {
+            h.send(Msg::Gfx(GfxMsg::DocFrame {
+                doc: doc_key.clone(),
+                since: Duration::from_millis(120),
+            }));
+        }
+        let gfx = h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert_eq!(gfx.character_action, expected_action, "action row {row}");
+        assert_eq!(h.ui()[combo].selection(), Some(row));
+        let scene = h.ui()[preview].renderer().scene();
+        assert!(!scene.lines.is_empty(), "action {row} uses iso stage");
+        assert!(scene.sprites.iter().any(|sprite| sprite.src == ground));
+        assert!(
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| { sprite.src == BitmapRef::new(8, body_resource) }),
+            "action {row} draws gfx008 body sheet {body_resource}"
+        );
+    }
+
+    // Direction and gender change the rendered body.
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: doc_key.clone(),
+        row: 0,
+    }));
+    let down_scene = h.ui()[preview].renderer().scene().clone();
+    h.send(Msg::Gfx(GfxMsg::DocDirection {
+        doc: doc_key.clone(),
+        direction: Direction::Left,
+    }));
+    let left_scene = h.ui()[preview].renderer().scene().clone();
+    assert_ne!(down_scene, left_scene, "back-facing body differs");
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .direction,
+        Direction::Left
+    );
+    h.send(Msg::Gfx(GfxMsg::DocDirection {
+        doc: doc_key.clone(),
+        direction: Direction::Down,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocGender {
+        doc: doc_key.clone(),
+        male: true,
+    }));
+    assert_eq!(h.ui()[gender_combo].selection(), Some(1));
+    assert!(
+        h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .male
+    );
+    let male_scene = h.ui()[preview].renderer().scene().clone();
+    assert_ne!(down_scene, male_scene, "male and female bodies differ");
+
+    // Kind skins include the kind layer from resource 109.
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc_key.clone(),
+        row: 8,
+    }));
+    let kind_scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        kind_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
+        "kind skin 8 draws the kind sheet layer"
+    );
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc_key.clone(),
+        row: 0,
+    }));
+    let normal_scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        !normal_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(8, 109)),
+        "normal skins have no kind layer"
+    );
+
+    // Resources toggle keeps raw bitmaps reachable for resource actions.
+    h.send(Msg::Gfx(GfxMsg::DocResources {
+        doc: doc_key.clone(),
+        raw: true,
+    }));
+    h.render();
+    let (raw_entries, raw_selected_row) = {
+        let gfx = h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap();
+        assert!(gfx.resources_mode);
+        assert_eq!(gfx.entries.len(), project.gfx_ids("gfx008").len());
+        assert!(gfx.entries.iter().any(|entry| entry.id == 101));
+        (
+            gfx.entries.clone(),
+            gfx.entries
+                .iter()
+                .position(|entry| entry.id == 101)
+                .expect("raw resource 101"),
+        )
+    };
+    assert_eq!(
+        raw_entries[raw_selected_row].primary_resource("gfx008"),
+        Some(101)
+    );
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc_key.clone(),
+        row: raw_selected_row,
+    }));
+    let raw_scene = h.ui()[preview].renderer().scene().clone();
+    assert!(
+        raw_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == BitmapRef::new(8, 101)),
+        "raw resource selection previews the bitmap"
+    );
+    let export_path = _temp.path.join("gfx008-101.png");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc_key.clone(),
+        action: crate::msg::GfxResourceAction::Export,
+    }));
+    h.send(Msg::Gfx(GfxMsg::PathChanged(
+        export_path.to_string_lossy().into_owned(),
+    )));
+    h.send(Msg::Gfx(GfxMsg::PathResult(bevel::ModalResult::Ok)));
+    assert!(export_path.exists(), "resource export works from raw view");
+    h.send(Msg::Gfx(GfxMsg::DocResources {
+        doc: doc_key.clone(),
+        raw: false,
+    }));
+    h.render();
+    assert_eq!(
+        h.app().documents[doc_index(&h, &doc_key)]
+            .gfx
+            .as_ref()
+            .unwrap()
+            .entries
+            .len(),
+        12
+    );
+
+    // Screenshot with a skin selected and a non-default action/gender.
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc_key.clone(),
+        row: 0,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocAction {
+        doc: doc_key.clone(),
+        row: 1,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocGender {
+        doc: doc_key.clone(),
+        male: true,
+    }));
+    h.send(Msg::Gfx(GfxMsg::DocFrame {
+        doc: doc_key.clone(),
+        since: Duration::from_millis(120),
+    }));
+    h.render();
+    save_app_screenshot(&mut h, "m46-g1-bodies.png");
 }

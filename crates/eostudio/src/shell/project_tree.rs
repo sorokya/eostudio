@@ -866,7 +866,9 @@ fn build_model(project: &Project) -> Model {
     for (file, gfx) in &project.graphics.files {
         let ids: Vec<u32> = gfx.bitmaps.keys().copied().collect();
         let is_sheet = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
-        let count = if is_sheet {
+        let is_bodies = gfx_lib::library_info(file)
+            .is_some_and(|info| info.layout == gfx_lib::LibraryLayout::CharacterBodies);
+        let count = if is_sheet || is_bodies {
             gfx_lib::group_entries(file, &ids).len()
         } else {
             gfx.bitmaps.len()
@@ -874,6 +876,8 @@ fn build_model(project: &Project) -> Model {
         let name = project.gfx_display_name(file);
         let caption = if is_sheet {
             format!("{name} ({} sheets)", format_count(count))
+        } else if is_bodies {
+            format!("{name} ({} skins)", format_count(count))
         } else {
             format!("{name} ({})", format_count(count))
         };

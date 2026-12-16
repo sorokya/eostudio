@@ -20,7 +20,7 @@
 //! | Shields (`gfx019`/`gfx020`) | `50*g + 51` (`Sys_players.cpp:549`) | 50 |
 //! | Map items (`gfx023`) | ground `2*g + 99`, icon `2*g + 100` (`Gfx_mapitems.cpp:83,123`) | 2 |
 //! | Effects (`gfx024`) | three layers at `3*g + 98` (`Gfx_mapeffects.cpp:60`; `Gfx_effect.cpp:72`) | 3 |
-//! | Map icons (`gfx025`) | icon `g + 100` (`Gfx_mapicons.cpp:60`) | 1 |
+//! | Spell icons (`gfx025`) | icon `g + 100` (`Gfx_mapicons.cpp:60`) | 1 |
 //!
 //! Every formula has resource `101` for graphic value `1`, so a resource `r >=
 //! 101` belongs to sheet `(r - 101) / stride + 1`. Resources below `101`
@@ -28,9 +28,16 @@
 //! not part of any sheet.
 //!
 //! Tiles (`gfx003`), objects (`gfx004`), masks (`gfx005`), walls (`gfx006`),
-//! tops (`gfx007`), bodies (`gfx008`), shadows (`gfx022`), the interface
-//! libraries and visual documents are resource-based: each bitmap is one
-//! entry and is counted individually.
+//! tops (`gfx007`), shadows (`gfx022`), the interface libraries and visual
+//! documents are resource-based: each bitmap is one entry and is counted
+//! individually.
+//!
+//! Character bodies (`gfx008`) are different again: resources 101–109 are
+//! action sheets (`StandSheet` 101 through `KindSheet` 109) whose rows are
+//! skins 0–11 (`docs/rendering/actors.md` §2.2, `Gfx_global_sprites.cpp:115-274`,
+//! `Gfx_player.cpp:227-235`). The editor presents one entry per skin
+//! (`12 skins`); a Resources toggle exposes the raw bitmaps for add, replace,
+//! export and remove.
 
 /// The shape a library's entries take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,6 +49,10 @@ pub enum LibraryLayout {
     OffsetResources { offset: u32 },
     /// Resources group into sheets of `stride` resources starting at 101.
     Sheets(SheetKind),
+    /// `gfx008`: resources 101–109 are action sheets whose rows are the 12
+    /// character-body skins (`docs/rendering/actors.md` §2.2). Entries are
+    /// skins 0–11; raw bitmaps are available through the Resources view.
+    CharacterBodies,
 }
 
 /// The per-sheet formula/kind, used to preview and render an entry.
@@ -105,6 +116,44 @@ impl LibraryInfo {
     }
 }
 
+/// Number of character-body skins in `gfx008` (`docs/rendering/actors.md`
+/// §2.2: 12 skins x 58 px stand-sheet rows).
+pub const BODY_SKIN_COUNT: u32 = 12;
+
+/// The raw action-sheet resources of `gfx008`: `StandSheet` 101 through
+/// `FaceSheet` 108 and `KindSheet` 109 (`Gfxprotection.h:87-98`,
+/// `Gfxprotection.cpp:923-938`; `docs/rendering/actors.md` §2.2).
+pub const BODY_SHEETS: &[u32] = &[101, 102, 103, 104, 105, 106, 107, 108, 109];
+
+/// The old default name for `gfx025` before it was correctly called Spell
+/// Icons. Accepted as the default when loading old project manifests.
+pub const LEGACY_SPELL_ICON_NAME: &str = "Map Icons";
+
+/// Whether `file`'s bitmaps use pure black as a transparent colour key.
+///
+/// Every graphics library does except `gfx001` (Menu Interface) and `gfx002`
+/// (Game Interface), whose interface art mostly uses black as paint
+/// (`docs/rendering/actors.md` §0.1); standalone previews of those files draw
+/// them unkeyed on an opaque black background.
+pub fn uses_black_color_key(file: &str) -> bool {
+    !matches!(library_number(file), Some(1 | 2))
+}
+
+/// Whether `file` is one of the interface libraries drawn unkeyed on black.
+pub fn is_interface_library(file: &str) -> bool {
+    matches!(library_number(file), Some(1 | 2))
+}
+
+/// The count unit shown for a library in the project tree:
+/// `sheets` for sheet libraries, `skins` for `gfx008`, `resources` otherwise.
+pub fn count_unit(file: &str) -> &'static str {
+    match library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::Sheets(_)) => "sheets",
+        Some(LibraryLayout::CharacterBodies) => "skins",
+        _ => "resources",
+    }
+}
+
 /// The client's `GfxLibrary` names (`Fileprotection.h:21-53`). The enum's
 /// alias values (`First`, `FirstPaperdoll`, `LastPaperdoll`, `LastChecked`)
 /// are not separate libraries.
@@ -116,7 +165,7 @@ const LIBRARIES: &[(u32, &str, LibraryLayout)] = &[
     (5, "Map Masks", LibraryLayout::Resources),
     (6, "Map Walls", LibraryLayout::Resources),
     (7, "Map Tops", LibraryLayout::Resources),
-    (8, "Character Bodies", LibraryLayout::Resources),
+    (8, "Character Bodies", LibraryLayout::CharacterBodies),
     (9, "Male Hair", LibraryLayout::Sheets(SheetKind::Hair)),
     (10, "Female Hair", LibraryLayout::Sheets(SheetKind::Hair)),
     (11, "Male Boots", LibraryLayout::Sheets(SheetKind::Boots)),
@@ -143,7 +192,7 @@ const LIBRARIES: &[(u32, &str, LibraryLayout)] = &[
     (24, "Effects", LibraryLayout::Sheets(SheetKind::Effect)),
     (
         25,
-        "Map Icons",
+        "Spell Icons",
         LibraryLayout::OffsetResources { offset: 100 },
     ),
     (26, "Visual Documents", LibraryLayout::Resources),
@@ -233,6 +282,11 @@ impl GfxEntry {
                 }
                 self.resources.first().copied()
             }
+            Some(LibraryLayout::CharacterBodies) => self
+                .resources
+                .first()
+                .copied()
+                .or(Some(crate::gfx_lib::BODY_SHEETS[0])),
             _ => self.resources.first().copied(),
         }
     }
@@ -310,6 +364,7 @@ pub fn entry_resources(file: &str, id: u32) -> Vec<u32> {
             Some(resource) => vec![resource],
             None => Vec::new(),
         },
+        Some(LibraryLayout::CharacterBodies) => Vec::new(),
         Some(LibraryLayout::Resources) => vec![id],
         None => Vec::new(),
     }
@@ -340,6 +395,7 @@ pub fn entry_id_for_resource(file: &str, resource_id: u32) -> Option<u32> {
             Some((resource_id - 101) / kind.stride() + 1)
         }
         LibraryLayout::OffsetResources { offset } => resource_id.checked_sub(offset),
+        LibraryLayout::CharacterBodies => None,
         LibraryLayout::Resources => Some(resource_id),
     }
 }
@@ -391,18 +447,33 @@ pub fn group_entries(file: &str, resource_ids: &[u32]) -> Vec<GfxEntry> {
                 .map(|(id, resources)| GfxEntry { id, resources })
                 .collect()
         }
-        _ => {
-            let mut ids: Vec<u32> = resource_ids.to_vec();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.into_iter()
-                .map(|id| GfxEntry {
-                    id,
-                    resources: vec![id],
+        Some(LibraryLayout::CharacterBodies) => {
+            if !resource_ids.iter().any(|id| BODY_SHEETS.contains(id)) {
+                return Vec::new();
+            }
+            (0..BODY_SKIN_COUNT)
+                .map(|skin| GfxEntry {
+                    id: skin,
+                    resources: Vec::new(),
                 })
                 .collect()
         }
+        _ => group_resources(resource_ids),
     }
+}
+
+/// Groups raw resource ids as one entry per bitmap (the Resources view of
+/// `gfx008` and every resource-based library).
+pub fn group_resources(resource_ids: &[u32]) -> Vec<GfxEntry> {
+    let mut ids: Vec<u32> = resource_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .map(|id| GfxEntry {
+            id,
+            resources: vec![id],
+        })
+        .collect()
 }
 
 /// A short label for one entry (`#12`).
@@ -464,6 +535,9 @@ mod tests {
         assert_eq!(default_library_name("gfx001"), Some("Menu Interface"));
         assert_eq!(default_library_name("gfx015"), Some("Male Hats"));
         assert_eq!(default_library_name("gfx021"), Some("NPCs"));
+        assert_eq!(default_library_name("gfx008"), Some("Character Bodies"));
+        assert_eq!(default_library_name("gfx025"), Some("Spell Icons"));
+        assert_eq!(default_library_name("gfx025"), Some("Spell Icons"));
         assert_eq!(default_library_name("gfx026"), Some("Visual Documents"));
         assert_eq!(default_library_name("gfx999"), None);
         assert_eq!(library_number("gfx023"), Some(23));
@@ -497,6 +571,42 @@ mod tests {
         assert_eq!(entry_resources("gfx021", 3)[0], 181);
         assert_eq!(entry_resources("gfx024", 1), vec![101, 102, 103]);
         assert_eq!(entry_resources("gfx023", 2), vec![103, 104]);
+        assert_eq!(count_unit("gfx021"), "sheets");
+        assert_eq!(count_unit("gfx008"), "skins");
+        assert_eq!(count_unit("gfx003"), "resources");
+    }
+
+    #[test]
+    fn character_bodies_split_into_twelve_skins_with_raw_view() {
+        let raw = [1, 101, 102, 103, 104, 105, 106, 107, 108];
+        let skins = group_entries("gfx008", &raw);
+        assert_eq!(skins.len(), 12);
+        for (index, entry) in skins.iter().enumerate() {
+            assert_eq!(entry.id, index as u32);
+            assert!(entry.resources.is_empty());
+        }
+        let resources = group_resources(&raw);
+        assert_eq!(
+            resources.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            raw
+        );
+        assert_eq!(resources[1].resources, vec![101]);
+        assert_eq!(skins[0].primary_resource("gfx008"), Some(101));
+        assert_eq!(resources[1].primary_resource("gfx008"), Some(101));
+        assert_eq!(entry_id_for_resource("gfx008", 101), None);
+        assert!(group_entries("gfx008", &[1]).is_empty());
+    }
+
+    #[test]
+    fn interface_libraries_draw_unkeyed_and_spell_icons_are_renamed() {
+        assert!(!uses_black_color_key("gfx001"));
+        assert!(!uses_black_color_key("gfx002"));
+        assert!(uses_black_color_key("gfx003"));
+        assert!(uses_black_color_key("gfx025"));
+        assert!(is_interface_library("gfx001"));
+        assert!(is_interface_library("gfx002"));
+        assert!(!is_interface_library("gfx023"));
+        assert_eq!(default_library_name("gfx025"), Some("Spell Icons"));
     }
 
     #[test]
