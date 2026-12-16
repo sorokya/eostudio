@@ -110,16 +110,26 @@ impl RefField {
         let width = width.max(60);
         let input_right = x + (width - DROP_WIDTH - 4).max(1);
         let input_width = (input_right - x).max(1);
+        // Place the broken-reference quick fixes from the right edge of the
+        // input area so a narrow field (encoding range labels take trailing
+        // space) never puts "clear" under the drop button.
+        let pick_caption = ui[self.pick_fix].caption().to_owned();
+        let clear_caption = ui[self.clear_fix].caption().to_owned();
+        let pick_width = ui.text_size(&pick_caption, false).width + 2;
+        let clear_width = ui.text_size(&clear_caption, false).width + 2;
+        let clear_x = (input_right - clear_width).max(x);
+        let pick_x = (clear_x - 4 - pick_width).max(x);
+        let broken_width = (pick_x - x - 4).clamp(20, BROKEN_TEXT_WIDTH);
         ui[self.none].set_bounds(x, y + 2, input_width, 14);
-        ui[self.broken].set_bounds(x, y + 2, input_width.min(BROKEN_TEXT_WIDTH), 16);
+        ui[self.broken].set_bounds(x, y + 2, broken_width.min(input_width), 16);
         ui[self.focus].set_bounds(x, y, input_width, ROW_HEIGHT);
         // The link spans the whole input area; `LinkLabel` draws its 16x16
         // icon then its caption after the widget's 4-px image gap, so the text
         // never overlaps the icon. Height 18 keeps the 16-px icon plus its
         // 1-px padding unclipped inside the 21-px row.
         ui[self.link].set_bounds(x, y + 1, input_width, 18);
-        ui[self.pick_fix].set_bounds(x + PICK_FIX_X, y + 2, 10, 15);
-        ui[self.clear_fix].set_bounds(x + CLEAR_FIX_X, y + 2, 10, 15);
+        ui[self.pick_fix].set_bounds(pick_x, y + 2, 10, 15);
+        ui[self.clear_fix].set_bounds(clear_x, y + 2, 10, 15);
         ui[self.drop].set_bounds(x + width - DROP_WIDTH, y, DROP_WIDTH, ROW_HEIGHT);
     }
 }
@@ -935,6 +945,7 @@ pub fn apply_thumb_ready(
             }
         }
         record::apply_grid_thumb_ready(ui, editor, key, image);
+        record::apply_references_thumb_ready(ui, editor, key, image);
         crate::editor::skill_master::apply_thumb_ready(ui, editor, key, image);
     }
     picker.apply_thumb_ready(ui, key, image);

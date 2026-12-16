@@ -1,14 +1,16 @@
 //! The generated record form (M3 A4, M4.5 F5).
 //!
-//! A record schema drives a header strip (the preview and the record's name/key
-//! identity fields), a tab control with one tab per schema group or list field
-//! plus a final "Used by" tab, and a property-grid style help pane at the
-//! bottom. Within a tab, scalar fields flow in one or two columns depending on
-//! the editor width. Each field gets a widget by value type: spin/text edit for
-//! ints, edit with max length for strings, check box for bools, combo for enums,
-//! a read-only reference stub with a "Go to" button for refs, and a grid with
-//! row buttons for list of structs. Reserved fields are hidden. Attached tables
-//! (drops, talk) get their own tabs and "Used by" is always the last tab.
+//! A record schema drives a header strip (the preview, the record's name/key
+//! identity fields and the Record panel's "Referenced by (N)" list), a tab
+//! control with one tab per schema group or list field, and a property-grid
+//! style help pane at the bottom. Within a tab, scalar fields flow in one or
+//! two columns depending on the editor width. Each field gets a widget by value
+//! type: spin/text edit for ints, edit with max length for strings, check box
+//! for bools, combo for enums, a read-only reference stub with a "Go to" button
+//! for refs, and a grid with row buttons for list of structs. Numeric and
+//! string fields show their encoding range or maximum length in a dim label and
+//! their tooltip. Reserved fields are hidden. Attached tables (drops, talk) get
+//! their own tabs.
 //!
 //! Reference cells in list grids are app-driven (`GridEdit::App`): F2, Enter,
 //! a double-click, the drop button or Alt+Down opens the shared `RecordPicker`
@@ -21,8 +23,8 @@ use std::rc::Rc;
 
 use bevel::{
     Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle,
-    Edit, Grid, GridColumn, GridEdit, GroupBox, Handle, Label, LinkLabel, PageControl, Panel,
-    Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
+    Edit, Grid, GridColumn, GridEdit, GroupBox, Handle, Image, Label, LinkLabel, PageControl,
+    Panel, Parent, Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, fit_image_height, record_icon};
@@ -84,8 +86,19 @@ const NESTED_GRID_HEIGHT: i32 = 140;
 const SECTION_TOP: i32 = 22;
 const SECTION_BOTTOM: i32 = 8;
 const SECTION_COLUMN_MIN_WIDTH: i32 = 620;
-const USED_BY_ROW_HEIGHT: i32 = 30;
-const USED_BY_LIST_HEIGHT: i32 = 104;
+/// Header references list: heading, 20 px link rows, 4 rows minimum and
+/// 5 rows maximum. It lives inside the Record group and grows with the
+/// header's available height instead of pushing the tabs down.
+const REFERENCES_HEADING_HEIGHT: i32 = 14;
+const REFERENCES_LIST_TOP: i32 = 17;
+const REFERENCES_ROW_HEIGHT: i32 = 20;
+const REFERENCES_MIN_LIST_HEIGHT: i32 = 84;
+const REFERENCES_MAX_LIST_HEIGHT: i32 = 104;
+const REFERENCES_MIN_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MIN_LIST_HEIGHT;
+const REFERENCES_MAX_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MAX_LIST_HEIGHT;
+const REFERENCES_GAP: i32 = 12;
+const REFERENCES_HEADER_Y: i32 = 19;
+const REFERENCES_HEADER_PAD_BOTTOM: i32 = 8;
 const LINK_WIDTH: i32 = 86;
 const HEADER_FIELDS_Y: i32 = 36;
 const HEADER_FIELDS_Y_STACKED: i32 = 34;
@@ -274,6 +287,8 @@ pub(crate) struct ScalarCell {
     pub(crate) field: Field,
     pub(crate) label: Handle<Label>,
     pub(crate) unit: Option<Handle<Label>>,
+    /// Dim encoding range/max-length label shown after the unit.
+    pub(crate) range: Option<Handle<Label>>,
     pub(crate) hint: Option<Handle<Label>>,
     /// The "..." smart graphic picker button for a `graphic:<file>` or
     /// `doll_graphic` field.
@@ -325,6 +340,24 @@ pub(crate) struct UsedBySection {
     pub(crate) scroll: Handle<ScrollBox>,
 }
 
+/// The reusable "Referenced by (N)" list used in a Record panel: a heading,
+/// a fixed-height scrollable list of icon + name links, or a dim
+/// "Not referenced" note when empty. Record editors place it beside or below
+/// their header fields; other editors (the skill master) can build and lay out
+/// the same widget with [`build_references_list`] and
+/// [`layout_references_list`].
+#[derive(Debug, Clone)]
+pub(crate) struct ReferencesWidget {
+    pub(crate) panel: Handle<Panel>,
+    pub(crate) heading: Handle<Label>,
+    pub(crate) scroll: Handle<ScrollBox>,
+    pub(crate) empty: Handle<Label>,
+    pub(crate) links: Vec<Handle<LinkLabel<Msg>>>,
+    pub(crate) captions: Vec<String>,
+    pub(crate) icon_keys: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
+    pub(crate) count: usize,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct TabLayout {
     pub(crate) caption: String,
@@ -365,11 +398,10 @@ pub struct RecordEditor {
     pub help_toggle: Handle<Button<Msg>>,
     pub help_expanded: Cell<bool>,
     pub help_height: Cell<i32>,
-    pub used_by_panel: Handle<Panel>,
-    pub used_by_button: Handle<Button<Msg>>,
-    pub used_by_scroll: Handle<ScrollBox>,
     pub used_by_expanded: Cell<bool>,
     pub used_by_count: usize,
+    /// The header Record panel's "Referenced by (N)" list.
+    pub references: ReferencesWidget,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
     /// Field paths in the order their widgets were created (schema order, header first).
     pub field_order: Vec<FieldPath>,
@@ -436,6 +468,30 @@ impl RecordEditor {
     /// The live hint/note label bound to a field (drop chance, boss choice note).
     pub fn hint_label(&self, path: &FieldPath) -> Option<Handle<Label>> {
         self.hints.get(path).map(|hint| hint.label)
+    }
+
+    /// The dim encoding range/max-length label bound to a field, if it has one.
+    pub(crate) fn range_label(&self, path: &FieldPath) -> Option<Handle<Label>> {
+        if let Some(cell) = self
+            .header_layout
+            .cells
+            .iter()
+            .find(|cell| &cell.path == path)
+        {
+            return cell.range;
+        }
+        for tab in &self.tab_layouts {
+            for section in &tab.sections {
+                for item in &section.items {
+                    if let TabItem::Scalar(cell) = item
+                        && &cell.path == path
+                    {
+                        return cell.range;
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// The "Record" group box beside (or under) the preview, for tests.
@@ -532,6 +588,44 @@ impl RecordEditor {
                     &format!("Record field {index}"),
                     cell,
                     &self.fields,
+                    &mut violations,
+                );
+            }
+            audit_control(
+                ui,
+                group_rect,
+                margin,
+                "Record",
+                "references panel",
+                self.references.panel,
+                &mut violations,
+            );
+            if let Some(panel_rect) = ui.widget_rect(self.references.panel) {
+                audit_control(
+                    ui,
+                    panel_rect,
+                    0,
+                    "References",
+                    "heading",
+                    self.references.heading,
+                    &mut violations,
+                );
+                audit_control(
+                    ui,
+                    panel_rect,
+                    0,
+                    "References",
+                    "list",
+                    self.references.scroll,
+                    &mut violations,
+                );
+                audit_control(
+                    ui,
+                    panel_rect,
+                    0,
+                    "References",
+                    "empty",
+                    self.references.empty,
                     &mut violations,
                 );
             }
@@ -870,6 +964,9 @@ fn audit_scalar_cell(
     if let Some(unit) = cell.unit {
         audit_control(ui, group, margin, parent_name, "unit", unit, violations);
     }
+    if let Some(range) = cell.range {
+        audit_control(ui, group, margin, parent_name, "range", range, violations);
+    }
     if let Some(hint) = cell.hint {
         audit_control(ui, group, margin, parent_name, "hint", hint, violations);
     }
@@ -1009,6 +1106,52 @@ pub(crate) fn field_label(field: &Field) -> String {
 
 fn field_help(field: &Field) -> String {
     field.hints.help.clone().unwrap_or_default()
+}
+
+/// Field help with the encoding limit appended for the widget tooltip:
+/// `Range 0–64008` for integers, `Max length 24` for strings.
+fn field_help_with_encoding(help: &str, field: &Field) -> String {
+    let limit = match &field.ty {
+        FieldType::Int { min, max } => Some(format!("Range {min}\u{2013}{max}")),
+        FieldType::String { max_length } => Some(format!("Max length {max_length}")),
+        _ => None,
+    };
+    let Some(limit) = limit else {
+        return help.to_owned();
+    };
+    if help.is_empty() {
+        limit
+    } else {
+        format!("{help}\n{limit}")
+    }
+}
+
+/// Abbreviates a very large bound for the dim inline range label
+/// (`4097152080` -> `4.1B`). Small bounds such as `64008` stay exact.
+pub(crate) fn compact_range_bound(value: i64) -> String {
+    let abs = value.unsigned_abs();
+    let (divisor, suffix) = if abs >= 1_000_000_000 {
+        (1_000_000_000.0, "B")
+    } else if abs >= 1_000_000 {
+        (1_000_000.0, "M")
+    } else {
+        return value.to_string();
+    };
+    let scaled = format!("{:.1}", value as f64 / divisor);
+    let trimmed = scaled.strip_suffix(".0").unwrap_or(&scaled);
+    format!("{trimmed}{suffix}")
+}
+
+fn field_range_label(field: &Field) -> Option<String> {
+    match &field.ty {
+        FieldType::Int { min, max } => Some(format!(
+            "{}\u{2013}{}",
+            compact_range_bound(*min),
+            compact_range_bound(*max)
+        )),
+        FieldType::String { max_length } => Some(format!("max {max_length}")),
+        _ => None,
+    }
 }
 
 fn field_has_checkbox_widget(field: &Field) -> bool {
@@ -1372,7 +1515,8 @@ pub(crate) fn build_scalar_cell(
     record: &Record,
 ) -> ScalarCell {
     let label_text = format!("{}:", field_label(field));
-    let help = field_help(field);
+    let raw_help = field_help(field);
+    let help = field_help_with_encoding(&raw_help, field);
     let unit = field.hints.unit.clone();
     let value = record.get(&field.name);
     let label = ui.add(
@@ -1682,6 +1826,22 @@ pub(crate) fn build_scalar_cell(
         (FieldType::List { .. }, _) => {}
     }
 
+    let range = field_range_label(field).map(|text| {
+        let hint = match &field.ty {
+            FieldType::Int { min, max } => format!("Range {min}\u{2013}{max}"),
+            FieldType::String { max_length } => format!("Max length {max_length}"),
+            _ => String::new(),
+        };
+        ui.add(
+            group,
+            Label::new(text)
+                .show_accel_char(false)
+                .text_color(ColorRole::GrayText)
+                .hint(hint)
+                .bounds(FIELD_X, 0, INPUT_MAX_WIDTH, 14),
+        )
+    });
+
     let action_link = if schema_table == "inns" && field.name.ends_with("_map") {
         let prefix = field.name.trim_end_matches("_map");
         let x_path = FieldPath::default().field(&format!("{prefix}_x"));
@@ -1721,7 +1881,7 @@ pub(crate) fn build_scalar_cell(
         path.clone(),
         FieldMeta {
             label: field_label(field),
-            help,
+            help: raw_help,
         },
     );
     ScalarCell {
@@ -1729,6 +1889,7 @@ pub(crate) fn build_scalar_cell(
         field: field.clone(),
         label,
         unit: unit_label,
+        range,
         hint: hint_handle,
         picker,
         action_link,
@@ -2340,32 +2501,6 @@ pub fn build_record_editor(
                 doc: doc_key.clone(),
             })),
     );
-    let used_by_panel = ui.add(
-        root,
-        Panel::new().bevel_outer(Bevel::None).visible(false).bounds(
-            0,
-            0,
-            FALLBACK_WIDTH,
-            USED_BY_ROW_HEIGHT,
-        ),
-    );
-    let used_by_button = ui.add(
-        used_by_panel,
-        Button::new("Used by (0) +")
-            .bounds(8, 4, FALLBACK_WIDTH - 16, 21)
-            .on_click(Msg::Editor(EditorMsg::ToggleUsedBy {
-                doc: doc_key.clone(),
-            })),
-    );
-    let used_by_scroll = ui.add(
-        used_by_panel,
-        ScrollBox::new().visible(false).bounds(
-            8,
-            USED_BY_ROW_HEIGHT,
-            FALLBACK_WIDTH - 16,
-            USED_BY_LIST_HEIGHT,
-        ),
-    );
     let identity = ui.add(
         header,
         GroupBox::new("Record")
@@ -2378,6 +2513,15 @@ pub fn build_record_editor(
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
             .bounds(FIELD_X, 19, 200, 14),
+    );
+    let references = build_references_list(
+        ui,
+        identity,
+        project,
+        refs,
+        &target.table,
+        &target.key,
+        thumbs,
     );
     let pages = if table_has_no_tabs(&target.table) {
         None
@@ -2425,11 +2569,9 @@ pub fn build_record_editor(
         help_toggle,
         help_expanded: Cell::new(true),
         help_height: Cell::new(HELP_STRIP_HEIGHT),
-        used_by_panel,
-        used_by_button,
-        used_by_scroll,
         used_by_expanded: Cell::new(false),
-        used_by_count: 0,
+        used_by_count: references.count,
+        references,
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
@@ -2758,96 +2900,12 @@ pub fn build_record_editor(
             .unwrap_or_default();
         create_page(ui, doc_key, &mut editor, "General", description, true);
     }
-    add_used_by_sections(ui, doc_key, &mut editor, project, refs, target);
-
     if let Some(first) = editor.tab_layouts.first() {
         editor.scroll = first.scroll;
     }
     refresh_record_editor(ui, &editor, project, thumbs);
     layout_editor(ui, &mut editor, FALLBACK_WIDTH);
     editor
-}
-
-fn add_used_by_sections(
-    ui: &mut Ui<Msg>,
-    doc_key: &DocKey,
-    editor: &mut RecordEditor,
-    project: &Project,
-    refs: &RefIndex,
-    target: &RecordRef,
-) {
-    let sites = refs.refs_to(&target.table, &target.key);
-    editor.used_by_count = sites.len();
-    let containers: Vec<Handle<Panel>> =
-        editor.tab_layouts.iter().map(|tab| tab.container).collect();
-    for (tab, container) in editor.tab_layouts.iter_mut().zip(containers) {
-        let panel = ui.add(
-            container,
-            Panel::new()
-                .bevel_outer(Bevel::None)
-                .bounds(0, 0, GROUP_WIDTH, USED_BY_ROW_HEIGHT),
-        );
-        let button = ui.add(
-            panel,
-            Button::new(format!("Used by ({}) +", sites.len()))
-                .bounds(8, 4, GROUP_WIDTH - 16, 21)
-                .on_click(Msg::Editor(EditorMsg::ToggleUsedBy {
-                    doc: doc_key.clone(),
-                })),
-        );
-        let scroll = ui.add(
-            panel,
-            ScrollBox::new().visible(false).bounds(
-                8,
-                USED_BY_ROW_HEIGHT,
-                GROUP_WIDTH - 16,
-                USED_BY_LIST_HEIGHT,
-            ),
-        );
-        let mut offset = 2;
-        if sites.is_empty() {
-            ui.add(
-                scroll,
-                Label::new("(not referenced)")
-                    .show_accel_char(false)
-                    .text_color(ColorRole::GrayText)
-                    .bounds(4, offset + 3, 300, 14),
-            );
-        } else {
-            for site in sites {
-                let icon_table = match &site.source {
-                    Source::Record { table, .. } => table.as_str(),
-                    Source::Attached { table, .. } => table.as_str(),
-                    Source::Map { .. } => "maps",
-                    Source::Quest { .. } => "quests",
-                };
-                ui.add(
-                    scroll,
-                    LinkLabel::new(format_source_site(project, site))
-                        .image(table_icon(icon_table))
-                        .bounds(4, offset + 1, 10, 15)
-                        .on_click(Msg::Editor(EditorMsg::OpenSource {
-                            source: site.source.clone(),
-                        })),
-                );
-                offset += 22;
-            }
-        }
-        tab.used_by = Some(UsedBySection {
-            panel,
-            button,
-            scroll,
-        });
-    }
-    if let Some(used_by) = editor
-        .tab_layouts
-        .first()
-        .and_then(|tab| tab.used_by.clone())
-    {
-        editor.used_by_panel = used_by.panel;
-        editor.used_by_button = used_by.button;
-        editor.used_by_scroll = used_by.scroll;
-    }
 }
 
 /// Collapses or expands the compact bottom help strip.
@@ -2925,8 +2983,13 @@ fn cell_row_metrics(editor: &RecordEditor, cells: &[ScalarCell], cols: usize) ->
     metrics
 }
 
+fn scalar_range_width(ui: &Ui<Msg>, cell: &ScalarCell) -> i32 {
+    cell.range
+        .map(|handle| ui.text_size(ui[handle].caption(), false).width + 2)
+        .unwrap_or(0)
+}
+
 fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
-    let _ = ui;
     let mut width = 0;
     if cell.picker.is_some() {
         width += 4 + graphic_button_width(editor, cell);
@@ -2936,6 +2999,9 @@ fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -
     }
     if cell.unit.is_some() {
         width += 4 + UNIT_WIDTH;
+    }
+    if cell.range.is_some() {
+        width += 4 + scalar_range_width(ui, cell);
     }
     if cell.hint.is_some() {
         width += 4 + HINT_WIDTH;
@@ -3000,7 +3066,7 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         .max()
         .unwrap_or(0)
         .max(1);
-    let header_available = (identity_w - 2 * TAB_MARGIN).max(1);
+    let inner_identity_w = (identity_w - 2 * TAB_MARGIN).max(1);
     let header_required = header_cells
         .iter()
         .map(|cell| {
@@ -3011,6 +3077,39 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         })
         .max()
         .unwrap_or(0);
+    let pad_bottom = if stacked {
+        HEADER_PAD_BOTTOM_STACKED
+    } else {
+        HEADER_PAD_BOTTOM
+    };
+    let fields_y = if stacked {
+        HEADER_FIELDS_Y_STACKED
+    } else {
+        HEADER_FIELDS_Y
+    };
+
+    // Put the references list to the right of the header fields when the
+    // fields still fit in one column; otherwise stack it under them inside the
+    // Record panel.
+    let preferred_ref_w = (identity_w * 28 / 100)
+        .clamp(200, 320)
+        .min(inner_identity_w);
+    let fields_width_side = inner_identity_w - REFERENCES_GAP - preferred_ref_w;
+    let references_side = if header_cells.is_empty() {
+        inner_identity_w >= 260
+    } else {
+        inner_identity_w >= 360 && preferred_ref_w >= 180 && fields_width_side >= header_required
+    };
+    let (fields_width, refs_x, refs_w) = if references_side {
+        (
+            fields_width_side.max(1),
+            TAB_MARGIN + fields_width_side + REFERENCES_GAP,
+            (inner_identity_w - fields_width_side - REFERENCES_GAP).max(1),
+        )
+    } else {
+        (inner_identity_w, TAB_MARGIN, inner_identity_w)
+    };
+    let header_available = fields_width.max(1);
     let max_header_cols = header_cells.len().max(1);
     let mut header_cols = 1;
     for candidate in (1..=max_header_cols).rev() {
@@ -3024,11 +3123,6 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     let cell_w = ((header_available - HEADER_COLUMN_GAP * (header_cols as i32 - 1))
         / header_cols as i32)
         .max(1);
-    let fields_y = if stacked {
-        HEADER_FIELDS_Y_STACKED
-    } else {
-        HEADER_FIELDS_Y
-    };
     let header_metrics = cell_row_metrics(editor, &header_cells, header_cols);
     let mut header_tops = Vec::with_capacity(header_metrics.len());
     let mut cursor_y = fields_y;
@@ -3056,16 +3150,23 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
             row_height,
         );
     }
-    let pad_bottom = if stacked {
-        HEADER_PAD_BOTTOM_STACKED
-    } else {
-        HEADER_PAD_BOTTOM
-    };
-    let header_bottom = match (header_tops.last(), header_metrics.last()) {
+    let fields_bottom = match (header_tops.last(), header_metrics.last()) {
         (Some(top), Some((_, bottom))) => top + bottom,
         _ => fields_y + 21,
     };
-    let identity_height = header_bottom + pad_bottom;
+    let fields_required_height = fields_bottom + pad_bottom;
+    let (identity_height, refs_y_abs) = if references_side {
+        let refs_required =
+            REFERENCES_HEADER_Y + REFERENCES_MIN_HEIGHT + REFERENCES_HEADER_PAD_BOTTOM;
+        (
+            fields_required_height.max(refs_required),
+            REFERENCES_HEADER_Y,
+        )
+    } else {
+        let refs_top = fields_bottom + 4;
+        let refs_required = refs_top + REFERENCES_MIN_HEIGHT + REFERENCES_HEADER_PAD_BOTTOM;
+        (fields_required_height.max(refs_required), refs_top)
+    };
     let (header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else {
@@ -3082,6 +3183,16 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         let host_height = if stacked { preview_h } else { header_height };
         ui[preview_host].set_bounds(0, 0, preview_w, host_height);
     }
+    let refs_available_height = group_height - refs_y_abs - REFERENCES_HEADER_PAD_BOTTOM;
+    let refs_panel_height = fit_references_height(refs_available_height);
+    layout_references_list(
+        ui,
+        &editor.references,
+        refs_x,
+        refs_y_abs,
+        refs_w,
+        refs_panel_height,
+    );
 
     update_used_by_panels(ui, editor);
     let help_height = if editor.help_expanded.get() {
@@ -3189,11 +3300,8 @@ fn layout_tab(
     let single_list_fill = tab.sections.len() == 1
         && tab.sections[0].items.len() == 1
         && matches!(tab.sections[0].items[0], TabItem::List(_));
-    let footer_height = if editor.used_by_expanded.get() {
-        USED_BY_ROW_HEIGHT + USED_BY_LIST_HEIGHT + 6
-    } else {
-        USED_BY_ROW_HEIGHT
-    };
+    // References live in the Record header panel, so tab pages have no footer.
+    let footer_height = 0;
 
     let mut measured: Vec<(usize, i32)> = Vec::new();
     for (section_index, section) in tab.sections.iter().enumerate() {
@@ -3241,18 +3349,6 @@ fn layout_tab(
         sections_bottom = col_y.iter().copied().max().unwrap_or(60).saturating_sub(8);
     }
     let footer_y = sections_bottom + if single_list_fill { 0 } else { 4 };
-    let footer_width = (content_width - 2 * TAB_MARGIN).max(80);
-    if let Some(used_by) = &tab.used_by {
-        ui[used_by.panel].set_bounds(TAB_MARGIN, footer_y, footer_width, footer_height);
-        let toggle_width = used_by_button_width(ui, used_by.button);
-        ui[used_by.button].set_bounds(8, 4, toggle_width, 21);
-        ui[used_by.scroll].set_bounds(
-            8,
-            USED_BY_ROW_HEIGHT,
-            (footer_width - 16).max(40),
-            USED_BY_LIST_HEIGHT,
-        );
-    }
     let height = (footer_y + footer_height + if single_list_fill { 0 } else { TAB_BOTTOM }).max(60);
     ui[tab.container].set_bounds(0, 0, content_width, height);
 }
@@ -3433,6 +3529,12 @@ fn layout_scalar_at(
         trailing_x += 4;
         ui[unit].set_bounds(trailing_x, y + trailing_dy, UNIT_WIDTH, 14);
         trailing_x += UNIT_WIDTH;
+    }
+    if let Some(range) = cell.range {
+        trailing_x += 4;
+        let width = scalar_range_width(ui, cell);
+        ui[range].set_bounds(trailing_x, y + trailing_dy, width, 14);
+        trailing_x += width;
     }
     if let Some(hint) = cell.hint {
         trailing_x += 4;
@@ -3926,6 +4028,180 @@ pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
         }
     };
     format!("{name} \u{2014} {what}")
+}
+
+/// Fits a references panel into the height its container has available:
+/// about four rows minimum, five rows maximum, growing in between.
+pub(crate) fn fit_references_height(available: i32) -> i32 {
+    available.clamp(REFERENCES_MIN_HEIGHT, REFERENCES_MAX_HEIGHT)
+}
+
+/// Adds the reusable "Referenced by (N)" panel to `parent`. It contains a
+/// heading, a fixed-height scrollable list of icon + name links, and a dim
+/// "Not referenced" label when there are no references. Call
+/// [`layout_references_list`] whenever the parent reflows.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_references_list(
+    ui: &mut Ui<Msg>,
+    parent: impl Into<Parent> + Copy,
+    project: &Project,
+    refs: &RefIndex,
+    table: &str,
+    key: &Key,
+    thumbs: Option<&ThumbService>,
+) -> ReferencesWidget {
+    let sites = refs.refs_to(table, key);
+    let count = sites.len();
+    let panel = ui.add(
+        parent,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, 240, REFERENCES_MIN_HEIGHT),
+    );
+    let heading = ui.add(
+        panel,
+        Label::new(format!("Referenced by ({count})"))
+            .show_accel_char(false)
+            .bounds(0, 0, 240, REFERENCES_HEADING_HEIGHT),
+    );
+    let scroll = ui.add(
+        panel,
+        ScrollBox::new().visible(count > 0).bounds(
+            0,
+            REFERENCES_LIST_TOP,
+            240,
+            REFERENCES_MIN_LIST_HEIGHT,
+        ),
+    );
+    let empty = ui.add(
+        panel,
+        Label::new("Not referenced")
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(4, REFERENCES_LIST_TOP + 2, 232, 14)
+            .visible(count == 0),
+    );
+    let mut links = Vec::with_capacity(count);
+    let mut captions = Vec::with_capacity(count);
+    let mut icon_keys = Vec::new();
+    for (row, site) in sites.iter().enumerate() {
+        let caption = format_source_site(project, site);
+        let (image, icon_key) = reference_site_icon(project, site, thumbs);
+        let link = ui.add(
+            scroll,
+            LinkLabel::new(caption.clone())
+                .image(image)
+                .hint(caption.clone())
+                .bounds(4, 4 + row as i32 * REFERENCES_ROW_HEIGHT, 10, 15)
+                .on_click(Msg::Editor(EditorMsg::OpenSource {
+                    source: site.source.clone(),
+                })),
+        );
+        links.push(link);
+        captions.push(caption);
+        if let Some(key) = icon_key {
+            icon_keys.push((link, key));
+        }
+    }
+    ReferencesWidget {
+        panel,
+        heading,
+        scroll,
+        empty,
+        links,
+        captions,
+        icon_keys,
+        count,
+    }
+}
+
+fn reference_site_table(site: &RefSite) -> &str {
+    match &site.source {
+        Source::Record { table, .. } => table.as_str(),
+        Source::Attached { owner_table, .. } => owner_table.as_str(),
+        Source::Map { .. } => "maps",
+        Source::Quest { .. } => "quests",
+    }
+}
+
+fn reference_site_icon(
+    project: &Project,
+    site: &RefSite,
+    thumbs: Option<&ThumbService>,
+) -> (Image, Option<ThumbKey>) {
+    let table = reference_site_table(site);
+    let (record_table, record_key) = match &site.source {
+        Source::Record { table, key } => (Some(table.as_str()), Some(key)),
+        Source::Attached {
+            owner_table,
+            owner_key,
+            ..
+        } => (Some(owner_table.as_str()), Some(owner_key)),
+        Source::Map { .. } | Source::Quest { .. } => (None, None),
+    };
+    let icon_key = record_table.and_then(|table| {
+        let key = record_key?;
+        let record = project
+            .tables
+            .get(table)
+            .and_then(|records| records.get(key))?;
+        record_icon(project, table, record)
+    });
+    let fallback = table_icon(table);
+    let image = match (&icon_key, thumbs) {
+        (Some(key), Some(service)) => service
+            .request(key.clone())
+            .unwrap_or_else(|| fallback.clone()),
+        _ => fallback,
+    };
+    (image, icon_key)
+}
+
+/// Positions a references panel inside `(x, y, width, height)` and sizes its
+/// list from the available height (four to five 20 px rows, scrolling beyond).
+pub(crate) fn layout_references_list(
+    ui: &mut Ui<Msg>,
+    widget: &ReferencesWidget,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    let width = width.max(80);
+    let height = height.max(REFERENCES_MIN_HEIGHT);
+    ui[widget.panel].set_bounds(x, y, width, height);
+    ui[widget.heading].set_bounds(0, 0, width, REFERENCES_HEADING_HEIGHT);
+    let list_height = (height - REFERENCES_LIST_TOP).max(0);
+    ui[widget.scroll].set_bounds(0, REFERENCES_LIST_TOP, width, list_height);
+    ui[widget.empty].set_bounds(4, REFERENCES_LIST_TOP + 2, (width - 8).max(20), 14);
+    // Leave room for the icon, its gap, link padding and the vertical scroll
+    // bar so long captions are ellipsised instead of causing horizontal scroll.
+    let max_caption_width = (width - 48).max(20);
+    for (index, link) in widget.links.iter().enumerate() {
+        let caption = widget
+            .captions
+            .get(index)
+            .map(|full| truncate_to_width(ui, full, max_caption_width))
+            .unwrap_or_default();
+        if ui[*link].caption() != caption {
+            ui[*link].set_caption(caption);
+        }
+        ui[*link].set_bounds(4, 4 + index as i32 * REFERENCES_ROW_HEIGHT, 10, 15);
+    }
+}
+
+/// Applies an arrived record-icon thumbnail to record-reference links.
+pub fn apply_references_thumb_ready(
+    ui: &mut Ui<Msg>,
+    editor: &RecordEditor,
+    key: &ThumbKey,
+    image: &Image,
+) {
+    for (link, icon_key) in &editor.references.icon_keys {
+        if icon_key == key {
+            ui[*link].set_image(Some(image.clone()));
+        }
+    }
 }
 
 /// Renders a field path with schema labels and 1-based list positions:
