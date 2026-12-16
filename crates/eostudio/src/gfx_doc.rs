@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, Bevel, Button, ComboBox, ComboStyle, DockHost, DockPanel, Edit, Handle, Image,
-    ImageList, Label, ListItem, ListView, ListViewStyle, Panel, Tooltip, Ui, Viewport,
+    ImageList, ImageView, Label, ListItem, ListView, ListViewStyle, MouseKind, Panel, Point,
+    Tooltip, Ui, Viewport,
 };
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
 use eostudio_core::project::Project;
@@ -19,12 +20,13 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
-    CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing, npc_frame_for,
+    BitmapRef, CharacterAction, Clock, Direction, NpcAction, Scene, effect_timing, npc_frame_for,
 };
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::gfx_preview;
+use crate::iso_stage;
 use crate::msg::{GfxMsg, Msg};
 
 pub const GFX_PREVIEW_SIZE: (i32, i32) = (220, 200);
@@ -35,6 +37,7 @@ pub const GFX_THUMB_SIZE: u32 = crate::gfx_preview::THUMBNAIL_CELL;
 pub enum GfxDocKind {
     Npc,
     Paperdoll(SheetKind),
+    Bodies,
     Effect,
     MapItem,
     Icons,
@@ -48,6 +51,7 @@ impl GfxDocKind {
             Some(LibraryLayout::Sheets(kind)) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
                 Self::Paperdoll(kind)
             }
+            Some(LibraryLayout::CharacterBodies) => Self::Bodies,
             Some(LibraryLayout::Sheets(SheetKind::Effect)) => Self::Effect,
             Some(LibraryLayout::Sheets(SheetKind::MapItem)) => Self::MapItem,
             Some(LibraryLayout::OffsetResources { .. }) => Self::Icons,
@@ -117,24 +121,59 @@ pub struct GfxDocument {
     pub search: Handle<Edit<Msg>>,
     pub list: Handle<ListView<Msg>>,
     pub preview: Handle<Viewport<Msg, SceneViewport>>,
+    /// Standalone interface preview (`gfx001`/`gfx002`) drawn unkeyed on an
+    /// opaque black background instead of the scene viewport.
+    pub image_preview: Option<Handle<ImageView>>,
     pub info: Handle<Label>,
     pub used_by: Handle<Label>,
     pub direction_label: Handle<Label>,
     pub direction_buttons: [Handle<Button<Msg>>; 4],
+    pub action_label: Handle<Label>,
     pub action_combo: Handle<ComboBox<Msg>>,
+    pub gender_label: Handle<Label>,
+    pub gender_combo: Handle<ComboBox<Msg>>,
+    pub resources_button: Handle<Button<Msg>>,
     pub animate_button: Handle<Button<Msg>>,
     pub play_button: Handle<Button<Msg>>,
     pub loop_button: Handle<Button<Msg>>,
     pub images: ImageList,
     pub image_indices: HashMap<u32, usize>,
     tooltip_model: Arc<Mutex<GfxDocTooltipModel>>,
+    /// Most common real ground tile for `gfx008`–`gfx024` previews.
+    pub iso_ground: Option<BitmapRef>,
     pub direction: Direction,
     pub npc_action: NpcAction,
     pub character_action: CharacterAction,
+    /// Character-body preview gender (`false` female, `true` male).
+    pub male: bool,
+    /// Character-body raw bitmap view.
+    pub resources_mode: bool,
+    /// Skins present in `gfx008`'s `StandSheet` (rows = height / 58).
+    pub body_skins: u32,
+    /// Spell icon preview hover (shows the client's frame 1).
+    pub preview_hovered: bool,
+    /// Last scroll band observed for the grid (to avoid bevel's band/item
+    /// confusion on selection scrolling).
+    pub top_band: usize,
     pub animate: bool,
     pub playing: bool,
     pub looping: bool,
     pub clock: Clock,
+    synced_controls: Option<SyncedControls>,
+}
+
+/// Controls whose value can change without the document state changing; the
+/// animation timer runs `sync_controls` constantly, so only real changes are
+/// pushed into the widgets (never resetting the action combo every frame).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SyncedControls {
+    kind: GfxDocKind,
+    action_row: Option<usize>,
+    gender_male: bool,
+    animate: bool,
+    playing: bool,
+    looping: bool,
+    resources_mode: bool,
 }
 
 /// Builds a graphics library document panel and its state.
@@ -207,8 +246,15 @@ pub fn build_gfx_document(
     }
 
     let kind = GfxDocKind::for_library(file);
+    let iso_ground = matches!(
+        kind,
+        GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies | GfxDocKind::Effect
+    )
+    .then(|| iso_stage::ground_tile(project, source))
+    .flatten();
     let ids = project.gfx_ids(file);
-    let entries = gfx_lib::group_entries(file, &ids);
+    let body_skins = gfx_preview::body_skins(source);
+    let entries = gfx_lib::group_entries_with_body_skins(file, &ids, body_skins);
     let usage: Vec<Vec<GfxUsage>> = entries
         .iter()
         .map(|entry| records_using(project, file, entry.id))
@@ -262,6 +308,15 @@ pub fn build_gfx_document(
                         })
                     }
                 }
+            })
+            .on_hover({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Gfx(GfxMsg::DocGridHover {
+                        doc: doc.clone(),
+                        row,
+                    })
+                }
             }),
     );
     let detail = ui.add(
@@ -284,7 +339,29 @@ pub fn build_gfx_document(
                         since,
                     })
                 }
+            })
+            .on_mouse({
+                let doc = doc_key.clone();
+                move |event| {
+                    let hovered = match event.kind {
+                        MouseKind::Enter | MouseKind::Move | MouseKind::Down(_) => true,
+                        MouseKind::Leave => false,
+                        _ => return None,
+                    };
+                    Some(Msg::Gfx(GfxMsg::DocPreviewHover {
+                        doc: doc.clone(),
+                        hovered,
+                    }))
+                }
             }),
+    );
+    let image_preview = ui.add(
+        detail,
+        ImageView::empty()
+            .center(true)
+            .proportional(true)
+            .visible(false)
+            .bounds(10, 10, GFX_PREVIEW_SIZE.0, GFX_PREVIEW_SIZE.1),
     );
     let direction_label = ui.add(
         detail,
@@ -319,7 +396,7 @@ pub fn build_gfx_document(
     let direction_buttons: [Handle<Button<Msg>>; 4] = direction_vec
         .try_into()
         .unwrap_or_else(|_| unreachable!("four direction buttons"));
-    ui.add(
+    let action_label = ui.add(
         detail,
         Label::new("Action:")
             .show_accel_char(false)
@@ -354,6 +431,45 @@ pub fn build_gfx_document(
                     Msg::Gfx(GfxMsg::DocAnimate {
                         doc: doc.clone(),
                         animate,
+                    })
+                }
+            }),
+    );
+    let gender_label = ui.add(
+        detail,
+        Label::new("Gender:")
+            .show_accel_char(false)
+            .bounds(244, 158, 70, 14),
+    );
+    let gender_combo = ui.add(
+        detail,
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .items(["Female", "Male"])
+            .selected(0)
+            .bounds(244, 174, 150, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |row| {
+                    Msg::Gfx(GfxMsg::DocGender {
+                        doc: doc.clone(),
+                        male: row == Some(1),
+                    })
+                }
+            }),
+    );
+    let resources_button = ui.add(
+        detail,
+        Button::new("Resources")
+            .toggle(true)
+            .checked(false)
+            .bounds(340, 128, 100, 21)
+            .on_toggle({
+                let doc = doc_key.clone();
+                move |raw| {
+                    Msg::Gfx(GfxMsg::DocResources {
+                        doc: doc.clone(),
+                        raw,
                     })
                 }
             }),
@@ -423,24 +539,36 @@ pub fn build_gfx_document(
         search,
         list,
         preview,
+        image_preview: Some(image_preview),
         info,
         used_by,
         direction_label,
         direction_buttons,
+        action_label,
         action_combo,
+        gender_label,
+        gender_combo,
+        resources_button,
         animate_button,
         play_button,
         loop_button,
         images,
         image_indices,
         tooltip_model,
+        iso_ground,
         direction: Direction::Down,
         npc_action: NpcAction::Stand,
         character_action: CharacterAction::Stand,
+        male: false,
+        resources_mode: false,
+        body_skins,
+        preview_hovered: false,
+        top_band: 0,
         animate: true,
         playing: true,
         looping: true,
         clock: Clock::default(),
+        synced_controls: None,
     };
     ui[document.list].set_images(document.images.clone());
     document.selected = (!document.entries.is_empty()).then_some(0);
@@ -450,13 +578,20 @@ pub fn build_gfx_document(
 }
 
 fn list_items(document: &GfxDocument) -> Vec<ListItem> {
+    let bodies = gfx_lib::library_info(&document.file)
+        .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
+        && !document.resources_mode;
     document
         .visible
         .iter()
         .map(|&entry_index| {
             let entry = &document.entries[entry_index];
             let id = entry.id;
-            let mut caption = gfx_lib::entry_label(id);
+            let mut caption = if bodies {
+                format!("Skin {id}")
+            } else {
+                gfx_lib::entry_label(id)
+            };
             let used = document.usage[entry_index].len();
             if used > 0 {
                 caption.push_str(&format!(" \u{00b7} {used}"));
@@ -475,6 +610,13 @@ fn entry_matches(document: &GfxDocument, entry_index: usize, query: &str) -> boo
     }
     let entry = &document.entries[entry_index];
     if entry.id.to_string().contains(query) || format!("#{}", entry.id).contains(query) {
+        return true;
+    }
+    if gfx_lib::library_info(&document.file)
+        .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
+        && !document.resources_mode
+        && format!("skin {}", entry.id).contains(query)
+    {
         return true;
     }
     document.usage[entry_index].iter().any(|usage| {
@@ -507,47 +649,217 @@ pub fn refresh_list(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     } else {
         ui[document.list].select(None);
     }
+    document.top_band = ui[document.list].top_row();
 }
 
-fn sync_controls(ui: &mut Ui<Msg>, document: &GfxDocument) {
-    let kind = document.kind;
-    let show_player = matches!(kind, GfxDocKind::Npc | GfxDocKind::Paperdoll(_));
-    let show_effect = kind == GfxDocKind::Effect;
-    ui[document.direction_label].set_visible(show_player);
-    for button in document.direction_buttons {
-        ui[button].set_visible(show_player);
+/// Bevel's `ListView` LargeIcon layout constants (`list_view.rs`: `LARGE_CELL`
+/// 75 and image height + 8 for a 64×64 thumbnail). Computing the grid
+/// ourselves lets us restore a sensible scroll band after bevel's selection
+/// path treats the band scroll position as an item index.
+pub(crate) fn icon_grid_geometry(
+    ui: &Ui<Msg>,
+    width: i32,
+    height: i32,
+    count: usize,
+) -> (usize, usize, usize) {
+    if count == 0 {
+        return (1, 1, 0);
     }
-    ui[document.action_combo].set_visible(show_player);
-    ui[document.animate_button].set_visible(show_player);
-    ui[document.play_button].set_visible(show_effect);
-    ui[document.loop_button].set_visible(show_effect);
-    if show_player {
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0);
+    let bar = metrics.scrollbar_size.max(0);
+    let cell = (GFX_THUMB_SIZE as i32 + 8).max(75).max(1);
+    let inner_w = (width - 2 * border).max(1);
+    let inner_h = (height - 2 * border).max(1);
+    let mut vbar = false;
+    for _ in 0..2 {
+        let w = inner_w - if vbar { bar } else { 0 };
+        let cols = ((w / cell).max(1)) as usize;
+        let bands = count.div_ceil(cols);
+        vbar = (bands as i64) * i64::from(cell) > i64::from(inner_h);
+    }
+    let w = inner_w - if vbar { bar } else { 0 };
+    let cols = ((w / cell).max(1)) as usize;
+    let page = ((inner_h / cell).max(1)) as usize;
+    let bands = count.div_ceil(cols);
+    (cols, page, bands)
+}
+
+/// Warms `ListView`'s cached font and theme metrics so its own
+/// `ensure_visible` uses the same geometry we computed.
+fn warm_grid_layout(ui: &mut Ui<Msg>, list: Handle<ListView<Msg>>) {
+    let font = ui.font().cloned();
+    let metrics = ui.theme_metrics();
+    let _ = ui[list].hit_test(Point::new(0, 0), font.as_ref(), &metrics);
+}
+
+/// Scrolls the large-icon grid to `desired_top` band and selects `row` without
+/// a visible intermediate jump. Returns the resulting top band.
+pub(crate) fn place_grid_selection(
+    ui: &mut Ui<Msg>,
+    list: Handle<ListView<Msg>>,
+    width: i32,
+    height: i32,
+    count: usize,
+    row: usize,
+    desired_top: usize,
+) -> usize {
+    if count == 0 || row >= count {
+        return 0;
+    }
+    let (cols, page, bands) = icon_grid_geometry(ui, width, height, count);
+    let max_top = bands.saturating_sub(page);
+    let desired = desired_top.min(max_top);
+    warm_grid_layout(ui, list);
+    let current = ui[list].top_row();
+    if desired < current {
+        // Selecting a row in the desired band scrolls it to the top.
+        let aux_row = (desired * cols).min(count - 1);
+        ui[list].select(Some(aux_row));
+    } else if desired > current {
+        // Selecting a row in the last visible band scrolls exactly `desired`
+        // to the top (`band + 1 - page == desired`).
+        let aux_band = (desired + page - 1).min(bands - 1);
+        let aux_row = (aux_band * cols).min(count - 1);
+        ui[list].select(Some(aux_row));
+    }
+    ui[list].select(Some(row));
+    ui[list].top_row()
+}
+
+/// Centres `row`'s grid band in a large-icon list of the given size, returning
+/// the resulting top band. Used by the smart picker before it is first shown.
+pub(crate) fn center_grid_selection(
+    ui: &mut Ui<Msg>,
+    list: Handle<ListView<Msg>>,
+    width: i32,
+    height: i32,
+    count: usize,
+    row: usize,
+) -> usize {
+    if count == 0 || row >= count {
+        return 0;
+    }
+    let (cols, page, bands) = icon_grid_geometry(ui, width, height, count);
+    let band = row / cols.max(1);
+    let max_top = bands.saturating_sub(page);
+    let desired = band.saturating_sub(page / 2).min(max_top);
+    place_grid_selection(ui, list, width, height, count, row, desired)
+}
+
+const PLAYER_ACTIONS: [&str; 7] = [
+    "Stand",
+    "Walk",
+    "Attack",
+    "Cast",
+    "Chair Sit",
+    "Floor Sit",
+    "Ranged Attack",
+];
+
+fn action_row(document: &GfxDocument) -> Option<usize> {
+    match document.kind {
+        GfxDocKind::Npc => Some(match document.npc_action {
+            NpcAction::Stand => 0,
+            NpcAction::Walk => 1,
+            NpcAction::Attack | NpcAction::AltAttack => 2,
+        }),
+        GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => Some(match document.character_action {
+            CharacterAction::Stand => 0,
+            CharacterAction::Walk => 1,
+            CharacterAction::Attack => 2,
+            CharacterAction::Cast => 3,
+            CharacterAction::SitChair => 4,
+            CharacterAction::SitFloor => 5,
+            CharacterAction::Ranged => 6,
+        }),
+        _ => None,
+    }
+}
+
+fn sync_controls(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
+    let kind = document.kind;
+    let desired = SyncedControls {
+        kind,
+        action_row: action_row(document),
+        gender_male: document.male,
+        animate: document.animate,
+        playing: document.playing,
+        looping: document.looping,
+        resources_mode: document.resources_mode,
+    };
+    if document.synced_controls == Some(desired) {
+        return;
+    }
+    let previous_kind = document.synced_controls.map(|state| state.kind);
+    let show_player = matches!(
+        kind,
+        GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies
+    );
+    let show_effect = kind == GfxDocKind::Effect;
+    let show_bodies = kind == GfxDocKind::Bodies;
+    if ui[document.direction_label].is_visible() != show_player {
+        ui[document.direction_label].set_visible(show_player);
+    }
+    for button in document.direction_buttons {
+        if ui[button].is_visible() != show_player {
+            ui[button].set_visible(show_player);
+        }
+    }
+    if ui[document.action_label].is_visible() != show_player {
+        ui[document.action_label].set_visible(show_player);
+    }
+    if ui[document.action_combo].is_visible() != show_player {
+        ui[document.action_combo].set_visible(show_player);
+    }
+    if ui[document.animate_button].is_visible() != show_player {
+        ui[document.animate_button].set_visible(show_player);
+    }
+    if ui[document.play_button].is_visible() != show_effect {
+        ui[document.play_button].set_visible(show_effect);
+    }
+    if ui[document.loop_button].is_visible() != show_effect {
+        ui[document.loop_button].set_visible(show_effect);
+    }
+    if ui[document.gender_label].is_visible() != show_bodies {
+        ui[document.gender_label].set_visible(show_bodies);
+    }
+    if ui[document.gender_combo].is_visible() != show_bodies {
+        ui[document.gender_combo].set_visible(show_bodies);
+    }
+    if ui[document.resources_button].is_visible() != show_bodies {
+        ui[document.resources_button].set_visible(show_bodies);
+    }
+    if show_player && previous_kind != Some(kind) {
         match kind {
             GfxDocKind::Npc => {
                 ui[document.action_combo].set_items(["Stand", "Walk", "Attack"]);
-                let row = match document.npc_action {
-                    NpcAction::Walk => 1,
-                    NpcAction::Attack | NpcAction::AltAttack => 2,
-                    NpcAction::Stand => 0,
-                };
-                ui[document.action_combo].select(Some(row));
             }
-            GfxDocKind::Paperdoll(_) => {
-                ui[document.action_combo].set_items(["Stand", "Walk", "Attack", "Cast"]);
-                let row = match document.character_action {
-                    CharacterAction::Walk => 1,
-                    CharacterAction::Attack | CharacterAction::Ranged => 2,
-                    CharacterAction::Cast => 3,
-                    _ => 0,
-                };
-                ui[document.action_combo].select(Some(row));
+            GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => {
+                ui[document.action_combo].set_items(PLAYER_ACTIONS);
             }
             _ => {}
         }
     }
-    ui[document.animate_button].set_checked(document.animate);
-    ui[document.play_button].set_checked(document.playing);
-    ui[document.loop_button].set_checked(document.looping);
+    if show_player {
+        ui[document.action_combo].select(desired.action_row);
+    }
+    if show_bodies {
+        ui[document.gender_combo].select(Some(if document.male { 1 } else { 0 }));
+    }
+    if ui[document.resources_button].is_checked() != document.resources_mode {
+        ui[document.resources_button].set_checked(document.resources_mode);
+    }
+    if ui[document.animate_button].is_checked() != document.animate {
+        ui[document.animate_button].set_checked(document.animate);
+    }
+    if ui[document.play_button].is_checked() != document.playing {
+        ui[document.play_button].set_checked(document.playing);
+    }
+    if ui[document.loop_button].is_checked() != document.looping {
+        ui[document.loop_button].set_checked(document.looping);
+    }
+    document.synced_controls = Some(desired);
 }
 
 fn npc_frame(document: &GfxDocument, graphic: i64) -> u8 {
@@ -570,11 +882,10 @@ fn character_frame(document: &GfxDocument) -> u8 {
     }
     match document.character_action {
         CharacterAction::Stand | CharacterAction::SitFloor | CharacterAction::SitChair => 0,
-        CharacterAction::Walk => (document.clock.animate_passes() % 4) as u8,
-        CharacterAction::Attack | CharacterAction::Ranged => {
-            (document.clock.animate_passes() % 4) as u8
-        }
-        CharacterAction::Cast => (document.clock.animate_passes() % 4) as u8,
+        CharacterAction::Walk
+        | CharacterAction::Attack
+        | CharacterAction::Ranged
+        | CharacterAction::Cast => (document.clock.animate_passes() % 4) as u8,
     }
 }
 
@@ -600,6 +911,51 @@ fn effect_frame(document: &GfxDocument, graphic: i64) -> u32 {
     }
 }
 
+fn rebuild_entries(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    let ids = project.gfx_ids(&document.file);
+    let entries = if document.resources_mode {
+        gfx_lib::group_resources(&ids)
+    } else {
+        gfx_lib::group_entries_with_body_skins(&document.file, &ids, document.body_skins)
+    };
+    let usage: Vec<Vec<GfxUsage>> = entries
+        .iter()
+        .map(|entry| {
+            if gfx_lib::library_info(&document.file)
+                .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
+            {
+                Vec::new()
+            } else {
+                records_using(project, &document.file, entry.id)
+            }
+        })
+        .collect();
+    let mut images = ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE);
+    let mut image_indices = HashMap::new();
+    for entry in &entries {
+        if let Some(image) = gfx_preview::entry_thumbnail(project, source, &document.file, entry) {
+            let index = images.push(image);
+            image_indices.insert(entry.id, index);
+        }
+    }
+    document.entries = entries;
+    document.usage = usage;
+    document.images = images;
+    document.image_indices = image_indices;
+    ui[document.list].set_images(document.images.clone());
+    if let Ok(mut model) = document.tooltip_model.lock() {
+        model.entries = document.entries.clone();
+        model.usage = document.usage.clone();
+        model.visible = Vec::new();
+        model.images.clear();
+    }
+}
+
 /// Rebuilds the detail pane preview and labels from the current selection.
 pub fn refresh_document(
     ui: &mut Ui<Msg>,
@@ -608,6 +964,10 @@ pub fn refresh_document(
     source: &AppBitmapSource,
 ) {
     sync_controls(ui, document);
+    let bodies = document.kind == GfxDocKind::Bodies;
+    if ui[document.used_by].is_visible() == bodies {
+        ui[document.used_by].set_visible(!bodies);
+    }
     let Some(entry_index) = document
         .selected
         .filter(|index| *index < document.entries.len())
@@ -619,6 +979,9 @@ pub fn refresh_document(
         ui[document.preview]
             .renderer_mut()
             .set_scene(Scene::new(), eostudio_render::Camera::identity());
+        if let Some(image_view) = document.image_preview {
+            ui[image_view].set_image(None);
+        }
         return;
     };
     let entry = document.entries[entry_index].clone();
@@ -629,19 +992,32 @@ pub fn refresh_document(
     } else {
         ""
     };
-    let kind_label = match gfx_lib::library_info(&document.file).map(|info| info.layout) {
-        Some(LibraryLayout::Sheets(_)) => "sheet",
-        Some(LibraryLayout::OffsetResources { .. }) => "icon",
-        _ => "resource",
+    let layout = gfx_lib::library_info(&document.file).map(|info| info.layout);
+    let info_caption = match layout {
+        Some(LibraryLayout::CharacterBodies) if !document.resources_mode => format!(
+            "{} skin #{} \u{00b7} {} skins",
+            project.gfx_display_name(&document.file),
+            entry.id,
+            document.body_skins
+        ),
+        _ => {
+            let kind_label = match layout {
+                Some(LibraryLayout::Sheets(_)) => "sheet",
+                Some(LibraryLayout::OffsetResources { .. }) => "icon",
+                Some(LibraryLayout::CharacterBodies) => "resource",
+                _ => "resource",
+            };
+            format!(
+                "{} {} #{} \u{00b7} resources {}{}",
+                project.gfx_display_name(&document.file),
+                kind_label,
+                entry.id,
+                resources.join(", "),
+                more
+            )
+        }
     };
-    ui[document.info].set_caption(format!(
-        "{} {} #{} \u{00b7} resources {}{}",
-        project.gfx_display_name(&document.file),
-        kind_label,
-        entry.id,
-        resources.join(", "),
-        more
-    ));
+    ui[document.info].set_caption(info_caption);
     let used_by = &document.usage[entry_index];
     let used_text = if used_by.is_empty() {
         "Used by: (no records)".to_owned()
@@ -654,11 +1030,43 @@ pub fn refresh_document(
         let more = if used_by.len() > 12 { " \u{2026}" } else { "" };
         format!("Used by: {}{}", names.join(", "), more)
     };
-    ui[document.used_by].set_caption(used_text);
+    if !bodies {
+        ui[document.used_by].set_caption(used_text);
+    }
+
+    // Interface libraries are standalone artwork drawn unkeyed on an opaque
+    // black background, not scenes with black as transparency.
+    let interface = gfx_lib::is_interface_library(&document.file);
+    if let Some(image_view) = document.image_preview {
+        if interface {
+            ui[image_view].set_image(gfx_preview::entry_interface_preview(
+                source,
+                &document.file,
+                &entry,
+                GFX_PREVIEW_SIZE.0 as u32,
+                GFX_PREVIEW_SIZE.1 as u32,
+            ));
+            if !ui[image_view].is_visible() {
+                ui[image_view].set_visible(true);
+            }
+            if ui[document.preview].is_visible() {
+                ui[document.preview].set_visible(false);
+            }
+            ui[document.preview].set_animating(false);
+            return;
+        }
+        if ui[image_view].is_visible() {
+            ui[image_view].set_visible(false);
+        }
+    }
+    if !ui[document.preview].is_visible() {
+        ui[document.preview].set_visible(true);
+    }
 
     let (frame, effect_frame, animating) = match document.kind {
         GfxDocKind::Npc => (npc_frame(document, graphic), 0, document.animate),
         GfxDocKind::Paperdoll(_) => (character_frame(document), 0, document.animate),
+        GfxDocKind::Bodies => (character_frame(document), 0, document.animate),
         GfxDocKind::Effect => {
             let frame = effect_frame(document, graphic);
             let playing = document.playing;
@@ -677,7 +1085,6 @@ pub fn refresh_document(
         GfxDocKind::MapItem | GfxDocKind::Icons | GfxDocKind::Static => (0, 0, false),
     };
     let scene = gfx_preview::entry_preview_scene(
-        project,
         source,
         &document.file,
         &entry,
@@ -686,11 +1093,16 @@ pub fn refresh_document(
         document.character_action,
         frame,
         effect_frame,
+        document.iso_ground,
+        document.male,
+        document.preview_hovered,
     )
     .unwrap_or_default();
-    ui[document.preview]
-        .renderer_mut()
-        .set_scene(scene, eostudio_render::Camera::identity());
+    let camera = match document.kind {
+        GfxDocKind::Icons => eostudio_render::Camera::with_zoom_percent(0, 0, 200),
+        _ => eostudio_render::Camera::identity(),
+    };
+    ui[document.preview].renderer_mut().set_scene(scene, camera);
     if ui[document.preview].is_animating() != animating {
         ui[document.preview].set_animating(animating);
     }
@@ -721,12 +1133,54 @@ pub fn handle_message(
             refresh_list(ui, document);
             refresh_document(ui, document, project, source);
         }
+        GfxMsg::DocGridHover { row, .. } => {
+            let _ = row;
+            document.top_band = ui[document.list].top_row();
+        }
+        GfxMsg::DocPreviewHover { hovered, .. } => {
+            if document.preview_hovered != *hovered {
+                document.preview_hovered = *hovered;
+                refresh_document(ui, document, project, source);
+            }
+        }
         GfxMsg::DocSelect { row, .. } => {
+            // If the message did not come from bevel selecting the row, the
+            // list's scroll position still reflects the pre-selection view.
+            let bevel_selection = if *row == usize::MAX { None } else { Some(*row) };
+            if ui[document.list].selection() != bevel_selection {
+                document.top_band = ui[document.list].top_row();
+            }
+            document.preview_hovered = false;
             if *row == usize::MAX {
                 document.selected = None;
+                ui[document.list].select(None);
             } else if let Some(entry) = document.visible.get(*row) {
                 document.selected = Some(*entry);
                 document.clock = Clock::default();
+                if let Some(rect) = ui.widget_rect(document.list) {
+                    let (cols, page, bands) =
+                        icon_grid_geometry(ui, rect.width, rect.height, document.visible.len());
+                    let band = row / cols.max(1);
+                    let max_top = bands.saturating_sub(page);
+                    let old_top = document.top_band.min(max_top);
+                    let desired = if band < old_top {
+                        band
+                    } else if band >= old_top + page {
+                        (band + 1 - page).min(max_top)
+                    } else {
+                        old_top
+                    };
+                    let actual = place_grid_selection(
+                        ui,
+                        document.list,
+                        rect.width,
+                        rect.height,
+                        document.visible.len(),
+                        *row,
+                        desired,
+                    );
+                    document.top_band = actual;
+                }
             }
             refresh_document(ui, document, project, source);
         }
@@ -744,11 +1198,14 @@ pub fn handle_message(
                 document.clock = Clock::default();
                 refresh_document(ui, document, project, source);
             }
-            GfxDocKind::Paperdoll(_) => {
+            GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => {
                 document.character_action = match row {
                     1 => CharacterAction::Walk,
                     2 => CharacterAction::Attack,
                     3 => CharacterAction::Cast,
+                    4 => CharacterAction::SitChair,
+                    5 => CharacterAction::SitFloor,
+                    6 => CharacterAction::Ranged,
                     _ => CharacterAction::Stand,
                 };
                 document.clock = Clock::default();
@@ -756,9 +1213,29 @@ pub fn handle_message(
             }
             _ => {}
         },
+        GfxMsg::DocGender { male, .. } => {
+            if document.kind == GfxDocKind::Bodies {
+                document.male = *male;
+                refresh_document(ui, document, project, source);
+            }
+        }
+        GfxMsg::DocResources { raw, .. } => {
+            if document.kind == GfxDocKind::Bodies {
+                let old_id = document
+                    .selected
+                    .and_then(|index| document.entries.get(index))
+                    .map(|entry| entry.id);
+                document.resources_mode = *raw;
+                rebuild_entries(ui, document, project, source);
+                document.selected = old_id
+                    .and_then(|id| document.entries.iter().position(|entry| entry.id == id))
+                    .or_else(|| (!document.entries.is_empty()).then_some(0));
+                refresh_list(ui, document);
+                refresh_document(ui, document, project, source);
+            }
+        }
         GfxMsg::DocAnimate { animate, .. } => {
             document.animate = *animate;
-            ui[document.animate_button].set_checked(*animate);
             refresh_document(ui, document, project, source);
         }
         GfxMsg::DocPlay { playing, .. } => {
@@ -766,17 +1243,15 @@ pub fn handle_message(
             if *playing {
                 document.clock = Clock::default();
             }
-            ui[document.play_button].set_checked(*playing);
             refresh_document(ui, document, project, source);
         }
         GfxMsg::DocLoop { looping, .. } => {
             document.looping = *looping;
-            ui[document.loop_button].set_checked(*looping);
             refresh_document(ui, document, project, source);
         }
         GfxMsg::DocFrame { since, .. } => {
             let active = match document.kind {
-                GfxDocKind::Npc | GfxDocKind::Paperdoll(_) => document.animate,
+                GfxDocKind::Npc | GfxDocKind::Paperdoll(_) | GfxDocKind::Bodies => document.animate,
                 GfxDocKind::Effect => document.playing,
                 _ => false,
             };

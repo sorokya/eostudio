@@ -1340,7 +1340,10 @@ impl App {
     /// undo/redo. Renames are the only shell-level commands today.
     pub(crate) fn refresh_after_shell_edit(&mut self, ui: &mut Ui<Msg>) {
         if let Some(open) = self.open.as_ref() {
-            let model = crate::shell::project_tree::build_model_for_app(&open.project);
+            let model = crate::shell::project_tree::build_model_for_app(
+                &open.project,
+                self.bitmaps.as_ref(),
+            );
             self.tree.update_model(ui, &mut self.project_tree, model);
             for document in &self.documents {
                 if let DocKey::Gfx(file) = &document.key {

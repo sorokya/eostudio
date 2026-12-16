@@ -62,7 +62,17 @@ The hard-coded gold item id is 1: `ItemId_Gold = 1` (`Itemvalue.h:4-8`).
 - `GfxLibrary_Npcs = 21` (`Fileprotection.h:46`).
 - `GfxLibrary_MapItems = 23` (`Fileprotection.h:48`).
 - `GfxLibrary_Effects = 24` (`Fileprotection.h:49`).
-- `GfxLibrary_MapIcons = 25` (`Fileprotection.h:50`).
+- `GfxLibrary_MapIcons = 25` (`Fileprotection.h:50`): the client enum's legacy
+  name for the spell/skill icon library; EO Studio calls `gfx025` **Spell Icons**.
+
+### 0.2.1 Interface artwork (`gfx001`/`gfx002`)
+
+`gfx001` (Menu Interface) and `gfx002` (Game Interface) mostly use black as
+paint rather than as the `(0, 0, 0)` transparency key. EO Studio therefore
+draws standalone bitmaps from those two libraries unkeyed on an opaque black
+background (graphics grid thumbnails, detail preview, picker and tooltips).
+Composite scenes the client itself draws keyed (the map tile cursor and the
+inventory panel background) keep their keyed blend.
 
 ### 0.3 Consistency check with `crates/eostudio-core/src/gfx_ids.rs`
 
@@ -368,7 +378,8 @@ These are sewn into multi-layer sheets via `PlayerResources::DrawFrontLayer` /
 
 **Resource id and frame crop (verified).** `SkillValue::icon` is read as raw ESF
 `icon` (`Skillvalues.cpp:164`). The icon resource in `gfx025`
-(`GfxLibrary_MapIcons = 25`, `Fileprotection.h:50`) is:
+(`GfxLibrary_MapIcons = 25`, `Fileprotection.h:50`; EO Studio's default library
+name is Spell Icons) is:
 
 ```
 icon_resource = icon + 100

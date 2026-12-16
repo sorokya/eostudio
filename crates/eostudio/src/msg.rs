@@ -192,6 +192,14 @@ pub enum GfxMsg {
     DocFilter { doc: DocKey, text: String },
     /// A graphics entry row was selected.
     DocSelect { doc: DocKey, row: usize },
+    /// The pointer moved over the graphics entry grid (or left it).
+    DocGridHover { doc: DocKey, row: Option<usize> },
+    /// The pointer entered or left the detail preview (spell icon hover).
+    DocPreviewHover { doc: DocKey, hovered: bool },
+    /// Character-body gender toggle (false female, true male).
+    DocGender { doc: DocKey, male: bool },
+    /// Character-bodies raw bitmap view toggle.
+    DocResources { doc: DocKey, raw: bool },
     /// Direction control in the graphics document.
     DocDirection { doc: DocKey, direction: Direction },
     /// Action combo in the graphics document.
@@ -221,6 +229,10 @@ impl GfxMsg {
             Self::OpenPicker { doc, .. }
             | Self::DocFilter { doc, .. }
             | Self::DocSelect { doc, .. }
+            | Self::DocGridHover { doc, .. }
+            | Self::DocPreviewHover { doc, .. }
+            | Self::DocGender { doc, .. }
+            | Self::DocResources { doc, .. }
             | Self::DocDirection { doc, .. }
             | Self::DocAction { doc, .. }
             | Self::DocAnimate { doc, .. }

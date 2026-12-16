@@ -773,11 +773,16 @@ fn row_from(
 }
 
 /// Builds the app-side model for a project (used after a manifest rename).
-pub(crate) fn build_model_for_app(project: &Project) -> Model {
-    build_model(project)
+pub(crate) fn build_model_for_app(project: &Project, source: Option<&AppBitmapSource>) -> Model {
+    build_model(project, source)
 }
 
-fn build_model(project: &Project) -> Model {
+fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
+    let body_skins = if project.graphics.files.contains_key("gfx008") {
+        source.map_or(gfx_lib::BODY_SKIN_COUNT, crate::gfx_preview::body_skins)
+    } else {
+        gfx_lib::BODY_SKIN_COUNT
+    };
     let table_section = |table: &'static str, title: &'static str, id: &'static str| -> Section {
         let mut entries: Vec<(Option<u32>, String, Row)> = Vec::new();
         if let Some(records) = project.tables.get(table) {
@@ -866,14 +871,18 @@ fn build_model(project: &Project) -> Model {
     for (file, gfx) in &project.graphics.files {
         let ids: Vec<u32> = gfx.bitmaps.keys().copied().collect();
         let is_sheet = gfx_lib::library_info(file).is_some_and(|info| info.is_sheet_based());
-        let count = if is_sheet {
-            gfx_lib::group_entries(file, &ids).len()
+        let is_bodies = gfx_lib::library_info(file)
+            .is_some_and(|info| info.layout == gfx_lib::LibraryLayout::CharacterBodies);
+        let count = if is_sheet || is_bodies {
+            gfx_lib::group_entries_with_body_skins(file, &ids, body_skins).len()
         } else {
             gfx.bitmaps.len()
         };
         let name = project.gfx_display_name(file);
         let caption = if is_sheet {
             format!("{name} ({} sheets)", format_count(count))
+        } else if is_bodies {
+            format!("{name} ({} skins)", format_count(count))
         } else {
             format!("{name} ({})", format_count(count))
         };
@@ -1000,7 +1009,7 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let model = build_model(&open.project);
+        let model = build_model(&open.project, self.bitmaps.as_ref());
         let root = open.path.to_string_lossy().into_owned();
         let project = open.project.clone();
         let refs = open.refs.clone();
