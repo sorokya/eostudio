@@ -10,6 +10,8 @@ Each project carries `schema/<table>.toml` for every record-based data file
   formats (`vanilla`, `deep`, ...). A field absent from a layout is a loss when
   exporting to that format.
 
+The full survey of every encoding used by the 2013 data files, and what the layout language supports today, is in [docs/encodings.md](encodings.md).
+
 A project's schema copy is authoritative and versioned in git. Schemas are
 parsed and validated by `eostudio_core::schema::Schema::parse(file, source,
 known_tables)`, which returns every error with the file name, TOML line and
