@@ -837,9 +837,10 @@ fn npc_details(
         lines.push(format!("Child: {name}"));
     }
 
-    // Passive/aggressive/monster types 1-5 carry combat stats and drops
-    // (`docs/fields.md` §NPCs; 0.3.29K client NPC memo K/Ctrl_memo.cpp:353-368).
-    if matches!(kind, Some(1..=5)) {
+    // Fightable NPC types (the schema's `combat` flag; vanilla types 1-5)
+    // carry combat stats and drops (`docs/fields.md` §NPCs; 0.3.29K client NPC
+    // memo K/Ctrl_memo.cpp:353-368).
+    if project.npc_is_fightable(record) {
         let mut hp_parts = Vec::new();
         if let Some(hp) = field_positive(schema, record, "hp") {
             hp_parts.push(format!("{}: {hp}", schema_label(schema, "hp")));

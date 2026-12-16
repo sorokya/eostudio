@@ -200,6 +200,26 @@ pub enum SchemaErrorKind {
         value: String,
         message: String,
     },
+    #[error("condition on field `{field}` is invalid: {message}")]
+    ConditionInvalid { field: String, message: String },
+    #[error("condition flag `{flag}` needs an enum field, but `{field}` is a {field_type} field")]
+    ConditionFlagNotEnum {
+        field: String,
+        field_type: String,
+        flag: String,
+    },
+    #[error("enum `{enum_name}` has no flag `{flag}`")]
+    ConditionFlagUnknown {
+        field: String,
+        enum_name: String,
+        flag: String,
+    },
+    #[error("enum `{enum_name}` flag `{flag}` names `{value}`, which is not a value of the enum")]
+    EnumFlagUnknownValue {
+        enum_name: String,
+        flag: String,
+        value: String,
+    },
 }
 
 impl SchemaErrorKind {
@@ -240,6 +260,10 @@ impl SchemaErrorKind {
             Self::ConditionFieldNotEnumOrInt { .. } => "condition_field_not_enum_or_int",
             Self::ConditionEmpty { .. } => "condition_empty",
             Self::ConditionValueInvalid { .. } => "condition_value_invalid",
+            Self::ConditionInvalid { .. } => "condition_invalid",
+            Self::ConditionFlagNotEnum { .. } => "condition_flag_not_enum",
+            Self::ConditionFlagUnknown { .. } => "condition_flag_unknown",
+            Self::EnumFlagUnknownValue { .. } => "enum_flag_unknown_value",
         }
     }
 }

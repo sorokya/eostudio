@@ -262,6 +262,23 @@ impl Project {
         self.schemas.get(table)
     }
 
+    /// Whether an NPC record's type belongs to the project schema's `combat`
+    /// flag on `NpcType`. The vanilla presets mark types 1-5 fightable; a
+    /// project schema can change the flag to include or exclude types.
+    pub fn npc_is_fightable(&self, record: &Record) -> bool {
+        let Some(schema) = self.schema("npcs") else {
+            return false;
+        };
+        let Some(field) = schema
+            .fields
+            .iter()
+            .find(|field| field.role(&Role::NpcType))
+        else {
+            return false;
+        };
+        schema.field_has_flag(field, record, "combat")
+    }
+
     /// Whether the project has unsaved additions, changes or deletions.
     pub fn is_dirty(&self) -> bool {
         !self.dirty.is_empty()
@@ -594,15 +611,18 @@ impl Project {
         let mut schemas = IndexMap::new();
         let mut schema_files = IndexMap::new();
         let mut upgraded_schemas = Vec::new();
+        let mut fallback_schemas = Vec::new();
         let entry_order: Vec<String> = schema_entries
             .iter()
             .map(|(table, _)| table.clone())
             .collect();
         let mut pending: Vec<(String, String, String)> = Vec::new();
         let mut sources = IndexMap::new();
+        let mut original_sources = IndexMap::new();
         for (table, path) in schema_entries {
             let bytes = fs.read(&path)?;
             let source = utf8(&path, &bytes)?;
+            original_sources.insert(table.clone(), source.clone());
             let source = match presets::upgrade_unmodified_schema(&manifest.preset, &table, &source)
             {
                 Some(upgraded) => {
@@ -637,15 +657,67 @@ impl Project {
                     next.push((table, path, source));
                     continue;
                 }
-                let parsed_schema =
-                    match owner_table.as_deref().and_then(|owner| parsed.get(owner)) {
-                        Some(owner) => Schema::parse_with_owner(&path, &source, &known_refs, owner),
-                        None => Schema::parse(&path, &source, &known_refs),
+                let parsed_result = match owner_table.as_deref().and_then(|owner| parsed.get(owner))
+                {
+                    Some(owner) => Schema::parse_with_owner(&path, &source, &known_refs, owner),
+                    None => Schema::parse(&path, &source, &known_refs),
+                };
+                let parsed_schema = match parsed_result {
+                    Ok(schema) => schema,
+                    Err(errors) => {
+                        // An unmodified attached schema (for example drops)
+                        // may use a preset flag its customised owner schema
+                        // predates. Keep a compatible older preset copy rather
+                        // than making the project unloadable.
+                        let fallback = if owner_table
+                            .as_deref()
+                            .is_some_and(|owner| parsed.contains_key(owner))
+                            && presets::is_unmodified_source(
+                                &manifest.preset,
+                                &table,
+                                original_sources
+                                    .get(&table)
+                                    .map(String::as_str)
+                                    .unwrap_or(&source),
+                            ) {
+                            let owner = owner_table
+                                .as_deref()
+                                .and_then(|owner| parsed.get(owner))
+                                .expect("owner was parsed");
+                            let mut candidates: Vec<String> = Vec::new();
+                            if let Some(original) = original_sources.get(&table)
+                                && original != &source
+                            {
+                                candidates.push(original.clone());
+                            }
+                            for older in presets::older_sources(&manifest.preset, &table) {
+                                if older != source && !candidates.iter().any(|item| item == older) {
+                                    candidates.push(older.to_owned());
+                                }
+                            }
+                            candidates.into_iter().find_map(|candidate| {
+                                Schema::parse_with_owner(&path, &candidate, &known_refs, owner)
+                                    .ok()
+                                    .map(|schema| (schema, candidate))
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some((schema, original)) = fallback {
+                            upgraded_schemas.retain(|upgraded| upgraded != &table);
+                            if !fallback_schemas.contains(&table) {
+                                fallback_schemas.push(table.clone());
+                            }
+                            sources.insert(table.clone(), original);
+                            schema
+                        } else {
+                            return Err(ProjectError::Schema {
+                                path: path.clone(),
+                                message: errors.to_string(),
+                            });
+                        }
                     }
-                    .map_err(|errors| ProjectError::Schema {
-                        path: path.clone(),
-                        message: errors.to_string(),
-                    })?;
+                };
                 parsed.insert(table, parsed_schema);
             }
             if next.len() == before {
@@ -867,7 +939,7 @@ impl Project {
         // and lock here, preserving it in the manifest pub metadata so export
         // still writes the original bytes back.
         let mut dirty = Dirty::default();
-        for table in &upgraded_schemas {
+        for table in upgraded_schemas.iter().chain(fallback_schemas.iter()) {
             dirty.schemas.insert(table.clone());
         }
         let formulas_path = join(root, FORMULAS_FILE);

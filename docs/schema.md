@@ -27,6 +27,7 @@ A schema file is TOML with these top-level keys:
 | `attach_to` | Optional owning table name. Records are stored inside the owning table's records, e.g. drops attached to `npcs`. |
 | `owner_field` | Field in this attached schema holding the owning record's numeric id (e.g. `npc_id`). Required when `attach_to` is set unless a field has the `owner` role. Must be an `int` field. |
 | `[enums.<Name>]` | Enum definition: variant name to integer value, e.g. `Shop = 6`. |
+| `[enum_flags.<Name>]` | Optional named value flags on an enum: flag name to list of variant labels, e.g. `combat = ["Passive", "Aggressive", "Reserved3"]`. See below. |
 | `[[fields]]` | Ordered array of field tables. |
 | `[groups.<Name>]` | Optional section-level `help` and `applies` condition, keyed by the `group` editor hint. Quote names with spaces (`[groups."Alternate spawn"]`). |
 | `[layouts.<format>]` | One layout per binary format name. |
@@ -36,6 +37,40 @@ list passed to `Schema::parse`. Attached schemas (`attach_to` set) may also
 write conditions on fields of their owning schema, such as an NPC's `type`:
 `Schema::parse_with_owner` validates those against the owner schema, and the
 project loader parses the owner before the attached schema.
+
+## Enum flags
+
+Named flags group enum values so schema conditions and code rules can refer to
+a concept instead of repeating labels:
+
+```toml
+[enums.NpcType]
+Friendly = 0
+Passive = 1
+Aggressive = 2
+Reserved3 = 3
+Reserved4 = 4
+Reserved5 = 5
+Shop = 6
+
+[enum_flags.NpcType]
+combat = ["Passive", "Aggressive", "Reserved3", "Reserved4", "Reserved5"]
+```
+
+- A flag table must name an enum defined in `[enums]` in the same schema
+  (`unknown_enum` otherwise; an attached schema's conditions resolve flags on
+  the owning schema's enum).
+- Every label in a flag must be a variant of that enum
+  (`enum_flag_unknown_value`).
+- Flags live on `EnumDef::flags` (`flag(name)` returns its labels,
+  `has_flag(label, flag)` tests membership). `Schema::enum_has_flag(enum,
+  label, flag)` and `Schema::field_has_flag(field, record, flag)` read them
+  from code; `Project::npc_is_fightable(record)` checks an NPC's `combat` flag.
+- Per-value enum attributes (M4.9 task F, `[enum_attrs.<Enum>.<Variant>]`
+  tables) join the same `EnumDef` as a second map keyed by variant label. The
+  top-level split keeps flags (one named set of labels) separate from
+  attributes (per-value key/value hints) while both merge into one enum
+  definition during parsing and write back separately in canonical TOML.
 
 ## Fields
 
@@ -57,7 +92,7 @@ Each `[[fields]]` table has:
 | `label`, `group`, `tab`, `help`, `order`, `unit` | Optional editor hints (label, group, editor page, help text, display order, unit). `tab` names the editor page; `group` names the titled section (group box) inside that page, and fields in a page's small sections flow into two columns where width allows. The special `tab = "Header"` pins a field in the header strip beside the preview. Fields are shown in `order` order within their section. On a list field, `help` is shown as the explanation above the grid and as the empty-state description; `tab` names the list's own page. Help text explains the field's in-game behaviour and never cites source files or line numbers; citations belong in TOML `#` comments. |
 | `widget` | Optional editor widget override. `"checkbox"` draws an `int` field as a checkbox: any non-zero value is checked, and toggling writes 1 (on) or 0 (off) only then, so other stored values survive until toggled. `"choice"` draws an `int` field as a drop-down over `labels`; label index equals the stored value, and a value above the last label index shows the last label plus a note and is preserved until the user picks another value. |
 | `labels` | Optional labels for an `int` field with `widget = "choice"`, e.g. `["None", "Boss", "Boss (second rank icon)"]`. |
-| `applies` | Optional condition `{ field = "<field>", values = [...] }`; when it does not match the record, the field is disabled in the editor and its value is kept. A field without `applies` is used by every record. |
+| `applies` | Optional condition `{ field = "<field>", values = [...] }` or `{ field = "<field>", flag = "<flag>" }`; when it does not match the record, the field is disabled in the editor and its value is kept. A field without `applies` is used by every record. |
 | `cases` | Optional array of `[[fields.cases]]` presentation overrides; the first matching case wins. See below. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
 
@@ -86,11 +121,21 @@ help = "Bonus stat points every character of this class has, on top of the point
 applies = { field = "type", values = ["Passive", "Aggressive"] }
 ```
 
-- `values` are enum labels of the condition field, or integers when the
-  condition field is an `int`. A condition field must exist in the same field
-  scope (top-level conditions may also name a top-level field of the owning
-  schema of an attached table), must be an enum or int, enum labels must be
-  values of its enum, and integer values must lie inside the field's bounds.
+- A condition tests either `values` or `flag`, never both. `values` are enum
+  labels of the condition field, or integers when the condition field is an
+  `int`. A condition field must exist in the same field scope (top-level
+  conditions may also name a top-level field of the owning schema of an
+  attached table), must be an enum or int, enum labels must be values of its
+  enum, and integer values must lie inside the field's bounds.
+- `flag = "<name>"` tests whether the condition field's enum value is a member
+  of that flag. The condition field must be an `enum` (`condition_flag_not_enum`)
+  and the enum must define the flag (`condition_flag_unknown`). The flag's
+  member labels are resolved through the condition field's enum (or the owning
+  schema's enum for attached tables) when parsing, so `Condition::matches` works
+  the same way as for `values`; `Condition::flag` keeps the flag name for
+  canonical writing. Flag conditions work in field `applies`, `[[fields.cases]]
+  when` and `[groups.*] applies`. For example:
+  `applies = { field = "type", flag = "combat" }`.
 - A field whose `applies` condition does not match is disabled (greyed) and
   keeps its value. A section whose fields are all disabled collapses to one
   line, `Not used by <type label> records`. A tab whose fields are all
@@ -257,9 +302,15 @@ over the level cap.
 - condition errors (`applies`, case `when` and group `applies`): a missing
   condition field (`condition_field_missing`), a condition field that is not
   an enum or int (`condition_field_not_enum_or_int`), an empty `values` array
-  (`condition_empty`), and an enum label that is unknown or an integer that is
-  not valid for the condition field (`condition_value_invalid`). Case `ref`
-  targets are checked like ordinary refs (`unknown_table`);
+  (`condition_empty`), a condition setting both `values` and `flag`
+  (`condition_invalid`), a `flag` on a non-enum field
+  (`condition_flag_not_enum`), a flag the enum does not define
+  (`condition_flag_unknown`), and an enum label that is unknown or an integer
+  that is not valid for the condition field (`condition_value_invalid`). Case
+  `ref` targets are checked like ordinary refs (`unknown_table`);
+- enum flags (`enum_flags`): a flag table naming an unknown enum
+  (`unknown_enum`) and a flag label that is not a value of the enum
+  (`enum_flag_unknown_value`);
 - layout items bound to missing fields (`missing_field`);
 - field types or bounds an encoding cannot hold, such as an `int` with
   `max = 70000` in a `short` (`bound_exceeds_encoding`), an enum value out of
@@ -551,9 +602,13 @@ Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
 Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m47/` and the older
-m46/pre-m46 snapshots) are upgraded to the current preset source on load by
-`presets::upgrade_unmodified_schema`; a core test checks every m47 snapshot.
+copies from earlier milestones (`presets/legacy/<version>/m48/`,
+`presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
+upgraded to the current preset source on load by
+`presets::upgrade_unmodified_schema`; a core test checks every m47 and m48
+snapshot. `Schema::to_toml()` writes a schema back as canonical, deterministic
+TOML (stable key order, no comments or spans), and a core test checks that both
+presets and the worked example round-trip through it.
 
 ### Type rules in the presets
 
@@ -574,17 +629,20 @@ m46/pre-m46 snapshots) are upgraded to the current preset source on load by
   wearables, Teleport, ExpReward, EffectPotion, HairDye, Alcohol, Key and the
   client-only Transformation/SkillBook/VisualDocument/HairTool are the types
   that use `spec1`.
-- **NPCs:** combat fields and the Stats/Combat sections apply to Passive,
-  Aggressive, Reserved4 and Reserved5 (the server accepts types 1-5 for attacks
-  and spells; the client can target Passive, Aggressive, Monster4 and
-  Monster5, while type 3 is Untargetable). `behavior_id` applies only to Shop,
-  Inn, Trainer, Quest, Passive and Aggressive; its cases pick the shop, inn,
-  skill master or quest table, and for Passive/Aggressive present kill-steal
-  protection as the choice Protected (0) / Unprotected (other values).
-  `behavior_id` keeps its polymorphic `ref = { by = "type", ... }` for core
-  reference resolution and validation. The attached `drops` section applies to
-  the same four fightable NPC types via a condition on the owning NPC's `type`;
-  `talk` applies to all NPC types.
+- **NPCs:** the preset defines `[enum_flags.NpcType] combat = ["Passive",
+  "Aggressive", "Reserved3", "Reserved4", "Reserved5"]` (types 1-5, the
+  server's attack and spell target range; the 0.3.29K client can click-target
+  Passive, Aggressive, Monster4 and Monster5 but treats Reserved3 as
+  Untargetable). Combat fields and the Stats/Combat sections apply through
+  `flag = "combat"`, so changing the project's flag changes which types are
+  fightable. `behavior_id` applies only to Shop, Inn, Trainer, Quest, Passive
+  and Aggressive; its cases pick the shop, inn, skill master or quest table,
+  and for Passive/Aggressive present kill-steal protection as the choice
+  Protected (0) / Unprotected (other values). `behavior_id` keeps its
+  polymorphic `ref = { by = "type", ... }` for core reference resolution and
+  validation. The attached `drops` section applies through the same
+  `flag = "combat"` condition on the owning NPC's `type`; `talk` applies to all
+  NPC types.
 - **Encoding bounds:** every integer field's `min`/`max` and every string's
   `max_length` equals its smallest layout encoding capacity; the core test
   `preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities`

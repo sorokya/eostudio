@@ -151,9 +151,8 @@ impl SimState {
     /// document's worked-example default).
     pub fn formula_defaults(project: &Project) -> Self {
         let mut state = Self::defaults_for_project(project);
-        state.defender = first_record_key(project, "npcs", |_, record| {
-            let npc_type = NpcStats::from_record(project, None, record).npc_type;
-            (1..=5).contains(&npc_type)
+        state.defender = first_record_key(project, "npcs", |project, record| {
+            project.npc_is_fightable(record)
         });
         state
     }
@@ -356,8 +355,8 @@ pub fn mid_level_npc(project: &Project) -> Option<Key> {
     let npcs = project.tables.get("npcs")?;
     let mut candidates: Vec<(Key, i32, i32)> = Vec::new();
     for (key, record) in npcs {
-        let npc = NpcStats::from_record(project, None, record);
-        if (1..=5).contains(&npc.npc_type) {
+        if project.npc_is_fightable(record) {
+            let npc = NpcStats::from_record(project, None, record);
             candidates.push((key.clone(), npc.level, npc.hp));
         }
     }

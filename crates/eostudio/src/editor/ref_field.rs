@@ -793,7 +793,7 @@ impl RecordPicker {
         filter: Option<String>,
         value_kind: PickerValueKind,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service, None, None);
+        let (entries, rows) = build_picker_rows(project, table, service, None, None, false);
         let selected = current_row(&entries, current, project, table);
         ui[self.pick].set_rows(rows);
         ui.open_pick_list(self.pick, anchor);
@@ -831,7 +831,15 @@ impl RecordPicker {
         anchor: Rect,
         filter: Option<String>,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service, spell_type, item_type);
+        let npc_fightable = matches!(pick, FormulaPick::Defender);
+        let (entries, rows) = build_picker_rows(
+            project,
+            table,
+            service,
+            spell_type,
+            item_type,
+            npc_fightable,
+        );
         let selected = current.and_then(|key| {
             entries
                 .iter()
@@ -891,6 +899,7 @@ fn build_picker_rows(
     service: Option<&ThumbService>,
     spell_type: Option<i32>,
     item_type: Option<i32>,
+    npc_fightable: bool,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
     let fallback = table_icon(table);
     let mut entries = vec![PickerEntry {
@@ -900,7 +909,7 @@ fn build_picker_rows(
         detail: None,
     }];
     let mut rows = vec![PickRow::new("(none)")];
-    for record in table_records(project, table, spell_type, item_type) {
+    for record in table_records(project, table, spell_type, item_type, npc_fightable) {
         let hide_detail = table == "items" && item_type.is_some();
         let detail = if hide_detail {
             None
@@ -942,6 +951,7 @@ fn table_records(
     table: &str,
     spell_type: Option<i32>,
     item_type: Option<i32>,
+    npc_fightable: bool,
 ) -> Vec<PickerRecord> {
     let mut out = Vec::new();
     match table {
@@ -990,6 +1000,11 @@ fn table_records(
                         && let Some(wanted) = item_type
                         && ItemStats::from_record(project, None, record).item_type != wanted
                     {
+                        continue;
+                    }
+                    // The Combat Simulator's NPC picker lists only NPC types in
+                    // the project schema's `combat` flag.
+                    if table == "npcs" && npc_fightable && !project.npc_is_fightable(record) {
                         continue;
                     }
                     let id = project.lock.table(table).and_then(|lock| lock.id_of(key));

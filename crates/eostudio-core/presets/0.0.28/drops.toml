@@ -2,8 +2,10 @@
 # Vanilla layout: dtd001.edf, eolib eo-protocol/xml/pub/server/protocol.xml:3-24
 # and eo-verity server/src/game/Npcvalues.cpp:110-153, 256-280.
 # Deep layout: serv_drops.epf branch of reoserv src/utils/load_drop_file.rs:57-100.
-# Drops belong to fightable NPCs: server Packets.cpp:9229-9230, 9739; client
-# Sys_mouse.cpp:3178-3183 (Passive, Aggressive, Monster4 and Monster5).
+# Drops belong to fightable NPCs: the NPC schema's combat flag defaults to types
+# 1-5 (eo-verity server Packets.cpp:9229-9230, 9739); the 0.3.29K client can
+# click-target Passive, Aggressive, Monster4 and Monster5 but not Reserved3
+# (Sys_mouse.cpp:3178-3183).
 table = "drops"
 description = "Item drops per NPC."
 attach_to = "npcs"
@@ -11,7 +13,7 @@ owner_field = "npc_id"
 
 [groups.Drops]
 help = "Drop rows rolled once when a fightable NPC spawns; a winning row puts its item on the ground when the NPC dies."
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 
 [[fields]]
 name = "npc_id"
@@ -32,7 +34,7 @@ type = "list"
 min_items = 0
 max_items = 64008
 default = []
-applies = { field = "type", values = ["Passive", "Aggressive", "Reserved4", "Reserved5"] }
+applies = { field = "type", flag = "combat" }
 help = "Drop rows rolled once when the NPC spawns. Rates are out of 64000 and summed top to bottom in one roll; keep the total at or under 64000, because the row that crosses 64000 gets only the remainder and rows after it never drop."
 order = 2
 label = "Drops"

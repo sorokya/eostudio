@@ -79,6 +79,11 @@ impl Schema {
         self.layouts.get(format)
     }
 
+    /// Serialises this schema to canonical, deterministic TOML.
+    pub fn to_toml(&self) -> String {
+        crate::schema::write::schema_to_toml(self)
+    }
+
     /// Looks up an enum by name.
     pub fn enum_def(&self, name: &str) -> Option<&EnumDef> {
         self.enums.get(name)
@@ -94,6 +99,31 @@ impl Schema {
     pub fn id_field(&self) -> Option<&Field> {
         self.fields.iter().find(|field| field.role(&Role::Id))
     }
+
+    /// Whether enum `enum_name` has `label` in the named flag (for example
+    /// `NpcType`'s `combat` flag). Unknown enums, labels and flags return
+    /// `false`; behaviour driven by a flag then simply switches off.
+    pub fn enum_has_flag(&self, enum_name: &str, label: &str, flag: &str) -> bool {
+        self.enums
+            .get(enum_name)
+            .is_some_and(|definition| definition.has_flag(label, flag))
+    }
+
+    /// Whether `record`'s value for `field` is a member of `flag` on that
+    /// field's enum. An integer value is resolved through the enum definition.
+    pub fn field_has_flag(&self, field: &Field, record: &Record, flag: &str) -> bool {
+        let FieldType::Enum { name } = &field.ty else {
+            return false;
+        };
+        match record.get(&field.name) {
+            Some(Value::Enum(label)) => self.enum_has_flag(name, label, flag),
+            Some(Value::Int(value)) => self
+                .enum_def(name)
+                .and_then(|definition| definition.variant(*value))
+                .is_some_and(|label| self.enum_has_flag(name, label, flag)),
+            _ => false,
+        }
+    }
 }
 
 /// An attached table stored inside records of the owning table.
@@ -106,10 +136,18 @@ pub struct Attachment {
     pub owner_field: String,
 }
 
-/// A named enum: variant name to integer value, in declaration order.
+/// A named enum: variant name to integer value, in declaration order, plus
+/// named flags grouping variants (`[enum_flags.<Name>]`).
+///
+/// Flags live on the enum definition so later per-value attributes
+/// (`[enum_attrs.<Name>.<Variant>]`, M4.9 task F) can join the same `EnumDef`
+/// as another map keyed by variant name. Both top-level TOML tables are keyed
+/// by enum name and merged into [`Schema::enums`] while parsing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EnumDef {
     pub values: IndexMap<String, i64>,
+    /// Named flags: flag name to member variant labels, in declaration order.
+    pub flags: IndexMap<String, Vec<String>>,
 }
 
 impl EnumDef {
@@ -123,6 +161,18 @@ impl EnumDef {
         self.values
             .iter()
             .find_map(|(name, candidate)| (*candidate == value).then_some(name.as_str()))
+    }
+
+    /// Returns the member labels of a named flag, if the flag exists.
+    pub fn flag(&self, name: &str) -> Option<&[String]> {
+        self.flags.get(name).map(Vec::as_slice)
+    }
+
+    /// Whether `label` is a member of the named flag.
+    pub fn has_flag(&self, label: &str, flag: &str) -> bool {
+        self.flags
+            .get(flag)
+            .is_some_and(|labels| labels.iter().any(|member| member == label))
     }
 }
 
@@ -402,12 +452,20 @@ impl fmt::Display for ConditionValue {
 /// scope (or the owning schema for attached tables) and be an enum or int.
 ///
 /// Used by field and group `applies` and by field case `when` conditions.
+/// A condition tests either an explicit list of `values` or a named enum
+/// `flag` (`{ field = "type", flag = "combat" }`). For a flag condition,
+/// [`Condition::values`] is resolved to the flag's member labels while parsing
+/// so matching needs no schema; [`Condition::flag`] keeps the flag name for
+/// canonical writing and diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Condition {
     /// Field whose value is tested (for example `type`).
     pub field: String,
     /// Values for which the condition holds: enum labels or integers.
+    /// For a flag condition this is the flag's resolved member labels.
     pub values: Vec<ConditionValue>,
+    /// Enum flag tested on `field`'s enum, when written as `flag = "..."`.
+    pub flag: Option<String>,
 }
 
 impl Condition {

@@ -13,6 +13,7 @@ mod parse;
 pub mod presets;
 #[cfg(test)]
 mod tests;
+mod write;
 
 pub use error::{SchemaError, SchemaErrorKind, SchemaErrors};
 pub use model::{

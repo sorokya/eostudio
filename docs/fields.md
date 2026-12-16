@@ -244,12 +244,16 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
 - **Combat fields and sections:** `hp`, `tp`, `min_damage`, `max_damage`,
   `accuracy`, `evade`, `armor`, `return_damage`, `element`, `element_damage`,
   `element_weakness`, `element_weakness_damage`, `level` and `experience`, and
-  the `Stats` and `Combat` sections, apply only to Passive, Aggressive,
-  Reserved4 and Reserved5 (0.3.29K names: Passive, Aggressive, Monster4,
-  Monster5). The server accepts NPC types 1–5 as attack and spell targets
-  (`S/Packets.cpp:9229-9230, 9739`); the client can click-target Passive,
-  Aggressive, Monster4 and Monster5 while type 3 is Untargetable
-  (`K/Sys_mouse.cpp:3178-3183`). Friendly and service NPCs disable them.
+  the `Stats` and `Combat` sections, apply through the schema condition
+  `applies = { field = "type", flag = "combat" }`. The preset's
+  `[enum_flags.NpcType] combat` default is types 1–5: Passive, Aggressive,
+  Reserved3, Reserved4 and Reserved5. The server accepts NPC types 1–5 as
+  attack and spell targets (`S/Packets.cpp:9229-9230, 9739`); the 0.3.29K
+  client can click-target Passive, Aggressive, Monster4 and Monster5 while
+  type 3 is Untargetable (`K/Sys_mouse.cpp:3178-3183`). A project can edit the
+  flag to make another type fightable or remove one; the editor's applicable
+  fields, the simulator's NPC picker, tooltips and drops follow it. Friendly
+  and service NPCs outside the flag disable them.
 - **`behavior_id`:** applies only to Shop, Inn, Trainer, Quest, Passive and
   Aggressive. Its cases present Shop (ref `shops`), Inn (ref `inns`), Trainer
   (ref `skill_masters`), Quest (ref `quests`) and, for Passive/Aggressive,
@@ -258,9 +262,9 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
   (anyone can attack it; values above 1 are kept and behave like Unprotected).
   The field keeps its polymorphic `ref = { by = "type", map = ... }` for core
   reference resolution; other NPC types disable it.
-- **Drops:** the attached `drops` list and its `Drops` section apply to the
-  same four fightable NPC types (the condition names the owning NPC's `type`);
-  `talk` applies to every NPC type.
+- **Drops:** the attached `drops` list and its `Drops` section apply through
+  the same `flag = "combat"` condition on the owning NPC's `type` (default
+  types 1–5); `talk` applies to every NPC type.
 - Sources: `S/Npcvalues.cpp:301`; `S/Packets.cpp:9229-9230, 9739`;
   `K/Sys_mouse.cpp:3147-3183`; reoserv
   `src/map/map/character/attack.rs:195-205`, `cast_spell.rs:449` (kill-steal
@@ -275,7 +279,7 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
 | `race` (Race) | int 0-252 | Loaded by server and client but not read by any server or client gameplay/rendering code. Unused/reserved. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:298`; `K/Npcvalues.cpp:162`; `docs/rendering/actors.md:60` |
 | `boss` (Boss) | int 0-64008 (checkbox) | Non-zero marks a boss: server treats a boss spawn as the map boss, alerts child NPCs when it is hit and kills children when it dies (all its checks are `> 0`); client shows a boss health bar and status icon when >= 1, one rank icon at 1 and two rank icons at >= 2 (values > 2 are the same as 2), uses the stronger minimap marker at >= 2, and marks the map as having a boss. The editor checks any non-zero value and writes 1 (on) or 0 (off) only when toggled, so a 2+ value survives until it is toggled. | 0 normal; 1 boss; 2+ boss with two rank icons. | `P/npcs.toml`; `S/Npcvalues.cpp:299`; `S/Mapcontrol.cpp:932`; `S/Npccontrol.cpp:86-87`; `S/Packets.cpp:9350-9351`; `S/Packets.cpp:9375-9377`; `S/Mapcontrol.cpp:357-396`; `K/Ctrl_bossbars.cpp:123-127`; `K/Ctrl_bossbar.cpp:84-95`; `K/Mapprotection.cpp:203-205`; `K/Gfx_interface.cpp:2855-2861` |
 | `child` (Child) | int 0-64008 (checkbox) | Non-zero marks a boss child/minion: child waits to respawn until the boss is alive, turns aggressive when the boss is hit and dies when the boss dies; client shows a child minimap marker. The editor checks any non-zero value and writes 1 (on) or 0 (off) only when toggled. | 0 normal; 1 for boss minions. | `P/npcs.toml`; `S/Npcvalues.cpp:300`; `S/Mapcontrol.cpp:930-933`; `S/Npccontrol.cpp:73-74`; `S/Npccontrol.cpp:86-87`; `S/Mapcontrol.cpp:357-396`; `K/Gfx_interface.cpp:2851-2853` |
-| `type` (Type) | enum NpcType | Selects behaviour: 0 friendly, 1 passive/attackable, 2 aggressive (server sets always-aggressive at map load), 3-5 monster/fight types (server allows attacking 1-5; client click targets 1, 2, 4, 5 and treats 3 as untargetable), 6 shop, 7 inn, 9 bank, 10 barber, 11 guild, 12 priest, 13 law/marriage, 14 trainer, 15 quest. Server and client use the type to open the matching interaction. | Use 6/7/9/10/11/12/13/14/15 only when `behavior_id` or the matching UI applies. | `P/npcs.toml`; `S/Npcvalues.cpp:301`; `S/Mapcontrol.cpp:925-929`; `S/Packets.cpp:3593-3596`; `S/Packets.cpp:3871-3873`; `S/Packets.cpp:3999-4000`; `S/Packets.cpp:4074-4077`; `S/Packets.cpp:5275-5277`; `S/Packets.cpp:5441-5442`; `S/Packets.cpp:5688-5689`; `S/Packets.cpp:5871-5872`; `S/Packets.cpp:6023-6024`; `S/Packets.cpp:9282-9284`; `K/Sys_mouse.cpp:3147-3183`; `K/Gfx_interface.cpp:2849-2883` |
+| `type` (Type) | enum NpcType | Selects behaviour: 0 friendly, 1 passive, 2 aggressive (server sets always-aggressive at map load), 3-5 monster/fight types, 6 shop, 7 inn, 9 bank, 10 barber, 11 guild, 12 priest, 13 law/marriage, 14 trainer, 15 quest. Which types can be fought is the project schema's `combat` flag (preset default types 1–5: Passive, Aggressive, Reserved3, Reserved4, Reserved5; server allows attacking 1-5 while the 0.3.29K client click-targets 1, 2, 4, 5 and treats 3 as untargetable). Server and client use the type to open the matching interaction. | Use 6/7/9/10/11/12/13/14/15 only when `behavior_id` or the matching UI applies. | `P/npcs.toml`; `S/Npcvalues.cpp:301`; `S/Mapcontrol.cpp:925-929`; `S/Packets.cpp:3593-3596`; `S/Packets.cpp:3871-3873`; `S/Packets.cpp:3999-4000`; `S/Packets.cpp:4074-4077`; `S/Packets.cpp:5275-5277`; `S/Packets.cpp:5441-5442`; `S/Packets.cpp:5688-5689`; `S/Packets.cpp:5871-5872`; `S/Packets.cpp:6023-6024`; `S/Packets.cpp:9282-9284`; `K/Sys_mouse.cpp:3147-3183`; `K/Gfx_interface.cpp:2849-2883` |
 | `behavior_id` (Behaviour id) | int 0-64008, ref by type | Applies only to Shop, Inn, Trainer, Quest, Passive and Aggressive; other types disable the field. Cases present: Shop → `shops`; Inn → `inns` (inn lookups use `behavior_id - 1` as the 0-based record index); Trainer → `skill_masters`; Quest → `quests`; Passive/Aggressive → **Kill-steal protection** choice Protected (0) / Unprotected (other values, above 1 kept). 0 = only the first attacker and that attacker's party can damage the NPC; any other value = anyone can attack it. For service types the value is the matching record id. | Must point at an existing row in the table selected by `type`; see `docs/validation.md` `behavior-target-missing`. | `P/npcs.toml`; `S/Npcvalues.cpp:367-381`; `S/Packets.cpp:3593-3599`; `S/Packets.cpp:3999-4008`; `S/Packets.cpp:5441-5444`; `S/Packets.cpp:5688-5694`; `docs/validation.md` |
 | `hp` (HP) | int 0-16194276 | Maximum hit points at spawn. Server clamps values below 1 to 1 in memory and uses this as max HP for health percentages and combat; client keeps the stored value and shows it in the NPC memo (health-bar percent itself arrives in packets). | 50-5000 typical; must be >= 1 for sensible server HP. | `P/npcs.toml`; `S/Npcvalues.cpp:303`; `S/Npcvalues.cpp:317-318`; `S/Npcvalues.cpp:352-363`; `S/Npccontrol.cpp:100-103`; `S/Packets.cpp:9359`; `K/Npcvalues.cpp:167`; `K/Ctrl_memo.cpp:360` |
 | `tp` (TP) | int 0-64008 | Loaded by server and client; the server does not copy it into live NPCs and the client only displays it in the NPC memo. Unused in gameplay. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:304`; `K/Npcvalues.cpp:168`; `K/Ctrl_memo.cpp:361` |
@@ -446,8 +450,9 @@ client does not load the skill master file (`S/Learnvalues.cpp:22-81`,
 ## NPC drops (`drops`, `dtd001.edf`; `serv_drops.epf` Deep)
 
 Drops are attached to an NPC by `npc_id`. In the schema the `drops` list and
-`Drops` section apply only to fightable NPC types (Passive, Aggressive,
-Reserved4, Reserved5); talk applies to every NPC type. The server loads the
+`Drops` section apply through the `combat` flag on the owning NPC's `type`
+(preset default types 1–5: Passive, Aggressive, Reserved3, Reserved4,
+Reserved5); talk applies to every NPC type. The server loads the
 drop file into each NPC's drop list and rolls one drop when the NPC spawns; the chosen item
 and amount are held on that spawned NPC and put on the ground when it dies
 (`S/Npcvalues.cpp:110-156`, `S/Npcvalues.cpp:256-287`,
