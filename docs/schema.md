@@ -96,6 +96,7 @@ Each `[[fields]]` table has:
 | `labels` | Optional labels for an `int` field with `widget = "choice"`, e.g. `["None", "Boss", "Boss (second rank icon)"]`. |
 | `applies` | Optional condition `{ field = "<field>", values = [...] }` or `{ field = "<field>", flag = "<flag>" }`; when it does not match the record, the field is disabled in the editor and its value is kept. A field without `applies` is used by every record. |
 | `cases` | Optional array of `[[fields.cases]]` presentation overrides; the first matching case wins. See below. |
+| `tooltip` | Optional `true` to include the field in generated record tree tooltips when it applies to the record (`Field::applies_to`). The tooltip uses the resolved case label, unit and enum label; `tooltip = true` on a `coord_map` field prints the whole triple as `Map name (x,y)`. Fields without the hint are omitted from tooltips. |
 | `default` | Optional default value, validated against the field type/bounds/enum. |
 
 ### Type-aware fields, cases and group hints
@@ -142,17 +143,26 @@ applies = { field = "type", values = ["Passive", "Aggressive"] }
   keeps its value. A section whose fields are all disabled collapses to one
   line, `Not used by <type label> records`. A tab whose fields are all
   disabled is disabled, with that text in its tooltip.
-- Cases change only presentation: `label`, `help`, `unit`, `ref`, `widget`
-  and `labels` set on the matching case replace the field's values; anything
-  not set is inherited. Cases never change the stored value or its encoding.
-  When a case sets `widget = "choice"`, the choice widget is used instead of
-  any reference picker.
+- Cases change only presentation: `label`, `help`, `unit`, `ref`, `widget`,
+  `labels` and `role`/`roles` set on the matching case replace the field's
+  values; anything not set is inherited. Cases never change the stored value
+  or its encoding. When a case sets `widget = "choice"`, the choice widget is
+  used instead of any reference picker.
+- `role = "coord_map"` sets one role (the `role` spelling) or
+  `roles = ["coord_map", "ref"]` sets several (the `roles` spelling) as the
+  resolved roles for a matching case. Both spellings are accepted; canonical
+  TOML writes `role` for one role and `roles` for several. The model exposes
+  `Field::roles_for(record)` and `FieldPresentation::roles`, which resolve to
+  the matching case's roles or the field's base roles. A case setting
+  `role = "coord_map"` on `spec1` is how the vanilla presets mark the
+  Teleport destination's map field while leaving the same field's wearable
+  meaning (`doll_graphic`) intact.
 - `[groups.<Name>]` supplies inline section `help` and an optional `applies`
   condition. `Schema::group(name)` returns its `GroupHints`.
 - Helpers on the parsed model: `Condition::matches(&value)` tells whether a
   record value matches a condition; `Field::applies_to(&record)` evaluates the
   field's `applies`; `Field::presentation_for(&record)` returns the resolved
-  `FieldPresentation` (label, help, unit, reference, widget, labels);
+  `FieldPresentation` (label, help, unit, reference, widget, labels, roles);
   `GroupHints::applies_to(&record)` evaluates a section condition.
 - Attached schemas (`drops`, `talk`) evaluate conditions against the owning
   record when the editor passes it; for example `drops` is limited to the NPC
@@ -187,10 +197,22 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
   behaviour ids). At most one per table, must be an `int`, and is not allowed in
   attached tables. Such a field is omitted from record TOML; the id lock supplies
   it on export and the importer seeds the lock from it.
+- `coord_map` or `coord_map:<group>`, `coord_x` or `coord_x:<group>`,
+  `coord_y` or `coord_y:<group>` — a map/x/y coordinate triple. The optional
+  group name lets one record carry several triples (the vanilla `inns` preset
+  uses `spawn`, `sleep` and `alternate_spawn`; the Teleport case on item
+  `spec1`/`spec2`/`spec3` is the unnamed triple). `Schema::coord_triples(record)`
+  returns the resolved `CoordTriple { group, map, x, y }` entries for a record,
+  using case roles when present. Validation warns (`coord-off-map`) when a
+  triple's x/y lies outside the referenced map's bounds, and record tooltips
+  show a `coord_map` field marked for tooltips as `Map name (x,y)`.
 - `stats.str`, `stats.intl`, `stats.wis`, `stats.agi`, `stats.con`,
   `stats.cha`.
 
-Any other role string is an `unknown_role` validation error.
+Any other role string is an `unknown_role` validation error. Roles in a
+matching case replace the base roles for that record; `roles` on a case field
+is validated with the same role vocabulary and reports `unknown_role` at
+`fields.<name>.cases[i].role` or `...roles[j]`.
 
 ### Editor pages, sections and lists
 
@@ -604,12 +626,15 @@ Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
 Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m48/`,
-`presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
-upgraded to the current preset source on load by
-`presets::upgrade_unmodified_schema`; a core test checks every m47 and m48
-snapshot. `Schema::to_toml()` writes a schema back as canonical, deterministic
-TOML (stable key order, no comments or spans), and a core test checks that both
+copies from earlier milestones (`presets/legacy/<version>/m49e/`,
+`presets/legacy/<version>/m48/`, `presets/legacy/<version>/m47/` and the
+older m46/pre-m46 snapshots) are upgraded to the current preset source on load
+by `presets::upgrade_unmodified_schema`; a core test checks every m49e, m47
+and m48 snapshot. Both presets mark the tooltip fields with `tooltip = true`
+and carry the coordinate roles (`items` Teleport `spec1`/`spec2`/`spec3` via
+cases; `inns` spawn, sleep and alternate spawn triples on the base fields).
+`Schema::to_toml()` writes a schema back as canonical, deterministic TOML
+(stable key order, no comments or spans), and a core test checks that both
 presets and the worked example round-trip through it.
 
 ### Type rules in the presets
@@ -631,6 +656,11 @@ presets and the worked example round-trip through it.
   wearables, Teleport, ExpReward, EffectPotion, HairDye, Alcohol, Key and the
   client-only Transformation/SkillBook/VisualDocument/HairTool are the types
   that use `spec1`.
+- **Spells:** `element`, `element_power`, `min_damage`, `max_damage` and
+  `accuracy` apply to Attack spells; `hp_heal`, `tp_heal` and `sp_heal` apply
+  to Heal spells (`applies` conditions). Tooltip-marked fields are `type`,
+  `icon_id`, `graphic_id`, costs, cast time, target type and the applicable
+  combat or healing fields.
 - **NPCs:** the preset defines `[enum_flags.NpcType] combat = ["Passive",
   "Aggressive", "Reserved3", "Reserved4", "Reserved5"]` (types 1-5, the
   server's attack and spell target range; the 0.3.29K client can click-target

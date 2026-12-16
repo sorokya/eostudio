@@ -119,6 +119,7 @@ group = "General"
 tab = "Header"
 help = "Item graphic number used for the ground icon and the inventory icon. 0 draws nothing; typical values are 1-240."
 order = 2
+tooltip = true
 
 [[fields]]
 name = "type"
@@ -131,6 +132,7 @@ group = "General"
 tab = "Header"
 help = "Item category that decides what using or equipping the item does and which other settings are used: General, Currency, Heal, Teleport, Transformation, ExpReward, SkillBook, VisualDocument, Key, the wearables Weapon to Bracer, Alcohol, EffectPotion, HairDye, CureCurse, and the extra Buff, Debuff, TitleCertificate and HairTool types."
 order = 3
+tooltip = true
 
 # eo-verity server/src/game/Packets.cpp:9143-9145;
 # client/game-0.3.29k/Ctrl_game.cpp:211-212.
@@ -145,6 +147,7 @@ group = "General"
 tab = "General"
 help = "Extra item class for ranged combat: 1 marks a ranged weapon (a bow) and requires arrows (subtype 2) in the shield slot to attack; 2 marks arrows; 3 is wings and 4 is reserved. Only weapon subtype 1 and shield subtype 2 affect combat."
 order = 4
+tooltip = true
 
 # eo-verity server/src/game/Packets.cpp:2785, 3186, 3324, 4162;
 # client/game-0.3.29k/Ctrl_tooltip.cpp:136-140, 173-178.
@@ -174,6 +177,7 @@ group = "Stats"
 tab = "Stats"
 help = "HP restored when a healing item is used, or maximum HP bonus while equipment is worn. 0 means none; healing potions typically restore 50-1000."
 order = 6
+tooltip = true
 [[fields.cases]]
 when = { field = "type", values = ["Heal"] }
 label = "HP"
@@ -200,6 +204,7 @@ group = "Stats"
 tab = "Stats"
 help = "TP restored when a healing item is used, or maximum TP bonus while equipment is worn. 0 means none."
 order = 7
+tooltip = true
 [[fields.cases]]
 when = { field = "type", values = ["Heal"] }
 label = "TP"
@@ -224,6 +229,7 @@ group = "Stats"
 tab = "Stats"
 help = "Minimum damage added to the wearer's attacks while equipped; pair it with maximum damage. 0 means no bonus."
 order = 8
+tooltip = true
 
 [[fields]]
 name = "max_damage"
@@ -237,6 +243,7 @@ group = "Stats"
 tab = "Stats"
 help = "Maximum damage added to the wearer's attacks while equipped; keep it at least as high as the minimum damage. 0 means no bonus."
 order = 9
+tooltip = true
 
 [[fields]]
 name = "accuracy"
@@ -250,6 +257,7 @@ group = "Stats"
 tab = "Stats"
 help = "Accuracy added while equipped and compared with the target's evade to decide hits. Typical 0-200."
 order = 10
+tooltip = true
 
 [[fields]]
 name = "evade"
@@ -263,6 +271,7 @@ group = "Stats"
 tab = "Stats"
 help = "Evasion added while equipped and compared with an attacker's accuracy. Typical 0-200."
 order = 11
+tooltip = true
 
 [[fields]]
 name = "armor"
@@ -276,6 +285,7 @@ group = "Stats"
 tab = "Stats"
 help = "Armor added while equipped; it reduces incoming physical damage. Typical 0-200."
 order = 12
+tooltip = true
 
 # eo-verity server/src/game/Itemvalues.cpp:154; client/game-0.3.29k/Ctrl_tooltip.cpp:284-299.
 [[fields]]
@@ -304,6 +314,7 @@ group = "Bonuses"
 tab = "Stats"
 help = "Strength bonus added to the character while this item is equipped; shown in the tooltip as a strength increase. Typical 0-50."
 order = 14
+tooltip = true
 
 [[fields]]
 name = "intl"
@@ -318,6 +329,7 @@ group = "Bonuses"
 tab = "Stats"
 help = "Intelligence bonus added to the character while this item is equipped; shown in the tooltip as an intelligence increase. Typical 0-50."
 order = 15
+tooltip = true
 
 [[fields]]
 name = "wis"
@@ -332,6 +344,7 @@ group = "Bonuses"
 tab = "Stats"
 help = "Wisdom bonus added to the character while this item is equipped; shown in the tooltip as a wisdom increase. Typical 0-50."
 order = 16
+tooltip = true
 
 [[fields]]
 name = "agi"
@@ -346,6 +359,7 @@ group = "Bonuses"
 tab = "Stats"
 help = "Agility bonus added to the character while this item is equipped; shown in the tooltip as an agility increase. Typical 0-50."
 order = 17
+tooltip = true
 
 [[fields]]
 name = "con"
@@ -360,6 +374,7 @@ group = "Bonuses"
 tab = "Stats"
 help = "Constitution bonus added to the character while this item is equipped; shown in the tooltip as a constitution increase. Typical 0-50."
 order = 18
+tooltip = true
 
 [[fields]]
 name = "cha"
@@ -374,6 +389,7 @@ group = "Bonuses"
 tab = "Stats"
 help = "Charisma bonus added to the character while this item is equipped; shown in the tooltip as a charisma increase. Typical 0-50."
 order = 19
+tooltip = true
 
 # eo-verity server/src/game/Itemvalues.cpp:148-153;
 # client/game-0.3.29k/Ctrl_tooltip.cpp:334-368.
@@ -470,8 +486,10 @@ group = "Equipment"
 tab = "General"
 help = "Type-dependent value; the selected item type decides what it means."
 order = 37
+tooltip = true
 [[fields.cases]]
 when = { field = "type", values = ["Teleport"] }
+role = "coord_map"
 label = "Map"
 ref = "maps"
 help = "Map the scroll teleports to. Use map 0 with X and Y both 0 to send the player to their home inn; any other missing map does nothing."
@@ -534,6 +552,7 @@ help = "Type-dependent secondary value; the selected item type decides what it m
 order = 38
 [[fields.cases]]
 when = { field = "type", values = ["Teleport"] }
+role = "coord_x"
 label = "X"
 help = "Destination X tile on the target map; with map 0 and Y 0 the scroll goes to the player's home inn instead."
 [[fields.cases]]
@@ -559,6 +578,7 @@ help = "Type-dependent third value; only teleport scrolls use it."
 order = 39
 [[fields.cases]]
 when = { field = "type", values = ["Teleport"] }
+role = "coord_y"
 label = "Y"
 help = "Destination Y tile on the target map."
 
@@ -579,6 +599,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum character level needed to equip this item or use a teleport scroll; 0 means no requirement."
 order = 29
+tooltip = true
 [[fields.cases]]
 when = { field = "type", values = ["Teleport"] }
 label = "Level requirement"
@@ -606,6 +627,7 @@ group = "Requirements"
 tab = "General"
 help = "Class id required to equip this item; 0 means any class, and descendant classes also qualify. A character of another class cannot equip it."
 order = 30
+tooltip = true
 
 # eo-verity server/src/game/Packets.cpp:3096-3107;
 # client/game-0.3.29k/Ctrl_inventory.cpp:346-364.
@@ -623,6 +645,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum strength after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
 order = 31
+tooltip = true
 
 [[fields]]
 name = "int_requirement"
@@ -636,6 +659,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum intelligence after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
 order = 32
+tooltip = true
 
 [[fields]]
 name = "wis_requirement"
@@ -649,6 +673,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum wisdom after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
 order = 33
+tooltip = true
 
 [[fields]]
 name = "agi_requirement"
@@ -662,6 +687,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum agility after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
 order = 34
+tooltip = true
 
 [[fields]]
 name = "con_requirement"
@@ -675,6 +701,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum constitution after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
 order = 35
+tooltip = true
 
 [[fields]]
 name = "cha_requirement"
@@ -688,6 +715,7 @@ group = "Requirements"
 tab = "General"
 help = "Minimum charisma after bonuses needed to equip this item; 0 means no requirement. Typical 0-200."
 order = 36
+tooltip = true
 
 # eo-verity server/src/game/Itemvalues.cpp:215-228; Packets.cpp:3113-3114,
 # 9183-9205, 9320-9346; client/game-0.3.29k/Ctrl_tooltip.cpp:132-133, 252-268.
@@ -702,6 +730,7 @@ group = "Equipment"
 tab = "General"
 help = "Element of the item: None (0), Light (1), Dark (2), Earth (3), Wind (4), Water (5) or Fire (6). While equipped it gives elemental power or resistance for that element; a weapon's element is used for its attacks. An element icon and tooltip line are shown."
 order = 40
+tooltip = true
 
 [[fields]]
 name = "element_damage"
@@ -715,6 +744,7 @@ group = "Equipment"
 tab = "General"
 help = "Elemental power for the item's element: added to the wearer's element totals while equipped and shown as elemental damage in the extended tooltip. 0 means none; typical 0-100."
 order = 41
+tooltip = true
 
 # eo-verity server/src/game/Itemvalues.cpp:326-336; Packets.cpp:9089-9091,
 # 9511-9512; client/game-0.3.29k/Ctrl_inventory.cpp:872-878, 1915-1937.
@@ -729,6 +759,7 @@ group = "Equipment"
 tab = "General"
 help = "Weight of one item. Carried weight is checked when picking up, buying, selling, storing and moving items; the game shows the total weight and blocks attacking or casting when carrying more than 2 over the maximum. Typical 1-200."
 order = 42
+tooltip = true
 
 # eo-verity server/src/game/Itemvalue.h:85; client/game-0.3.29k/Ctrl_tooltip.cpp:237-249.
 [[fields]]

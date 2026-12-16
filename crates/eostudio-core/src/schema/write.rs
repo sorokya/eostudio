@@ -239,6 +239,9 @@ fn field_pairs(field: &Field) -> Vec<(String, String)> {
         let labels: Vec<String> = hints.labels.iter().map(|label| string(label)).collect();
         pairs.push(("labels".to_owned(), format!("[{}]", labels.join(", "))));
     }
+    if hints.tooltip {
+        pairs.push(("tooltip".to_owned(), "true".to_owned()));
+    }
     if let Some(applies) = &hints.applies {
         pairs.push(("applies".to_owned(), condition_inline(applies)));
     }
@@ -316,6 +319,14 @@ fn case_pairs(case: &FieldCase) -> Vec<(String, String)> {
     }
     if let Some(unit) = &case.unit {
         pairs.push(("unit".to_owned(), string(unit)));
+    }
+    if let Some(roles) = &case.roles {
+        if let [role] = roles.as_slice() {
+            pairs.push(("role".to_owned(), string(&role.to_string())));
+        } else {
+            let roles: Vec<String> = roles.iter().map(|role| string(&role.to_string())).collect();
+            pairs.push(("roles".to_owned(), format!("[{}]", roles.join(", "))));
+        }
     }
     if let Some(reference) = &case.reference {
         pairs.push(("ref".to_owned(), ref_inline(reference)));

@@ -2244,6 +2244,27 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
                 ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m47", "talk"),
                 other => panic!("missing m47 snapshot for {other:?}"),
             };
+            let m49e = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m49e", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m49e", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "m49e", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "m49e", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "m49e", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "m49e", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "m49e", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "m49e", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "m49e", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "m49e", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "m49e", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "m49e", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "m49e", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "m49e", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "m49e", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "m49e", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "m49e", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m49e", "talk"),
+                other => panic!("missing m49e snapshot for {other:?}"),
+            };
             let m48 = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m48", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m48", "npcs"),
@@ -2265,6 +2286,19 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
                 ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "m48", "talk"),
                 other => panic!("missing m48 snapshot for {other:?}"),
             };
+            if m49e == source {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m49e),
+                    None,
+                    "{preset} {table} unchanged m49e snapshot equals the current preset"
+                );
+            } else {
+                assert_eq!(
+                    super::presets::upgrade_unmodified_schema(preset, table, m49e).as_deref(),
+                    Some(source),
+                    "{preset} {table} m49e snapshot upgrades to the current preset"
+                );
+            }
             assert_eq!(
                 super::presets::upgrade_unmodified_schema(preset, table, m47).as_deref(),
                 Some(source),
@@ -2676,4 +2710,188 @@ fn schema_canonical_toml_round_trips_presets_and_docs_example() {
     let reparsed = Schema::parse("shops.toml", &canonical, KNOWN_TABLES).expect("canonical shops");
     assert_eq!(reparsed.to_toml(), canonical);
     assert_eq!(normalized(reparsed), normalized(shops));
+}
+
+#[test]
+fn case_roles_parse_validate_and_round_trip_coordinate_triples() {
+    let source = r#"
+table = "items"
+
+[enums.Kind]
+Teleport = 4
+Armor = 12
+
+[[fields]]
+name = "kind"
+type = "enum"
+enum = "Kind"
+default = "Teleport"
+
+[[fields]]
+name = "map_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+[[fields.cases]]
+when = { field = "kind", values = ["Teleport"] }
+role = "coord_map"
+ref = "maps"
+
+[[fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+[[fields.cases]]
+when = { field = "kind", values = ["Teleport"] }
+roles = ["coord_x", "ref"]
+
+[[fields]]
+name = "y"
+type = "int"
+min = 0
+max = 252
+default = 0
+[[fields.cases]]
+when = { field = "kind", values = ["Teleport"] }
+role = "coord_y"
+
+[layouts.vanilla]
+"#;
+    let known = &["items", "maps"];
+    let schema = parse(source, known).expect("case roles schema validates");
+    let teleport = crate::record::Record::from_iter([(
+        "kind".to_owned(),
+        crate::record::Value::Enum("Teleport".to_owned()),
+    )]);
+    let armor = crate::record::Record::from_iter([(
+        "kind".to_owned(),
+        crate::record::Value::Enum("Armor".to_owned()),
+    )]);
+    let map_field = schema.field("map_id").expect("map field");
+    assert_eq!(
+        map_field.presentation_for(&teleport).roles,
+        vec![Role::CoordMap(None)]
+    );
+    assert_eq!(map_field.presentation_for(&armor).roles, Vec::<Role>::new());
+    assert_eq!(
+        schema
+            .field("x")
+            .expect("x field")
+            .presentation_for(&teleport)
+            .roles,
+        vec![Role::CoordX(None), Role::Ref]
+    );
+    let triples = schema.coord_triples(&teleport);
+    assert_eq!(triples.len(), 1);
+    assert_eq!(triples[0].group, None);
+    assert_eq!(triples[0].map.name, "map_id");
+    assert_eq!(triples[0].x.name, "x");
+    assert_eq!(triples[0].y.name, "y");
+    assert!(schema.coord_triples(&armor).is_empty());
+
+    let canonical = schema.to_toml();
+    assert!(canonical.contains("role = \"coord_map\""), "{canonical}");
+    assert!(
+        canonical.contains("roles = [\"coord_x\", \"ref\"]"),
+        "{canonical}"
+    );
+    let reparsed = parse(&canonical, known).expect("canonical case roles parse");
+    assert_eq!(reparsed.to_toml(), canonical);
+    assert_eq!(
+        reparsed
+            .field("x")
+            .expect("x field")
+            .presentation_for(&teleport)
+            .roles,
+        vec![Role::CoordX(None), Role::Ref]
+    );
+
+    let bad_single = source.replace("role = \"coord_map\"", "role = \"bogus\"");
+    let errs = errors(&bad_single, known);
+    assert!(has_kind(&errs, "unknown_role"), "{errs:?}");
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "unknown_role")
+        .expect("unknown role error");
+    assert_eq!(error.path, "fields.map_id.cases[0].role");
+
+    let bad_list = source.replace("roles = [\"coord_x\", \"ref\"]", "roles = [\"bogus\"]");
+    let errs = errors(&bad_list, known);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "unknown_role")
+        .expect("unknown role list error");
+    assert_eq!(error.path, "fields.x.cases[0].roles[0]");
+}
+
+#[test]
+fn preset_coordinate_triples_resolve_teleport_cases_and_inn_base_roles() {
+    for preset in super::presets::preset_names() {
+        let items = super::presets::load_table(preset, "items").expect("items");
+        let record = |kind: &str| {
+            crate::record::Record::from_iter([(
+                "type".to_owned(),
+                crate::record::Value::Enum(kind.to_owned()),
+            )])
+        };
+        let teleport = record("Teleport");
+        let triples = items.coord_triples(&teleport);
+        assert_eq!(triples.len(), 1, "{preset} Teleport has one triple");
+        assert_eq!(triples[0].map.name, "spec1");
+        assert_eq!(triples[0].x.name, "spec2");
+        assert_eq!(triples[0].y.name, "spec3");
+        assert_eq!(triples[0].group, None);
+        assert!(
+            items
+                .field("spec1")
+                .expect("spec1")
+                .presentation_for(&teleport)
+                .reference
+                .is_some(),
+            "{preset} Teleport spec1 keeps its map reference"
+        );
+        assert!(
+            items.coord_triples(&record("Weapon")).is_empty(),
+            "{preset} Weapon spec1 is not a coordinate map"
+        );
+        assert!(
+            items.coord_triples(&record("Armor")).is_empty(),
+            "{preset} Armor spec2 is not a coordinate axis"
+        );
+        assert!(items.field("type").expect("type").hints.tooltip);
+        assert!(items.field("graphic_id").expect("graphic").hints.tooltip);
+        assert!(!items.field("name").expect("name").hints.tooltip);
+
+        let inns = super::presets::load_table(preset, "inns").expect("inns");
+        let empty = crate::record::Record::new();
+        let triples = inns.coord_triples(&empty);
+        let summary: Vec<(Option<&str>, &str, &str, &str)> = triples
+            .iter()
+            .map(|triple| {
+                (
+                    triple.group,
+                    triple.map.name.as_str(),
+                    triple.x.name.as_str(),
+                    triple.y.name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (Some("spawn"), "spawn_map", "spawn_x", "spawn_y"),
+                (Some("sleep"), "sleep_map", "sleep_x", "sleep_y"),
+                (
+                    Some("alternate_spawn"),
+                    "alternate_spawn_map",
+                    "alternate_spawn_x",
+                    "alternate_spawn_y"
+                ),
+            ],
+            "{preset} inns coordinate triples"
+        );
+    }
 }

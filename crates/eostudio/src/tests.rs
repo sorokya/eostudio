@@ -7775,7 +7775,7 @@ fn m46_tooltip_type_aware_screenshots() {
     let monster_lines = m46_show_tooltip(&mut h, &project, "npcs", &monster_key);
     let monster_text = monster_lines.join("\n");
     assert!(monster_text.contains("Drops:"), "{monster_text}");
-    assert!(monster_text.contains("Damage:"), "{monster_text}");
+    assert!(monster_text.contains("Minimum damage:"), "{monster_text}");
     assert!(!monster_text.contains("Shop:"), "{monster_text}");
     h.render();
     save_app_screenshot(&mut h, "m46-t1-tooltip-monster.png");
@@ -7785,7 +7785,7 @@ fn m46_tooltip_type_aware_screenshots() {
     let heal_lines = m46_show_tooltip(&mut h, &project, "spells", &heal_key);
     let heal_text = heal_lines.join("\n");
     assert!(heal_text.contains("Type: Heal"), "{heal_text}");
-    assert!(heal_text.contains("Heals:"), "{heal_text}");
+    assert!(heal_text.contains("HP heal:"), "{heal_text}");
     assert!(!heal_text.contains("Damage"), "{heal_text}");
     assert!(!heal_text.contains("Attack"), "{heal_text}");
     h.render();
@@ -17740,4 +17740,80 @@ fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
     let _ = h.render();
     drop(h);
     set_startup_path_for_test(None);
+}
+
+#[test]
+fn m49_g_schema_tooltips_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m49_g tooltips: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m49_g tooltips: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m49-g-tooltips");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = (*h.app().open.as_ref().unwrap().project).clone();
+
+    // Item: a Teleport scroll shows its schema coordinate triple as a named map.
+    let teleport_key = m47_v1_sorted_keys(&initial, "items")
+        .into_iter()
+        .find(|key| {
+            let record = &initial.tables["items"][key];
+            matches!(record.get("type"), Some(Value::Enum(name)) if name == "Teleport")
+                && matches!(record.get("spec1"), Some(Value::Int(id)) if *id > 0)
+        })
+        .or_else(|| m47_v1_find_by_enum(&initial, "items", "type", "Teleport"))
+        .expect("a Teleport item");
+    let item_lines = m46_show_tooltip(&mut h, &project, "items", &teleport_key);
+    let item_text = item_lines.join("\n");
+    assert!(item_text.contains("Type: Teleport"), "{item_text}");
+    let map_line = item_lines
+        .iter()
+        .find(|line| line.starts_with("Map:"))
+        .unwrap_or_else(|| panic!("Teleport tooltip has a Map line: {item_text}"));
+    assert!(
+        map_line.contains('('),
+        "Map line shows coordinates: {map_line}"
+    );
+    h.render();
+    save_app_screenshot(&mut h, "m49-g-tooltip-item.png");
+    h.pointer_leave();
+    let _ = h.render();
+
+    // NPC: a fightable NPC with drops shows stats, respawn and the drop summary.
+    let npc_key = m46_find_monster_with_drops(&project)
+        .or_else(|| m46_find_shop_npc(&project))
+        .expect("an NPC");
+    let npc_lines = m46_show_tooltip(&mut h, &project, "npcs", &npc_key);
+    let npc_text = npc_lines.join("\n");
+    assert!(npc_text.contains("Type:"), "{npc_text}");
+    assert!(npc_text.contains("Graphic:"), "{npc_text}");
+    h.render();
+    save_app_screenshot(&mut h, "m49-g-tooltip-npc.png");
+    h.pointer_leave();
+    let _ = h.render();
+
+    // Spell: a heal spell shows only its applicable healing and cost fields.
+    let heal_key = m46_find_heal_spell(&project).expect("a heal spell");
+    let spell_lines = m46_show_tooltip(&mut h, &project, "spells", &heal_key);
+    let spell_text = spell_lines.join("\n");
+    assert!(spell_text.contains("Type: Heal"), "{spell_text}");
+    assert!(spell_text.contains("HP heal:"), "{spell_text}");
+    assert!(!spell_text.contains("Minimum damage:"), "{spell_text}");
+    h.render();
+    save_app_screenshot(&mut h, "m49-g-tooltip-spell.png");
+    h.pointer_leave();
+    let _ = h.render();
 }

@@ -17,8 +17,8 @@ mod write;
 
 pub use error::{SchemaError, SchemaErrorKind, SchemaErrors};
 pub use model::{
-    ArrayCount, Attachment, BYTE_MAX, Condition, ConditionValue, DefaultValue, EO_CHAR_MAX,
-    EO_INT_MAX, EO_SHORT_MAX, EO_THREE_MAX, EditorHints, Encoding, EnumDef, Field, FieldCase,
-    FieldPresentation, FieldRef, FieldType, GroupHints, Header, HeaderItem, HeaderRole, Layout,
-    LayoutItem, LengthPrefix, ROLE_NAMES, Role, ScalarEncoding, Schema, Stat, StringLength,
+    ArrayCount, Attachment, BYTE_MAX, Condition, ConditionValue, CoordTriple, DefaultValue,
+    EO_CHAR_MAX, EO_INT_MAX, EO_SHORT_MAX, EO_THREE_MAX, EditorHints, Encoding, EnumDef, Field,
+    FieldCase, FieldPresentation, FieldRef, FieldType, GroupHints, Header, HeaderItem, HeaderRole,
+    Layout, LayoutItem, LengthPrefix, ROLE_NAMES, Role, ScalarEncoding, Schema, Stat, StringLength,
 };

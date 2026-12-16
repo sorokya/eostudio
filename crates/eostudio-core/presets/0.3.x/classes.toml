@@ -61,6 +61,7 @@ group = "Stats"
 tab = "General"
 help = "Bonus strength granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 4
+tooltip = true
 
 [[fields]]
 name = "intl"
@@ -74,6 +75,7 @@ group = "Stats"
 tab = "General"
 help = "Bonus intelligence granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 5
+tooltip = true
 
 [[fields]]
 name = "wis"
@@ -87,6 +89,7 @@ group = "Stats"
 tab = "General"
 help = "Bonus wisdom granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 6
+tooltip = true
 
 [[fields]]
 name = "agi"
@@ -100,6 +103,7 @@ group = "Stats"
 tab = "General"
 help = "Bonus agility granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 7
+tooltip = true
 
 [[fields]]
 name = "con"
@@ -113,6 +117,7 @@ group = "Stats"
 tab = "General"
 help = "Bonus constitution granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 8
+tooltip = true
 
 [[fields]]
 name = "cha"
@@ -126,6 +131,7 @@ group = "Stats"
 tab = "General"
 help = "Bonus charisma granted to every character of this class on top of the points they spend. Typical 1-30."
 order = 9
+tooltip = true
 [layouts.vanilla.header]
 magic = "ECF"
 
