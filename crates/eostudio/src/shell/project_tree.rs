@@ -1139,6 +1139,10 @@ impl App {
         if !is_record && !is_openable {
             return;
         }
+        let sim_record = node_key
+            .strip_prefix("record:")
+            .and_then(|rest| rest.split_once(':'))
+            .is_some_and(|(table, _)| table == "npcs" || table == "items");
         let action_item = |caption: &str, action: TreeAction, enabled: bool| {
             MenuItem::new(caption)
                 .enabled(enabled)
@@ -1148,6 +1152,13 @@ impl App {
                 }))
         };
         let mut menu = Menu::new().item(action_item("&Open", TreeAction::Open, true));
+        if sim_record {
+            menu = menu.item(action_item(
+                "&Simulate combat\u{2026}",
+                TreeAction::Simulate,
+                true,
+            ));
+        }
         if is_record {
             menu = menu
                 .separator()
@@ -1174,6 +1185,16 @@ impl App {
             TreeAction::Open => {
                 if let Some(doc) = doc_key_for_node(node_key) {
                     self.open_document(doc, ui);
+                }
+            }
+            TreeAction::Simulate => {
+                if let Some((table, key)) = node_key
+                    .strip_prefix("record:")
+                    .and_then(|rest| rest.split_once(':'))
+                    && let Ok(key) = Key::new(key)
+                    && (table == "npcs" || table == "items")
+                {
+                    self.simulate_record(ui, table, &key);
                 }
             }
             TreeAction::CopyKey => {

@@ -13,7 +13,7 @@ use bevel::{
     MouseButton, Point, ScrollBox, TextColor,
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
-use eostudio_core::combat::{ClassInfo, ItemStats, NpcStats, SpellStats, Stats};
+use eostudio_core::combat::{EquipSlot, ItemStats, NpcStats, SpellStats};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::gfx_lib;
 use eostudio_core::index::RefIndex;
@@ -996,348 +996,356 @@ fn formulas_document_edit_error_fix_undo_save_and_simulator_snapshot() {
 }
 
 #[test]
-fn f6b_auto_stats_combat_tabs_and_screenshots() {
+fn m46_c1_combat_simulator_document_and_screenshots() {
     let _guard = lock();
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping F6b combat tabs test: test data is missing");
+        eprintln!("skipping M4.6 C1 combat simulator test: test data is missing");
         return;
     };
     let Some(client_dir) = eostudio_testdata::client() else {
-        eprintln!("skipping F6b combat tabs test: client test data is missing");
+        eprintln!("skipping M4.6 C1 combat simulator test: client test data is missing");
         return;
     };
-    let temp = TempDir::new("f6b-combat");
+    let temp = TempDir::new("m46-c1-sim");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
     let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
 
-    // Pick two fightable NPCs (the second for the remembered-session check) and
-    // an equipment item with a real combat effect for the comparison test.
-    let mut npc_candidates: Vec<(Key, String, i64, i64)> = initial_project
+    // Pick test records: a fightable NPC, a weapon and armour, and attack/heal spells.
+    let (npc_key, npc_name) = initial_project
         .tables
         .get("npcs")
         .into_iter()
         .flat_map(|npcs| npcs.iter())
-        .filter_map(|(key, record)| {
+        .find_map(|(key, record)| {
             let npc = NpcStats::from_record(&initial_project, None, record);
-            if (1..=5).contains(&npc.npc_type) && !npc.name.trim().is_empty() {
-                let armor = match record.get("armor") {
-                    Some(Value::Int(value)) => *value,
-                    _ => 0,
-                };
-                Some((
-                    key.clone(),
-                    npc.name.trim().to_owned(),
-                    npc.level as i64,
-                    armor,
-                ))
-            } else {
-                None
-            }
+            ((1..=5).contains(&npc.npc_type) && !npc.name.trim().is_empty())
+                .then(|| (key.clone(), npc.name.trim().to_owned()))
         })
-        .collect();
-    npc_candidates.sort_by(|left, right| {
-        left.3
-            .cmp(&right.3)
-            .then_with(|| left.0.as_str().cmp(right.0.as_str()))
-    });
-    let (npc_key, npc_name, _npc_level, npc_armor) = npc_candidates
-        .first()
-        .cloned()
         .expect("a fightable NPC in test data");
-    let second_npc_key = npc_candidates
+    let items = initial_project.tables.get("items").expect("items table");
+    let weapon_key = items
         .iter()
-        .find(|(key, _, _, _)| key != &npc_key)
-        .map(|(key, _, _, _)| key.clone());
-    let item_key = initial_project
-        .tables
-        .get("items")
-        .into_iter()
-        .flat_map(|items| items.iter())
         .find_map(|(key, record)| {
             let item = ItemStats::from_record(&initial_project, None, record);
-            if item.item_type == 10
-                && (item.min_damage > 0 || item.max_damage > 0 || item.accuracy > 0)
-            {
-                Some(key.clone())
-            } else {
-                None
-            }
+            (item.item_type == 10 && (item.min_damage > 0 || item.max_damage > 0))
+                .then(|| key.clone())
         })
-        .or_else(|| {
-            initial_project.tables.get("items").and_then(|items| {
-                items.iter().find_map(|(key, record)| {
-                    let item = ItemStats::from_record(&initial_project, None, record);
-                    (10..=21).contains(&item.item_type).then(|| key.clone())
-                })
-            })
+        .expect("a weapon in test data");
+    let armor_key = items
+        .iter()
+        .find_map(|(key, record)| {
+            let item = ItemStats::from_record(&initial_project, None, record);
+            (item.item_type == 12).then(|| key.clone())
         })
-        .expect("an equipment item in test data");
+        .expect("armour in test data");
+    let class_key = initial_project
+        .tables
+        .get("classes")
+        .and_then(|classes| classes.keys().next().cloned())
+        .expect("a class in test data");
+    let spells = initial_project.tables.get("spells").expect("spells table");
+    let heal_spell = spells
+        .iter()
+        .find_map(|(key, record)| {
+            (SpellStats::from_record(&initial_project, None, record).skill_type == 0)
+                .then(|| key.clone())
+        })
+        .expect("a heal spell in test data");
+    let attack_spell = spells
+        .iter()
+        .find_map(|(key, record)| {
+            (SpellStats::from_record(&initial_project, None, record).skill_type == 1)
+                .then(|| key.clone())
+        })
+        .expect("an attack spell in test data");
 
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     while h.app().open.is_none() {
-        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
     }
-    // Collapse the bottom tool panels so the Combat tabs and simulator results
-    // fit in the screenshots without clipping the result table.
+    // Give the simulator document the available centre height.
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems)));
     h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
     let _ = h.render();
 
-    let npc_doc = DocKey::Record {
-        table: "npcs".to_owned(),
-        key: npc_key.clone(),
-    };
-    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
-    select_doc_tab(&mut h, &npc_doc, "Combat");
+    // 1. Tools > Combat Simulator opens one docked document.
+    let sim_key = DocKey::Simulator;
+    let sim_panel_id = sim_key.panel_id();
+    h.send(Msg::Menu(MenuMsg::CombatSimulator));
     let _ = h.render();
-
-    // 1. Auto stats = class base stats + 3 points per level from 2..L spread
-    // round-robin over the stat group's main stats (docs/combat.md §1.7).
-    let class_key = {
-        let sim = h
+    let dock = h.app().dock;
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .filter(|document| document.key == sim_key)
+            .count(),
+        1,
+        "the Tools menu opens one Combat Simulator document"
+    );
+    assert_eq!(
+        document_title(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &sim_key
+        ),
+        "Combat Simulator"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(sim_panel_id.as_str())
+    );
+    let (attacker_rect, defender_rect, results_rect, initial_result) = {
+        let sim_doc = h
             .app()
             .documents
             .iter()
-            .find(|document| document.key == npc_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .expect("NPC Combat simulator");
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document");
+        assert!(
+            sim_doc.width > 500,
+            "document laid out at width {}",
+            sim_doc.width
+        );
+        assert!(
+            sim_doc.height > 300,
+            "document laid out at height {}",
+            sim_doc.height
+        );
+        let result = sim_doc
+            .sim
+            .last_result
+            .clone()
+            .expect("initial simulator result");
+        assert!(result.hits > 0);
+        (
+            h.widget_rect(sim_doc.sim.attacker_label)
+                .expect("attacker label"),
+            h.widget_rect(sim_doc.sim.defender_label)
+                .expect("defender label"),
+            h.widget_rect(sim_doc.sim.results_label)
+                .expect("results label"),
+            result,
+        )
+    };
+    assert!(
+        defender_rect.x > attacker_rect.x && defender_rect.y == attacker_rect.y,
+        "attacker and defender columns sit side by side: {attacker_rect:?} vs {defender_rect:?}"
+    );
+    assert!(
+        results_rect.y > attacker_rect.y,
+        "results sit below the attacker column: {results_rect:?} vs {attacker_rect:?}"
+    );
+    assert!(initial_result.rounds > 0);
+
+    // Resize re-layouts the document without losing the result.
+    h.send(Msg::Sim(SimMsg::Resize {
+        owner: sim_key.clone(),
+    }));
+    let _ = h.render();
+    {
+        let sim_doc = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document");
+        assert!(sim_doc.sim.last_result.is_some());
+    }
+
+    // 2. Reopening focuses the existing document rather than making another.
+    let formula_key = DocKey::Formulas;
+    h.send(Msg::Document(DocumentMsg::Open(formula_key.clone())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(formula_key.panel_id().as_str())
+    );
+    h.send(Msg::Menu(MenuMsg::CombatSimulator));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(sim_panel_id.as_str()),
+        "opening the simulator again focuses the existing document"
+    );
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .filter(|document| document.key == sim_key)
+            .count(),
+        1,
+        "reopening does not create a second simulator document"
+    );
+
+    // 3. Context menu on an NPC row prefills it as the defender.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Simulate,
+        node_key: format!("record:npcs:{npc_key}"),
+    }));
+    let _ = h.render();
+    {
+        let sim = &h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document")
+            .sim;
         assert_eq!(sim.defender, Some(npc_key.clone()));
         assert_eq!(sim.mode, crate::sim_panel::SimMode::PlayerMeleeNpc);
-        assert!(sim.auto_stats, "auto stats starts ticked");
-        sim.attacker_class
-            .clone()
-            .expect("a default attacker class")
-    };
-    let class = ClassInfo::from_project(&initial_project, &class_key).expect("attacker class");
-    let level = 12;
-    h.send(Msg::Sim(SimMsg::Level {
-        owner: npc_doc.clone(),
-        value: level,
+        let result = sim.last_result.clone().expect("NPC-prefilled result");
+        assert_eq!(result.defender_name.trim(), npc_name);
+    }
+
+    // Context menu on an item row equips it in its slot on the attacker.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Simulate,
+        node_key: format!("record:items:{weapon_key}"),
     }));
-    let expected = {
-        fn expected_auto(class: &ClassInfo, level: i32) -> Stats {
-            let mains: &[usize] = match class.stat_group {
-                0 | 1 | 3 => &[0, 3, 4],
-                2 => &[1, 2, 3, 4],
-                _ => &[0, 1, 2, 3, 4, 5],
-            };
-            let mut values = [
-                class.stats.strength,
-                class.stats.intelligence,
-                class.stats.wisdom,
-                class.stats.agility,
-                class.stats.constitution,
-                class.stats.charisma,
-            ];
-            let points = (level.max(0) - 1).max(0) * 3;
-            for point in 0..points as usize {
-                values[mains[point % mains.len()]] += 1;
-            }
-            Stats::new(
-                values[0], values[1], values[2], values[3], values[4], values[5],
-            )
-        }
-        expected_auto(&class, level)
-    };
     {
-        let sim = h
+        let sim = &h
             .app()
             .documents
             .iter()
-            .find(|document| document.key == npc_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .cloned()
-            .expect("NPC simulator");
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document")
+            .sim;
+        let slot = crate::sim_panel::slot_for_item_type(10).expect("weapon slot");
+        assert_eq!(sim.equipment.get(&slot), Some(&Some(weapon_key.clone())));
+        assert_eq!(sim.mode, crate::sim_panel::SimMode::PlayerMeleeNpc);
+        assert!(sim.last_result.is_some(), "item context runs the simulator");
+    }
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Simulate,
+        node_key: format!("record:items:{armor_key}"),
+    }));
+    {
+        let sim = &h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document")
+            .sim;
+        let slot = crate::sim_panel::slot_for_item_type(12).expect("armour slot");
+        assert_eq!(sim.equipment.get(&slot), Some(&Some(armor_key.clone())));
+        assert_eq!(sim.defender, Some(npc_key.clone()));
+    }
+    h.send(Msg::Sim(SimMsg::Picked {
+        owner: sim_key.clone(),
+        pick: FormulaPick::Class,
+        key: Some(class_key.clone()),
+    }));
+    let run_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == sim_key)
+        .and_then(|document| document.sim_doc.as_ref())
+        .expect("simulator document")
+        .sim
+        .run_button;
+    let _ = h.render();
+    h.click_widget(run_button);
+    let _ = h.render();
+
+    // Required screenshot: an NPC defender and a geared attacker with results shown.
+    save_app_screenshot(&mut h, "m46-c1-simulator.png");
+
+    // 4. Every equipment slot selector lists only items whose type fits the slot,
+    // with the item's icon and name and no raw ids.
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let item_table = project.tables.get("items").expect("items table");
+    for slot in EquipSlot::ALL {
+        h.send(Msg::Sim(SimMsg::Pick {
+            owner: sim_key.clone(),
+            pick: FormulaPick::Slot(slot),
+        }));
+        let pick = h.app().ref_ui.picker.pick_list();
+        assert!(h.ui()[pick].is_open(), "picker for {slot:?} opens");
+        let entries = h
+            .app()
+            .ref_ui
+            .picker
+            .entries()
+            .expect("active picker session")
+            .to_vec();
+        let expected: BTreeSet<Key> = item_table
+            .iter()
+            .filter_map(|(key, record)| {
+                let item = ItemStats::from_record(&project, None, record);
+                (item.item_type == slot.item_type()).then(|| key.clone())
+            })
+            .collect();
+        let actual: BTreeSet<Key> = entries
+            .iter()
+            .filter_map(|entry| entry.key.clone())
+            .collect();
         assert_eq!(
-            sim.base_stats, expected,
-            "auto stats follow the documented rule"
+            actual,
+            expected,
+            "slot {slot:?} lists only item type {}",
+            slot.item_type()
         );
-        let values = [
-            expected.strength,
-            expected.intelligence,
-            expected.wisdom,
-            expected.agility,
-            expected.constitution,
-            expected.charisma,
-        ];
-        for (index, spin) in sim.base_stat_spins.iter().enumerate() {
-            assert_eq!(h.ui()[*spin].get_value(), values[index]);
+        for entry in &entries {
+            let Some(key) = &entry.key else {
+                assert_eq!(entry.label, "(none)");
+                continue;
+            };
+            let record = item_table.get(key).expect("listed item exists");
+            let item = ItemStats::from_record(&project, Some(key.clone()), record);
+            let expected_name = if item.name.trim().is_empty() {
+                "Unnamed item".to_owned()
+            } else {
+                item.name.trim().to_owned()
+            };
+            assert_eq!(entry.label, expected_name, "entry shows the item name");
             assert!(
-                !h.ui()[*spin].is_enabled(),
-                "auto stats disables manual stat editing"
+                entry.detail.is_none(),
+                "item selector entries show no raw ids: {entry:?}"
+            );
+            assert!(
+                entry.icon_key.is_some(),
+                "item selector entry carries its icon: {entry:?}"
             );
         }
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        assert!(!h.ui()[pick].is_open());
     }
-    // Unticking keeps the computed values as editable manual stats; ticking
-    // again recomputes and disables them.
-    h.send(Msg::Sim(SimMsg::AutoStats {
-        owner: npc_doc.clone(),
-        enabled: false,
+    // Required screenshot: the weapon slot selector open with filtered items.
+    h.send(Msg::Sim(SimMsg::Pick {
+        owner: sim_key.clone(),
+        pick: FormulaPick::Slot(EquipSlot::Weapon),
     }));
-    {
-        let sim = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == npc_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .cloned()
-            .expect("NPC simulator");
-        assert_eq!(sim.base_stats, expected);
-        assert!(
-            sim.base_stat_spins
-                .iter()
-                .all(|spin| h.ui()[*spin].is_enabled()),
-            "manual stats are editable when auto stats is unticked"
-        );
-    }
-    h.send(Msg::Sim(SimMsg::BaseStat {
-        owner: npc_doc.clone(),
-        index: 0,
-        value: expected.strength + 7,
-    }));
-    h.send(Msg::Sim(SimMsg::AutoStats {
-        owner: npc_doc.clone(),
-        enabled: true,
-    }));
-    {
-        let sim = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == npc_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .expect("NPC simulator");
-        assert_eq!(sim.base_stats, expected, "re-ticking auto stats recomputes");
-        assert!(!sim.auto_stats || sim.base_stats == expected);
-    }
-
-    // 2. NPC Combat tab runs with the NPC as defender and shows non-empty results.
-    let (defender_caption, run_button, result_grid, sim_group) = {
-        let sim = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == npc_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .cloned()
-            .expect("NPC simulator");
-        let defender_caption = h.ui()[sim.defender_button].caption().to_owned();
-        let result = sim.last_result.clone().expect("initial simulation result");
-        assert_eq!(result.defender_name.trim(), npc_name);
-        assert!(result.rounds > 0 && result.hits <= result.rounds);
-        (defender_caption, sim.run_button, sim.result_grid, sim.group)
-    };
-    assert!(
-        defender_caption.ends_with(&npc_name),
-        "NPC prefilled as defender: {defender_caption}"
-    );
-    assert_eq!(h.ui()[result_grid].cell(0, 0), "Hit chance");
-    assert!(h.ui()[result_grid].rows() >= 5);
-    h.click_widget(run_button);
-    let before = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == npc_doc)
-        .and_then(|document| document.editor.as_ref())
-        .and_then(|editor| editor.sim.as_ref())
-        .and_then(|sim| sim.last_result.clone())
-        .expect("result after Run");
-
-    // 3. Editing the NPC's armour re-runs after the debounce and changes damage.
-    let armor_path = FieldPath::new("armor");
-    let new_armor = if npc_armor < 64_000 {
-        (npc_armor + 100).min(64_008)
-    } else {
-        npc_armor - 100
-    };
-    assert_ne!(new_armor, npc_armor);
-    h.send(Msg::Editor(EditorMsg::Int {
-        doc: npc_doc.clone(),
-        path: armor_path,
-        value: new_armor,
-    }));
-    // The debounce timer is still pending, so the old result is kept until it fires.
-    let before_timer = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == npc_doc)
-        .and_then(|document| document.editor.as_ref())
-        .and_then(|editor| editor.sim.as_ref())
-        .and_then(|sim| sim.last_result.clone())
-        .expect("old result");
-    assert_eq!(before_timer.damage_avg, before.damage_avg);
-    h.run_timers();
-    let after = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == npc_doc)
-        .and_then(|document| document.editor.as_ref())
-        .and_then(|editor| editor.sim.as_ref())
-        .and_then(|sim| sim.last_result.clone())
-        .expect("result after armour edit");
-    assert!(
-        after.damage_avg != before.damage_avg
-            || after.damage_min != before.damage_min
-            || after.damage_max != before.damage_max,
-        "changing NPC armour changes the simulation result: {before:?} vs {after:?}"
-    );
-
-    // 4. The attacker class/level/equipment selection is remembered across NPC editors.
-    let remembered = h.app().sim_session.clone();
-    if let Some(second_key) = second_npc_key {
-        let second_doc = DocKey::Record {
-            table: "npcs".to_owned(),
-            key: second_key,
-        };
-        h.send(Msg::Document(DocumentMsg::Open(second_doc.clone())));
-        let second_sim = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == second_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .expect("second NPC simulator");
-        assert_eq!(second_sim.attacker_class, remembered.attacker_class);
-        assert_eq!(second_sim.level, remembered.level);
-        assert_eq!(second_sim.equipment, remembered.equipment);
-    }
-
-    // Screenshot the NPC Combat tab with the simulator result visible.
-    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
-    select_doc_tab(&mut h, &npc_doc, "Combat");
-    let _ = h.render();
-    {
-        let scroll = doc_tab_scroll(&h, &npc_doc, "Combat");
-        if let (Some(scroll_rect), Some(group_rect)) =
-            (h.widget_rect(scroll), h.widget_rect(sim_group))
-        {
-            let current = h.ui()[scroll].position().y;
-            let target = current + (group_rect.y - scroll_rect.y) - 8;
-            h.ui()[scroll].scroll_to(Point::new(0, target.max(0)));
+    for _ in 0..20 {
+        if !h.wait_for_message(Duration::from_millis(50)) {
+            break;
         }
     }
-    save_app_screenshot(&mut h, "f6b-npc-combat.png");
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m46-c1-slot-filter.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
 
-    // 5. Item Combat tab: item prefilled in its slot and with/without comparison.
+    // 5. The item editor has no simulator-only Combat tab; the NPC Combat tab
+    // remains for its combat fields without an embedded simulator.
     let item_doc = DocKey::Record {
         table: "items".to_owned(),
-        key: item_key.clone(),
+        key: weapon_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
-    let captions = h
+    let _ = h.render();
+    let item_captions = h
         .app()
         .documents
         .iter()
@@ -1346,128 +1354,177 @@ fn f6b_auto_stats_combat_tabs_and_screenshots() {
         .expect("item editor")
         .tab_captions();
     assert!(
-        captions.iter().any(|caption| caption == "Combat"),
-        "equipment item has a Combat tab: {captions:?}"
+        !item_captions.iter().any(|caption| caption == "Combat"),
+        "item editor has no Combat tab: {item_captions:?}"
     );
-    select_doc_tab(&mut h, &item_doc, "Combat");
-    let _ = h.render();
-    let (comparison, comparison_label, item_result_grid) = {
-        let sim = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == item_doc)
-            .and_then(|document| document.editor.as_ref())
-            .and_then(|editor| editor.sim.as_ref())
-            .expect("item Combat simulator");
-        let slot = crate::sim_panel::slot_for_item_type(
-            ItemStats::from_project(&initial_project, &item_key)
-                .expect("item")
-                .item_type,
-        )
-        .expect("equipment slot");
-        assert_eq!(sim.comparison_item, Some((slot, item_key.clone())));
-        assert_eq!(sim.equipment.get(&slot), Some(&Some(item_key.clone())));
-        let result = sim.last_result.clone().expect("item simulation result");
-        assert!(result.rounds > 0);
-        (
-            sim.comparison.clone().expect("with/without comparison"),
-            sim.comparison_label,
-            sim.result_grid,
-        )
+    assert!(
+        item_captions.iter().any(|caption| caption == "Equipment"),
+        "item editor still has Equipment: {item_captions:?}"
+    );
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
     };
-    assert!(
-        comparison.with.damage_avg != comparison.without.damage_avg
-            || comparison.with.hit_chance_analytic != comparison.without.hit_chance_analytic
-            || comparison.with.time_to_kill_ms != comparison.without.time_to_kill_ms,
-        "comparison differs with and without the item"
-    );
-    let comparison_text = h.ui()[comparison_label].caption().to_owned();
-    assert!(h.ui()[comparison_label].is_visible());
-    assert!(
-        comparison_text.contains("With item:") && comparison_text.contains("Without item:"),
-        "comparison line: {comparison_text}"
-    );
-    assert!(
-        comparison_text.contains('\n'),
-        "comparison shows with and without on separate lines: {comparison_text}"
-    );
-    assert!(
-        comparison_text.contains("damage avg")
-            && comparison_text.contains("hit")
-            && comparison_text.contains("time to kill")
-    );
-    assert!(h.ui()[item_result_grid].rows() >= 5);
-    save_app_screenshot(&mut h, "f6b-item-combat.png");
-
-    // 6. Formulas document still runs, uses the multi-line Memo editor with
-    // wrapping and live evaluation, and saves its screenshot.
-    let formula_doc = DocKey::Formulas;
-    h.send(Msg::Document(DocumentMsg::Open(formula_doc.clone())));
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
     let _ = h.render();
-    let hit_rate_row = h
+    let npc_captions = h
         .app()
         .documents
         .iter()
-        .find(|document| document.key == formula_doc)
+        .find(|document| document.key == npc_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("NPC editor")
+        .tab_captions();
+    assert!(
+        npc_captions.iter().any(|caption| caption == "Combat"),
+        "NPC keeps its Combat fields tab: {npc_captions:?}"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .is_some_and(|document| document.sim_doc.is_none()),
+        "NPC Combat tab has no embedded simulator document"
+    );
+    select_doc_tab(&mut h, &npc_doc, "Combat");
+    let _ = h.render();
+
+    // 6. All four modes still run in the standalone document.
+    h.send(Msg::Document(DocumentMsg::Activate(sim_key.clone())));
+    let _ = h.render();
+    let run = |h: &mut Harness<App>, mode: crate::sim_panel::SimMode| {
+        h.send(Msg::Sim(SimMsg::Mode {
+            owner: sim_key.clone(),
+            row: mode.index(),
+        }));
+        h.send(Msg::Sim(SimMsg::Run {
+            owner: sim_key.clone(),
+        }));
+    };
+    run(&mut h, crate::sim_panel::SimMode::PlayerMeleeNpc);
+    {
+        let result = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .and_then(|document| document.sim.last_result.clone())
+            .expect("player melee result");
+        assert!(result.hits > 0);
+    }
+    run(&mut h, crate::sim_panel::SimMode::NpcMeleePlayer);
+    {
+        let result = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .and_then(|document| document.sim.last_result.clone())
+            .expect("NPC melee result");
+        assert!(result.hits > 0);
+    }
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: sim_key.clone(),
+        row: crate::sim_panel::SimMode::SpellNpc.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Picked {
+        owner: sim_key.clone(),
+        pick: FormulaPick::Spell,
+        key: Some(attack_spell.clone()),
+    }));
+    h.send(Msg::Sim(SimMsg::Run {
+        owner: sim_key.clone(),
+    }));
+    {
+        let sim = &h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document")
+            .sim;
+        assert!(sim.last_result.is_some(), "spell vs NPC result");
+    }
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: sim_key.clone(),
+        row: crate::sim_panel::SimMode::Heal.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Picked {
+        owner: sim_key.clone(),
+        pick: FormulaPick::Spell,
+        key: Some(heal_spell.clone()),
+    }));
+    h.send(Msg::Sim(SimMsg::Run {
+        owner: sim_key.clone(),
+    }));
+    {
+        let sim = &h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == sim_key)
+            .and_then(|document| document.sim_doc.as_ref())
+            .expect("simulator document")
+            .sim;
+        assert!(sim.last_heal.is_some(), "heal result");
+    }
+
+    // 7. Formula edits in the Formulas document are picked up by the simulator.
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: sim_key.clone(),
+        row: crate::sim_panel::SimMode::PlayerMeleeNpc.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Run {
+        owner: sim_key.clone(),
+    }));
+    let baseline = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == sim_key)
+        .and_then(|document| document.sim_doc.as_ref())
+        .and_then(|document| document.sim.last_result.clone())
+        .expect("baseline melee result");
+    let damage_row = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == formula_key)
         .and_then(|document| document.formula.as_ref())
         .and_then(|formula| {
             formula
                 .items
                 .iter()
-                .position(|(field, _)| field.to_string() == "hit_rate")
+                .position(|(field, _)| field.to_string() == "damage")
         })
-        .expect("hit_rate formula");
+        .expect("damage formula in Formulas document");
     h.send(Msg::Formula(FormulaMsg::Select {
-        doc: formula_doc.clone(),
-        row: hit_rate_row,
+        doc: formula_key.clone(),
+        row: damage_row,
     }));
-    let multiline = "accuracy +\n1";
     h.send(Msg::Formula(FormulaMsg::ExpressionChanged {
-        doc: formula_doc.clone(),
-        text: multiline.to_owned(),
+        doc: formula_key.clone(),
+        text: "1".to_owned(),
     }));
-    let (expr_memo, result_label, formula_run) = {
-        let formula = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == formula_doc)
-            .and_then(|document| document.formula.as_ref())
-            .expect("formulas document");
-        (
-            formula.expression_edit,
-            formula.result_label,
-            formula.run_button,
-        )
-    };
-    assert_eq!(h.ui()[expr_memo].text(), multiline);
-    assert_eq!(h.ui()[result_label].caption(), "Result: 9");
-    h.send(Msg::Formula(FormulaMsg::ResetDefault {
-        doc: formula_doc.clone(),
-    }));
-    assert_eq!(h.ui()[result_label].caption(), "Result: 66");
-    assert!(h.ui()[expr_memo].text().contains("target_evade"));
-    h.click_widget(formula_run);
-    let formula_sim_result = h
+    h.run_timers();
+    let edited = h
         .app()
         .documents
         .iter()
-        .find(|document| document.key == formula_doc)
-        .and_then(|document| document.formula.as_ref())
-        .and_then(|formula| formula.sim.last_result.clone())
-        .expect("Formulas document simulator result");
-    assert!(formula_sim_result.hits > 0);
-    let formula_result_grid = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == formula_doc)
-        .and_then(|document| document.formula.as_ref())
-        .map(|formula| formula.sim.result_grid)
-        .expect("formula result grid");
-    assert!(h.ui()[formula_result_grid].rows() >= 5);
-    save_app_screenshot(&mut h, "f6b-formulas.png");
+        .find(|document| document.key == sim_key)
+        .and_then(|document| document.sim_doc.as_ref())
+        .and_then(|document| document.sim.last_result.clone())
+        .expect("result after formula edit");
+    assert!(
+        edited.damage_max <= 1 && baseline.damage_max > 1,
+        "formula edit changes simulator damage: baseline {:?} vs edited {:?}",
+        baseline.damage_max,
+        edited.damage_max
+    );
 }
 
 #[test]
@@ -4516,11 +4573,6 @@ fn combat_sim_spell_picker_filters_by_mode() {
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
     let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
-    let npc_key = initial_project
-        .tables
-        .get("npcs")
-        .and_then(|npcs| npcs.keys().next().cloned())
-        .expect("an NPC in test data");
     let spells = initial_project.tables.get("spells").expect("spells table");
     let heal_spells: BTreeSet<Key> = spells
         .iter()
@@ -4545,13 +4597,8 @@ fn combat_sim_spell_picker_filters_by_mode() {
         h.wait_for_message(Duration::from_secs(30)),
         "project load did not deliver a message"
     );
-    let doc = DocKey::Record {
-        table: "npcs".to_owned(),
-        key: npc_key,
-    };
+    let doc = DocKey::Simulator;
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    let _ = h.render();
-    select_doc_tab(&mut h, &doc, "Combat");
     let _ = h.render();
 
     // Heal mode lists only Heal (SkillType 0) spells.

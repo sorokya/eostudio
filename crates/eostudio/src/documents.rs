@@ -12,6 +12,7 @@ use crate::editor::record::RecordEditor;
 use crate::formula_doc::FormulaDoc;
 use crate::gfx_doc::GfxDocument;
 use crate::map_doc::MapDocument;
+use crate::sim_doc::SimDoc;
 
 /// What a document tab is for.
 #[allow(dead_code)] // placeholders for later milestones and tests
@@ -22,6 +23,7 @@ pub enum DocKey {
     Quest(Key),
     Gfx(String),
     Formulas,
+    Simulator,
 }
 
 impl DocKey {
@@ -33,6 +35,7 @@ impl DocKey {
             Self::Quest(key) => format!("quest:{key}"),
             Self::Gfx(file) => format!("gfx:{file}"),
             Self::Formulas => "formulas".to_owned(),
+            Self::Simulator => "simulator".to_owned(),
         }
     }
 }
@@ -57,6 +60,8 @@ pub struct Document {
     pub map: Option<MapDocument>,
     /// The widgets and simulator state for the Formulas document.
     pub formula: Option<FormulaDoc>,
+    /// The standalone Combat Simulator document.
+    pub sim_doc: Option<SimDoc>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
 }
@@ -82,6 +87,7 @@ impl Document {
             editor,
             map,
             formula,
+            sim_doc: None,
             gfx: None,
         }
     }
@@ -103,6 +109,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
         DocKey::Formulas => "Formulas".to_owned(),
+        DocKey::Simulator => "Combat Simulator".to_owned(),
     }
 }
 
@@ -139,5 +146,8 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             format!("gfx/{file}\n{name}\n\nGraphics browsing arrives in a later milestone.")
         }
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
+        DocKey::Simulator => {
+            "Combat Simulator\n\nPick an attacker and defender to simulate combat.".to_owned()
+        }
     }
 }
