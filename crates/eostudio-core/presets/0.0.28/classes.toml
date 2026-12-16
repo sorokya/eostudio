@@ -52,7 +52,7 @@ default = 0
 roles = ["stats.str"]
 label = "STR"
 group = "Stats"
-tab = "Stats"
+tab = "General"
 help = "Base STR added to the character's adjusted strength when this class is applied (not inherited from parent classes). Typical 1-30."
 order = 4
 
@@ -65,7 +65,7 @@ default = 0
 roles = ["stats.intl"]
 label = "INT"
 group = "Stats"
-tab = "Stats"
+tab = "General"
 help = "Base INT added to the character's adjusted intelligence when this class is applied. Typical 1-30."
 order = 5
 
@@ -78,7 +78,7 @@ default = 0
 roles = ["stats.wis"]
 label = "WIS"
 group = "Stats"
-tab = "Stats"
+tab = "General"
 help = "Base WIS added to the character's adjusted wisdom when this class is applied. Typical 1-30."
 order = 6
 
@@ -91,7 +91,7 @@ default = 0
 roles = ["stats.agi"]
 label = "AGI"
 group = "Stats"
-tab = "Stats"
+tab = "General"
 help = "Base AGI added to the character's adjusted agility when this class is applied. Typical 1-30."
 order = 7
 
@@ -104,7 +104,7 @@ default = 0
 roles = ["stats.con"]
 label = "CON"
 group = "Stats"
-tab = "Stats"
+tab = "General"
 help = "Base CON added to the character's adjusted constitution when this class is applied. Typical 1-30."
 order = 8
 
@@ -117,7 +117,7 @@ default = 0
 roles = ["stats.cha"]
 label = "CHA"
 group = "Stats"
-tab = "Stats"
+tab = "General"
 help = "Base CHA added to the character's adjusted charisma when this class is applied. Typical 1-30."
 order = 9
 

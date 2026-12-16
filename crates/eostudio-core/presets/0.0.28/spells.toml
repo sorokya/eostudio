@@ -72,7 +72,7 @@ default = 0
 roles = ["graphic:gfx025"]
 label = "Icon"
 group = "Graphics"
-tab = "Effect"
+tab = "General"
 help = "gfx025 spell icon id; the client draws resource icon+100 in spell and skill panels, hotkeys and notifications. Typical 1-100."
 order = 3
 
@@ -85,7 +85,7 @@ default = 0
 roles = ["graphic:gfx024"]
 label = "Effect graphic"
 group = "Graphics"
-tab = "Effect"
+tab = "General"
 help = "gfx024 spell effect graphic id; the client plays the three-layer effect starting at 3*id+98 when the spell casts. 0 means no spell effect drawn; typical 1-50."
 order = 4
 
@@ -98,7 +98,7 @@ default = 0
 label = "TP cost"
 unit = "tp"
 group = "Cost"
-tab = "Effect"
+tab = "General"
 help = "TP (mana) spent when the spell is cast; the server refuses the cast if the caster has less. 0 is free; typical 5-100."
 order = 5
 
@@ -111,7 +111,7 @@ default = 0
 label = "SP cost"
 unit = "sp"
 group = "Cost"
-tab = "Effect"
+tab = "General"
 help = "Stamina (SP) cost shown in the tooltip and subtracted by the 0.3.29K client when a spell resolves; the original server never reads it. Typical 0-50."
 order = 6
 
@@ -123,7 +123,7 @@ max = 252
 default = 0
 label = "Cast time"
 group = "Cost"
-tab = "Effect"
+tab = "General"
 help = "Cast time in client cast units: the 0.3.29K client casts for 4 ticks per unit and the server allows 30 hundredths of a second per unit. 0 is instant; typical 1-10."
 order = 7
 
@@ -191,7 +191,7 @@ enum = "SkillTargetRestrict"
 default = "Npc"
 label = "Target restriction"
 group = "Targeting"
-tab = "Effect"
+tab = "General"
 help = "Target restriction used by the 0.3.29K client's spell targeting: 0 Npc only, 1 Friendly/player only, 2 Opponent (both NPC and player). The server does not check it."
 order = 13
 
@@ -202,7 +202,7 @@ enum = "SkillTargetType"
 default = "Normal"
 label = "Target type"
 group = "Targeting"
-tab = "Effect"
+tab = "General"
 help = "How the spell is aimed: 0 Normal (selected target), 1 Self (self-cast), 2 Reserved (client also lets you pick a target), 3 Group (party heal). The server dispatches normal, self and group casts using this value."
 order = 14
 
@@ -214,7 +214,7 @@ max = 252
 default = 0
 label = "Target time"
 group = "Targeting"
-tab = "Effect"
+tab = "General"
 help = "Reserved for buff/debuff duration in eo-protocol; neither server nor client reads it. Keep 0."
 order = 15
 
@@ -323,7 +323,7 @@ default = 0
 label = "HP heal"
 unit = "hp"
 group = "Healing"
-tab = "Effect"
+tab = "General"
 help = "HP restored by a Heal-type spell to the target, self or each party member; group heals require at least 1. Typical 50-1000."
 order = 24
 
@@ -336,7 +336,7 @@ default = 0
 label = "TP heal"
 unit = "tp"
 group = "Healing"
-tab = "Effect"
+tab = "General"
 help = "Loaded with the spell record; neither the original server nor the client uses it. Keep 0."
 order = 25
 
@@ -349,7 +349,7 @@ default = 0
 label = "SP heal"
 unit = "sp"
 group = "Healing"
-tab = "Effect"
+tab = "General"
 help = "Loaded with the spell record; neither the original server nor the client uses it. Keep 0."
 order = 26
 

@@ -77,6 +77,8 @@ struct RawField {
     unit: Option<Spanned<String>>,
     #[serde(default)]
     widget: Option<Spanned<String>>,
+    #[serde(default)]
+    labels: Vec<Spanned<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +102,8 @@ struct RawType {
     of: Option<Box<Spanned<RawType>>>,
     #[serde(default)]
     fields: Option<Spanned<Vec<Spanned<RawField>>>>,
+    #[serde(default, rename = "ref")]
+    reference: Option<Spanned<RawRef>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -598,12 +602,26 @@ impl<'a> Validator<'a> {
                 _ => None,
             };
 
+            let element_reference = match (&ty, &raw.of) {
+                (Some(FieldType::List { .. }), Some(of)) => match &of.get_ref().reference {
+                    Some(reference) => self.validate_ref(
+                        reference.get_ref(),
+                        reference.span(),
+                        &[],
+                        enums,
+                        &format!("{field_path}.of.ref"),
+                    ),
+                    None => None,
+                },
+                _ => None,
+            };
             fields.push(Field {
                 name,
                 ty: ty.unwrap_or(FieldType::Bool),
                 reserved: raw.reserved.as_ref().is_some_and(|value| *value.get_ref()),
                 roles,
                 reference: None,
+                element_reference,
                 hints: EditorHints {
                     label: raw.label.as_ref().map(|value| value.get_ref().clone()),
                     group: raw.group.as_ref().map(|value| value.get_ref().clone()),
@@ -612,6 +630,11 @@ impl<'a> Validator<'a> {
                     order: raw.order.as_ref().map(|value| *value.get_ref()),
                     unit: raw.unit.as_ref().map(|value| value.get_ref().clone()),
                     widget: raw.widget.as_ref().map(|value| value.get_ref().clone()),
+                    labels: raw
+                        .labels
+                        .iter()
+                        .map(|value| value.get_ref().clone())
+                        .collect(),
                 },
                 default,
                 span: Some(raw.name.span()),

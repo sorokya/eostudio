@@ -114,6 +114,10 @@ pub struct Field {
     pub reserved: bool,
     pub roles: Vec<Role>,
     pub reference: Option<FieldRef>,
+    /// Reference target for each primitive element of a list field
+    /// (`of = { type = "int", ref = "spells" }`). Keeps element values as
+    /// numeric ids while giving the editor record pickers.
+    pub element_reference: Option<FieldRef>,
     pub hints: EditorHints,
     pub default: Option<DefaultValue>,
     /// Byte range of this field's TOML table in the source document, kept for
@@ -329,7 +333,10 @@ pub struct EditorHints {
     pub unit: Option<String>,
     /// Optional editor widget override. `"checkbox"` draws an int field as a
     /// checkbox: any non-zero value is checked, and toggling writes 1 or 0.
+    /// `"choice"` draws an int field as a drop-down over [`Self::labels`].
     pub widget: Option<String>,
+    /// Labels for an int field with `widget = "choice"`; label index equals value.
+    pub labels: Vec<String>,
 }
 
 /// A default value for a field, already checked against the field's type.

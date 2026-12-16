@@ -72,25 +72,58 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
     }
 }
 
-/// Upgrades a per-project schema file that is still byte-for-byte the built-in
-/// preset from before the M4.6 R1 NPC editor changes. A file the user has
-/// edited does not match and is left untouched.
+/// Upgrades a per-project schema file that is still byte-for-byte a built-in
+/// preset from before the M4.7 U1 layout changes (or, for `npcs.toml`, the
+/// earlier pre-M4.6 copy). A file the user has edited does not match and is
+/// left untouched.
 pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Option<String> {
-    if table != "npcs" {
-        return None;
-    }
-    let (current, legacy) = match preset {
-        "0.3.x" => (
-            include_str!("../../presets/0.3.x/npcs.toml"),
-            include_str!("../../presets/legacy/0.3.x/npcs.toml"),
-        ),
-        "0.0.28" => (
-            include_str!("../../presets/0.0.28/npcs.toml"),
-            include_str!("../../presets/legacy/0.0.28/npcs.toml"),
-        ),
+    let current = match (preset, table) {
+        ("0.3.x", "items") => include_str!("../../presets/0.3.x/items.toml"),
+        ("0.3.x", "npcs") => include_str!("../../presets/0.3.x/npcs.toml"),
+        ("0.3.x", "spells") => include_str!("../../presets/0.3.x/spells.toml"),
+        ("0.3.x", "classes") => include_str!("../../presets/0.3.x/classes.toml"),
+        ("0.3.x", "inns") => include_str!("../../presets/0.3.x/inns.toml"),
+        ("0.3.x", "skill_masters") => include_str!("../../presets/0.3.x/skill_masters.toml"),
+        ("0.0.28", "items") => include_str!("../../presets/0.0.28/items.toml"),
+        ("0.0.28", "npcs") => include_str!("../../presets/0.0.28/npcs.toml"),
+        ("0.0.28", "spells") => include_str!("../../presets/0.0.28/spells.toml"),
+        ("0.0.28", "classes") => include_str!("../../presets/0.0.28/classes.toml"),
+        ("0.0.28", "inns") => include_str!("../../presets/0.0.28/inns.toml"),
+        ("0.0.28", "skill_masters") => {
+            include_str!("../../presets/0.0.28/skill_masters.toml")
+        }
         _ => return None,
     };
-    (source == legacy).then(|| current.to_owned())
+    let legacy: Vec<&str> = match (preset, table) {
+        ("0.3.x", "items") => vec![include_str!("../../presets/legacy/0.3.x/m46/items.toml")],
+        ("0.3.x", "npcs") => vec![
+            include_str!("../../presets/legacy/0.3.x/npcs.toml"),
+            include_str!("../../presets/legacy/0.3.x/m46/npcs.toml"),
+        ],
+        ("0.3.x", "spells") => vec![include_str!("../../presets/legacy/0.3.x/m46/spells.toml")],
+        ("0.3.x", "classes") => {
+            vec![include_str!("../../presets/legacy/0.3.x/m46/classes.toml")]
+        }
+        ("0.3.x", "inns") => vec![include_str!("../../presets/legacy/0.3.x/m46/inns.toml")],
+        ("0.3.x", "skill_masters") => vec![include_str!(
+            "../../presets/legacy/0.3.x/m46/skill_masters.toml"
+        )],
+        ("0.0.28", "items") => {
+            vec![include_str!("../../presets/legacy/0.0.28/m46/items.toml")]
+        }
+        ("0.0.28", "npcs") => vec![
+            include_str!("../../presets/legacy/0.0.28/npcs.toml"),
+            include_str!("../../presets/legacy/0.0.28/m46/npcs.toml"),
+        ],
+        ("0.0.28", "spells") => vec![include_str!("../../presets/legacy/0.0.28/m46/spells.toml")],
+        ("0.0.28", "classes") => vec![include_str!("../../presets/legacy/0.0.28/m46/classes.toml")],
+        ("0.0.28", "inns") => vec![include_str!("../../presets/legacy/0.0.28/m46/inns.toml")],
+        ("0.0.28", "skill_masters") => vec![include_str!(
+            "../../presets/legacy/0.0.28/m46/skill_masters.toml"
+        )],
+        _ => return None,
+    };
+    legacy.contains(&source).then(|| current.to_owned())
 }
 
 /// Loads every schema of a built-in preset in canonical table order.

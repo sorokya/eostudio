@@ -12,6 +12,7 @@
 //! later. Picking emits an edit through the normal per-document undo stack.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bevel::{
@@ -39,6 +40,31 @@ const DROP_WIDTH: i32 = 22;
 const BROKEN_TEXT_WIDTH: i32 = 108;
 const PICK_FIX_X: i32 = 132;
 const CLEAR_FIX_X: i32 = 212;
+
+/// Where a reference field reads its current model path. Dynamic paths follow a
+/// master-detail selection (for example a skill master's selected skill row).
+#[derive(Clone)]
+pub enum RefPath {
+    Fixed(FieldPath),
+    Dynamic(Rc<dyn Fn() -> FieldPath>),
+}
+
+impl RefPath {
+    pub fn current(&self) -> FieldPath {
+        match self {
+            Self::Fixed(path) => path.clone(),
+            Self::Dynamic(path) => path(),
+        }
+    }
+}
+
+/// How the shared picker stores a picked row: as a project reference key or as
+/// a numeric id (primitive list elements with a schema element `ref`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerValueKind {
+    Reference,
+    IntId { table: String },
+}
 
 /// The widgets bound to one generated form's reference field.
 #[derive(Debug, Clone)]
@@ -108,6 +134,30 @@ pub fn build_ref_field(
     width: i32,
     help: String,
 ) -> RefField {
+    build_ref_field_with_path(
+        ui,
+        group,
+        doc_key,
+        RefPath::Fixed(path.clone()),
+        x,
+        y,
+        width,
+        help,
+    )
+}
+
+/// Builds a reference field whose model path is resolved on every interaction.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_ref_field_with_path(
+    ui: &mut Ui<Msg>,
+    group: Handle<bevel::GroupBox>,
+    doc_key: &DocKey,
+    path: RefPath,
+    x: i32,
+    y: i32,
+    width: i32,
+    help: String,
+) -> RefField {
     let id = ui.add(
         group,
         Label::new("")
@@ -156,7 +206,7 @@ pub fn build_ref_field(
                     {
                         return Some(Msg::Editor(EditorMsg::OpenRef {
                             doc: doc.clone(),
-                            path: path.clone(),
+                            path: path.current(),
                         }));
                     }
                     if event.key == BevelKey::Down
@@ -166,7 +216,7 @@ pub fn build_ref_field(
                     {
                         return Some(Msg::Ref(RefMsg::OpenPicker {
                             doc: doc.clone(),
-                            path: path.clone(),
+                            path: path.current(),
                             filter: None,
                         }));
                     }
@@ -183,7 +233,7 @@ pub fn build_ref_field(
                             .unwrap_or_else(|| c.to_string());
                         return Some(Msg::Ref(RefMsg::OpenPicker {
                             doc: doc.clone(),
-                            path: path.clone(),
+                            path: path.current(),
                             filter: Some(text),
                         }));
                     }
@@ -201,7 +251,7 @@ pub fn build_ref_field(
             .hint(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
-                path: path.clone(),
+                path: path.current(),
             })),
     );
     let pick_fix = ui.add(
@@ -211,7 +261,7 @@ pub fn build_ref_field(
             .visible(false)
             .on_click(Msg::Ref(RefMsg::OpenPicker {
                 doc: doc_key.clone(),
-                path: path.clone(),
+                path: path.current(),
                 filter: None,
             })),
     );
@@ -222,7 +272,7 @@ pub fn build_ref_field(
             .visible(false)
             .on_click(Msg::Ref(RefMsg::Clear {
                 doc: doc_key.clone(),
-                path: path.clone(),
+                path: path.current(),
             })),
     );
     let drop = ui.add(
@@ -233,7 +283,7 @@ pub fn build_ref_field(
             .hint("Choose a record (Alt+Down)")
             .on_click(Msg::Ref(RefMsg::OpenPicker {
                 doc: doc_key.clone(),
-                path: path.clone(),
+                path: path.current(),
                 filter: None,
             })),
     );
@@ -550,6 +600,8 @@ pub struct PickerSession {
     pub doc: DocKey,
     pub path: FieldPath,
     pub entries: Vec<PickerEntry>,
+    /// How a picked row is written back to the record.
+    pub value_kind: PickerValueKind,
     /// Set when the reusable picker was opened by the Formulas document.
     pub formula_pick: Option<FormulaPick>,
 }
@@ -587,9 +639,10 @@ impl RecordPicker {
         current: &Value,
         anchor: Rect,
         filter: Option<String>,
+        value_kind: PickerValueKind,
     ) {
         let (entries, rows) = build_picker_rows(project, table, service, None, None);
-        let selected = current_row(&entries, current);
+        let selected = current_row(&entries, current, project, table);
         ui[self.pick].set_rows(rows);
         ui.open_pick_list(self.pick, anchor);
         if let Some(index) = selected {
@@ -602,6 +655,7 @@ impl RecordPicker {
             doc,
             path,
             entries,
+            value_kind,
             formula_pick: None,
         });
     }
@@ -643,6 +697,7 @@ impl RecordPicker {
             doc,
             path: FieldPath::default(),
             entries,
+            value_kind: PickerValueKind::Reference,
             formula_pick: Some(pick),
         });
     }
@@ -811,12 +866,24 @@ fn table_records(
     out
 }
 
-fn current_row(entries: &[PickerEntry], current: &Value) -> Option<usize> {
+fn current_row(
+    entries: &[PickerEntry],
+    current: &Value,
+    project: &Project,
+    table: &str,
+) -> Option<usize> {
     match current {
         Value::Ref(RefValue::None) | Value::Int(0) => Some(0),
         Value::Ref(RefValue::Key(key)) => entries
             .iter()
             .position(|entry| entry.key.as_ref() == Some(key)),
+        Value::Int(number) => {
+            let id = u32::try_from(*number).ok()?;
+            let key = project.lock.table(table)?.key_of(id)?;
+            entries
+                .iter()
+                .position(|entry| entry.key.as_ref() == Some(key))
+        }
         _ => None,
     }
 }
@@ -869,6 +936,7 @@ pub fn apply_thumb_ready(
             }
         }
         record::apply_grid_thumb_ready(ui, editor, key, image);
+        crate::editor::skill_master::apply_thumb_ready(ui, editor, key, image);
     }
     picker.apply_thumb_ready(ui, key, image);
 }
@@ -932,9 +1000,27 @@ impl App {
                     );
                     return;
                 }
-                let value = match &entry.key {
-                    Some(key) => Value::Ref(RefValue::Key(key.clone())),
-                    None => Value::Ref(RefValue::None),
+                let value = match &session.value_kind {
+                    PickerValueKind::Reference => match &entry.key {
+                        Some(key) => Value::Ref(RefValue::Key(key.clone())),
+                        None => Value::Ref(RefValue::None),
+                    },
+                    PickerValueKind::IntId { table } => match &entry.key {
+                        Some(key) => {
+                            let id = self
+                                .open
+                                .as_ref()
+                                .and_then(|open| {
+                                    open.project
+                                        .lock
+                                        .table(table)
+                                        .and_then(|lock| lock.id_of(key))
+                                })
+                                .unwrap_or(0);
+                            Value::Int(i64::from(id))
+                        }
+                        None => Value::Int(0),
+                    },
                 };
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
@@ -1001,7 +1087,7 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some((target, cell_path)) = self
+        let Some((target, cell_path, fixed_table)) = self
             .documents
             .iter()
             .find(|document| document.key == doc)
@@ -1012,32 +1098,58 @@ impl App {
                 if !column.reference {
                     return None;
                 }
-                let field = column.field.as_ref()?;
-                Some((
-                    editor.target.clone(),
-                    path.clone().index(row).field(&field.name),
-                ))
+                if let Some(field) = column.field.as_ref() {
+                    Some((
+                        editor.target.clone(),
+                        path.clone().index(row).field(&field.name),
+                        None,
+                    ))
+                } else {
+                    let table = column.ref_table.clone()?;
+                    Some((editor.target.clone(), path.clone().index(row), Some(table)))
+                }
             })
         else {
             return;
         };
-        let info = match edit::reference_info(&open.project, &target, &cell_path) {
-            Ok(Some(info)) => info,
-            Ok(None) => return,
-            Err(error) => {
-                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+        let (table, current) = if let Some(table) = fixed_table {
+            let current =
+                edit::value_at(&open.project, &target, &cell_path).unwrap_or(Value::Int(0));
+            (table, current)
+        } else {
+            let info = match edit::reference_info(&open.project, &target, &cell_path) {
+                Ok(Some(info)) => info,
+                Ok(None) => return,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                    return;
+                }
+            };
+            let Some(table) = info.table.clone() else {
+                status::set_message(
+                    ui,
+                    self.status,
+                    "Reference has no target table for this record type",
+                );
                 return;
+            };
+            (table, info.value)
+        };
+        let value_kind = if self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&path))
+            .and_then(|grid| grid.columns.get(col))
+            .is_some_and(|column| column.field.is_none())
+        {
+            PickerValueKind::IntId {
+                table: table.clone(),
             }
+        } else {
+            PickerValueKind::Reference
         };
-        let Some(table) = info.table.clone() else {
-            status::set_message(
-                ui,
-                self.status,
-                "Reference has no target table for this record type",
-            );
-            return;
-        };
-        let current = info.value;
         let picker = &mut self.ref_ui.picker;
         let service = self.ref_ui.service.as_ref();
         picker.open(
@@ -1050,6 +1162,7 @@ impl App {
             &current,
             anchor,
             filter,
+            value_kind,
         );
     }
 
@@ -1225,6 +1338,7 @@ impl App {
             &current,
             anchor,
             filter,
+            PickerValueKind::Reference,
         );
     }
 

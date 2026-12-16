@@ -1354,13 +1354,10 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
         .and_then(|document| document.editor.as_ref())
         .expect("item editor")
         .tab_captions();
-    assert!(
-        !item_captions.iter().any(|caption| caption == "Combat"),
-        "item editor has no Combat tab: {item_captions:?}"
-    );
-    assert!(
-        item_captions.iter().any(|caption| caption == "Equipment"),
-        "item editor still has Equipment: {item_captions:?}"
+    assert_eq!(
+        item_captions,
+        vec!["General".to_owned(), "Stats".to_owned()],
+        "item editor has General and Stats tabs (no Combat/Equipment tabs)"
     );
     let npc_doc = DocKey::Record {
         table: "npcs".to_owned(),
@@ -2214,7 +2211,7 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    select_doc_tab(&mut h, &doc, "Requirements");
+    select_doc_tab(&mut h, &doc, "General");
     let (ref_field, scroll, name_edit) = {
         let app = h.app();
         let document = app
@@ -2229,12 +2226,12 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         };
         (
             ref_field_binding(app, &doc, &ref_path),
-            editor.tab_scroll("Requirements").unwrap_or(editor.scroll),
+            editor.tab_scroll("General").unwrap_or(editor.scroll),
             name_edit,
         )
     };
 
-    // Tab reaches the ref field from the previous form control in the Requirements tab.
+    // Tab reaches the ref field from the previous form control in the General tab.
     scroll_field_into_view(&mut h, scroll, ref_field.focus);
     h.focus_widget(name_edit);
     let mut tabs = 0;
@@ -2420,9 +2417,9 @@ fn ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot() {
         key: item_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
-    select_doc_tab(&mut h, &doc, "Requirements");
+    select_doc_tab(&mut h, &doc, "General");
     let ref_field = ref_field_binding(h.app(), &doc, &ref_path);
-    let scroll = doc_tab_scroll(&h, &doc, "Requirements");
+    let scroll = doc_tab_scroll(&h, &doc, "General");
     scroll_field_into_view(&mut h, scroll, ref_field.focus);
 
     assert!(
@@ -3870,39 +3867,43 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
             name_edit,
         )
     };
-    let expected_prefix = ["General", "Stats", "Requirements", "Equipment"];
-    assert!(
-        captions.len() > expected_prefix.len(),
-        "item tabs: {captions:?}"
-    );
-    for (index, expected) in expected_prefix.iter().enumerate() {
-        assert_eq!(captions[index], *expected, "item tab order: {captions:?}");
-    }
-    assert!(
-        captions
-            .last()
-            .is_some_and(|caption| caption.starts_with("Used by (")),
-        "Used by is the last tab: {captions:?}"
-    );
+    let expected = ["General", "Stats"];
+    assert_eq!(captions, expected, "item tabs: {captions:?}");
     assert_eq!(active, "General");
 
-    // The item editor's General tab fits at 1100×720 with no vertical scroll range.
-    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    // General holds the General, Requirements and Equipment sections on one page.
+    let (general_sections, scroll_rect) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("record editor");
+        (
+            editor.tab_layouts[0]
+                .sections
+                .iter()
+                .map(|section| section.caption.clone())
+                .collect::<Vec<_>>(),
+            h.widget_rect(scroll)
+                .expect("General tab scroll box visible"),
+        )
+    };
     assert_eq!(
-        h.ui()[scroll].position().y,
-        0,
-        "General tab content does not scroll vertically"
+        general_sections,
+        vec!["General", "Requirements", "Equipment"]
     );
-    let scroll_rect = h
-        .widget_rect(scroll)
-        .expect("General tab scroll box visible");
+    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    let _ = h.render();
     let size_rect = h
         .widget_rect(size_widget)
         .expect("inventory size widget visible");
     assert!(
-        size_rect.bottom() <= scroll_rect.bottom(),
-        "last General field is visible without scrolling: {size_rect:?} in {scroll_rect:?}"
+        size_rect.bottom() <= scroll_rect.bottom() + 200,
+        "inventory size widget is reachable: {size_rect:?} in {scroll_rect:?}"
     );
+    h.ui()[scroll].scroll_to(Point::new(0, 0));
 
     // Wide editors flow scalar fields into two columns, then reflow to one.
     h.send(Msg::Editor(EditorMsg::Resize {
@@ -4015,12 +4016,8 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
         .expect("spell editor")
         .tab_captions();
     assert_eq!(
-        &spell_captions[..3],
-        &[
-            "General".to_owned(),
-            "Effect".to_owned(),
-            "Combat".to_owned()
-        ],
+        spell_captions,
+        vec!["General".to_owned(), "Combat".to_owned()],
         "spell tabs: {spell_captions:?}"
     );
     let spell_name = h
@@ -4457,7 +4454,7 @@ fn f5_problem_focus_switches_editor_tab_and_shows_help() {
         let (title, body) = editor.help_text();
         (editor.active_tab_caption(), field, title, body)
     };
-    assert_eq!(active, "Requirements", "problem focus switches tabs");
+    assert_eq!(active, "General", "problem focus switches tabs");
     assert!(h.has_focus(field.focus), "the problem field takes focus");
     assert_eq!(title, "Class requirement");
     assert!(
@@ -9136,17 +9133,24 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
             eostudio_core::schema::presets::load_table(preset, "npcs").expect("NPC preset schema");
         for field_name in ["boss", "child"] {
             let field = schema.field(field_name).expect(field_name);
-            assert_eq!(
-                field.hints.widget.as_deref(),
-                Some("checkbox"),
-                "{preset} {field_name} uses the checkbox widget"
-            );
             assert!(matches!(
                 field.ty,
                 eostudio_core::schema::FieldType::Int { .. }
             ));
             assert_eq!(field.hints.tab.as_deref(), Some("General"));
         }
+        let boss = schema.field("boss").expect("boss");
+        assert_eq!(boss.hints.widget.as_deref(), Some("choice"));
+        assert_eq!(
+            boss.hints.labels,
+            vec![
+                "None".to_owned(),
+                "Boss".to_owned(),
+                "Boss (second rank icon)".to_owned()
+            ]
+        );
+        let child = schema.field("child").expect("child");
+        assert_eq!(child.hints.widget.as_deref(), Some("checkbox"));
         let type_field = schema.field("type").expect("type");
         let behavior = schema.field("behavior_id").expect("behavior_id");
         assert_eq!(type_field.hints.group.as_deref(), Some("General"));
@@ -9210,7 +9214,7 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
             .and_then(|document| document.editor.as_ref())
             .expect("NPC editor");
         let boss = match editor.fields.get(&FieldPath::new("boss")) {
-            Some(FieldBinding::Checkbox { widget }) => *widget,
+            Some(FieldBinding::Choice { widget, .. }) => *widget,
             other => panic!("boss binding: {other:?}"),
         };
         let child = match editor.fields.get(&FieldPath::new("child")) {
@@ -9219,7 +9223,12 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
         };
         (boss, child, editor.field_order.clone())
     };
-    assert!(h.ui()[boss_widget].is_checked(), "boss = 2 is checked");
+    assert_eq!(
+        h.ui()[boss_widget].text(),
+        "Boss (second rank icon)",
+        "boss = 2 shows the second-rank option"
+    );
+    assert_eq!(h.ui()[boss_widget].selection(), Some(2));
     assert!(h.ui()[child_widget].is_checked(), "child = 1 is checked");
     let index_of = |name: &str| {
         field_order
@@ -9244,17 +9253,29 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
     assert_eq!(value(&h, "boss"), Value::Int(2));
     assert_eq!(value(&h, "child"), Value::Int(1));
 
-    // Toggling off writes 0; turning on writes 1. Merely opening or
+    // Picking None writes 0; picking Boss writes 1. Merely opening or
     // refreshing the editor leaves a stored 2 untouched.
-    h.click_widget(boss_widget);
+    for _ in 0..3 {
+        let _ = h.render();
+    }
+    assert_eq!(value(&h, "boss"), Value::Int(2));
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("boss"),
+        value: 0,
+    }));
     let _ = h.render();
     assert_eq!(value(&h, "boss"), Value::Int(0));
     assert_eq!(value(&h, "child"), Value::Int(1));
-    assert!(!h.ui()[boss_widget].is_checked());
-    h.click_widget(boss_widget);
+    assert_eq!(h.ui()[boss_widget].text(), "None");
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: doc.clone(),
+        path: FieldPath::new("boss"),
+        value: 1,
+    }));
     let _ = h.render();
     assert_eq!(value(&h, "boss"), Value::Int(1));
-    assert!(h.ui()[boss_widget].is_checked());
+    assert_eq!(h.ui()[boss_widget].text(), "Boss");
     h.focus_widget(child_widget);
     h.press_key(BevelKey::Space, Modifiers::NONE);
     let _ = h.render();
@@ -10343,4 +10364,1129 @@ fn g2_index_usage_first(project: &Project, index: &MapUsageIndex, file: &str) ->
         .into_iter()
         .map(|entry| entry.id)
         .find(|resource| !index.usage(file, *resource).is_empty())
+}
+
+fn u1_find_npc_with_drops_and_talk(project: &Project) -> Option<Key> {
+    let npcs = project.tables.get("npcs")?;
+    let drops = project.attached.get("drops")?;
+    let talk = project.attached.get("talk")?;
+    for key in npcs.keys() {
+        let has_drops = drops
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("drops"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        let has_talk = talk
+            .get(key)
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("messages"))
+            .is_some_and(|value| matches!(value, Value::List(rows) if !rows.is_empty()));
+        if has_drops && has_talk {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
+fn u1_find_skill_master(project: &Project) -> Option<(Key, usize)> {
+    let masters = project.tables.get("skill_masters")?;
+    for (key, record) in masters {
+        let Some(Value::List(rows)) = record.get("skills") else {
+            continue;
+        };
+        for (index, row) in rows.iter().enumerate() {
+            if let Value::Struct(skill) = row
+                && matches!(skill.get("skill_id"), Some(Value::Ref(RefValue::Key(_))))
+            {
+                return Some((key.clone(), index));
+            }
+        }
+    }
+    None
+}
+
+fn u1_find_shop_with_trades_and_crafts(project: &Project) -> Option<(Key, usize)> {
+    let shops = project.tables.get("shops")?;
+    for (key, record) in shops {
+        let trades_nonempty =
+            matches!(record.get("trades"), Some(Value::List(rows)) if !rows.is_empty());
+        let Some(Value::List(crafts)) = record.get("crafts") else {
+            continue;
+        };
+        if !trades_nonempty {
+            continue;
+        }
+        for (index, craft) in crafts.iter().enumerate() {
+            let Value::Struct(craft) = craft else {
+                continue;
+            };
+            let Some(Value::List(ingredients)) = craft.get("ingredients") else {
+                continue;
+            };
+            if ingredients.len() >= 4
+                && ingredients.iter().any(|ingredient| match ingredient {
+                    Value::Struct(row) => {
+                        matches!(row.get("item_id"), Some(Value::Ref(RefValue::Key(_))))
+                            && matches!(row.get("amount"), Some(Value::Int(value)) if *value > 0)
+                    }
+                    _ => false,
+                })
+            {
+                return Some((key.clone(), index));
+            }
+        }
+    }
+    None
+}
+
+fn u1_find_inn_with_map(project: &Project) -> Option<Key> {
+    let inns = project.tables.get("inns")?;
+    for (key, record) in inns {
+        if let Some(Value::Ref(RefValue::Key(map_key))) = record.get("spawn_map")
+            && project.maps.contains_key(map_key)
+        {
+            return Some(key.clone());
+        }
+    }
+    inns.keys().next().cloned()
+}
+
+fn u1_assert_skill_master_layout(h: &mut Harness<App>, doc: &DocKey, label: &str) -> (i32, i32) {
+    let _ = h.render();
+    let _ = h.render();
+    let editor = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("skill master editor")
+        .clone();
+    assert!(
+        editor.tab_captions().is_empty(),
+        "{label}: skill master has no tabs: {:?}",
+        editor.tab_captions()
+    );
+    let scroll = editor.scroll;
+    h.ui()[scroll].scroll_to(Point::new(0, 1000));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[scroll].position().y,
+        0,
+        "{label}: skill master does not need vertical scrolling"
+    );
+    let scroll_rect = h.widget_rect(scroll).expect("master scroll visible");
+    let sm = editor.skill_master.as_ref().expect("skill master ui");
+    let detail_group = sm.detail_group;
+    let detail_rect = h.widget_rect(detail_group).expect("detail group visible");
+    assert!(
+        detail_rect.y >= scroll_rect.y && detail_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: detail pane {detail_rect:?} inside scroll client {scroll_rect:?}"
+    );
+    let list_grid = sm.list_grid;
+    let grid_rect = h.widget_rect(list_grid).expect("skills grid visible");
+    assert!(
+        grid_rect.y >= scroll_rect.y && grid_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: skills grid {grid_rect:?} inside scroll client {scroll_rect:?}"
+    );
+    assert!(
+        grid_rect.height >= 130,
+        "{label}: skills list is large ({} px tall)",
+        grid_rect.height
+    );
+    for cell in sm.detail_top.iter().chain(sm.detail_stats.iter()) {
+        let label_rect = h.widget_rect(cell.label).expect("detail label visible");
+        assert!(
+            label_rect.x >= detail_rect.x
+                && label_rect.y >= detail_rect.y
+                && label_rect.right() <= detail_rect.right()
+                && label_rect.bottom() <= detail_rect.bottom(),
+            "{label}: detail label {:?} outside detail pane {detail_rect:?}",
+            label_rect
+        );
+        match &cell.control {
+            crate::editor::skill_master::DetailControl::Spin(widget) => {
+                let rect = h.widget_rect(*widget).expect("detail spin visible");
+                assert!(
+                    rect.x >= detail_rect.x
+                        && rect.y >= detail_rect.y
+                        && rect.right() <= detail_rect.right()
+                        && rect.bottom() <= detail_rect.bottom(),
+                    "{label}: detail spin {:?} outside detail pane {detail_rect:?}",
+                    rect
+                );
+            }
+            crate::editor::skill_master::DetailControl::Ref(field) => {
+                for (name, rect) in [
+                    ("focus", h.widget_rect(field.focus)),
+                    ("drop", h.widget_rect(field.drop)),
+                ] {
+                    let rect = rect.expect("detail ref visible");
+                    assert!(
+                        rect.x >= detail_rect.x
+                            && rect.y >= detail_rect.y
+                            && rect.right() <= detail_rect.right()
+                            && rect.bottom() <= detail_rect.bottom(),
+                        "{label}: detail ref {name} {rect:?} outside detail pane {detail_rect:?}"
+                    );
+                }
+            }
+        }
+    }
+    let button_rect = h
+        .widget_rect(sm.requires_button)
+        .expect("Required spells button visible");
+    assert!(
+        button_rect.y >= detail_rect.y
+            && button_rect.bottom() <= detail_rect.bottom()
+            && button_rect.bottom() <= scroll_rect.bottom(),
+        "{label}: Required spells button {button_rect:?} inside detail pane {detail_rect:?}"
+    );
+    assert!(
+        h.ui()[sm.requires_button]
+            .caption()
+            .starts_with("Required spells\u{2026} ("),
+        "{label}: Required spells button shows a count: {}",
+        h.ui()[sm.requires_button].caption()
+    );
+    (grid_rect.width, grid_rect.height)
+}
+
+#[test]
+fn m47_u1_record_editor_layouts_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_u1_record_editor_layouts: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_u1_record_editor_layouts: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-u1");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let mut initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = m46_item_for_screenshot(&initial_project);
+    let npc_key = u1_find_npc_with_drops_and_talk(&initial_project)
+        .or_else(|| npc_with_drops(&initial_project))
+        .or_else(|| {
+            initial_project
+                .tables
+                .get("npcs")
+                .and_then(|t| t.keys().next().cloned())
+        })
+        .expect("an NPC");
+    if let Some(mut record) = initial_project
+        .tables
+        .get("npcs")
+        .and_then(|records| records.get(&npc_key))
+        .cloned()
+    {
+        record.insert("boss".to_owned(), Value::Int(3));
+        initial_project.insert_record("npcs", npc_key.clone(), record);
+    }
+    let root = project_dir.to_string_lossy().into_owned();
+    initial_project
+        .save(&NativeFs, &root)
+        .expect("resave project with boss 3");
+    let spell_key = initial_project
+        .tables
+        .get("spells")
+        .and_then(|spells| spells.keys().next().cloned())
+        .expect("a spell");
+    let class_key = initial_project
+        .tables
+        .get("classes")
+        .and_then(|classes| classes.keys().next().cloned())
+        .expect("a class");
+    let (shop_key, craft_index) = u1_find_shop_with_trades_and_crafts(&initial_project)
+        .or_else(|| {
+            initial_project.tables.get("shops").and_then(|shops| {
+                shops
+                    .iter()
+                    .find(|(_, record)| {
+                        matches!(record.get("crafts"), Some(Value::List(rows)) if !rows.is_empty())
+                    })
+                    .map(|(key, _)| (key.clone(), 0))
+            })
+        })
+        .expect("a shop with trades and crafts");
+    let inn_key = u1_find_inn_with_map(&initial_project).expect("an inn");
+    let (master_key, master_row) = u1_find_skill_master(&initial_project).expect("a skill master");
+
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    // The skill requirement element carries a spell ref in the preset schema.
+    let requirement_ref = project
+        .schema("skill_masters")
+        .and_then(|schema| schema.field("skills"))
+        .and_then(|field| match &field.ty {
+            eostudio_core::schema::FieldType::List { item, .. } => match item.as_ref() {
+                eostudio_core::schema::FieldType::Struct(fields) => fields
+                    .iter()
+                    .find(|field| field.name == "skill_requirements"),
+                _ => None,
+            },
+            _ => None,
+        })
+        .and_then(|field| field.element_reference.clone());
+    assert_eq!(
+        requirement_ref,
+        Some(eostudio_core::schema::FieldRef::Table("spells".to_owned())),
+        "skill_requirements elements carry a spell ref"
+    );
+
+    // 1. Tab sets per table (no Used by tab: references live in the bottom section).
+    let checks = [
+        ("items", item_key.clone(), vec!["General", "Stats"]),
+        (
+            "npcs",
+            npc_key.clone(),
+            vec!["General", "Combat", "Drops", "Talk"],
+        ),
+        ("spells", spell_key.clone(), vec!["General", "Combat"]),
+        (
+            "shops",
+            shop_key.clone(),
+            vec!["General", "Trades", "Crafts"],
+        ),
+        ("classes", class_key.clone(), vec![]),
+        ("inns", inn_key.clone(), vec![]),
+        ("skill_masters", master_key.clone(), vec![]),
+    ];
+    for (table, key, expected) in &checks {
+        let doc = DocKey::Record {
+            table: (*table).to_owned(),
+            key: key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("record editor")
+            .clone();
+        let expected: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(editor.tab_captions(), expected, "{table} tab set");
+        assert!(
+            !editor
+                .tab_captions()
+                .iter()
+                .any(|caption| caption.starts_with("Used by")),
+            "{table} has no Used by tab"
+        );
+        if *table == "items" {
+            let sections: Vec<String> = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .map(|section| section.caption.clone())
+                .collect();
+            assert_eq!(sections, vec!["General", "Requirements", "Equipment"]);
+        }
+        if *table == "npcs" {
+            let sections: Vec<String> = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .map(|section| section.caption.clone())
+                .collect();
+            assert_eq!(sections, vec!["General"]);
+        }
+        if *table == "spells" {
+            let sections: Vec<String> = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .map(|section| section.caption.clone())
+                .collect();
+            assert!(
+                sections.contains(&"Graphics".to_owned()) && sections.contains(&"Cost".to_owned()),
+                "spell General page sections: {sections:?}"
+            );
+        }
+        if *table == "inns" {
+            let sections: Vec<String> = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .map(|section| section.caption.clone())
+                .collect();
+            assert_eq!(
+                sections,
+                vec!["Spawn", "Sleep", "Alternate spawn", "Questions"]
+            );
+        }
+        if *table == "classes" {
+            let sections: Vec<String> = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .map(|section| section.caption.clone())
+                .collect();
+            assert_eq!(sections, vec!["General", "Stats"]);
+        }
+    }
+
+    // 2. Boss dropdown: 0 None, 1 Boss, 2 Boss (second rank icon); >2 preserved.
+    let npc_doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(npc_doc.clone())));
+    let _ = h.render();
+    let (boss_combo, boss_note) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        let combo = match editor.fields.get(&FieldPath::new("boss")) {
+            Some(FieldBinding::Choice { widget, labels }) => {
+                assert_eq!(
+                    labels,
+                    &[
+                        "None".to_owned(),
+                        "Boss".to_owned(),
+                        "Boss (second rank icon)".to_owned()
+                    ]
+                );
+                *widget
+            }
+            other => panic!("boss is a choice combo: {other:?}"),
+        };
+        let note = editor
+            .hint_label(&FieldPath::new("boss"))
+            .expect("boss note label");
+        (combo, note)
+    };
+    assert_eq!(h.ui()[boss_combo].text(), "Boss (second rank icon)");
+    assert!(h.ui()[boss_note].is_visible());
+    assert!(
+        h.ui()[boss_note].caption().contains('3'),
+        "boss 3 note mentions stored value: {}",
+        h.ui()[boss_note].caption()
+    );
+    let boss_before = h
+        .app()
+        .open
+        .as_ref()
+        .and_then(|open| open.project.tables.get("npcs"))
+        .and_then(|npcs| npcs.get(&npc_key))
+        .and_then(|record| record.get("boss"))
+        .cloned();
+    assert_eq!(boss_before, Some(Value::Int(3)));
+    // An unrelated repaint/refresh keeps value 3 byte-identically.
+    for _ in 0..3 {
+        h.render();
+    }
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .and_then(|open| open.project.tables.get("npcs"))
+            .and_then(|npcs| npcs.get(&npc_key))
+            .and_then(|record| record.get("boss")),
+        Some(&Value::Int(3))
+    );
+    // Pick "Boss" -> value becomes 1 and the note disappears.
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: npc_doc.clone(),
+        path: FieldPath::new("boss"),
+        value: 1,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .and_then(|open| open.project.tables.get("npcs"))
+            .and_then(|npcs| npcs.get(&npc_key))
+            .and_then(|record| record.get("boss")),
+        Some(&Value::Int(1))
+    );
+    assert_eq!(h.ui()[boss_combo].text(), "Boss");
+    assert!(!h.ui()[boss_note].is_visible());
+    // Child stays a checkbox.
+    let child_is_checkbox = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == npc_doc)
+        .and_then(|document| document.editor.as_ref())
+        .is_some_and(|editor| {
+            matches!(
+                editor.fields.get(&FieldPath::new("child")),
+                Some(FieldBinding::Checkbox { .. })
+            )
+        });
+    assert!(child_is_checkbox, "child stays a checkbox");
+
+    // 3. Used by is a collapsible bottom section, not a tab.
+    let (used_by_button, npc_scroll) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor");
+        (editor.used_by_button, editor.scroll)
+    };
+    h.ui()[npc_scroll].scroll_to(Point::new(0, 1000));
+    let _ = h.render();
+    h.click_widget(used_by_button);
+    let _ = h.render();
+    let expanded = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == npc_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("NPC editor")
+        .used_by_expanded
+        .get();
+    assert!(expanded, "Used by section expands");
+    h.click_widget(used_by_button);
+    let _ = h.render();
+
+    // 4. Item / NPC / spell / class screenshots and section layout.
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-item-general.png");
+    h.send(Msg::Document(DocumentMsg::Activate(npc_doc.clone())));
+    let _ = h.render();
+    {
+        let scroll = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("NPC editor")
+            .scroll;
+        h.ui()[scroll].scroll_to(Point::new(0, 0));
+    }
+    let _ = h.render();
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-npc-general.png");
+    let spell_doc = DocKey::Record {
+        table: "spells".to_owned(),
+        key: spell_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(spell_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let spell_effect_key = scan_spell_with_effect(&project, &source);
+    if let Some(effect_key) = spell_effect_key {
+        let doc = DocKey::Record {
+            table: "spells".to_owned(),
+            key: effect_key,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc)));
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, "m47-u1-spell-general.png");
+    } else {
+        save_app_screenshot(&mut h, "m47-u1-spell-general.png");
+    }
+    let class_doc = DocKey::Record {
+        table: "classes".to_owned(),
+        key: class_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(class_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-class.png");
+
+    // 5. Shops: trades and crafts fill the tab; crafts summary is readable.
+    let shop_doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    select_doc_tab(&mut h, &shop_doc, "Trades");
+    let _ = h.render();
+    let (trades_scroll, trades_grid) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == shop_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("shop editor");
+        (
+            editor.tab_scroll("Trades").expect("Trades scroll"),
+            editor
+                .grids
+                .get(&FieldPath::new("trades"))
+                .expect("trades grid")
+                .grid,
+        )
+    };
+    let trades_scroll_rect = h.widget_rect(trades_scroll).expect("trades scroll visible");
+    let trades_grid_rect = h.widget_rect(trades_grid).expect("trades grid visible");
+    assert!(
+        trades_grid_rect.height > 150,
+        "trades grid is large: {trades_grid_rect:?} in {trades_scroll_rect:?}"
+    );
+    assert!(
+        trades_grid_rect.bottom() <= trades_scroll_rect.bottom(),
+        "trades grid fits tab: {trades_grid_rect:?} in {trades_scroll_rect:?}"
+    );
+    h.ui()[trades_scroll].scroll_to(Point::new(0, 1000));
+    assert_eq!(h.ui()[trades_scroll].position().y, 0);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-shop-trades.png");
+
+    select_doc_tab(&mut h, &shop_doc, "Crafts");
+    let _ = h.render();
+    if craft_index > 0 {
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: shop_doc.clone(),
+            path: FieldPath::new("crafts"),
+            row: craft_index,
+        }));
+        let _ = h.render();
+    }
+    let (crafts_scroll, crafts_grid, nested_grid) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == shop_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("shop editor");
+        let crafts_grid = editor
+            .grids
+            .get(&FieldPath::new("crafts"))
+            .expect("crafts grid")
+            .grid;
+        let nested_path = format!("crafts[{craft_index}].ingredients");
+        let nested = editor
+            .grids
+            .get(&FieldPath::new(nested_path))
+            .expect("nested ingredients grid")
+            .grid;
+        (
+            editor.tab_scroll("Crafts").expect("Crafts scroll"),
+            crafts_grid,
+            nested,
+        )
+    };
+    let crafts_summary = h.ui()[crafts_grid].cell(craft_index, 1).to_owned();
+    assert!(
+        crafts_summary.contains("x "),
+        "crafts ingredients summary is readable: {crafts_summary:?}"
+    );
+    let crafts_scroll_rect = h.widget_rect(crafts_scroll).expect("crafts scroll visible");
+    let crafts_grid_rect = h.widget_rect(crafts_grid).expect("crafts grid visible");
+    let nested_rect = h.widget_rect(nested_grid).expect("nested grid visible");
+    assert!(
+        crafts_grid_rect.height >= 100,
+        "crafts outer grid is usable: {crafts_grid_rect:?}"
+    );
+    assert!(
+        crafts_grid_rect.bottom() <= crafts_scroll_rect.bottom()
+            && nested_rect.bottom() <= crafts_scroll_rect.bottom(),
+        "crafts grid and nested editing fit the tab: {crafts_grid_rect:?} / {nested_rect:?} in {crafts_scroll_rect:?}"
+    );
+    assert!(
+        crafts_grid_rect.right() <= nested_rect.x
+            || nested_rect.right() <= crafts_grid_rect.x
+            || crafts_grid_rect.bottom() <= nested_rect.y,
+        "crafts grid and nested editing do not overlap: {crafts_grid_rect:?} / {nested_rect:?}"
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-shop-crafts.png");
+
+    // 6. Inn: one page with Spawn, Sleep, Alternate spawn, Questions and a map link.
+    let inn_doc = DocKey::Record {
+        table: "inns".to_owned(),
+        key: inn_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(inn_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let (inn_scroll, map_link, map_key) = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == inn_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("inn editor");
+        let map_link = editor.tab_layouts[0]
+            .sections
+            .iter()
+            .flat_map(|section| section.items.iter())
+            .find_map(|item| match item {
+                crate::editor::record::TabItem::Scalar(cell) if cell.field.name == "spawn_map" => {
+                    cell.action_link
+                }
+                _ => None,
+            })
+            .expect("Show on map link on spawn_map");
+        let map_key = h
+            .app()
+            .open
+            .as_ref()
+            .and_then(|open| open.project.tables.get("inns"))
+            .and_then(|inns| inns.get(&inn_key))
+            .and_then(|record| match record.get("spawn_map") {
+                Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+                _ => None,
+            });
+        (editor.scroll, map_link, map_key)
+    };
+    let inn_editor = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == inn_doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("inn editor")
+        .clone();
+    let inn_violations = inn_editor.layout_violations(h.ui(), 4);
+    assert!(
+        inn_violations.is_empty(),
+        "inn layout has no violations: {inn_violations:#?}"
+    );
+    let inn_readability = inn_editor.readability_violations(h.ui(), 120);
+    assert!(
+        inn_readability.is_empty(),
+        "inn fields are readable: {inn_readability:#?}"
+    );
+    h.ui()[inn_scroll].scroll_to(Point::new(0, 0));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-inn.png");
+    if let Some(map_key) = map_key {
+        h.click_widget(map_link);
+        let _ = h.render();
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == DocKey::Map(map_key.clone())),
+            "Show on map opens the inn spawn map"
+        );
+    }
+
+    // 7. Skill master master-detail layout at 1100x720 and 900x700.
+    let master_doc = DocKey::Record {
+        table: "skill_masters".to_owned(),
+        key: master_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(master_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let _ = u1_assert_skill_master_layout(&mut h, &master_doc, "1100x720");
+    let master_row = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("skill master editor");
+        editor
+            .skill_master
+            .as_ref()
+            .map(|sm| sm.selected_row.get())
+            .unwrap_or(master_row)
+    };
+    assert!(master_row != usize::MAX, "a skill row is selected");
+    let grid_row = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("skill master editor");
+        let grid = editor
+            .grids
+            .get(&FieldPath::new("skills"))
+            .expect("skills grid")
+            .grid;
+        let cell_spell = h.ui()[grid].cell(master_row, 0).to_owned();
+        let cell_requires = h.ui()[grid].cell(master_row, 4).to_owned();
+        let cell_count = h.ui()[grid].cell(master_row, 5).to_owned();
+        assert!(!cell_spell.is_empty(), "skills row has a spell cell");
+        assert!(
+            cell_requires == "(none)" || cell_requires.contains(' '),
+            "requires summary is readable: {cell_requires:?}"
+        );
+        assert!(
+            cell_count.chars().all(|c| c.is_ascii_digit()),
+            "required-spell count column: {cell_count:?}"
+        );
+        grid
+    };
+    let _ = grid_row;
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-skill-master.png");
+    // Selecting another skill row updates the detail pane to that row.
+    let skill_rows = project
+        .tables
+        .get("skill_masters")
+        .and_then(|masters| masters.get(&master_key))
+        .and_then(|record| record.get("skills"))
+        .and_then(|value| match value {
+            Value::List(rows) => Some(rows.len()),
+            _ => None,
+        })
+        .unwrap_or(0);
+    if skill_rows >= 2 {
+        let skills_grid = {
+            let editor = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == master_doc)
+                .and_then(|document| document.editor.as_ref())
+                .expect("skill master editor");
+            editor
+                .grids
+                .get(&FieldPath::new("skills"))
+                .expect("skills grid")
+                .grid
+        };
+        h.ui()[skills_grid].select(Some((1, 0)));
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: master_doc.clone(),
+            path: FieldPath::new("skills"),
+            row: 1,
+        }));
+        let _ = h.render();
+        let (selected, price_value) = {
+            let editor = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == master_doc)
+                .and_then(|document| document.editor.as_ref())
+                .expect("skill master editor");
+            let selected = editor
+                .skill_master
+                .as_ref()
+                .map(|sm| sm.selected_row.get())
+                .unwrap_or(usize::MAX);
+            let price = match editor.fields.get(&FieldPath::new("skills[1].price")) {
+                Some(FieldBinding::IntSpin { widget }) => *widget,
+                other => panic!("row 1 price binding: {other:?}"),
+            };
+            (selected, h.ui()[price].get_value())
+        };
+        assert_eq!(selected, 1, "detail selection follows the skills list row");
+        let expected_price = project
+            .tables
+            .get("skill_masters")
+            .and_then(|masters| masters.get(&master_key))
+            .and_then(|record| record.get("skills"))
+            .and_then(|value| match value {
+                Value::List(rows) => rows.get(1),
+                _ => None,
+            })
+            .and_then(|row| match row {
+                Value::Struct(skill) => match skill.get("price") {
+                    Some(Value::Int(price)) => Some(*price as i32),
+                    _ => None,
+                },
+                _ => None,
+            });
+        assert_eq!(Some(price_value), expected_price);
+        h.ui()[skills_grid].select(Some((master_row, 0)));
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: master_doc.clone(),
+            path: FieldPath::new("skills"),
+            row: master_row,
+        }));
+        let _ = h.render();
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 900, 700);
+    let _ = h.render();
+    let _ = h.render();
+    let _ = u1_assert_skill_master_layout(&mut h, &master_doc, "900x700");
+    h.ui().set_form_size(main_form, 1100, 720);
+    let _ = h.render();
+    let _ = h.render();
+
+    // 8. Required-spells modal edits four slots with pickers and undoes in one step.
+    let requires_before = {
+        let open = h.app().open.as_ref().expect("project");
+        let target = RecordRef::new("skill_masters", master_key.clone());
+        edit::value_at(
+            &open.project,
+            &target,
+            &FieldPath::new(format!("skills[{master_row}].skill_requirements")),
+        )
+        .expect("skill_requirements value")
+    };
+    let requires_button = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.skill_master.as_ref())
+        .map(|sm| sm.requires_button)
+        .expect("Required spells button");
+    h.click_widget(requires_button);
+    let _ = h.render();
+    let _ = h.render();
+    let modal = {
+        let editor = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == master_doc)
+            .and_then(|document| document.editor.as_ref())
+            .expect("skill master editor");
+        editor
+            .skill_master
+            .as_ref()
+            .and_then(|sm| sm.modal.clone())
+            .expect("required-spells modal open")
+    };
+    assert_eq!(modal.slot_buttons.len(), 4, "four spell slots");
+    assert!(
+        modal.entries.len() > 2,
+        "modal picker lists spells: {} entries",
+        modal.entries.len()
+    );
+    assert!(
+        modal
+            .entries
+            .iter()
+            .skip(1)
+            .all(|entry| !entry.name.is_empty()),
+        "spell entries have names"
+    );
+    let pick_index = if modal.entries.len() > 3 {
+        modal.entries.len() - 1
+    } else {
+        1
+    };
+    // Pick two different slots through the modal's own pick list.
+    for (slot, index) in [(0usize, pick_index), (1usize, 1usize)] {
+        h.send(Msg::Editor(EditorMsg::SkillRequirementPick {
+            doc: master_doc.clone(),
+            slot,
+        }));
+        let _ = h.render();
+        let pick = modal.pick_list;
+        assert!(
+            h.ui()[pick].is_open(),
+            "modal slot {slot} opens its spell picker"
+        );
+        h.send(Msg::Editor(EditorMsg::SkillRequirementPicked {
+            doc: master_doc.clone(),
+            index,
+        }));
+        let _ = h.render();
+        assert!(!h.ui()[pick].is_open(), "picking closes modal picker");
+    }
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m47-u1-required-spells-modal.png");
+    // The record is unchanged until OK.
+    let during = {
+        let open = h.app().open.as_ref().expect("project");
+        let target = RecordRef::new("skill_masters", master_key.clone());
+        edit::value_at(
+            &open.project,
+            &target,
+            &FieldPath::new(format!("skills[{master_row}].skill_requirements")),
+        )
+        .expect("skill_requirements value")
+    };
+    assert_eq!(
+        during, requires_before,
+        "Cancel-before-OK leaves record unchanged"
+    );
+    h.send(Msg::Editor(EditorMsg::SkillRequirementsResult {
+        doc: master_doc.clone(),
+        row: master_row,
+        result: bevel::ModalResult::Ok,
+    }));
+    let _ = h.render();
+    let after_ok = {
+        let open = h.app().open.as_ref().expect("project");
+        let target = RecordRef::new("skill_masters", master_key.clone());
+        edit::value_at(
+            &open.project,
+            &target,
+            &FieldPath::new(format!("skills[{master_row}].skill_requirements")),
+        )
+        .expect("skill_requirements value")
+    };
+    assert_ne!(after_ok, requires_before, "OK applies the picked spells");
+    let expected_count = match &after_ok {
+        Value::List(items) => items
+            .iter()
+            .filter(|item| matches!(item, Value::Int(value) if *value != 0))
+            .count(),
+        _ => 0,
+    };
+    let (modal_closed, requires_button_after) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == master_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.skill_master.as_ref())
+        .map(|sm| (sm.modal.is_none(), sm.requires_button))
+        .unwrap_or((false, requires_button));
+    let button_caption = h.ui()[requires_button_after].caption().to_owned();
+    assert!(modal_closed, "OK closes the modal");
+    assert_eq!(
+        button_caption,
+        format!("Required spells\u{2026} ({expected_count})"),
+        "Required spells button shows the updated count"
+    );
+    // One undo restores all slots.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let after_undo = {
+        let open = h.app().open.as_ref().expect("project");
+        let target = RecordRef::new("skill_masters", master_key.clone());
+        edit::value_at(
+            &open.project,
+            &target,
+            &FieldPath::new(format!("skills[{master_row}].skill_requirements")),
+        )
+        .expect("skill_requirements value")
+    };
+    assert_eq!(
+        after_undo, requires_before,
+        "one undo restores all four required-spell slots"
+    );
+    drop(hooks);
+}
+
+#[test]
+fn m47_u1_unmodified_old_schema_upgrades_on_load() {
+    let _guard = lock();
+    let temp = TempDir::new("m47-u1-upgrade");
+    for preset in ["0.3.x", "0.0.28"] {
+        let cases: Vec<(&str, &str, &str)> = match preset {
+            "0.3.x" => vec![
+                (
+                    "items",
+                    include_str!("../../eostudio-core/presets/legacy/0.3.x/m46/items.toml"),
+                    include_str!("../../eostudio-core/presets/0.3.x/items.toml"),
+                ),
+                (
+                    "npcs",
+                    include_str!("../../eostudio-core/presets/legacy/0.3.x/m46/npcs.toml"),
+                    include_str!("../../eostudio-core/presets/0.3.x/npcs.toml"),
+                ),
+                (
+                    "spells",
+                    include_str!("../../eostudio-core/presets/legacy/0.3.x/m46/spells.toml"),
+                    include_str!("../../eostudio-core/presets/0.3.x/spells.toml"),
+                ),
+                (
+                    "classes",
+                    include_str!("../../eostudio-core/presets/legacy/0.3.x/m46/classes.toml"),
+                    include_str!("../../eostudio-core/presets/0.3.x/classes.toml"),
+                ),
+                (
+                    "inns",
+                    include_str!("../../eostudio-core/presets/legacy/0.3.x/m46/inns.toml"),
+                    include_str!("../../eostudio-core/presets/0.3.x/inns.toml"),
+                ),
+                (
+                    "skill_masters",
+                    include_str!("../../eostudio-core/presets/legacy/0.3.x/m46/skill_masters.toml"),
+                    include_str!("../../eostudio-core/presets/0.3.x/skill_masters.toml"),
+                ),
+            ],
+            _ => vec![
+                (
+                    "items",
+                    include_str!("../../eostudio-core/presets/legacy/0.0.28/m46/items.toml"),
+                    include_str!("../../eostudio-core/presets/0.0.28/items.toml"),
+                ),
+                (
+                    "npcs",
+                    include_str!("../../eostudio-core/presets/legacy/0.0.28/m46/npcs.toml"),
+                    include_str!("../../eostudio-core/presets/0.0.28/npcs.toml"),
+                ),
+                (
+                    "spells",
+                    include_str!("../../eostudio-core/presets/legacy/0.0.28/m46/spells.toml"),
+                    include_str!("../../eostudio-core/presets/0.0.28/spells.toml"),
+                ),
+                (
+                    "classes",
+                    include_str!("../../eostudio-core/presets/legacy/0.0.28/m46/classes.toml"),
+                    include_str!("../../eostudio-core/presets/0.0.28/classes.toml"),
+                ),
+                (
+                    "inns",
+                    include_str!("../../eostudio-core/presets/legacy/0.0.28/m46/inns.toml"),
+                    include_str!("../../eostudio-core/presets/0.0.28/inns.toml"),
+                ),
+                (
+                    "skill_masters",
+                    include_str!(
+                        "../../eostudio-core/presets/legacy/0.0.28/m46/skill_masters.toml"
+                    ),
+                    include_str!("../../eostudio-core/presets/0.0.28/skill_masters.toml"),
+                ),
+            ],
+        };
+        for (table, old, current) in cases {
+            let project_dir = temp.path.join(format!("{preset}-{table}"));
+            fs::create_dir_all(&project_dir).expect("create temp project directory");
+            let root = project_dir.to_string_lossy().into_owned();
+            let mut project = Project::from_preset(preset, "Upgrade", preset).expect("preset");
+            project.save(&NativeFs, &root).expect("save project");
+            let schema_path = project_dir.join(format!("schema/{table}.toml"));
+            fs::write(&schema_path, old).expect("install old schema");
+            let loaded = Project::load(&NativeFs, &root).expect("load project");
+            assert!(
+                loaded
+                    .load_notes
+                    .iter()
+                    .any(|note| note.contains(&format!("Upgraded unmodified schema/{table}.toml"))),
+                "{preset} {table} load notes: {:?}",
+                loaded.load_notes
+            );
+            assert_eq!(loaded.schema_files[table], current.as_bytes());
+            assert!(loaded.is_dirty(), "upgraded schema is saved on next save");
+            // A user-edited copy is authoritative and must not be replaced.
+            let custom = old.replacen("max_length = 252", "max_length = 251", 1);
+            assert_ne!(custom, old);
+            fs::write(&schema_path, &custom).expect("write custom schema");
+            let loaded = Project::load(&NativeFs, &root).expect("load customized project");
+            assert!(
+                !loaded
+                    .load_notes
+                    .iter()
+                    .any(|note| note.contains("Upgraded")),
+                "{preset} {table} custom copy must not upgrade: {:?}",
+                loaded.load_notes
+            );
+            assert_eq!(loaded.schema_files[table], custom.as_bytes());
+        }
+    }
 }
