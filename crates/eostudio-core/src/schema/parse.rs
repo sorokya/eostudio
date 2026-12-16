@@ -1858,14 +1858,9 @@ impl<'a> Validator<'a> {
     ) -> bool {
         let enc_min = 0;
         let enc_max = encoding.max_value();
-        // Level fields use max = 253 for the character level cap even when a
-        // layout encodes them as one EO char (which carries 0..=252). The
-        // codec still enforces the encoding capacity on export.
-        let level_char = encoding == ScalarEncoding::Char && is_level_field_name(field_name);
         match field_ty {
             FieldType::Int { min, max } => {
-                let fits_cap = level_char && *max == enc_max + 1;
-                if *min < enc_min || (*max > enc_max && !fits_cap) {
+                if *min < enc_min || *max > enc_max {
                     self.error(
                         span,
                         format!("{item_path}.encoding"),
@@ -1920,10 +1915,6 @@ impl<'a> Validator<'a> {
             }
         }
     }
-}
-
-fn is_level_field_name(name: &str) -> bool {
-    name.contains("level")
 }
 
 fn layout_item_source_span(raw: &RawLayoutItem) -> Range<usize> {

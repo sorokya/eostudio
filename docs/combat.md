@@ -449,8 +449,11 @@ experience table generated from `exp_to_level` covers levels `0..=max_level` and
 (level 253 is the last level before the `int` requirement overflows) and EOSERV's
 `std::array<int, 254> exp_table` (`T/world.hpp:132`, `T/world.cpp:519-523`). The simulator
 clamps character levels to `1..=max_level`, validation reports any level field or map warp
-level above the cap as `level-above-cap`, and the preset schema level fields declare
-`max = 253` for their spin boxes.
+level above `min(max_level, field encoding capacity)` as `level-above-cap`, and the preset
+schema level fields declare the largest value their encoding can hold: the short-encoded
+`items.level_requirement` and `spells.max_skill_level` declare `max = 253`, while the
+char-encoded level fields (`npcs.level`, shop/inn thresholds and skill-master level
+requirements) declare `max = 252`, so their spin boxes also stop at 252.
 
 ### 1.7 Simulator "Auto stats" rule (EO Studio)
 
@@ -1926,8 +1929,9 @@ bonus using the mapping table; here `element=0` gives multiplier 1.0 (`V/Packets
    `V/Classvalues.cpp:98-112`.)
 2. **Level cap and overflow — resolved (M4.7 Q1).** The decision is `max_level = 253` in
    `formulas.toml` and its defaults. The exp table stops at 253, the simulator clamps
-   levels to `1..=max_level`, validation errors above the cap (`level-above-cap`), and
-   level spin boxes declare schema `max = 253`. Original code has no explicit `MaxLevel`
+   levels to `1..=max_level`, validation errors above `min(max_level, field encoding
+   capacity)` (`level-above-cap`), and level spin boxes stop at their schema encoding
+   capacity (253 for short fields, 252 for char fields). Original code has no explicit `MaxLevel`
    clamp in `Players.cpp:1444-1454`; `Exp_RequiredForLevel` overflows `int` at level 253
    (`V/Gamecontrol.cpp:18-24`). EOSERV defaults `MaxLevel=250`, `MaxExp=2,000,000,000`
    (`T/eoserv_config.cpp:144-145`) and its exp table array has entries 0..=253.

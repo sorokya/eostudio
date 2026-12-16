@@ -159,11 +159,11 @@ EO number limits (`char` 0–252, `short` 0–64008, `three` 0–16194276,
 `int` 0–4097152080) come from eolib 3.4.0 `src/data/mod.rs:3-12` and
 `eo-protocol/docs/encoding.md`: `CHAR_MAX = 253` and the largest valid value
 is `TYPE_MAX - 1`. A raw `byte` is 0–255. A string length prefix uses the
-same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes). Level
-fields (`level`, `*_level`, `level_requirement`) declare `max = 253` for the
-character level cap even when a layout encodes them as `char`; the schema
-parser accepts that one extra model bound, and the codec still reports the
-char capacity if a value above 252 is exported to a char field.
+same EO limits (`char` up to 252 bytes, `short` up to 64008 bytes). A field's
+schema `max` must fit every layout encoding bound to it, so char-encoded level
+fields declare `max = 252` while short-encoded level fields (`items.level_requirement`,
+`spells.max_skill_level`) may declare the 253 level cap. Validation computes the
+effective level cap as `min(formulas.toml max_level, field encoding capacity)`.
 
 ### Validation errors
 

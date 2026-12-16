@@ -18,7 +18,10 @@ use crate::project::Project;
 use crate::record::owner_field_name;
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value};
-use crate::schema::{Field, FieldRef, FieldType, Role, Schema};
+use crate::schema::{
+    BYTE_MAX, EO_CHAR_MAX, EO_INT_MAX, EO_SHORT_MAX, EO_THREE_MAX, Encoding, Field, FieldRef,
+    FieldType, Role, Schema,
+};
 
 /// The stable code for a dangling numeric reference.
 pub const DANGLING_REF: &str = "dangling-ref";
@@ -554,14 +557,16 @@ fn validate_fields(
         if let (Value::Int(number), FieldType::Int { min, .. }) = (value, &field.ty)
             && is_level_field(field)
         {
-            let cap = i64::from(project.formulas.max_level);
+            let max_level = i64::from(project.formulas.max_level);
+            let capacity = level_field_capacity(schema, &field.name);
+            let cap = max_level.min(capacity);
             if *number > cap {
                 push(
                     problems,
                     Severity::Error,
                     LEVEL_ABOVE_CAP,
                     origin.location(&path),
-                    format!("level {number} exceeds the level cap {cap} (formulas.toml max_level)"),
+                    level_cap_message(*number, cap, max_level, capacity),
                 );
                 if *number < *min {
                     push(
@@ -669,6 +674,59 @@ fn validate_reference(
 fn is_level_field(field: &Field) -> bool {
     matches!(field.ty, FieldType::Int { .. })
         && (field.hints.unit.as_deref() == Some("level") || field.name.contains("level"))
+}
+
+/// The smallest integer capacity of any layout encoding bound to `field_name`.
+fn level_field_capacity(schema: &Schema, field_name: &str) -> i64 {
+    let mut capacity: Option<i64> = None;
+    for layout in schema.layouts.values() {
+        collect_field_capacity(&layout.items, field_name, &mut capacity);
+    }
+    capacity.unwrap_or(i64::MAX)
+}
+
+fn collect_field_capacity(
+    items: &[crate::schema::LayoutItem],
+    field_name: &str,
+    cap: &mut Option<i64>,
+) {
+    for item in items {
+        if item.field.as_deref() == Some(field_name)
+            && let Some(encoding_cap) = encoding_capacity(&item.encoding)
+        {
+            *cap = Some(cap.map_or(encoding_cap, |current| current.min(encoding_cap)));
+        }
+        match &item.encoding {
+            Encoding::Array { items, .. } | Encoding::Struct { items } => {
+                collect_field_capacity(items, field_name, cap);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn encoding_capacity(encoding: &Encoding) -> Option<i64> {
+    match encoding {
+        Encoding::Char => Some(EO_CHAR_MAX),
+        Encoding::Short => Some(EO_SHORT_MAX),
+        Encoding::Three => Some(EO_THREE_MAX),
+        Encoding::Int => Some(EO_INT_MAX),
+        Encoding::Byte => Some(BYTE_MAX),
+        Encoding::Scaled { encoding, .. } | Encoding::Length { encoding, .. } => {
+            Some(encoding.max_value())
+        }
+        _ => None,
+    }
+}
+
+fn level_cap_message(number: i64, cap: i64, max_level: i64, capacity: i64) -> String {
+    if max_level > capacity {
+        format!(
+            "level {number} exceeds the level cap {cap} (field encoding holds at most {capacity}; formulas.toml max_level is {max_level})"
+        )
+    } else {
+        format!("level {number} exceeds the level cap {cap} (formulas.toml max_level)")
+    }
 }
 
 fn target_exists(project: &Project, table: &str, key: &Key) -> bool {
@@ -867,8 +925,11 @@ fn validate_map(project: &Project, map_key: &Key, map: &ProjectMap, problems: &m
         for tile in &row.tiles {
             let path = FieldPath::new(format!("warps[{},{}]", tile.x, row.y));
             let location = map_location(map_key, Some(tile.x), Some(row.y), &path);
-            let cap = project.formulas.max_level;
-            if tile.warp.level_required > cap {
+            let max_level = i64::from(project.formulas.max_level);
+            let capacity = EO_CHAR_MAX;
+            let cap = max_level.min(capacity);
+            let level_required = i64::from(tile.warp.level_required);
+            if level_required > cap {
                 push(
                     problems,
                     Severity::Error,
@@ -879,10 +940,7 @@ fn validate_map(project: &Project, map_key: &Key, map: &ProjectMap, problems: &m
                         Some(row.y),
                         &path.field("level_required"),
                     ),
-                    format!(
-                        "level {} exceeds the level cap {cap} (formulas.toml max_level)",
-                        tile.warp.level_required
-                    ),
+                    level_cap_message(level_required, cap, max_level, capacity),
                 );
             }
             if !map_in_bounds(map, tile.x, row.y) {
@@ -2169,6 +2227,12 @@ mod tests {
         master.insert("skills".to_owned(), Value::List(vec![Value::Struct(skill)]));
         fixture.insert_record("skill_masters", key("trainer"), master);
 
+        let shop_schema = fixture.schema("shops").unwrap().clone();
+        let mut shop = blank_record(&shop_schema);
+        shop.insert("name".to_owned(), Value::Str("Char Cap".to_owned()));
+        shop.insert("max_level".to_owned(), Value::Int(253));
+        fixture.insert_record("shops", key("char_cap"), shop);
+
         let mut map = empty_map(10, 10);
         map.warp_rows.push(MapWarpRow {
             y: 1,
@@ -2190,28 +2254,48 @@ mod tests {
             .iter()
             .filter(|problem| problem.code == LEVEL_ABOVE_CAP)
             .collect();
-        assert_eq!(cap_errors.len(), 6, "{found:#?}");
+        assert_eq!(cap_errors.len(), 7, "{found:#?}");
         for problem in &cap_errors {
             assert_eq!(problem.severity, Severity::Error);
-            assert!(problem.message.contains("253"), "{}", problem.message);
             assert!(problem.message.contains("level cap"), "{}", problem.message);
         }
-        assert!(cap_errors.iter().any(|problem| {
-            problem.location
-                == Location::Record {
-                    table: "items".into(),
-                    key: key("too_high"),
-                    path: FieldPath::new("level_requirement"),
-                }
-        }));
-        assert!(cap_errors.iter().any(|problem| {
-            problem.location
-                == Location::Record {
-                    table: "npcs".into(),
-                    key: key("huge"),
-                    path: FieldPath::new("level"),
-                }
-        }));
+        let message_for = |key_name: &str| {
+            cap_errors
+                .iter()
+                .find(|problem| {
+                    matches!(
+                        &problem.location,
+                        Location::Record { key: record_key, .. } if record_key == &key(key_name)
+                    )
+                })
+                .map(|problem| problem.message.as_str())
+                .expect("cap error")
+        };
+        // Short-encoded level fields use the 253 formula cap.
+        for key_name in ["too_high", "overcap"] {
+            let message = message_for(key_name);
+            assert!(message.contains("253"), "{message}");
+            assert!(!message.contains("252"), "{message}");
+        }
+        // Char-encoded fields are limited to 252 even though max_level is 253.
+        for key_name in ["huge", "inn", "trainer", "char_cap"] {
+            let message = message_for(key_name);
+            assert!(message.contains("252"), "{key_name}: {message}");
+            assert!(message.contains("253"), "{key_name}: {message}");
+        }
+        let map_error = cap_errors
+            .iter()
+            .find(|problem| {
+                matches!(
+                    &problem.location,
+                    Location::Map { key: map_key, path, .. }
+                        if map_key == &key("test_map")
+                            && path.as_str() == "warps[2,1].level_required"
+                )
+            })
+            .expect("map warp cap error");
+        assert!(map_error.message.contains("252"), "{}", map_error.message);
+        assert!(map_error.message.contains("253"), "{}", map_error.message);
         assert!(cap_errors.iter().any(|problem| matches!(
             &problem.location,
             Location::Record { table, key: record_key, path }
@@ -2219,25 +2303,26 @@ mod tests {
                     && record_key == &key("trainer")
                     && path.as_str() == "skills[0].level_requirement"
         )));
-        assert!(cap_errors.iter().any(|problem| matches!(
-            &problem.location,
-            Location::Map { key: map_key, path, .. }
-                if map_key == &key("test_map")
-                    && path.as_str() == "warps[2,1].level_required"
-        )));
-        // Values at the cap are accepted.
+
+        // Values at each field's cap are accepted.
         let mut ok = project();
         let schema = ok.schema("items").unwrap().clone();
         let mut item = blank_record(&schema);
         item.insert("name".to_owned(), Value::Str("Capped".to_owned()));
         item.insert("level_requirement".to_owned(), Value::Int(253));
         ok.insert_record("items", key("capped"), item);
+        let npc_schema = ok.schema("npcs").unwrap().clone();
+        let mut npc = blank_record(&npc_schema);
+        npc.insert("name".to_owned(), Value::Str("Char Capped".to_owned()));
+        npc.insert("level".to_owned(), Value::Int(252));
+        ok.insert_record("npcs", key("char_capped"), npc);
         assert!(
             !problems(&ok)
                 .iter()
                 .any(|problem| problem.code == LEVEL_ABOVE_CAP)
         );
-        // The cap comes from formulas.toml max_level.
+
+        // The cap follows formulas.toml max_level when it is lower.
         let mut lowered = project();
         lowered.formulas.max_level = 100;
         let schema = lowered.schema("items").unwrap().clone();
@@ -2245,13 +2330,21 @@ mod tests {
         item.insert("name".to_owned(), Value::Str("Above Lowered".to_owned()));
         item.insert("level_requirement".to_owned(), Value::Int(101));
         lowered.insert_record("items", key("above_lowered"), item);
+        let npc_schema = lowered.schema("npcs").unwrap().clone();
+        let mut npc = blank_record(&npc_schema);
+        npc.insert("name".to_owned(), Value::Str("Npc Lowered".to_owned()));
+        npc.insert("level".to_owned(), Value::Int(101));
+        lowered.insert_record("npcs", key("npc_lowered"), npc);
         let found = problems(&lowered);
-        assert!(
-            found
-                .iter()
-                .any(|problem| problem.code == LEVEL_ABOVE_CAP && problem.message.contains("100")),
-            "{found:#?}"
-        );
+        let lowered_errors: Vec<_> = found
+            .iter()
+            .filter(|problem| problem.code == LEVEL_ABOVE_CAP)
+            .collect();
+        assert_eq!(lowered_errors.len(), 2, "{found:#?}");
+        for problem in lowered_errors {
+            assert!(problem.message.contains("100"), "{}", problem.message);
+            assert!(!problem.message.contains("252"), "{}", problem.message);
+        }
     }
 
     #[test]
