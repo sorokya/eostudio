@@ -20,6 +20,7 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
+use eostudio_core::combat::SpellStats;
 use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
@@ -580,7 +581,7 @@ impl RecordPicker {
         anchor: Rect,
         filter: Option<String>,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service);
+        let (entries, rows) = build_picker_rows(project, table, service, None);
         let selected = current_row(&entries, current);
         ui[self.pick].set_rows(rows);
         ui.open_pick_list(self.pick, anchor);
@@ -598,7 +599,10 @@ impl RecordPicker {
         });
     }
 
-    /// Opens the same picker for a Formulas-document choice (class/item/NPC).
+    /// Opens the same picker for a Formulas-document choice (class/item/NPC/spell).
+    ///
+    /// `spell_type` restricts the spells table by its `type` field (`SkillType`:
+    /// 0 Heal, 1 Attack, 2 Bard, 3 Discover; docs/fields.md:266, docs/combat.md §3.1).
     #[allow(clippy::too_many_arguments)]
     pub fn open_formula(
         &mut self,
@@ -608,11 +612,12 @@ impl RecordPicker {
         doc: DocKey,
         pick: FormulaPick,
         table: &str,
+        spell_type: Option<i32>,
         current: Option<&Key>,
         anchor: Rect,
         filter: Option<String>,
     ) {
-        let (entries, rows) = build_picker_rows(project, table, service);
+        let (entries, rows) = build_picker_rows(project, table, service, spell_type);
         let selected = current.and_then(|key| {
             entries
                 .iter()
@@ -639,6 +644,14 @@ impl RecordPicker {
         self.session.take()
     }
 
+    /// The keys listed by the active picker, for tests.
+    #[cfg(test)]
+    pub fn entries(&self) -> Option<&[PickerEntry]> {
+        self.session
+            .as_ref()
+            .map(|session| session.entries.as_slice())
+    }
+
     /// Closes the popup and forgets the session without sending a message.
     pub fn close(&mut self, ui: &mut Ui<Msg>) {
         ui.close_pick_list(self.pick);
@@ -661,6 +674,7 @@ fn build_picker_rows(
     project: &Project,
     table: &str,
     service: Option<&ThumbService>,
+    spell_type: Option<i32>,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
     let fallback = table_icon(table);
     let mut entries = vec![PickerEntry {
@@ -668,7 +682,7 @@ fn build_picker_rows(
         icon_key: None,
     }];
     let mut rows = vec![PickRow::new("(none)")];
-    for record in table_records(project, table) {
+    for record in table_records(project, table, spell_type) {
         let detail = match record.id {
             Some(id) => format!("#{id} \u{00b7} {}", record.key.as_str()),
             None => record.key.as_str().to_owned(),
@@ -695,7 +709,7 @@ struct PickerRecord {
     icon_key: Option<ThumbKey>,
 }
 
-fn table_records(project: &Project, table: &str) -> Vec<PickerRecord> {
+fn table_records(project: &Project, table: &str, spell_type: Option<i32>) -> Vec<PickerRecord> {
     let mut out = Vec::new();
     match table {
         "maps" => {
@@ -729,6 +743,14 @@ fn table_records(project: &Project, table: &str) -> Vec<PickerRecord> {
         _ => {
             if let Some(records) = project.tables.get(table) {
                 for (key, record) in records {
+                    // docs/fields.md:266 (`type`, enum SkillType: 0 Heal, 1 Attack,
+                    // 2 Bard, 3 Discover); docs/combat.md §3.1.
+                    if table == "spells"
+                        && let Some(wanted) = spell_type
+                        && SpellStats::from_record(project, None, record).skill_type != wanted
+                    {
+                        continue;
+                    }
                     let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
                     let name = record_display_name(project, table, key, record);
                     let icon_key = record_icon(project, table, record).map(|mut icon| {
@@ -1023,6 +1045,20 @@ impl App {
             return;
         };
         ui.focus(grid);
+        self.refresh_help_for_focused_doc(ui, doc);
+    }
+
+    fn refresh_help_for_focused_doc(&self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let focused = ui.focused();
+        let Some(editor) = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+        else {
+            return;
+        };
+        record::refresh_help_for_focus(ui, editor, focused);
     }
 
     fn follow_focused_grid_ref(&mut self, ui: &mut Ui<Msg>) {
@@ -1189,5 +1225,6 @@ impl App {
         } else if ui[field.focus].is_visible() && ui[field.focus].is_enabled() {
             ui.focus(field.focus);
         }
+        self.refresh_help_for_focused_doc(ui, doc);
     }
 }

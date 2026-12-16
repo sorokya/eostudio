@@ -1,6 +1,6 @@
 //! Harness tests for the A1 shell.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +13,7 @@ use bevel::{
     MouseButton, Point, ScrollBox, TextColor,
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
-use eostudio_core::combat::{ClassInfo, ItemStats, NpcStats, Stats};
+use eostudio_core::combat::{ClassInfo, ItemStats, NpcStats, SpellStats, Stats};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::gfx_lib;
 use eostudio_core::index::RefIndex;
@@ -1975,6 +1975,19 @@ fn select_doc_tab(h: &mut Harness<App>, doc: &DocKey, caption: &str) {
     let _ = h.render();
 }
 
+/// Moves the user keyboard focus with Tab until `widget` has it (no timers involved).
+fn focus_with_tab<W: bevel::Widget<Msg>>(h: &mut Harness<App>, widget: Handle<W>) {
+    let mut tabs = 0;
+    while !h.has_focus(widget) && tabs < 200 {
+        h.press_key(BevelKey::Tab, Modifiers::NONE);
+        tabs += 1;
+    }
+    assert!(
+        h.has_focus(widget),
+        "Tab should reach the widget (stopped after {tabs} tabs)"
+    );
+}
+
 fn doc_tab_scroll(h: &Harness<App>, doc: &DocKey, caption: &str) -> bevel::Handle<ScrollBox> {
     h.app()
         .documents
@@ -3845,8 +3858,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
     assert!(narrow_special.y > narrow_subtype.y);
 
     // The description pane follows the focused field and wraps its help text.
-    h.focus_widget(subtype_widget);
-    h.run_timers();
+    focus_with_tab(&mut h, subtype_widget);
     let (title, body) = h
         .app()
         .documents
@@ -3895,8 +3907,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
     // Screenshot the item editor on its General tab with field help visible.
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     select_doc_tab(&mut h, &doc, "General");
-    h.focus_widget(name_edit);
-    h.run_timers();
+    focus_with_tab(&mut h, name_edit);
     save_app_screenshot(&mut h, "f5-item.png");
 
     // Spell editor: General, Effect, Combat tabs and a screenshot.
@@ -3954,8 +3965,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
             _ => None,
         })
         .expect("spell name widget");
-    h.focus_widget(spell_name);
-    h.run_timers();
+    focus_with_tab(&mut h, spell_name);
     save_app_screenshot(&mut h, "f5-spell.png");
 
     // Shop craft ingredients are a fixed four-slot list: no row buttons and empty
@@ -4199,7 +4209,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .position(|column| column.label == "Chance")
         .expect("Chance column");
     h.ui()[grid].select(Some((0, chance_index)));
-    h.focus_widget(grid);
+    focus_with_tab(&mut h, grid);
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
         path: drops_path.clone(),
@@ -4223,7 +4233,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
         .position(|column| column.label == "Rate")
         .expect("Rate column");
     h.ui()[grid].select(Some((0, rate_index)));
-    h.focus_widget(grid);
+    focus_with_tab(&mut h, grid);
     h.send(Msg::Editor(EditorMsg::GridSelected {
         doc: doc.clone(),
         path: drops_path,
@@ -4295,8 +4305,7 @@ fn f5_npc_drops_hints_talk_help_and_screenshot() {
                 other => panic!("talk rate binding: {other:?}"),
             }
         };
-        h.focus_widget(rate_widget);
-        h.run_timers();
+        focus_with_tab(&mut h, rate_widget);
         let (title, body) = h
             .app()
             .documents
@@ -4385,6 +4394,208 @@ fn f5_problem_focus_switches_editor_tab_and_shows_help() {
     assert!(
         body.contains("Class id required") || body.contains("class id"),
         "problem field help: {body}"
+    );
+}
+
+#[test]
+fn record_help_updates_on_tab_without_timer_advance() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping record_help_updates_on_tab_without_timer_advance: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping record_help_updates_on_tab_without_timer_advance: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("help-tab");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = item_for_ref_test(&initial_project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    select_doc_tab(&mut h, &doc, "General");
+    let (subtype_widget, special_widget) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("item document");
+        let editor = document.editor.as_ref().expect("record editor");
+        let widget = |path: &str| match editor.fields.get(&FieldPath::new(path)) {
+            Some(FieldBinding::Enum { widget, .. }) => *widget,
+            other => panic!("{path} enum binding: {other:?}"),
+        };
+        (widget("subtype"), widget("special"))
+    };
+    let (initial_title, initial_body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .help_text();
+    assert_eq!(initial_title, "");
+    assert!(
+        initial_body.contains("Items: equipment, consumables and special items."),
+        "tab description before Tab: {initial_body}"
+    );
+
+    // Only Tab moves the focus; no timer is run.
+    focus_with_tab(&mut h, subtype_widget);
+    let (title, body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .help_text();
+    assert_eq!(title, "Subtype");
+    assert!(body.contains("Extra item class"), "subtype help: {body}");
+
+    focus_with_tab(&mut h, special_widget);
+    let (title, body) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("item editor")
+        .help_text();
+    assert_eq!(title, "Special");
+    assert!(
+        body.contains("rarity") || body.contains("special"),
+        "special help: {body}"
+    );
+}
+
+#[test]
+fn combat_sim_spell_picker_filters_by_mode() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping combat_sim_spell_picker_filters_by_mode: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping combat_sim_spell_picker_filters_by_mode: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("sim-spell-picker");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = initial_project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.keys().next().cloned())
+        .expect("an NPC in test data");
+    let spells = initial_project.tables.get("spells").expect("spells table");
+    let heal_spells: BTreeSet<Key> = spells
+        .iter()
+        .filter(|(_, record)| {
+            SpellStats::from_record(&initial_project, None, record).skill_type == 0
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    let attack_spells: BTreeSet<Key> = spells
+        .iter()
+        .filter(|(_, record)| {
+            SpellStats::from_record(&initial_project, None, record).skill_type == 1
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    assert!(!heal_spells.is_empty(), "test data has heal spells");
+    assert!(!attack_spells.is_empty(), "test data has attack spells");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    select_doc_tab(&mut h, &doc, "Combat");
+    let _ = h.render();
+
+    // Heal mode lists only Heal (SkillType 0) spells.
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: doc.clone(),
+        row: crate::sim_panel::SimMode::Heal.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Pick {
+        owner: doc.clone(),
+        pick: FormulaPick::Spell,
+    }));
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Heal spell picker opens");
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("active picker session")
+        .to_vec();
+    let actual_heal: BTreeSet<Key> = entries
+        .iter()
+        .filter_map(|entry| entry.key.clone())
+        .collect();
+    assert_eq!(
+        actual_heal, heal_spells,
+        "Heal mode lists only Heal (SkillType 0) spells"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+
+    // Spell -> NPC mode lists only Attack (SkillType 1) spells.
+    h.send(Msg::Sim(SimMsg::Mode {
+        owner: doc.clone(),
+        row: crate::sim_panel::SimMode::SpellNpc.index(),
+    }));
+    h.send(Msg::Sim(SimMsg::Pick {
+        owner: doc.clone(),
+        pick: FormulaPick::Spell,
+    }));
+    assert!(h.ui()[pick].is_open(), "Spell -> NPC picker opens");
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("active picker session")
+        .to_vec();
+    let actual_attack: BTreeSet<Key> = entries
+        .iter()
+        .filter_map(|entry| entry.key.clone())
+        .collect();
+    assert_eq!(
+        actual_attack, attack_spells,
+        "Spell -> NPC mode lists only Attack (SkillType 1) spells"
     );
 }
 

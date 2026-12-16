@@ -1357,6 +1357,15 @@ impl App {
             FormulaPick::Spell => "spells",
             FormulaPick::Weapon | FormulaPick::Armor | FormulaPick::Slot(_) => "items",
         };
+        // Spells' `type` is enum SkillType: 0 Heal, 1 Attack, 2 Bard, 3 Discover
+        // (docs/fields.md:266). Only Heal and Attack are used by combat; the heal
+        // mode lists Heal spells and the attack/spell mode lists Attack spells
+        // (docs/combat.md §3.1).
+        let spell_type = match pick {
+            FormulaPick::Spell if panel.mode == SimMode::Heal => Some(0),
+            FormulaPick::Spell => Some(1),
+            _ => None,
+        };
         let Some(rect) = ui.widget_rect(button) else {
             return;
         };
@@ -1373,6 +1382,7 @@ impl App {
             owner.clone(),
             pick,
             table,
+            spell_type,
             current.as_ref(),
             anchor,
             None,

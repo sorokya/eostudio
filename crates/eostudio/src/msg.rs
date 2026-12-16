@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bevel::{DockPanelState, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size};
+use bevel::{
+    DockPanelState, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size, WidgetId,
+};
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::combat::EquipSlot;
 use eostudio_core::edit::{Command, FieldPath};
@@ -560,8 +562,8 @@ pub enum EditorMsg {
     TabSelected { doc: DocKey, index: usize },
     /// The record editor's root panel was laid out at this width.
     Resize { doc: DocKey, width: i32 },
-    /// Periodic focus poll for the description pane.
-    PollHelp,
+    /// The form focus moved to another widget (Tab, click, arrow key or accelerator).
+    FocusChanged { new: Option<WidgetId> },
 }
 
 /// Project tree events: filter edits, lazy expansion, opening and thumbnails.

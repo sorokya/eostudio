@@ -22,7 +22,7 @@ use std::rc::Rc;
 use bevel::{
     Align, Alignment, Anchors, Bevel, Button, Canvas, CheckBox, ColorRole, ComboBox, ComboStyle,
     Edit, Grid, GridColumn, GridEdit, GroupBox, Handle, Label, LinkLabel, PageControl, Panel,
-    Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget,
+    Point, Rect, ScrollBox, SpinEdit, TabSheet, TextColor, Ui, Widget, WidgetId,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
@@ -284,7 +284,9 @@ pub struct RecordEditor {
     pub pages: Handle<PageControl<Msg>>,
     pub header: Handle<Panel>,
     pub preview_host: Option<Handle<ScrollBox>>,
-    pub help_canvas: Handle<Canvas<Msg>>,
+    pub help_background: Handle<Canvas<Msg>>,
+    pub help_title_label: Handle<Label>,
+    pub help_body_label: Handle<Label>,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
     /// Field paths in the order their widgets were created (schema order, header first).
     pub field_order: Vec<FieldPath>,
@@ -478,14 +480,14 @@ fn compute_hint(kind: HintKind, value: Option<&Value>) -> Option<FieldHint> {
     }
 }
 
-fn binding_has_focus(ui: &Ui<Msg>, binding: &FieldBinding) -> bool {
+fn binding_id(binding: &FieldBinding) -> WidgetId {
     match binding {
-        FieldBinding::IntSpin { widget } => ui.has_focus(*widget),
-        FieldBinding::IntEdit { widget } => ui.has_focus(*widget),
-        FieldBinding::Str { widget } => ui.has_focus(*widget),
-        FieldBinding::Bool { widget } => ui.has_focus(*widget),
-        FieldBinding::Enum { widget, .. } => ui.has_focus(*widget),
-        FieldBinding::Ref { field } => ui.has_focus(field.focus),
+        FieldBinding::IntSpin { widget } => widget.id(),
+        FieldBinding::IntEdit { widget } => widget.id(),
+        FieldBinding::Str { widget } => widget.id(),
+        FieldBinding::Bool { widget } => widget.id(),
+        FieldBinding::Enum { widget, .. } => widget.id(),
+        FieldBinding::Ref { field } => field.focus.id(),
     }
 }
 
@@ -1353,11 +1355,36 @@ pub fn build_record_editor(
             .align(Align::Top)
             .bounds(0, 0, FALLBACK_WIDTH, 80),
     );
-    let help_canvas = ui.add(
+    let help_pane = ui.add(
         root,
-        Canvas::new()
+        Panel::new()
+            .bevel_outer(Bevel::None)
             .align(Align::Bottom)
             .bounds(0, 0, FALLBACK_WIDTH, HELP_PANE_HEIGHT),
+    );
+    let window_color = ui.scheme().window;
+    let help_background = ui.add(
+        help_pane,
+        Canvas::new()
+            .align(Align::Client)
+            .color(window_color)
+            .bounds(0, 0, FALLBACK_WIDTH, HELP_PANE_HEIGHT),
+    );
+    let help_title_label = ui.add(
+        help_pane,
+        Label::new("")
+            .bold(true)
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(10, 4, FALLBACK_WIDTH - 20, 15),
+    );
+    let help_body_label = ui.add(
+        help_pane,
+        Label::new("")
+            .auto_size(false)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(10, 19, FALLBACK_WIDTH - 20, HELP_PANE_HEIGHT - 20),
     );
     let identity = ui.add(
         header,
@@ -1407,7 +1434,9 @@ pub fn build_record_editor(
         pages,
         header,
         preview_host: None,
-        help_canvas,
+        help_background,
+        help_title_label,
+        help_body_label,
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
@@ -1867,7 +1896,7 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     if let Some(tab) = editor.tab_layouts.get(editor.active_tab) {
         editor.scroll = tab.scroll;
     }
-    draw_help(ui, editor);
+    update_help(ui, editor);
 }
 
 fn layout_tab(
@@ -2087,41 +2116,50 @@ fn layout_list_cell(
     cursor
 }
 
-fn draw_help(ui: &mut Ui<Msg>, editor: &RecordEditor) {
+fn update_help(ui: &mut Ui<Msg>, editor: &RecordEditor) {
     let width = editor.width.get().max(200);
     let title = editor.help_title.borrow().clone();
     let body = editor.help_body.borrow().clone();
+    let title_visible = !title.is_empty();
+    let label_width = (width - 20).max(80);
+    let body_y = if title_visible { 19 } else { 4 };
+    ui[editor.help_title_label].set_caption(title);
+    ui[editor.help_title_label].set_visible(title_visible);
+    ui[editor.help_title_label].set_bounds(10, 4, label_width, 15);
+    ui[editor.help_body_label].set_caption(body);
+    ui[editor.help_body_label].set_bounds(
+        10,
+        body_y,
+        label_width,
+        (HELP_PANE_HEIGHT - body_y - 1).max(1),
+    );
     let scheme = ui.scheme().clone();
-    let lines = wrap_lines(ui, &body, (width - 20).max(80), false);
-    let canvas = editor.help_canvas;
-    ui[canvas].draw(move |d| {
-        d.fill_rect(Rect::new(0, 0, width, HELP_PANE_HEIGHT), scheme.window);
+    let background = editor.help_background;
+    ui[background].draw(move |d| {
         d.line(Point::new(0, 0), Point::new(width, 0), scheme.button_shadow);
         d.line(
             Point::new(0, 1),
             Point::new(width, 1),
             scheme.button_highlight,
         );
-        let mut y = 4;
-        if !title.is_empty() {
-            d.bold_text(Point::new(10, y), &title, scheme.window_text);
-            y += 15;
-        }
-        for line in &lines {
-            if y + 10 > HELP_PANE_HEIGHT {
-                break;
-            }
-            d.text(Point::new(10, y), line, scheme.window_text);
-            y += 12;
-        }
     });
 }
 
 /// Updates the description pane from the focused widget or the active tab.
 pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project) {
+    let focused = ui.focused();
+    refresh_help_for_focus(ui, editor, focused);
+}
+
+/// Updates the description pane for the widget with focus, mapping its id to a field.
+pub fn refresh_help_for_focus(
+    ui: &mut Ui<Msg>,
+    editor: &RecordEditor,
+    focused_id: Option<WidgetId>,
+) {
     let mut focused: Option<(String, String)> = None;
     for (path, binding) in &editor.fields {
-        if binding_has_focus(ui, binding)
+        if focused_id == Some(binding_id(binding))
             && editor
                 .field_tabs
                 .get(path)
@@ -2134,7 +2172,7 @@ pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project)
     }
     if focused.is_none() {
         for grid in editor.grids.values() {
-            if grid.tab_index == editor.active_tab && ui.has_focus(grid.grid) {
+            if grid.tab_index == editor.active_tab && focused_id == Some(grid.grid.id()) {
                 let column = ui[grid.grid]
                     .selection()
                     .map(|((_, col), _)| col)
@@ -2167,7 +2205,7 @@ pub fn refresh_help(ui: &mut Ui<Msg>, editor: &RecordEditor, _project: &Project)
     };
     *editor.help_title.borrow_mut() = title;
     *editor.help_body.borrow_mut() = body;
-    draw_help(ui, editor);
+    update_help(ui, editor);
 }
 
 /// Selects a tab by index, showing it immediately and updating the help pane.
@@ -2612,6 +2650,7 @@ pub fn focus_first_field(ui: &mut Ui<Msg>, editor: &RecordEditor) -> bool {
                 None
             };
             focus_binding(ui, scroll, binding);
+            refresh_help_for_focus(ui, editor, ui.focused());
             return true;
         }
     }

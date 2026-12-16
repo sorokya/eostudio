@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use bevel::{
     Application, Bevel, CommandBarStyle, DockHost, DockLayout, DockPanel, Font, FormId, Handle,
     ListView, Memo, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
-    ScrollBox, StatusBar, TimerId, ToolBar, TreeView, Ui,
+    ScrollBox, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::index::{RefIndex, Source};
@@ -101,8 +101,6 @@ pub struct App {
     /// Debounce timer for simulator re-runs after editor field edits.
     pub(crate) sim_timer: Option<TimerId>,
     pub(crate) pending_sim_docs: Vec<DocKey>,
-    /// Polls the focused field to refresh the record editor's description pane.
-    pub(crate) help_timer: Option<TimerId>,
 }
 
 impl Application for App {
@@ -125,6 +123,7 @@ impl Application for App {
             .accelerators_first(true)
             .on_key(project_tree::form_key)
             .on_context_menu(project_tree::form_context_menu)
+            .on_focus_change(|_old, new| Msg::Editor(EditorMsg::FocusChanged { new }))
             .on_close(Msg::Menu(MenuMsg::Exit));
         let form_id = form.id();
         let toolbar = form.add(toolbar::build(images));
@@ -177,7 +176,6 @@ impl Application for App {
             sim_session: SimState::default(),
             sim_timer: None,
             pending_sim_docs: Vec::new(),
-            help_timer: None,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -330,7 +328,6 @@ impl App {
             }
             ui.remove_panel(document.panel);
         }
-        self.sync_help_timer(ui);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -848,7 +845,6 @@ impl App {
         };
         self.documents
             .push(Document::new(key.clone(), panel, editor, None, None));
-        self.sync_help_timer(ui);
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
         self.refresh_window_menu(ui);
@@ -867,6 +863,25 @@ impl App {
         ui.activate_panel(panel);
         self.focus_document(ui, key);
         self.refresh_commands(ui);
+    }
+
+    /// Updates the active record editor's help pane for `focused`, used by the form's
+    /// focus-change message and by programmatic focus paths.
+    fn refresh_help_after_focus(&self, ui: &mut Ui<Msg>, focused: Option<WidgetId>) {
+        let active = ui[self.dock].active_document_id().map(str::to_owned);
+        let Some(editor) = self
+            .documents
+            .iter()
+            .find(|document| {
+                document.editor.is_some()
+                    && (document.open && document.key.panel_id() == active.as_deref().unwrap_or("")
+                        || active.is_none())
+            })
+            .and_then(|document| document.editor.as_ref())
+        else {
+            return;
+        };
+        record_editor::refresh_help_for_focus(ui, editor, focused);
     }
 
     /// Focuses the first field of an open record document, so Tab and document shortcuts
@@ -905,7 +920,6 @@ impl App {
             }
             ui.remove_panel(document.panel);
         }
-        self.sync_help_timer(ui);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -931,33 +945,10 @@ impl App {
         for document in documents {
             ui.remove_panel(document.panel);
         }
-        if let Some(timer) = self.help_timer.take() {
-            ui.kill_timer(timer);
-        }
         if let Some(timer) = self.sim_timer.take() {
             ui.kill_timer(timer);
         }
         self.pending_sim_docs.clear();
-    }
-
-    fn sync_help_timer(&mut self, ui: &mut Ui<Msg>) {
-        let has_editor = self
-            .documents
-            .iter()
-            .any(|document| document.editor.is_some());
-        match (has_editor, self.help_timer) {
-            (true, None) => {
-                self.help_timer = Some(ui.set_timer(
-                    std::time::Duration::from_millis(120),
-                    Msg::Editor(EditorMsg::PollHelp),
-                ));
-            }
-            (false, Some(timer)) => {
-                ui.kill_timer(timer);
-                self.help_timer = None;
-            }
-            _ => {}
-        }
     }
 
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
@@ -1711,22 +1702,8 @@ impl App {
                     record_editor::layout_editor(ui, editor, width);
                 }
             }
-            EditorMsg::PollHelp => {
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let active = ui[self.dock].active_document_id().map(str::to_owned);
-                let Some(index) = self.documents.iter().position(|document| {
-                    document.editor.is_some()
-                        && (document.open
-                            && document.key.panel_id() == active.as_deref().unwrap_or("")
-                            || active.is_none())
-                }) else {
-                    return;
-                };
-                if let Some(editor) = self.documents[index].editor.as_ref() {
-                    record_editor::refresh_help(ui, editor, &open.project);
-                }
+            EditorMsg::FocusChanged { new } => {
+                self.refresh_help_after_focus(ui, new);
             }
             EditorMsg::OpenRef { doc, path } => {
                 let result = {
