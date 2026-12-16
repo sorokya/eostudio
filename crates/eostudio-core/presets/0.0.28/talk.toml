@@ -41,6 +41,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+roles = ["talk_rate"]
 label = "Talk rate"
 unit = "%"
 group = "General"

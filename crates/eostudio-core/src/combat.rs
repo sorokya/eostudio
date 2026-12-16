@@ -17,7 +17,7 @@ use crate::formulas::{FormulaField, Formulas, StatField};
 use crate::keys::Key;
 use crate::project::Project;
 use crate::record::{Record, Value};
-use crate::schema::Schema;
+use crate::schema::{Role, Schema, Stat};
 
 /// Character base/adjusted stats in the six stats.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -300,12 +300,12 @@ impl ItemStats {
             evade: record_int(record, "evade"),
             armor: record_int(record, "armor"),
             stats: Stats::new(
-                record_int(record, "str"),
-                record_int(record, "intl"),
-                record_int(record, "wis"),
-                record_int(record, "agi"),
-                record_int(record, "con"),
-                record_int(record, "cha"),
+                record_stat(project, "items", record, Stat::Str),
+                record_stat(project, "items", record, Stat::Intl),
+                record_stat(project, "items", record, Stat::Wis),
+                record_stat(project, "items", record, Stat::Agi),
+                record_stat(project, "items", record, Stat::Con),
+                record_stat(project, "items", record, Stat::Cha),
             ),
             element: enum_int("element", "Element"),
             element_damage: record_int(record, "element_damage"),
@@ -476,19 +476,20 @@ pub struct ClassInfo {
 
 impl ClassInfo {
     pub fn from_record(project: &Project, key: Option<Key>, record: &Record) -> Self {
-        let _ = project;
         Self {
             key,
             name: record_string(record, "name"),
             parent_type: record_int(record, "parent_type"),
             stat_group: record_int(record, "stat_group"),
+            // Stats are read through the schema's `stats.*` roles so renamed
+            // or extended schemas keep working; extra schema fields are ignored.
             stats: Stats::new(
-                record_int(record, "str"),
-                record_int(record, "intl"),
-                record_int(record, "wis"),
-                record_int(record, "agi"),
-                record_int(record, "con"),
-                record_int(record, "cha"),
+                record_stat(project, "classes", record, Stat::Str),
+                record_stat(project, "classes", record, Stat::Intl),
+                record_stat(project, "classes", record, Stat::Wis),
+                record_stat(project, "classes", record, Stat::Agi),
+                record_stat(project, "classes", record, Stat::Con),
+                record_stat(project, "classes", record, Stat::Cha),
             ),
         }
     }
@@ -1730,6 +1731,23 @@ fn record_int(record: &Record, field: &str) -> i32 {
         Some(Value::Bool(flag)) => i32::from(*flag),
         _ => 0,
     }
+}
+
+/// Reads one of the six character stats from the schema field carrying the
+/// matching `stats.*` role. Fields without that role (including schema extras)
+/// are ignored, and a custom schema may rename the field while keeping its role.
+fn record_stat(project: &Project, table: &str, record: &Record, stat: Stat) -> i32 {
+    let Some(schema) = project.schema(table) else {
+        return 0;
+    };
+    let Some(field) = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Stat(stat)))
+    else {
+        return 0;
+    };
+    record_int(record, &field.name)
 }
 
 fn record_string(record: &Record, field: &str) -> String {

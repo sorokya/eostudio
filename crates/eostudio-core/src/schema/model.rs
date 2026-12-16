@@ -570,6 +570,12 @@ pub enum Role {
     Id,
     /// A drop chance in 1/64000 units (`Npcvalues.cpp:254-280`).
     DropRate,
+    /// An NPC talk-line chance percentage (0-100).
+    TalkRate,
+    /// The amount/quantity column of a list-of-structs row.
+    Amount,
+    /// A class's combat stat group selector.
+    StatGroup,
     Stat(Stat),
 }
 
@@ -631,6 +637,9 @@ pub const ROLE_NAMES: &[&str] = &[
     "owner",
     "id",
     "drop_rate",
+    "talk_rate",
+    "amount",
+    "stat_group",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -657,6 +666,9 @@ impl Role {
             "owner" => Some(Self::Owner),
             "id" => Some(Self::Id),
             "drop_rate" => Some(Self::DropRate),
+            "talk_rate" => Some(Self::TalkRate),
+            "amount" => Some(Self::Amount),
+            "stat_group" => Some(Self::StatGroup),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -703,6 +715,9 @@ impl fmt::Display for Role {
             Self::Owner => f.write_str("owner"),
             Self::Id => f.write_str("id"),
             Self::DropRate => f.write_str("drop_rate"),
+            Self::TalkRate => f.write_str("talk_rate"),
+            Self::Amount => f.write_str("amount"),
+            Self::StatGroup => f.write_str("stat_group"),
             Self::Stat(stat) => write!(f, "stats.{}", stat.as_str()),
         }
     }
@@ -814,6 +829,11 @@ pub struct EditorHints {
     pub widget: Option<String>,
     /// Labels for an int field with `widget = "choice"`; label index equals value.
     pub labels: Vec<String>,
+    /// Optional shorter caption for a table column (falls back to `label`).
+    pub short_label: Option<String>,
+    /// Struct fields shown as the table columns of a `widget = "master_detail"`
+    /// list, in order. Empty means every visible struct field.
+    pub columns: Vec<String>,
     /// Optional condition on another field of the record. When it does not
     /// match, the field is disabled in the editor and its value is kept.
     pub applies: Option<Condition>,
@@ -844,6 +864,12 @@ pub struct GroupHints {
     pub help: Option<String>,
     /// Optional condition limiting the whole section to some records.
     pub applies: Option<Condition>,
+    /// Title of the detail form for a `widget = "master_detail"` list in this
+    /// group; falls back to the list field's `label`.
+    pub detail_label: Option<String>,
+    /// Inline help above the detail form of a `widget = "master_detail"` list in
+    /// this group; falls back to the list field's `help`.
+    pub detail_help: Option<String>,
 }
 
 impl GroupHints {

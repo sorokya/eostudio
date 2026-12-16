@@ -2004,7 +2004,12 @@ impl App {
                     None => status::set_message(ui, self.status, "No map is set"),
                 }
             }
-            EditorMsg::OpenSkillRequirements { doc, row } => {
+            EditorMsg::OpenRefList {
+                doc,
+                list_path,
+                field_name,
+                row,
+            } => {
                 let service = self.ref_ui.service();
                 let owner = self.form;
                 let Some(open) = self.open.as_ref() else {
@@ -2020,29 +2025,27 @@ impl App {
                 };
                 let row = if row == usize::MAX {
                     editor
-                        .skill_master
-                        .as_ref()
-                        .map_or(usize::MAX, |sm| sm.selected_row.get())
+                        .master_details
+                        .get(&list_path)
+                        .map_or(usize::MAX, |detail| detail.selected_row.get())
                 } else {
                     row
                 };
-                if !crate::editor::skill_master::open_requirements_modal(
+                if !record_editor::open_ref_list_modal(
                     ui,
                     owner,
                     editor,
                     &open.project,
                     service,
                     &doc,
+                    &list_path,
+                    &field_name,
                     row,
                 ) {
-                    status::set_message(
-                        ui,
-                        self.status,
-                        "The required-spells dialog is already open",
-                    );
+                    status::set_message(ui, self.status, "The slot dialog is already open");
                 }
             }
-            EditorMsg::SkillRequirementPick { doc, slot } => {
+            EditorMsg::RefListSlotPick { doc, slot } => {
                 let service = self.ref_ui.service();
                 if let Some(editor) = self
                     .documents
@@ -2050,10 +2053,10 @@ impl App {
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_mut())
                 {
-                    crate::editor::skill_master::open_modal_pick(ui, editor, service, slot);
+                    record_editor::open_ref_list_pick(ui, editor, service, slot);
                 }
             }
-            EditorMsg::SkillRequirementPicked { doc, index } => {
+            EditorMsg::RefListSlotPicked { doc, index } => {
                 let service = self.ref_ui.service();
                 if let Some(editor) = self
                     .documents
@@ -2061,21 +2064,21 @@ impl App {
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_mut())
                 {
-                    crate::editor::skill_master::pick_modal_slot(ui, editor, service, index);
+                    record_editor::pick_ref_list_slot(ui, editor, service, index);
                 }
             }
-            EditorMsg::SkillRequirementPickCancelled { doc } => {
+            EditorMsg::RefListSlotPickCancelled { doc } => {
                 if let Some(editor) = self
                     .documents
                     .iter()
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_ref())
                 {
-                    crate::editor::skill_master::cancel_modal_pick(ui, editor);
+                    record_editor::cancel_ref_list_pick(ui, editor);
                 }
             }
-            EditorMsg::SkillRequirementsResult { doc, row, result } => {
-                let command = {
+            EditorMsg::RefListResult { doc, result } => {
+                let outcome = {
                     let Some(open) = self.open.as_ref() else {
                         return;
                     };
@@ -2087,19 +2090,13 @@ impl App {
                     else {
                         return;
                     };
-                    crate::editor::skill_master::finish_requirements_modal(
-                        ui,
-                        editor,
-                        &open.project,
-                        row,
-                        result,
-                    )
+                    record_editor::finish_ref_list_modal(ui, editor, &open.project, result)
                 };
-                if let Some(command) = command {
+                if let Some((command, list_path)) = outcome {
                     match self.execute_command(ui, &doc, command, false) {
                         Ok(()) => {
                             self.refresh_fields_for_doc(ui, &doc);
-                            self.refresh_grid_for_doc(ui, &doc, &FieldPath::new("skills"));
+                            self.refresh_grid_for_doc(ui, &doc, &list_path);
                         }
                         Err(message) => status::set_message(ui, self.status, message),
                     }

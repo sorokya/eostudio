@@ -107,6 +107,12 @@ fn write_group_hints(out: &mut String, hints: &GroupHints) {
     if let Some(applies) = &hints.applies {
         key_value(out, "applies", &condition_inline(applies));
     }
+    if let Some(label) = &hints.detail_label {
+        key_value(out, "detail_label", &string(label));
+    }
+    if let Some(help) = &hints.detail_help {
+        key_value(out, "detail_help", &string(help));
+    }
 }
 
 fn write_layout(out: &mut String, format: &str, layout: &Layout) {
@@ -264,6 +270,13 @@ fn field_pairs(field: &Field) -> Vec<(String, String)> {
     }
     if hints.tooltip {
         pairs.push(("tooltip".to_owned(), "true".to_owned()));
+    }
+    if let Some(short_label) = &hints.short_label {
+        pairs.push(("short_label".to_owned(), string(short_label)));
+    }
+    if !hints.columns.is_empty() {
+        let columns: Vec<String> = hints.columns.iter().map(|column| string(column)).collect();
+        pairs.push(("columns".to_owned(), format!("[{}]", columns.join(", "))));
     }
     if let Some(applies) = &hints.applies {
         pairs.push(("applies".to_owned(), condition_inline(applies)));

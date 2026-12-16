@@ -42,6 +42,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+roles = ["stat_group"]
 label = "Stat group"
 group = "General"
 tab = "General"

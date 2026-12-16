@@ -1082,6 +1082,8 @@ pub fn refresh_sim_panel(ui: &mut Ui<Msg>, panel: &mut SimPanel, project: &Proje
     ui[panel.class_button].set_caption(format!("Class: {class_name}"));
 
     if panel.auto_stats {
+        // Class stats come from the schema's `stats.*` roles (ClassInfo::from_record),
+        // so extra schema fields are ignored here.
         let class = class_info.unwrap_or_default();
         panel.base_stats = auto_base_stats(panel.level, &class);
     }

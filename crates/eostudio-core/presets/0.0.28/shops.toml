@@ -118,7 +118,7 @@ of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Crafted item", help = "Item produced by this recipe; one item is given per craft.", order = 1 },
   { name = "ingredients", type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", help = "Four ingredient slots. A slot with item 0 or amount 0 is ignored; all active ingredients are consumed to make one result, and at least one active ingredient is required.", of = { type = "struct", fields = [
     { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Ingredient", help = "Item required by this ingredient slot; 0 means the slot is empty.", order = 1 },
-    { name = "amount", type = "int", min = 0, max = 252, default = 0, label = "Amount", help = "Number of this ingredient consumed per craft; 0 means the slot is empty. Typical 1-10.", order = 2 },
+    { name = "amount", type = "int", min = 0, max = 252, default = 0, roles = ["amount"], label = "Amount", help = "Number of this ingredient consumed per craft; 0 means the slot is empty. Typical 1-10.", order = 2 },
   ] } },
 ] }
 [layouts.vanilla.header]

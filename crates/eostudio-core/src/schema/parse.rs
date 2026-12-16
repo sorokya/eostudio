@@ -54,6 +54,10 @@ struct RawGroup {
     help: Option<Spanned<String>>,
     #[serde(default)]
     applies: Option<Spanned<RawCondition>>,
+    #[serde(default)]
+    detail_label: Option<Spanned<String>>,
+    #[serde(default)]
+    detail_help: Option<Spanned<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -209,6 +213,10 @@ struct RawField {
     widget: Option<Spanned<String>>,
     #[serde(default)]
     labels: Vec<Spanned<String>>,
+    #[serde(default)]
+    short_label: Option<Spanned<String>>,
+    #[serde(default)]
+    columns: Vec<Spanned<String>>,
     #[serde(default)]
     applies: Option<Spanned<RawCondition>>,
     #[serde(default)]
@@ -820,6 +828,14 @@ impl<'a> Validator<'a> {
                 GroupHints {
                     help: raw_group.help.as_ref().map(|help| help.get_ref().clone()),
                     applies,
+                    detail_label: raw_group
+                        .detail_label
+                        .as_ref()
+                        .map(|label| label.get_ref().clone()),
+                    detail_help: raw_group
+                        .detail_help
+                        .as_ref()
+                        .map(|help| help.get_ref().clone()),
                 },
             );
         }
@@ -1012,6 +1028,15 @@ impl<'a> Validator<'a> {
                     widget: raw.widget.as_ref().map(|value| value.get_ref().clone()),
                     labels: raw
                         .labels
+                        .iter()
+                        .map(|value| value.get_ref().clone())
+                        .collect(),
+                    short_label: raw
+                        .short_label
+                        .as_ref()
+                        .map(|value| value.get_ref().clone()),
+                    columns: raw
+                        .columns
                         .iter()
                         .map(|value| value.get_ref().clone())
                         .collect(),

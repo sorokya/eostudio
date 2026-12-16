@@ -186,7 +186,7 @@ impl RefField {
 }
 
 /// Builds the widgets for one `ref` schema field inside `group`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub fn build_ref_field(
     ui: &mut Ui<Msg>,
     group: Handle<bevel::GroupBox>,
@@ -1103,7 +1103,7 @@ pub fn apply_thumb_ready(
         }
         record::apply_grid_thumb_ready(ui, editor, key, image);
         record::apply_references_thumb_ready(ui, editor, key, image);
-        crate::editor::skill_master::apply_thumb_ready(ui, editor, key, image);
+        record::apply_master_detail_thumb_ready(ui, editor, key, image);
     }
     picker.apply_thumb_ready(ui, key, image);
 }

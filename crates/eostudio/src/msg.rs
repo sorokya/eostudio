@@ -602,20 +602,21 @@ pub enum EditorMsg {
         x_path: FieldPath,
         y_path: FieldPath,
     },
-    /// Open the required-spells modal for a skill master row.
-    OpenSkillRequirements { doc: DocKey, row: usize },
-    /// Open the modal's spell picker for one of the four slots.
-    SkillRequirementPick { doc: DocKey, slot: usize },
-    /// A spell row was picked in the modal picker.
-    SkillRequirementPicked { doc: DocKey, index: usize },
-    /// The modal picker was dismissed.
-    SkillRequirementPickCancelled { doc: DocKey },
-    /// The required-spells modal closed with OK or Cancel.
-    SkillRequirementsResult {
+    /// Open the generic fixed-reference-list modal for a master-detail row.
+    OpenRefList {
         doc: DocKey,
+        list_path: FieldPath,
+        field_name: String,
         row: usize,
-        result: ModalResult,
     },
+    /// Open the modal's reference picker for one slot.
+    RefListSlotPick { doc: DocKey, slot: usize },
+    /// A reference row was picked in the modal picker.
+    RefListSlotPicked { doc: DocKey, index: usize },
+    /// The modal picker was dismissed.
+    RefListSlotPickCancelled { doc: DocKey },
+    /// The fixed-reference-list modal closed with OK or Cancel.
+    RefListResult { doc: DocKey, result: ModalResult },
 }
 
 /// Project tree events: filter edits, lazy expansion, opening and thumbnails.
