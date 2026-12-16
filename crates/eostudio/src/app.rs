@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 use bevel::{
     Application, CommandBarStyle, DockHost, DockLayout, DockPanel, Font, FormId, Handle, ListView,
-    Memo, MessageButtons, MessageIcon, ModalResult, ScrollBars, ScrollBox, StatusBar, ToolBar,
-    TreeView, Ui,
+    Memo, MessageButtons, MessageIcon, ModalResult, PickList, ScrollBars, ScrollBox, StatusBar,
+    ToolBar, TreeView, Ui,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::index::{RefIndex, Source};
@@ -81,6 +81,9 @@ pub struct App {
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
+    /// Reusable chooser for a tile with several stacked spawns/items.
+    pub(crate) map_pick: Handle<PickList<Msg>>,
+    pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
 }
 
 impl Application for App {
@@ -115,6 +118,7 @@ impl Application for App {
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
         let goto_pick = form.add(goto::build_pick_list());
         let goto_state = goto::GotoState::new(goto_pick);
+        let map_pick = form.add(map_doc::activation_picker());
 
         let mut app = App {
             form: form_id,
@@ -143,6 +147,8 @@ impl Application for App {
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
             pending_close: None,
+            map_pick,
+            map_pick_targets: Vec::new(),
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -423,7 +429,71 @@ impl App {
                 self.persist_layout(ui);
             }
             ViewMsg::ResetLayout => self.reset_layout(ui),
+            ViewMsg::MapZoomIn
+            | ViewMsg::MapZoomOut
+            | ViewMsg::MapZoomActual
+            | ViewMsg::ToggleMapGrid
+            | ViewMsg::ToggleMapSpecs => self.handle_map_view(ui, message),
         }
+    }
+
+    fn handle_map_view(&mut self, ui: &mut Ui<Msg>, action: ViewMsg) {
+        let Some(active) = ui[self.dock].active_document_id().map(str::to_owned) else {
+            status::set_message(ui, self.status, "No active map document");
+            return;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.open && document.key.panel_id() == active)
+        else {
+            return;
+        };
+        let map_key = match &self.documents[index].key {
+            DocKey::Map(key) => key.clone(),
+            _ => {
+                status::set_message(ui, self.status, "The active document is not a map");
+                return;
+            }
+        };
+        {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(source) = self.bitmaps.as_ref() else {
+                return;
+            };
+            let Some(map) = open.project.maps.get(&map_key) else {
+                return;
+            };
+            let Some(document) = self.documents.get_mut(index) else {
+                return;
+            };
+            let Some(state) = document.map.as_mut() else {
+                return;
+            };
+            match action {
+                ViewMsg::MapZoomIn => {
+                    map_doc::zoom_in(ui, state, map, &open.project, source);
+                }
+                ViewMsg::MapZoomOut => {
+                    map_doc::zoom_out(ui, state, map, &open.project, source);
+                }
+                ViewMsg::MapZoomActual => {
+                    map_doc::zoom_actual(ui, state, map, &open.project, source);
+                }
+                ViewMsg::ToggleMapGrid => {
+                    let visible = !state.show_iso_grid;
+                    map_doc::set_iso_grid(ui, state, map, &open.project, source, visible);
+                }
+                ViewMsg::ToggleMapSpecs => {
+                    let visible = !state.show_specs;
+                    map_doc::set_specs(ui, state, map, &open.project, source, visible);
+                }
+                _ => {}
+            }
+        }
+        self.refresh_commands(ui);
     }
 
     fn handle_help(&mut self, ui: &mut Ui<Msg>, message: HelpMsg) {
@@ -1451,7 +1521,7 @@ impl App {
                 if tile.is_some() {
                     map_doc::center_on(ui, map_doc, map, &open.project, source, tile);
                 } else {
-                    map_doc::refresh_hover(ui, map_doc, map, &open.project);
+                    map_doc::refresh_hover(ui, map_doc, map, &open.project, source);
                 }
             }
             self.focus_document(ui, &doc_key);
@@ -1490,27 +1560,68 @@ impl App {
     }
 
     fn activate_map_tile(&mut self, ui: &mut Ui<Msg>, from_key: &Key, tile: (i32, i32)) {
-        let target = {
+        let entries = {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
             let Some(map) = open.project.maps.get(from_key) else {
                 return;
             };
-            map_doc::activation_at(&open.project, map, tile)
+            map_doc::activation_entries(&open.project, map, tile)
         };
+        if entries.is_empty() {
+            return;
+        }
+        if entries.len() == 1 {
+            self.open_tile_target(ui, &entries[0].target);
+            return;
+        }
+        let doc_key = DocKey::Map(from_key.clone());
+        let viewport = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc_key)
+            .and_then(|document| document.map.as_ref())
+            .map(|map| map.viewport);
+        let Some(viewport) = viewport else {
+            return;
+        };
+        self.map_pick_targets = entries.iter().map(|entry| entry.target.clone()).collect();
+        map_doc::open_activation_picker(ui, self.map_pick, viewport, &entries);
+    }
+
+    fn open_tile_target(&mut self, ui: &mut Ui<Msg>, target: &map_doc::TileTarget) {
         match target {
-            Some(map_doc::TileTarget::Map { key, tile }) => {
-                self.open_map_at(ui, &key, Some(tile));
+            map_doc::TileTarget::Map { key, tile } => {
+                self.open_map_at(ui, key, Some(*tile));
             }
-            Some(map_doc::TileTarget::Npc(key)) => {
-                self.open_record_ref(ui, "npcs", &key);
+            map_doc::TileTarget::Npc(key) => {
+                self.open_record_ref(ui, "npcs", key);
             }
-            None => {}
+            map_doc::TileTarget::Item(key) => {
+                self.open_record_ref(ui, "items", key);
+            }
         }
     }
 
     fn handle_map_message(&mut self, ui: &mut Ui<Msg>, message: MapMsg) {
+        match message {
+            MapMsg::PickActivation(row) => {
+                let target = self.map_pick_targets.get(row).cloned();
+                self.map_pick_targets.clear();
+                ui.close_pick_list(self.map_pick);
+                if let Some(target) = target {
+                    self.open_tile_target(ui, &target);
+                }
+                return;
+            }
+            MapMsg::PickCancel => {
+                self.map_pick_targets.clear();
+                ui.close_pick_list(self.map_pick);
+                return;
+            }
+            _ => {}
+        }
         let doc = match &message {
             MapMsg::Mouse { doc, .. }
             | MapMsg::Key { doc, .. }
@@ -1519,8 +1630,15 @@ impl App {
             | MapMsg::ToggleLayer { doc, .. }
             | MapMsg::ToggleOverlays { doc, .. }
             | MapMsg::ToggleAnimate { doc, .. }
+            | MapMsg::ToggleGrid { doc, .. }
+            | MapMsg::ToggleSpecs { doc, .. }
             | MapMsg::SetZoom { doc, .. }
+            | MapMsg::ZoomIn { doc, .. }
+            | MapMsg::ZoomOut { doc, .. }
+            | MapMsg::ZoomActual { doc, .. }
+            | MapMsg::CenterOn { doc, .. }
             | MapMsg::HighlightExpired { doc, .. } => doc.clone(),
+            MapMsg::PickActivation(_) | MapMsg::PickCancel => return,
         };
         let Some(index) = self
             .documents
@@ -1534,6 +1652,7 @@ impl App {
             _ => return,
         };
         let activation = match message {
+            MapMsg::PickActivation(_) | MapMsg::PickCancel => return,
             MapMsg::Mouse { event, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -1684,6 +1803,120 @@ impl App {
                 map_doc::set_zoom(ui, state, map, &open.project, source, zoom);
                 None
             }
+            MapMsg::ZoomIn { .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::zoom_in(ui, state, map, &open.project, source);
+                None
+            }
+            MapMsg::ZoomOut { .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::zoom_out(ui, state, map, &open.project, source);
+                None
+            }
+            MapMsg::ZoomActual { .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::zoom_actual(ui, state, map, &open.project, source);
+                None
+            }
+            MapMsg::ToggleGrid { visible, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_iso_grid(ui, state, map, &open.project, source, visible);
+                None
+            }
+            MapMsg::ToggleSpecs { visible, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::set_specs(ui, state, map, &open.project, source, visible);
+                None
+            }
+            MapMsg::CenterOn { tile, .. } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&map_key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(state) = document.map.as_mut() else {
+                    return;
+                };
+                map_doc::center_on(ui, state, map, &open.project, source, tile);
+                None
+            }
             MapMsg::HighlightExpired { token, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -1707,6 +1940,7 @@ impl App {
         if let Some(tile) = activation {
             self.activate_map_tile(ui, &map_key, tile);
         }
+        self.refresh_commands(ui);
     }
 
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
@@ -1818,16 +2052,21 @@ impl App {
         menus::set_project_commands(ui, self.form, has_project);
         toolbar::set_enabled(ui, self.toolbar, has_project);
         let active = ui[self.dock].active_document_id().map(str::to_owned);
-        let (can_undo, can_redo) = active
-            .as_deref()
-            .and_then(|id| {
-                self.documents
-                    .iter()
-                    .find(|document| document.open && document.key.panel_id() == id)
-            })
+        let active_document = active.as_deref().and_then(|id| {
+            self.documents
+                .iter()
+                .find(|document| document.open && document.key.panel_id() == id)
+        });
+        let (can_undo, can_redo) = active_document
             .map(|document| (document.undo.can_undo(), document.undo.can_redo()))
             .unwrap_or((false, false));
         menus::set_edit_commands(ui, self.form, can_undo, can_redo);
+        let map_state = active_document
+            .and_then(|document| document.map.as_ref())
+            .map(|map| (map.show_iso_grid, map.show_specs));
+        menus::set_map_commands(ui, self.form, map_state.is_some());
+        let (grid, specs) = map_state.unwrap_or((false, false));
+        menus::set_map_view_checks(ui, self.form, grid, specs);
     }
 
     fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {

@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 
 use eostudio_core::project::Fs;
 use eostudio_egf::png::decode_png;
-use eostudio_render::map::EDITOR_MARKER_GFX;
+use eostudio_render::map::{EDITOR_MARKER_GFX, SPEC_MARKER_BASE, STACK_BADGE_BASE, spec_style};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
 
 /// Default decoded-image cache budget in bytes (128 MiB of RGBA pixels).
@@ -54,6 +54,16 @@ pub fn synthetic_bitmap(r: BitmapRef) -> Option<Arc<Rgba8>> {
             }
             if let Some(highlight) = highlight_art() {
                 map.insert(HIGHLIGHT_MARKER, Arc::new(highlight));
+            }
+            // Tile-spec overlay diamonds (stored spec values 0..=36, plus a
+            // little headroom for unknown values).
+            for spec in 0..=40i32 {
+                let id = SPEC_MARKER_BASE + spec as u32;
+                map.insert(id, Arc::new(spec_art(spec)));
+            }
+            // Stack count badges (7..=999; below the threshold none is drawn).
+            for count in 7..=999u32 {
+                map.insert(STACK_BADGE_BASE + count, Arc::new(badge_art(count)));
             }
             map
         })
@@ -164,6 +174,228 @@ fn marker_art(id: u32) -> Option<Rgba8> {
         _ => {}
     }
     Some(image)
+}
+
+/// 5x7 bitmap font rows for the uppercase letters, digits and symbols used by
+/// the specs glyphs and count badges.
+fn glyph_rows(ch: char) -> [&'static str; 7] {
+    match ch.to_ascii_uppercase() {
+        '0' => [
+            "01110", "10001", "10011", "10101", "11001", "10001", "01110",
+        ],
+        '1' => [
+            "00100", "01100", "00100", "00100", "00100", "00100", "01110",
+        ],
+        '2' => [
+            "01110", "10001", "00001", "00010", "00100", "01000", "11111",
+        ],
+        '3' => [
+            "11110", "00001", "00001", "01110", "00001", "00001", "11110",
+        ],
+        '4' => [
+            "00010", "00110", "01010", "10010", "11111", "00010", "00010",
+        ],
+        '5' => [
+            "11111", "10000", "11110", "00001", "00001", "10001", "01110",
+        ],
+        '6' => [
+            "00110", "01000", "10000", "11110", "10001", "10001", "01110",
+        ],
+        '7' => [
+            "11111", "00001", "00010", "00100", "01000", "01000", "01000",
+        ],
+        '8' => [
+            "01110", "10001", "10001", "01110", "10001", "10001", "01110",
+        ],
+        '9' => [
+            "01110", "10001", "10001", "01111", "00001", "00010", "01100",
+        ],
+        'A' => [
+            "01110", "10001", "10001", "11111", "10001", "10001", "10001",
+        ],
+        'B' => [
+            "11110", "10001", "10001", "11110", "10001", "10001", "11110",
+        ],
+        'C' => [
+            "01110", "10001", "10000", "10000", "10000", "10001", "01110",
+        ],
+        'D' => [
+            "11110", "10001", "10001", "10001", "10001", "10001", "11110",
+        ],
+        'E' => [
+            "11111", "10000", "10000", "11110", "10000", "10000", "11111",
+        ],
+        'F' => [
+            "11111", "10000", "10000", "11110", "10000", "10000", "10000",
+        ],
+        'G' => [
+            "01110", "10001", "10000", "10111", "10001", "10001", "01110",
+        ],
+        'H' => [
+            "10001", "10001", "10001", "11111", "10001", "10001", "10001",
+        ],
+        'I' => [
+            "01110", "00100", "00100", "00100", "00100", "00100", "01110",
+        ],
+        'J' => [
+            "00111", "00010", "00010", "00010", "00010", "10010", "01100",
+        ],
+        'K' => [
+            "10001", "10010", "10100", "11000", "10100", "10010", "10001",
+        ],
+        'L' => [
+            "10000", "10000", "10000", "10000", "10000", "10000", "11111",
+        ],
+        'M' => [
+            "10001", "11011", "10101", "10101", "10001", "10001", "10001",
+        ],
+        'N' => [
+            "10001", "11001", "10101", "10011", "10001", "10001", "10001",
+        ],
+        'O' => [
+            "01110", "10001", "10001", "10001", "10001", "10001", "01110",
+        ],
+        'P' => [
+            "11110", "10001", "10001", "11110", "10000", "10000", "10000",
+        ],
+        'Q' => [
+            "01110", "10001", "10001", "10001", "10101", "10010", "01101",
+        ],
+        'R' => [
+            "11110", "10001", "10001", "11110", "10100", "10010", "10001",
+        ],
+        'S' => [
+            "01111", "10000", "10000", "01110", "00001", "00001", "11110",
+        ],
+        'T' => [
+            "11111", "00100", "00100", "00100", "00100", "00100", "00100",
+        ],
+        'U' => [
+            "10001", "10001", "10001", "10001", "10001", "10001", "01110",
+        ],
+        'V' => [
+            "10001", "10001", "10001", "10001", "10001", "01010", "00100",
+        ],
+        'W' => [
+            "10001", "10001", "10001", "10101", "10101", "11011", "10001",
+        ],
+        'X' => [
+            "10001", "10001", "01010", "00100", "01010", "10001", "10001",
+        ],
+        'Y' => [
+            "10001", "10001", "01010", "00100", "00100", "00100", "00100",
+        ],
+        'Z' => [
+            "11111", "00001", "00010", "00100", "01000", "10000", "11111",
+        ],
+        '#' => [
+            "01010", "01010", "11111", "01010", "11111", "01010", "01010",
+        ],
+        '?' => [
+            "01110", "10001", "00001", "00010", "00100", "00000", "00100",
+        ],
+        '!' => [
+            "00100", "00100", "00100", "00100", "00100", "00000", "00100",
+        ],
+        '^' => [
+            "00100", "01110", "10101", "00100", "00100", "00100", "00100",
+        ],
+        '~' => [
+            "00000", "00000", "01000", "10101", "00010", "00000", "00000",
+        ],
+        _ => [
+            "00000", "00000", "00000", "00000", "00000", "00000", "00000",
+        ],
+    }
+}
+
+fn draw_glyph(image: &mut Rgba8, ch: char, center_x: i32, center_y: i32, color: [u8; 4]) {
+    let rows = glyph_rows(ch);
+    let left = center_x - 2;
+    let top = center_y - 3;
+    for (row_index, row) in rows.iter().enumerate() {
+        for (col_index, bit) in row.bytes().enumerate() {
+            if bit != b'1' {
+                continue;
+            }
+            let x = left + col_index as i32;
+            let y = top + row_index as i32;
+            if x >= 0 && y >= 0 && (x as u32) < image.width && (y as u32) < image.height {
+                image.set_pixel(x as u32, y as u32, color);
+            }
+        }
+    }
+}
+
+fn spec_art(spec: i32) -> Rgba8 {
+    let style = spec_style(spec);
+    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
+    let fill = style.color;
+    let border = [
+        fill[0].saturating_add(48),
+        fill[1].saturating_add(48),
+        fill[2].saturating_add(48),
+    ];
+    let inner = [
+        fill[0].saturating_sub(22),
+        fill[1].saturating_sub(22),
+        fill[2].saturating_sub(22),
+    ];
+    for y in 0..32i32 {
+        for x in 0..64i32 {
+            let dx = ((2 * x + 1) - 64).abs();
+            let dy = ((2 * y + 1) - 32).abs();
+            let metric = dx + 2 * dy;
+            if metric > 64 {
+                continue;
+            }
+            let color = if metric >= 56 {
+                border
+            } else if metric >= 52 {
+                inner
+            } else {
+                fill
+            };
+            image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
+        }
+    }
+    // Small white glyph with a dark shadow for contrast on any spec colour.
+    draw_glyph(&mut image, style.glyph, 33, 17, [15, 15, 20, 255]);
+    draw_glyph(&mut image, style.glyph, 32, 16, [255, 255, 255, 255]);
+    image
+}
+
+fn badge_art(count: u32) -> Rgba8 {
+    let mut image = Rgba8::filled(22, 14, [0, 0, 0, 255]);
+    for y in 0..14i32 {
+        for x in 0..22i32 {
+            let corner = !(1..21).contains(&x) && !(1..13).contains(&y);
+            if corner {
+                continue;
+            }
+            let border = !(2..20).contains(&x) || !(1..13).contains(&y);
+            let color = if border {
+                [255, 232, 176, 255]
+            } else {
+                [188, 54, 46, 255]
+            };
+            image.set_pixel(x as u32, y as u32, color);
+        }
+    }
+    let text = count.to_string();
+    let chars: Vec<char> = text.chars().take(3).collect();
+    let width = (chars.len() as i32 * 6 - 1).max(0);
+    let left = (22 - width) / 2;
+    for (index, ch) in chars.iter().enumerate() {
+        draw_glyph(
+            &mut image,
+            *ch,
+            left + 2 + index as i32 * 6,
+            7,
+            [255, 255, 255, 255],
+        );
+    }
+    image
 }
 
 fn highlight_art() -> Option<Rgba8> {
@@ -542,8 +774,18 @@ mod tests {
         let highlight = synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, HIGHLIGHT_MARKER))
             .expect("highlight bitmap");
         assert_eq!((highlight.width, highlight.height), (64, 32));
-        // Synthetic black background is keyed; marker art is not all black.
-        assert!(synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, 1234)).is_none());
+        let spec =
+            synthetic_bitmap(eostudio_render::map::spec_marker_ref(9)).expect("spec marker bitmap");
+        assert_eq!((spec.width, spec.height), (64, 32));
+        assert!(
+            spec.pixel(32, 16)
+                .is_some_and(|pixel| pixel[..3] != [0, 0, 0])
+        );
+        let badge = synthetic_bitmap(eostudio_render::map::stack_badge_ref(12))
+            .expect("stack badge bitmap");
+        assert_eq!((badge.width, badge.height), (22, 14));
+        // Synthetic black background is keyed; unknown ids have no bitmap.
+        assert!(synthetic_bitmap(BitmapRef::new(EDITOR_MARKER_GFX, 500)).is_none());
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub use map::{
 };
 pub use raster::{RasterStats, rasterise, rasterise_with_stats};
 pub use types::{
-    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Rgba8, Scene, Sprite,
+    BitmapRef, BitmapSource, Blend, CLIENT_CLEAR, Camera, IRect, Line, Rgba8, Scene, Sprite,
 };
 
 #[cfg(test)]

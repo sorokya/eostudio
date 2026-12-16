@@ -157,10 +157,35 @@ impl Sprite {
     }
 }
 
-/// An ordered list of sprites plus the optional view clear colour.
+/// One crisp line overlay segment in client view-space pixels. Lines are drawn
+/// after every sprite (the iso grid overlay uses them) at one logical pixel
+/// wide, so they stay crisp at every zoom level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line {
+    pub start: (i32, i32),
+    pub end: (i32, i32),
+    pub color: [u8; 3],
+    pub alpha: u8,
+}
+
+impl Line {
+    pub const fn new(start: (i32, i32), end: (i32, i32), color: [u8; 3], alpha: u8) -> Self {
+        Self {
+            start,
+            end,
+            color,
+            alpha,
+        }
+    }
+}
+
+/// An ordered list of sprites plus optional line overlays and the view clear
+/// colour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
     pub sprites: Vec<Sprite>,
+    /// Line overlays drawn after every sprite, in order.
+    pub lines: Vec<Line>,
     /// RGB clear colour; `None` clears to opaque black. The client clears the
     /// game view to `(8, 8, 8)` (`CLIENT_CLEAR`, `map.md` §5.1).
     pub clear: Option<[u8; 3]>,
@@ -171,6 +196,7 @@ impl Scene {
     pub fn new() -> Self {
         Self {
             sprites: Vec::new(),
+            lines: Vec::new(),
             clear: Some(CLIENT_CLEAR),
         }
     }
@@ -188,32 +214,70 @@ impl Default for Scene {
 }
 
 /// Maps client view-space pixels to screen pixels: the view-space origin
-/// `(x, y)` is placed at screen `(0, 0)`, then coordinates are multiplied by
-/// the integer zoom (`1` or `2`, pixel replication).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `(x, y)` is placed at screen `(0, 0)`, then coordinates are scaled by
+/// `zoom_percent / 100` with nearest sampling (integer percentages are pixel
+/// replication). The position is fractional so panning stays 1:1 with the
+/// pointer at every zoom level.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
-    pub x: i32,
-    pub y: i32,
-    /// Integer zoom factor; 1 or 2 (other values are clamped to 1..=2).
-    pub zoom: u8,
+    pub x: f64,
+    pub y: f64,
+    /// Zoom percentage: 25, 50, 100, 200, 300 or 400.
+    pub zoom_percent: u16,
 }
 
 impl Camera {
+    /// Integer-factor constructor kept for the existing 1×/2× tests (`zoom` is
+    /// a factor: 1 is 100%, 2 is 200%).
     pub const fn new(x: i32, y: i32, zoom: u8) -> Self {
-        Self { x, y, zoom }
+        let factor = if zoom == 0 { 1 } else { zoom };
+        Self {
+            x: x as f64,
+            y: y as f64,
+            zoom_percent: factor as u16 * 100,
+        }
+    }
+
+    /// Camera with an explicit zoom percentage (25..=400) and integer origin.
+    pub const fn with_zoom_percent(x: i32, y: i32, zoom_percent: u16) -> Self {
+        Self {
+            x: x as f64,
+            y: y as f64,
+            zoom_percent: if zoom_percent == 0 { 100 } else { zoom_percent },
+        }
+    }
+
+    /// Camera with an explicit zoom percentage and subpixel origin.
+    pub const fn at(x: f64, y: f64, zoom_percent: u16) -> Self {
+        Self {
+            x,
+            y,
+            zoom_percent: if zoom_percent == 0 { 100 } else { zoom_percent },
+        }
     }
 
     pub const fn identity() -> Self {
         Self {
-            x: 0,
-            y: 0,
-            zoom: 1,
+            x: 0.0,
+            y: 0.0,
+            zoom_percent: 100,
         }
     }
 
-    /// The effective integer zoom factor (1 or 2).
+    /// The effective zoom percentage.
+    pub const fn zoom_percent(self) -> u16 {
+        if self.zoom_percent == 0 {
+            100
+        } else {
+            self.zoom_percent
+        }
+    }
+
+    /// Approximate integer zoom factor (for labels/legacy callers).
     pub const fn zoom_factor(self) -> i32 {
-        if self.zoom >= 2 { 2 } else { 1 }
+        let percent = self.zoom_percent() as i32;
+        let whole = percent / 100;
+        if whole < 1 { 1 } else { whole }
     }
 }
 

@@ -1180,6 +1180,7 @@ fn rasteriser_pixel_keyed_uses_the_source_1_32_pixel() {
             flip_x: false,
             blend: Blend::PixelKeyed,
         }],
+        lines: Vec::new(),
         clear: Some([1, 2, 3]),
     };
     let image = rasterise(&scene, &source, 3, 34, Camera::identity());

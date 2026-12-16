@@ -15,12 +15,12 @@ pub mod projection;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use eostudio_core::map::ProjectMap;
+use eostudio_core::map::{ProjectMap, tile_spec_name};
 
 use crate::clock::Clock;
-use crate::types::{BitmapRef, BitmapSource, Blend, IRect, Scene, Sprite};
+use crate::types::{BitmapRef, BitmapSource, Blend, IRect, Line, Scene, Sprite};
 
 pub use projection::{
     TILE_HEIGHT, TILE_WIDTH, VIEW_ORIGIN_X, VIEW_ORIGIN_Y, default_view_center, map_view_origin,
@@ -51,8 +51,142 @@ pub const LAYER_OVERLAY2: usize = 8;
 /// Synthetic [`BitmapRef::gfx`] value used for editor overlay marker sprites.
 /// These are flags for the application: no bitmap with this library number
 /// exists in the graphics store, so the CPU rasteriser skips them. See
-/// [`EditorOverlayKind::marker_ref`].
+/// [`EditorOverlayKind::marker_ref`], [`spec_marker_ref`] and
+/// [`stack_badge_ref`].
 pub const EDITOR_MARKER_GFX: u16 = 0;
+
+/// The client's tile cursor (`InterfaceBitmap_TileCursor = 124` in `gfx002`,
+/// `Gfxprotection.h:41`, `Gfxprotection.cpp:643`, `Fileprotection.h:25`).
+pub const CURSOR_GFX: u16 = 2;
+pub const CURSOR_RESOURCE: u32 = 124;
+/// `GetWideCellRect(frame)` crops 64x32 frames at `x = 64 * frame`
+/// (`Gfx_interface.cpp:640-648`).
+pub const CURSOR_FRAME_WIDTH: i32 = 64;
+pub const CURSOR_FRAME_HEIGHT: i32 = 32;
+
+/// Resource id base for synthetic tile-spec overlay bitmaps inside
+/// [`EDITOR_MARKER_GFX`] (`200 + spec value`).
+pub const SPEC_MARKER_BASE: u32 = 200;
+/// Resource id base for synthetic stack count badges (`1000 + count`).
+pub const STACK_BADGE_BASE: u32 = 1000;
+/// Above this many entries on a tile, a stack gets a count badge.
+pub const STACK_BADGE_THRESHOLD: usize = 6;
+
+/// Visual style of a tile spec in the editor's Specs layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpecStyle {
+    pub color: [u8; 3],
+    pub glyph: char,
+}
+
+/// Colour and glyph for a stored tile spec value (`crates/eostudio-core/src/map.rs`
+/// `TILE_SPECS`, `docs/rendering/map.md` §7.3).
+pub fn spec_style(value: i32) -> SpecStyle {
+    let style = |color: [u8; 3], glyph: char| SpecStyle { color, glyph };
+    match value {
+        0 => style([96, 116, 156], '#'),
+        1 => style([222, 146, 48], 'V'),
+        2 => style([222, 146, 48], 'L'),
+        3 => style([222, 146, 48], 'R'),
+        4 => style([222, 146, 48], 'U'),
+        5 => style([222, 146, 48], 'D'),
+        6 => style([222, 146, 48], 'Z'),
+        7 => style([222, 146, 48], 'X'),
+        8 => style([196, 86, 60], 'D'),
+        9 => style([214, 170, 60], 'T'),
+        10..=15 => style([140, 140, 140], '?'),
+        16 => style([176, 118, 216], 'B'),
+        17 => style([80, 190, 150], 'N'),
+        18 => style([156, 156, 156], 'E'),
+        19 => style([120, 120, 72], 'F'),
+        20 => style([176, 138, 88], '1'),
+        21 => style([176, 138, 88], '2'),
+        22 => style([176, 138, 88], '3'),
+        23 => style([176, 138, 88], '4'),
+        24 => style([176, 138, 88], '5'),
+        25 => style([176, 138, 88], '6'),
+        26 => style([176, 138, 88], '7'),
+        27 => style([176, 138, 88], '8'),
+        28 => style([224, 86, 154], 'J'),
+        29 => style([74, 192, 214], '^'),
+        30 => style([56, 124, 222], '~'),
+        31 => style([130, 130, 130], '?'),
+        32 => style([214, 68, 86], 'A'),
+        33 => style([146, 214, 78], 'S'),
+        34 => style([236, 78, 78], '!'),
+        35 => style([204, 56, 56], 'X'),
+        36 => style([154, 48, 48], 'x'),
+        _ => style([170, 170, 170], '?'),
+    }
+}
+
+/// Display name of a tile spec for tooltips and the legend; spec 8 is the
+/// client's `MapTileSpec_Door` (`Mapobject.h:14`; `map.md` §7.1) although the
+/// protocol XML calls it `reserved8`.
+pub fn spec_name(value: i32) -> String {
+    if value == 8 {
+        return "door".to_owned();
+    }
+    tile_spec_name(value)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("spec {value}"))
+}
+
+/// Synthetic bitmap reference for one tile spec's coloured diamond and glyph.
+pub fn spec_marker_ref(value: i32) -> BitmapRef {
+    let id = SPEC_MARKER_BASE + u32::try_from(value.max(0)).unwrap_or(0);
+    BitmapRef::new(EDITOR_MARKER_GFX, id)
+}
+
+/// Synthetic bitmap reference for a stack count badge (shown above
+/// [`STACK_BADGE_THRESHOLD`] entries).
+pub fn stack_badge_ref(count: usize) -> BitmapRef {
+    let count = count.clamp(7, 999) as u32;
+    BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
+}
+
+/// Deterministic non-overlapping anchor offset for entry `index` of `count`
+/// stacked entries on one tile. One entry sits on the tile anchor; two or more
+/// fan evenly around a small ellipse, starting at the top and going clockwise.
+pub fn stack_offset(index: usize, count: usize) -> (i32, i32) {
+    if count <= 1 || index >= count {
+        return (0, 0);
+    }
+    let count_f = count as f64;
+    // Spread the ring enough that actor sprites stay readable around the tile
+    // while remaining local to the tile's diamond.
+    let radius_x = 16.0 + count_f * 4.0;
+    let radius_y = 8.0 + count_f * 2.0;
+    let angle = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (index as f64) / count_f;
+    (
+        (angle.cos() * radius_x).round() as i32,
+        (angle.sin() * radius_y).round() as i32,
+    )
+}
+
+/// All stack offsets for `count` entries, in deterministic index order.
+pub fn stack_offsets(count: usize) -> Vec<(i32, i32)> {
+    (0..count).map(|index| stack_offset(index, count)).collect()
+}
+
+/// Cursor frame chosen by the client for `tile` (`TMainForm.cpp:1636-1649`):
+/// frame 2 when a ground item is present, else frame 1 when the tile has a
+/// tile spec or an NPC, else frame 0.
+pub fn cursor_frame(map: &ProjectMap, tile: (i32, i32)) -> u8 {
+    let (x, y) = tile;
+    if map.items.iter().any(|item| item.x == x && item.y == y) {
+        return 2;
+    }
+    let has_spec = map.tile_spec_rows.iter().any(|row| {
+        row.y == y
+            && row.tiles.iter().any(|entry| {
+                entry.x == x
+                    && ((1..=16).contains(&entry.tile_spec) || (20..=28).contains(&entry.tile_spec))
+            })
+    });
+    let has_npc = map.npcs.iter().any(|spawn| spawn.x == x && spawn.y == y);
+    if has_spec || has_npc { 1 } else { 0 }
+}
 
 /// Kinds of optional editor overlay markers, drawn after all client layers
 /// when [`MapRenderOptions::show_editor_overlays`] is set.
@@ -108,6 +242,14 @@ pub struct MapRenderOptions {
     /// `TMainForm.cpp:1714-1715`). A trap object (stored tile spec 34) is
     /// hidden while this is below 1.
     pub trap_reveal_timer: i32,
+    /// Draw the editor "Specs" layer: translucent coloured diamonds with a
+    /// glyph for every tile spec in the visible area.
+    pub show_specs: bool,
+    /// Draw the iso grid overlay: thin diamond lines along tile edges after
+    /// every map layer.
+    pub show_iso_grid: bool,
+    /// Hovered tile the client's `gfx002` resource 124 tile cursor is drawn on.
+    pub cursor_tile: Option<(i32, i32)>,
 }
 
 impl Default for MapRenderOptions {
@@ -118,6 +260,9 @@ impl Default for MapRenderOptions {
             animate: true,
             center: None,
             trap_reveal_timer: 0,
+            show_specs: false,
+            show_iso_grid: false,
+            cursor_tile: None,
         }
     }
 }
@@ -146,6 +291,24 @@ impl MapRenderOptions {
     /// Builder helper: toggle editor overlay marker sprites.
     pub fn with_editor_overlays(mut self, show: bool) -> Self {
         self.show_editor_overlays = show;
+        self
+    }
+
+    /// Builder helper: toggle the Specs layer.
+    pub fn with_specs(mut self, show: bool) -> Self {
+        self.show_specs = show;
+        self
+    }
+
+    /// Builder helper: toggle the iso grid overlay.
+    pub fn with_iso_grid(mut self, show: bool) -> Self {
+        self.show_iso_grid = show;
+        self
+    }
+
+    /// Builder helper: set the hovered cursor tile.
+    pub fn with_cursor(mut self, tile: Option<(i32, i32)>) -> Self {
+        self.cursor_tile = tile;
         self
     }
 }
@@ -552,17 +715,17 @@ fn object_hidden(
     let Some(spec) = grid.spec(tile.0, tile.1) else {
         return false;
     };
-    // The client loader clears `objects[x][y]` for stored specs 1..=16 and
-    // 20..=28 (`Mapprotection.cpp:248-267`; `docs/rendering/map.md` §7.3).
-    if (1..=16).contains(&spec) || (20..=28).contains(&spec) {
-        return true;
-    }
-    // Stored spec 34 is internal TileSpec_Trap (33) and 36 is internal
+    // The client's loader clears `objects[x][y]` while reading spec rows
+    // (`Mapprotection.cpp:248-267`), but the nine graphic layers are read
+    // *after* the spec rows (`Mapprotection.cpp:307-436`), so a nonzero object
+    // layer is loaded again and drawn. Chests and banks therefore render
+    // through the normal object layer (`gfx004`, stored graphic + 100 at
+    // `TMainForm.cpp:1709-1736`); see `map.md` §7.2 / open question 4.
+    //
+    // Only the runtime viewport hiding for traps and hidden spikes applies:
+    // stored spec 34 is internal TileSpec_Trap (33) and 36 is internal
     // TileSpec_HiddenSpikes (35) (`Mapobject.h:57-58`; `map.md` §7.3).
-    if (spec == 34 && options.trap_reveal_timer < 1) || (spec == 36 && !hooks.has_player_at(tile)) {
-        return true;
-    }
-    false
+    (spec == 34 && options.trap_reveal_timer < 1) || (spec == 36 && !hooks.has_player_at(tile))
 }
 
 /// Builds the ordered map scene for `view` (a rectangle in client view-space
@@ -844,6 +1007,21 @@ pub fn map_scene(
         push_editor_overlays(&mut scene, map, view, scroll_x, scroll_y);
     }
 
+    // Editor Specs layer: translucent coloured diamonds with glyphs.
+    if options.show_specs {
+        push_spec_overlay(&mut scene, &grid, view, scroll_x, scroll_y);
+    }
+
+    // Iso grid overlay lines, after all map layers and sprites.
+    if options.show_iso_grid {
+        push_iso_grid(&mut scene, map, view, scroll_x, scroll_y);
+    }
+
+    // Client tile cursor (gfx002 resource 124) on the hovered tile.
+    if let Some(tile) = options.cursor_tile {
+        push_cursor(&mut scene, map, tile, scroll_x, scroll_y);
+    }
+
     scene
 }
 
@@ -975,30 +1153,175 @@ fn push_editor_overlays(
     scroll_x: i32,
     scroll_y: i32,
 ) {
-    let mut markers: Vec<(i32, i32, EditorOverlayKind)> = Vec::new();
-    for row in &map.warp_rows {
-        for tile in &row.tiles {
-            markers.push((tile.x, row.y, EditorOverlayKind::Warp));
+    type Marker = (i32, i32, EditorOverlayKind, (i32, i32), u32);
+    let mut markers: Vec<Marker> = Vec::new();
+    for (row_index, row) in map.warp_rows.iter().enumerate() {
+        for (tile_index, tile) in row.tiles.iter().enumerate() {
+            markers.push((
+                tile.x,
+                row.y,
+                EditorOverlayKind::Warp,
+                (0, 0),
+                (row_index as u32) << 8 | tile_index as u32,
+            ));
         }
     }
-    for sign in &map.signs {
-        markers.push((sign.x, sign.y, EditorOverlayKind::Sign));
+    for (index, sign) in map.signs.iter().enumerate() {
+        markers.push((
+            sign.x,
+            sign.y,
+            EditorOverlayKind::Sign,
+            (0, 0),
+            index as u32,
+        ));
     }
+    // One chest marker per chest tile, covering both EMF chest records and
+    // chest tile specs without an item record.
+    let mut chest_tiles: HashSet<(i32, i32)> = HashSet::new();
     for chest in &map.items {
-        markers.push((chest.x, chest.y, EditorOverlayKind::Chest));
+        chest_tiles.insert((chest.x, chest.y));
     }
-    for spawn in &map.npcs {
-        markers.push((spawn.x, spawn.y, EditorOverlayKind::Spawn));
+    for row in &map.tile_spec_rows {
+        for tile in &row.tiles {
+            if tile.tile_spec == 9 {
+                chest_tiles.insert((tile.x, row.y));
+            }
+        }
+    }
+    let mut chest_tiles: Vec<(i32, i32)> = chest_tiles.into_iter().collect();
+    chest_tiles.sort_by_key(|&(x, y)| (y, x));
+    for (index, (x, y)) in chest_tiles.into_iter().enumerate() {
+        markers.push((x, y, EditorOverlayKind::Chest, (0, 0), index as u32));
+    }
+    // NPC spawn markers fan out with the same deterministic stack layout as
+    // the spawns themselves so multiple spawns on one tile stay visible.
+    let mut spawn_tiles: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (index, spawn) in map.npcs.iter().enumerate() {
+        spawn_tiles
+            .entry((spawn.x, spawn.y))
+            .or_default()
+            .push(index);
+    }
+    let mut spawn_tile_list: Vec<((i32, i32), Vec<usize>)> = spawn_tiles.into_iter().collect();
+    spawn_tile_list.sort_by_key(|((x, y), _)| (*y, *x));
+    for ((x, y), indices) in spawn_tile_list {
+        let count = indices.len();
+        for (position, spawn_index) in indices.into_iter().enumerate() {
+            markers.push((
+                x,
+                y,
+                EditorOverlayKind::Spawn,
+                stack_offset(position, count),
+                spawn_index as u32,
+            ));
+        }
     }
     // Deterministic order: traversal order (y, x), then marker kind.
-    markers.sort_by_key(|&(x, y, kind)| (y, x, kind.marker_id()));
-    for (x, y, kind) in markers {
+    markers.sort_by_key(|&(x, y, kind, _, order)| (y, x, kind.marker_id(), order));
+    for (x, y, kind, offset, _) in markers {
         let origin = tile_origin(scroll_x, scroll_y, x, y);
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
         }
-        let mut sprite = Sprite::new(kind.marker_ref(), origin);
+        let mut sprite = Sprite::new(
+            kind.marker_ref(),
+            (origin.0 + offset.0, origin.1 + offset.1),
+        );
         sprite.blend = Blend::Keyed;
         scene.sprites.push(sprite);
     }
+}
+
+fn push_spec_overlay(
+    scene: &mut Scene,
+    grid: &VisibleGrid,
+    view: IRect,
+    scroll_x: i32,
+    scroll_y: i32,
+) {
+    for gy in 0..grid.height {
+        for gx in 0..grid.width {
+            let x = grid.x0 + gx;
+            let y = grid.y0 + gy;
+            let Some(spec) = grid.spec(x, y) else {
+                continue;
+            };
+            let origin = tile_origin(scroll_x, scroll_y, x, y);
+            if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+                continue;
+            }
+            scene.sprites.push(Sprite {
+                src: spec_marker_ref(spec),
+                src_rect: None,
+                dst: origin,
+                flip_x: false,
+                blend: Blend::Alpha(150),
+            });
+        }
+    }
+}
+
+fn push_iso_grid(scene: &mut Scene, map: &ProjectMap, view: IRect, scroll_x: i32, scroll_y: i32) {
+    let width = map.header.width;
+    let height = map.header.height;
+    if width < 0 || height < 0 {
+        return;
+    }
+    let origin = (
+        scroll_x.saturating_add(VIEW_ORIGIN_X),
+        scroll_y.saturating_add(VIEW_ORIGIN_Y),
+    );
+    let extents = Extents::new(0, TILE_WIDTH, 0, TILE_HEIGHT);
+    let (x_min, x_max, y_min, y_max) = candidate_tile_bounds(view, origin, extents);
+    let x0 = x_min.max(0);
+    let x1 = x_max.min(width);
+    let y0 = y_min.max(0);
+    let y1 = y_max.min(height);
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    const GRID_COLOR: [u8; 3] = [140, 172, 232];
+    const GRID_ALPHA: u8 = 150;
+    // Two edges per diamond (top-left and top-right) cover every shared edge
+    // of the diamond lattice exactly once.
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (ox, oy) = tile_origin(scroll_x, scroll_y, x, y);
+            let top = (ox + TILE_WIDTH / 2, oy);
+            let left = (ox, oy + TILE_HEIGHT / 2);
+            let right = (ox + TILE_WIDTH, oy + TILE_HEIGHT / 2);
+            scene
+                .lines
+                .push(Line::new(top, left, GRID_COLOR, GRID_ALPHA));
+            scene
+                .lines
+                .push(Line::new(top, right, GRID_COLOR, GRID_ALPHA));
+        }
+    }
+}
+
+fn push_cursor(
+    scene: &mut Scene,
+    map: &ProjectMap,
+    tile: (i32, i32),
+    scroll_x: i32,
+    scroll_y: i32,
+) {
+    if tile.0 < 0 || tile.1 < 0 || tile.0 > map.header.width || tile.1 > map.header.height {
+        return;
+    }
+    let frame = i32::from(cursor_frame(map, tile));
+    let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+    scene.sprites.push(Sprite {
+        src: BitmapRef::new(CURSOR_GFX, CURSOR_RESOURCE),
+        src_rect: Some(IRect::new(
+            CURSOR_FRAME_WIDTH * frame,
+            0,
+            CURSOR_FRAME_WIDTH,
+            CURSOR_FRAME_HEIGHT,
+        )),
+        dst: origin,
+        flip_x: false,
+        blend: Blend::Keyed,
+    });
 }

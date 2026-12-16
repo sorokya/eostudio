@@ -36,6 +36,11 @@ pub mod view {
     pub const PROJECT: usize = 0;
     pub const PROBLEMS: usize = 1;
     pub const OUTPUT: usize = 2;
+    pub const ZOOM_IN: usize = 6;
+    pub const ZOOM_OUT: usize = 7;
+    pub const ACTUAL_SIZE: usize = 8;
+    pub const ISO_GRID: usize = 10;
+    pub const SPECS_LAYER: usize = 11;
 }
 
 /// Project submenu item indices.
@@ -180,7 +185,39 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Output))),
                 )
                 .separator()
-                .item(item("Reset &Layout", Msg::View(ViewMsg::ResetLayout))),
+                .item(item("Reset &Layout", Msg::View(ViewMsg::ResetLayout)))
+                .separator()
+                .item(
+                    MenuItem::new("Zoom &In")
+                        .shortcut(Shortcut::ctrl('='))
+                        .enabled(false)
+                        .on_click(Msg::View(ViewMsg::MapZoomIn)),
+                )
+                .item(
+                    MenuItem::new("Zoom &Out")
+                        .shortcut(Shortcut::ctrl('-'))
+                        .enabled(false)
+                        .on_click(Msg::View(ViewMsg::MapZoomOut)),
+                )
+                .item(
+                    MenuItem::new("&Actual Size")
+                        .shortcut(Shortcut::ctrl('0'))
+                        .enabled(false)
+                        .on_click(Msg::View(ViewMsg::MapZoomActual)),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("Iso &Grid")
+                        .checked(false)
+                        .enabled(false)
+                        .on_click(Msg::View(ViewMsg::ToggleMapGrid)),
+                )
+                .item(
+                    MenuItem::new("Specs &Layer")
+                        .checked(false)
+                        .enabled(false)
+                        .on_click(Msg::View(ViewMsg::ToggleMapSpecs)),
+                ),
         )
         .submenu(
             "&Project",
@@ -327,5 +364,42 @@ pub fn set_view_check(ui: &mut Ui<Msg>, form: FormId, kind: PanelKind, checked: 
         && let Some(item) = items.items_mut().get_mut(index)
     {
         item.set_checked(checked);
+    }
+}
+
+/// Enables or disables the map view commands for the active document.
+pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
+        .and_then(MenuItem::submenu_mut)
+    {
+        for index in [
+            view::ZOOM_IN,
+            view::ZOOM_OUT,
+            view::ACTUAL_SIZE,
+            view::ISO_GRID,
+            view::SPECS_LAYER,
+        ] {
+            if let Some(item) = items.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
+        }
+    }
+}
+
+/// Updates the active map's Iso Grid and Specs Layer check marks.
+pub fn set_map_view_checks(ui: &mut Ui<Msg>, form: FormId, iso_grid: bool, specs: bool) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
+        .and_then(MenuItem::submenu_mut)
+    {
+        if let Some(item) = items.items_mut().get_mut(view::ISO_GRID) {
+            item.set_checked(iso_grid);
+        }
+        if let Some(item) = items.items_mut().get_mut(view::SPECS_LAYER) {
+            item.set_checked(specs);
+        }
     }
 }

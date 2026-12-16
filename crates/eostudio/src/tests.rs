@@ -31,8 +31,8 @@ use crate::editor::record::FieldBinding;
 use crate::editor::ref_field::RefField;
 use crate::map_doc::{self, LayerGroup};
 use crate::msg::{
-    CommandMsg, DocumentMsg, EditorMsg, MenuMsg, Msg, PreviewMsg, ProblemAction, ProblemsMsg,
-    TreeAction, TreeMsg,
+    CommandMsg, DocumentMsg, EditorMsg, MapMsg, MenuMsg, Msg, PreviewMsg, ProblemAction,
+    ProblemsMsg, TreeAction, TreeMsg, ViewMsg,
 };
 use crate::settings::{self, RECENT_LIMIT, Settings};
 
@@ -3336,35 +3336,186 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     h.click_widget(ground_button);
     assert!(h.ui()[ground_button].is_checked());
 
-    // Panning by dragging with the left button changes the view centre.
+    // Panning by dragging moves the pixel camera 1:1 with the pointer.
     let rect = h.widget_rect(viewport).expect("map viewport visible");
     let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let before = h.app().documents[index].map.as_ref().unwrap();
+    let camera_before = before.camera;
+    let point_before = before.tile_screen_point(initial_center);
     h.pointer_move(start);
     h.mouse_button(MouseButton::Left, true);
     h.pointer_move(Point::new(start.x + 64, start.y));
     h.mouse_button(MouseButton::Left, false);
-    let dragged = h.app().documents[index].map.as_ref().unwrap().center;
-    assert_ne!(dragged, initial_center, "dragging pans the view centre");
+    let after = h.app().documents[index].map.as_ref().unwrap();
     assert_eq!(
-        (dragged.0 - initial_center.0, dragged.1 - initial_center.1),
-        (-1, 1)
+        (
+            after.camera.0 - camera_before.0,
+            after.camera.1 - camera_before.1
+        ),
+        (-64.0, 0.0),
+        "dragging 64 px pans the camera exactly 64 px at 100%"
+    );
+    let point_after = after.tile_screen_point(initial_center);
+    assert_eq!(
+        (
+            point_after.0 - point_before.0,
+            point_after.1 - point_before.1
+        ),
+        (64, 0),
+        "content follows the pointer 1:1"
     );
 
-    // Arrow keys pan too once the viewport has focus.
+    // Arrow keys scroll by pixels; Shift scrolls faster.
     h.focus_widget(viewport);
+    let camera_before = h.app().documents[index].map.as_ref().unwrap().camera;
     h.press_key(BevelKey::Right, Modifiers::NONE);
-    let keyed = h.app().documents[index].map.as_ref().unwrap().center;
-    assert_eq!((keyed.0 - dragged.0, keyed.1 - dragged.1), (1, -1));
+    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
+    assert_eq!(
+        (
+            camera_after.0 - camera_before.0,
+            camera_after.1 - camera_before.1
+        ),
+        (f64::from(map_doc::ARROW_PAN_PX), 0.0)
+    );
+    h.press_key(BevelKey::Down, Modifiers::SHIFT);
+    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
+    assert_eq!(
+        (
+            camera_after.0 - camera_before.0,
+            camera_after.1 - camera_before.1
+        ),
+        (
+            f64::from(map_doc::ARROW_PAN_PX),
+            f64::from(map_doc::ARROW_PAN_PX * map_doc::FAST_PAN_MULTIPLIER)
+        )
+    );
 
-    // Ctrl+wheel and the toolbar buttons switch between 1x and 2x.
+    // Wheel scrolls vertically by pixels; Shift+wheel scrolls horizontally.
     let wheel = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let camera_before = h.app().documents[index].map.as_ref().unwrap().camera;
+    h.wheel(wheel, 1);
+    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
+    // bevel reports the default three wheel lines for one physical notch.
+    let notch = f64::from(map_doc::WHEEL_PAN_PX * 3);
+    assert_eq!(camera_after, (camera_before.0, camera_before.1 - notch));
+    h.hold_shift(true);
+    h.wheel(wheel, 1);
+    h.hold_shift(false);
+    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
+    assert_eq!(camera_after.0, camera_before.0 - notch);
+
+    // Ctrl+wheel zooms around the pointer, keeping the tile under it fixed.
+    let tile_before = h.app().documents[index]
+        .map
+        .as_ref()
+        .unwrap()
+        .tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y)));
     h.hold(Modifiers::CTRL);
     h.wheel(wheel, 1);
     h.hold(Modifiers::NONE);
-    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 2);
-    let zoom1 = h.app().documents[index].map.as_ref().unwrap().zoom1_button;
-    h.click_widget(zoom1);
-    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 1);
+    let zoomed = h.app().documents[index].map.as_ref().unwrap();
+    assert_eq!(zoomed.zoom, 200);
+    assert_eq!(
+        zoomed.tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y))),
+        tile_before,
+        "Ctrl+wheel keeps the world tile under the pointer"
+    );
+
+    // View menu zoom commands step through every level; Ctrl+0 resets to 100%.
+    for expected in [300u16, 400, 400] {
+        h.send(Msg::View(ViewMsg::MapZoomIn));
+        assert_eq!(
+            h.app().documents[index].map.as_ref().unwrap().zoom,
+            expected
+        );
+    }
+    for expected in [300u16, 200, 100, 50, 25, 25] {
+        h.send(Msg::View(ViewMsg::MapZoomOut));
+        assert_eq!(
+            h.app().documents[index].map.as_ref().unwrap().zoom,
+            expected
+        );
+    }
+    h.send(Msg::View(ViewMsg::MapZoomActual));
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
+    h.send(Msg::View(ViewMsg::MapZoomIn));
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 200);
+    h.focus_widget(viewport);
+    h.press_key(BevelKey::Char('0'), Modifiers::CTRL);
+    assert_eq!(
+        h.app().documents[index].map.as_ref().unwrap().zoom,
+        100,
+        "Ctrl+0 returns to actual size"
+    );
+    h.press_key(BevelKey::Char('='), Modifiers::CTRL);
+    assert_eq!(
+        h.app().documents[index].map.as_ref().unwrap().zoom,
+        200,
+        "Ctrl+= zooms in"
+    );
+    h.press_key(BevelKey::Char('-'), Modifiers::CTRL);
+    assert_eq!(
+        h.app().documents[index].map.as_ref().unwrap().zoom,
+        100,
+        "Ctrl+- zooms out"
+    );
+    h.press_key(BevelKey::Char('+'), Modifiers::CTRL);
+    assert_eq!(
+        h.app().documents[index].map.as_ref().unwrap().zoom,
+        200,
+        "Ctrl++ zooms in"
+    );
+    h.press_key(BevelKey::Char('0'), Modifiers::CTRL);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
+    let zoom_label = h.app().documents[index].map.as_ref().unwrap().zoom_label;
+    assert_eq!(h.ui()[zoom_label].caption(), "100%");
+    let zoom_out = h.app().documents[index]
+        .map
+        .as_ref()
+        .unwrap()
+        .zoom_out_button;
+    let zoom_in = h.app().documents[index]
+        .map
+        .as_ref()
+        .unwrap()
+        .zoom_in_button;
+    let zoom_reset = h.app().documents[index]
+        .map
+        .as_ref()
+        .unwrap()
+        .zoom_reset_button;
+    h.click_widget(zoom_out);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 50);
+    h.click_widget(zoom_reset);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
+    h.click_widget(zoom_in);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 200);
+
+    // At 200% a drag still moves the content by exactly the dragged pixels.
+    let at_200 = {
+        let map = h.app().documents[index].map.as_ref().unwrap();
+        (map.camera, map.tile_screen_point(initial_center))
+    };
+    h.pointer_move(start);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(Point::new(start.x + 40, start.y + 20));
+    h.mouse_button(MouseButton::Left, false);
+    let dragged_200 = {
+        let map = h.app().documents[index].map.as_ref().unwrap();
+        (map.camera, map.tile_screen_point(initial_center))
+    };
+    assert_eq!(
+        (dragged_200.0.0 - at_200.0.0, dragged_200.0.1 - at_200.0.1),
+        (-20.0, -10.0),
+        "camera moves by half the screen drag in view pixels at 200%"
+    );
+    assert_eq!(
+        (dragged_200.1.0 - at_200.1.0, dragged_200.1.1 - at_200.1.1),
+        (40, 20),
+        "content moves by exactly the dragged pixels at 200%"
+    );
+    h.click_widget(zoom_reset);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
 
     // Turning animation off stops the viewport redraws and freezes tiles on frame 0.
     let animate = h.app().documents[index]
@@ -3617,7 +3768,7 @@ fn map_document_town_snapshot_with_overlays() {
             true,
             None,
             (1024, 768),
-            1,
+            100,
         );
         let (without_items, _) = map_doc::build_scene_for_map(
             chest_map,
@@ -3630,7 +3781,7 @@ fn map_document_town_snapshot_with_overlays() {
             false,
             None,
             (1024, 768),
-            1,
+            100,
         );
         assert!(
             with_items.sprites.len() > without_items.sprites.len(),
@@ -3975,7 +4126,7 @@ fn busiest_map_release_timing() {
             true,
             None,
             (1024, 768),
-            1,
+            100,
         );
         let count = scene.sprites.len();
         if busiest.as_ref().is_none_or(|(_, old)| count > *old) {
@@ -4005,7 +4156,7 @@ fn busiest_map_release_timing() {
             true,
             None,
             (1024, 768),
-            1,
+            100,
         );
         build_times.push(start.elapsed().as_secs_f64() * 1000.0);
         if frame == 0 {
@@ -4032,4 +4183,419 @@ fn busiest_map_release_timing() {
     );
     assert!(build_ms < 100.0, "scene build took {build_ms:.3} ms");
     assert!(frame_ms < 16.7, "CPU frame took {frame_ms:.3} ms");
+}
+
+fn find_stacked_spawn_tile(project: &Project) -> Option<(Key, (i32, i32), usize)> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    let mut best: Option<(Key, (i32, i32), usize)> = None;
+    for key in keys {
+        let map = &project.maps[key];
+        let mut counts: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+        for spawn in &map.npcs {
+            *counts.entry((spawn.x, spawn.y)).or_insert(0) += 1;
+        }
+        for (tile, count) in counts {
+            if count >= 3 && best.as_ref().is_none_or(|(_, _, old)| count > *old) {
+                best = Some((key.clone(), tile, count));
+            }
+        }
+    }
+    best
+}
+
+fn find_chest_object_tile(project: &Project) -> Option<(Key, (i32, i32), i32)> {
+    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        let map = &project.maps[key];
+        for row in &map.tile_spec_rows {
+            for tile in &row.tiles {
+                if tile.tile_spec != 9 {
+                    continue;
+                }
+                let graphic = map.graphic_layers[1]
+                    .rows
+                    .iter()
+                    .find(|graphic_row| graphic_row.y == row.y)
+                    .and_then(|graphic_row| {
+                        graphic_row
+                            .tiles
+                            .iter()
+                            .find(|entry| entry.x == tile.x)
+                            .map(|entry| entry.graphic)
+                    })
+                    .unwrap_or(0);
+                if graphic > 0 {
+                    return Some((key.clone(), (tile.x, row.y), graphic));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn save_app_screenshot(h: &mut Harness<App>, name: &str) {
+    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(dir).expect("create scratchpad directory");
+    h.render()
+        .save_png(&dir.join(name))
+        .unwrap_or_else(|error| panic!("save {name}: {error}"));
+}
+
+#[test]
+fn f2_map_view_fixes_and_screenshots() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping F2 map view test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping F2 map view test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("f2-map");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+
+    // 1. 50% zoom screenshot on a busy outdoor map.
+    let zoom_key = project
+        .maps
+        .keys()
+        .find(|key| key.as_str() == "limbo_desert")
+        .cloned()
+        .or_else(|| find_town_map(&project))
+        .expect("a map for zoom screenshot");
+    let zoom_doc = DocKey::Map(zoom_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(zoom_doc.clone())));
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: zoom_doc.clone(),
+        zoom: 50,
+    }));
+    h.render();
+    assert_eq!(
+        h.app().documents[doc_index(&h, &zoom_doc)]
+            .map
+            .as_ref()
+            .unwrap()
+            .zoom,
+        50
+    );
+    save_app_screenshot(&mut h, "f2-map-zoom50.png");
+
+    // 2. Iso grid + client cursor on the hovered tile (dark cave floor so
+    // the orange cursor outline is clearly visible).
+    let grid_key = project
+        .maps
+        .keys()
+        .find(|key| key.as_str() == "cyclops_cave")
+        .cloned()
+        .or_else(|| find_town_map(&project))
+        .expect("a map for grid screenshot");
+    let grid_doc = DocKey::Map(grid_key);
+    h.send(Msg::Document(DocumentMsg::Open(grid_doc.clone())));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: grid_doc.clone(),
+        tile: Some((40, 11)),
+    }));
+    h.run_timers_after(Duration::from_secs(2));
+    h.send(Msg::Map(MapMsg::ToggleGrid {
+        doc: grid_doc.clone(),
+        visible: true,
+    }));
+    let (viewport, rect) = {
+        let index = doc_index(&h, &grid_doc);
+        let map = h.app().documents[index].map.as_ref().unwrap();
+        (
+            map.viewport,
+            h.widget_rect(map.viewport).expect("map viewport"),
+        )
+    };
+    let center_point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pointer_move(center_point);
+    h.render();
+    let (cursor_present, grid_lines) = {
+        let map = h.app().documents[doc_index(&h, &grid_doc)]
+            .map
+            .as_ref()
+            .unwrap();
+        assert!(map.show_iso_grid);
+        let scene = h.ui()[viewport].renderer().scene();
+        (
+            scene
+                .sprites
+                .iter()
+                .any(|sprite| sprite.src == BitmapRef::new(2, 124) && sprite.src_rect.is_some()),
+            scene.lines.len(),
+        )
+    };
+    assert!(cursor_present, "hovered tile shows the client tile cursor");
+    assert!(grid_lines > 0, "iso grid lines are in the scene");
+    save_app_screenshot(&mut h, "f2-map-grid-cursor.png");
+
+    // 3. Stacked spawns: fanned out, all listed in the hover hint, and a
+    // double click opens the chooser.
+    let (stack_key, stack_tile, count) =
+        find_stacked_spawn_tile(&project).expect("a tile with several NPC spawns");
+    let stack_doc = DocKey::Map(stack_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(stack_doc.clone())));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: stack_doc.clone(),
+        tile: Some(stack_tile),
+    }));
+    h.pointer_move(Point::new(20, 20));
+    h.run_timers_after(Duration::from_secs(2));
+    h.render();
+    {
+        let map = &project.maps[&stack_key];
+        let hint = map_doc::hover_text(&project, map, stack_tile);
+        for spawn in map_doc::spawns_at(map, stack_tile) {
+            if let RefValue::Key(key) = &spawn.npc {
+                let name = map_doc::record_display_name(&project, "npcs", key);
+                assert!(hint.contains(&name), "hint lists {name}: {hint}");
+            }
+        }
+        assert!(
+            hint.lines().filter(|line| line.starts_with("NPC ")).count() >= count,
+            "hint lists every stacked spawn: {hint}"
+        );
+        let index = doc_index(&h, &stack_doc);
+        let viewport = h.app().documents[index].map.as_ref().unwrap().viewport;
+        let scene = h.ui()[viewport].renderer().scene();
+        let npc_dsts: std::collections::HashSet<_> = scene
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src.gfx == 21)
+            .map(|sprite| sprite.dst)
+            .collect();
+        assert!(
+            npc_dsts.len() >= count,
+            "stacked spawn sprites have distinct anchors: {npc_dsts:?}"
+        );
+    }
+    save_app_screenshot(&mut h, "f2-stacked.png");
+
+    let stack_index = doc_index(&h, &stack_doc);
+    let (stack_viewport, stack_rect) = {
+        let mapdoc = h.app().documents[stack_index].map.as_ref().unwrap();
+        (mapdoc.viewport, h_rect(&h, mapdoc.viewport))
+    };
+    let _ = stack_viewport;
+    let tile_point = h.app().documents[stack_index]
+        .map
+        .as_ref()
+        .unwrap()
+        .tile_screen_point(stack_tile);
+    let click = Point::new(stack_rect.x + tile_point.0, stack_rect.y + tile_point.1);
+    h.pointer_move(click);
+    h.double_click(click);
+    let pick = h.app().map_pick;
+    assert!(h.ui()[pick].is_open(), "stacked double click opens chooser");
+    let targets = h.app().map_pick_targets.clone();
+    assert!(targets.len() >= 2, "chooser lists the stacked targets");
+    let first_target = targets[0].clone();
+    h.send(Msg::Map(MapMsg::PickActivation(0)));
+    match first_target {
+        map_doc::TileTarget::Npc(key) => {
+            assert!(h.app().documents.iter().any(|document| {
+                document.key
+                    == DocKey::Record {
+                        table: "npcs".to_owned(),
+                        key: key.clone(),
+                    }
+            }));
+        }
+        map_doc::TileTarget::Map { key, .. } => {
+            assert!(
+                h.app()
+                    .documents
+                    .iter()
+                    .any(|document| document.key == DocKey::Map(key.clone()))
+            );
+        }
+        map_doc::TileTarget::Item(key) => {
+            assert!(h.app().documents.iter().any(|document| {
+                document.key
+                    == DocKey::Record {
+                        table: "items".to_owned(),
+                        key: key.clone(),
+                    }
+            }));
+        }
+    }
+
+    // 4. Specs layer with legend.
+    let specs_key = project
+        .maps
+        .keys()
+        .find(|key| key.as_str() == "aeven_pub")
+        .cloned()
+        .or_else(|| {
+            project
+                .maps
+                .keys()
+                .find(|key| key.as_str() == "meeting_room")
+                .cloned()
+        })
+        .expect("a map with varied tile specs");
+    let specs_doc = DocKey::Map(specs_key);
+    h.send(Msg::Document(DocumentMsg::Open(specs_doc.clone())));
+    h.render();
+    let specs_button = h.app().documents[doc_index(&h, &specs_doc)]
+        .map
+        .as_ref()
+        .unwrap()
+        .specs_button;
+    h.click_widget(specs_button);
+    h.render();
+    let (specs_viewport, legend_panel, legend_items) = {
+        let mapdoc = h.app().documents[doc_index(&h, &specs_doc)]
+            .map
+            .as_ref()
+            .unwrap();
+        assert!(mapdoc.show_specs);
+        (
+            mapdoc.viewport,
+            mapdoc.legend_panel,
+            mapdoc.legend_items.clone(),
+        )
+    };
+    assert!(
+        h.ui()[legend_panel].is_visible(),
+        "specs legend panel is shown with the layer"
+    );
+    assert!(!legend_items.is_empty(), "legend lists present specs");
+    for (_, label, count) in &legend_items {
+        assert!(
+            h.ui()[*label].caption().contains(&format!("({count})")),
+            "legend row shows its count"
+        );
+    }
+    let has_spec_sprites = h.ui()[specs_viewport]
+        .renderer()
+        .scene()
+        .sprites
+        .iter()
+        .any(|sprite| {
+            sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
+                && sprite.src.id >= eostudio_render::map::SPEC_MARKER_BASE
+        });
+    assert!(has_spec_sprites, "Specs layer produces spec sprites");
+    save_app_screenshot(&mut h, "f2-specs.png");
+
+    // 5. Chests: object-layer art at a chest tile plus its overlay marker.
+    let (chest_key, chest_tile, chest_graphic) =
+        find_chest_object_tile(&project).expect("a map with chest object art");
+    let chest_doc = DocKey::Map(chest_key.clone());
+    let chest_map = project.maps[&chest_key].clone();
+    h.send(Msg::Document(DocumentMsg::Open(chest_doc.clone())));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: chest_doc.clone(),
+        tile: Some(chest_tile),
+    }));
+    h.pointer_move(Point::new(20, 20));
+    h.run_timers_after(Duration::from_secs(2));
+    h.render();
+    let chest_bitmap = BitmapRef::new(4, (chest_graphic + 100) as u32);
+    let (bitmap_w, bitmap_h) = source.size(chest_bitmap).expect("chest object bitmap");
+    let origin = eostudio_render::map::tile_to_view((0, 0), chest_tile);
+    let expected_dst = (
+        origin.0 + 30 - bitmap_w as i32 / 2,
+        origin.1 + 30 - bitmap_h as i32,
+    );
+    let chests_index = doc_index(&h, &chest_doc);
+    let chest_viewport = h.app().documents[chests_index]
+        .map
+        .as_ref()
+        .unwrap()
+        .viewport;
+    let chest_scene = h.ui()[chest_viewport].renderer().scene();
+    assert!(
+        chest_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src == chest_bitmap && sprite.dst == expected_dst),
+        "chest object layer graphic {} is drawn at ({}, {})",
+        chest_bitmap.id,
+        expected_dst.0,
+        expected_dst.1
+    );
+    assert!(
+        chest_scene.sprites.iter().any(|sprite| {
+            sprite.src == eostudio_render::map::EditorOverlayKind::Chest.marker_ref()
+                && sprite.dst == origin
+        }),
+        "chest tile has an editor overlay marker"
+    );
+    assert!(
+        !chest_map.items.is_empty() || chest_graphic > 0,
+        "chest map data exists"
+    );
+    save_app_screenshot(&mut h, "f2-chests.png");
+
+    // 6. More than six entries on one tile get a count badge.
+    let (badge_key, badge_tile, badge_count) = project
+        .maps
+        .iter()
+        .find_map(|(key, map)| {
+            let mut counts: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+            for item in &map.items {
+                *counts.entry((item.x, item.y)).or_insert(0) += 1;
+            }
+            counts
+                .into_iter()
+                .find(|(_, count)| *count > eostudio_render::map::STACK_BADGE_THRESHOLD)
+                .map(|(tile, count)| (key.clone(), tile, count))
+        })
+        .expect("a map tile with more than six item records");
+    let badge_map = &project.maps[&badge_key];
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(badge_tile.0, badge_tile.1)
+        .with_editor_overlays(false)
+        .with_specs(false)
+        .with_animation(false);
+    let clock = Clock::default();
+    let (badge_scene, _) = map_doc::build_scene_for_map(
+        badge_map,
+        &project,
+        &source,
+        &options,
+        &clock,
+        false,
+        true,
+        true,
+        None,
+        (620, 300),
+        100,
+    );
+    let badge = eostudio_render::map::stack_badge_ref(badge_count);
+    assert!(
+        badge_scene.sprites.iter().any(|sprite| sprite.src == badge),
+        "stack of {badge_count} items on {badge_key} gets a count badge"
+    );
+}
+
+fn h_rect(
+    h: &Harness<App>,
+    viewport: Handle<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>>,
+) -> bevel::Rect {
+    h.widget_rect(viewport).expect("map viewport visible")
+}
+
+fn doc_index(h: &Harness<App>, doc: &DocKey) -> usize {
+    h.app()
+        .documents
+        .iter()
+        .position(|document| &document.key == doc)
+        .expect("document open")
 }
