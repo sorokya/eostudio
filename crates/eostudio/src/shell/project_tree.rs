@@ -1,20 +1,19 @@
 //! The Project dock panel: a lazy per-table tree with a filter box, record icons and
 //! opening documents (M3 A3).
 //!
-//! bevel's `TreeView` has no visibility filter and its `ImageList` is immutable once
-//! attached (docs/bevel-notes.md §5, §10, gap 8/14). The tree therefore lives in an
-//! app-side model: filtering rebuilds the nodes from that model, and when background
-//! thumbnails arrive the `TreeView` widget is swapped for one carrying the updated
-//! `ImageList` (debounced with a short timer). All tree logic stays in this module so
-//! the rest of the shell only forwards messages.
+//! bevel's `TreeView` has no visibility filter or external row model, so filtering
+//! rebuilds the nodes from the app-side model. Arrived thumbnails update the existing
+//! tree in place through `ImageList::push` and `TreeView::set_node_image`, keeping
+//! expansion and selection. All tree logic stays in this module so the rest of the
+//! shell only forwards messages.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bevel::{
-    Align, Edit, Handle, Image, ImageList, KeyEvent, Menu, MenuItem, NodeId, Panel, Point, TimerId,
-    TreeNode, TreeView, Ui,
+    Align, Edit, Handle, Image, ImageList, KeyEvent, Menu, MenuItem, NodeId, Point, TreeNode,
+    TreeView, Ui,
 };
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
 use eostudio_core::keys::Key;
@@ -26,10 +25,6 @@ use crate::app::App;
 use crate::documents::DocKey;
 use crate::msg::{Msg, TreeAction, TreeMsg};
 use crate::shell::status;
-
-/// The background-thumbnail batch delay. Thumbnails arrive one message at a time; a
-/// short debounce lets a burst share one tree-widget replacement.
-const ICON_BATCH_DELAY: Duration = Duration::from_millis(25);
 
 /// One fixed-order top-level section of the project tree.
 #[derive(Debug, Clone)]
@@ -182,7 +177,6 @@ pub(crate) fn form_context_menu(point: Point) -> Msg {
 
 /// The Project tree's app-side state: model, filter, icon list and worker service.
 pub(crate) struct ProjectTreeState {
-    body: Handle<Panel>,
     filter_edit: Handle<Edit<Msg>>,
     model: Model,
     filter: String,
@@ -195,16 +189,14 @@ pub(crate) struct ProjectTreeState {
     expanded: HashSet<String>,
     images_version: u64,
     widget_images_version: u64,
-    icon_timer: Option<TimerId>,
     /// Time spent rebuilding the tree for the most recent filter edit, in microseconds.
     last_filter_us: u128,
 }
 
 impl ProjectTreeState {
-    pub(crate) fn new(body: Handle<Panel>, filter_edit: Handle<Edit<Msg>>) -> Self {
+    pub(crate) fn new(filter_edit: Handle<Edit<Msg>>) -> Self {
         let (images, generics) = base_images();
         Self {
-            body,
             filter_edit,
             model: Model::default(),
             filter: String::new(),
@@ -216,7 +208,6 @@ impl ProjectTreeState {
             expanded: HashSet::new(),
             images_version: 0,
             widget_images_version: 0,
-            icon_timer: None,
             last_filter_us: 0,
         }
     }
@@ -258,12 +249,6 @@ impl ProjectTreeState {
         &self.filter
     }
 
-    fn cancel_timer(&mut self, ui: &mut Ui<Msg>) {
-        if let Some(timer) = self.icon_timer.take() {
-            ui.kill_timer(timer);
-        }
-    }
-
     fn load(
         &mut self,
         ui: &mut Ui<Msg>,
@@ -271,7 +256,6 @@ impl ProjectTreeState {
         model: Model,
         service: Option<ThumbService>,
     ) {
-        self.cancel_timer(ui);
         self.service = service;
         self.model = model;
         self.filter.clear();
@@ -288,7 +272,6 @@ impl ProjectTreeState {
     }
 
     fn clear_project(&mut self, ui: &mut Ui<Msg>, tree_handle: &mut Handle<TreeView<Msg>>) {
-        self.cancel_timer(ui);
         self.service = None;
         self.model = Model::default();
         self.filter.clear();
@@ -299,13 +282,43 @@ impl ProjectTreeState {
         show_no_project(ui, *tree_handle);
     }
 
-    fn add_thumbnail(&mut self, key: ThumbKey, image: Image) {
-        if self.thumb_indices.contains_key(&key) {
-            return;
+    fn add_thumbnail(&mut self, key: ThumbKey, image: Image) -> Option<usize> {
+        if let Some(&index) = self.thumb_indices.get(&key) {
+            return Some(index);
         }
-        let index = self.images.add(&image);
+        let index = self.images.push(image);
         self.thumb_indices.insert(key, index);
         self.images_version = self.images_version.wrapping_add(1);
+        Some(index)
+    }
+
+    /// Pushes a thumbnail into the shared image list and swaps the icons of all
+    /// materialised rows that use it, without rebuilding the tree.
+    fn apply_thumbnail(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: Handle<TreeView<Msg>>,
+        key: ThumbKey,
+        image: Image,
+    ) {
+        let Some(index) = self.add_thumbnail(key.clone(), image) else {
+            return;
+        };
+        ui[tree_handle].set_images(self.images.clone());
+        self.widget_images_version = self.images_version;
+        let mut nodes = Vec::new();
+        for section in &self.model.sections {
+            for row in &section.rows {
+                if row.thumb.as_ref() == Some(&key) {
+                    nodes.push(row.node_key.clone());
+                }
+            }
+        }
+        for node_key in nodes {
+            if let Some(node) = ui[tree_handle].find(&node_key) {
+                ui[tree_handle].set_node_image(node, index);
+            }
+        }
     }
 
     fn row_icon(&self, section: &Section, row: &Row) -> usize {
@@ -388,20 +401,13 @@ impl ProjectTreeState {
                 self.pending.insert(key);
             }
             for (key, image) in adds {
-                self.add_thumbnail(key, image);
+                let _ = self.add_thumbnail(key, image);
             }
         }
 
         if self.images_version != self.widget_images_version {
-            let old = *tree_handle;
-            let had_focus = ui.has_focus(old);
-            ui.remove(old);
-            let new_tree = ui.add(self.body, tree_widget(self.images.clone()));
-            *tree_handle = new_tree;
+            ui[*tree_handle].set_images(self.images.clone());
             self.widget_images_version = self.images_version;
-            if had_focus {
-                ui.focus(new_tree);
-            }
         }
 
         let tree = &mut ui[*tree_handle];
@@ -420,9 +426,13 @@ impl ProjectTreeState {
                     .iter()
                     .map(|&row_index| {
                         let row = &section.rows[row_index];
-                        TreeNode::new(&row.caption)
+                        let mut node = TreeNode::new(&row.caption)
                             .key(&row.node_key)
-                            .image(self.row_icon(section, row))
+                            .image(self.row_icon(section, row));
+                        if let Some(detail) = row.id_text.as_deref() {
+                            node = node.detail(detail);
+                        }
+                        node
                     })
                     .collect();
                 tree.set_children(root, children);
@@ -469,13 +479,6 @@ fn record_name(
     key.as_str().to_owned()
 }
 
-fn caption_for(name: &str, id: Option<u32>) -> String {
-    match id {
-        Some(id) => format!("{name} (#{id})"),
-        None => name.to_owned(),
-    }
-}
-
 fn row_from(
     node_key: String,
     name: &str,
@@ -485,7 +488,7 @@ fn row_from(
 ) -> Row {
     Row {
         node_key,
-        caption: caption_for(name, id),
+        caption: name.to_owned(),
         lower_name: name.to_lowercase(),
         lower_key: search_key.to_lowercase(),
         id_text: id.map(|value| format!("#{value}")),
@@ -783,22 +786,11 @@ impl App {
                         .as_ref()
                         .and_then(|service| service.get(&key));
                     if let Some(image) = image {
-                        self.tree.add_thumbnail(key.clone(), image);
-                    }
-                    if self.tree.icon_timer.is_none() {
-                        let timer = ui.set_timer(ICON_BATCH_DELAY, Msg::Tree(TreeMsg::ThumbBatch));
-                        self.tree.icon_timer = Some(timer);
+                        self.tree
+                            .apply_thumbnail(ui, self.project_tree, key.clone(), image);
                     }
                 }
                 self.goto_thumb_ready(ui, &key);
-            }
-            TreeMsg::ThumbBatch => {
-                if let Some(timer) = self.tree.icon_timer.take() {
-                    ui.kill_timer(timer);
-                }
-                if self.tree.images_version != self.tree.widget_images_version {
-                    self.tree.refresh_tree(ui, &mut self.project_tree);
-                }
             }
         }
     }

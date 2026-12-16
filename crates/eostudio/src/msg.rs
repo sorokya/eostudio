@@ -82,7 +82,7 @@ pub enum MenuMsg {
 /// Events from the dock host.
 #[derive(Debug, Clone)]
 pub enum DockMsg {
-    Close(String),
+    CloseRequested(String),
     Activate(String),
     StateChanged(String, DockPanelState),
     LayoutChanged,
@@ -108,6 +108,8 @@ pub enum DocumentMsg {
     Open(DocKey),
     Activate(DocKey),
     CloseAll,
+    /// The "Save changes?" prompt for a dirty document was answered.
+    ClosePromptResult(ModalResult),
 }
 
 /// Tool panels that View can toggle.
@@ -215,7 +217,6 @@ pub enum TreeMsg {
         node_key: String,
     },
     ThumbReady(ThumbReady),
-    ThumbBatch,
 }
 
 /// Events from the Problems panel and its debounced validation.
@@ -230,8 +231,8 @@ pub enum ProblemsMsg {
         validate_ms: u64,
         announce: bool,
     },
-    /// Toggle one severity's visibility in the list.
-    ToggleSeverity(Severity),
+    /// Show or hide one severity in the list.
+    SetSeverity(Severity, bool),
     /// Sort by a column index (clicking the same column toggles direction).
     SortBy(usize),
     /// Open the record/document for a problem row (double-click or Enter).

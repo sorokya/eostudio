@@ -16,8 +16,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use bevel::{
-    Alignment, Anchors, Button, CheckBox, ComboBox, ComboStyle, Edit, Grid, GridColumn, GridEdit,
-    GroupBox, Handle, ImageView, Label, LinkLabel, Point, Rect, ScrollBox, SpinEdit, Ui, Widget,
+    Alignment, Anchors, Button, CheckBox, ColorRole, ComboBox, ComboStyle, Edit, Grid, GridColumn,
+    GridEdit, GroupBox, Handle, Label, LinkLabel, Point, Rect, ScrollBox, SpinEdit, TextColor, Ui,
+    Widget,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
@@ -864,17 +865,9 @@ fn add_used_by_group(
             };
             ui.add(
                 group,
-                ImageView::new(eostudio::table_icons::table_icon(icon_table)).bounds(
-                    FIELD_X,
-                    offset + 2,
-                    16,
-                    16,
-                ),
-            );
-            ui.add(
-                group,
                 LinkLabel::new(format_source_site(project, site))
-                    .bounds(FIELD_X + 20, offset + 2, 10, 15)
+                    .image(eostudio::table_icons::table_icon(icon_table))
+                    .bounds(FIELD_X, offset + 1, 10, 15)
                     .on_click(Msg::Editor(EditorMsg::OpenSource {
                         source: site.source.clone(),
                     })),
@@ -1141,14 +1134,17 @@ fn refresh_grid(
     let mut cells: Vec<Vec<String>> = Vec::with_capacity(rows.len());
     let mut icons: Vec<Vec<Option<ThumbKey>>> = Vec::with_capacity(rows.len());
     let mut images: Vec<Vec<Option<bevel::Image>>> = Vec::with_capacity(rows.len());
+    let mut errors: Vec<Vec<bool>> = Vec::with_capacity(rows.len());
     for row in &rows {
         let mut row_text = Vec::with_capacity(grid.columns.len());
         let mut row_icons = Vec::with_capacity(grid.columns.len());
         let mut row_images = Vec::with_capacity(grid.columns.len());
+        let mut row_errors = Vec::with_capacity(grid.columns.len());
         for column in &grid.columns {
             let text;
             let mut icon_key = None;
             let mut image = None;
+            let mut error = false;
             if let Some(field) = &column.field
                 && let Value::Struct(record) = row
             {
@@ -1165,6 +1161,7 @@ fn refresh_grid(
                     text = cell.text;
                     icon_key = cell.icon_key;
                     image = cell.image;
+                    error = cell.error;
                 } else {
                     text = format_grid_value(project, &column.ty, false, None, value, schema);
                 }
@@ -1176,16 +1173,25 @@ fn refresh_grid(
             row_text.push(text);
             row_icons.push(icon_key);
             row_images.push(image);
+            row_errors.push(error);
         }
         cells.push(row_text);
         icons.push(row_icons);
         images.push(row_images);
+        errors.push(row_errors);
     }
     ui[grid.grid].set_cells(cells);
     for (row, row_images) in images.iter().enumerate() {
         for (col, image) in row_images.iter().enumerate() {
             if let Some(image) = image {
                 ui[grid.grid].set_cell_image(row, col, Some(image.clone()));
+            }
+        }
+    }
+    for (row, row_errors) in errors.iter().enumerate() {
+        for (col, error) in row_errors.iter().enumerate() {
+            if *error {
+                ui[grid.grid].set_cell_color(row, col, Some(TextColor::Role(ColorRole::ErrorText)));
             }
         }
     }
@@ -1196,6 +1202,7 @@ struct GridRefCell {
     text: String,
     icon_key: Option<ThumbKey>,
     image: Option<bevel::Image>,
+    error: bool,
 }
 
 fn grid_ref_cell(
@@ -1207,7 +1214,7 @@ fn grid_ref_cell(
     let fallback = table_icon(table.unwrap_or(""));
     let value = value.cloned().unwrap_or(Value::Ref(RefValue::None));
     let mut icon_key = None;
-    let text = match &value {
+    let (text, error) = match &value {
         Value::Ref(RefValue::Key(key)) => match table {
             Some(table) => {
                 if let Some(record) = project
@@ -1219,23 +1226,21 @@ fn grid_ref_cell(
                         icon.size = eostudio::thumbs::ThumbSize::Small16;
                         icon
                     });
-                    record_display_name(project, table, key)
-                } else if table == "maps" || table == "quests" {
-                    if record_exists(project, table, key) {
-                        record_display_name(project, table, key)
-                    } else {
-                        format!("missing: {}", key.as_str())
-                    }
+                    (record_display_name(project, table, key), false)
+                } else if (table == "maps" || table == "quests")
+                    && record_exists(project, table, key)
+                {
+                    (record_display_name(project, table, key), false)
                 } else {
-                    format!("missing: {}", key.as_str())
+                    (format!("missing: {}", key.as_str()), true)
                 }
             }
-            None => format!("unresolved: {}", key.as_str()),
+            None => (format!("unresolved: {}", key.as_str()), true),
         },
-        Value::Ref(RefValue::Dangling(id)) => format!("dangling #{id}"),
-        Value::Ref(RefValue::None) | Value::Int(0) => "(none)".to_owned(),
-        Value::Int(number) => format!("id {number}"),
-        _ => "(none)".to_owned(),
+        Value::Ref(RefValue::Dangling(id)) => (format!("dangling #{id}"), true),
+        Value::Ref(RefValue::None) | Value::Int(0) => ("(none)".to_owned(), false),
+        Value::Int(number) => (format!("id {number}"), true),
+        _ => ("(none)".to_owned(), false),
     };
     let image = match (&icon_key, thumbs) {
         (Some(key), Some(service)) => service
@@ -1247,6 +1252,7 @@ fn grid_ref_cell(
         text,
         icon_key,
         image: Some(image),
+        error,
     }
 }
 
@@ -1563,6 +1569,10 @@ mod tests {
             None,
         );
         assert_eq!(missing.text, "missing: ghost");
+        assert!(
+            missing.error,
+            "missing reference cells use the error colour"
+        );
         let dangling = grid_ref_cell(
             &project,
             Some("items"),
@@ -1570,5 +1580,9 @@ mod tests {
             None,
         );
         assert_eq!(dangling.text, "dangling #42");
+        assert!(
+            dangling.error,
+            "dangling reference cells use the error colour"
+        );
     }
 }

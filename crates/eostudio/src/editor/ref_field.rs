@@ -1,12 +1,11 @@
 //! Reference fields and the reusable record picker (M3 A5).
 //!
-//! A `RefField` composes a 16×16 icon, a `LinkLabel` for the target's name, a
-//! grey numeric id and a drop button. A transparent focusable `Canvas` behind
-//! the controls receives Tab focus and turns Alt+Down or a typed character into
-//! a picker request; the name remains a real `LinkLabel` for click and Enter.
-//! Broken references switch to a red `Canvas` with "pick a record" and "clear"
-//! quick-fix links because bevel `Label`/`LinkLabel` have no text colour
-//! (`docs/bevel-gaps.md`).
+//! A `RefField` composes a `LinkLabel` with the target's 16×16 icon, a grey
+//! numeric id and a drop button. A transparent focusable `Canvas` behind the
+//! controls receives Tab focus and turns Alt+Down or a typed character into a
+//! picker request because `LinkLabel` has no key hook; the name remains a real
+//! `LinkLabel` for click and Enter. Broken references use a red `Label`
+//! (`ColorRole::ErrorText`) with "pick a record" and "clear" quick-fix links.
 //!
 //! `RecordPicker` owns the form's single `PickList` and builds rows for any
 //! table from arbitrary form-client rectangles, so Grid ref cells can reuse it
@@ -16,8 +15,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use bevel::{
-    Button, Canvas, Color, Handle, Image, ImageView, Key as BevelKey, Label, LinkLabel, PickList,
-    PickRow, Point, Rect, Ui,
+    Button, Canvas, ColorRole, Handle, Image, Key as BevelKey, Label, LinkLabel, PickList, PickRow,
+    Point, Rect, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
@@ -33,33 +32,29 @@ use crate::editor::record::{self, FieldBinding};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 use crate::shell::status;
 
-const ICON_SIZE: i32 = 16;
 const NAME_X: i32 = 20;
 const ROW_HEIGHT: i32 = 21;
 const DROP_WIDTH: i32 = 22;
 const BROKEN_TEXT_WIDTH: i32 = 108;
 const PICK_FIX_X: i32 = 132;
 const CLEAR_FIX_X: i32 = 212;
-const GREY: Color = Color::rgb(0x808080);
-const RED: Color = Color::rgb(0xb02020);
 
 /// The widgets bound to one generated form's reference field.
 #[derive(Debug, Clone)]
 pub struct RefField {
     /// The field's Tab stop: a transparent Canvas that receives Alt+Down and typing.
     pub focus: Handle<Canvas<Msg>>,
-    /// The target record's 16×16 icon (or a generic table icon while loading).
-    pub icon: Handle<ImageView>,
-    /// The target's name as a clickable link.
+    /// The target's name as a clickable link carrying the target's icon (or a
+    /// generic table icon while loading).
     pub link: Handle<LinkLabel<Msg>>,
-    /// "(none)" or the short disabled reason.
+    /// "(none)" or the short disabled reason, with the same icon.
     pub none: Handle<Label>,
     /// The numeric id in grey, when there is room.
-    pub id: Handle<Canvas<Msg>>,
+    pub id: Handle<Label>,
     /// The small drop button.
     pub drop: Handle<Button<Msg>>,
-    /// Red broken-reference text.
-    pub broken: Handle<Canvas<Msg>>,
+    /// Red broken-reference text, with the same icon.
+    pub broken: Handle<Label>,
     /// Quick fix "pick a record".
     pub pick_fix: Handle<LinkLabel<Msg>>,
     /// Quick fix "clear".
@@ -96,28 +91,30 @@ pub fn build_ref_field(
     width: i32,
     help: String,
 ) -> RefField {
-    let icon = ui.add(
-        group,
-        ImageView::new(table_icon(""))
-            .bounds(x, y + 2, ICON_SIZE, ICON_SIZE)
-            .hint(help.clone()),
-    );
     let id = ui.add(
         group,
-        Canvas::new()
-            .bounds(x + NAME_X, y + 2, 80, 16)
+        Label::new("")
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(x + NAME_X, y + 3, 80, 14)
             .visible(false),
     );
     let none = ui.add(
         group,
         Label::new("(none)")
-            .bounds(x + NAME_X, y + 4, 200, 14)
+            .show_accel_char(false)
+            .image(table_icon(""))
+            .bounds(x, y + 2, 10, 14)
+            .hint(help.clone())
             .visible(false),
     );
     let broken = ui.add(
         group,
-        Canvas::new()
-            .bounds(x + NAME_X, y + 2, BROKEN_TEXT_WIDTH, 16)
+        Label::new("")
+            .show_accel_char(false)
+            .text_color(ColorRole::ErrorText)
+            .image(table_icon(""))
+            .bounds(x, y + 2, BROKEN_TEXT_WIDTH, 16)
             .visible(false),
     );
 
@@ -182,7 +179,8 @@ pub fn build_ref_field(
         group,
         LinkLabel::new("")
             .tab_stop(false)
-            .bounds(x + NAME_X, y + 2, 10, 15)
+            .image(table_icon(""))
+            .bounds(x, y + 1, 10, 15)
             .hint(help.clone())
             .on_click(Msg::Editor(EditorMsg::OpenRef {
                 doc: doc_key.clone(),
@@ -225,7 +223,6 @@ pub fn build_ref_field(
 
     RefField {
         focus,
-        icon,
         link,
         none,
         id,
@@ -285,7 +282,6 @@ pub fn refresh_ref_field(
             icon_key,
         } => {
             update_icon(ui, field, Some(&table), icon_key, service);
-            ui[field.icon].set_visible(true);
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(true);
             ui[field.link].set_caption(&name);
@@ -295,14 +291,12 @@ pub fn refresh_ref_field(
             ui[field.drop].set_visible(true);
             ui[field.drop].set_enabled(true);
             ui[field.broken].set_visible(false);
-            ui[field.broken].clear();
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
             update_id(ui, field, &name, id);
         }
         Display::None { table } => {
             update_icon(ui, field, table.as_deref(), None, service);
-            ui[field.icon].set_visible(true);
             let enabled = table.is_some();
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(enabled);
@@ -311,17 +305,14 @@ pub fn refresh_ref_field(
             ui[field.none].set_enabled(true);
             ui[field.none].set_visible(true);
             ui[field.id].set_visible(false);
-            ui[field.id].clear();
             ui[field.drop].set_visible(true);
             ui[field.drop].set_enabled(enabled);
             ui[field.broken].set_visible(false);
-            ui[field.broken].clear();
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
         }
         Display::Disabled { reason } => {
             update_icon(ui, field, None, None, service);
-            ui[field.icon].set_visible(true);
             ui[field.focus].set_visible(false);
             ui[field.focus].set_enabled(false);
             ui[field.link].set_visible(false);
@@ -329,30 +320,23 @@ pub fn refresh_ref_field(
             ui[field.none].set_enabled(false);
             ui[field.none].set_visible(true);
             ui[field.id].set_visible(false);
-            ui[field.id].clear();
             ui[field.drop].set_visible(true);
             ui[field.drop].set_enabled(false);
             ui[field.broken].set_visible(false);
-            ui[field.broken].clear();
             ui[field.pick_fix].set_visible(false);
             ui[field.clear_fix].set_visible(false);
         }
         Display::Broken { table, text } => {
             update_icon(ui, field, Some(&table), None, service);
-            ui[field.icon].set_visible(true);
             ui[field.focus].set_visible(true);
             ui[field.focus].set_enabled(true);
             ui[field.link].set_visible(false);
             ui[field.none].set_visible(false);
             ui[field.id].set_visible(false);
-            ui[field.id].clear();
             ui[field.drop].set_visible(true);
             ui[field.drop].set_enabled(true);
-            let shown = truncate(&text, 18);
+            ui[field.broken].set_caption(truncate(&text, 18));
             ui[field.broken].set_visible(true);
-            ui[field.broken].draw(|drawing| {
-                drawing.text(Point::new(0, 1), shown, RED);
-            });
             ui[field.pick_fix].set_visible(true);
             ui[field.pick_fix].set_enabled(true);
             ui[field.clear_fix].set_visible(true);
@@ -495,8 +479,14 @@ fn update_icon(
                 .unwrap_or_else(|| fallback.clone()),
             _ => fallback,
         };
-        ui[field.icon].set_image(Some(image));
+        set_field_image(ui, field, image);
     }
+}
+
+fn set_field_image(ui: &mut Ui<Msg>, field: &RefField, image: Image) {
+    ui[field.link].set_image(Some(image.clone()));
+    ui[field.none].set_image(Some(image.clone()));
+    ui[field.broken].set_image(Some(image));
 }
 
 fn update_id(ui: &mut Ui<Msg>, field: &RefField, name: &str, id: Option<u32>) {
@@ -505,14 +495,11 @@ fn update_id(ui: &mut Ui<Msg>, field: &RefField, name: &str, id: Option<u32>) {
     let id_x = NAME_X + name_width + 4;
     let right = field.width - DROP_WIDTH - 4;
     if !id_text.is_empty() && id_x + 24 <= right {
+        ui[field.id].set_caption(id_text);
         ui[field.id].set_visible(true);
-        ui[field.id].set_bounds(field.x + id_x, field.y + 2, (right - id_x).max(1), 16);
-        ui[field.id].draw(|drawing| {
-            drawing.text(Point::new(0, 1), id_text, GREY);
-        });
+        ui[field.id].set_bounds(field.x + id_x, field.y + 3, (right - id_x).max(1), 14);
     } else {
         ui[field.id].set_visible(false);
-        ui[field.id].clear();
     }
 }
 
@@ -762,7 +749,7 @@ pub fn apply_thumb_ready(
             if let FieldBinding::Ref { field } = binding
                 && field.icon_matches(key)
             {
-                ui[field.icon].set_image(Some(image.clone()));
+                set_field_image(ui, field, image.clone());
             }
         }
         record::apply_grid_thumb_ready(ui, editor, key, image);

@@ -8,7 +8,10 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevel::testing::Harness;
-use bevel::{Canvas, Grid, Handle, Key as InputKey, Key as BevelKey, Modifiers, Point, ScrollBox};
+use bevel::{
+    Button, Canvas, ColorRole, Grid, Handle, Key as InputKey, Key as BevelKey, Modifiers, Point,
+    ScrollBox, TextColor,
+};
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::index::RefIndex;
@@ -170,7 +173,7 @@ fn import_tree_test_project(server: &Path, client_dir: &Path, project_dir: &Path
         .expect("save imported project");
 }
 
-fn first_item_captions(project: &Project, count: usize) -> Vec<String> {
+fn first_item_rows(project: &Project, count: usize) -> Vec<(String, String)> {
     let schema = project.schema("items").expect("items schema");
     let name_field = schema
         .fields
@@ -178,7 +181,7 @@ fn first_item_captions(project: &Project, count: usize) -> Vec<String> {
         .find(|field| field.role(&Role::Name))
         .expect("items name role");
     let lock = project.lock.table("items").expect("items id lock");
-    let mut records: Vec<(u32, String)> = project
+    let mut records: Vec<(u32, String, String)> = project
         .tables
         .get("items")
         .expect("items table")
@@ -189,14 +192,14 @@ fn first_item_captions(project: &Project, count: usize) -> Vec<String> {
                 Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
                 _ => key.as_str().to_owned(),
             };
-            (id, format!("{name} (#{id})"))
+            (id, name, format!("#{id}"))
         })
         .collect();
-    records.sort_by_key(|(id, _)| *id);
+    records.sort_by_key(|(id, _, _)| *id);
     records
         .into_iter()
         .take(count)
-        .map(|(_, caption)| caption)
+        .map(|(_, caption, detail)| (caption, detail))
         .collect()
 }
 
@@ -335,10 +338,17 @@ fn opens_imported_project_lists_problems_and_opens_document() {
     assert_eq!(order, vec![doc_id.clone()]);
     assert_eq!(h.ui()[dock].active_document_id(), Some(doc_id.as_str()));
 
-    // Window → Close All Documents closes the tab but keeps the placeholder cached.
+    // Window → Close All Documents destroys the panel; reopening builds it fresh.
     h.send(Msg::Document(DocumentMsg::CloseAll));
-    assert!(!h.app().documents[0].open);
+    assert!(
+        h.app().documents.is_empty(),
+        "closed documents are removed, not hidden"
+    );
     assert!(h.ui()[dock].document_order().is_empty());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    assert_eq!(h.app().documents.len(), 1);
+    assert!(h.app().documents[0].open);
+    assert_eq!(h.ui()[dock].document_order(), vec![doc_id.as_str()]);
 
     // View toggles a panel and persists the layout; Reset Layout restores the default and
     // clears the saved custom layout.
@@ -454,19 +464,33 @@ fn project_tree_expands_filters_and_opens_record() {
         .children(items_node)
         .expect("Items children loaded")
         .to_vec();
-    let expected = first_item_captions(&h.app().open.as_ref().unwrap().project, 5);
-    let got: Vec<String> = children
+    let expected = first_item_rows(&h.app().open.as_ref().unwrap().project, 5);
+    let got: Vec<(String, String)> = children
         .iter()
         .take(5)
-        .map(|node| h.ui()[tree].caption(*node).expect("row caption").to_owned())
+        .map(|node| {
+            (
+                h.ui()[tree].caption(*node).expect("row caption").to_owned(),
+                h.ui()[tree].detail(*node).unwrap_or("").to_owned(),
+            )
+        })
         .collect();
     assert_eq!(got, expected);
-    assert_eq!(got[0], "Gold (#1)");
-    assert_eq!(got[1], "small Health Potion (#2)");
-    assert_eq!(got[2], "small Mana Potion (#3)");
+    assert_eq!(got[0], ("Gold".to_owned(), "#1".to_owned()));
+    assert_eq!(got[1], ("small Health Potion".to_owned(), "#2".to_owned()));
+    assert_eq!(got[2], ("small Mana Potion".to_owned(), "#3".to_owned()));
 
-    // Wait for every requested item thumbnail, then fire the debounce timer so the
-    // tree widget rebuilds with the arrived icons before the snapshot.
+    // Select a row that still has its generic icon, so we can prove the later swap keeps
+    // the expansion and selection without rebuilding the tree.
+    let swap_row = children
+        .iter()
+        .copied()
+        .find(|&node| h.ui()[tree].node_image(node) == Some(0))
+        .expect("a row still showing its generic table icon");
+    let generic_icon = h.ui()[tree].node_image(swap_row).expect("generic row icon");
+    h.ui()[tree].select(Some(swap_row));
+
+    // Wait for every requested item thumbnail; icons swap in place in the existing tree.
     let thumb_deadline = std::time::Instant::now() + Duration::from_secs(60);
     while h.app().tree.pending_count() > 0 {
         assert!(
@@ -475,7 +499,6 @@ fn project_tree_expands_filters_and_opens_record() {
         );
         let _ = h.wait_for_message(Duration::from_millis(200));
     }
-    h.run_timers_after(Duration::from_millis(100));
     assert!(
         h.app().tree.loaded_icon_count() > 0,
         "arrived thumbnails should be in the tree's image list"
@@ -483,13 +506,28 @@ fn project_tree_expands_filters_and_opens_record() {
     let tree = h.app().project_tree;
     let items_node = h.ui()[tree].find("table:items").expect("Items root");
     assert!(h.ui()[tree].is_expanded(items_node));
+    assert_eq!(
+        h.ui()[tree].selection(),
+        Some(swap_row),
+        "selection survives thumbnail swaps"
+    );
+    let thumb_icon = h.ui()[tree].node_image(swap_row).expect("swapped row icon");
+    assert_ne!(
+        thumb_icon, generic_icon,
+        "the row icon swapped to its thumbnail"
+    );
     let first_row_caption = h.ui()[tree]
         .children(items_node)
         .and_then(|children| children.first().copied())
         .and_then(|node| h.ui()[tree].caption(node).map(str::to_owned));
-    assert_eq!(first_row_caption.as_deref(), Some("Gold (#1)"));
+    assert_eq!(first_row_caption.as_deref(), Some("Gold"));
+    let first_row_detail = h.ui()[tree]
+        .children(items_node)
+        .and_then(|children| children.first().copied())
+        .and_then(|node| h.ui()[tree].detail(node).map(str::to_owned));
+    assert_eq!(first_row_detail.as_deref(), Some("#1"));
 
-    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a3-tree.png");
+    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a8-tree.png");
     if let Some(parent) = snapshot.parent() {
         fs::create_dir_all(parent).expect("create snapshot directory");
     }
@@ -539,14 +577,21 @@ fn project_tree_expands_filters_and_opens_record() {
         visible_captions,
         [
             format!("Items ({item_count})"),
-            "Wooden Protector (#56)".to_owned(),
-            "Wooden Protector (#432)".to_owned(),
+            "Wooden Protector".to_owned(),
+            "Wooden Protector".to_owned(),
         ]
     );
+    let visible_details: Vec<String> = visible
+        .iter()
+        .skip(1)
+        .map(|node| h.ui()[tree].detail(*node).unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(visible_details, ["#56", "#432"]);
 
     // A broad one-letter query is the worst case; time it too, then Esc clears.
     h.press_key(BevelKey::Escape, Modifiers::NONE);
     assert_eq!(h.app().tree.filter_text(), "");
+    assert_eq!(h.ui()[filter].text(), "");
     h.send(Msg::Tree(TreeMsg::FilterChanged("a".to_owned())));
     eprintln!(
         "project filter broad query \"a\" (debug={}): {} us",
@@ -919,9 +964,13 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
         );
     }
 
-    // Edit > Undo twice returns to the save point and clears the tab marker.
-    h.send(Msg::Menu(MenuMsg::Undo));
-    h.send(Msg::Menu(MenuMsg::Undo));
+    // Edit > Undo (Alt+E, U) twice returns to the save point and clears the tab marker.
+    for _ in 0..2 {
+        h.press_key(InputKey::Char('e'), Modifiers::ALT);
+        assert!(!h.menu_items().is_empty(), "Alt+E opens the Edit menu");
+        h.press_key(InputKey::Char('u'), Modifiers::NONE);
+        assert!(h.menu_items().is_empty(), "choosing Undo closes the menu");
+    }
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -1734,12 +1783,31 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         counts_with(Severity::Info)
     );
 
-    // Snapshot the Problems panel with severity icons and filter toggle buttons.
+    // The severity filters are real toggle buttons; no "[x]" caption prefixes.
+    let (error_button, warning_button, info_button) = {
+        let state = &h.app().problem_state;
+        (state.error_button, state.warning_button, state.info_button)
+    };
+    assert_eq!(h.ui()[error_button].caption(), "Errors (41)");
+    assert_eq!(h.ui()[warning_button].caption(), "Warnings (0)");
+    assert_eq!(h.ui()[info_button].caption(), "Info (4)");
+    assert!(h.ui()[error_button].is_checked());
+    assert!(h.ui()[warning_button].is_checked());
+    assert!(h.ui()[info_button].is_checked());
+    // Snapshot the Problems panel with severity icons and pressed filter toggles.
     let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(scratch).expect("create scratch directory");
     h.render()
-        .save_png(&scratch.join("a6-problems.png"))
+        .save_png(&scratch.join("a8-problems.png"))
         .expect("save Problems snapshot");
+    // Clicking a toggle hides that severity; clicking again restores it.
+    let total_rows = h.ui()[list].len();
+    h.click_widget(info_button);
+    assert!(!h.ui()[info_button].is_checked());
+    assert_eq!(h.ui()[list].len(), total_rows - 4);
+    h.click_widget(info_button);
+    assert!(h.ui()[info_button].is_checked());
+    assert_eq!(h.ui()[list].len(), total_rows);
 
     // A map problem shows the placeholder status message rather than opening a document.
     let map_row = h
@@ -1908,9 +1976,6 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .expect("dangling-ref row in the view");
     h.render();
     h.ui()[list].select(Some(row));
-    h.focus_widget(list);
-    h.press_key(InputKey::Down, Modifiers::NONE);
-    h.press_key(InputKey::Up, Modifiers::NONE);
     h.render();
     let rect = h.widget_rect(list).expect("Problems list is visible");
     let font = h.ui().font().cloned();
@@ -2239,20 +2304,21 @@ fn acceptance_drop_item_picker_follow_undo_redo_save_and_snapshot() {
         "the referenced item document becomes active"
     );
 
-    // Ctrl+Tab switches back to the NPC document.
+    // Ctrl+Tab switches back to the NPC document and focuses its first field.
     h.press_key(InputKey::Tab, Modifiers::CTRL);
     assert_eq!(
         h.ui()[dock].active_document_id(),
         Some(npc_panel_id.as_str()),
         "Ctrl+Tab returns to the NPC document"
     );
+    assert!(
+        h.has_focus(name_edit),
+        "Ctrl+Tab focuses the document's first field synchronously"
+    );
 
-    // Undo through Edit > Undo (Alt+E, U) because a focused Edit consumes Ctrl+Z
-    // (docs/bevel-gaps.md); redo with Ctrl+Y. Check the grid after each.
-    h.press_key(InputKey::Char('e'), Modifiers::ALT);
-    assert!(!h.menu_items().is_empty(), "Alt+E opens the Edit menu");
-    h.press_key(InputKey::Char('u'), Modifiers::NONE);
-    assert!(h.menu_items().is_empty(), "choosing Undo closes the menu");
+    // Ctrl+Z in the focused Edit reaches document undo (accelerators_first), and Ctrl+Y
+    // reaches redo; check the grid after each.
+    h.press_key(InputKey::Char('z'), Modifiers::CTRL);
     {
         let open = h.app().open.as_ref().unwrap();
         assert_eq!(
@@ -2403,6 +2469,207 @@ fn record_editor_tab_scrolls_focused_field_into_view() {
         field_rect.y >= scroll_rect.y && field_rect.bottom() <= scroll_rect.bottom(),
         "the focused field is inside the viewport: {field_rect:?} in {scroll_rect:?}"
     );
+}
+
+#[test]
+fn broken_reference_form_and_grid_use_error_text_and_snapshot() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping broken_reference_form_and_grid_use_error_text_and_snapshot: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping broken_reference_form_and_grid_use_error_text_and_snapshot: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("a8-broken");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let (shop_key, mut record) = project
+        .tables
+        .get("shops")
+        .and_then(|shops| shops.iter().next())
+        .map(|(key, record)| (key.clone(), record.clone()))
+        .expect("the imported project has a shop");
+    record.insert(
+        "class_requirement".to_owned(),
+        Value::Ref(RefValue::Dangling(251)),
+    );
+    let missing_item = Key::new("missing_trade_item").expect("key");
+    let mut trade = Record::new();
+    trade.insert(
+        "item_id".to_owned(),
+        Value::Ref(RefValue::Key(missing_item)),
+    );
+    trade.insert("buy_price".to_owned(), Value::Int(10));
+    trade.insert("sell_price".to_owned(), Value::Int(5));
+    trade.insert("max_amount".to_owned(), Value::Int(1));
+    record.insert("trades".to_owned(), Value::List(vec![Value::Struct(trade)]));
+    project.insert_record("shops", shop_key.clone(), record);
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save broken shop");
+    drop(project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let doc = DocKey::Record {
+        table: "shops".to_owned(),
+        key: shop_key,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let ref_path = FieldPath::new("class_requirement");
+    let field = ref_field_binding(h.app(), &doc, &ref_path);
+    assert!(
+        h.ui()[field.broken].is_visible(),
+        "the broken reference label is shown in the form"
+    );
+    assert_eq!(h.ui()[field.broken].caption(), "dangling id 251");
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&FieldPath::new("trades")))
+        .map(|binding| binding.grid)
+        .expect("trades grid");
+    assert_eq!(h.ui()[grid].cell(0, 0), "missing: missing_trade_item");
+    assert_eq!(
+        h.ui()[grid].cell_color(0, 0),
+        Some(TextColor::Role(ColorRole::ErrorText)),
+        "missing grid reference cell is drawn in ErrorText"
+    );
+    assert_eq!(h.ui()[grid].cell_color(0, 1), None);
+
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a8-broken.png"))
+        .expect("save broken reference snapshot");
+}
+
+#[test]
+fn closing_dirty_document_prompts_cancel_no_and_yes() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping closing_dirty_document_prompts_cancel_no_and_yes: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping closing_dirty_document_prompts_cancel_no_and_yes: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("a8-close");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let npc_key = npc_with_drops(&initial_project).expect("a test NPC with drops");
+    let target = RecordRef::new("npcs", npc_key.clone());
+    let name_path = FieldPath::new("name");
+    let old_name = match edit::value_at(&initial_project, &target, &name_path).unwrap() {
+        Value::Str(name) => name,
+        other => panic!("npc name is a string: {other:?}"),
+    };
+    let new_name = format!("{old_name} edited");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let dock = h.app().dock;
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    let doc_id = doc.panel_id();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: name_path.clone(),
+        value: new_name.clone(),
+        coalesce: false,
+    }));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+
+    // Cancel keeps the dirty document open.
+    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    assert!(
+        h.find::<Button<Msg>>("Yes").is_some(),
+        "closing a dirty document asks whether to save"
+    );
+    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(scratch).expect("create scratch directory");
+    h.render()
+        .save_png(&scratch.join("a8-close.png"))
+        .expect("save the close prompt snapshot");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(h.app().documents.iter().any(|document| document.key == doc));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &name_path).unwrap(),
+        Value::Str(new_name.clone())
+    );
+
+    // No reverts the unsaved edits and destroys the document panel.
+    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    assert!(h.find::<Button<Msg>>("Yes").is_some());
+    h.press_key(InputKey::Char('n'), Modifiers::NONE);
+    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "No closes the document"
+    );
+    assert!(h.ui()[dock].document_order().is_empty());
+    assert_eq!(
+        edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &name_path).unwrap(),
+        Value::Str(old_name.clone()),
+        "No reverts the document's unsaved edits"
+    );
+    let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read saved NPC file");
+    assert!(!text.contains(&new_name), "No does not write the file");
+
+    // Reopening builds the document fresh; Yes saves and destroys the panel.
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    assert!(h.app().documents.iter().any(|document| document.key == doc));
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: name_path.clone(),
+        value: new_name.clone(),
+        coalesce: false,
+    }));
+    assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
+    h.press_key(InputKey::F(4), Modifiers::CTRL);
+    assert!(h.find::<Button<Msg>>("Yes").is_some());
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "Yes closes the document"
+    );
+    assert!(h.ui()[dock].document_order().is_empty());
+    assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
+    let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
+        .expect("read saved NPC file");
+    assert!(text.contains(&new_name), "Yes saves the project: {text}");
 }
 
 fn drop_item_icon_keys(project: &Project, target: &RecordRef) -> Vec<Option<ThumbKey>> {
