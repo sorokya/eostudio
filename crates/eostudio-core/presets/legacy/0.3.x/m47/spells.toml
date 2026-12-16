@@ -1,0 +1,594 @@
+# Spell records (ESF, the spell pub dslNNN.esf), preset 0.3.x.
+# Layout from eolib 3.4.0 eo-protocol/xml/pub/protocol.xml:236-308, checked
+# against eo-verity server/src/game/Skillvalues.cpp:25-110 and the 0.3.29K
+# client loaders client/game-0.3.29k/Skillvalues.cpp:142-194.
+table = "spells"
+description = "Spells and skills: spell/skill pub records (not the shop ESF)."
+
+# eo-protocol/xml/pub/protocol.xml:3-11.
+[enums.Element]
+None = 0
+Light = 1
+Dark = 2
+Earth = 3
+Wind = 4
+Water = 5
+Fire = 6
+
+# eo-protocol/xml/pub/protocol.xml:236-239.
+[enums.SkillNature]
+Spell = 0
+Skill = 1
+
+# eo-protocol/xml/pub/protocol.xml:241-245, plus Discover = 3 handled by the
+# 0.3.29K client (Ctrl_tooltip.cpp:496-498, Ctrl_spells.cpp:844-845).
+[enums.SkillType]
+Heal = 0
+Attack = 1
+Bard = 2
+Discover = 3
+
+# eo-protocol/xml/pub/protocol.xml:247-251.
+[enums.SkillTargetRestrict]
+Npc = 0
+Friendly = 1
+Opponent = 2
+
+# eo-protocol/xml/pub/protocol.xml:253-258.
+[enums.SkillTargetType]
+Normal = 0
+Self = 1
+Reserved2 = 2
+Group = 3
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "Spell/skill name shown in spellbooks, hotkeys, trainer lists and tooltips."
+order = 1
+
+[[fields]]
+name = "chant"
+type = "string"
+max_length = 252
+default = ""
+label = "Chant"
+group = "General"
+tab = "Header"
+help = "Words shown above the caster when the spell is cast; the 0.3.29K client calls this shout. Can be blank."
+order = 2
+
+[[fields]]
+name = "icon_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx025"]
+label = "Icon"
+group = "Graphics"
+tab = "General"
+help = "gfx025 spell icon id; the client draws resource icon+100 in spell and skill panels, hotkeys and notifications. Typical 1-100."
+order = 3
+
+[[fields]]
+name = "graphic_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["graphic:gfx024"]
+label = "Effect graphic"
+group = "Graphics"
+tab = "General"
+help = "gfx024 spell effect graphic id; the client plays the three-layer effect starting at 3*id+98 when the spell casts. 0 means no spell effect drawn; typical 1-50."
+order = 4
+
+[[fields]]
+name = "tp_cost"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "TP cost"
+unit = "tp"
+group = "Cost"
+tab = "General"
+help = "TP (mana) spent when the spell is cast; the server refuses the cast if the caster has less. 0 is free; typical 5-100."
+order = 5
+
+[[fields]]
+name = "sp_cost"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "SP cost"
+unit = "sp"
+group = "Cost"
+tab = "General"
+help = "Stamina (SP) cost shown in the tooltip and subtracted by the 0.3.29K client when a spell resolves; the original server never reads it. Typical 0-50."
+order = 6
+
+[[fields]]
+name = "cast_time"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Cast time"
+group = "Cost"
+tab = "General"
+help = "Cast time in client cast units: the 0.3.29K client casts for 4 ticks per unit and the server allows 30 hundredths of a second per unit. 0 is instant; typical 1-10."
+order = 7
+
+[[fields]]
+name = "nature"
+type = "enum"
+enum = "SkillNature"
+default = "Spell"
+label = "Nature"
+group = "General"
+tab = "General"
+help = "Skill nature category used by the client as the status-message category (0 spell, 1 skill); the server does not read it. Typical 0 for spells, 1 for passive skills."
+order = 8
+
+[[fields]]
+name = "reserved_esf_constant"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (ESF constant)"
+group = "Reserved"
+help = "Reserved hidden byte kept for byte identity; neither server nor client reads it for gameplay. Test data stores 0 or 1; leave as imported."
+order = 9
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "SkillType"
+default = "Heal"
+label = "Type"
+group = "General"
+tab = "General"
+help = "Spell behaviour: 0 Heal, 1 Attack, 2 Bard (opens the musician window), 3 Discover (shows an NPC weakness popup). The server acts on Heal and Attack; the 0.3.29K client handles all four."
+order = 10
+
+[[fields]]
+name = "element"
+type = "enum"
+enum = "Element"
+default = "None"
+label = "Element"
+group = "Combat"
+tab = "Combat"
+help = "Element of the spell: 0 none, 1 light, 2 dark, 3 earth, 4 wind/air, 5 water, 6 fire. Server combat multiplies attack spells with it and the client shows its icon and elemental damage line."
+order = 11
+
+[[fields]]
+name = "element_power"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Element power"
+group = "Combat"
+tab = "Combat"
+help = "Elemental power added to spell damage in the server's elemental multiplier and shown in attack-spell tooltips. Typical 0-100."
+order = 12
+
+[[fields]]
+name = "target_restrict"
+type = "enum"
+enum = "SkillTargetRestrict"
+default = "Npc"
+label = "Target restriction"
+group = "Targeting"
+tab = "General"
+help = "Target restriction used by the 0.3.29K client's spell targeting: 0 Npc only, 1 Friendly/player only, 2 Opponent (both NPC and player). The server does not check it."
+order = 13
+
+[[fields]]
+name = "target_type"
+type = "enum"
+enum = "SkillTargetType"
+default = "Normal"
+label = "Target type"
+group = "Targeting"
+tab = "General"
+help = "How the spell is aimed: 0 Normal (selected target), 1 Self (self-cast), 2 Reserved (client also lets you pick a target), 3 Group (party heal). The server dispatches normal, self and group casts using this value."
+order = 14
+
+[[fields]]
+name = "target_time"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Target time"
+group = "Targeting"
+tab = "General"
+help = "Reserved for buff/debuff duration in eo-protocol; neither server nor client reads it. Keep 0."
+order = 15
+
+[[fields]]
+name = "reserved_skill_range_area"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved (skill range area)"
+group = "Reserved"
+help = "Reserved hidden byte preserved for byte identity; no server uses it. The 0.3.29K client shows values 1-5 as 'aoe' in spell tooltips (2-5 as 3x3 to 9x9)."
+order = 16
+
+[[fields]]
+name = "max_skill_level"
+type = "int"
+min = 0
+max = 253
+default = 0
+label = "Maximum skill level"
+group = "Combat"
+tab = "Combat"
+help = "Stored with the spell record but not read by the original server or client; capped at 253. Keep the imported value or 0."
+order = 17
+
+[[fields]]
+name = "min_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Minimum damage"
+group = "Combat"
+tab = "Combat"
+help = "Minimum spell damage added to the caster's damage for Attack spells; the client tooltip shows min to max. Typical 5-500."
+order = 18
+
+[[fields]]
+name = "max_damage"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Maximum damage"
+group = "Combat"
+tab = "Combat"
+help = "Maximum spell damage added to the caster's damage for Attack spells; keep at least min_damage. Typical 10-800."
+order = 19
+
+[[fields]]
+name = "accuracy"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Accuracy"
+group = "Combat"
+tab = "Combat"
+help = "Displayed as 'hit' in the extended spell tooltip only; the original server does not use it in combat. Keep 0 for normal spells."
+order = 20
+
+[[fields]]
+name = "evade"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Evade"
+group = "Combat"
+tab = "Combat"
+help = "Displayed as 'eva' in the extended spell tooltip only; the original server does not use it. Keep 0."
+order = 21
+
+[[fields]]
+name = "armor"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Armor"
+group = "Combat"
+tab = "Combat"
+help = "Displayed as 'ar' in the extended spell tooltip only; the original server does not use it. Keep 0."
+order = 22
+
+[[fields]]
+name = "return_damage"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Return damage"
+group = "Combat"
+tab = "Combat"
+help = "Displayed as 'rd' in the extended spell tooltip only; the original server does not use it. Keep 0."
+order = 23
+
+[[fields]]
+name = "hp_heal"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "HP heal"
+unit = "hp"
+group = "Healing"
+tab = "General"
+help = "HP restored by a Heal-type spell to the target, self or each party member; group heals require at least 1. Typical 50-1000."
+order = 24
+
+[[fields]]
+name = "tp_heal"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "TP heal"
+unit = "tp"
+group = "Healing"
+tab = "General"
+help = "Loaded with the spell record; neither the original server nor the client uses it. Keep 0."
+order = 25
+
+[[fields]]
+name = "sp_heal"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "SP heal"
+unit = "sp"
+group = "Healing"
+tab = "General"
+help = "Loaded with the spell record; neither the original server nor the client uses it. Keep 0."
+order = 26
+
+[[fields]]
+name = "str"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.str"]
+label = "STR bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
+order = 27
+
+[[fields]]
+name = "intl"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.intl"]
+label = "INT bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
+order = 28
+
+[[fields]]
+name = "wis"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.wis"]
+label = "WIS bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
+order = 29
+
+[[fields]]
+name = "agi"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.agi"]
+label = "AGI bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
+order = 30
+
+[[fields]]
+name = "con"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.con"]
+label = "CON bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
+order = 31
+
+[[fields]]
+name = "cha"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["stats.cha"]
+label = "CHA bonus"
+group = "Bonuses"
+tab = "Combat"
+help = "Loaded with the spell record; neither the original server nor the client applies it. Keep 0."
+order = 32
+
+[layouts.vanilla.header]
+magic = "ESF"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.vanilla.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "chant_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "chant"
+encoding = "string"
+length = "chant_length"
+
+[[layouts.vanilla.items]]
+field = "icon_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "graphic_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp_cost"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sp_cost"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cast_time"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "nature"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_esf_constant"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "three"
+
+[[layouts.vanilla.items]]
+field = "element"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "element_power"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "target_restrict"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "target_type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "target_time"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "reserved_skill_range_area"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "max_skill_level"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "min_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "max_damage"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "accuracy"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "evade"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "armor"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "return_damage"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "hp_heal"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "tp_heal"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sp_heal"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "str"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "intl"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "wis"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "agi"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "con"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "cha"
+encoding = "short"

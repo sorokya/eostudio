@@ -186,6 +186,20 @@ pub enum SchemaErrorKind {
     IdFieldNotInt { field: String },
     #[error("field `{field}` cannot have the `id` role in an attached table")]
     IdFieldAttached { field: String },
+    #[error("condition field `{field}` does not exist")]
+    ConditionFieldMissing { field: String },
+    #[error(
+        "condition field `{field}` is a {field_type} field; conditions need an enum or int field"
+    )]
+    ConditionFieldNotEnumOrInt { field: String, field_type: String },
+    #[error("condition on field `{field}` has no values")]
+    ConditionEmpty { field: String },
+    #[error("condition value `{value}` is invalid for field `{field}`: {message}")]
+    ConditionValueInvalid {
+        field: String,
+        value: String,
+        message: String,
+    },
 }
 
 impl SchemaErrorKind {
@@ -222,6 +236,10 @@ impl SchemaErrorKind {
             Self::MultipleIdFields { .. } => "multiple_id_fields",
             Self::IdFieldNotInt { .. } => "id_field_not_int",
             Self::IdFieldAttached { .. } => "id_field_attached",
+            Self::ConditionFieldMissing { .. } => "condition_field_missing",
+            Self::ConditionFieldNotEnumOrInt { .. } => "condition_field_not_enum_or_int",
+            Self::ConditionEmpty { .. } => "condition_empty",
+            Self::ConditionValueInvalid { .. } => "condition_value_invalid",
         }
     }
 }

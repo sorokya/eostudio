@@ -6,7 +6,12 @@ each field does in the original Endless Online server and in the 0.3.29K client,
 with units, common values, interactions, and an explicit note where a field is
 unused or reserved. The type names, bounds, enum values, defaults and labels in
 the tables come from the preset schema files; the editor help strings in those
-files are a short designer-facing summary of this document.
+files are a short designer-facing summary of this document, without source
+citations (those live in the TOML comments and below). Fields and sections use
+the schema `applies`/`cases`/`groups` extension described in `docs/schema.md`
+to enable only the settings that matter for the selected item or NPC type;
+every numeric field's bounds and every string's maximum length are the exact
+capacity of its smallest layout encoding.
 
 Combat fields are described briefly here. The hit-chance, damage, armor,
 element, critical, experience, level, HP/TP/SP, weight and class stat-group
@@ -37,18 +42,18 @@ For example, `S/Npcvalues.cpp:256-287` is
 - `shops`, `skill_masters` and `inns` carry their own `behavior_id` with the
   schema `id` role; that id is not stored in record TOML but is kept in
   `ids.lock.toml` and filled on export (`docs/project.md:144-157`,
-  `docs/schema.md:75-79`). Many server lookups use the behaviour id as a
+  `docs/schema.md`). Many server lookups use the behaviour id as a
   1-based list index too, so keep those ids sequential.
-- `drops` and `talk` are attached to `npcs` by `npc_id` (`P/drops.toml:5-8`,
-  `P/talk.toml:5-8`). The server loads them from separate files and attaches
+- `drops` and `talk` are attached to `npcs` by `npc_id` (`P/drops.toml`,
+  `P/talk.toml`). The server loads them from separate files and attaches
   each row to the NPC with that id (`S/Npcvalues.cpp:138-145`,
   `S/Npcvalues.cpp:186-193`, `S/Npcvalues.cpp:207-216`).
 - Integer widths follow EO encoding: `char` 0-252, `short` 0-64008, `three`
-  0-16194276, `int` 0-4097152080 (`docs/schema.md:142-146`). The preset ranges
+  0-16194276, `int` 0-4097152080 (`docs/schema.md`). The preset ranges
   are the exact limits shown in each field row.
 - Vanilla and Deep layouts share the same schema fields; fields missing from a
   layout are losses on export. The preset layout notes for Deep shops, skill
-  masters, drops, inns and talk are summarised in `docs/schema.md:463-489`.
+  masters, drops, inns and talk are summarised in `docs/schema.md`.
 
 ---
 
@@ -58,29 +63,29 @@ Preset layouts can put four layout-only items after the file magic:
 `checksum_1` (`role = "checksum"`, `short`), `checksum_2`
 (`role = "checksum"`, `short`), `record_count` (`role = "record_count"`,
 `short`) and `version` (`role = "version"`, `char`)
-(`P/items.toml:540-561`, `docs/schema.md:98-105`). They are not record
+(`P/items.toml`, `docs/schema.md`). They are not record
 fields and are not editable in records: the two checksum values and version
 byte live in `eostudio.toml` under `[files."<path>"]` (`checksums`, `version`):
 they are reused for byte-identical round trips while the content hash matches,
 new checksums are derived deterministically when content changes, the version
 byte is carried, and the record count is computed from the records on export
-(`docs/project.md:56-92`, `docs/schema.md:98-105`). The same header items are
-present in both presets (`crates/eostudio-core/presets/0.0.28/items.toml:540-561`,
-`crates/eostudio-core/presets/0.0.28/shops.toml:160-181`,
-`docs/schema.md:440-447`).
+(`docs/project.md:56-92`, `docs/schema.md`). The same header items are
+present in both presets (`crates/eostudio-core/presets/0.0.28/items.toml`,
+`crates/eostudio-core/presets/0.0.28/shops.toml`,
+`docs/schema.md`).
 
 - The vanilla EIF/ENF/ESF/ECF pub layouts (`items`, `npcs`, `spells`,
   `classes`) have all four items after the magic
-  (`P/items.toml:540-561`, `P/npcs.toml:296-317`, `P/spells.toml:405-426`,
-  `P/classes.toml:115-136`).
+  (`P/items.toml`, `P/npcs.toml`, `P/spells.toml`,
+  `P/classes.toml`).
 - The vanilla server layouts for `dts` shops, `dsm` skill masters, `dtd`
   drops, `din` inns and `ttd` talk have magic only, with no header items
-  (`P/shops.toml:101-102`, `P/skill_masters.toml:93-94`,
-  `P/drops.toml:40-41`, `P/inns.toml:174-175`, `P/talk.toml:61-62`).
+  (`P/shops.toml`, `P/skill_masters.toml`,
+  `P/drops.toml`, `P/inns.toml`, `P/talk.toml`).
 - Their Deep layouts (`serv_shops.epf`, `serv_trainers.epf`,
   `serv_drops.epf`, `serv_inns.epf`, `serv_chats.epf`) have all four items
-  after the magic (`P/shops.toml:160-181`, `P/skill_masters.toml:145-167`,
-  `P/drops.toml:62-83`, `P/inns.toml:240-261`, `P/talk.toml:84-105`).
+  after the magic (`P/shops.toml`, `P/skill_masters.toml`,
+  `P/drops.toml`, `P/inns.toml`, `P/talk.toml`).
 
 The server reads magic at bytes 1-3, then from part 1 only reads
 `checksum_1` as `rid[0]` (bytes 4-5), `checksum_2` as `rid[1]` (bytes 6-7)
@@ -123,7 +128,7 @@ Item id 1 is gold (`K/Itemvalue.h:4-8`, `S/Packets.cpp:3515-3517`).
 
 ### Item enums
 
-- **ItemType** (`P/items.toml:18-49`; server subset `S/Itemvalue.h:16-39`;
+- **ItemType** (`P/items.toml`; server subset `S/Itemvalue.h:16-39`;
   client names `K/Itemvalue.h:10-41`): 0 General, 1 Reserved1 (client calls it
   General), 2 Currency, 3 Heal, 4 Teleport, 5 client Transformation, 6
   ExpReward, 7 client SkillBook, 8 client VisualDocument, 9 Key, 10 Weapon, 11
@@ -132,59 +137,90 @@ Item id 1 is gold (`K/Itemvalue.h:4-8`, `S/Packets.cpp:3515-3517`).
   HairDye, 25 CureCurse, 26-29 client Buff, Debuff, TitleCertificate and
   HairTool. The server's enum only names the types it acts on: 3, 4, 6, 9,
   10-25 (`S/Itemvalue.h:16-39`).
-- **ItemSubtype** (`P/items.toml:51-57`): None 0, Ranged 1, Arrows 2, Wings 3,
+- **ItemSubtype** (`P/items.toml`): None 0, Ranged 1, Arrows 2, Wings 3,
   Reserved4 4.
-- **ItemSpecial** (`P/items.toml:59-66`): Normal 0, Rare 1, Legendary 2, Unique
+- **ItemSpecial** (`P/items.toml`): Normal 0, Rare 1, Legendary 2, Unique
   3, Lore 4, Cursed 5.
-- **Element** (`P/items.toml:8-16`): None 0, Light 1, Dark 2, Earth 3, Wind 4,
+- **Element** (`P/items.toml`): None 0, Light 1, Dark 2, Earth 3, Wind 4,
   Water 5, Fire 6.
-- **ItemSize** (`P/items.toml:68-77`): Size1x1 0 through Size2x4 7.
+- **ItemSize** (`P/items.toml`): Size1x1 0 through Size2x4 7.
+
+### Item type rules
+
+The item fields are type-aware. The fields shared by every item type are
+`name`, `graphic_id`, `type`, `special`, `weight`, `size` and the reserved
+hidden byte; `subtype` applies to Weapon and Shield, and the table below lists
+the other fields enabled for each type family and the type-specific meanings
+of `spec1`–`spec3`:
+
+| Type family (ItemType) | Applicable special fields | `spec1` | `spec2` | `spec3` |
+|---|---|---|---|---|
+| All types | `name`, `graphic_id`, `type`, `special`, `weight`, `size`; `subtype` only Weapon/Shield | — | — | — |
+| Weapon, Shield, Armor, Hat, Boots, Gloves, Accessory, Belt, Necklace, Ring, Armlet, Bracer | `hp`, `tp`, `min_damage`, `max_damage`, `accuracy`, `evade`, `armor`, `return_damage`, STR..CHA bonuses, the six resistances, `element`, `element_damage`, `class_requirement`, `str_requirement`..`cha_requirement`, `level_requirement`; `subtype` only Weapon/Shield | Doll/paperdoll graphic | Armor only: gender as choice (0 Female, 1 Male) | — |
+| Heal | `hp`, `tp` | — | — | — |
+| Teleport | `level_requirement`, `spec1`–`spec3` | Map (ref maps; 0 with X/Y 0 = home inn) | X tile | Y tile |
+| ExpReward | `spec1` | Experience | — | — |
+| EffectPotion | `spec1` | Effect graphic id (0–239) | — | — |
+| HairDye | `spec1` | Hair colour | — | — |
+| Alcohol | `spec1` | Drunk time | — | — |
+| Key | `spec1` | Key number | — | — |
+| Transformation (enum Reserved5) | `spec1` | Skin | — | — |
+| SkillBook (enum Reserved7) | `spec1` | Spell (ref spells) | — | — |
+| VisualDocument (enum Reserved8) | `spec1` | Document number | — | — |
+| HairTool (enum Reserved29) | `spec1` | Hair style | — | — |
+| General, Currency, Reserved1, CureCurse, Buff/Debuff, TitleCertificate and other reserved types | none of the type-specific fields | — | — | — |
+
+The preset's `applies` conditions encode the enabled fields; `[[fields.cases]]`
+override label, help, unit and reference per type (for example `spec1` is Map,
+Doll graphic, Experience, and so on). Sources: `S/Itemvalues.cpp:202-336`,
+`S/Packets.cpp:2606-2765`, `K/Ctrl_inventory.cpp:192-700`,
+`K/Ctrl_tooltip.cpp:108-438`, `K/Packetproces.cpp:1130-1285`.
 
 ### Item fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `name` (Name) | string, max 252 bytes | Client shows it in inventory, tooltips, shops, ground labels, notifications and chat. Server passes it to `AddItem` but does not store or use it. | 1-30 characters; names may repeat because ids identify items. | `P/items.toml:79-89`; `S/Itemvalues.cpp:121-170`; `S/Itemvalue.h:44-88`; `K/Itemvalues.cpp:150-156`; `K/Ctrl_tooltip.cpp:107-131` |
-| `graphic_id` (Graphic) | int 0-64008 | Client uses the raw id for gfx023: ground items at `2*id+99`, inventory/paperdoll icons at `2*id+100`. Server ignores it (not stored). | 1-240 typical; 0 draws nothing. Gold (item 1) overrides its ground icon by amount. | `P/items.toml:90-101`; `docs/rendering/effects.md:115-125`; `K/Gfx_mapitems.cpp:83`; `K/Gfx_mapitems.cpp:123`; `S/Itemvalues.cpp:121-170` |
-| `type` (Type) | enum ItemType | Selects use/equip behaviour: Heal restores HP/TP; Teleport warps; CureCurse removes cursed gear; EffectPotion broadcasts an effect; HairDye changes colour; ExpReward adds experience; Key matches door/chest locks; equipment types 10-21 select slots; client also handles Transformation, SkillBook, VisualDocument, TitleCertificate, HairTool and Buff/Debuff display. The server only implements the branches in its enum. | Set to 0 or 1 for plain items, 2 for currency, 3 for potions, 10-21 for gear. | `P/items.toml:102-112`; `S/Itemvalue.h:16-39`; `S/Packets.cpp:2559-2772`; `K/Ctrl_inventory.cpp:192-320`; `K/Ctrl_tooltip.cpp:147-197` |
-| `subtype` (Subtype) | enum ItemSubtype | Server: weapon subtype 1 (bow) requires subtype 2 arrows in the shield slot before attacking. Client: action gate uses subtype 1/2 for ranged/arrows; the drawn ranged frames come from a fixed list of weapon doll graphics, not subtype. | 0 for almost everything; 1 on bows, 2 on arrows, 3 on wings. | `P/items.toml:113-122`; `S/Packets.cpp:9143-9146`; `docs/rendering/actors.md:83` |
-| `special` (Special) | enum ItemSpecial | Client colours the name/tooltip line by value (1-5) and labels cursed items. Server: Lore (4) blocks dropping, chest storage and trade offers; Cursed (5) blocks unequipping and is removed by a CureCurse item. Values 1-3 have no server rule. | 0 normal; 4 lore; 5 cursed. | `P/items.toml:123-132`; `S/Players.h:17-21`; `S/Packets.cpp:2785`; `S/Packets.cpp:3186-3187`; `S/Packets.cpp:3324`; `S/Packets.cpp:4162`; `S/Players.cpp:941`; `K/Ctrl_tooltip.cpp:136-140`; `K/Ctrl_tooltip.cpp:173-178`; `K/Sys_items.cpp:40-59` |
-| `hp` (HP) | int 0-64008 | For Heal items, amount of HP restored on use. For equipment, max-HP bonus while worn. Client tooltip shows heal amount or `add+ Xhp`; notification shows `+hp` on heal use. | 0 none; potions 50-1000; gear bonuses commonly 5-200. | `P/items.toml:133-144`; `S/Packets.cpp:2678-2695`; `S/Packets.cpp:3120`; `K/Ctrl_tooltip.cpp:198-204`; `K/Ctrl_tooltip.cpp:269-276`; `K/Ctrl_notification.cpp:84-104`; `K/Packetproces.cpp:1145-1159` |
-| `tp` (TP) | int 0-64008 | For Heal items, amount of TP restored on use. For equipment, max-TP bonus while worn. Client tooltip and notification show it similarly. | 0 none; typical 0-500. | `P/items.toml:145-156`; `S/Packets.cpp:2678-2695`; `S/Packets.cpp:3121`; `K/Ctrl_tooltip.cpp:198-204`; `K/Ctrl_tooltip.cpp:269-276` |
-| `min_damage` (Minimum damage) | int 0-64008 | Added to the wearer's minimum physical damage while equipped; shown in item tooltip as part of `min-max`. Combat formulas are in `docs/combat.md`. | 0 for non-weapons; typical weapon 1-100. | `P/items.toml:157-167`; `S/Packets.cpp:3115`; `K/Ctrl_tooltip.cpp:233-251` |
-| `max_damage` (Maximum damage) | int 0-64008 | Added to the wearer's maximum physical damage while equipped; tooltip shows `min-max`. Keep at least `min_damage`. | 0 for non-weapons; typical weapon 5-200. | `P/items.toml:168-178`; `S/Packets.cpp:3116`; `K/Ctrl_tooltip.cpp:233-251` |
-| `accuracy` (Accuracy) | int 0-64008 | Added to accuracy while equipped; tooltip shows `Xhit`. Compared with target evade by the hit-rate formula. | 0-200 typical. | `P/items.toml:179-189`; `S/Packets.cpp:3117`; `K/Ctrl_tooltip.cpp:278-290` |
-| `evade` (Evade) | int 0-64008 | Added to evasion while equipped; tooltip shows `Xeva`. | 0-200 typical. | `P/items.toml:190-200`; `S/Packets.cpp:3118`; `K/Ctrl_tooltip.cpp:280-294` |
-| `armor` (Armor) | int 0-64008 | Added to armor while equipped; tooltip shows `Xar`. | 0-200 typical. | `P/items.toml:201-211`; `S/Packets.cpp:3119`; `K/Ctrl_tooltip.cpp:282-294` |
-| `return_damage` (Return damage) | int 0-252 | Loaded by server and client; client shows `Xrd` and `r.dam+` in the extended tooltip only. Server never reads it in combat. Unused beyond tooltip. | Keep 0. | `P/items.toml:212-222`; `S/Itemvalues.cpp:141`; `S/Itemvalue.h:59`; `K/Ctrl_tooltip.cpp:284-299` |
-| `str` (STR bonus) | int 0-252 | Added to adjusted strength while equipped; client tooltip shows `Xs` in `stat+`. Server uses adjusted stats for combat and requirements. | 0-50 typical. | `P/items.toml:223-234`; `S/Packets.cpp:3122`; `K/Ctrl_tooltip.cpp:301-306` |
-| `intl` (INT bonus) | int 0-252 | Added to adjusted intelligence while equipped; tooltip shows `Xi`. | 0-50 typical. | `P/items.toml:235-246`; `S/Packets.cpp:3124`; `K/Ctrl_tooltip.cpp:307-311` |
-| `wis` (WIS bonus) | int 0-252 | Added to adjusted wisdom while equipped; tooltip shows `Xw`. | 0-50 typical. | `P/items.toml:247-258`; `S/Packets.cpp:3123`; `K/Ctrl_tooltip.cpp:312-316` |
-| `agi` (AGI bonus) | int 0-252 | Added to adjusted agility while equipped; tooltip shows `Xa`. | 0-50 typical. | `P/items.toml:259-270`; `S/Packets.cpp:3125`; `K/Ctrl_tooltip.cpp:317-321` |
-| `con` (CON bonus) | int 0-252 | Added to adjusted constitution while equipped; tooltip shows `Xc`. | 0-50 typical. | `P/items.toml:271-282`; `S/Packets.cpp:3126`; `K/Ctrl_tooltip.cpp:322-326` |
-| `cha` (CHA bonus) | int 0-252 | Added to adjusted charisma while equipped; tooltip shows `Xch`. | 0-50 typical. | `P/items.toml:283-294`; `S/Packets.cpp:3127`; `K/Ctrl_tooltip.cpp:327-333` |
-| `light_resistance` (Light resistance) | int 0-252 | Loaded by both; client shows `Xl` in the extended tooltip (up to four nonzero resists shown) only. No combat use in the original server or client. | Keep 0 unless the tooltip line is wanted. | `P/items.toml:295-305`; `S/Itemvalues.cpp:148`; `K/Ctrl_tooltip.cpp:334-339` |
-| `dark_resistance` (Dark resistance) | int 0-252 | Same as light resistance; tooltip shows `Xd`. Unused in combat. | Keep 0. | `P/items.toml:306-316`; `S/Itemvalues.cpp:149`; `K/Ctrl_tooltip.cpp:340-344` |
-| `earth_resistance` (Earth resistance) | int 0-252 | Same; tooltip shows `Xe`. Unused in combat. | Keep 0. | `P/items.toml:317-327`; `S/Itemvalues.cpp:150`; `K/Ctrl_tooltip.cpp:345-349` |
-| `air_resistance` (Air resistance) | int 0-252 | Same; tooltip shows `Xa`. Unused in combat. | Keep 0. | `P/items.toml:328-338`; `S/Itemvalues.cpp:151`; `K/Ctrl_tooltip.cpp:350-354` |
-| `water_resistance` (Water resistance) | int 0-252 | Same; tooltip shows `Xw`. Unused in combat. | Keep 0. | `P/items.toml:339-349`; `S/Itemvalues.cpp:152`; `K/Ctrl_tooltip.cpp:355-359` |
-| `fire_resistance` (Fire resistance) | int 0-252 | Same; tooltip shows `Xf`. Unused in combat. | Keep 0. | `P/items.toml:350-360`; `S/Itemvalues.cpp:153`; `K/Ctrl_tooltip.cpp:360-368` |
-| `spec1` (Special value) | int 0-16194276 | Type-dependent value. Server uses: equipment doll graphic (`GetSpecValueForTypes`), Teleport map, ExpReward experience, EffectPotion effect id, HairDye colour, Key number. Client also uses: VisualDocument id, HairTool hair style, Transformation skin, SkillBook spell id, Alcohol drunk time, and the tooltip transform preview. Other types ignore it. | Use 0 unless the selected `type` documents a use; for wearables this is the doll/equipment graphic. | `P/items.toml:361-372`; `S/Itemvalues.cpp:202-267`; `S/Packets.cpp:2606-2660`; `S/Players.cpp:436-445`; `K/Ctrl_inventory.cpp:192-245`; `K/Ctrl_inventory.cpp:285-300`; `K/Packetproces.cpp:1225-1236`; `K/Ctrl_tooltip.cpp:113`; `K/Ctrl_tooltip.cpp:432-437` |
-| `spec2` (Special 2) | int 0-252 | Teleport scroll X coordinate (server), or Armor gender 0 female / 1 male (server equip check and client equip check). 0.3.29K client names it `gender`. | 0 or 1 for armour; 0-252 for scroll X. | `P/items.toml:373-383`; `S/Itemvalues.cpp:230-241`; `S/Itemvalues.cpp:269-279`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:182`; `K/Ctrl_tooltip.cpp:166-171`; `K/Ctrl_inventory.cpp:424-445` |
-| `spec3` (Special 3) | int 0-252 | Teleport scroll Y coordinate (server). Client loads it but does not use it directly. | Set with `spec1` map and `spec2` X. | `P/items.toml:384-394`; `S/Itemvalues.cpp:230-241`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:183` |
-| `level_requirement` (Level requirement) | int 0-253 | Server rejects equipping and refuses to read a Teleport scroll when player level is lower. Client refuses equip and shows the level in the tooltip. This field is short-encoded, so validation caps it at `formulas.toml` `max_level` (default 253). | 0 none; typical 1-200. | `P/items.toml:395-406`; `S/Packets.cpp:3094-3095`; `S/Packets.cpp:2726-2732`; `K/Ctrl_inventory.cpp:337-342`; `K/Ctrl_tooltip.cpp:376-382`; `docs/combat.md:§1.6` |
-| `class_requirement` (Class requirement) | int 0-64008, ref classes | Server accepts the character's class or any descendant through `parent_type`; client checks the same inheritance. 0 means any class. Client tooltip shows the class name. | 0 any; otherwise a base class id. | `P/items.toml:407-419`; `S/Classvalues.cpp:119-131`; `S/Packets.cpp:3088-3093`; `K/Classvalues.cpp:235-246`; `K/Ctrl_inventory.cpp:325-335`; `K/Ctrl_tooltip.cpp:370-374` |
-| `str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to equip. The editor, validation, simulator, tooltips and the 0.3.29K client all use this aligned field; the original server's one-byte-early misread (`S/Itemvalues.cpp:97-99`) is documented in `docs/schema.md` but never emulated. | 0 none; typical 0-200. | `P/items.toml:420-430`; `S/Packets.cpp:3096-3097`; `K/Itemvalues.cpp:185-186`; `K/Ctrl_inventory.cpp:346-364`; `K/Ctrl_tooltip.cpp:386-400`; `docs/schema.md:453` |
-| `int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to equip. Client tooltip and equip check show `Xi`; descendants do not change this check. | 0 none; typical 0-200. | `P/items.toml:431-441`; `S/Packets.cpp:3098-3099`; `K/Ctrl_inventory.cpp:348-349`; `K/Ctrl_tooltip.cpp:391-395` |
-| `wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to equip. | 0 none; typical 0-200. | `P/items.toml:442-452`; `S/Packets.cpp:3100-3101`; `K/Ctrl_inventory.cpp:350-351`; `K/Ctrl_tooltip.cpp:396-400` |
-| `agi_requirement` (AGI requirement) | int 0-64008 | Minimum adjusted AGI to equip. | 0 none; typical 0-200. | `P/items.toml:453-463`; `S/Packets.cpp:3102-3103`; `K/Ctrl_inventory.cpp:352-353`; `K/Ctrl_tooltip.cpp:401-405` |
-| `con_requirement` (CON requirement) | int 0-64008 | Minimum adjusted CON to equip. | 0 none; typical 0-200. | `P/items.toml:464-474`; `S/Packets.cpp:3104-3105`; `K/Ctrl_inventory.cpp:354-355`; `K/Ctrl_tooltip.cpp:406-410` |
-| `cha_requirement` (CHA requirement) | int 0-64008 | Minimum adjusted CHA to equip. | 0 none; typical 0-200. | `P/items.toml:475-485`; `S/Packets.cpp:3106-3107`; `K/Ctrl_inventory.cpp:356-364`; `K/Ctrl_tooltip.cpp:411-430` |
-| `element` (Element) | enum Element | Client shows the element icon and, for wearables, an elemental damage line. Server adds `element_damage` to the wearer's element pool for this element on equip (subtracts on unequip), and uses a weapon's element to choose the elemental attack type. | 0 none; 1-6 for element-themed gear. | `P/items.toml:486-495`; `S/Packets.cpp:3113-3114`; `S/Packets.cpp:3191-3192`; `S/Itemvalues.cpp:216-228`; `S/Packets.cpp:9183-9205`; `S/Packets.cpp:9318-9346`; `K/Ctrl_tooltip.cpp:132-133`; `K/Ctrl_tooltip.cpp:252-268` |
-| `element_damage` (Element damage) | int 0-252 | The item's elemental power. While equipped it is added to the wearer's element pool for `element`; the client tooltip shows it as elemental damage. See `docs/combat.md` for the multiplier. | 0 none; typical 0-100. | `P/items.toml:496-506`; `S/Packets.cpp:3113-3114`; `S/Packets.cpp:3191-3192`; `K/Ctrl_tooltip.cpp:252-268` |
-| `weight` (Weight) | int 0-252 | Server adds weight per item to carried weight (including equipped gear) and blocks attacking or casting when carried weight is more than 2 over max weight; the client uses weight for pickup, shop, chest and locker checks and shows it in status/hover text. | 0 for weightless; typical 1-200; max weight is adjusted STR + 70 capped for display. | `P/items.toml:507-517`; `S/Itemvalues.cpp:326-336`; `S/Packets.cpp:9089-9091`; `S/Packets.cpp:9511-9512`; `S/Packets.cpp:2092-2094`; `K/Ctrl_inventory.cpp:873`; `K/Ctrl_inventory.cpp:1920-1936`; `K/Sys_mouse.cpp:3088-3090`; `K/Ctrl_shop.cpp:278-279`; `K/Ctrl_chest.cpp:85-87`; `K/Ctrl_locker.cpp:257-259` |
-| `reserved_weapon_target_area` (Reserved (weapon target area)) | int 0-252, reserved | Hidden/reserved byte preserved for byte identity. Server never reads it. Client 0.3.29K shows values 1-5 as `aoe:` in item tooltips, with 2-5 labelled 3x3 to 9x9; test data stores 0 or 100. | Leave as imported; do not rename to `aoe_area` in this preset. | `P/items.toml:518-529`; `docs/schema.md:455`; `S/Itemvalues.cpp:166`; `S/Itemvalue.h:85`; `K/Ctrl_tooltip.cpp:237-249` |
-| `size` (Inventory size) | enum ItemSize | Client inventory grid footprint: 0-3 are one column wide (1 to 4 rows), 4-7 are two columns wide (1 to 4 rows); also used for notification icon offsets and paperdoll slot offsets. Server stores it but does not use it. | 0 for 1x1; 5 for 2x2; 7 for 2x4. | `P/items.toml:530-539`; `K/Ctrl_inventory.cpp:760-810`; `K/Ctrl_inventory.cpp:1400-1430`; `K/Ctrl_inventory.cpp:1665-1725`; `K/Ctrl_notification.cpp:79`; `K/Ctrl_notification.cpp:194-208`; `S/Itemvalues.cpp:165`; `S/Itemvalue.h:84` |
+| `name` (Name) | string, max 252 bytes | Client shows it in inventory, tooltips, shops, ground labels, notifications and chat. Server passes it to `AddItem` but does not store or use it. | 1-30 characters; names may repeat because ids identify items. | `P/items.toml`; `S/Itemvalues.cpp:121-170`; `S/Itemvalue.h:44-88`; `K/Itemvalues.cpp:150-156`; `K/Ctrl_tooltip.cpp:107-131` |
+| `graphic_id` (Graphic) | int 0-64008 | Client uses the raw id for gfx023: ground items at `2*id+99`, inventory/paperdoll icons at `2*id+100`. Server ignores it (not stored). | 1-240 typical; 0 draws nothing. Gold (item 1) overrides its ground icon by amount. | `P/items.toml`; `docs/rendering/effects.md:115-125`; `K/Gfx_mapitems.cpp:83`; `K/Gfx_mapitems.cpp:123`; `S/Itemvalues.cpp:121-170` |
+| `type` (Type) | enum ItemType | Selects use/equip behaviour: Heal restores HP/TP; Teleport warps; CureCurse removes cursed gear; EffectPotion broadcasts an effect; HairDye changes colour; ExpReward adds experience; Key matches door/chest locks; equipment types 10-21 select slots; client also handles Transformation, SkillBook, VisualDocument, TitleCertificate, HairTool and Buff/Debuff display. The server only implements the branches in its enum. | Set to 0 or 1 for plain items, 2 for currency, 3 for potions, 10-21 for gear. | `P/items.toml`; `S/Itemvalue.h:16-39`; `S/Packets.cpp:2559-2772`; `K/Ctrl_inventory.cpp:192-320`; `K/Ctrl_tooltip.cpp:147-197` |
+| `subtype` (Subtype) | enum ItemSubtype | Server: weapon subtype 1 (bow) requires subtype 2 arrows in the shield slot before attacking. Client: action gate uses subtype 1/2 for ranged/arrows; the drawn ranged frames come from a fixed list of weapon doll graphics, not subtype. | 0 for almost everything; 1 on bows, 2 on arrows, 3 on wings. | `P/items.toml`; `S/Packets.cpp:9143-9146`; `docs/rendering/actors.md:83` |
+| `special` (Special) | enum ItemSpecial | Client colours the name/tooltip line by value (1-5) and labels cursed items. Server: Lore (4) blocks dropping, chest storage and trade offers; Cursed (5) blocks unequipping and is removed by a CureCurse item. Values 1-3 have no server rule. | 0 normal; 4 lore; 5 cursed. | `P/items.toml`; `S/Players.h:17-21`; `S/Packets.cpp:2785`; `S/Packets.cpp:3186-3187`; `S/Packets.cpp:3324`; `S/Packets.cpp:4162`; `S/Players.cpp:941`; `K/Ctrl_tooltip.cpp:136-140`; `K/Ctrl_tooltip.cpp:173-178`; `K/Sys_items.cpp:40-59` |
+| `hp` (HP) | int 0-64008 | For Heal items, amount of HP restored on use. For equipment, max-HP bonus while worn. Client tooltip shows heal amount or `add+ Xhp`; notification shows `+hp` on heal use. | 0 none; potions 50-1000; gear bonuses commonly 5-200. | `P/items.toml`; `S/Packets.cpp:2678-2695`; `S/Packets.cpp:3120`; `K/Ctrl_tooltip.cpp:198-204`; `K/Ctrl_tooltip.cpp:269-276`; `K/Ctrl_notification.cpp:84-104`; `K/Packetproces.cpp:1145-1159` |
+| `tp` (TP) | int 0-64008 | For Heal items, amount of TP restored on use. For equipment, max-TP bonus while worn. Client tooltip and notification show it similarly. | 0 none; typical 0-500. | `P/items.toml`; `S/Packets.cpp:2678-2695`; `S/Packets.cpp:3121`; `K/Ctrl_tooltip.cpp:198-204`; `K/Ctrl_tooltip.cpp:269-276` |
+| `min_damage` (Minimum damage) | int 0-64008 | Added to the wearer's minimum physical damage while equipped; shown in item tooltip as part of `min-max`. Combat formulas are in `docs/combat.md`. | 0 for non-weapons; typical weapon 1-100. | `P/items.toml`; `S/Packets.cpp:3115`; `K/Ctrl_tooltip.cpp:233-251` |
+| `max_damage` (Maximum damage) | int 0-64008 | Added to the wearer's maximum physical damage while equipped; tooltip shows `min-max`. Keep at least `min_damage`. | 0 for non-weapons; typical weapon 5-200. | `P/items.toml`; `S/Packets.cpp:3116`; `K/Ctrl_tooltip.cpp:233-251` |
+| `accuracy` (Accuracy) | int 0-64008 | Added to accuracy while equipped; tooltip shows `Xhit`. Compared with target evade by the hit-rate formula. | 0-200 typical. | `P/items.toml`; `S/Packets.cpp:3117`; `K/Ctrl_tooltip.cpp:278-290` |
+| `evade` (Evade) | int 0-64008 | Added to evasion while equipped; tooltip shows `Xeva`. | 0-200 typical. | `P/items.toml`; `S/Packets.cpp:3118`; `K/Ctrl_tooltip.cpp:280-294` |
+| `armor` (Armor) | int 0-64008 | Added to armor while equipped; tooltip shows `Xar`. | 0-200 typical. | `P/items.toml`; `S/Packets.cpp:3119`; `K/Ctrl_tooltip.cpp:282-294` |
+| `return_damage` (Return damage) | int 0-252 | Loaded by server and client; client shows `Xrd` and `r.dam+` in the extended tooltip only. Server never reads it in combat. Unused beyond tooltip. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:141`; `S/Itemvalue.h:59`; `K/Ctrl_tooltip.cpp:284-299` |
+| `str` (STR bonus) | int 0-252 | Added to adjusted strength while equipped; client tooltip shows `Xs` in `stat+`. Server uses adjusted stats for combat and requirements. | 0-50 typical. | `P/items.toml`; `S/Packets.cpp:3122`; `K/Ctrl_tooltip.cpp:301-306` |
+| `intl` (INT bonus) | int 0-252 | Added to adjusted intelligence while equipped; tooltip shows `Xi`. | 0-50 typical. | `P/items.toml`; `S/Packets.cpp:3124`; `K/Ctrl_tooltip.cpp:307-311` |
+| `wis` (WIS bonus) | int 0-252 | Added to adjusted wisdom while equipped; tooltip shows `Xw`. | 0-50 typical. | `P/items.toml`; `S/Packets.cpp:3123`; `K/Ctrl_tooltip.cpp:312-316` |
+| `agi` (AGI bonus) | int 0-252 | Added to adjusted agility while equipped; tooltip shows `Xa`. | 0-50 typical. | `P/items.toml`; `S/Packets.cpp:3125`; `K/Ctrl_tooltip.cpp:317-321` |
+| `con` (CON bonus) | int 0-252 | Added to adjusted constitution while equipped; tooltip shows `Xc`. | 0-50 typical. | `P/items.toml`; `S/Packets.cpp:3126`; `K/Ctrl_tooltip.cpp:322-326` |
+| `cha` (CHA bonus) | int 0-252 | Added to adjusted charisma while equipped; tooltip shows `Xch`. | 0-50 typical. | `P/items.toml`; `S/Packets.cpp:3127`; `K/Ctrl_tooltip.cpp:327-333` |
+| `light_resistance` (Light resistance) | int 0-252 | Loaded by both; client shows `Xl` in the extended tooltip (up to four nonzero resists shown) only. No combat use in the original server or client. | Keep 0 unless the tooltip line is wanted. | `P/items.toml`; `S/Itemvalues.cpp:148`; `K/Ctrl_tooltip.cpp:334-339` |
+| `dark_resistance` (Dark resistance) | int 0-252 | Same as light resistance; tooltip shows `Xd`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:149`; `K/Ctrl_tooltip.cpp:340-344` |
+| `earth_resistance` (Earth resistance) | int 0-252 | Same; tooltip shows `Xe`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:150`; `K/Ctrl_tooltip.cpp:345-349` |
+| `air_resistance` (Air resistance) | int 0-252 | Same; tooltip shows `Xa`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:151`; `K/Ctrl_tooltip.cpp:350-354` |
+| `water_resistance` (Water resistance) | int 0-252 | Same; tooltip shows `Xw`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:152`; `K/Ctrl_tooltip.cpp:355-359` |
+| `fire_resistance` (Fire resistance) | int 0-252 | Same; tooltip shows `Xf`. Unused in combat. | Keep 0. | `P/items.toml`; `S/Itemvalues.cpp:153`; `K/Ctrl_tooltip.cpp:360-368` |
+| `spec1` (Special value) | int 0-16194276 | Type-dependent value, shown with a per-type case. Server uses: equipment doll graphic (`GetSpecValueForTypes`), Teleport map, ExpReward experience, EffectPotion effect id, HairDye colour, Key number. Client also uses: VisualDocument id, HairTool hair style, Transformation skin, SkillBook spell id, Alcohol drunk time, and the tooltip transform preview. Other types disable the field. | Use 0 unless the selected `type` documents a use; for wearables this is the doll/equipment graphic. | `P/items.toml`; `S/Itemvalues.cpp:202-267`; `S/Packets.cpp:2606-2660`; `S/Players.cpp:436-445`; `K/Ctrl_inventory.cpp:192-245`; `K/Ctrl_inventory.cpp:285-300`; `K/Packetproces.cpp:1225-1236`; `K/Ctrl_tooltip.cpp:113`; `K/Ctrl_tooltip.cpp:432-437` |
+| `spec2` (Special 2) | int 0-252 | Teleport scroll X coordinate (server), or Armor gender 0 female / 1 male (server equip check and client equip check), shown as the choice Female/Male for Armor. 0.3.29K client names it `gender`. Only enabled for Teleport and Armor. | 0 or 1 for armour; 0-252 for scroll X. | `P/items.toml`; `S/Itemvalues.cpp:230-241`; `S/Itemvalues.cpp:269-279`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:182`; `K/Ctrl_tooltip.cpp:166-171`; `K/Ctrl_inventory.cpp:424-445` |
+| `spec3` (Special 3) | int 0-252 | Teleport scroll Y coordinate (server). Client loads it but does not use it directly. Only enabled for Teleport. | Set with `spec1` map and `spec2` X. | `P/items.toml`; `S/Itemvalues.cpp:230-241`; `S/Packets.cpp:2734-2735`; `K/Itemvalues.cpp:183` |
+| `level_requirement` (Level requirement) | int 0-64008 | Server rejects equipping and refuses to read a Teleport scroll when player level is lower. Client refuses equip and shows the level in the tooltip. Enabled for wearables and Teleport. This field is short-encoded; validation caps the effective level at `min(formulas.toml max_level, 64008)` (default 253). | 0 none; typical 1-200. | `P/items.toml`; `S/Packets.cpp:3094-3095`; `S/Packets.cpp:2726-2732`; `K/Ctrl_inventory.cpp:337-342`; `K/Ctrl_tooltip.cpp:376-382`; `docs/combat.md:§1.6` |
+| `class_requirement` (Class requirement) | int 0-64008, ref classes | Server accepts the character's class or any descendant through `parent_type`; client checks the same inheritance. 0 means any class. Client tooltip shows the class name. | 0 any; otherwise a base class id. | `P/items.toml`; `S/Classvalues.cpp:119-131`; `S/Packets.cpp:3088-3093`; `K/Classvalues.cpp:235-246`; `K/Ctrl_inventory.cpp:325-335`; `K/Ctrl_tooltip.cpp:370-374` |
+| `str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to equip. The editor, validation, simulator, tooltips and the 0.3.29K client all use this aligned field; the original server's one-byte-early misread (`S/Itemvalues.cpp:97-99`) is documented in `docs/schema.md` but never emulated. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3096-3097`; `K/Itemvalues.cpp:185-186`; `K/Ctrl_inventory.cpp:346-364`; `K/Ctrl_tooltip.cpp:386-400`; `docs/schema.md` |
+| `int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to equip. Client tooltip and equip check show `Xi`; descendants do not change this check. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3098-3099`; `K/Ctrl_inventory.cpp:348-349`; `K/Ctrl_tooltip.cpp:391-395` |
+| `wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to equip. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3100-3101`; `K/Ctrl_inventory.cpp:350-351`; `K/Ctrl_tooltip.cpp:396-400` |
+| `agi_requirement` (AGI requirement) | int 0-64008 | Minimum adjusted AGI to equip. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3102-3103`; `K/Ctrl_inventory.cpp:352-353`; `K/Ctrl_tooltip.cpp:401-405` |
+| `con_requirement` (CON requirement) | int 0-64008 | Minimum adjusted CON to equip. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3104-3105`; `K/Ctrl_inventory.cpp:354-355`; `K/Ctrl_tooltip.cpp:406-410` |
+| `cha_requirement` (CHA requirement) | int 0-64008 | Minimum adjusted CHA to equip. | 0 none; typical 0-200. | `P/items.toml`; `S/Packets.cpp:3106-3107`; `K/Ctrl_inventory.cpp:356-364`; `K/Ctrl_tooltip.cpp:411-430` |
+| `element` (Element) | enum Element | Client shows the element icon and, for wearables, an elemental damage line. Server adds `element_damage` to the wearer's element pool for this element on equip (subtracts on unequip), and uses a weapon's element to choose the elemental attack type. | 0 none; 1-6 for element-themed gear. | `P/items.toml`; `S/Packets.cpp:3113-3114`; `S/Packets.cpp:3191-3192`; `S/Itemvalues.cpp:216-228`; `S/Packets.cpp:9183-9205`; `S/Packets.cpp:9318-9346`; `K/Ctrl_tooltip.cpp:132-133`; `K/Ctrl_tooltip.cpp:252-268` |
+| `element_damage` (Element damage) | int 0-252 | The item's elemental power. While equipped it is added to the wearer's element pool for `element`; the client tooltip shows it as elemental damage. See `docs/combat.md` for the multiplier. | 0 none; typical 0-100. | `P/items.toml`; `S/Packets.cpp:3113-3114`; `S/Packets.cpp:3191-3192`; `K/Ctrl_tooltip.cpp:252-268` |
+| `weight` (Weight) | int 0-252 | Server adds weight per item to carried weight (including equipped gear) and blocks attacking or casting when carried weight is more than 2 over max weight; the client uses weight for pickup, shop, chest and locker checks and shows it in status/hover text. | 0 for weightless; typical 1-200; max weight is adjusted STR + 70 capped for display. | `P/items.toml`; `S/Itemvalues.cpp:326-336`; `S/Packets.cpp:9089-9091`; `S/Packets.cpp:9511-9512`; `S/Packets.cpp:2092-2094`; `K/Ctrl_inventory.cpp:873`; `K/Ctrl_inventory.cpp:1920-1936`; `K/Sys_mouse.cpp:3088-3090`; `K/Ctrl_shop.cpp:278-279`; `K/Ctrl_chest.cpp:85-87`; `K/Ctrl_locker.cpp:257-259` |
+| `reserved_weapon_target_area` (Reserved (weapon target area)) | int 0-252, reserved | Hidden/reserved byte preserved for byte identity. Server never reads it. Client 0.3.29K shows values 1-5 as `aoe:` in item tooltips, with 2-5 labelled 3x3 to 9x9; test data stores 0 or 100. | Leave as imported; do not rename to `aoe_area` in this preset. | `P/items.toml`; `docs/schema.md`; `S/Itemvalues.cpp:166`; `S/Itemvalue.h:85`; `K/Ctrl_tooltip.cpp:237-249` |
+| `size` (Inventory size) | enum ItemSize | Client inventory grid footprint: 0-3 are one column wide (1 to 4 rows), 4-7 are two columns wide (1 to 4 rows); also used for notification icon offsets and paperdoll slot offsets. Server stores it but does not use it. | 0 for 1x1; 5 for 2x2; 7 for 2x4. | `P/items.toml`; `K/Ctrl_inventory.cpp:760-810`; `K/Ctrl_inventory.cpp:1400-1430`; `K/Ctrl_inventory.cpp:1665-1725`; `K/Ctrl_notification.cpp:79`; `K/Ctrl_notification.cpp:194-208`; `S/Itemvalues.cpp:165`; `S/Itemvalue.h:84` |
 
 ---
 
@@ -198,36 +234,63 @@ minimap markers, boss bars and the NPC memo (`S/Npcvalues.cpp:81-108`,
 
 ### NPC enum: NpcType
 
-`P/npcs.toml:18-35`: Friendly 0, Passive 1, Aggressive 2, Reserved3 3,
+`P/npcs.toml`: Friendly 0, Passive 1, Aggressive 2, Reserved3 3,
 Reserved4 4, Reserved5 5, Shop 6, Inn 7, Reserved8 8, Bank 9, Barber 10, Guild
 11, Priest 12, Lawyer 13, Trainer 14, Quest 15. The 0.3.29K client names 3-5
 Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
+
+### NPC type rules
+
+- **Combat fields and sections:** `hp`, `tp`, `min_damage`, `max_damage`,
+  `accuracy`, `evade`, `armor`, `return_damage`, `element`, `element_damage`,
+  `element_weakness`, `element_weakness_damage`, `level` and `experience`, and
+  the `Stats` and `Combat` sections, apply only to Passive, Aggressive,
+  Reserved4 and Reserved5 (0.3.29K names: Passive, Aggressive, Monster4,
+  Monster5). The server accepts NPC types 1–5 as attack and spell targets
+  (`S/Packets.cpp:9229-9230, 9739`); the client can click-target Passive,
+  Aggressive, Monster4 and Monster5 while type 3 is Untargetable
+  (`K/Sys_mouse.cpp:3178-3183`). Friendly and service NPCs disable them.
+- **`behavior_id`:** applies only to Shop, Inn, Trainer, Quest, Passive and
+  Aggressive. Its cases present Shop (ref `shops`), Inn (ref `inns`), Trainer
+  (ref `skill_masters`), Quest (ref `quests`) and, for Passive/Aggressive,
+  **Kill-steal protection** as a choice: 0 Protected (only the first attacker
+  and that attacker's party can damage the NPC), any other value Unprotected
+  (anyone can attack it; values above 1 are kept and behave like Unprotected).
+  The field keeps its polymorphic `ref = { by = "type", map = ... }` for core
+  reference resolution; other NPC types disable it.
+- **Drops:** the attached `drops` list and its `Drops` section apply to the
+  same four fightable NPC types (the condition names the owning NPC's `type`);
+  `talk` applies to every NPC type.
+- Sources: `S/Npcvalues.cpp:301`; `S/Packets.cpp:9229-9230, 9739`;
+  `K/Sys_mouse.cpp:3147-3183`; reoserv
+  `src/map/map/character/attack.rs:195-205`, `cast_spell.rs:449` (kill-steal
+  protection, M4.8 findings).
 
 ### NPC fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `name` (Name) | string, max 252 bytes | Client shows in hover labels, chat names, balloons, boss bars and NPC memo. Server loads it but sends only the NPC id; the client resolves the name locally. | 1-30 characters. | `P/npcs.toml:37-47`; `S/Npcvalues.cpp:296`; `K/Sys_npcs.cpp:519-520`; `K/Packetproces.cpp:2294-2301`; `K/Packetproces.cpp:2384-2390`; `K/Ctrl_bossbar.cpp:103-104`; `K/Ctrl_memo.cpp:353-356` |
-| `graphic_id` (Graphic) | int 0-64008 | Client selects gfx021 sprite block `40*id+61`; valid ids are 1-240 and 0 draws nothing. Server loads it but does not store it in the live NPC (packets carry the id; client looks up the graphic). | 1-240; 0 for invisible. | `P/npcs.toml:49-60`; `K/Npcvalues.cpp:161`; `K/Gfx_mapnpcs.cpp:68`; `K/Gfx_mapnpcs.cpp:243`; `docs/rendering/actors.md:54`; `docs/rendering/actors.md:104-108`; `S/Npcvalues.cpp:297` |
-| `race` (Race) | int 0-252 | Loaded by server and client but not read by any server or client gameplay/rendering code. Unused/reserved. | Keep 0. | `P/npcs.toml:62-72`; `S/Npcvalues.cpp:298`; `K/Npcvalues.cpp:162`; `docs/rendering/actors.md:60` |
-| `boss` (Boss) | int 0-64008 (checkbox) | Non-zero marks a boss: server treats a boss spawn as the map boss, alerts child NPCs when it is hit and kills children when it dies (all its checks are `> 0`); client shows a boss health bar and status icon when >= 1, one rank icon at 1 and two rank icons at >= 2 (values > 2 are the same as 2), uses the stronger minimap marker at >= 2, and marks the map as having a boss. The editor checks any non-zero value and writes 1 (on) or 0 (off) only when toggled, so a 2+ value survives until it is toggled. | 0 normal; 1 boss; 2+ boss with two rank icons. | `P/npcs.toml:74-85`; `S/Npcvalues.cpp:299`; `S/Mapcontrol.cpp:932`; `S/Npccontrol.cpp:86-87`; `S/Packets.cpp:9350-9351`; `S/Packets.cpp:9375-9377`; `S/Mapcontrol.cpp:357-396`; `K/Ctrl_bossbars.cpp:123-127`; `K/Ctrl_bossbar.cpp:84-95`; `K/Mapprotection.cpp:203-205`; `K/Gfx_interface.cpp:2855-2861` |
-| `child` (Child) | int 0-64008 (checkbox) | Non-zero marks a boss child/minion: child waits to respawn until the boss is alive, turns aggressive when the boss is hit and dies when the boss dies; client shows a child minimap marker. The editor checks any non-zero value and writes 1 (on) or 0 (off) only when toggled. | 0 normal; 1 for boss minions. | `P/npcs.toml:87-98`; `S/Npcvalues.cpp:300`; `S/Mapcontrol.cpp:930-933`; `S/Npccontrol.cpp:73-74`; `S/Npccontrol.cpp:86-87`; `S/Mapcontrol.cpp:357-396`; `K/Gfx_interface.cpp:2851-2853` |
-| `type` (Type) | enum NpcType | Selects behaviour: 0 friendly, 1 passive/attackable, 2 aggressive (server sets always-aggressive at map load), 3-5 monster/fight types (server allows attacking 1-5; client click targets 1, 2, 4, 5 and treats 3 as untargetable), 6 shop, 7 inn, 9 bank, 10 barber, 11 guild, 12 priest, 13 law/marriage, 14 trainer, 15 quest. Server and client use the type to open the matching interaction. | Use 6/7/9/10/11/12/13/14/15 only when `behavior_id` or the matching UI applies. | `P/npcs.toml:100-110`; `S/Npcvalues.cpp:301`; `S/Mapcontrol.cpp:925-929`; `S/Packets.cpp:3593-3596`; `S/Packets.cpp:3871-3873`; `S/Packets.cpp:3999-4000`; `S/Packets.cpp:4074-4077`; `S/Packets.cpp:5275-5277`; `S/Packets.cpp:5441-5442`; `S/Packets.cpp:5688-5689`; `S/Packets.cpp:5871-5872`; `S/Packets.cpp:6023-6024`; `S/Packets.cpp:9282-9284`; `K/Sys_mouse.cpp:3147-3183`; `K/Gfx_interface.cpp:2849-2883` |
-| `behavior_id` (Behaviour id) | int 0-64008, ref by type | For Shop it is the shop id; for Inn the inn id (server uses `behavior_id - 1` as the 0-based record index); for Trainer the skill master id; for Quest the quest id passed to the quest engine. Other types do not select a behaviour record and the field is unused for them. | Must point at an existing row in the table selected by `type`; see `docs/validation.md` `behavior-target-missing`. | `P/npcs.toml:112-124`; `S/Npcvalues.cpp:367-381`; `S/Packets.cpp:3593-3599`; `S/Packets.cpp:3999-4008`; `S/Packets.cpp:5441-5444`; `S/Packets.cpp:5688-5694`; `docs/validation.md:29` |
-| `hp` (HP) | int 0-16194276 | Maximum hit points at spawn. Server clamps values below 1 to 1 in memory and uses this as max HP for health percentages and combat; client keeps the stored value and shows it in the NPC memo (health-bar percent itself arrives in packets). | 50-5000 typical; must be >= 1 for sensible server HP. | `P/npcs.toml:126-137`; `S/Npcvalues.cpp:303`; `S/Npcvalues.cpp:317-318`; `S/Npcvalues.cpp:352-363`; `S/Npccontrol.cpp:100-103`; `S/Packets.cpp:9359`; `K/Npcvalues.cpp:167`; `K/Ctrl_memo.cpp:360` |
-| `tp` (TP) | int 0-64008 | Loaded by server and client; the server does not copy it into live NPCs and the client only displays it in the NPC memo. Unused in gameplay. | Keep 0. | `P/npcs.toml:139-150`; `S/Npcvalues.cpp:304`; `K/Npcvalues.cpp:168`; `K/Ctrl_memo.cpp:361` |
-| `min_damage` (Minimum damage) | int 0-64008 | Minimum melee damage per hit dealt by the NPC; copied to each spawned NPC and used with `max_damage` and the target's armor in combat. | 1-100 typical. | `P/npcs.toml:152-162`; `S/Npcvalues.cpp:305`; `S/Mapcontrol.cpp:934`; `S/Npccontrol.cpp:407-423`; `K/Ctrl_memo.cpp:363-365` |
-| `max_damage` (Maximum damage) | int 0-64008 | Maximum melee damage per hit dealt by the NPC; keep at least `min_damage`. | 5-200 typical. | `P/npcs.toml:164-174`; `S/Npcvalues.cpp:306`; `S/Mapcontrol.cpp:935`; `S/Npccontrol.cpp:414-420`; `K/Ctrl_memo.cpp:363-365` |
-| `accuracy` (Accuracy) | int 0-64008 | NPC hit chance compared with the target player's evasion. | 10-200 typical. | `P/npcs.toml:176-186`; `S/Npcvalues.cpp:307`; `S/Mapcontrol.cpp:936`; `S/Npccontrol.cpp:407-412`; `K/Ctrl_memo.cpp:366` |
-| `evade` (Evade) | int 0-64008 | NPC evasion compared with a player attacker's accuracy. | 0-100 typical. | `P/npcs.toml:188-198`; `S/Npcvalues.cpp:308`; `S/Mapcontrol.cpp:937`; `S/Packets.cpp:9302-9303`; `K/Ctrl_memo.cpp:367` |
-| `armor` (Armor) | int 0-64008 | NPC armor that reduces incoming physical damage. | 0-100 typical. | `P/npcs.toml:200-210`; `S/Npcvalues.cpp:309`; `S/Mapcontrol.cpp:938`; `S/Npccontrol.cpp:414-415`; `K/Ctrl_memo.cpp:368` |
-| `return_damage` (Return damage) | int 0-252 | Loaded by server and client but not copied to live NPCs or used by combat; no client display path. Unused/reserved. | Keep 0. | `P/npcs.toml:212-222`; `S/Npcvalues.cpp:310`; `S/Npcvalue.h:20`; `K/Npcvalues.cpp:174`; `K/Npcvalue.h:26` |
-| `element` (Element) | enum Element | Client shows its icon in the NPC hover label; server loads it but does not copy it to live NPCs and does not use it for combat. | 0 none; 1-6 for element-themed NPCs. | `P/npcs.toml:224-233`; `S/Npcvalues.cpp:311`; `K/Npcvalues.cpp:175`; `K/Sys_npcs.cpp:519-520`; `K/Gfx_playername.cpp:67-69` |
-| `element_damage` (Element damage) | int 0-64008 | Loaded by server and client but not read beyond loading. Unused/reserved. | Keep 0. | `P/npcs.toml:235-245`; `S/Npcvalues.cpp:312`; `K/Npcvalues.cpp:176` |
-| `element_weakness` (Element weakness) | enum Element | Element the NPC attacks with and is weak to (paired with `element_weakness_damage`): server writes it into the live NPC's weakness table and uses it for outgoing attacks and incoming hit multipliers; client Discover popup shows it. | 0 none; 1-6 for elemental NPCs; 0 disables elemental bonuses. | `P/npcs.toml:247-256`; `S/Npcvalues.cpp:313`; `S/Mapcontrol.cpp:939-943`; `S/Npccontrol.cpp:425-449`; `S/Packets.cpp:9320-9345`; `K/Npcvalues.cpp:177`; `../eo-verity/client/adapt/Fixes03.cpp:14-19` |
-| `element_weakness_damage` (Element weakness damage) | int 0-64008 | Power used with `element_weakness` in the server's `Combat_CalcElementMult` for both outgoing NPC attacks and incoming hits; client loads it but does not use it in combat. | 0-100 typical; 0 disables the bonus. | `P/npcs.toml:258-268`; `S/Npcvalues.cpp:314`; `S/Mapcontrol.cpp:942-943`; `S/Npccontrol.cpp:431-448`; `S/Packets.cpp:9322-9345`; `K/Npcvalues.cpp:178` |
-| `level` (Level) | int 0-252 | Loaded by server and client; server does not copy it to live NPCs or use it in combat. Client shows it in the NPC memo title. Char-encoded, so validation caps it at 252 (the project level cap is 253). | 1-100 typical. | `P/npcs.toml:270-281`; `S/Npcvalues.cpp:315`; `K/Npcvalues.cpp:179`; `K/Ctrl_memo.cpp:353` |
-| `experience` (Experience) | int 0-16194276 | Server awards it to the killer (shared by party) on NPC death; client loads it and shows it in the NPC memo. | 5-1000 typical. | `P/npcs.toml:283-295`; `S/Npcvalues.cpp:316`; `S/Npcvalues.cpp:338-349`; `S/Packets.cpp:9364-9366`; `K/Npcvalues.cpp:180`; `K/Ctrl_memo.cpp:358` |
+| `name` (Name) | string, max 252 bytes | Client shows in hover labels, chat names, balloons, boss bars and NPC memo. Server loads it but sends only the NPC id; the client resolves the name locally. | 1-30 characters. | `P/npcs.toml`; `S/Npcvalues.cpp:296`; `K/Sys_npcs.cpp:519-520`; `K/Packetproces.cpp:2294-2301`; `K/Packetproces.cpp:2384-2390`; `K/Ctrl_bossbar.cpp:103-104`; `K/Ctrl_memo.cpp:353-356` |
+| `graphic_id` (Graphic) | int 0-64008 | Client selects gfx021 sprite block `40*id+61`; valid ids are 1-240 and 0 draws nothing. Server loads it but does not store it in the live NPC (packets carry the id; client looks up the graphic). | 1-240; 0 for invisible. | `P/npcs.toml`; `K/Npcvalues.cpp:161`; `K/Gfx_mapnpcs.cpp:68`; `K/Gfx_mapnpcs.cpp:243`; `docs/rendering/actors.md:54`; `docs/rendering/actors.md:104-108`; `S/Npcvalues.cpp:297` |
+| `race` (Race) | int 0-252 | Loaded by server and client but not read by any server or client gameplay/rendering code. Unused/reserved. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:298`; `K/Npcvalues.cpp:162`; `docs/rendering/actors.md:60` |
+| `boss` (Boss) | int 0-64008 (checkbox) | Non-zero marks a boss: server treats a boss spawn as the map boss, alerts child NPCs when it is hit and kills children when it dies (all its checks are `> 0`); client shows a boss health bar and status icon when >= 1, one rank icon at 1 and two rank icons at >= 2 (values > 2 are the same as 2), uses the stronger minimap marker at >= 2, and marks the map as having a boss. The editor checks any non-zero value and writes 1 (on) or 0 (off) only when toggled, so a 2+ value survives until it is toggled. | 0 normal; 1 boss; 2+ boss with two rank icons. | `P/npcs.toml`; `S/Npcvalues.cpp:299`; `S/Mapcontrol.cpp:932`; `S/Npccontrol.cpp:86-87`; `S/Packets.cpp:9350-9351`; `S/Packets.cpp:9375-9377`; `S/Mapcontrol.cpp:357-396`; `K/Ctrl_bossbars.cpp:123-127`; `K/Ctrl_bossbar.cpp:84-95`; `K/Mapprotection.cpp:203-205`; `K/Gfx_interface.cpp:2855-2861` |
+| `child` (Child) | int 0-64008 (checkbox) | Non-zero marks a boss child/minion: child waits to respawn until the boss is alive, turns aggressive when the boss is hit and dies when the boss dies; client shows a child minimap marker. The editor checks any non-zero value and writes 1 (on) or 0 (off) only when toggled. | 0 normal; 1 for boss minions. | `P/npcs.toml`; `S/Npcvalues.cpp:300`; `S/Mapcontrol.cpp:930-933`; `S/Npccontrol.cpp:73-74`; `S/Npccontrol.cpp:86-87`; `S/Mapcontrol.cpp:357-396`; `K/Gfx_interface.cpp:2851-2853` |
+| `type` (Type) | enum NpcType | Selects behaviour: 0 friendly, 1 passive/attackable, 2 aggressive (server sets always-aggressive at map load), 3-5 monster/fight types (server allows attacking 1-5; client click targets 1, 2, 4, 5 and treats 3 as untargetable), 6 shop, 7 inn, 9 bank, 10 barber, 11 guild, 12 priest, 13 law/marriage, 14 trainer, 15 quest. Server and client use the type to open the matching interaction. | Use 6/7/9/10/11/12/13/14/15 only when `behavior_id` or the matching UI applies. | `P/npcs.toml`; `S/Npcvalues.cpp:301`; `S/Mapcontrol.cpp:925-929`; `S/Packets.cpp:3593-3596`; `S/Packets.cpp:3871-3873`; `S/Packets.cpp:3999-4000`; `S/Packets.cpp:4074-4077`; `S/Packets.cpp:5275-5277`; `S/Packets.cpp:5441-5442`; `S/Packets.cpp:5688-5689`; `S/Packets.cpp:5871-5872`; `S/Packets.cpp:6023-6024`; `S/Packets.cpp:9282-9284`; `K/Sys_mouse.cpp:3147-3183`; `K/Gfx_interface.cpp:2849-2883` |
+| `behavior_id` (Behaviour id) | int 0-64008, ref by type | Applies only to Shop, Inn, Trainer, Quest, Passive and Aggressive; other types disable the field. Cases present: Shop → `shops`; Inn → `inns` (inn lookups use `behavior_id - 1` as the 0-based record index); Trainer → `skill_masters`; Quest → `quests`; Passive/Aggressive → **Kill-steal protection** choice Protected (0) / Unprotected (other values, above 1 kept). 0 = only the first attacker and that attacker's party can damage the NPC; any other value = anyone can attack it. For service types the value is the matching record id. | Must point at an existing row in the table selected by `type`; see `docs/validation.md` `behavior-target-missing`. | `P/npcs.toml`; `S/Npcvalues.cpp:367-381`; `S/Packets.cpp:3593-3599`; `S/Packets.cpp:3999-4008`; `S/Packets.cpp:5441-5444`; `S/Packets.cpp:5688-5694`; `docs/validation.md` |
+| `hp` (HP) | int 0-16194276 | Maximum hit points at spawn. Server clamps values below 1 to 1 in memory and uses this as max HP for health percentages and combat; client keeps the stored value and shows it in the NPC memo (health-bar percent itself arrives in packets). | 50-5000 typical; must be >= 1 for sensible server HP. | `P/npcs.toml`; `S/Npcvalues.cpp:303`; `S/Npcvalues.cpp:317-318`; `S/Npcvalues.cpp:352-363`; `S/Npccontrol.cpp:100-103`; `S/Packets.cpp:9359`; `K/Npcvalues.cpp:167`; `K/Ctrl_memo.cpp:360` |
+| `tp` (TP) | int 0-64008 | Loaded by server and client; the server does not copy it into live NPCs and the client only displays it in the NPC memo. Unused in gameplay. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:304`; `K/Npcvalues.cpp:168`; `K/Ctrl_memo.cpp:361` |
+| `min_damage` (Minimum damage) | int 0-64008 | Minimum melee damage per hit dealt by the NPC; copied to each spawned NPC and used with `max_damage` and the target's armor in combat. | 1-100 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:305`; `S/Mapcontrol.cpp:934`; `S/Npccontrol.cpp:407-423`; `K/Ctrl_memo.cpp:363-365` |
+| `max_damage` (Maximum damage) | int 0-64008 | Maximum melee damage per hit dealt by the NPC; keep at least `min_damage`. | 5-200 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:306`; `S/Mapcontrol.cpp:935`; `S/Npccontrol.cpp:414-420`; `K/Ctrl_memo.cpp:363-365` |
+| `accuracy` (Accuracy) | int 0-64008 | NPC hit chance compared with the target player's evasion. | 10-200 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:307`; `S/Mapcontrol.cpp:936`; `S/Npccontrol.cpp:407-412`; `K/Ctrl_memo.cpp:366` |
+| `evade` (Evade) | int 0-64008 | NPC evasion compared with a player attacker's accuracy. | 0-100 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:308`; `S/Mapcontrol.cpp:937`; `S/Packets.cpp:9302-9303`; `K/Ctrl_memo.cpp:367` |
+| `armor` (Armor) | int 0-64008 | NPC armor that reduces incoming physical damage. | 0-100 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:309`; `S/Mapcontrol.cpp:938`; `S/Npccontrol.cpp:414-415`; `K/Ctrl_memo.cpp:368` |
+| `return_damage` (Return damage) | int 0-252 | Loaded by server and client but not copied to live NPCs or used by combat; no client display path. Unused/reserved. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:310`; `S/Npcvalue.h:20`; `K/Npcvalues.cpp:174`; `K/Npcvalue.h:26` |
+| `element` (Element) | enum Element | Client shows its icon in the NPC hover label; server loads it but does not copy it to live NPCs and does not use it for combat. | 0 none; 1-6 for element-themed NPCs. | `P/npcs.toml`; `S/Npcvalues.cpp:311`; `K/Npcvalues.cpp:175`; `K/Sys_npcs.cpp:519-520`; `K/Gfx_playername.cpp:67-69` |
+| `element_damage` (Element damage) | int 0-64008 | Loaded by server and client but not read beyond loading. Unused/reserved. | Keep 0. | `P/npcs.toml`; `S/Npcvalues.cpp:312`; `K/Npcvalues.cpp:176` |
+| `element_weakness` (Element weakness) | enum Element | Element the NPC attacks with and is weak to (paired with `element_weakness_damage`): server writes it into the live NPC's weakness table and uses it for outgoing attacks and incoming hit multipliers; client Discover popup shows it. | 0 none; 1-6 for elemental NPCs; 0 disables elemental bonuses. | `P/npcs.toml`; `S/Npcvalues.cpp:313`; `S/Mapcontrol.cpp:939-943`; `S/Npccontrol.cpp:425-449`; `S/Packets.cpp:9320-9345`; `K/Npcvalues.cpp:177`; `../eo-verity/client/adapt/Fixes03.cpp:14-19` |
+| `element_weakness_damage` (Element weakness damage) | int 0-64008 | Power used with `element_weakness` in the server's `Combat_CalcElementMult` for both outgoing NPC attacks and incoming hits; client loads it but does not use it in combat. | 0-100 typical; 0 disables the bonus. | `P/npcs.toml`; `S/Npcvalues.cpp:314`; `S/Mapcontrol.cpp:942-943`; `S/Npccontrol.cpp:431-448`; `S/Packets.cpp:9322-9345`; `K/Npcvalues.cpp:178` |
+| `level` (Level) | int 0-252 | Loaded by server and client; server does not copy it to live NPCs or use it in combat. Client shows it in the NPC memo title. Char-encoded, so validation caps it at 252 (the project level cap is 253). | 1-100 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:315`; `K/Npcvalues.cpp:179`; `K/Ctrl_memo.cpp:353` |
+| `experience` (Experience) | int 0-16194276 | Server awards it to the killer (shared by party) on NPC death; client loads it and shows it in the NPC memo. | 5-1000 typical. | `P/npcs.toml`; `S/Npcvalues.cpp:316`; `S/Npcvalues.cpp:338-349`; `S/Packets.cpp:9364-9366`; `K/Npcvalues.cpp:180`; `K/Ctrl_memo.cpp:358` |
 
 ---
 
@@ -242,50 +305,50 @@ for casting UI, tooltips, icons and effects (`S/Packets.cpp:9505-10008`,
 
 ### Spell enums
 
-- **SkillNature** (`P/spells.toml:18-21`): Spell 0, Skill 1.
-- **SkillType** (`P/spells.toml:23-29`): Heal 0, Attack 1, Bard 2, Discover 3.
-- **SkillTargetRestrict** (`P/spells.toml:31-35`): Npc 0, Friendly 1, Opponent
+- **SkillNature** (`P/spells.toml`): Spell 0, Skill 1.
+- **SkillType** (`P/spells.toml`): Heal 0, Attack 1, Bard 2, Discover 3.
+- **SkillTargetRestrict** (`P/spells.toml`): Npc 0, Friendly 1, Opponent
   2.
-- **SkillTargetType** (`P/spells.toml:37-42`): Normal 0, Self 1, Reserved2 2,
+- **SkillTargetType** (`P/spells.toml`): Normal 0, Self 1, Reserved2 2,
   Group 3.
-- **Element** (`P/spells.toml:8-16`): None 0 through Fire 6.
+- **Element** (`P/spells.toml`): None 0 through Fire 6.
 
 ### Spell fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `name` (Name) | string, max 252 bytes | Client shows in spell/skill panels, hotkeys, trainer lists, notifications and tooltips. Server loads but does not use the name in gameplay. | 1-30 characters. | `P/spells.toml:44-54`; `S/Skillvalues.cpp:120`; `K/Ctrl_tooltip.cpp:459-462`; `K/Gfx_interface.cpp:2297-2330` |
-| `chant` (Chant) | string, max 252 bytes | Client shows these words above the caster during the cast; it calls the field `shout`. Server stores it but does not send or use it. | Short phrase; may be empty. | `P/spells.toml:55-64`; `S/Skillvalues.cpp:121`; `K/Skillvalues.cpp:161-162`; `K/Ctrl_spells.cpp:880-894`; `K/Packetproces.cpp:1691-1693` |
-| `icon_id` (Icon) | int 0-64008 | Client uses gfx025 resource `icon+100` for spell/skill panels, hotkeys, notifications and selection. Server ignores it. | 1-100 typical. | `P/spells.toml:65-76`; `K/Skillvalues.cpp:164`; `K/Gfx_mapicons.cpp:41,60`; `K/Gfx_interface.cpp:2298-2329`; `K/Ctrl_notification.cpp:111-115` |
-| `graphic_id` (Effect graphic) | int 0-64008 | Client plays gfx024 effect layers starting at `3*graphic_id+98` when the spell casts; server sends the spell id and does not use the graphic. 0 means no effect in practice. | 1-50 typical. | `P/spells.toml:77-88`; `K/Skillvalues.cpp:165`; `K/Packetproces.cpp:1702-1706`; `K/Packetproces.cpp:1942-1946`; `docs/rendering/effects.md:422-445` |
-| `tp_cost` (TP cost) | int 0-64008 | Server checks and subtracts TP when casting (target, self or group); refuses if caster has less. Client pre-checks mana/TP and shows `Xtp` in tooltip. | 0 free; typical 5-100. | `P/spells.toml:89-100`; `S/Skillvalues.cpp:212-222`; `S/Packets.cpp:9579-9590`; `S/Packets.cpp:9925-9939`; `S/Packets.cpp:9983-9996`; `K/Ctrl_spells.cpp:809-816`; `K/Ctrl_tooltip.cpp:560-561` |
-| `sp_cost` (SP cost) | int 0-64008 | Client shows `Xsp` and subtracts stamina (SP) from status when a spell response arrives; server never reads it. Client-side stamina cost only. | 0-50 typical. | `P/spells.toml:101-112`; `S/Skillvalues.cpp:126`; `K/Skillvalues.cpp:167`; `K/Ctrl_tooltip.cpp:562-563`; `K/Packetproces.cpp:1707-1711`; `K/Packetproces.cpp:1782-1783`; `K/Packetproces.cpp:2096-2099` |
-| `cast_time` (Cast time) | int 0-252 | Server computes expected cast timestamp as `30*cast_time` hundredths of a second plus client tick and rejects early casts; client casts for `4*cast_time` ticks and uses it for shout duration. | 0 instant; typical 1-10. | `P/spells.toml:113-123`; `S/Skillvalues.cpp:237-249`; `S/Packets.cpp:9520-9522`; `K/Ctrl_spells.cpp:918`; `K/Packetproces.cpp:1691-1693` |
-| `nature` (Nature) | enum SkillNature | Client reads this as `category` and uses it as the status-message category (`category + 7`) and spell/skill tab grouping. Server does not read it. | 0 spell, 1 skill. | `P/spells.toml:124-133`; `S/Skillvalues.cpp:128`; `K/Skillvalues.cpp:169`; `K/Ctrl_spells.cpp:207`; `K/Ctrl_spells.cpp:852`; `K/Ctrl_skills.cpp:148` |
-| `reserved_esf_constant` (Reserved (ESF constant)) | int 0-252, reserved | Hidden reserved byte preserved for byte identity; neither server nor client reads it for gameplay. Client calls it `spare_byte`; test data often stores 0 or 1. | Leave as imported. | `P/spells.toml:134-145`; `docs/schema.md:456`; `S/Skillvalues.cpp:129`; `K/Skillvalues.cpp:170` |
-| `type` (Type) | enum SkillType | Server acts on 0 Heal and 1 Attack; client additionally routes 2 Bard to the musician window and 3 Discover to a weakness-popup/target flow; tooltips label all four. | 0 heal, 1 attack, 2 bard, 3 discover. | `P/spells.toml:146-155`; `S/Skillvalues.cpp:200-210`; `S/Packets.cpp:9578-9579`; `S/Packets.cpp:9604-9661`; `S/Packets.cpp:9982-9995`; `K/Ctrl_spells.cpp:830-846`; `K/Ctrl_tooltip.cpp:476-500` |
-| `element` (Element) | enum Element | Server uses it for spell attack damage against players and NPCs via the elemental multiplier; client shows the element icon and extended-tooltip damage line. | 0 none; 1-6 for elemental attack spells. | `P/spells.toml:156-165`; `S/Skillvalues.cpp:175-186`; `S/Packets.cpp:9662-9684`; `S/Packets.cpp:9779-9805`; `K/Ctrl_tooltip.cpp:468-471`; `K/Ctrl_tooltip.cpp:520-535` |
-| `element_power` (Element power) | int 0-64008 | Passed to the server's elemental multiplier for attack spells; shown in attack-spell extended tooltips as elemental damage. | 0-100 typical. | `P/spells.toml:166-176`; `S/Skillvalues.cpp:182-183`; `S/Gamecontrol.cpp:92-105`; `K/Ctrl_tooltip.cpp:520-522` |
-| `target_restrict` (Target restriction) | enum SkillTargetRestrict | Client uses it as `selected_target_kind`: 0 allows NPC targeting, 1 player/friendly targeting, 2 both; server does not validate it. | 0 NPC spell, 1 friendly/self spell, 2 opponent/any-target spell. | `P/spells.toml:177-186`; `S/Skillvalues.cpp:133`; `K/Ctrl_spells.cpp:854`; `K/Sys_mouse.cpp:3026-3028`; `K/Sys_mouse.cpp:3048-3050` |
-| `target_type` (Target type) | enum SkillTargetType | Server uses 0 normal targeted cast, 1 self-cast (`AC_SELF`), 3 group cast (`AC_GROUP`); 2 causes early return in `AC_TARGET`. Client treats 0/2 as awaiting a target, 1 as self, 3 as group. | 0 normal, 1 self heal, 3 group heal; 2 reserved. | `P/spells.toml:187-196`; `S/Skillvalues.cpp:188-198`; `S/Packets.cpp:9567-9575`; `S/Packets.cpp:9913-9921`; `S/Packets.cpp:9971-9979`; `K/Ctrl_spells.cpp:847-893`; `K/Ctrl_tooltip.cpp:478-483` |
-| `target_time` (Target time) | int 0-252 | Reserved for buff/debuff duration in eo-protocol; neither server nor client reads it. | Leave 0. | `P/spells.toml:197-207`; `S/Skillvalues.cpp:135`; `K/Skillvalues.cpp:176` |
-| `reserved_skill_range_area` (Reserved (skill range area)) | int 0-252, reserved | Hidden reserved byte preserved for byte identity; server never uses it. 0.3.29K client calls it `area` and shows 1-5 as `aoe` (2-5 as 3x3 to 9x9) in extended tooltips. | Leave as imported. | `P/spells.toml:208-219`; `docs/schema.md:457`; `S/Skillvalues.cpp:136`; `K/Skillvalues.cpp:177`; `K/Ctrl_tooltip.cpp:473`; `K/Ctrl_tooltip.cpp:501-512` |
-| `max_skill_level` (Maximum skill level) | int 0-253 | Loaded by server and client but not read by server or client gameplay code. Unused/reserved. Short-encoded, so validation caps it at `max_level` (default 253). | Keep imported value or 0. | `P/spells.toml:220-230`; `S/Skillvalues.cpp:124`; `S/Skillvalue.h:24`; `K/Skillvalues.cpp:178`; `K/Skillvalue.h:10` |
-| `min_damage` (Minimum damage) | int 0-64008 | For Attack spells, added to the caster's minimum damage before the damage roll against players or NPCs; client tooltip shows `min-max`. | 5-500 typical. | `P/spells.toml:231-241`; `S/Skillvalues.cpp:160-172`; `S/Packets.cpp:9647-9657`; `S/Packets.cpp:9763-9773`; `K/Ctrl_tooltip.cpp:515-518` |
-| `max_damage` (Maximum damage) | int 0-64008 | For Attack spells, added to the caster's maximum damage; keep at least `min_damage`. | 10-800 typical. | `P/spells.toml:242-252`; `S/Skillvalues.cpp:161-172`; `S/Packets.cpp:9647-9657`; `S/Packets.cpp:9763-9773`; `K/Ctrl_tooltip.cpp:515-518` |
-| `accuracy` (Accuracy) | int 0-64008 | Loaded; 0.3.29K client shows `Xhit` in extended spell tooltip only. Original server does not use it in combat. | Keep 0. | `P/spells.toml:253-263`; `S/Skillvalues.cpp:139`; `S/Skillvalue.h:37`; `K/Ctrl_tooltip.cpp:537-547` |
-| `evade` (Evade) | int 0-64008 | Client tooltip shows `Xeva` and `aid+`; server does not use it. | Keep 0. | `P/spells.toml:264-274`; `S/Skillvalues.cpp:140`; `K/Ctrl_tooltip.cpp:539-553` |
-| `armor` (Armor) | int 0-64008 | Client tooltip shows `Xar`; server does not use it. | Keep 0. | `P/spells.toml:275-285`; `S/Skillvalues.cpp:141`; `K/Ctrl_tooltip.cpp:541-553` |
-| `return_damage` (Return damage) | int 0-252 | Client tooltip shows `Xrd` and `r.dam+`; server does not use it. | Keep 0. | `P/spells.toml:286-296`; `S/Skillvalues.cpp:142`; `K/Ctrl_tooltip.cpp:543-558` |
-| `hp_heal` (HP heal) | int 0-64008 | For Heal spells, HP restored to the target, self or each party member; group heals require at least 1. Client tooltip shows the heal amount; server applies and clamps to max HP. | 50-1000 typical. | `P/spells.toml:297-308`; `S/Skillvalues.cpp:224-234`; `S/Packets.cpp:9604-9609`; `S/Packets.cpp:9926-9951`; `S/Packets.cpp:9984-9999`; `K/Ctrl_tooltip.cpp:475-483` |
-| `tp_heal` (TP heal) | int 0-64008 | Loaded with the spell; neither original server nor client reads it. | Keep 0. | `P/spells.toml:309-320`; `S/Skillvalues.cpp:144`; `S/Skillvalue.h:44`; `K/Skillvalues.cpp:186`; `K/Skillvalue.h:27` |
-| `sp_heal` (SP heal) | int 0-252 | Loaded with the spell; neither original server nor client reads it. | Keep 0. | `P/spells.toml:321-332`; `S/Skillvalues.cpp:145`; `K/Skillvalues.cpp:187` |
-| `str` (STR bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml:333-344`; `S/Skillvalues.cpp:146`; `K/Skillvalues.cpp:188` |
-| `intl` (INT bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml:345-356`; `S/Skillvalues.cpp:147`; `K/Skillvalues.cpp:189` |
-| `wis` (WIS bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml:357-368`; `S/Skillvalues.cpp:148`; `K/Skillvalues.cpp:190` |
-| `agi` (AGI bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml:369-380`; `S/Skillvalues.cpp:149`; `K/Skillvalues.cpp:191` |
-| `con` (CON bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml:381-392`; `S/Skillvalues.cpp:150`; `K/Skillvalues.cpp:192` |
-| `cha` (CHA bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml:393-404`; `S/Skillvalues.cpp:151`; `K/Skillvalues.cpp:193` |
+| `name` (Name) | string, max 252 bytes | Client shows in spell/skill panels, hotkeys, trainer lists, notifications and tooltips. Server loads but does not use the name in gameplay. | 1-30 characters. | `P/spells.toml`; `S/Skillvalues.cpp:120`; `K/Ctrl_tooltip.cpp:459-462`; `K/Gfx_interface.cpp:2297-2330` |
+| `chant` (Chant) | string, max 252 bytes | Client shows these words above the caster during the cast; it calls the field `shout`. Server stores it but does not send or use it. | Short phrase; may be empty. | `P/spells.toml`; `S/Skillvalues.cpp:121`; `K/Skillvalues.cpp:161-162`; `K/Ctrl_spells.cpp:880-894`; `K/Packetproces.cpp:1691-1693` |
+| `icon_id` (Icon) | int 0-64008 | Client uses gfx025 resource `icon+100` for spell/skill panels, hotkeys, notifications and selection. Server ignores it. | 1-100 typical. | `P/spells.toml`; `K/Skillvalues.cpp:164`; `K/Gfx_mapicons.cpp:41,60`; `K/Gfx_interface.cpp:2298-2329`; `K/Ctrl_notification.cpp:111-115` |
+| `graphic_id` (Effect graphic) | int 0-64008 | Client plays gfx024 effect layers starting at `3*graphic_id+98` when the spell casts; server sends the spell id and does not use the graphic. 0 means no effect in practice. | 1-50 typical. | `P/spells.toml`; `K/Skillvalues.cpp:165`; `K/Packetproces.cpp:1702-1706`; `K/Packetproces.cpp:1942-1946`; `docs/rendering/effects.md:422-445` |
+| `tp_cost` (TP cost) | int 0-64008 | Server checks and subtracts TP when casting (target, self or group); refuses if caster has less. Client pre-checks mana/TP and shows `Xtp` in tooltip. | 0 free; typical 5-100. | `P/spells.toml`; `S/Skillvalues.cpp:212-222`; `S/Packets.cpp:9579-9590`; `S/Packets.cpp:9925-9939`; `S/Packets.cpp:9983-9996`; `K/Ctrl_spells.cpp:809-816`; `K/Ctrl_tooltip.cpp:560-561` |
+| `sp_cost` (SP cost) | int 0-64008 | Client shows `Xsp` and subtracts stamina (SP) from status when a spell response arrives; server never reads it. Client-side stamina cost only. | 0-50 typical. | `P/spells.toml`; `S/Skillvalues.cpp:126`; `K/Skillvalues.cpp:167`; `K/Ctrl_tooltip.cpp:562-563`; `K/Packetproces.cpp:1707-1711`; `K/Packetproces.cpp:1782-1783`; `K/Packetproces.cpp:2096-2099` |
+| `cast_time` (Cast time) | int 0-252 | Server computes expected cast timestamp as `30*cast_time` hundredths of a second plus client tick and rejects early casts; client casts for `4*cast_time` ticks and uses it for shout duration. | 0 instant; typical 1-10. | `P/spells.toml`; `S/Skillvalues.cpp:237-249`; `S/Packets.cpp:9520-9522`; `K/Ctrl_spells.cpp:918`; `K/Packetproces.cpp:1691-1693` |
+| `nature` (Nature) | enum SkillNature | Client reads this as `category` and uses it as the status-message category (`category + 7`) and spell/skill tab grouping. Server does not read it. | 0 spell, 1 skill. | `P/spells.toml`; `S/Skillvalues.cpp:128`; `K/Skillvalues.cpp:169`; `K/Ctrl_spells.cpp:207`; `K/Ctrl_spells.cpp:852`; `K/Ctrl_skills.cpp:148` |
+| `reserved_esf_constant` (Reserved (ESF constant)) | int 0-252, reserved | Hidden reserved byte preserved for byte identity; neither server nor client reads it for gameplay. Client calls it `spare_byte`; test data often stores 0 or 1. | Leave as imported. | `P/spells.toml`; `docs/schema.md`; `S/Skillvalues.cpp:129`; `K/Skillvalues.cpp:170` |
+| `type` (Type) | enum SkillType | Server acts on 0 Heal and 1 Attack; client additionally routes 2 Bard to the musician window and 3 Discover to a weakness-popup/target flow; tooltips label all four. | 0 heal, 1 attack, 2 bard, 3 discover. | `P/spells.toml`; `S/Skillvalues.cpp:200-210`; `S/Packets.cpp:9578-9579`; `S/Packets.cpp:9604-9661`; `S/Packets.cpp:9982-9995`; `K/Ctrl_spells.cpp:830-846`; `K/Ctrl_tooltip.cpp:476-500` |
+| `element` (Element) | enum Element | Server uses it for spell attack damage against players and NPCs via the elemental multiplier; client shows the element icon and extended-tooltip damage line. | 0 none; 1-6 for elemental attack spells. | `P/spells.toml`; `S/Skillvalues.cpp:175-186`; `S/Packets.cpp:9662-9684`; `S/Packets.cpp:9779-9805`; `K/Ctrl_tooltip.cpp:468-471`; `K/Ctrl_tooltip.cpp:520-535` |
+| `element_power` (Element power) | int 0-64008 | Passed to the server's elemental multiplier for attack spells; shown in attack-spell extended tooltips as elemental damage. | 0-100 typical. | `P/spells.toml`; `S/Skillvalues.cpp:182-183`; `S/Gamecontrol.cpp:92-105`; `K/Ctrl_tooltip.cpp:520-522` |
+| `target_restrict` (Target restriction) | enum SkillTargetRestrict | Client uses it as `selected_target_kind`: 0 allows NPC targeting, 1 player/friendly targeting, 2 both; server does not validate it. | 0 NPC spell, 1 friendly/self spell, 2 opponent/any-target spell. | `P/spells.toml`; `S/Skillvalues.cpp:133`; `K/Ctrl_spells.cpp:854`; `K/Sys_mouse.cpp:3026-3028`; `K/Sys_mouse.cpp:3048-3050` |
+| `target_type` (Target type) | enum SkillTargetType | Server uses 0 normal targeted cast, 1 self-cast (`AC_SELF`), 3 group cast (`AC_GROUP`); 2 causes early return in `AC_TARGET`. Client treats 0/2 as awaiting a target, 1 as self, 3 as group. | 0 normal, 1 self heal, 3 group heal; 2 reserved. | `P/spells.toml`; `S/Skillvalues.cpp:188-198`; `S/Packets.cpp:9567-9575`; `S/Packets.cpp:9913-9921`; `S/Packets.cpp:9971-9979`; `K/Ctrl_spells.cpp:847-893`; `K/Ctrl_tooltip.cpp:478-483` |
+| `target_time` (Target time) | int 0-252 | Reserved for buff/debuff duration in eo-protocol; neither server nor client reads it. | Leave 0. | `P/spells.toml`; `S/Skillvalues.cpp:135`; `K/Skillvalues.cpp:176` |
+| `reserved_skill_range_area` (Reserved (skill range area)) | int 0-252, reserved | Hidden reserved byte preserved for byte identity; server never uses it. 0.3.29K client calls it `area` and shows 1-5 as `aoe` (2-5 as 3x3 to 9x9) in extended tooltips. | Leave as imported. | `P/spells.toml`; `docs/schema.md`; `S/Skillvalues.cpp:136`; `K/Skillvalues.cpp:177`; `K/Ctrl_tooltip.cpp:473`; `K/Ctrl_tooltip.cpp:501-512` |
+| `max_skill_level` (Maximum skill level) | int 0-64008 | Loaded by server and client but not read by server or client gameplay code. Unused/reserved. Short-encoded; validation caps the effective level at `min(max_level, 64008)` (default 253). | Keep imported value or 0. | `P/spells.toml`; `S/Skillvalues.cpp:124`; `S/Skillvalue.h:24`; `K/Skillvalues.cpp:178`; `K/Skillvalue.h:10` |
+| `min_damage` (Minimum damage) | int 0-64008 | For Attack spells, added to the caster's minimum damage before the damage roll against players or NPCs; client tooltip shows `min-max`. | 5-500 typical. | `P/spells.toml`; `S/Skillvalues.cpp:160-172`; `S/Packets.cpp:9647-9657`; `S/Packets.cpp:9763-9773`; `K/Ctrl_tooltip.cpp:515-518` |
+| `max_damage` (Maximum damage) | int 0-64008 | For Attack spells, added to the caster's maximum damage; keep at least `min_damage`. | 10-800 typical. | `P/spells.toml`; `S/Skillvalues.cpp:161-172`; `S/Packets.cpp:9647-9657`; `S/Packets.cpp:9763-9773`; `K/Ctrl_tooltip.cpp:515-518` |
+| `accuracy` (Accuracy) | int 0-64008 | Loaded; 0.3.29K client shows `Xhit` in extended spell tooltip only. Original server does not use it in combat. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:139`; `S/Skillvalue.h:37`; `K/Ctrl_tooltip.cpp:537-547` |
+| `evade` (Evade) | int 0-64008 | Client tooltip shows `Xeva` and `aid+`; server does not use it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:140`; `K/Ctrl_tooltip.cpp:539-553` |
+| `armor` (Armor) | int 0-64008 | Client tooltip shows `Xar`; server does not use it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:141`; `K/Ctrl_tooltip.cpp:541-553` |
+| `return_damage` (Return damage) | int 0-252 | Client tooltip shows `Xrd` and `r.dam+`; server does not use it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:142`; `K/Ctrl_tooltip.cpp:543-558` |
+| `hp_heal` (HP heal) | int 0-64008 | For Heal spells, HP restored to the target, self or each party member; group heals require at least 1. Client tooltip shows the heal amount; server applies and clamps to max HP. | 50-1000 typical. | `P/spells.toml`; `S/Skillvalues.cpp:224-234`; `S/Packets.cpp:9604-9609`; `S/Packets.cpp:9926-9951`; `S/Packets.cpp:9984-9999`; `K/Ctrl_tooltip.cpp:475-483` |
+| `tp_heal` (TP heal) | int 0-64008 | Loaded with the spell; neither original server nor client reads it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:144`; `S/Skillvalue.h:44`; `K/Skillvalues.cpp:186`; `K/Skillvalue.h:27` |
+| `sp_heal` (SP heal) | int 0-252 | Loaded with the spell; neither original server nor client reads it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:145`; `K/Skillvalues.cpp:187` |
+| `str` (STR bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:146`; `K/Skillvalues.cpp:188` |
+| `intl` (INT bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:147`; `K/Skillvalues.cpp:189` |
+| `wis` (WIS bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:148`; `K/Skillvalues.cpp:190` |
+| `agi` (AGI bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:149`; `K/Skillvalues.cpp:191` |
+| `con` (CON bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:150`; `K/Skillvalues.cpp:192` |
+| `cha` (CHA bonus) | int 0-64008 | Loaded with the spell; neither server nor client applies it. | Keep 0. | `P/spells.toml`; `S/Skillvalues.cpp:151`; `K/Skillvalues.cpp:193` |
 
 ---
 
@@ -303,15 +366,15 @@ and converts adjusted stats into combat values using `stat_group`
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `name` (Name) | string, max 252 bytes | Client shows the class name in character book, paperdoll, online player list, shop and trainer requirement text and item tooltips. Server loads it but does not send it; the client looks it up by class id. | 1-20 characters. | `P/classes.toml:8-18`; `S/Classvalues.cpp:102`; `K/Classvalues.cpp:148-150`; `K/Packetproces.cpp:4917-4920`; `K/Packetproces.cpp:4968-4971`; `K/Ctrl_tooltip.cpp:370-374` |
-| `parent_type` (Parent class) | int 0-252, ref classes | Requirement ancestry only: server `ClassMatches` and client `IsDescendantOf` walk `parent_type` from the character's class until finding the required class; 0 means no parent. Stats are not inherited from the parent. | 0 for base classes; parent class id for advanced classes. | `P/classes.toml:19-31`; `S/Classvalues.cpp:119-131`; `K/Classvalues.cpp:235-246`; `K/Ctrl_inventory.cpp:325-327`; `K/Ctrl_learn.cpp:263-267` |
-| `stat_group` (Stat group) | int 0-252 | Server selects one of four stat weightings (0-3) that turn adjusted STR/INT/WIS/AGI/CON into min/max damage, accuracy, evasion and armor; values outside 0-3 add only the base class stats and no group conversion. Client loads it but does not use it. See `docs/combat.md`. | 0-3 typical. | `P/classes.toml:32-42`; `S/Packets.cpp:8430-8467`; `K/Classvalues.cpp:153` |
-| `str` (STR) | int 0-64008 | Added to the character's adjusted STR when the class is applied; this affects combat through `stat_group`. Client loads it but does not compute stats from it. | 1-30 typical. | `P/classes.toml:43-54`; `S/Classvalues.cpp:105`; `S/Packets.cpp:8413-8419`; `K/Classvalues.cpp:154` |
-| `intl` (INT) | int 0-64008 | Added to adjusted INT when the class is applied. | 1-30 typical. | `P/classes.toml:55-66`; `S/Classvalues.cpp:106`; `S/Packets.cpp:8414-8419`; `K/Classvalues.cpp:155` |
-| `wis` (WIS) | int 0-64008 | Added to adjusted WIS when the class is applied. | 1-30 typical. | `P/classes.toml:67-78`; `S/Classvalues.cpp:107`; `S/Packets.cpp:8415-8419`; `K/Classvalues.cpp:156` |
-| `agi` (AGI) | int 0-64008 | Added to adjusted AGI when the class is applied. | 1-30 typical. | `P/classes.toml:79-90`; `S/Classvalues.cpp:108`; `S/Packets.cpp:8416-8419`; `K/Classvalues.cpp:157` |
-| `con` (CON) | int 0-64008 | Added to adjusted CON when the class is applied. | 1-30 typical. | `P/classes.toml:91-102`; `S/Classvalues.cpp:109`; `S/Packets.cpp:8417-8419`; `K/Classvalues.cpp:158` |
-| `cha` (CHA) | int 0-64008 | Added to adjusted CHA when the class is applied. | 1-30 typical. | `P/classes.toml:103-114`; `S/Classvalues.cpp:110`; `S/Packets.cpp:8418-8419`; `K/Classvalues.cpp:159` |
+| `name` (Name) | string, max 252 bytes | Client shows the class name in character book, paperdoll, online player list, shop and trainer requirement text and item tooltips. Server loads it but does not send it; the client looks it up by class id. | 1-20 characters. | `P/classes.toml`; `S/Classvalues.cpp:102`; `K/Classvalues.cpp:148-150`; `K/Packetproces.cpp:4917-4920`; `K/Packetproces.cpp:4968-4971`; `K/Ctrl_tooltip.cpp:370-374` |
+| `parent_type` (Parent class) | int 0-252, ref classes | Requirement ancestry only: server `ClassMatches` and client `IsDescendantOf` walk `parent_type` from the character's class until finding the required class; 0 means no parent. Stats are not inherited from the parent. | 0 for base classes; parent class id for advanced classes. | `P/classes.toml`; `S/Classvalues.cpp:119-131`; `K/Classvalues.cpp:235-246`; `K/Ctrl_inventory.cpp:325-327`; `K/Ctrl_learn.cpp:263-267` |
+| `stat_group` (Stat group) | int 0-252 | Server selects one of four stat weightings (0-3) that turn adjusted STR/INT/WIS/AGI/CON into min/max damage, accuracy, evasion and armor; values outside 0-3 add only the base class stats and no group conversion. Client loads it but does not use it. See `docs/combat.md`. | 0-3 typical. | `P/classes.toml`; `S/Packets.cpp:8430-8467`; `K/Classvalues.cpp:153` |
+| `str` (STR) | int 0-64008 | Added to the character's adjusted STR when the class is applied; this affects combat through `stat_group`. Client loads it but does not compute stats from it. | 1-30 typical. | `P/classes.toml`; `S/Classvalues.cpp:105`; `S/Packets.cpp:8413-8419`; `K/Classvalues.cpp:154` |
+| `intl` (INT) | int 0-64008 | Added to adjusted INT when the class is applied. | 1-30 typical. | `P/classes.toml`; `S/Classvalues.cpp:106`; `S/Packets.cpp:8414-8419`; `K/Classvalues.cpp:155` |
+| `wis` (WIS) | int 0-64008 | Added to adjusted WIS when the class is applied. | 1-30 typical. | `P/classes.toml`; `S/Classvalues.cpp:107`; `S/Packets.cpp:8415-8419`; `K/Classvalues.cpp:156` |
+| `agi` (AGI) | int 0-64008 | Added to adjusted AGI when the class is applied. | 1-30 typical. | `P/classes.toml`; `S/Classvalues.cpp:108`; `S/Packets.cpp:8416-8419`; `K/Classvalues.cpp:157` |
+| `con` (CON) | int 0-64008 | Added to adjusted CON when the class is applied. | 1-30 typical. | `P/classes.toml`; `S/Classvalues.cpp:109`; `S/Packets.cpp:8417-8419`; `K/Classvalues.cpp:158` |
+| `cha` (CHA) | int 0-64008 | Added to adjusted CHA when the class is applied. | 1-30 typical. | `P/classes.toml`; `S/Classvalues.cpp:110`; `S/Packets.cpp:8418-8419`; `K/Classvalues.cpp:159` |
 
 ---
 
@@ -322,27 +385,27 @@ trades and crafts; the client never loads the shop file and receives the shop
 name, trades and crafts in the open packet (`S/Shopvalues.cpp:23-87`,
 `S/Shopvalues.cpp:267-311`, `K/Packetproces.cpp:3525-3561`,
 `K/TMainForm.cpp:428-431`). Deep layout differences (`min_level`/`max_level`
-as shorts) are described in `docs/schema.md:463-470`.
+as shorts) are described in `docs/schema.md`.
 
 ### Shop fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `behavior_id` (Behaviour id) | int 0-64008, roles id | Identifies the shop; must match the Shop NPC's `behavior_id`. The server matches it in the open-data builder and uses it as a 1-based list index in buy/sell/craft helpers, so records should be sequential from 1. Omitted from record TOML (id lock). | 1, 2, 3, ... sequential; never 0 for a used shop. | `P/shops.toml:8-19`; `docs/project.md:144-157`; `S/Shopvalues.cpp:122-143`; `S/Shopvalues.cpp:222-241`; `S/Shopvalues.cpp:268-276`; `S/Packets.cpp:3593-3599`; `K/Packetproces.cpp:3525-3531` |
-| `name` (Name) | string, max 252 bytes | Sent in the shop open header; client displays it as the shop window name. | 1-30 characters. | `P/shops.toml:20-30`; `S/Shopvalues.cpp:277-279`; `K/Packetproces.cpp:3526-3531` |
-| `min_level` (Minimum level) | int 0-252 | Stored and loaded by server, never enforced or sent; client does not load shop files. Unused by both original programs. Char-encoded in vanilla (Deep stores a short). | Set 0 unless a custom server enforces it. | `P/shops.toml:31-42`; `S/Shopvalues.cpp:56`; `S/Shopvalue.h:29`; `K/TMainForm.cpp:428-431` |
-| `max_level` (Maximum level) | int 0-252 | Stored and loaded by server, never enforced or sent; client does not load shop files. Unused by both original programs. Char-encoded in vanilla (Deep stores a short). | Set 252 or 0 unless a custom server enforces it. | `P/shops.toml:43-54`; `S/Shopvalues.cpp:57`; `S/Shopvalue.h:30` |
-| `class_requirement` (Class) | int 0-252, ref classes | Stored and loaded by server, never enforced or sent; client does not load shop files. Unused by both original programs. | Set 0 unless a custom server enforces it. | `P/shops.toml:55-67`; `S/Shopvalues.cpp:58`; `S/Shopvalue.h:31`; `K/TMainForm.cpp:428-431` |
-| `trades` (Trades) | list of trade structs, max 64008 | Sent to client as 9 bytes per row; a row is shown for buying when `buy_price > 0` and for selling when `sell_price > 0`. Server buy/sell searches this list by item id and computes price times amount. | Order is cosmetic; omit unused rows (or set both prices 0). | `P/shops.toml:68-83`; `S/Shopvalues.cpp:280-290`; `K/Packetproces.cpp:3532-3545`; `S/Shopvalues.cpp:221-265` |
-| `trades.item_id` (Item) | int 0-64008, ref items | Item sold or bought by this trade row. | Existing item id. | `P/shops.toml:68-83`; `S/Shopvalues.cpp:232-236`; `S/Shopvalues.cpp:255-259`; `K/Packetproces.cpp:3535-3536` |
-| `trades.buy_price` (Buy price) | int 0-16194276, gold | Price in gold the player pays for one item when buying; server multiplies by amount and removes that much gold (item 1). 0 means the item is not sold by the shop and is hidden from the buy list. | 1-100000 typical; 0 to disable buying. | `P/shops.toml:68-83`; `S/Shopvalues.cpp:222-241`; `S/Packets.cpp:3510-3518`; `K/Packetproces.cpp:3539-3541` |
-| `trades.sell_price` (Sell price) | int 0-16194276, gold | Price in gold the player receives for one item when selling; server multiplies by amount and adds gold. 0 means the shop refuses the item and it is hidden from the sell list. | Usually lower than `buy_price`; typical 1-50000. | `P/shops.toml:68-83`; `S/Shopvalues.cpp:245-265`; `S/Packets.cpp:3556-3560`; `K/Packetproces.cpp:3542-3544` |
-| `trades.max_amount` (Max amount) | int 0-252 | Sent to client and used as the maximum quantity in the buy amount box; for selling the client substitutes the player's carried count. Server does not enforce it; it rejects purchase/sell requests over 100 with a ban. | 1-100; 0 blocks buying through the UI. | `P/shops.toml:68-83`; `S/Shopvalues.cpp:287`; `S/Packets.cpp:3502-3507`; `S/Packets.cpp:3546-3551`; `K/Ctrl_shop.cpp:273-309`; `K/Ctrl_shop.cpp:347-371` |
-| `crafts` (Crafts) | list of craft structs, max 252 | Sent to client as 14 bytes per row (result + four ingredient slots). The client lists recipes and consumes one result per confirmation. | One row per recipe. | `P/shops.toml:84-100`; `S/Shopvalues.cpp:291-306`; `K/Packetproces.cpp:3546-3561`; `K/Ctrl_shop.cpp:375-407` |
-| `crafts.item_id` (Crafted item) | int 0-64008, ref items | Result item id produced by the recipe. Server gives exactly one item per craft request. | Existing item id. | `P/shops.toml:84-100`; `S/Packets.cpp:3408-3478`; `K/Packetproces.cpp:3549` |
-| `crafts.ingredients` (Ingredients) | fixed list of 4 ingredient structs | Four ingredient slots; a slot with `item_id <= 0` or `amount <= 0` is ignored. The server requires the player to carry every active ingredient, removes all active ingredients, then adds one result; it also requires at least one active ingredient. | Fill unused slots with 0/0. | `P/shops.toml:84-100`; `S/Shopcraft.h:15-26`; `S/Packets.cpp:3412-3478`; `K/Ctrl_crafter.cpp:146-159` |
-| `crafts.ingredients.item_id` (Ingredient) | int 0-64008, ref items | Item id required by this ingredient slot; 0 means empty slot. | Existing item id or 0. | `P/shops.toml:84-100`; `S/Packets.cpp:3422-3444`; `K/Packetproces.cpp:3550-3557` |
-| `crafts.ingredients.amount` (Amount) | int 0-252 | Quantity of this ingredient consumed per craft; 0 means empty slot. Server checks and removes this amount for each active slot. | 1-10 typical. | `P/shops.toml:84-100`; `S/Packets.cpp:3422-3476`; `K/Ctrl_crafter.cpp:151-158` |
+| `behavior_id` (Behaviour id) | int 0-64008, roles id | Identifies the shop; must match the Shop NPC's `behavior_id`. The server matches it in the open-data builder and uses it as a 1-based list index in buy/sell/craft helpers, so records should be sequential from 1. Omitted from record TOML (id lock). | 1, 2, 3, ... sequential; never 0 for a used shop. | `P/shops.toml`; `docs/project.md:144-157`; `S/Shopvalues.cpp:122-143`; `S/Shopvalues.cpp:222-241`; `S/Shopvalues.cpp:268-276`; `S/Packets.cpp:3593-3599`; `K/Packetproces.cpp:3525-3531` |
+| `name` (Name) | string, max 252 bytes | Sent in the shop open header; client displays it as the shop window name. | 1-30 characters. | `P/shops.toml`; `S/Shopvalues.cpp:277-279`; `K/Packetproces.cpp:3526-3531` |
+| `min_level` (Minimum level) | int 0-252 | Stored and loaded by server, never enforced or sent; client does not load shop files. Unused by both original programs. Char-encoded in vanilla (Deep stores a short). | Set 0 unless a custom server enforces it. | `P/shops.toml`; `S/Shopvalues.cpp:56`; `S/Shopvalue.h:29`; `K/TMainForm.cpp:428-431` |
+| `max_level` (Maximum level) | int 0-252 | Stored and loaded by server, never enforced or sent; client does not load shop files. Unused by both original programs. Char-encoded in vanilla (Deep stores a short). | Set 252 or 0 unless a custom server enforces it. | `P/shops.toml`; `S/Shopvalues.cpp:57`; `S/Shopvalue.h:30` |
+| `class_requirement` (Class) | int 0-252, ref classes | Stored and loaded by server, never enforced or sent; client does not load shop files. Unused by both original programs. | Set 0 unless a custom server enforces it. | `P/shops.toml`; `S/Shopvalues.cpp:58`; `S/Shopvalue.h:31`; `K/TMainForm.cpp:428-431` |
+| `trades` (Trades) | list of trade structs, max 64008 | Sent to client as 9 bytes per row; a row is shown for buying when `buy_price > 0` and for selling when `sell_price > 0`. Server buy/sell searches this list by item id and computes price times amount. | Order is cosmetic; omit unused rows (or set both prices 0). | `P/shops.toml`; `S/Shopvalues.cpp:280-290`; `K/Packetproces.cpp:3532-3545`; `S/Shopvalues.cpp:221-265` |
+| `trades.item_id` (Item) | int 0-64008, ref items | Item sold or bought by this trade row. | Existing item id. | `P/shops.toml`; `S/Shopvalues.cpp:232-236`; `S/Shopvalues.cpp:255-259`; `K/Packetproces.cpp:3535-3536` |
+| `trades.buy_price` (Buy price) | int 0-16194276, gold | Price in gold the player pays for one item when buying; server multiplies by amount and removes that much gold (item 1). 0 means the item is not sold by the shop and is hidden from the buy list. | 1-100000 typical; 0 to disable buying. | `P/shops.toml`; `S/Shopvalues.cpp:222-241`; `S/Packets.cpp:3510-3518`; `K/Packetproces.cpp:3539-3541` |
+| `trades.sell_price` (Sell price) | int 0-16194276, gold | Price in gold the player receives for one item when selling; server multiplies by amount and adds gold. 0 means the shop refuses the item and it is hidden from the sell list. | Usually lower than `buy_price`; typical 1-50000. | `P/shops.toml`; `S/Shopvalues.cpp:245-265`; `S/Packets.cpp:3556-3560`; `K/Packetproces.cpp:3542-3544` |
+| `trades.max_amount` (Max amount) | int 0-252 | Sent to client and used as the maximum quantity in the buy amount box; for selling the client substitutes the player's carried count. Server does not enforce it; it rejects purchase/sell requests over 100 with a ban. | 1-100; 0 blocks buying through the UI. | `P/shops.toml`; `S/Shopvalues.cpp:287`; `S/Packets.cpp:3502-3507`; `S/Packets.cpp:3546-3551`; `K/Ctrl_shop.cpp:273-309`; `K/Ctrl_shop.cpp:347-371` |
+| `crafts` (Crafts) | list of craft structs, max 252 | Sent to client as 14 bytes per row (result + four ingredient slots). The client lists recipes and consumes one result per confirmation. | One row per recipe. | `P/shops.toml`; `S/Shopvalues.cpp:291-306`; `K/Packetproces.cpp:3546-3561`; `K/Ctrl_shop.cpp:375-407` |
+| `crafts.item_id` (Crafted item) | int 0-64008, ref items | Result item id produced by the recipe. Server gives exactly one item per craft request. | Existing item id. | `P/shops.toml`; `S/Packets.cpp:3408-3478`; `K/Packetproces.cpp:3549` |
+| `crafts.ingredients` (Ingredients) | fixed list of 4 ingredient structs | Four ingredient slots; a slot with `item_id <= 0` or `amount <= 0` is ignored. The server requires the player to carry every active ingredient, removes all active ingredients, then adds one result; it also requires at least one active ingredient. | Fill unused slots with 0/0. | `P/shops.toml`; `S/Shopcraft.h:15-26`; `S/Packets.cpp:3412-3478`; `K/Ctrl_crafter.cpp:146-159` |
+| `crafts.ingredients.item_id` (Ingredient) | int 0-64008, ref items | Item id required by this ingredient slot; 0 means empty slot. | Existing item id or 0. | `P/shops.toml`; `S/Packets.cpp:3422-3444`; `K/Packetproces.cpp:3550-3557` |
+| `crafts.ingredients.amount` (Amount) | int 0-252 | Quantity of this ingredient consumed per craft; 0 means empty slot. Server checks and removes this amount for each active slot. | 1-10 typical. | `P/shops.toml`; `S/Packets.cpp:3422-3476`; `K/Ctrl_crafter.cpp:151-158` |
 
 ---
 
@@ -354,42 +417,44 @@ packet; the client parses that packet and displays the trainer window. The
 client does not load the skill master file (`S/Learnvalues.cpp:22-81`,
 `S/Learnvalues.cpp:154-190`, `K/Packetproces.cpp:4342-4378`,
 `K/TMainForm.cpp:428-431`). Deep layout differences are in
-`docs/schema.md:471-476`.
+`docs/schema.md`.
 
 ### Skill master fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `behavior_id` (Behaviour id) | int 0-64008, roles id | Identifies the master and must match the Trainer NPC's `behavior_id`; server looks up masters by 1-based id and matches it in open data. Omitted from record TOML (id lock). | Sequential 1, 2, 3, ... for used trainers. | `P/skill_masters.toml:9-20`; `docs/project.md:144-157`; `S/Learnvalues.cpp:104-146`; `S/Learnvalues.cpp:155-163`; `S/Packets.cpp:5688-5694` |
-| `name` (Name) | string, max 252 bytes | Sent in trainer open header; client displays it as the trainer window name. | 1-30 characters. | `P/skill_masters.toml:21-31`; `S/Learnvalues.cpp:163-165`; `K/Packetproces.cpp:4345-4349` |
-| `min_level` (Minimum level) | int 0-252 | Loaded by server but not enforced or sent; client does not load the file. Unused by both original programs. Char-encoded in vanilla. | Set 0 unless a custom server uses it. | `P/skill_masters.toml:32-43`; `S/Learnvalues.cpp:55`; `S/Learnvalue.h:27` |
-| `max_level` (Maximum level) | int 0-252 | Loaded by server but not enforced or sent; unused by both original programs. Char-encoded in vanilla. | Set 252 unless a custom server uses it. | `P/skill_masters.toml:44-55`; `S/Learnvalues.cpp:56`; `S/Learnvalue.h:28` |
-| `class_requirement` (Class requirement) | int 0-252, ref classes | Loaded by server but not enforced or sent; unused by both original programs. | Set 0 unless a custom server uses it. | `P/skill_masters.toml:56-68`; `S/Learnvalues.cpp:57`; `S/Learnvalue.h:29` |
-| `skills` (Skills) | list of skill structs, max 64008 | Each row is one spell offered by this trainer; server sends them in order and checks each row's requirements on learn. Client adds rows not already known to its offered list. | One row per taught spell. | `P/skill_masters.toml:69-92`; `S/Learnvalues.cpp:166-186`; `S/Packets.cpp:5555-5595`; `K/Packetproces.cpp:4350-4377`; `K/Ctrl_learn.cpp:102-133` |
-| `skills.skill_id` (Spell) | int 0-64008, ref spells | Spell id taught by this row; server `HasSkill` and `GetSkill` match it by id. | Existing spell id. | `P/skill_masters.toml:69-92`; `S/Learnvalues.cpp:104-146`; `S/Packets.cpp:5555-5559` |
-| `skills.level_requirement` (Level requirement) | int 0-252, level | Minimum character level to learn; server rejects lower levels and client greys/refuses and shows it. Char-encoded in vanilla (Deep stores a short), so validation caps it at 252. | 1-100 typical. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5566-5567`; `K/Packetproces.cpp:4354-4355`; `K/Ctrl_learn.cpp:271-272`; `K/Ctrl_learn.cpp:446-447` |
-| `skills.class_requirement` (Class requirement) | int 0-252, ref classes | Class id required to learn; 0 means any class and descendant classes also qualify. Server checks `ClassMatches`, client checks `IsDescendantOf`. | 0 any; otherwise a base class id. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5560-5565`; `K/Packetproces.cpp:4356-4357`; `K/Ctrl_learn.cpp:263-267` |
-| `skills.price` (Price) | int 0-16194276, gold | Gold cost paid to the trainer; server removes gold (item 1) before learning. Client checks gold and displays it as `X gold`. | 100-10000 typical; 0 free. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5590-5595`; `K/Packetproces.cpp:4358`; `K/Ctrl_learn.cpp:268-270`; `K/Ctrl_learn.cpp:460-462` |
-| `skills.skill_requirements` (Required spells) | list of 4 ints, default `[0, 0, 0, 0]` | Four prerequisite spell ids; server requires each id above 0 to be known, and ignores 0 slots. Client lists known-required names and checks them. | Prerequisite spell ids or all 0. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5580-5589`; `K/Packetproces.cpp:4359-4366`; `K/Ctrl_learn.cpp:204-228`; `K/Ctrl_learn.cpp:285-288` |
-| `skills.str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to learn; server checks and client shows/checks. | 0 none; typical 0-50. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5568-5569`; `K/Ctrl_learn.cpp:273-274`; `K/Ctrl_learn.cpp:448-449` |
-| `skills.int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to learn; 0 means none. The project model field always means the INT the runtime checks. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +20 (the offset eo-protocol/eolib names `wis_requirement`); the original server checks `adj_intelligence < skill.wis_requirement` at +20 and the 0.3.29K client parses +21 (1-based) as `required_int` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +18 because reoserv checks `adj_intelligence < skill.int_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores `str,int,wis` semantically and sends wis before int on the wire (`StatSkill.cpp:49-51`). | 0-50 typical. | `P/skill_masters.toml:69-92`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
-| `skills.wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to learn; 0 means none. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +18 (the offset eo-protocol/eolib names `int_requirement`); the original server checks `adj_wisdom < skill.int_requirement` at +18 and the 0.3.29K client parses +19 (1-based) as `required_wis` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +20 because reoserv checks `adj_wisdom < skill.wis_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores and checks WIS semantically and sends wis first on the wire (`StatSkill.cpp:49-51, 80-81`). | 0-50 typical. | `P/skill_masters.toml:69-92`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
-| `skills.agi_requirement` (AGI requirement) | int 0-64008 | Minimum adjusted AGI to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5574-5575`; `K/Ctrl_learn.cpp:279-280`; `K/Ctrl_learn.cpp:454-455` |
-| `skills.con_requirement` (CON requirement) | int 0-64008 | Minimum adjusted CON to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5576-5577`; `K/Ctrl_learn.cpp:281-282`; `K/Ctrl_learn.cpp:456-457` |
-| `skills.cha_requirement` (CHA requirement) | int 0-64008 | Minimum adjusted CHA to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml:69-92`; `S/Packets.cpp:5578-5579`; `K/Ctrl_learn.cpp:283-284`; `K/Ctrl_learn.cpp:458-459` |
+| `behavior_id` (Behaviour id) | int 0-64008, roles id | Identifies the master and must match the Trainer NPC's `behavior_id`; server looks up masters by 1-based id and matches it in open data. Omitted from record TOML (id lock). | Sequential 1, 2, 3, ... for used trainers. | `P/skill_masters.toml`; `docs/project.md:144-157`; `S/Learnvalues.cpp:104-146`; `S/Learnvalues.cpp:155-163`; `S/Packets.cpp:5688-5694` |
+| `name` (Name) | string, max 252 bytes | Sent in trainer open header; client displays it as the trainer window name. | 1-30 characters. | `P/skill_masters.toml`; `S/Learnvalues.cpp:163-165`; `K/Packetproces.cpp:4345-4349` |
+| `min_level` (Minimum level) | int 0-252 | Loaded by server but not enforced or sent; client does not load the file. Unused by both original programs. Char-encoded in vanilla. | Set 0 unless a custom server uses it. | `P/skill_masters.toml`; `S/Learnvalues.cpp:55`; `S/Learnvalue.h:27` |
+| `max_level` (Maximum level) | int 0-252 | Loaded by server but not enforced or sent; unused by both original programs. Char-encoded in vanilla. | Set 252 unless a custom server uses it. | `P/skill_masters.toml`; `S/Learnvalues.cpp:56`; `S/Learnvalue.h:28` |
+| `class_requirement` (Class requirement) | int 0-252, ref classes | Loaded by server but not enforced or sent; unused by both original programs. | Set 0 unless a custom server uses it. | `P/skill_masters.toml`; `S/Learnvalues.cpp:57`; `S/Learnvalue.h:29` |
+| `skills` (Skills) | list of skill structs, max 64008 | Each row is one spell offered by this trainer; server sends them in order and checks each row's requirements on learn. Client adds rows not already known to its offered list. | One row per taught spell. | `P/skill_masters.toml`; `S/Learnvalues.cpp:166-186`; `S/Packets.cpp:5555-5595`; `K/Packetproces.cpp:4350-4377`; `K/Ctrl_learn.cpp:102-133` |
+| `skills.skill_id` (Spell) | int 0-64008, ref spells | Spell id taught by this row; server `HasSkill` and `GetSkill` match it by id. | Existing spell id. | `P/skill_masters.toml`; `S/Learnvalues.cpp:104-146`; `S/Packets.cpp:5555-5559` |
+| `skills.level_requirement` (Level requirement) | int 0-252, level | Minimum character level to learn; server rejects lower levels and client greys/refuses and shows it. Char-encoded in vanilla (Deep stores a short), so validation caps it at 252. | 1-100 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5566-5567`; `K/Packetproces.cpp:4354-4355`; `K/Ctrl_learn.cpp:271-272`; `K/Ctrl_learn.cpp:446-447` |
+| `skills.class_requirement` (Class requirement) | int 0-252, ref classes | Class id required to learn; 0 means any class and descendant classes also qualify. Server checks `ClassMatches`, client checks `IsDescendantOf`. | 0 any; otherwise a base class id. | `P/skill_masters.toml`; `S/Packets.cpp:5560-5565`; `K/Packetproces.cpp:4356-4357`; `K/Ctrl_learn.cpp:263-267` |
+| `skills.price` (Price) | int 0-16194276, gold | Gold cost paid to the trainer; server removes gold (item 1) before learning. Client checks gold and displays it as `X gold`. | 100-10000 typical; 0 free. | `P/skill_masters.toml`; `S/Packets.cpp:5590-5595`; `K/Packetproces.cpp:4358`; `K/Ctrl_learn.cpp:268-270`; `K/Ctrl_learn.cpp:460-462` |
+| `skills.skill_requirements` (Required spells) | list of 4 ints, default `[0, 0, 0, 0]` | Four prerequisite spell ids; server requires each id above 0 to be known, and ignores 0 slots. Client lists known-required names and checks them. | Prerequisite spell ids or all 0. | `P/skill_masters.toml`; `S/Packets.cpp:5580-5589`; `K/Packetproces.cpp:4359-4366`; `K/Ctrl_learn.cpp:204-228`; `K/Ctrl_learn.cpp:285-288` |
+| `skills.str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to learn; server checks and client shows/checks. | 0 none; typical 0-50. | `P/skill_masters.toml`; `S/Packets.cpp:5568-5569`; `K/Ctrl_learn.cpp:273-274`; `K/Ctrl_learn.cpp:448-449` |
+| `skills.int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to learn; 0 means none. The project model field always means the INT the runtime checks. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +20 (the offset eo-protocol/eolib names `wis_requirement`); the original server checks `adj_intelligence < skill.wis_requirement` at +20 and the 0.3.29K client parses +21 (1-based) as `required_int` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +18 because reoserv checks `adj_intelligence < skill.int_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores `str,int,wis` semantically and sends wis before int on the wire (`StatSkill.cpp:49-51`). | 0-50 typical. | `P/skill_masters.toml`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
+| `skills.wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to learn; 0 means none. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +18 (the offset eo-protocol/eolib names `int_requirement`); the original server checks `adj_wisdom < skill.int_requirement` at +18 and the 0.3.29K client parses +19 (1-based) as `required_wis` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +20 because reoserv checks `adj_wisdom < skill.wis_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores and checks WIS semantically and sends wis first on the wire (`StatSkill.cpp:49-51, 80-81`). | 0-50 typical. | `P/skill_masters.toml`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
+| `skills.agi_requirement` (AGI requirement) | int 0-64008 | Minimum adjusted AGI to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5574-5575`; `K/Ctrl_learn.cpp:279-280`; `K/Ctrl_learn.cpp:454-455` |
+| `skills.con_requirement` (CON requirement) | int 0-64008 | Minimum adjusted CON to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5576-5577`; `K/Ctrl_learn.cpp:281-282`; `K/Ctrl_learn.cpp:456-457` |
+| `skills.cha_requirement` (CHA requirement) | int 0-64008 | Minimum adjusted CHA to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5578-5579`; `K/Ctrl_learn.cpp:283-284`; `K/Ctrl_learn.cpp:458-459` |
 
 ---
 
 ## NPC drops (`drops`, `dtd001.edf`; `serv_drops.epf` Deep)
 
-Drops are attached to an NPC by `npc_id`. The server loads the drop file into
-each NPC's drop list and rolls one drop when the NPC spawns; the chosen item
+Drops are attached to an NPC by `npc_id`. In the schema the `drops` list and
+`Drops` section apply only to fightable NPC types (Passive, Aggressive,
+Reserved4, Reserved5); talk applies to every NPC type. The server loads the
+drop file into each NPC's drop list and rolls one drop when the NPC spawns; the chosen item
 and amount are held on that spawned NPC and put on the ground when it dies
 (`S/Npcvalues.cpp:110-156`, `S/Npcvalues.cpp:256-287`,
 `S/Npccontrol.cpp:104-106`, `S/Packets.cpp:9361-9370`). The client never loads
 the drop file; it receives the dropped item in kill/hit packets
 (`K/TMainForm.cpp:428-431`, `K/Packetproces.cpp:2113-2149`). Deep stores rates
-in 1/10000 and scales them to 1/64000 (`docs/schema.md:477-481`,
+in 1/10000 and scales them to 1/64000 (`docs/schema.md`,
 `P/drops.toml` layout).
 
 ### Drop list and rolling
@@ -406,7 +471,7 @@ For example, rows 19200, 6400 and 640 give 30%, 10% and 1%, with the remaining
 (64000 - 26240)/64000 = 59% chance of no drop. Order only matters once the
 total exceeds 64000: the row that crosses 64000 keeps only the remainder
 (64000 - the previous sum), and rows after it never drop
-(`docs/validation.md:30`). For example, rows 40000 and 40000 give 62.5% for
+(`docs/validation.md`). For example, rows 40000 and 40000 give 62.5% for
 the first row and 37.5% for the second (its 40000 is truncated to 24000); a
 third row after them never drops. Strictly, roll 0 always selects the first
 row: when selected rows have `min_amount > 0`, that adds 1/64000 to the first
@@ -422,12 +487,12 @@ uniformly from `min_amount` to `max_amount` inclusive; otherwise it uses
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `npc_id` (NPC) | int 0-64008, owner/ref npcs | Owning NPC id; server attaches each drop row to the NPC record with that 1-based id. | Existing NPC id. | `P/drops.toml:10-22`; `S/Npcvalues.cpp:138-145`; `S/Npcvalues.cpp:207-216`; `docs/project.md:159-162` |
-| `drops` (Drops) | list of drop structs, max 64008 | Ordered list of drop rows; rolled once at NPC spawn and stored on that NPC until death. Each row's chance is its rate out of 64000 while the cumulative total stays within 64000; the row crossing 64000 is cut short and later rows never drop. A selected row with `min_amount = 0` yields nothing. | Keep the combined rates at or under 64000. | `P/drops.toml:23-39`; `S/Npcvalues.cpp:256-287`; `S/Npccontrol.cpp:104-106`; `S/Packets.cpp:9361-9370` |
-| `drops.item_id` (Item) | int 0-64008, ref items | Item put on the ground when this row wins. | Existing item id. | `P/drops.toml:23-39`; `S/Npcvalues.cpp:269-281`; `K/Packetproces.cpp:2113-2149` |
-| `drops.min_amount` (Minimum amount) | int 0-16194276 | Minimum stack amount; 0 makes the row yield nothing even when its rate wins. | 1 typical. | `P/drops.toml:23-39`; `S/Npcvalues.cpp:273-281` |
-| `drops.max_amount` (Maximum amount) | int 0-16194276 | Maximum stack amount (inclusive); if not above min_amount, amount is min_amount. | 1-10 typical; must be >= min_amount for a range. | `P/drops.toml:23-39`; `S/Npcvalues.cpp:275-281` |
-| `drops.rate` (Rate) | int 0-64008, unit 1/64000, role drop_rate | Chance out of 64000 that this row is chosen. Rows are summed top to bottom; while the NPC's total is at or under 64000 this row's chance is rate/64000 regardless of position. The row that crosses 64000 keeps only the remainder and rows after it never drop; validation reports `unreachable-drop` when a row's effective rate is below its stored rate. Deep serv_drops.epf stores 1/10000 and the layout scales 5/32 to this 1/64000 value. | 640 = 1%, 19200 = 30%, 64000 = 100%; order only matters once the total exceeds 64000. | `P/drops.toml:23-39`; `S/Npcvalues.cpp:256-287`; `docs/validation.md:30`; `docs/schema.md:477-481` |
+| `npc_id` (NPC) | int 0-64008, owner/ref npcs | Owning NPC id; server attaches each drop row to the NPC record with that 1-based id. | Existing NPC id. | `P/drops.toml`; `S/Npcvalues.cpp:138-145`; `S/Npcvalues.cpp:207-216`; `docs/project.md:159-162` |
+| `drops` (Drops) | list of drop structs, max 64008 | Ordered list of drop rows; rolled once at NPC spawn and stored on that NPC until death. Each row's chance is its rate out of 64000 while the cumulative total stays within 64000; the row crossing 64000 is cut short and later rows never drop. A selected row with `min_amount = 0` yields nothing. | Keep the combined rates at or under 64000. | `P/drops.toml`; `S/Npcvalues.cpp:256-287`; `S/Npccontrol.cpp:104-106`; `S/Packets.cpp:9361-9370` |
+| `drops.item_id` (Item) | int 0-64008, ref items | Item put on the ground when this row wins. | Existing item id. | `P/drops.toml`; `S/Npcvalues.cpp:269-281`; `K/Packetproces.cpp:2113-2149` |
+| `drops.min_amount` (Minimum amount) | int 0-16194276 | Minimum stack amount; 0 makes the row yield nothing even when its rate wins. | 1 typical. | `P/drops.toml`; `S/Npcvalues.cpp:273-281` |
+| `drops.max_amount` (Maximum amount) | int 0-16194276 | Maximum stack amount (inclusive); if not above min_amount, amount is min_amount. | 1-10 typical; must be >= min_amount for a range. | `P/drops.toml`; `S/Npcvalues.cpp:275-281` |
+| `drops.rate` (Rate) | int 0-64008, unit 1/64000, role drop_rate | Chance out of 64000 that this row is chosen. Rows are summed top to bottom; while the NPC's total is at or under 64000 this row's chance is rate/64000 regardless of position. The row that crosses 64000 keeps only the remainder and rows after it never drop; validation reports `unreachable-drop` when a row's effective rate is below its stored rate. Deep serv_drops.epf stores 1/10000 and the layout scales 5/32 to this 1/64000 value. | 640 = 1%, 19200 = 30%, 64000 = 100%; order only matters once the total exceeds 64000. | `P/drops.toml`; `S/Npcvalues.cpp:256-287`; `docs/validation.md`; `docs/schema.md` |
 
 ---
 
@@ -441,51 +506,51 @@ citizenship status from the server (`S/Innvalues.cpp:21-86`,
 `S/Innvalues.cpp:88-163`, `S/Packets.cpp:3880-4008`,
 `K/Packetproces.cpp:2818-2858`, `K/TMainForm.cpp:428-431`). Vanilla always
 stores three fixed question/answer pairs; Deep stores a count and adds a
-discarded sleep-cost field (`docs/schema.md:482-486`).
+discarded sleep-cost field (`docs/schema.md`).
 
 ### Inn fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `behavior_id` (Behaviour id) | int 0-64008, roles id | Inn id shared with Inn NPCs; server uses `behavior_id - 1` as the 0-based record index in open, question and sleep handlers. Omitted from record TOML (id lock). | Sequential 1, 2, 3, ...; first record is the default home. | `P/inns.toml:8-19`; `docs/project.md:144-157`; `S/Learnvalues.cpp:51`; `S/Packets.cpp:4002-4006`; `S/Packets.cpp:3908-3915`; `S/Innvalues.cpp:88-94` |
-| `name` (Name) | string, max 252 bytes | Server sends it as the home name for a character and uses index 0 as the default home name; client shows it in the inn window/title. | 1-30 characters. | `P/inns.toml:20-30`; `S/Innvalues.cpp:88-94`; `S/Packets.cpp:3949-3950`; `S/Packets.cpp:3978-3982`; `K/Ctrl_inn.cpp:55-73` |
-| `sleep_cost` (Sleep cost) | int 0-16194276, gold | Deep-layout only; original server reads and discards it and vanilla layout has no field. Server actually charges missing HP + TP in gold when sleeping. Unused/reserved. | Keep 0; lost when exporting vanilla. | `P/inns.toml:31-42`; `docs/schema.md:482-486`; `S/Packets.cpp:3880-3892` |
-| `spawn_map` (Spawn map) | int 0-64008, ref maps | Map where citizens respawn after death, on login rescue and on a home Teleport scroll. Server falls back to rescue/start settings if the inn record is missing (e.g. level <= 3 goes to start map). | Existing map id; typical 1-200. | `P/inns.toml:43-55`; `S/Innvalues.cpp:113-124`; `S/Packets.cpp:287-301`; `S/Packets.cpp:8275-8300`; `S/Packets.cpp:2738-2753` |
-| `spawn_x` (Spawn X) | int 0-252 | X tile of the inn spawn point. | Within map bounds. | `P/inns.toml:56-66`; `S/Innvalues.cpp:126-132`; `S/Packets.cpp:299-300` |
-| `spawn_y` (Spawn Y) | int 0-252 | Y tile of the inn spawn point. | Within map bounds. | `P/inns.toml:67-77`; `S/Innvalues.cpp:134-140`; `S/Packets.cpp:299-300` |
-| `sleep_map` (Sleep map) | int 0-64008, ref maps | Map the player warps to after paying the inn sleep cost; a value below 1 prevents sleeping. | Existing map id. | `P/inns.toml:78-90`; `S/Innvalues.cpp:96-101`; `S/Packets.cpp:3908-3926` |
-| `sleep_x` (Sleep X) | int 0-252 | X tile of the sleep warp destination. | Within map bounds. | `P/inns.toml:91-101`; `S/Innvalues.cpp:103-106`; `S/Packets.cpp:3913-3915` |
-| `sleep_y` (Sleep Y) | int 0-252 | Y tile of the sleep warp destination. | Within map bounds. | `P/inns.toml:102-112`; `S/Innvalues.cpp:108-111`; `S/Packets.cpp:3913-3915` |
-| `alternate_spawn_level` (Alternate spawn level) | int 0-252, level | Level threshold: when > 0 and player level >= value, spawn map/X/Y use the alternate coordinates; 0 disables alternate spawn. Char-encoded in vanilla. | 0 disabled; typical 10-50. | `P/inns.toml:113-124`; `S/Innvalues.cpp:113-140` |
-| `alternate_spawn_map` (Alternate spawn map) | int 0-64008, ref maps | Map id used for the alternate spawn once the level threshold is met. | Existing map id. | `P/inns.toml:125-137`; `S/Innvalues.cpp:120-121` |
-| `alternate_spawn_x` (Alternate spawn X) | int 0-252 | X tile of the alternate spawn point. | Within map bounds. | `P/inns.toml:138-148`; `S/Innvalues.cpp:129-130` |
-| `alternate_spawn_y` (Alternate spawn Y) | int 0-252 | Y tile of the alternate spawn point. | Within map bounds. | `P/inns.toml:149-159`; `S/Innvalues.cpp:137-138` |
-| `questions` (Questions) | list of question/answer structs, max 3 | Up to three pairs; server sends three question tokens separated by break bytes and checks three answers case-insensitively; all three must match to set the player's home to this inn. Vanilla always stores three pairs (missing padded empty); Deep stores count. | 3 pairs typical; empty answers can match empty input, so fill them. | `P/inns.toml:160-173`; `S/Innvalues.cpp:142-163`; `S/Packets.cpp:3954-3984`; `K/Packetproces.cpp:2850-2858`; `docs/schema.md:482-486` |
-| `questions.question` (Question) | string, max 252 bytes | Question text sent to the client and shown one at a time in the inn dialog. | Under 252 bytes. | `P/inns.toml:160-173`; `S/Innvalues.cpp:143-155`; `K/Ctrl_inn.cpp:130-141` |
-| `questions.answer` (Answer) | string, max 252 bytes | Answer text compared case-insensitively with the player's response. | Under 252 bytes. | `P/inns.toml:160-173`; `S/Innvalues.cpp:157-163`; `S/Packets.cpp:3970-3976` |
+| `behavior_id` (Behaviour id) | int 0-64008, roles id | Inn id shared with Inn NPCs; server uses `behavior_id - 1` as the 0-based record index in open, question and sleep handlers. Omitted from record TOML (id lock). | Sequential 1, 2, 3, ...; first record is the default home. | `P/inns.toml`; `docs/project.md:144-157`; `S/Learnvalues.cpp:51`; `S/Packets.cpp:4002-4006`; `S/Packets.cpp:3908-3915`; `S/Innvalues.cpp:88-94` |
+| `name` (Name) | string, max 252 bytes | Server sends it as the home name for a character and uses index 0 as the default home name; client shows it in the inn window/title. | 1-30 characters. | `P/inns.toml`; `S/Innvalues.cpp:88-94`; `S/Packets.cpp:3949-3950`; `S/Packets.cpp:3978-3982`; `K/Ctrl_inn.cpp:55-73` |
+| `sleep_cost` (Sleep cost) | int 0-16194276, gold | Deep-layout only; original server reads and discards it and vanilla layout has no field. Server actually charges missing HP + TP in gold when sleeping. Unused/reserved. | Keep 0; lost when exporting vanilla. | `P/inns.toml`; `docs/schema.md`; `S/Packets.cpp:3880-3892` |
+| `spawn_map` (Spawn map) | int 0-64008, ref maps | Map where citizens respawn after death, on login rescue and on a home Teleport scroll. Server falls back to rescue/start settings if the inn record is missing (e.g. level <= 3 goes to start map). | Existing map id; typical 1-200. | `P/inns.toml`; `S/Innvalues.cpp:113-124`; `S/Packets.cpp:287-301`; `S/Packets.cpp:8275-8300`; `S/Packets.cpp:2738-2753` |
+| `spawn_x` (Spawn X) | int 0-252 | X tile of the inn spawn point. | Within map bounds. | `P/inns.toml`; `S/Innvalues.cpp:126-132`; `S/Packets.cpp:299-300` |
+| `spawn_y` (Spawn Y) | int 0-252 | Y tile of the inn spawn point. | Within map bounds. | `P/inns.toml`; `S/Innvalues.cpp:134-140`; `S/Packets.cpp:299-300` |
+| `sleep_map` (Sleep map) | int 0-64008, ref maps | Map the player warps to after paying the inn sleep cost; a value below 1 prevents sleeping. | Existing map id. | `P/inns.toml`; `S/Innvalues.cpp:96-101`; `S/Packets.cpp:3908-3926` |
+| `sleep_x` (Sleep X) | int 0-252 | X tile of the sleep warp destination. | Within map bounds. | `P/inns.toml`; `S/Innvalues.cpp:103-106`; `S/Packets.cpp:3913-3915` |
+| `sleep_y` (Sleep Y) | int 0-252 | Y tile of the sleep warp destination. | Within map bounds. | `P/inns.toml`; `S/Innvalues.cpp:108-111`; `S/Packets.cpp:3913-3915` |
+| `alternate_spawn_level` (Alternate spawn level) | int 0-252, level | Level threshold: when > 0 and player level >= value, spawn map/X/Y use the alternate coordinates; 0 disables alternate spawn. Char-encoded in vanilla. | 0 disabled; typical 10-50. | `P/inns.toml`; `S/Innvalues.cpp:113-140` |
+| `alternate_spawn_map` (Alternate spawn map) | int 0-64008, ref maps | Map id used for the alternate spawn once the level threshold is met. | Existing map id. | `P/inns.toml`; `S/Innvalues.cpp:120-121` |
+| `alternate_spawn_x` (Alternate spawn X) | int 0-252 | X tile of the alternate spawn point. | Within map bounds. | `P/inns.toml`; `S/Innvalues.cpp:129-130` |
+| `alternate_spawn_y` (Alternate spawn Y) | int 0-252 | Y tile of the alternate spawn point. | Within map bounds. | `P/inns.toml`; `S/Innvalues.cpp:137-138` |
+| `questions` (Questions) | list of question/answer structs, max 3 | Up to three pairs; server sends three question tokens separated by break bytes and checks three answers case-insensitively; all three must match to set the player's home to this inn. Vanilla always stores three pairs (missing padded empty); Deep stores count. | 3 pairs typical; empty answers can match empty input, so fill them. | `P/inns.toml`; `S/Innvalues.cpp:142-163`; `S/Packets.cpp:3954-3984`; `K/Packetproces.cpp:2850-2858`; `docs/schema.md` |
+| `questions.question` (Question) | string, max 252 bytes | Question text sent to the client and shown one at a time in the inn dialog. | Under 252 bytes. | `P/inns.toml`; `S/Innvalues.cpp:143-155`; `K/Ctrl_inn.cpp:130-141` |
+| `questions.answer` (Answer) | string, max 252 bytes | Answer text compared case-insensitively with the player's response. | Under 252 bytes. | `P/inns.toml`; `S/Innvalues.cpp:157-163`; `S/Packets.cpp:3970-3976` |
 
 ---
 
 ## NPC talk (`talk`, `ttd001.etf`; `serv_chats.epf` Deep)
 
-Talk is attached to an NPC by `npc_id`. The server loads talk rate and lines,
-and periodically calls `RollTalk`; if the rate roll succeeds it sends one line
+Talk is attached to an NPC by `npc_id`. Talk applies to every NPC type. The
+server loads talk rate and lines, and periodically calls `RollTalk`; if the rate roll succeeds it sends one line
 to nearby players. The client never loads the talk file; it receives talk
 lines in NPC packets and shows them as chat and a balloon
 (`S/Npcvalues.cpp:158-205`, `S/Npcvalues.cpp:231-254`,
 `S/Npccontrol.cpp:145-163`, `K/Packetproces.cpp:2384-2390`,
 `K/TMainForm.cpp:428-431`). Deep adds a discarded reserved byte
-(`docs/schema.md:487-489`).
+(`docs/schema.md`).
 
 ### Talk fields
 
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
-| `npc_id` (NPC) | int 0-64008, owner/ref npcs | Owning NPC id; server attaches talk lines to the NPC with that 1-based id. | Existing NPC id. | `P/talk.toml:10-22`; `S/Npcvalues.cpp:186-193`; `S/Npcvalues.cpp:220-229`; `docs/project.md:159-162` |
-| `reserved_talk_byte` (Reserved (talk byte)) | int 0-252, reserved | Extra char between npc_id and rate in Deep `serv_chats.epf`; reoserv reads and discards it and vanilla has no such byte. Hidden for Deep byte identity. Unused/reserved. | Leave 0. | `P/talk.toml:23-34`; `docs/schema.md:487-489` |
-| `rate` (Talk rate) | int 0-252, % | Chance 0-100 that the NPC says a line when its talk roll occurs; server rolls `random(100)` and speaks when `rate > roll` (so 100 = always, 0 = never). The server roll happens every 24th NPC act counter, one NPC in five. | 5-50 typical; 100 for always. | `P/talk.toml:35-46`; `S/Npcvalues.cpp:244-249`; `S/Npccontrol.cpp:145-163` |
-| `messages` (Messages) | list of message structs, max 252 | Pool of talk lines; server chooses one uniformly with `random(count)` after the rate succeeds. An empty list means no talk. | One or more short lines. | `P/talk.toml:47-60`; `S/Npcvalues.cpp:241-249`; `S/Npcvalues.cpp:220-229` |
-| `messages.message` (Message) | string, max 252 bytes | One line shown as the NPC's chat message and overhead balloon. | Under 252 bytes. | `P/talk.toml:47-60`; `S/Npcvalues.cpp:190-195`; `K/Packetproces.cpp:2384-2390`; `K/Packetproces.cpp:2411-2416` |
+| `npc_id` (NPC) | int 0-64008, owner/ref npcs | Owning NPC id; server attaches talk lines to the NPC with that 1-based id. | Existing NPC id. | `P/talk.toml`; `S/Npcvalues.cpp:186-193`; `S/Npcvalues.cpp:220-229`; `docs/project.md:159-162` |
+| `reserved_talk_byte` (Reserved (talk byte)) | int 0-252, reserved | Extra char between npc_id and rate in Deep `serv_chats.epf`; reoserv reads and discards it and vanilla has no such byte. Hidden for Deep byte identity. Unused/reserved. | Leave 0. | `P/talk.toml`; `docs/schema.md` |
+| `rate` (Talk rate) | int 0-252, % | Chance 0-100 that the NPC says a line when its talk roll occurs; server rolls `random(100)` and speaks when `rate > roll` (so 100 = always, 0 = never). The server roll happens every 24th NPC act counter, one NPC in five. | 5-50 typical; 100 for always. | `P/talk.toml`; `S/Npcvalues.cpp:244-249`; `S/Npccontrol.cpp:145-163` |
+| `messages` (Messages) | list of message structs, max 252 | Pool of talk lines; server chooses one uniformly with `random(count)` after the rate succeeds. An empty list means no talk. | One or more short lines. | `P/talk.toml`; `S/Npcvalues.cpp:241-249`; `S/Npcvalues.cpp:220-229` |
+| `messages.message` (Message) | string, max 252 bytes | One line shown as the NPC's chat message and overhead balloon. | Under 252 bytes. | `P/talk.toml`; `S/Npcvalues.cpp:190-195`; `K/Packetproces.cpp:2384-2390`; `K/Packetproces.cpp:2411-2416` |
 
 ---
 
@@ -498,8 +563,8 @@ layers and signs (`crates/eostudio-core/src/map.rs:3-8`,
 raw EO chars; the server adds one to width and height on load
 (`S/Mapcontrol.cpp:879-880`), and the 0.3.29K client loops inclusive from 0 to
 stored width and height (`docs/rendering/map.md:75-83`,
-`docs/validation.md:33-37`). Validation reports off-map tiles, warps, spawns,
-signs and chests using those bounds (`docs/validation.md:23-28`). The client
+`docs/validation.md`). Validation reports off-map tiles, warps, spawns,
+signs and chests using those bounds (`docs/validation.md`). The client
 draws the nine graphic layers and interactable entities; the server reads
 spawns, doors, chests, specs and warps for gameplay and does not draw anything
 (`K/Mapprotection.cpp:131-490`, `S/Mapcontrol.cpp:874-1045`).
@@ -515,8 +580,8 @@ spawns, doors, chests, specs and warps for gameplay and does not draw anything
 | `music_id` | int (EO char) | Client queues music id when it differs/restarts/is silent according to `music_control`; server ignores it. | 0 no music; track id otherwise. | `crates/eostudio-core/src/map.rs:35-45`; `K/Mapprotection.cpp:165,452-477`; `S/Mapcontrol.cpp:883-900` |
 | `music_control` | enum: 0 `interrupt_if_different_play_once`, 1 `interrupt_play_once`, 2 `finish_play_once`, 3 `interrupt_if_different_play_repeat`, 4 `interrupt_play_repeat`, 5 `finish_play_repeat`, 6 `interrupt_play_nothing` | Client uses it to decide when to restart/queue music; modes 0/3 change only if different or stopped, 1/4 restart, 2/5 play only into silence, 6 stops. Server ignores it. | 0 or 3 typical for map music. | `crates/eostudio-core/src/map.rs:209-217`; `K/Mapprotection.cpp:165-166,452-484` |
 | `ambient_sound_id` | int (EO short) | Client plays this ambient sound from the nearest ambient_source tile (within 25 steps) and fades otherwise; server ignores it. | 0 none; sound id otherwise. | `crates/eostudio-core/src/map.rs:35-45`; `K/Mapprotection.cpp:167,1049-1072`; `S/Mapcontrol.cpp:883-900` |
-| `width` | int (stored EO char; client loops `0..=width`) | Server adds 1 when loading and uses `width` for tile arrays and bounds; client uses it inclusively for drawing and bounds. Valid coordinates are 0..=stored width. | Stored 0-252, typically map width minus 1. | `crates/eostudio-core/src/map.rs:35-45`; `crates/eostudio-formats/src/emf.rs:105-109`; `S/Mapcontrol.cpp:879`; `docs/rendering/map.md:78-83`; `docs/validation.md:33-37` |
-| `height` | int (stored EO char; client loops `0..=height`) | Same as width for rows. | Stored 0-252, typically map height minus 1. | `crates/eostudio-core/src/map.rs:35-45`; `S/Mapcontrol.cpp:880`; `docs/rendering/map.md:78-83`; `docs/validation.md:33-37` |
+| `width` | int (stored EO char; client loops `0..=width`) | Server adds 1 when loading and uses `width` for tile arrays and bounds; client uses it inclusively for drawing and bounds. Valid coordinates are 0..=stored width. | Stored 0-252, typically map width minus 1. | `crates/eostudio-core/src/map.rs:35-45`; `crates/eostudio-formats/src/emf.rs:105-109`; `S/Mapcontrol.cpp:879`; `docs/rendering/map.md:78-83`; `docs/validation.md` |
+| `height` | int (stored EO char; client loops `0..=height`) | Same as width for rows. | Stored 0-252, typically map height minus 1. | `crates/eostudio-core/src/map.rs:35-45`; `S/Mapcontrol.cpp:880`; `docs/rendering/map.md:78-83`; `docs/validation.md` |
 | `fill_tile` | int (EO short) | Client copies this ground graphic id into every cell of its 250x250 ground array before reading explicit ground rows; explicit zero overwrites it to make a hole. Server ignores it. | Ground tile graphic id; 0 leaves unwritten cells empty. | `crates/eostudio-core/src/map.rs:35-45`; `K/Mapprotection.cpp:171,183-188`; `docs/rendering/map.md:70-80` |
 | `map_available` | bool (stored char: nonzero) | Client uses it as the minimap setting: false sets `minimap_disabled` and the minimap button reports no map; server ignores it. | true for normal maps; false to disable minimap. | `crates/eostudio-core/src/map.rs:35-48`; `crates/eostudio-formats/src/emf.rs:266-267,453-454`; `K/Mapprotection.cpp:172,189-192,1399-1402`; `K/Sys_mouse.cpp:5184-5208` |
 | `can_scroll` | bool (stored char: nonzero) | Client false sets `item_use_restricted`, suppressing Teleport use with a "nothing happened" message; server false sets `no_scroll`, which returns a Teleport scroll unused. | true for normal maps; false for no-teleport maps. | `crates/eostudio-core/src/map.rs:35-48`; `crates/eostudio-formats/src/emf.rs:266-267`; `S/Mapcontrol.cpp:899-900`; `S/Packets.cpp:2720-2725`; `K/Mapprotection.cpp:173,193-196`; `K/Ctrl_inventory.cpp:301-315` |
@@ -667,12 +732,12 @@ EO Studio quests are edited as text with symbolic references (`DESIGN.md:105-118
   (M4.7 Q1):** the editor, validation, simulator and tooltips use the aligned
   `str_requirement` field the 0.3.29K client reads (`K/Itemvalues.cpp:185-186`).
   The original server's one-byte-early read (`S/Itemvalues.cpp:97-99`,
-  `docs/schema.md:453`) is documented only and never emulated; the file layout
+  `docs/schema.md`) is documented only and never emulated; the file layout
   is unchanged.
 - **Deep layout fields vs vanilla:** `sleep_cost` (inns) and
   `reserved_talk_byte` (talk) exist only in Deep layouts and are discarded by
   reoserv; `drops.rate` is scaled from 1/10000 in Deep
-  (`docs/schema.md:463-489`). Their help says keep 0/imported; should exports
+  (`docs/schema.md`). Their help says keep 0/imported; should exports
   synthesise or report them as losses?
 - **Combat fields marked tooltip-only:** item resistances, item return damage,
   spell accuracy/evade/armor/return damage, spell stat bonuses, `tp_heal` and

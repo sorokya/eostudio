@@ -5,6 +5,18 @@
 table = "inns"
 description = "Inns: respawn and sleep points, citizenship questions and answers."
 
+[groups.Spawn]
+help = "Where citizens of this inn respawn after death, on login rescue and when using a home teleport scroll."
+
+[groups.Sleep]
+help = "Where the player wakes after sleeping at the inn and the stored sleep cost."
+
+[groups."Alternate spawn"]
+help = "Spawn point used instead of the normal spawn once a character reaches the threshold level."
+
+[groups.Questions]
+help = "Questions the player must answer to become a citizen of this inn. All three answers must match."
+
 [[fields]]
 name = "behavior_id"
 type = "int"
@@ -14,7 +26,7 @@ default = 0
 roles = ["behavior_id", "id"]
 label = "Behaviour id"
 group = "General"
-help = "Inn id matched by an Inn NPC's behaviour id; the server uses behaviour_id - 1 as the 0-based record index and the first record is the default home."
+help = "Inn number matched by an Inn NPC's behaviour value; inns are looked up by their 1-based position, so keep inn numbers starting at 1. The first inn is the default home."
 order = 1
 
 [[fields]]
@@ -39,7 +51,7 @@ label = "Sleep cost"
 unit = "gold"
 group = "Sleep"
 tab = "General"
-help = "Deep-layout only respawn cost; the original server reads and discards it and the vanilla layout has no field. Set 0; it is lost when exporting vanilla."
+help = "Sleep cost stored by some game versions only; the standard game reads and ignores it and other versions do not have it. Leave 0; the value is lost when exporting for a version without it."
 order = 7
 
 [[fields]]
@@ -53,7 +65,7 @@ ref = "maps"
 label = "Spawn map"
 group = "Spawn"
 tab = "General"
-help = "Map id where citizens of this inn respawn after death, log in, and arrive on a home teleport scroll."
+help = "Map where citizens of this inn respawn after death, on login rescue and when using a home teleport scroll. If the inn is missing, the game falls back to its rescue settings."
 order = 4
 
 [[fields]]
@@ -65,7 +77,7 @@ default = 0
 label = "Spawn X"
 group = "Spawn"
 tab = "General"
-help = "X tile coordinate of the inn spawn point (0-252)."
+help = "X tile of the inn spawn point on the spawn map."
 order = 5
 
 [[fields]]
@@ -77,7 +89,7 @@ default = 0
 label = "Spawn Y"
 group = "Spawn"
 tab = "General"
-help = "Y tile coordinate of the inn spawn point (0-252)."
+help = "Y tile of the inn spawn point on the spawn map."
 order = 6
 
 [[fields]]
@@ -91,7 +103,7 @@ ref = "maps"
 label = "Sleep map"
 group = "Sleep"
 tab = "General"
-help = "Map id where sleeping at the inn warps the player; 0 or an invalid map blocks sleeping."
+help = "Map the player is sent to after sleeping at the inn; 0 or a missing map prevents sleeping."
 order = 7
 
 [[fields]]
@@ -103,7 +115,7 @@ default = 0
 label = "Sleep X"
 group = "Sleep"
 tab = "General"
-help = "X tile coordinate of the inn sleep point (0-252)."
+help = "X tile where the player arrives after sleeping at the inn."
 order = 8
 
 [[fields]]
@@ -115,7 +127,7 @@ default = 0
 label = "Sleep Y"
 group = "Sleep"
 tab = "General"
-help = "Y tile coordinate of the inn sleep point (0-252)."
+help = "Y tile where the player arrives after sleeping at the inn."
 order = 9
 
 [[fields]]
@@ -142,7 +154,7 @@ ref = "maps"
 label = "Alternate spawn map"
 group = "Alternate spawn"
 tab = "General"
-help = "Map id of the alternate spawn point used at or above alternate_spawn_level."
+help = "Map of the alternate spawn point used from the alternate spawn level onward."
 order = 11
 
 [[fields]]
@@ -154,7 +166,7 @@ default = 0
 label = "Alternate spawn X"
 group = "Alternate spawn"
 tab = "General"
-help = "X tile coordinate of the alternate spawn point (0-252)."
+help = "X tile of the alternate spawn point on its map."
 order = 12
 
 [[fields]]
@@ -166,9 +178,11 @@ default = 0
 label = "Alternate spawn Y"
 group = "Alternate spawn"
 tab = "General"
-help = "Y tile coordinate of the alternate spawn point (0-252)."
+help = "Y tile of the alternate spawn point on its map."
 order = 13
 
+# eo-verity server/src/game/Innvalues.cpp:142-163; Packets.cpp:3954-3984;
+# client/game-0.3.29k/Packetproces.cpp:2850-2858, Ctrl_inn.cpp:130-141.
 [[fields]]
 name = "questions"
 type = "list"
@@ -178,12 +192,11 @@ order = 14
 label = "Questions"
 group = "Questions"
 tab = "General"
-help = "Up to three question/answer pairs for citizenship; vanilla always stores three pairs (missing ones written empty) while Deep stores the count. The player must answer all three correctly to become a citizen."
+help = "Up to three question and answer pairs for citizenship. The player must answer all three correctly to become a citizen of this inn; unused pairs are stored empty. Empty answers can match empty input, so fill them in."
 of = { type = "struct", fields = [
-  { name = "question", type = "string", max_length = 252, default = "", label = "Question", help = "Question text shown in the inn dialog; keep under 252 bytes.", order = 1 },
-  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", help = "Answer text compared case-insensitively with the player response; keep under 252 bytes.", order = 2 },
+  { name = "question", type = "string", max_length = 252, default = "", label = "Question", help = "Question shown one at a time in the inn dialog.", order = 1 },
+  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", help = "Answer compared with what the player types, ignoring upper and lower case.", order = 2 },
 ] }
-
 [layouts.vanilla.header]
 magic = "EID"
 

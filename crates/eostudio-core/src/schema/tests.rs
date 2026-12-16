@@ -21,17 +21,22 @@ fn has_kind(errors: &[SchemaError], name: &str) -> bool {
 
 #[test]
 fn docs_example_is_the_same_toml_as_the_test_fixture() {
-    let mut blocks = SCHEMA_DOC.split("```toml\n").skip(1);
-    let block = blocks.next().expect("docs/schema.md has a toml block");
-    let body = block
-        .split("\n```")
-        .next()
-        .expect("docs/schema.md toml block is closed");
+    let bodies: Vec<&str> = SCHEMA_DOC
+        .split("```toml\n")
+        .skip(1)
+        .map(|block| {
+            block
+                .split("\n```")
+                .next()
+                .expect("docs/schema.md toml block is closed")
+        })
+        .collect();
     assert!(
-        blocks.next().is_none(),
-        "docs should have one complete example"
+        bodies
+            .iter()
+            .any(|body| body.trim_end() == SHOPS_TOML.trim_end()),
+        "docs/schema.md should contain the complete shops example verbatim"
     );
-    assert_eq!(body.trim_end(), SHOPS_TOML.trim_end());
 }
 
 #[test]
@@ -1232,7 +1237,7 @@ roles = ["id"]
 
 #[test]
 fn preset_level_fields_fit_their_encodings() {
-    let cap_253 = [
+    let cap_short = [
         ("items", "level_requirement"),
         ("spells", "max_skill_level"),
     ];
@@ -1245,12 +1250,12 @@ fn preset_level_fields_fit_their_encodings() {
         ("inns", "alternate_spawn_level"),
     ];
     for preset in super::presets::preset_names() {
-        for (table, field_name) in cap_253 {
+        for (table, field_name) in cap_short {
             let schema = super::presets::load_table(preset, table).expect("preset table");
             let field = schema.field(field_name).expect("level field");
             assert!(
-                matches!(field.ty, FieldType::Int { max: 253, .. }),
-                "{preset} {table}.{field_name} max should be 253: {:?}",
+                matches!(field.ty, FieldType::Int { max: 64008, .. }),
+                "{preset} {table}.{field_name} max should match the short encoding 64008: {:?}",
                 field.ty
             );
         }
@@ -1279,5 +1284,968 @@ fn preset_level_fields_fit_their_encodings() {
             matches!(level.ty, FieldType::Int { max: 252, .. }),
             "{preset} skills.level_requirement max should be 252"
         );
+    }
+}
+
+#[test]
+fn condition_matches_values_and_helpers_resolve_field_presentation() {
+    let source = r#"
+table = "items"
+
+[enums.Kind]
+Alpha = 0
+Teleport = 4
+
+[[fields]]
+name = "kind"
+type = "enum"
+enum = "Kind"
+default = "Alpha"
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 100
+default = 0
+applies = { field = "kind", values = ["Teleport"] }
+label = "Power"
+help = "Base help."
+unit = "points"
+[[fields.cases]]
+when = { field = "kind", values = ["Teleport"] }
+label = "Map"
+help = "Teleport map."
+unit = "tiles"
+ref = "maps"
+[[fields.cases]]
+when = { field = "kind", values = ["Alpha"] }
+widget = "choice"
+labels = ["Off", "On"]
+
+[[fields]]
+name = "level"
+type = "int"
+min = 0
+max = 10
+default = 0
+
+[[fields]]
+name = "secret"
+type = "int"
+min = 0
+max = 10
+default = 0
+applies = { field = "level", values = [5] }
+
+[groups.Power]
+help = "Power group."
+applies = { field = "kind", values = ["Teleport"] }
+
+[layouts.vanilla]
+"#;
+    let schema = parse(source, &["items", "maps"]).expect("schema with conditions");
+    let power = schema.field("power").expect("power field");
+    let alpha = crate::record::Record::from_iter([
+        (
+            "kind".to_owned(),
+            crate::record::Value::Enum("Alpha".to_owned()),
+        ),
+        ("level".to_owned(), crate::record::Value::Int(0)),
+    ]);
+    let teleport = crate::record::Record::from_iter([
+        (
+            "kind".to_owned(),
+            crate::record::Value::Enum("Teleport".to_owned()),
+        ),
+        ("level".to_owned(), crate::record::Value::Int(5)),
+    ]);
+    let applies = power.hints.applies.as_ref().expect("applies condition");
+    assert_eq!(applies.field, "kind");
+    assert_eq!(
+        applies.values,
+        vec![ConditionValue::Label("Teleport".to_owned())]
+    );
+    assert!(applies.matches(&crate::record::Value::Enum("Teleport".to_owned())));
+    assert!(!applies.matches(&crate::record::Value::Enum("Alpha".to_owned())));
+    let int_condition = schema
+        .field("secret")
+        .and_then(|field| field.hints.applies.as_ref())
+        .expect("int applies");
+    assert_eq!(int_condition.values, vec![ConditionValue::Int(5)]);
+    assert!(int_condition.matches(&crate::record::Value::Int(5)));
+    assert!(!int_condition.matches(&crate::record::Value::Int(4)));
+
+    assert!(!power.applies_to(&alpha));
+    assert!(power.applies_to(&teleport));
+    let alpha_presentation = power.presentation_for(&alpha);
+    assert_eq!(alpha_presentation.label.as_deref(), Some("Power"));
+    assert_eq!(alpha_presentation.help.as_deref(), Some("Base help."));
+    assert_eq!(alpha_presentation.unit.as_deref(), Some("points"));
+    assert_eq!(alpha_presentation.widget.as_deref(), Some("choice"));
+    assert_eq!(alpha_presentation.labels, vec!["Off", "On"]);
+    assert!(alpha_presentation.reference.is_none());
+    let teleport_presentation = power.presentation_for(&teleport);
+    assert_eq!(teleport_presentation.label.as_deref(), Some("Map"));
+    assert_eq!(teleport_presentation.help.as_deref(), Some("Teleport map."));
+    assert_eq!(teleport_presentation.unit.as_deref(), Some("tiles"));
+    assert_eq!(
+        teleport_presentation.reference,
+        Some(FieldRef::Table("maps".to_owned()))
+    );
+    assert!(teleport_presentation.widget.is_none());
+
+    let group = schema.group("Power").expect("group hints");
+    assert_eq!(group.help.as_deref(), Some("Power group."));
+    assert!(!group.applies_to(&alpha));
+    assert!(group.applies_to(&teleport));
+    assert!(schema.group("Missing").is_none());
+}
+
+#[test]
+fn condition_validation_reports_spans_and_paths() {
+    let missing_field = r#"
+table = "items"
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+applies = { field = "kind", values = ["Teleport"] }
+"#;
+    let errs = errors(missing_field, &[]);
+    assert!(has_kind(&errs, "condition_field_missing"), "{errs:?}");
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "condition_field_missing")
+        .expect("condition error");
+    assert_eq!(error.path, "fields.power.applies.field");
+    assert!(error.line.is_some() && error.column.is_some());
+
+    let not_enum_or_int = r#"
+table = "items"
+
+[[fields]]
+name = "kind"
+type = "string"
+max_length = 10
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+applies = { field = "kind", values = ["Teleport"] }
+"#;
+    let errs = errors(not_enum_or_int, &[]);
+    assert!(
+        has_kind(&errs, "condition_field_not_enum_or_int"),
+        "{errs:?}"
+    );
+
+    let unknown_label = r#"
+table = "items"
+
+[enums.Kind]
+Alpha = 0
+
+[[fields]]
+name = "kind"
+type = "enum"
+enum = "Kind"
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+applies = { field = "kind", values = ["Missing"] }
+"#;
+    let errs = errors(unknown_label, &[]);
+    assert!(has_kind(&errs, "condition_value_invalid"), "{errs:?}");
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "condition_value_invalid")
+        .expect("invalid condition value");
+    assert_eq!(error.path, "fields.power.applies.values[0]");
+
+    let empty = r#"
+table = "items"
+
+[[fields]]
+name = "kind"
+type = "int"
+min = 0
+max = 10
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+applies = { field = "kind", values = [] }
+"#;
+    assert!(
+        has_kind(&errors(empty, &[]), "condition_empty"),
+        "empty condition values are rejected"
+    );
+
+    let int_label = r#"
+table = "items"
+
+[[fields]]
+name = "kind"
+type = "int"
+min = 0
+max = 10
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+applies = { field = "kind", values = ["One"] }
+"#;
+    assert!(
+        has_kind(&errors(int_label, &[]), "condition_value_invalid"),
+        "int conditions need integer values"
+    );
+
+    let bad_case_ref = r#"
+table = "items"
+
+[enums.Kind]
+Alpha = 0
+
+[[fields]]
+name = "kind"
+type = "enum"
+enum = "Kind"
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+[[fields.cases]]
+when = { field = "kind", values = ["Alpha"] }
+ref = "missing"
+"#;
+    let errs = errors(bad_case_ref, &["items", "maps"]);
+    assert!(has_kind(&errs, "unknown_table"), "{errs:?}");
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "unknown_table")
+        .expect("unknown table");
+    assert_eq!(error.path, "fields.power.cases[0].ref");
+
+    let bad_group = r#"
+table = "items"
+
+[[fields]]
+name = "power"
+type = "int"
+min = 0
+max = 10
+
+[groups.Power]
+applies = { field = "missing", values = ["Alpha"] }
+"#;
+    let errs = errors(bad_group, &[]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "condition_field_missing")
+        .expect("group condition error");
+    assert_eq!(error.path, "groups.Power.applies.field");
+}
+
+#[test]
+fn attached_schema_conditions_resolve_fields_of_the_owning_schema() {
+    let owner_source = r#"
+table = "npcs"
+
+[enums.NpcType]
+Passive = 1
+Friendly = 0
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "NpcType"
+default = "Friendly"
+"#;
+    let owner = parse(owner_source, &["npcs", "drops"]).expect("owner schema");
+    let attached_source = r#"
+table = "drops"
+attach_to = "npcs"
+owner_field = "npc_id"
+
+[[fields]]
+name = "npc_id"
+type = "int"
+min = 0
+max = 100
+
+[[fields]]
+name = "drops"
+type = "int"
+min = 0
+max = 100
+applies = { field = "type", values = ["Passive"] }
+"#;
+    let schema =
+        Schema::parse_with_owner("drops.toml", attached_source, &["npcs", "drops"], &owner)
+            .expect("attached schema sees owner condition field");
+    let drops = schema.field("drops").expect("drops field");
+    let passive = crate::record::Record::from_iter([(
+        "type".to_owned(),
+        crate::record::Value::Enum("Passive".to_owned()),
+    )]);
+    let friendly = crate::record::Record::from_iter([(
+        "type".to_owned(),
+        crate::record::Value::Enum("Friendly".to_owned()),
+    )]);
+    assert!(drops.applies_to(&passive));
+    assert!(!drops.applies_to(&friendly));
+
+    let invalid = attached_source.replace("\"Passive\"", "\"Missing\"");
+    let errors = Schema::parse_with_owner("drops.toml", &invalid, &["npcs", "drops"], &owner)
+        .expect_err("unknown owner enum label is rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.kind.name() == "condition_value_invalid"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn preset_item_type_rules_match_the_sources() {
+    let items = super::presets::load_table("0.3.x", "items").expect("items");
+    let record = |ty: &str| {
+        crate::record::Record::from_iter([(
+            "type".to_owned(),
+            crate::record::Value::Enum(ty.to_owned()),
+        )])
+    };
+    let teleport = record("Teleport");
+    let armor = record("Armor");
+    let weapon = record("Weapon");
+    let heal = record("Heal");
+    let general = record("General");
+    let title = record("Reserved28");
+
+    let spec1 = items.field("spec1").expect("spec1");
+    assert!(spec1.applies_to(&teleport));
+    assert!(!spec1.applies_to(&title));
+    let spec1_presentation = spec1.presentation_for(&teleport);
+    assert_eq!(spec1_presentation.label.as_deref(), Some("Map"));
+    assert_eq!(
+        spec1_presentation.reference,
+        Some(FieldRef::Table("maps".to_owned()))
+    );
+    assert_eq!(
+        spec1.presentation_for(&weapon).label.as_deref(),
+        Some("Doll graphic")
+    );
+    assert_eq!(
+        spec1
+            .presentation_for(&record("Reserved5"))
+            .label
+            .as_deref(),
+        Some("Skin")
+    );
+    assert_eq!(
+        spec1.presentation_for(&record("Reserved7")).reference,
+        Some(FieldRef::Table("spells".to_owned()))
+    );
+
+    let spec2 = items.field("spec2").expect("spec2");
+    assert!(spec2.applies_to(&teleport));
+    assert!(spec2.applies_to(&armor));
+    assert!(!spec2.applies_to(&weapon));
+    assert_eq!(
+        spec2.presentation_for(&teleport).label.as_deref(),
+        Some("X")
+    );
+    let armor_gender = spec2.presentation_for(&armor);
+    assert_eq!(armor_gender.label.as_deref(), Some("Gender"));
+    assert_eq!(armor_gender.widget.as_deref(), Some("choice"));
+    assert_eq!(armor_gender.labels, vec!["Female", "Male"]);
+
+    let spec3 = items.field("spec3").expect("spec3");
+    assert!(spec3.applies_to(&teleport));
+    assert!(!spec3.applies_to(&armor));
+    assert_eq!(
+        spec3.presentation_for(&teleport).label.as_deref(),
+        Some("Y")
+    );
+
+    assert!(items.field("subtype").expect("subtype").applies_to(&weapon));
+    assert!(
+        items
+            .field("subtype")
+            .expect("subtype")
+            .applies_to(&record("Shield"))
+    );
+    assert!(!items.field("subtype").expect("subtype").applies_to(&armor));
+    for field_name in ["weight", "size", "special", "name", "type"] {
+        assert!(
+            items
+                .field(field_name)
+                .expect("common field")
+                .applies_to(&general)
+        );
+    }
+    assert!(items.field("hp").expect("hp").applies_to(&heal));
+    assert!(items.field("hp").expect("hp").applies_to(&weapon));
+    assert!(!items.field("hp").expect("hp").applies_to(&general));
+    assert!(!items.field("min_damage").expect("damage").applies_to(&heal));
+    assert!(
+        items
+            .field("min_damage")
+            .expect("damage")
+            .applies_to(&weapon)
+    );
+    assert!(
+        items
+            .field("level_requirement")
+            .expect("level")
+            .applies_to(&teleport)
+    );
+    assert!(
+        items
+            .field("class_requirement")
+            .expect("class")
+            .applies_to(&weapon)
+    );
+    assert!(
+        !items
+            .field("class_requirement")
+            .expect("class")
+            .applies_to(&teleport)
+    );
+    assert!(items.field("element").expect("element").applies_to(&weapon));
+    assert!(!items.field("element").expect("element").applies_to(&heal));
+    assert_eq!(
+        items
+            .field("hp")
+            .expect("hp")
+            .presentation_for(&heal)
+            .help
+            .as_deref()
+            .map(|help| help.contains("when this item is used")),
+        Some(true)
+    );
+}
+
+#[test]
+fn preset_npc_type_rules_match_the_sources() {
+    let npcs = super::presets::load_table("0.3.x", "npcs").expect("npcs");
+    let record = |ty: &str| {
+        crate::record::Record::from_iter([(
+            "type".to_owned(),
+            crate::record::Value::Enum(ty.to_owned()),
+        )])
+    };
+    let behavior = npcs.field("behavior_id").expect("behavior id");
+    for (ty, label, table) in [
+        ("Shop", "Shop", "shops"),
+        ("Inn", "Inn", "inns"),
+        ("Trainer", "Skill master", "skill_masters"),
+        ("Quest", "Quest", "quests"),
+    ] {
+        let rec = record(ty);
+        assert!(behavior.applies_to(&rec), "{ty}");
+        let presentation = behavior.presentation_for(&rec);
+        assert_eq!(presentation.label.as_deref(), Some(label), "{ty}");
+        assert_eq!(
+            presentation.reference,
+            Some(FieldRef::Table(table.to_owned())),
+            "{ty}"
+        );
+    }
+    for ty in ["Passive", "Aggressive"] {
+        let rec = record(ty);
+        assert!(behavior.applies_to(&rec), "{ty}");
+        let presentation = behavior.presentation_for(&rec);
+        assert_eq!(
+            presentation.label.as_deref(),
+            Some("Kill-steal protection"),
+            "{ty}"
+        );
+        assert_eq!(presentation.widget.as_deref(), Some("choice"));
+        assert_eq!(
+            presentation.labels,
+            vec!["Protected".to_owned(), "Unprotected".to_owned()]
+        );
+        assert!(
+            presentation
+                .help
+                .as_deref()
+                .is_some_and(|help| help.contains("only the first attacker")),
+        );
+    }
+    for ty in ["Friendly", "Reserved3", "Bank", "Barber", "Reserved8"] {
+        assert!(
+            !behavior.applies_to(&record(ty)),
+            "behaviour id does not apply to {ty}"
+        );
+    }
+    let combat_fields = [
+        "hp",
+        "tp",
+        "min_damage",
+        "max_damage",
+        "accuracy",
+        "evade",
+        "armor",
+        "return_damage",
+        "element",
+        "element_damage",
+        "element_weakness",
+        "element_weakness_damage",
+        "level",
+        "experience",
+    ];
+    for field_name in combat_fields {
+        let field = npcs.field(field_name).expect(field_name);
+        for ty in ["Passive", "Aggressive", "Reserved4", "Reserved5"] {
+            assert!(
+                field.applies_to(&record(ty)),
+                "{field_name} applies to {ty}"
+            );
+        }
+        for ty in ["Friendly", "Reserved3", "Shop", "Inn", "Trainer", "Quest"] {
+            assert!(
+                !field.applies_to(&record(ty)),
+                "{field_name} does not apply to {ty}"
+            );
+        }
+    }
+    assert!(
+        !npcs
+            .group("Stats")
+            .expect("Stats group")
+            .applies_to(&record("Shop"))
+    );
+    assert!(
+        npcs.group("Stats")
+            .expect("Stats group")
+            .applies_to(&record("Passive"))
+    );
+    assert!(
+        !npcs
+            .group("Combat")
+            .expect("Combat group")
+            .applies_to(&record("Friendly"))
+    );
+    assert!(
+        npcs.group("Combat")
+            .expect("Combat group")
+            .applies_to(&record("Reserved4"))
+    );
+
+    let drops = super::presets::load_table("0.3.x", "drops").expect("drops");
+    let drop_field = drops.field("drops").expect("drops field");
+    assert!(drop_field.applies_to(&record("Passive")));
+    assert!(drop_field.applies_to(&record("Aggressive")));
+    assert!(drop_field.applies_to(&record("Reserved5")));
+    assert!(!drop_field.applies_to(&record("Shop")));
+    assert!(
+        !drops
+            .group("Drops")
+            .expect("Drops group")
+            .applies_to(&record("Friendly"))
+    );
+    assert!(
+        drops
+            .group("Drops")
+            .expect("Drops group")
+            .applies_to(&record("Aggressive"))
+    );
+    let talk = super::presets::load_table("0.3.x", "talk").expect("talk");
+    for ty in ["Friendly", "Passive", "Shop", "Quest"] {
+        for field in &talk.fields {
+            assert!(
+                field.hints.applies.is_none() && field.applies_to(&record(ty)),
+                "talk field {} applies to all NPC types",
+                field.name
+            );
+        }
+    }
+}
+
+#[test]
+fn preset_help_has_no_source_citations_or_format_jargon() {
+    let forbidden = regex_like_contains;
+    fn collect_help<'a>(fields: &'a [Field], help: &mut Vec<&'a str>) {
+        for field in fields {
+            if let Some(text) = &field.hints.help {
+                help.push(text);
+            }
+            for case in &field.hints.cases {
+                if let Some(text) = &case.help {
+                    help.push(text);
+                }
+            }
+            match &field.ty {
+                FieldType::Struct(nested) => collect_help(nested, help),
+                FieldType::List { item, .. } => {
+                    if let FieldType::Struct(nested) = item.as_ref() {
+                        collect_help(nested, help);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let bad_tokens = [
+        ".cpp",
+        ".h",
+        ".rs",
+        ".md",
+        ".toml",
+        "gfx0",
+        "0.3.29",
+        "0.0.28",
+        "Deep",
+        "vanilla",
+        "layout",
+        "encoding",
+        "spec_value",
+        "GetSpec",
+        "server",
+        "client",
+        "record",
+        "field",
+    ];
+    for preset in super::presets::preset_names() {
+        for schema in super::presets::load(preset) {
+            let mut helps = Vec::new();
+            collect_help(&schema.fields, &mut helps);
+            for group in schema.groups.values() {
+                if let Some(text) = &group.help {
+                    helps.push(text.as_str());
+                }
+            }
+            for help in helps {
+                let lower = help.to_ascii_lowercase();
+                for token in bad_tokens {
+                    assert!(
+                        !lower.contains(&token.to_ascii_lowercase()),
+                        "{preset} {} help contains `{token}`: {help}",
+                        schema.table
+                    );
+                }
+                assert!(
+                    !forbidden(help),
+                    "{preset} {} help looks like a source citation: {help}",
+                    schema.table
+                );
+            }
+        }
+    }
+
+    fn regex_like_contains(text: &str) -> bool {
+        let bytes = text.as_bytes();
+        bytes
+            .windows(2)
+            .any(|pair| pair[0] == b':' && pair[1].is_ascii_digit())
+    }
+}
+
+struct ExpectedBound {
+    kind: &'static str,
+    path: String,
+    int: Option<(i64, i64)>,
+    string_max: Option<u32>,
+}
+
+fn collect_expected_bounds(fields: &[Field], prefix: &str, out: &mut Vec<ExpectedBound>) {
+    for field in fields {
+        let path = if prefix.is_empty() {
+            field.name.clone()
+        } else {
+            format!("{prefix}.{}", field.name)
+        };
+        collect_expected_type(&field.ty, &path, out);
+    }
+}
+
+fn collect_expected_type(ty: &FieldType, path: &str, out: &mut Vec<ExpectedBound>) {
+    match ty {
+        FieldType::Int { min, max } => out.push(ExpectedBound {
+            kind: "int",
+            path: path.to_owned(),
+            int: Some((*min, *max)),
+            string_max: None,
+        }),
+        FieldType::String { max_length } => out.push(ExpectedBound {
+            kind: "string",
+            path: path.to_owned(),
+            int: None,
+            string_max: Some(*max_length),
+        }),
+        FieldType::Struct(fields) => collect_expected_bounds(fields, path, out),
+        FieldType::List { item, .. } => {
+            let element_path = format!("{path}[]");
+            match item.as_ref() {
+                FieldType::Struct(fields) => {
+                    collect_expected_bounds(fields, &element_path, out);
+                }
+                other => collect_expected_type(other, &element_path, out),
+            }
+        }
+        FieldType::Bool | FieldType::Enum { .. } => {}
+    }
+}
+
+#[derive(Default)]
+struct ObservedCap {
+    int_min: Option<i64>,
+    int_max: Option<i64>,
+    string_max: Option<i64>,
+}
+
+fn collect_lengths(items: &[LayoutItem]) -> std::collections::HashMap<String, ScalarEncoding> {
+    items
+        .iter()
+        .filter_map(|item| match &item.encoding {
+            Encoding::Length { name, encoding } => Some((name.clone(), *encoding)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn scalar_capacity(encoding: &Encoding) -> Option<(i64, i64)> {
+    match encoding {
+        Encoding::Char | Encoding::Short | Encoding::Three | Encoding::Int | Encoding::Byte => {
+            let encoding = match encoding {
+                Encoding::Char => ScalarEncoding::Char,
+                Encoding::Short => ScalarEncoding::Short,
+                Encoding::Three => ScalarEncoding::Three,
+                Encoding::Int => ScalarEncoding::Int,
+                Encoding::Byte => ScalarEncoding::Byte,
+                _ => unreachable!(),
+            };
+            Some((0, encoding.max_value()))
+        }
+        Encoding::Scaled {
+            encoding,
+            numerator,
+            denominator,
+        } => {
+            let max = (i128::from(encoding.max_value()) * i128::from(*denominator)
+                / i128::from(*numerator)) as i64;
+            Some((0, max))
+        }
+        _ => None,
+    }
+}
+
+fn string_capacity(
+    encoding: &Encoding,
+    lengths: &std::collections::HashMap<String, ScalarEncoding>,
+) -> Option<i64> {
+    match encoding {
+        Encoding::String {
+            length: StringLength::Prefix(prefix),
+        } => Some(prefix.max_length()),
+        Encoding::String {
+            length: StringLength::Length(name),
+        } => lengths.get(name).map(|encoding| encoding.max_value()),
+        Encoding::FixedString { length, .. } => Some(i64::from(*length)),
+        _ => None,
+    }
+}
+
+fn observe_layout_items(
+    items: &[LayoutItem],
+    fields: &[Field],
+    prefix: &str,
+    caps: &mut std::collections::BTreeMap<String, ObservedCap>,
+) {
+    let lengths = collect_lengths(items);
+    for item in items {
+        let Some(field_name) = item.field.as_deref() else {
+            continue;
+        };
+        let Some(field) = fields.iter().find(|field| field.name == field_name) else {
+            continue;
+        };
+        let path = if prefix.is_empty() {
+            field_name.to_owned()
+        } else {
+            format!("{prefix}.{field_name}")
+        };
+        observe_field_type(&field.ty, &item.encoding, &path, &lengths, caps);
+    }
+}
+
+fn observe_field_type(
+    ty: &FieldType,
+    encoding: &Encoding,
+    path: &str,
+    lengths: &std::collections::HashMap<String, ScalarEncoding>,
+    caps: &mut std::collections::BTreeMap<String, ObservedCap>,
+) {
+    match ty {
+        FieldType::Int { .. } => {
+            if let Some((min, max)) = scalar_capacity(encoding) {
+                let cap = caps.entry(path.to_owned()).or_default();
+                cap.int_min = Some(cap.int_min.map_or(min, |current| current.max(min)));
+                cap.int_max = Some(cap.int_max.map_or(max, |current| current.min(max)));
+            }
+        }
+        FieldType::String { .. } => {
+            if let Some(max) = string_capacity(encoding, lengths) {
+                let cap = caps.entry(path.to_owned()).or_default();
+                cap.string_max = Some(cap.string_max.map_or(max, |current| current.min(max)));
+            }
+        }
+        FieldType::Struct(fields) => {
+            if let Encoding::Struct { items } = encoding {
+                observe_layout_items(items, fields, path, caps);
+            }
+        }
+        FieldType::List { item, .. } => {
+            if let Encoding::Array { items, .. } = encoding {
+                let element_prefix = format!("{path}[]");
+                match item.as_ref() {
+                    FieldType::Struct(fields) => {
+                        if items.len() == 1 && items[0].field.is_none() {
+                            if let Encoding::Struct { items: nested } = &items[0].encoding {
+                                observe_layout_items(nested, fields, &element_prefix, caps);
+                            }
+                        } else {
+                            observe_layout_items(items, fields, &element_prefix, caps);
+                        }
+                    }
+                    other => {
+                        if let Some(child) = items.first() {
+                            let nested_lengths = collect_lengths(items);
+                            observe_field_type(
+                                other,
+                                &child.encoding,
+                                &element_prefix,
+                                &nested_lengths,
+                                caps,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        FieldType::Bool | FieldType::Enum { .. } => {}
+    }
+}
+
+#[test]
+fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
+    for preset in super::presets::preset_names() {
+        for schema in super::presets::load(preset) {
+            let mut caps = std::collections::BTreeMap::new();
+            for layout in schema.layouts.values() {
+                observe_layout_items(&layout.items, &schema.fields, "", &mut caps);
+            }
+            let mut expected = Vec::new();
+            collect_expected_bounds(&schema.fields, "", &mut expected);
+            for bound in expected {
+                let cap = caps.get(&bound.path).unwrap_or_else(|| {
+                    panic!(
+                        "{preset} {} field `{}` is not present in any layout",
+                        schema.table, bound.path
+                    )
+                });
+                match bound.kind {
+                    "int" => {
+                        let (min, max) = bound.int.expect("int bounds");
+                        assert_eq!(
+                            cap.int_min,
+                            Some(min),
+                            "{preset} {}.{} min should match encoding capacity",
+                            schema.table,
+                            bound.path
+                        );
+                        assert_eq!(
+                            cap.int_max,
+                            Some(max),
+                            "{preset} {}.{} max should match smallest encoding capacity",
+                            schema.table,
+                            bound.path
+                        );
+                    }
+                    "string" => {
+                        assert_eq!(
+                            cap.string_max,
+                            bound.string_max.map(i64::from),
+                            "{preset} {}.{} max_length should match smallest encoding capacity",
+                            schema.table,
+                            bound.path
+                        );
+                    }
+                    other => panic!("unexpected bound kind {other}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_m47_snapshots_upgrade_to_current_presets() {
+    macro_rules! legacy_m47 {
+        ($version:literal, $table:literal) => {
+            include_str!(concat!(
+                "../../presets/legacy/",
+                $version,
+                "/m47/",
+                $table,
+                ".toml"
+            ))
+        };
+    }
+    for &preset in super::presets::preset_names() {
+        let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
+        for (table, source) in current {
+            let legacy = match (preset, table) {
+                ("0.3.x", "items") => legacy_m47!("0.3.x", "items"),
+                ("0.3.x", "npcs") => legacy_m47!("0.3.x", "npcs"),
+                ("0.3.x", "spells") => legacy_m47!("0.3.x", "spells"),
+                ("0.3.x", "classes") => legacy_m47!("0.3.x", "classes"),
+                ("0.3.x", "shops") => legacy_m47!("0.3.x", "shops"),
+                ("0.3.x", "skill_masters") => legacy_m47!("0.3.x", "skill_masters"),
+                ("0.3.x", "drops") => legacy_m47!("0.3.x", "drops"),
+                ("0.3.x", "inns") => legacy_m47!("0.3.x", "inns"),
+                ("0.3.x", "talk") => legacy_m47!("0.3.x", "talk"),
+                ("0.0.28", "items") => legacy_m47!("0.0.28", "items"),
+                ("0.0.28", "npcs") => legacy_m47!("0.0.28", "npcs"),
+                ("0.0.28", "spells") => legacy_m47!("0.0.28", "spells"),
+                ("0.0.28", "classes") => legacy_m47!("0.0.28", "classes"),
+                ("0.0.28", "shops") => legacy_m47!("0.0.28", "shops"),
+                ("0.0.28", "skill_masters") => legacy_m47!("0.0.28", "skill_masters"),
+                ("0.0.28", "drops") => legacy_m47!("0.0.28", "drops"),
+                ("0.0.28", "inns") => legacy_m47!("0.0.28", "inns"),
+                ("0.0.28", "talk") => legacy_m47!("0.0.28", "talk"),
+                other => panic!("missing m47 snapshot for {other:?}"),
+            };
+            assert_eq!(
+                super::presets::upgrade_unmodified_schema(preset, table, legacy).as_deref(),
+                Some(source),
+                "{preset} {table} m47 snapshot upgrades to the current preset"
+            );
+            assert_eq!(
+                super::presets::upgrade_unmodified_schema(preset, table, source),
+                None,
+                "{preset} {table} current preset needs no upgrade"
+            );
+            let edited = format!("{source}\n# custom edit\n");
+            assert_eq!(
+                super::presets::upgrade_unmodified_schema(preset, table, &edited),
+                None,
+                "an edited schema is left untouched"
+            );
+        }
     }
 }
