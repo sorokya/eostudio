@@ -11,10 +11,10 @@ workspace = true
 
 [features]
 default = []
-testing = ["dep:eostudio-core", "dep:eostudio-egf"]
+testing = ["dep:eostudio-egf"]
 
 [dependencies]
-eostudio-core = { path = "../eostudio-core", optional = true }
+eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf", optional = true }
 
 [dev-dependencies]

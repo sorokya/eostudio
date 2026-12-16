@@ -10,6 +10,7 @@
 //! `../eo-verity/client/game-0.3.29k`).
 
 pub mod clock;
+pub mod effects;
 pub mod raster;
 pub mod types;
 

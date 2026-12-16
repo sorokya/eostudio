@@ -35,6 +35,67 @@ fn checked_resource(value: i64, scale: i64, offset: i64) -> Option<u32> {
     u32::try_from(resource).ok()
 }
 
+/// The hard-coded item id of gold (`ItemId_Gold = 1`, `Itemvalue.h:4-8`).
+pub const GOLD_ITEM_ID: i64 = 1;
+
+/// Zero-based `item_graphic` id of a gold pile for `amount`.
+///
+/// Ground gold overrides the item's own zero-based graphic id from the stack
+/// amount with a sequence of independent `if`s (`TMainForm.cpp:1663-1674`;
+/// `docs/rendering/effects.md` §1.2):
+///
+/// | Amount | `item_graphic` id |
+/// |---|---:|
+/// | `<= 1` | 134 |
+/// | `> 1` | 135 |
+/// | `> 99` | 136 |
+/// | `> 9999` | 137 |
+/// | `> 99999` | 138 |
+pub const fn gold_pile_graphic(amount: i64) -> u32 {
+    if amount > 99999 {
+        138
+    } else if amount > 9999 {
+        137
+    } else if amount > 99 {
+        136
+    } else if amount > 1 {
+        135
+    } else {
+        134
+    }
+}
+
+/// Map resource id in `gfx023` of a gold pile for `amount`.
+///
+/// `ItemGraphics` loads `2 * item_graphic + 101` (`Gfx_mapitems.cpp:83`), so
+/// the gold ids `134..=138` map to resources `369, 371, 373, 375, 377`
+/// (`TMainForm.cpp:1665-1677`; `docs/rendering/effects.md` §1.2). The
+/// surrounding `item_graphic >= 0` guard (`TMainForm.cpp:1660-1661`) is the
+/// caller's record-graphic check; this helper only applies the amount table.
+pub const fn gold_ground_graphic(amount: i64) -> u32 {
+    2 * gold_pile_graphic(amount) + 101
+}
+
+/// Inventory cell span `(columns, rows)` for an EIF item `size` value.
+///
+/// The client's `ItemSize` enum is `0=1x1, 1=1x2, 2=1x3, 3=1x4, 4=2x1,
+/// 5=2x2, 6=2x3, 7=2x4` (`items.toml:69-77`). `Ctrl_inventory.cpp:760-770`
+/// (also `Gfx_interface.cpp:2442-2452`) computes:
+///
+/// ```text
+/// extra_cols = size > 3 ? 1 : 0
+/// extra_rows = size > 3 ? size - 4 : size
+/// span = (extra_cols + 1, extra_rows + 1)
+/// ```
+///
+/// The cell count only decides placement and hover bounds; it does not scale
+/// the icon (`docs/rendering/effects.md` §2.1-2.2).
+pub const fn item_grid_span(size: u8) -> (u8, u8) {
+    let extra_cols = if size > 3 { 1 } else { 0 };
+    let extra_rows = if size > 3 { size - 4 } else { size };
+    (extra_cols + 1, extra_rows + 1)
+}
+
 /// Resource id of an item's ground (map) graphic in `gfx023`.
 ///
 /// The client's `ItemValues::GetGraphic` returns the raw EIF `graphic` value
@@ -98,13 +159,71 @@ pub struct SourceRect {
 /// the first frame before scaling. Other libraries are single bitmaps.
 pub fn source_rect(gfx_file: &str) -> Option<SourceRect> {
     match gfx_file {
-        GFX_ICONS => Some(SourceRect {
+        GFX_ICONS => Some(spell_icon_frame_rect(0)),
+        _ => None,
+    }
+}
+
+/// Source rectangle of a `gfx025` spell/skill icon frame.
+///
+/// `IconResource::GetIconRect(frame)` clamps any frame outside `0..=1` to `0`
+/// and returns `{ left = 34 * frame, top = 0, right = 34 * frame + 34,
+/// bottom = 32 }` (`Gfx_icon.cpp:32-43`; `docs/rendering/effects.md` §2.4).
+/// Frame 0 is the normal icon, frame 1 the highlighted icon; there is no third
+/// frame.
+pub const fn spell_icon_frame_rect(frame: i32) -> SourceRect {
+    let frame = if frame < 0 || frame > 1 { 0 } else { frame };
+    let left = 34 * frame as u32;
+    SourceRect {
+        x: left,
+        y: 0,
+        width: 34,
+        height: 32,
+    }
+}
+
+/// Source rectangle of one frame of a `gfx024` spell-effect layer sheet.
+///
+/// `EffectResource::GetFrameRect(frame)` (`Gfx_effect.cpp:39-62`;
+/// `docs/rendering/effects.md` §3.2, §6.1):
+///
+/// ```text
+/// if sheet_width > 80:
+///     frame_w = sheet_width / frame_count   // integer division
+///     rect = (frame_w * frame, 0, frame_w, sheet_height)
+/// else:
+///     rect = (0, 0, sheet_width, sheet_height) // whole narrow sheet
+/// ```
+///
+/// There is no clamp of `frame` to `0..frame_count`; special overrides use
+/// frames 3/4. A zero `frame_count` cannot divide and returns `None`. Callers
+/// apply the same sheet dimensions of the last enabled layer to all layers
+/// (`Gfx_effect.cpp:93-96`).
+pub fn effect_frame_rect(
+    sheet_width: u32,
+    sheet_height: u32,
+    frame_count: u32,
+    frame: u32,
+) -> Option<SourceRect> {
+    if frame_count == 0 {
+        return None;
+    }
+    if sheet_width > 80 {
+        let frame_width = sheet_width / frame_count;
+        let left = frame_width.checked_mul(frame)?;
+        Some(SourceRect {
+            x: left,
+            y: 0,
+            width: frame_width,
+            height: sheet_height,
+        })
+    } else {
+        Some(SourceRect {
             x: 0,
             y: 0,
-            width: 34,
-            height: 32,
-        }),
-        _ => None,
+            width: sheet_width,
+            height: sheet_height,
+        })
     }
 }
 

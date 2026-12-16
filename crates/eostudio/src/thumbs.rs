@@ -22,6 +22,7 @@ use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::Role;
 use eostudio_egf::bitmap::Rgba8Image;
 use eostudio_egf::png::decode_png;
+use eostudio_render::effects::{record_icon_bitmap, record_icon_source_rect};
 use thiserror::Error;
 
 use crate::table_icons;
@@ -387,7 +388,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbError> {
     let bytes = shared.source.png_bytes(&key.gfx_file, key.resource_id)?;
-    let rect = gfx_ids::source_rect(&key.gfx_file);
+    let rect = record_icon_source_rect(&key.gfx_file).map(|rect| gfx_ids::SourceRect {
+        x: rect.x as u32,
+        y: rect.y as u32,
+        width: rect.width as u32,
+        height: rect.height as u32,
+    });
     let (width, height, pixels) =
         decode_png_to_thumbnail(&bytes, key.size, rect).map_err(|message| ThumbError::Decode {
             gfx_file: key.gfx_file.clone(),
@@ -607,10 +613,10 @@ pub fn record_icon(project: &Project, table: &str, record: &Record) -> Option<Th
         let Some(Value::Int(raw)) = record.get(&field.name) else {
             continue;
         };
-        if let Some(resource_id) = gfx_ids::icon_resource(gfx_file, *raw) {
+        if let Some((bitmap, _source_rect)) = record_icon_bitmap(gfx_file, *raw) {
             return Some(ThumbKey {
-                gfx_file: gfx_file.to_owned(),
-                resource_id,
+                gfx_file: format!("gfx{:03}", bitmap.gfx),
+                resource_id: bitmap.id,
                 size: ThumbSize::Small16,
             });
         }
