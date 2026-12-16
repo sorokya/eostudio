@@ -39,6 +39,18 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
             key_value(&mut out, flag, &format!("[{}]", values.join(", ")));
         }
     }
+    for (name, definition) in &schema.enums {
+        for (label, attrs) in &definition.attrs {
+            if attrs.is_empty() {
+                continue;
+            }
+            out.push('\n');
+            let _ = writeln!(out, "[enum_attrs.{}.{}]", key_name(name), key_name(label));
+            for (attr, value) in attrs {
+                key_value(&mut out, attr, &enum_attr_value(value));
+            }
+        }
+    }
 
     for (name, hints) in &schema.groups {
         out.push('\n');
@@ -74,6 +86,17 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
 fn write_enum_values(out: &mut String, definition: &EnumDef) {
     for (variant, value) in &definition.values {
         let _ = writeln!(out, "{} = {value}", key_name(variant));
+    }
+}
+
+fn enum_attr_value(value: &super::model::EnumAttrValue) -> String {
+    match value {
+        super::model::EnumAttrValue::String(text) => string(text),
+        super::model::EnumAttrValue::Int(number) => number.to_string(),
+        super::model::EnumAttrValue::List(values) => {
+            let values: Vec<String> = values.iter().map(|item| string(item)).collect();
+            format!("[{}]", values.join(", "))
+        }
     }
 }
 

@@ -91,6 +91,31 @@ impl SheetKind {
         // distinct male and female files.
         male
     }
+
+    /// Parses a schema `paperdoll` attribute value (`armor`, `weapon`, ...).
+    /// Only the five actor equipment layers draw a worn graphic.
+    pub fn from_paperdoll_name(name: &str) -> Option<Self> {
+        match name {
+            "armor" => Some(Self::Armor),
+            "weapon" => Some(Self::Weapon),
+            "shield" => Some(Self::Shield),
+            "hat" => Some(Self::Hat),
+            "boots" => Some(Self::Boots),
+            _ => None,
+        }
+    }
+
+    /// The schema `paperdoll` attribute value for an actor equipment layer.
+    pub fn paperdoll_name(self) -> Option<&'static str> {
+        match self {
+            Self::Armor => Some("armor"),
+            Self::Weapon => Some("weapon"),
+            Self::Shield => Some("shield"),
+            Self::Hat => Some("hat"),
+            Self::Boots => Some("boots"),
+            _ => None,
+        }
+    }
 }
 
 /// One graphics library's static description.

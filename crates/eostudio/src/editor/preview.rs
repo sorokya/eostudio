@@ -16,7 +16,7 @@ use eostudio_core::gfx_ids;
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
-use eostudio_core::schema::{FieldType, Role};
+use eostudio_core::schema::{FieldType, PreviewPane, Role};
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites, inventory_icon,
 };
@@ -134,6 +134,7 @@ pub struct ItemPreviewState {
     pub size: u8,
     pub equipment: Option<DollGraphic>,
     pub gender: Gender,
+    pub previews: Vec<PreviewPane>,
     last_inventory: Option<InventorySceneKey>,
     last_ground: Option<IconSceneKey>,
     last_character: Option<ItemSceneKey>,
@@ -444,10 +445,12 @@ pub(crate) fn build_preview(
                 "Preview",
             );
             let size = item_size_value(project, record);
+            let previews = project.item_previews(record);
             let (inventory_w, inventory_h) = compact_inventory_display_viewport(size);
             let (ground_w, ground_h) = display_ground_viewport();
             let (character_w, character_h) = display_character_viewport();
-            let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size);
+            let (inventory_x, ground_x, character_x, direction_x) =
+                item_preview_positions(size, &previews);
             let inventory_label = ui.add(
                 group,
                 Label::new("Inv.").bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, inventory_w, 14),
@@ -530,9 +533,7 @@ pub(crate) fn build_preview(
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("four direction buttons"));
             let graphic = graphic_value(project, "items", record, "gfx023");
-            let equipment = project
-                .schema("items")
-                .and_then(|schema| doll_from_item(record, schema));
+            let equipment = item_doll(project, record);
             let ground_tile = iso_stage::ground_tile(project, source);
             let preview = ItemPreview {
                 group,
@@ -550,6 +551,7 @@ pub(crate) fn build_preview(
                     size,
                     equipment,
                     gender: Gender::Female,
+                    previews,
                     last_inventory: None,
                     last_ground: None,
                     last_character: None,
@@ -737,16 +739,37 @@ pub fn compact_inventory_viewport(size: u8) -> (i32, i32) {
 }
 
 /// Left edge of the inventory, ground, equipment and direction controls for
-/// an item of `size`, with a fixed gap between neighbours.
-fn item_preview_positions(size: u8) -> (i32, i32, i32, i32) {
+/// an item of `size`, with a fixed gap between neighbours. Hidden panes take
+/// no space so the visible panes reflow left.
+fn item_preview_positions(size: u8, previews: &[PreviewPane]) -> (i32, i32, i32, i32) {
     let (inventory_w, _) = compact_inventory_display_viewport(size);
     let (ground_w, _) = display_ground_viewport();
     let (character_w, _) = display_character_viewport();
-    let inventory_x = ITEM_PREVIEW_INVENTORY_X;
-    let ground_x = inventory_x + inventory_w + ITEM_PREVIEW_GAP;
-    let character_x = ground_x + ground_w + ITEM_PREVIEW_GAP;
-    let direction_x = character_x + character_w + ITEM_PREVIEW_GAP;
+    let mut x = ITEM_PREVIEW_INVENTORY_X;
+    let inventory_x = x;
+    if previews.contains(&PreviewPane::Inventory) {
+        x += inventory_w + ITEM_PREVIEW_GAP;
+    }
+    let ground_x = x;
+    if previews.contains(&PreviewPane::Ground) {
+        x += ground_w + ITEM_PREVIEW_GAP;
+    }
+    let character_x = x;
+    if previews.contains(&PreviewPane::Equipment) {
+        x += character_w + ITEM_PREVIEW_GAP;
+    }
+    let direction_x = x;
     (inventory_x, ground_x, character_x, direction_x)
+}
+
+/// The doll graphic for an item record: the paperdoll library pair from the
+/// item type's `paperdoll` attribute plus the worn graphic field from
+/// `doll_field`.
+fn item_doll(project: &Project, record: &Record) -> Option<DollGraphic> {
+    let kind = project.item_paperdoll(record)?;
+    let slot = EquipSlot::from_sheet_kind(kind)?;
+    let schema = project.schema("items")?;
+    doll_from_item(record, schema, slot)
 }
 
 /// Client-style inventory scene: the inventory panel background, a hover
@@ -825,31 +848,31 @@ fn refresh_item(
     let size = record
         .map(|record| item_size_value(project, record))
         .unwrap_or(0);
-    let equipment = record.and_then(|record| {
-        project
-            .schema(table)
-            .and_then(|schema| doll_from_item(record, schema))
-    });
+    let equipment = record.and_then(|record| item_doll(project, record));
     let gender = record
-        .and_then(|record| {
-            project
-                .schema(table)
-                .and_then(|schema| crate::editor::record::item_gender_male(record, schema))
-        })
+        .and_then(|record| project.item_gender(record))
         .map(|male| if male { Gender::Male } else { Gender::Female })
         .unwrap_or(Gender::Female);
+    let previews = record
+        .map(|record| project.item_previews(record))
+        .unwrap_or_else(|| vec![PreviewPane::Inventory, PreviewPane::Ground]);
     let mut state = preview.state.borrow_mut();
+    let layout_changed = state.previews != previews
+        || state
+            .last_inventory
+            .as_ref()
+            .is_none_or(|key| key.graphic != graphic || key.size != size);
     state.graphic = graphic;
     state.size = size;
     state.equipment = equipment;
     state.gender = gender;
+    state.previews = previews.clone();
     let inventory_key = InventorySceneKey { graphic, size };
-    if state.last_inventory.as_ref() != Some(&inventory_key) {
-        let scene = inventory_scene(graphic, size, &preview.source);
-        let (width, height) = compact_inventory_display_viewport(size);
-        let (ground_w, ground_h) = display_ground_viewport();
-        let (character_w, character_h) = display_character_viewport();
-        let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size);
+    let (width, height) = compact_inventory_display_viewport(size);
+    let (ground_w, ground_h) = display_ground_viewport();
+    let (character_w, character_h) = display_character_viewport();
+    let (inventory_x, ground_x, character_x, direction_x) = item_preview_positions(size, &previews);
+    if layout_changed {
         ui[preview.icon_viewport].set_bounds(inventory_x, ITEM_PREVIEW_VIEW_Y, width, height);
         ui[preview.inventory_label].set_bounds(inventory_x, ITEM_PREVIEW_LABEL_Y, width, 14);
         ui[preview.ground_label].set_bounds(ground_x, ITEM_PREVIEW_LABEL_Y, ground_w, 14);
@@ -872,6 +895,28 @@ fn refresh_item(
                 21,
             );
         }
+    }
+    let show_inventory = previews.contains(&PreviewPane::Inventory);
+    let show_ground = previews.contains(&PreviewPane::Ground);
+    let show_character = previews.contains(&PreviewPane::Equipment) && equipment.is_some();
+    if ui[preview.inventory_label].is_visible() != show_inventory {
+        ui[preview.inventory_label].set_visible(show_inventory);
+        ui[preview.icon_viewport].set_visible(show_inventory);
+    }
+    if ui[preview.ground_label].is_visible() != show_ground {
+        ui[preview.ground_label].set_visible(show_ground);
+        ui[preview.ground_viewport].set_visible(show_ground);
+    }
+    if ui[preview.character_viewport].is_visible() != show_character {
+        ui[preview.character_viewport].set_visible(show_character);
+        ui[preview.character_label].set_visible(show_character);
+        ui[preview.direction_label].set_visible(show_character);
+        for button in preview.direction_buttons {
+            ui[button].set_visible(show_character);
+        }
+    }
+    if state.last_inventory.as_ref() != Some(&inventory_key) {
+        let scene = inventory_scene(graphic, size, &preview.source);
         ui[preview.icon_viewport]
             .renderer_mut()
             .set_scene(scene, inventory_camera());
@@ -894,15 +939,6 @@ fn refresh_item(
             .renderer_mut()
             .set_scene(scene, ground_camera());
         state.last_ground = Some(ground_key);
-    }
-    let visible = equipment.is_some();
-    if ui[preview.character_viewport].is_visible() != visible {
-        ui[preview.character_viewport].set_visible(visible);
-        ui[preview.character_label].set_visible(visible);
-        ui[preview.direction_label].set_visible(visible);
-        for button in preview.direction_buttons {
-            ui[button].set_visible(visible);
-        }
     }
     let char_key = ItemSceneKey {
         graphic,

@@ -16,12 +16,11 @@ use bevel::{
 };
 use eostudio::thumbs::{ThumbKey, ThumbService};
 use eostudio_core::edit::{self, FieldPath};
-use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
+use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout};
 use eostudio_core::gfx_usage::MapUsageCache;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
-use eostudio_render::EquipSlot;
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -280,16 +279,6 @@ impl GfxPicker {
     }
 }
 
-fn library_for_doll_slot(slot: EquipSlot) -> Option<SheetKind> {
-    Some(match slot {
-        EquipSlot::Weapon => SheetKind::Weapon,
-        EquipSlot::Shield => SheetKind::Shield,
-        EquipSlot::Armor => SheetKind::Armor,
-        EquipSlot::Hat => SheetKind::Hat,
-        EquipSlot::Boots => SheetKind::Boots,
-    })
-}
-
 /// Fixed-dialog frame overhead (border and caption) around the form client.
 fn dialog_chrome(ui: &Ui<Msg>) -> (i32, i32) {
     let metrics = ui.theme_metrics();
@@ -341,21 +330,11 @@ pub fn open_picker(
             library_files = vec![file];
         }
         Role::DollGraphic => {
-            let schema = project.schema(&target.table)?;
             let record = project.tables.get(&target.table)?.get(&target.key)?;
-            let slot_field = schema
-                .fields
-                .iter()
-                .find(|field| field.role(&Role::EquipSlot) || field.role(&Role::ItemType))?;
-            let slot_name = match record.get(&slot_field.name)? {
-                Value::Enum(name) => name.as_str(),
-                _ => return None,
-            };
-            let slot = EquipSlot::from_item_type(slot_name)?;
-            let kind = library_for_doll_slot(slot)?;
-            let male_only = kind == SheetKind::Armor;
+            let kind = project.item_paperdoll(record)?;
+            let male_only = project.item_gender_field(record).is_some();
             let files: Vec<String> = if male_only {
-                let male = crate::editor::record::item_gender_male(record, schema).unwrap_or(false);
+                let male = project.item_gender(record).unwrap_or(false);
                 gfx_lib::paperdoll_file(kind, male)
                     .map(|file| vec![file.to_owned()])
                     .unwrap_or_default()

@@ -13,7 +13,7 @@ use bevel::{
     MouseButton, Point, ScrollBox, TextColor,
 };
 use eostudio::thumbs::{ThumbKey, ThumbSize, record_icon};
-use eostudio_core::combat::{EquipSlot, ItemStats, NpcStats, SpellStats};
+use eostudio_core::combat::{EquipSlot, EquipSlotKind, ItemStats, NpcStats, SpellStats};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::gfx_lib;
 use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
@@ -1273,7 +1273,7 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
             .and_then(|document| document.sim_doc.as_ref())
             .expect("simulator document")
             .sim;
-        let slot = crate::sim_panel::slot_for_item_type(10).expect("weapon slot");
+        let slot = EquipSlot::Weapon;
         assert_eq!(sim.equipment.get(&slot), Some(&Some(weapon_key.clone())));
         assert_eq!(sim.mode, crate::sim_panel::SimMode::PlayerMeleeNpc);
         assert!(sim.last_result.is_some(), "item context runs the simulator");
@@ -1291,7 +1291,7 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
             .and_then(|document| document.sim_doc.as_ref())
             .expect("simulator document")
             .sim;
-        let slot = crate::sim_panel::slot_for_item_type(12).expect("armour slot");
+        let slot = EquipSlot::Armor;
         assert_eq!(sim.equipment.get(&slot), Some(&Some(armor_key.clone())));
         assert_eq!(sim.defender, Some(npc_key.clone()));
     }
@@ -1336,10 +1336,8 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
             .to_vec();
         let expected: BTreeSet<Key> = item_table
             .iter()
-            .filter_map(|(key, record)| {
-                let item = ItemStats::from_record(&project, None, record);
-                (item.item_type == slot.item_type()).then(|| key.clone())
-            })
+            .filter(|(_, record)| project.item_equip_slot_kind(record) == Some(slot.kind()))
+            .map(|(key, _)| key.clone())
             .collect();
         let actual: BTreeSet<Key> = entries
             .iter()
@@ -1348,8 +1346,8 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
         assert_eq!(
             actual,
             expected,
-            "slot {slot:?} lists only item type {}",
-            slot.item_type()
+            "slot {slot:?} lists only items with equip_slot {}",
+            slot.kind().name()
         );
         for entry in &entries {
             let Some(key) = &entry.key else {
@@ -5181,7 +5179,13 @@ fn scan_equipment_item(
     keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     for key in keys {
         let record = project.tables.get("items")?.get(key)?;
-        let Some(doll) = eostudio_render::doll_from_item(record, schema) else {
+        let Some(slot) = project
+            .item_paperdoll(record)
+            .and_then(eostudio_render::EquipSlot::from_sheet_kind)
+        else {
+            continue;
+        };
+        let Some(doll) = eostudio_render::doll_from_item(record, schema, slot) else {
             continue;
         };
         let mut equipment = eostudio_render::Equipment::none();
@@ -17740,4 +17744,356 @@ fn m49_e_npc_combat_flag_drives_editor_and_simulator_picker() {
     let _ = h.render();
     drop(h);
     set_startup_path_for_test(None);
+}
+
+// ---------------------------------------------------------------------------
+// M4.9 F: enum attributes drive equipment, paperdolls, gender and previews
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m49_f_enum_attributes_drive_renamed_armor_and_new_cape() {
+    let _guard = lock();
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m49_f: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m49-f");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    fs::create_dir_all(&project_dir).expect("create project directory");
+
+    let preset_items = include_str!("../../eostudio-core/presets/0.3.x/items.toml");
+    let mut custom_items = preset_items.replace("Armor = 12", "Plate = 12");
+    custom_items =
+        custom_items.replace("[enum_attrs.ItemType.Armor]", "[enum_attrs.ItemType.Plate]");
+    custom_items = custom_items.replace("\"Armor\"", "\"Plate\"");
+    custom_items = custom_items.replace("label = \"Plate\"", "label = \"Armor\"");
+    custom_items = custom_items.replace("Reserved29 = 29", "Reserved29 = 29\nCape = 30");
+    custom_items = custom_items.replace(
+        "equippable = [\"Weapon\", \"Shield\", \"Plate\", \"Hat\", \"Boots\", \"Gloves\", \"Accessory\", \"Belt\", \"Necklace\", \"Ring\", \"Armlet\", \"Bracer\"]",
+        "equippable = [\"Weapon\", \"Shield\", \"Plate\", \"Hat\", \"Boots\", \"Gloves\", \"Accessory\", \"Belt\", \"Necklace\", \"Ring\", \"Armlet\", \"Bracer\", \"Cape\"]",
+    );
+    custom_items = custom_items.replace("\"Bracer\"]", "\"Bracer\", \"Cape\"]");
+    custom_items = custom_items.replace(
+        "[groups.Stats]",
+        "[enum_attrs.ItemType.Cape]\nequip_slot = \"accessory\"\npaperdoll = \"armor\"\ndoll_field = \"spec1\"\npreviews = [\"inventory\", \"ground\", \"equipment\"]\n\n[groups.Stats]",
+    );
+    assert_ne!(custom_items, preset_items);
+
+    let mut project =
+        Project::from_preset("0.3.x", "M4.9 F Custom Items", "0.3.x").expect("preset project");
+    let client_files: Vec<ClientFile> = read_tree(&client_dir)
+        .into_iter()
+        .filter(|file| file.path.starts_with("gfx/"))
+        .map(|file| ClientFile {
+            path: file.path,
+            bytes: file.bytes,
+        })
+        .collect();
+    client::import(&client_files, &mut project).expect("import client graphics");
+    let preset_schema = project.schema("items").expect("items schema").clone();
+    let doll_value = ["gfx014", "gfx013"]
+        .into_iter()
+        .find_map(|file| {
+            let ids = project.gfx_ids(file);
+            gfx_lib::group_entries(file, &ids)
+                .into_iter()
+                .find(|entry| entry.id > 0 && !entry.resources.is_empty())
+                .map(|entry| entry.id as i64)
+        })
+        .unwrap_or(1);
+
+    let mut plate = eostudio_core::project::blank_record(&preset_schema);
+    plate.insert("name".into(), Value::Str("Plate Armour".into()));
+    plate.insert("graphic_id".into(), Value::Int(1));
+    plate.insert("type".into(), Value::Enum("Plate".into()));
+    plate.insert("spec1".into(), Value::Int(doll_value));
+    plate.insert("spec2".into(), Value::Int(0));
+    plate.insert("armor".into(), Value::Int(10));
+    plate.insert("hp".into(), Value::Int(20));
+    let plate_key = Key::new("plate_armour").expect("key");
+    project.insert_record("items", plate_key.clone(), plate);
+
+    let mut cape = eostudio_core::project::blank_record(&preset_schema);
+    cape.insert("name".into(), Value::Str("Traveller Cape".into()));
+    cape.insert("graphic_id".into(), Value::Int(2));
+    cape.insert("type".into(), Value::Enum("Cape".into()));
+    cape.insert("spec1".into(), Value::Int(doll_value));
+    cape.insert("spec2".into(), Value::Int(0));
+    cape.insert("armor".into(), Value::Int(5));
+    cape.insert("hp".into(), Value::Int(10));
+    let cape_key = Key::new("traveller_cape").expect("key");
+    project.insert_record("items", cape_key.clone(), cape);
+    let root = project_dir.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save custom project");
+    fs::write(project_dir.join("schema/items.toml"), &custom_items)
+        .expect("install custom item schema");
+
+    let loaded = Project::load(&NativeFs, &root).expect("custom project loads");
+    let loaded_items = loaded.schema("items").expect("items schema");
+    assert!(
+        loaded_items
+            .enum_def("ItemType")
+            .expect("ItemType")
+            .value("Plate")
+            == Some(12)
+    );
+    assert!(
+        loaded_items
+            .enum_def("ItemType")
+            .expect("ItemType")
+            .value("Cape")
+            == Some(30)
+    );
+    let plate_record = &loaded.tables["items"][&plate_key];
+    let cape_record = &loaded.tables["items"][&cape_key];
+    assert_eq!(loaded.item_equip_slot(plate_record), Some(EquipSlot::Armor));
+    assert_eq!(
+        loaded.item_equip_slot(cape_record),
+        Some(EquipSlot::Accessory)
+    );
+    assert_eq!(
+        loaded.item_paperdoll(plate_record),
+        Some(gfx_lib::SheetKind::Armor)
+    );
+    assert_eq!(
+        loaded.item_paperdoll(cape_record),
+        Some(gfx_lib::SheetKind::Armor)
+    );
+    assert_eq!(loaded.item_gender_field(plate_record), Some("spec2"));
+    assert_eq!(loaded.item_gender_field(cape_record), None);
+    assert_eq!(loaded.item_gender(plate_record), Some(false));
+
+    // gfx usage: both custom types use the armor library pair.
+    for file in ["gfx013", "gfx014"] {
+        let used: Vec<Key> = crate::gfx_doc::records_using(&loaded, file, doll_value as u32)
+            .into_iter()
+            .filter(|usage| usage.table == "items")
+            .map(|usage| usage.key)
+            .collect();
+        assert!(
+            used.contains(&plate_key),
+            "{file} usage has Plate: {used:?}"
+        );
+        assert!(used.contains(&cape_key), "{file} usage has Cape: {used:?}");
+    }
+
+    // Combat slots: both items equip into the slots from their attributes.
+    let plate_stats = ItemStats::from_project(&loaded, &plate_key).expect("Plate combat stats");
+    let cape_stats = ItemStats::from_project(&loaded, &cape_key).expect("Cape combat stats");
+    assert_eq!(plate_stats.equip_slot, Some(EquipSlotKind::Armor));
+    assert_eq!(cape_stats.equip_slot, Some(EquipSlotKind::Accessory));
+    let assigned = eostudio_core::combat::assign_slots(&[cape_stats.clone(), plate_stats.clone()]);
+    assert_eq!(
+        assigned.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
+        vec![EquipSlot::Accessory, EquipSlot::Armor]
+    );
+    let character = eostudio_core::combat::Character::build(
+        &loaded.formulas,
+        eostudio_core::combat::CharacterInput {
+            equipment: vec![plate_stats, cape_stats],
+            ..eostudio_core::combat::CharacterInput::default()
+        },
+    )
+    .expect("character builds");
+    assert_eq!(
+        character
+            .equipped
+            .iter()
+            .map(|(slot, _)| *slot)
+            .collect::<Vec<_>>(),
+        vec![EquipSlot::Armor, EquipSlot::Accessory]
+    );
+    assert_eq!(character.equip_armor, 15);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    // Plate (renamed Armor) female: preview and thumbnail use gfx014.
+    let plate_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: plate_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(plate_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let plate_editor = w2_editor(&h, &plate_doc);
+    {
+        let spec1_button = plate_editor.gfx_picker_buttons[&FieldPath::new("spec1")];
+        assert!(
+            h.ui()[spec1_button].hint_text().contains("Female Armor"),
+            "Plate female thumbnail: {}",
+            h.ui()[spec1_button].hint_text()
+        );
+        let RecordPreview::Item(preview) = plate_editor.preview.as_ref().expect("item preview")
+        else {
+            panic!("item preview");
+        };
+        let scene = h.ui()[preview.character_viewport]
+            .renderer()
+            .scene()
+            .clone();
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 14),
+            "Plate female preview draws gfx014"
+        );
+    }
+    save_app_screenshot(&mut h, "m49-f-armor-female.png");
+
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: plate_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    let _ = h.render();
+    {
+        let picker = h.app().gfx_picker.as_ref().expect("Plate picker open");
+        let files = picker.entry_files();
+        assert!(!files.is_empty(), "Plate picker has entries");
+        assert!(
+            files
+                .iter()
+                .all(|(_, file, pair)| file == "gfx014" && pair.is_none()),
+            "Plate female picker uses gfx014 only: {files:?}"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Switch Plate to male live: thumbnail and preview use gfx013.
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: plate_doc.clone(),
+        path: FieldPath::new("spec2"),
+        value: 1,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let plate_editor = w2_editor(&h, &plate_doc);
+    {
+        let spec1_button = plate_editor.gfx_picker_buttons[&FieldPath::new("spec1")];
+        assert!(
+            h.ui()[spec1_button].hint_text().contains("Male Armor"),
+            "Plate male thumbnail: {}",
+            h.ui()[spec1_button].hint_text()
+        );
+        let RecordPreview::Item(preview) = plate_editor.preview.as_ref().expect("item preview")
+        else {
+            panic!("item preview");
+        };
+        let scene = h.ui()[preview.character_viewport]
+            .renderer()
+            .scene()
+            .clone();
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 13),
+            "Plate male preview draws gfx013"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+
+    // Cape has no gender_field: picker pairs male and female sheets, the
+    // preview is visible, and all three requested panes appear.
+    let cape_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: cape_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(cape_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let cape_editor = w2_editor(&h, &cape_doc);
+    {
+        let RecordPreview::Item(preview) = cape_editor.preview.as_ref().expect("item preview")
+        else {
+            panic!("item preview");
+        };
+        for handle in [preview.icon_viewport, preview.ground_viewport] {
+            assert!(h.ui()[handle].is_visible(), "Cape preview pane visible");
+        }
+        assert!(
+            h.ui()[preview.character_viewport].is_visible(),
+            "Cape equipment preview visible"
+        );
+        let scene = h.ui()[preview.character_viewport]
+            .renderer()
+            .scene()
+            .clone();
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src.gfx == 14),
+            "Cape preview defaults to the female armor library"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::OpenPicker {
+        doc: cape_doc.clone(),
+        path: FieldPath::new("spec1"),
+    }));
+    let _ = h.render();
+    {
+        let picker = h.app().gfx_picker.as_ref().expect("Cape picker open");
+        let files = picker.entry_files();
+        assert!(!files.is_empty(), "Cape picker has entries");
+        assert!(
+            files
+                .iter()
+                .any(|(_, file, pair)| file == "gfx013" && pair.as_deref() == Some("gfx014")),
+            "Cape picker pairs male and female armor sheets: {files:?}"
+        );
+        assert!(
+            !picker.image_indices().is_empty(),
+            "Cape picker has side-by-side thumbnails"
+        );
+    }
+    save_app_screenshot(&mut h, "m49-f-cape-picker.png");
+    h.send(Msg::Gfx(GfxMsg::PickerResult(bevel::ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Simulator slot pickers use the schema equip_slot attributes.
+    let sim_doc = DocKey::Simulator;
+    h.send(Msg::Document(DocumentMsg::Open(sim_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let picker_keys = |h: &mut Harness<App>, slot: EquipSlot| -> Vec<Key> {
+        h.send(Msg::Sim(SimMsg::Pick {
+            owner: sim_doc.clone(),
+            pick: FormulaPick::Slot(slot),
+        }));
+        let _ = h.render();
+        let pick = h.app().ref_ui.picker.pick_list();
+        assert!(h.ui()[pick].is_open(), "slot picker for {slot:?} opens");
+        let mut keys: Vec<Key> = h
+            .app()
+            .ref_ui
+            .picker
+            .entries()
+            .expect("slot picker entries")
+            .iter()
+            .filter_map(|entry| entry.key.clone())
+            .collect();
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        keys.sort();
+        keys
+    };
+    let armor_keys = picker_keys(&mut h, EquipSlot::Armor);
+    assert!(
+        armor_keys.contains(&plate_key),
+        "Armor slot picker lists renamed Plate: {armor_keys:?}"
+    );
+    let accessory_keys = picker_keys(&mut h, EquipSlot::Accessory);
+    assert!(
+        accessory_keys.contains(&cape_key),
+        "Accessory slot picker lists Cape: {accessory_keys:?}"
+    );
 }

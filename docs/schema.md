@@ -28,6 +28,7 @@ A schema file is TOML with these top-level keys:
 | `owner_field` | Field in this attached schema holding the owning record's numeric id (e.g. `npc_id`). Required when `attach_to` is set unless a field has the `owner` role. Must be an `int` field. |
 | `[enums.<Name>]` | Enum definition: variant name to integer value, e.g. `Shop = 6`. |
 | `[enum_flags.<Name>]` | Optional named value flags on an enum: flag name to list of variant labels, e.g. `combat = ["Passive", "Aggressive", "Reserved3"]`. See below. |
+| `[enum_attrs.<Name>.<Variant>]` | Optional per-value attributes on an enum variant: attribute name to string, integer or string-list value, e.g. `[enum_attrs.ItemType.Armor]` `equip_slot = "armor"`. See below. |
 | `[[fields]]` | Ordered array of field tables. |
 | `[groups.<Name>]` | Optional section-level `help` and `applies` condition, keyed by the `group` editor hint. Quote names with spaces (`[groups."Alternate spawn"]`). |
 | `[layouts.<format>]` | One layout per binary format name. |
@@ -71,6 +72,56 @@ combat = ["Passive", "Aggressive", "Reserved3", "Reserved4", "Reserved5"]
   top-level split keeps flags (one named set of labels) separate from
   attributes (per-value key/value hints) while both merge into one enum
   definition during parsing and write back separately in canonical TOML.
+
+## Enum attributes
+
+Enum attributes attach behaviour and editor hints to individual enum values:
+
+```toml
+[enums.ItemType]
+Weapon = 10
+Shield = 11
+Armor = 12
+
+[enum_flags.ItemType]
+equippable = ["Weapon", "Shield", "Armor"]
+
+[enum_attrs.ItemType.Armor]
+equip_slot = "armor"
+paperdoll = "armor"
+doll_field = "spec1"
+gender_field = "spec2"
+previews = ["inventory", "ground", "equipment"]
+```
+
+- Each `[enum_attrs.<Enum>.<Variant>]` table must name an enum defined in
+  `[enums]` (`unknown_enum`) and a variant of that enum
+  (`enum_attr_unknown_value`). Unknown enum/label and wrong value type errors
+  carry the TOML span (line and column) and path.
+- Values are strings, integers, or lists of strings. The app understands this
+  fixed vocabulary:
+  - `equip_slot`: the combat/simulator slot (`weapon`, `shield`, `armor`,
+    `hat`, `boots`, `gloves`, `accessory`, `belt`, `necklace`, `ring`,
+    `armlet`, `bracer`).
+  - `paperdoll`: the gendered gfx library pair holding the worn graphic
+    (`armor`, `weapon`, `shield`, `hat`, `boots`); absent means the type draws
+    no worn graphic.
+  - `doll_field`: the field holding the worn graphic id (vanilla `spec1`).
+  - `gender_field`: the field holding gender `0` = female, `1` = male
+    (vanilla `Armor`: `spec2`); absent means the picker shows the male and
+    female libraries side by side.
+  - `previews`: the item editor panes to show (`inventory`, `ground`,
+    `equipment`); absent defaults to inventory and ground, plus equipment when
+    the type has a `paperdoll`.
+- Unknown attribute names are kept in `EnumDef::attrs` and written back by
+  `Schema::to_toml()`, so they survive round trips, and produce a non-fatal
+  `SchemaWarning` (shown in project load notes) rather than an error.
+- `EnumDef::attr(label, name)`, `Schema::enum_attr(enum, label, attr)` and
+  `Schema::field_enum_attr(field, record, attr)` read them from code.
+  `Project::item_equip_slot(record)`, `Project::item_paperdoll(record)`,
+  `Project::item_gender(record)` and `Project::item_previews(record)` apply
+  the item type's attributes to a record, so renaming an item type or adding
+  a new one needs only schema data.
 
 ## Fields
 
@@ -311,6 +362,10 @@ over the level cap.
 - enum flags (`enum_flags`): a flag table naming an unknown enum
   (`unknown_enum`) and a flag label that is not a value of the enum
   (`enum_flag_unknown_value`);
+- enum attributes (`enum_attrs`): an attribute table naming an unknown enum
+  (`unknown_enum`), an unknown variant (`enum_attr_unknown_value`), a wrong
+  value type or unknown slot/paperdoll/preview value (`enum_attr_invalid_value`).
+  Unknown attribute names are warnings (`Schema::warnings`), not errors;
 - layout items bound to missing fields (`missing_field`);
 - field types or bounds an encoding cannot hold, such as an `int` with
   `max = 70000` in a `short` (`bound_exceeds_encoding`), an enum value out of
@@ -602,27 +657,31 @@ Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
 Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m48/`,
-`presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
-upgraded to the current preset source on load by
-`presets::upgrade_unmodified_schema`; a core test checks every m47 and m48
-snapshot. `Schema::to_toml()` writes a schema back as canonical, deterministic
+copies from earlier milestones (`presets/legacy/<version>/m49e/`,
+`presets/legacy/<version>/m48/`, `presets/legacy/<version>/m47/` and the
+older m46/pre-m46 snapshots) are upgraded to the current preset source on
+load by `presets::upgrade_unmodified_schema`; a core test checks every m47,
+m48 and m49e snapshot. `Schema::to_toml()` writes a schema back as canonical, deterministic
 TOML (stable key order, no comments or spans), and a core test checks that both
 presets and the worked example round-trip through it.
 
 ### Type rules in the presets
 
 - **Items:** shared fields (`name`, `graphic_id`, `type`, `special`, `weight`,
-  `size`) are always enabled. `subtype` applies to Weapon and Shield; `hp` and
-  `tp` apply to Heal and the wearables Weapon..Bracer; damage, accuracy, evade,
-  armor, return damage, stat bonuses and resistances apply to the wearables;
-  `element`/`element_damage` apply to the wearables; class and stat
-  requirements apply to the wearables; `level_requirement` applies to the
-  wearables and Teleport. `spec1`, `spec2` and `spec3` apply only to the types
-  that use them, and their cases present the type-specific meaning: Teleport
-  (`spec1` Map ref maps, `spec2` X, `spec3` Y), wearables (`spec1` doll
-  graphic), Armor (`spec2` Gender choice Female/Male in source order 0/1),
-  ExpReward (`spec1` Experience), EffectPotion (`spec1` Effect), HairDye
+  `size`) are always enabled. `[enum_flags.ItemType] equippable` lists the
+  twelve wearables Weapon..Bracer; `subtype` applies to Weapon and Shield;
+  `hp` and `tp` apply to Heal and the wearables; damage, accuracy, evade,
+  armor, return damage, stat bonuses, resistances, element/element_damage,
+  class and stat requirements apply to the wearables through
+  `flag = "equippable"`; `level_requirement` applies to the wearables and
+  Teleport. `[enum_attrs.ItemType.*]` gives each wearable its `equip_slot`;
+  Weapon, Shield, Armor, Hat and Boots add `paperdoll`, `doll_field = "spec1"`
+  and `previews = ["inventory", "ground", "equipment"]`, and Armor adds
+  `gender_field = "spec2"`. `spec1`, `spec2` and `spec3` apply only to the
+  types that use them, and their cases present the type-specific meaning:
+  Teleport (`spec1` Map ref maps, `spec2` X, `spec3` Y), wearables (`spec1`
+  doll graphic), Armor (`spec2` Gender choice Female/Male in source order
+  0/1), ExpReward (`spec1` Experience), EffectPotion (`spec1` Effect), HairDye
   (`spec1` Hair colour), Alcohol (`spec1` Drunk time), Key (`spec1` Key
   number), Transformation (`spec1` Skin), SkillBook (`spec1` Spell ref spells),
   VisualDocument (`spec1` Document) and HairTool (`spec1` Hair style). The

@@ -2677,3 +2677,323 @@ fn schema_canonical_toml_round_trips_presets_and_docs_example() {
     assert_eq!(reparsed.to_toml(), canonical);
     assert_eq!(normalized(reparsed), normalized(shops));
 }
+
+#[test]
+fn legacy_m49e_snapshots_upgrade_to_current_presets() {
+    macro_rules! legacy_snapshot {
+        ($version:literal, $table:literal) => {
+            include_str!(concat!(
+                "../../presets/legacy/",
+                $version,
+                "/m49e/",
+                $table,
+                ".toml"
+            ))
+        };
+    }
+    for &preset in super::presets::preset_names() {
+        let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
+        for (table, source) in current {
+            let old = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "talk"),
+                other => panic!("missing m49e snapshot for {other:?}"),
+            };
+            let upgraded = super::presets::upgrade_unmodified_schema(preset, table, old);
+            if old == source {
+                assert_eq!(upgraded, None, "{preset} {table} m49e equals current");
+            } else {
+                assert_eq!(
+                    upgraded.as_deref(),
+                    Some(source),
+                    "{preset} {table} m49e snapshot upgrades to the current preset"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn enum_attrs_parse_round_trip_and_warn_on_unknown_names() {
+    let source = r#"
+table = "items"
+
+[enums.ItemType]
+Weapon = 10
+Armor = 12
+
+[enum_attrs.ItemType.Armor]
+equip_slot = "armor"
+paperdoll = "armor"
+doll_field = "spec1"
+gender_field = "spec2"
+previews = ["inventory", "ground", "equipment"]
+mystery = "kept"
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "ItemType"
+default = "Armor"
+"#;
+    let schema = parse(source, &["items"]).expect("enum attrs parse");
+    assert_eq!(
+        schema.enum_attr("ItemType", "Armor", "equip_slot"),
+        Some(&EnumAttrValue::String("armor".to_owned()))
+    );
+    assert_eq!(
+        schema.enum_attr_str("ItemType", "Armor", "paperdoll"),
+        Some("armor")
+    );
+    assert_eq!(
+        schema.enum_attr_str("ItemType", "Armor", "doll_field"),
+        Some("spec1")
+    );
+    assert_eq!(
+        schema.enum_attr_str("ItemType", "Armor", "gender_field"),
+        Some("spec2")
+    );
+    assert_eq!(
+        schema.enum_attr_list("ItemType", "Armor", "previews"),
+        Some(
+            [
+                "inventory".to_owned(),
+                "ground".to_owned(),
+                "equipment".to_owned()
+            ]
+            .as_slice()
+        )
+    );
+    assert_eq!(
+        schema.enum_attr("ItemType", "Armor", "mystery"),
+        Some(&EnumAttrValue::String("kept".to_owned()))
+    );
+    assert_eq!(schema.enum_attr("ItemType", "Weapon", "equip_slot"), None);
+    assert_eq!(schema.enum_attr("Missing", "Armor", "equip_slot"), None);
+    assert_eq!(schema.warnings.len(), 1, "{:?}", schema.warnings);
+    let warning = &schema.warnings[0];
+    assert!(matches!(
+        warning.kind,
+        SchemaWarningKind::UnknownEnumAttr { .. }
+    ));
+    assert_eq!(warning.path, "enum_attrs.ItemType.Armor.mystery");
+    assert!(warning.line.is_some() && warning.column.is_some());
+
+    let canonical = schema.to_toml();
+    assert!(
+        canonical.contains("[enum_attrs.ItemType.Armor]"),
+        "{canonical}"
+    );
+    assert!(canonical.contains("equip_slot = \"armor\""), "{canonical}");
+    assert!(
+        canonical.contains("previews = [\"inventory\", \"ground\", \"equipment\"]"),
+        "{canonical}"
+    );
+    assert!(canonical.contains("mystery = \"kept\""), "{canonical}");
+    let reparsed = parse(&canonical, &["items"]).expect("canonical attrs parse");
+    assert_eq!(reparsed.to_toml(), canonical);
+    assert_eq!(reparsed.enums, schema.enums);
+    assert_eq!(reparsed.warnings.len(), 1);
+}
+
+#[test]
+fn enum_attr_validation_reports_spans_unknown_enum_label_and_types() {
+    let base = r#"
+table = "items"
+
+[enums.ItemType]
+Armor = 12
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "ItemType"
+default = "Armor"
+"#;
+
+    let unknown_enum = format!("{base}\n[enum_attrs.Missing.Armor]\nequip_slot = \"armor\"\n");
+    let errs = errors(&unknown_enum, &["items"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "unknown_enum")
+        .expect("unknown enum attr table");
+    assert_eq!(error.path, "enum_attrs.Missing");
+    assert!(error.line.is_some() && error.column.is_some(), "{error:?}");
+
+    let unknown_label = format!("{base}\n[enum_attrs.ItemType.Plate]\nequip_slot = \"armor\"\n");
+    let errs = errors(&unknown_label, &["items"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "enum_attr_unknown_value")
+        .expect("unknown enum attr label");
+    assert_eq!(error.path, "enum_attrs.ItemType.Plate");
+    assert!(error.line.is_some() && error.column.is_some(), "{error:?}");
+
+    let wrong_type = format!("{base}\n[enum_attrs.ItemType.Armor]\nequip_slot = 12\n");
+    let errs = errors(&wrong_type, &["items"]);
+    let error = errs
+        .iter()
+        .find(|error| error.kind.name() == "enum_attr_invalid_value")
+        .expect("wrong enum attr type");
+    assert_eq!(error.path, "enum_attrs.ItemType.Armor.equip_slot");
+    assert!(error.line.is_some() && error.column.is_some(), "{error:?}");
+
+    let wrong_previews = format!("{base}\n[enum_attrs.ItemType.Armor]\npreviews = \"inventory\"\n");
+    let errs = errors(&wrong_previews, &["items"]);
+    assert!(
+        errs.iter()
+            .any(|error| error.kind.name() == "enum_attr_invalid_value"
+                && error.path == "enum_attrs.ItemType.Armor.previews"),
+        "{errs:?}"
+    );
+
+    let unknown_slot = format!("{base}\n[enum_attrs.ItemType.Armor]\nequip_slot = \"cape\"\n");
+    let errs = errors(&unknown_slot, &["items"]);
+    assert!(
+        errs.iter()
+            .any(|error| error.kind.name() == "enum_attr_invalid_value"),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn preset_item_attrs_and_equippable_flag_cover_the_wearables() {
+    for preset in super::presets::preset_names() {
+        let items = super::presets::load_table(preset, "items").expect("items");
+        for label in [
+            "Weapon",
+            "Shield",
+            "Armor",
+            "Hat",
+            "Boots",
+            "Gloves",
+            "Accessory",
+            "Belt",
+            "Necklace",
+            "Ring",
+            "Armlet",
+            "Bracer",
+        ] {
+            assert!(
+                items.enum_has_flag("ItemType", label, "equippable"),
+                "{preset} {label} is equippable"
+            );
+            assert!(
+                items
+                    .enum_attr_str("ItemType", label, "equip_slot")
+                    .is_some(),
+                "{preset} {label} has equip_slot"
+            );
+        }
+        for (label, slot, paperdoll) in [
+            ("Weapon", "weapon", "weapon"),
+            ("Shield", "shield", "shield"),
+            ("Armor", "armor", "armor"),
+            ("Hat", "hat", "hat"),
+            ("Boots", "boots", "boots"),
+        ] {
+            assert_eq!(
+                items.enum_attr_str("ItemType", label, "equip_slot"),
+                Some(slot),
+                "{preset} {label}"
+            );
+            assert_eq!(
+                items.enum_attr_str("ItemType", label, "paperdoll"),
+                Some(paperdoll),
+                "{preset} {label}"
+            );
+            assert_eq!(
+                items.enum_attr_str("ItemType", label, "doll_field"),
+                Some("spec1"),
+                "{preset} {label}"
+            );
+            assert_eq!(
+                items.enum_attr_list("ItemType", label, "previews"),
+                Some(
+                    [
+                        "inventory".to_owned(),
+                        "ground".to_owned(),
+                        "equipment".to_owned()
+                    ]
+                    .as_slice()
+                ),
+                "{preset} {label}"
+            );
+        }
+        assert_eq!(
+            items.enum_attr_str("ItemType", "Armor", "gender_field"),
+            Some("spec2"),
+            "{preset} Armor gender"
+        );
+        assert_eq!(
+            items.enum_attr_str("ItemType", "Gloves", "paperdoll"),
+            None,
+            "{preset} Gloves has no worn graphic"
+        );
+    }
+}
+
+#[test]
+fn project_item_helpers_read_enum_attributes() {
+    use crate::combat::{EquipSlot, EquipSlotKind};
+    use crate::gfx_lib::SheetKind;
+    use crate::project::{Project, blank_record};
+
+    let mut project = Project::from_preset("0.3.x", "Item Attr Helpers", "0.3.x").expect("preset");
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut armor = blank_record(&schema);
+    armor.insert("type".into(), crate::record::Value::Enum("Armor".into()));
+    armor.insert("spec1".into(), crate::record::Value::Int(7));
+    armor.insert("spec2".into(), crate::record::Value::Int(1));
+    let key = crate::keys::Key::new("armor").expect("key");
+    project.insert_record("items", key.clone(), armor);
+    let armor = &project.tables["items"][&key];
+
+    assert_eq!(
+        project.item_equip_slot_kind(armor),
+        Some(EquipSlotKind::Armor)
+    );
+    assert_eq!(project.item_equip_slot(armor), Some(EquipSlot::Armor));
+    assert_eq!(project.item_paperdoll(armor), Some(SheetKind::Armor));
+    assert_eq!(project.item_doll_field(armor), Some("spec1"));
+    assert_eq!(project.item_gender_field(armor), Some("spec2"));
+    assert_eq!(project.item_doll_graphic(armor), Some(7));
+    assert_eq!(project.item_gender(armor), Some(true));
+    assert_eq!(
+        project.item_previews(armor),
+        vec![
+            PreviewPane::Inventory,
+            PreviewPane::Ground,
+            PreviewPane::Equipment
+        ]
+    );
+
+    let mut gloves = blank_record(&schema);
+    gloves.insert("type".into(), crate::record::Value::Enum("Gloves".into()));
+    let key = crate::keys::Key::new("gloves").expect("key");
+    project.insert_record("items", key.clone(), gloves);
+    let gloves = &project.tables["items"][&key];
+    assert_eq!(project.item_equip_slot(gloves), Some(EquipSlot::Gloves));
+    assert_eq!(project.item_paperdoll(gloves), None);
+    assert_eq!(project.item_gender(gloves), None);
+    assert_eq!(
+        project.item_previews(gloves),
+        vec![PreviewPane::Inventory, PreviewPane::Ground]
+    );
+}

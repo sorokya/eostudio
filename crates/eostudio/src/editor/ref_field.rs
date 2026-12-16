@@ -22,7 +22,7 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, ThumbSize, record_icon};
-use eostudio_core::combat::{ItemStats, SpellStats};
+use eostudio_core::combat::{EquipSlotKind, SpellStats};
 use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
@@ -826,7 +826,7 @@ impl RecordPicker {
         pick: FormulaPick,
         table: &str,
         spell_type: Option<i32>,
-        item_type: Option<i32>,
+        equip_slot: Option<EquipSlotKind>,
         current: Option<&Key>,
         anchor: Rect,
         filter: Option<String>,
@@ -837,7 +837,7 @@ impl RecordPicker {
             table,
             service,
             spell_type,
-            item_type,
+            equip_slot,
             npc_fightable,
         );
         let selected = current.and_then(|key| {
@@ -898,7 +898,7 @@ fn build_picker_rows(
     table: &str,
     service: Option<&ThumbService>,
     spell_type: Option<i32>,
-    item_type: Option<i32>,
+    equip_slot: Option<EquipSlotKind>,
     npc_fightable: bool,
 ) -> (Vec<PickerEntry>, Vec<PickRow>) {
     let fallback = table_icon(table);
@@ -909,8 +909,8 @@ fn build_picker_rows(
         detail: None,
     }];
     let mut rows = vec![PickRow::new("(none)")];
-    for record in table_records(project, table, spell_type, item_type, npc_fightable) {
-        let hide_detail = table == "items" && item_type.is_some();
+    for record in table_records(project, table, spell_type, equip_slot, npc_fightable) {
+        let hide_detail = table == "items" && equip_slot.is_some();
         let detail = if hide_detail {
             None
         } else {
@@ -950,7 +950,7 @@ fn table_records(
     project: &Project,
     table: &str,
     spell_type: Option<i32>,
-    item_type: Option<i32>,
+    equip_slot: Option<EquipSlotKind>,
     npc_fightable: bool,
 ) -> Vec<PickerRecord> {
     let mut out = Vec::new();
@@ -994,11 +994,11 @@ fn table_records(
                     {
                         continue;
                     }
-                    // Equipment slots list only items whose type fits that slot
-                    // (core/combat.rs EquipSlot::item_type, docs/combat.md §1.2).
+                    // Equipment selectors list only items whose schema
+                    // `equip_slot` attribute matches the chosen slot.
                     if table == "items"
-                        && let Some(wanted) = item_type
-                        && ItemStats::from_record(project, None, record).item_type != wanted
+                        && let Some(wanted) = equip_slot
+                        && project.item_equip_slot_kind(record) != Some(wanted)
                     {
                         continue;
                     }

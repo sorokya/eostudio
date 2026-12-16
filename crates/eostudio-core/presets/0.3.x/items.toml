@@ -80,6 +80,77 @@ Size2x2 = 5
 Size2x3 = 6
 Size2x4 = 7
 
+# Item type attributes from the 0.3.29K client paperdoll code:
+# K/Sys_players.cpp:542-549 selects the gendered library pairs (weapon
+# gfx017/gfx018, shield gfx019/gfx020, armor gfx013/gfx014, hat gfx015/gfx016,
+# boots gfx011/gfx012); K/Ctrl_paperdoll.cpp:103-231 draws each worn layer and
+# K/Itemvalues.cpp:181 stores the worn graphic in spec1. Only those five types
+# draw an actor layer; the other wearables occupy combat slots but have no
+# paperdoll library (K/Sys_players.cpp:542-549; docs/rendering/actors.md
+# §0.2, §2.1).
+#
+# `equip_slot` drives the combat/simulator slots (S/Packets.cpp:8486-8695);
+# `paperdoll` names the gfx library pair (absent = no worn graphic);
+# `doll_field` names the worn graphic field; `gender_field` names the field
+# holding 0 female / 1 male (K/Itemvalues.cpp:182); `previews` names the item
+# editor panes (K/Gfx_interface.cpp:2431-2496 inventory icon,
+# K/Gfx_mapitems.cpp:83,123 ground graphic, K/Sys_players.cpp:542-549 worn
+# equipment).
+[enum_flags.ItemType]
+equippable = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"]
+
+[enum_attrs.ItemType.Weapon]
+equip_slot = "weapon"
+paperdoll = "weapon"
+doll_field = "spec1"
+previews = ["inventory", "ground", "equipment"]
+
+[enum_attrs.ItemType.Shield]
+equip_slot = "shield"
+paperdoll = "shield"
+doll_field = "spec1"
+previews = ["inventory", "ground", "equipment"]
+
+[enum_attrs.ItemType.Armor]
+equip_slot = "armor"
+paperdoll = "armor"
+doll_field = "spec1"
+gender_field = "spec2"
+previews = ["inventory", "ground", "equipment"]
+
+[enum_attrs.ItemType.Hat]
+equip_slot = "hat"
+paperdoll = "hat"
+doll_field = "spec1"
+previews = ["inventory", "ground", "equipment"]
+
+[enum_attrs.ItemType.Boots]
+equip_slot = "boots"
+paperdoll = "boots"
+doll_field = "spec1"
+previews = ["inventory", "ground", "equipment"]
+
+[enum_attrs.ItemType.Gloves]
+equip_slot = "gloves"
+
+[enum_attrs.ItemType.Accessory]
+equip_slot = "accessory"
+
+[enum_attrs.ItemType.Belt]
+equip_slot = "belt"
+
+[enum_attrs.ItemType.Necklace]
+equip_slot = "necklace"
+
+[enum_attrs.ItemType.Ring]
+equip_slot = "ring"
+
+[enum_attrs.ItemType.Armlet]
+equip_slot = "armlet"
+
+[enum_attrs.ItemType.Bracer]
+equip_slot = "bracer"
+
 [groups.Stats]
 help = "Stat bonuses while the item is equipped, or HP and TP restored when a healing item is used."
 
@@ -180,7 +251,7 @@ label = "HP"
 unit = "hp"
 help = "HP restored when this item is used, up to the character's maximum HP; 0 restores no HP. Typical potions restore 50-1000."
 [[fields.cases]]
-when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+when = { field = "type", flag = "equippable" }
 label = "HP bonus"
 unit = "hp"
 help = "Maximum HP bonus added while this item is equipped; 0 means no bonus."
@@ -206,7 +277,7 @@ label = "TP"
 unit = "tp"
 help = "TP restored when this item is used, up to the character's maximum TP; 0 restores no TP."
 [[fields.cases]]
-when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+when = { field = "type", flag = "equippable" }
 label = "TP bonus"
 unit = "tp"
 help = "Maximum TP bonus added while this item is equipped; 0 means no bonus."
@@ -218,7 +289,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Minimum damage"
 group = "Stats"
 tab = "Stats"
@@ -231,7 +302,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Maximum damage"
 group = "Stats"
 tab = "Stats"
@@ -244,7 +315,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Accuracy"
 group = "Stats"
 tab = "Stats"
@@ -257,7 +328,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Evade"
 group = "Stats"
 tab = "Stats"
@@ -270,7 +341,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Armor"
 group = "Stats"
 tab = "Stats"
@@ -284,7 +355,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Return damage"
 group = "Stats"
 tab = "Stats"
@@ -298,7 +369,7 @@ min = 0
 max = 252
 default = 0
 roles = ["stats.str"]
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "STR bonus"
 group = "Bonuses"
 tab = "Stats"
@@ -312,7 +383,7 @@ min = 0
 max = 252
 default = 0
 roles = ["stats.intl"]
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "INT bonus"
 group = "Bonuses"
 tab = "Stats"
@@ -326,7 +397,7 @@ min = 0
 max = 252
 default = 0
 roles = ["stats.wis"]
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "WIS bonus"
 group = "Bonuses"
 tab = "Stats"
@@ -340,7 +411,7 @@ min = 0
 max = 252
 default = 0
 roles = ["stats.agi"]
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "AGI bonus"
 group = "Bonuses"
 tab = "Stats"
@@ -354,7 +425,7 @@ min = 0
 max = 252
 default = 0
 roles = ["stats.con"]
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "CON bonus"
 group = "Bonuses"
 tab = "Stats"
@@ -368,7 +439,7 @@ min = 0
 max = 252
 default = 0
 roles = ["stats.cha"]
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "CHA bonus"
 group = "Bonuses"
 tab = "Stats"
@@ -383,7 +454,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Light resistance"
 group = "Resistances"
 tab = "Stats"
@@ -396,7 +467,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Dark resistance"
 group = "Resistances"
 tab = "Stats"
@@ -409,7 +480,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Earth resistance"
 group = "Resistances"
 tab = "Stats"
@@ -422,7 +493,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Air resistance"
 group = "Resistances"
 tab = "Stats"
@@ -435,7 +506,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Water resistance"
 group = "Resistances"
 tab = "Stats"
@@ -448,7 +519,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Fire resistance"
 group = "Resistances"
 tab = "Stats"
@@ -476,7 +547,7 @@ label = "Map"
 ref = "maps"
 help = "Map the scroll teleports to. Use map 0 with X and Y both 0 to send the player to their home inn; any other missing map does nothing."
 [[fields.cases]]
-when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+when = { field = "type", flag = "equippable" }
 label = "Doll graphic"
 help = "Graphic number used to draw this item on the character's paperdoll while equipped; 0 draws nothing."
 [[fields.cases]]
@@ -585,7 +656,7 @@ label = "Level requirement"
 unit = "level"
 help = "Minimum character level needed to read this teleport scroll; 0 means no requirement. A lower-level character cannot use the scroll and gets it back."
 [[fields.cases]]
-when = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+when = { field = "type", flag = "equippable" }
 label = "Level requirement"
 unit = "level"
 help = "Minimum character level needed to equip this item; 0 means no requirement. A lower-level character cannot equip it."
@@ -600,7 +671,7 @@ max = 64008
 default = 0
 roles = ["ref"]
 ref = "classes"
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Class requirement"
 group = "Requirements"
 tab = "General"
@@ -617,7 +688,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "STR requirement"
 group = "Requirements"
 tab = "General"
@@ -630,7 +701,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "INT requirement"
 group = "Requirements"
 tab = "General"
@@ -643,7 +714,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "WIS requirement"
 group = "Requirements"
 tab = "General"
@@ -656,7 +727,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "AGI requirement"
 group = "Requirements"
 tab = "General"
@@ -669,7 +740,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "CON requirement"
 group = "Requirements"
 tab = "General"
@@ -682,7 +753,7 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "CHA requirement"
 group = "Requirements"
 tab = "General"
@@ -696,7 +767,7 @@ name = "element"
 type = "enum"
 enum = "Element"
 default = "None"
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Element"
 group = "Equipment"
 tab = "General"
@@ -709,7 +780,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-applies = { field = "type", values = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"] }
+applies = { field = "type", flag = "equippable" }
 label = "Element damage"
 group = "Equipment"
 tab = "General"

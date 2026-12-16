@@ -8,6 +8,7 @@
 //! calls directly into view-space [`Sprite`]s by clipping each layer to the
 //! 68x84 cell and applying the final blit's rectangle and mirror.
 
+use eostudio_core::gfx_lib::SheetKind;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{Role, Schema};
 
@@ -33,15 +34,15 @@ pub enum EquipSlot {
 }
 
 impl EquipSlot {
-    /// Maps the item-type enum variant name to an equipment slot. Other item
-    /// types are not drawn on the actor (`docs/rendering/actors.md` §0.2).
-    pub fn from_item_type(name: &str) -> Option<Self> {
-        match name {
-            "Weapon" => Some(Self::Weapon),
-            "Shield" => Some(Self::Shield),
-            "Armor" => Some(Self::Armor),
-            "Hat" => Some(Self::Hat),
-            "Boots" => Some(Self::Boots),
+    /// Maps a schema paperdoll library kind to the actor layer the renderer
+    /// draws. Callers resolve the item type's `paperdoll` attribute first.
+    pub fn from_sheet_kind(kind: SheetKind) -> Option<Self> {
+        match kind {
+            SheetKind::Weapon => Some(Self::Weapon),
+            SheetKind::Shield => Some(Self::Shield),
+            SheetKind::Armor => Some(Self::Armor),
+            SheetKind::Hat => Some(Self::Hat),
+            SheetKind::Boots => Some(Self::Boots),
             _ => None,
         }
     }
@@ -108,28 +109,21 @@ impl DollGraphic {
     }
 }
 
-/// Reads an equipment item's doll graphic through schema roles.
-///
-/// The equip slot comes from the field with the `item_type` or `equip_slot`
-/// role and the graphic from the field with the `doll_graphic` role (added to
-/// both item presets on `spec1`). Returns `None` for non-equipment item types
-/// or when the schema/record lacks those fields.
-pub fn doll_from_item(record: &Record, schema: &Schema) -> Option<DollGraphic> {
-    let slot_field = schema
+/// Reads an equipment item's doll graphic through the schema's item type
+/// attributes. The caller passes the actor slot resolved from the type's
+/// `paperdoll` attribute, and `doll_field` names the field holding the worn
+/// graphic id (vanilla `spec1`). Returns `None` when the record lacks that
+/// field or the schema does not name one.
+pub fn doll_from_item(record: &Record, schema: &Schema, slot: EquipSlot) -> Option<DollGraphic> {
+    let type_field = schema
         .fields
         .iter()
-        .find(|field| field.role(&Role::EquipSlot) || field.role(&Role::ItemType))?;
-    let slot_name = match record.get(&slot_field.name)? {
-        Value::Enum(name) => name.as_str(),
-        _ => return None,
-    };
-    let slot = EquipSlot::from_item_type(slot_name)?;
+        .find(|field| field.role(&Role::ItemType))?;
     let graphic_field = schema
-        .fields
-        .iter()
-        .find(|field| field.role(&Role::DollGraphic))?;
-    let value = match record.get(&graphic_field.name)? {
-        Value::Int(value) => *value,
+        .field_enum_attr(type_field, record, "doll_field")?
+        .as_str()?;
+    let value = match record.get(graphic_field) {
+        Some(Value::Int(value)) => *value,
         _ => return None,
     };
     Some(DollGraphic {

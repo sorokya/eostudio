@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use indexmap::IndexMap;
 
+use super::error::SchemaWarning;
 use crate::record::{Record, Value};
 
 /// Largest value an EO char (1-byte EO number) can carry.
@@ -40,6 +41,9 @@ pub struct Schema {
     pub groups: IndexMap<String, GroupHints>,
     /// Layouts keyed by file-format name (`vanilla`, `deep`, ...).
     pub layouts: IndexMap<String, Layout>,
+    /// Non-fatal parse/validation warnings (for example an unknown enum
+    /// attribute name that is preserved for round-tripping).
+    pub warnings: Vec<SchemaWarning>,
 }
 
 impl Schema {
@@ -67,6 +71,11 @@ impl Schema {
         owner: &Schema,
     ) -> Result<Self, crate::schema::SchemaErrors> {
         crate::schema::parse::parse_schema_with_owner(file, source, known_tables, Some(owner))
+    }
+
+    /// Non-fatal warnings produced while parsing this schema.
+    pub fn warnings(&self) -> &[SchemaWarning] {
+        &self.warnings
     }
 
     /// Looks up a top-level field by name.
@@ -124,6 +133,52 @@ impl Schema {
             _ => false,
         }
     }
+
+    /// Looks up an attribute on one enum value (`[enum_attrs.<Enum>.<Label>]`).
+    pub fn enum_attr(&self, enum_name: &str, label: &str, attr: &str) -> Option<&EnumAttrValue> {
+        self.enums
+            .get(enum_name)
+            .and_then(|definition| definition.attr(label, attr))
+    }
+
+    /// Looks up a string enum value attribute.
+    pub fn enum_attr_str(&self, enum_name: &str, label: &str, attr: &str) -> Option<&str> {
+        self.enum_attr(enum_name, label, attr)
+            .and_then(EnumAttrValue::as_str)
+    }
+
+    /// Looks up an integer enum value attribute.
+    pub fn enum_attr_int(&self, enum_name: &str, label: &str, attr: &str) -> Option<i64> {
+        self.enum_attr(enum_name, label, attr)
+            .and_then(EnumAttrValue::as_int)
+    }
+
+    /// Looks up a list-of-strings enum value attribute.
+    pub fn enum_attr_list(&self, enum_name: &str, label: &str, attr: &str) -> Option<&[String]> {
+        self.enum_attr(enum_name, label, attr)
+            .and_then(EnumAttrValue::as_list)
+    }
+
+    /// Looks up an enum value attribute for a field's current value in a
+    /// record. An integer value is resolved through the field's enum.
+    pub fn field_enum_attr(
+        &self,
+        field: &Field,
+        record: &Record,
+        attr: &str,
+    ) -> Option<&EnumAttrValue> {
+        let FieldType::Enum { name } = &field.ty else {
+            return None;
+        };
+        let label = match record.get(&field.name)? {
+            Value::Enum(label) => label.as_str(),
+            Value::Int(value) => self
+                .enum_def(name)
+                .and_then(|definition| definition.variant(*value))?,
+            _ => return None,
+        };
+        self.enum_attr(name, label, attr)
+    }
 }
 
 /// An attached table stored inside records of the owning table.
@@ -148,6 +203,106 @@ pub struct EnumDef {
     pub values: IndexMap<String, i64>,
     /// Named flags: flag name to member variant labels, in declaration order.
     pub flags: IndexMap<String, Vec<String>>,
+    /// Per-variant attributes: variant label to attribute name/value, in
+    /// declaration order (`[enum_attrs.<Enum>.<Label>]`).
+    pub attrs: IndexMap<String, IndexMap<String, EnumAttrValue>>,
+}
+
+/// One value in an enum value attribute table (a string, an integer, or a
+/// list of strings such as `previews`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnumAttrValue {
+    String(String),
+    Int(i64),
+    List(Vec<String>),
+}
+
+impl EnumAttrValue {
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_list(&self) -> Option<&[String]> {
+        match self {
+            Self::List(values) => Some(values),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for EnumAttrValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::String(value) => f.write_str(value),
+            Self::Int(value) => write!(f, "{value}"),
+            Self::List(values) => f.write_str(&values.join(", ")),
+        }
+    }
+}
+
+/// The fixed vocabulary of enum value attribute names the app understands.
+pub const ENUM_ATTR_NAMES: &[&str] = &[
+    "equip_slot",
+    "paperdoll",
+    "doll_field",
+    "gender_field",
+    "previews",
+];
+/// Accepted values of the `equip_slot` enum attribute.
+pub const EQUIP_SLOT_ATTR_VALUES: &[&str] = &[
+    "weapon",
+    "shield",
+    "armor",
+    "hat",
+    "boots",
+    "gloves",
+    "accessory",
+    "belt",
+    "necklace",
+    "ring",
+    "armlet",
+    "bracer",
+];
+/// Accepted values of the `paperdoll` enum attribute.
+pub const PAPERDOLL_ATTR_VALUES: &[&str] = &["armor", "weapon", "shield", "hat", "boots"];
+/// Accepted values of the `previews` enum attribute.
+pub const PREVIEW_ATTR_VALUES: &[&str] = &["inventory", "ground", "equipment"];
+
+/// A preview pane an item record editor can show (`previews` enum attribute).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PreviewPane {
+    Inventory,
+    Ground,
+    Equipment,
+}
+
+impl PreviewPane {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "inventory" => Some(Self::Inventory),
+            "ground" => Some(Self::Ground),
+            "equipment" => Some(Self::Equipment),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Inventory => "inventory",
+            Self::Ground => "ground",
+            Self::Equipment => "equipment",
+        }
+    }
 }
 
 impl EnumDef {
@@ -173,6 +328,16 @@ impl EnumDef {
         self.flags
             .get(flag)
             .is_some_and(|labels| labels.iter().any(|member| member == label))
+    }
+
+    /// Returns one attribute of a variant, if present.
+    pub fn attr(&self, label: &str, name: &str) -> Option<&EnumAttrValue> {
+        self.attrs.get(label).and_then(|attrs| attrs.get(name))
+    }
+
+    /// Returns all attributes of a variant in declaration order.
+    pub fn variant_attrs(&self, label: &str) -> Option<&IndexMap<String, EnumAttrValue>> {
+        self.attrs.get(label)
     }
 }
 

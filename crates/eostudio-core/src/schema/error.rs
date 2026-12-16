@@ -37,6 +37,41 @@ impl std::error::Error for SchemaError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaErrors(pub Vec<SchemaError>);
 
+/// A non-fatal schema warning with its source location and path when available.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaWarning {
+    pub file: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub path: String,
+    pub kind: SchemaWarningKind,
+}
+
+impl fmt::Display for SchemaWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.file)?;
+        if let (Some(line), Some(column)) = (self.line, self.column) {
+            write!(f, ":{line}:{column}")?;
+        }
+        write!(f, ": warning: {}", self.kind)?;
+        if !self.path.is_empty() {
+            write!(f, " (at {})", self.path)?;
+        }
+        Ok(())
+    }
+}
+
+/// The specific non-fatal schema warning.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SchemaWarningKind {
+    #[error("unknown enum attribute `{attr}` on `{enum_name}.{value}` is kept but ignored")]
+    UnknownEnumAttr {
+        enum_name: String,
+        value: String,
+        attr: String,
+    },
+}
+
 impl SchemaErrors {
     pub fn errors(&self) -> &[SchemaError] {
         &self.0
@@ -220,6 +255,15 @@ pub enum SchemaErrorKind {
         flag: String,
         value: String,
     },
+    #[error("enum `{enum_name}` has no value `{value}`")]
+    EnumAttrUnknownValue { enum_name: String, value: String },
+    #[error("invalid enum attribute `{enum_name}.{value}.{attr}`: {message}")]
+    EnumAttrInvalidValue {
+        enum_name: String,
+        value: String,
+        attr: String,
+        message: String,
+    },
 }
 
 impl SchemaErrorKind {
@@ -264,6 +308,8 @@ impl SchemaErrorKind {
             Self::ConditionFlagNotEnum { .. } => "condition_flag_not_enum",
             Self::ConditionFlagUnknown { .. } => "condition_flag_unknown",
             Self::EnumFlagUnknownValue { .. } => "enum_flag_unknown_value",
+            Self::EnumAttrUnknownValue { .. } => "enum_attr_unknown_value",
+            Self::EnumAttrInvalidValue { .. } => "enum_attr_invalid_value",
         }
     }
 }

@@ -114,11 +114,11 @@ impl SimState {
     /// last-used or mid-level NPC.
     pub fn defaults_for_project(project: &Project) -> Self {
         let attacker_class = first_record_key(project, "classes", |_, _| true);
-        let weapon = first_record_key(project, "items", |_, record| {
-            ItemStats::from_record(project, None, record).item_type == 10
+        let weapon = first_record_key(project, "items", |project, record| {
+            project.item_equip_slot(record) == Some(EquipSlot::Weapon)
         });
-        let armor = first_record_key(project, "items", |_, record| {
-            ItemStats::from_record(project, None, record).item_type == 12
+        let armor = first_record_key(project, "items", |project, record| {
+            project.item_equip_slot(record) == Some(EquipSlot::Armor)
         });
         let mut equipment = BTreeMap::new();
         equipment.insert(EquipSlot::Weapon, weapon);
@@ -319,15 +319,6 @@ const SLOT_ORDER: [EquipSlot; 15] = [
     EquipSlot::Bracer1,
     EquipSlot::Bracer2,
 ];
-
-/// Maps an item record's item type to the equipment slot the simulator uses
-/// initially (10..=21; duplicate slots use the first one).
-pub fn slot_for_item_type(item_type: i32) -> Option<EquipSlot> {
-    EquipSlot::ALL
-        .iter()
-        .copied()
-        .find(|slot| slot.item_type() == item_type)
-}
 
 pub fn slot_caption(slot: EquipSlot) -> &'static str {
     match slot {
@@ -1739,11 +1730,12 @@ impl App {
             FormulaPick::Spell => Some(1),
             _ => None,
         };
-        // Equipment selectors list only items whose type fits the slot.
-        let item_type = match pick {
-            FormulaPick::Weapon => Some(EquipSlot::Weapon.item_type()),
-            FormulaPick::Armor => Some(EquipSlot::Armor.item_type()),
-            FormulaPick::Slot(slot) => Some(slot.item_type()),
+        // Equipment selectors list only items whose schema `equip_slot`
+        // attribute fits the slot.
+        let equip_slot = match pick {
+            FormulaPick::Weapon => Some(EquipSlot::Weapon.kind()),
+            FormulaPick::Armor => Some(EquipSlot::Armor.kind()),
+            FormulaPick::Slot(slot) => Some(slot.kind()),
             FormulaPick::Class | FormulaPick::Defender | FormulaPick::Spell => None,
         };
         let Some(rect) = ui.widget_rect(button) else {
@@ -1763,7 +1755,7 @@ impl App {
             pick,
             table,
             spell_type,
-            item_type,
+            equip_slot,
             current.as_ref(),
             anchor,
             None,
