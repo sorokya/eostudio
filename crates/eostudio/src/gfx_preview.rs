@@ -117,6 +117,17 @@ pub fn bitmap_thumbnail(
     })
 }
 
+/// Whether a keyed thumbnail has at least one opaque pixel (an all-black
+/// source on a keyed library becomes fully transparent and counts as blank).
+pub fn image_has_visible_pixels(image: &Image) -> bool {
+    image
+        .rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] != 0)
+}
+
 /// Number of character-body skins in the project's `gfx008` `StandSheet`
 /// (resource 101): rows = bitmap height / 58 (`docs/rendering/actors.md`
 /// §2.2). Falls back to the 0.3.29K maximum when the bitmap is unavailable.

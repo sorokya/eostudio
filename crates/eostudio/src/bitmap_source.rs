@@ -812,7 +812,18 @@ mod tests {
         assert_eq!(source.cached_len(), 2);
         assert_eq!(source.generation(), generation + 1);
         source.prefetch([BitmapRef::new(23, 101), BitmapRef::new(23, 102)]);
-        assert_eq!(source.pending_len(), 1);
+        // 101 is already cached so prefetch only schedules 102. A worker may
+        // finish it before this line, so wait for the pending set to drain and
+        // then assert the failed decode was cached too.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while source.pending_len() != 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "prefetched bitmap did not finish decoding"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(source.cached_len(), 3);
     }
 
     #[test]

@@ -15561,3 +15561,258 @@ fn w2_scroll_top(h: &mut Harness<App>, doc: &DocKey) {
         let _ = h.render();
     }
 }
+
+// ---------------------------------------------------------------------------
+// M4.7 W4: ref links without raw ids, deterministic bitmap test
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w4_ref_links: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_w4_ref_links: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-w4-refs");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let inn_key = u1_find_inn_with_map(&initial_project).expect("an inn with a spawn map");
+    let (master_key, master_row) = u1_find_skill_master(&initial_project)
+        .or_else(|| {
+            m47_v1_sorted_keys(&initial_project, "skill_masters")
+                .into_iter()
+                .next()
+                .map(|key| (key, 0))
+        })
+        .expect("a skill master");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+        let _ = h.render();
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+
+    // Inn spawn map ref link: icon + map name only, no "#id" suffix; the raw
+    // id is in the link tooltip and the legacy id label stays hidden.
+    let inn_doc = m47_v1_open_record(&mut h, "inns", &inn_key);
+    let spawn_ref = ref_field_binding(h.app(), &inn_doc, &FieldPath::new("spawn_map"));
+    let spawn_map = match project
+        .tables
+        .get("inns")
+        .and_then(|inns| inns.get(&inn_key))
+        .and_then(|record| record.get("spawn_map"))
+    {
+        Some(Value::Ref(RefValue::Key(key))) => key.clone(),
+        other => panic!("inn spawn_map ref: {other:?}"),
+    };
+    let map_name = project
+        .maps
+        .get(&spawn_map)
+        .map(|map| map.header.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| spawn_map.as_str().to_owned());
+    let map_id = project
+        .lock
+        .table("maps")
+        .and_then(|lock| lock.id_of(&spawn_map))
+        .expect("spawn map has a locked id");
+    assert!(
+        h.ui()[spawn_ref.link].is_visible(),
+        "spawn map link visible"
+    );
+    assert_eq!(h.ui()[spawn_ref.link].caption(), map_name);
+    assert!(
+        !h.ui()[spawn_ref.link].caption().contains('#'),
+        "ref link caption has no raw id: {:?}",
+        h.ui()[spawn_ref.link].caption()
+    );
+    assert!(
+        !h.ui()[spawn_ref.id].is_visible(),
+        "the dimmed raw id label is hidden"
+    );
+    let hint = h.ui()[spawn_ref.link].hint_text().to_owned();
+    assert!(
+        hint.contains(&format!("#{map_id}")),
+        "link tooltip carries the raw id #{map_id}: {hint:?}"
+    );
+    let link_rect = h.widget_rect(spawn_ref.link).expect("link rect");
+    let caption_width = h.ui().text_size(map_name.as_str(), false).width;
+    assert!(
+        link_rect.width >= 16 + 4 + caption_width,
+        "link has room for icon, gap and caption without overlap: {link_rect:?}, caption {caption_width}px"
+    );
+
+    // Skill master detail spell ref: caption "Heal Self" (no " #1"), id in tooltip.
+    drop(inn_doc);
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    let master_doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: master_doc.clone(),
+        path: FieldPath::new("skills"),
+        row: master_row,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    let skill_path = FieldPath::new(format!("skills[{master_row}].skill_id"));
+    let skill_ref = ref_field_binding(h.app(), &master_doc, &skill_path);
+    let skill_key = match edit::value_at(
+        &project,
+        &RecordRef::new("skill_masters", master_key.clone()),
+        &skill_path,
+    ) {
+        Ok(Value::Ref(RefValue::Key(key))) => key,
+        other => panic!("skill master skill_id ref: {other:?}"),
+    };
+    let skill_id = project
+        .lock
+        .table("spells")
+        .and_then(|lock| lock.id_of(&skill_key))
+        .expect("skill spell has a locked id");
+    let skill_caption = h.ui()[skill_ref.link].caption().to_owned();
+    assert!(
+        !skill_caption.contains('#'),
+        "skill master detail caption has no raw id: {skill_caption:?}"
+    );
+    assert!(!h.ui()[skill_ref.id].is_visible());
+    let skill_hint = h.ui()[skill_ref.link].hint_text().to_owned();
+    assert!(
+        skill_hint.contains(&format!("#{skill_id}")),
+        "skill ref tooltip carries the raw id #{skill_id}: {skill_hint:?}"
+    );
+
+    // All visible ref links in both editors keep names free of '#'.
+    for (doc, label) in [(&master_doc, "skill master")] {
+        let editor = w2_editor(&h, doc);
+        for (path, binding) in &editor.fields {
+            if let FieldBinding::Ref { field } = binding
+                && h.ui()[field.link].is_visible()
+            {
+                assert!(
+                    !h.ui()[field.link].caption().contains('#'),
+                    "{label} ref {} caption has raw id: {:?}",
+                    path.as_str(),
+                    h.ui()[field.link].caption()
+                );
+                assert!(!h.ui()[field.id].is_visible());
+            }
+        }
+    }
+}
+
+#[test]
+fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
+    let _guard = lock();
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m47_w4_ancient_wraith: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m47_w4_ancient_wraith: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m47-w4-wraith");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let wraith_key =
+        m46_npc_with_graphic(&initial_project, 171).expect("Ancient Wraith graphic 171");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+        let _ = h.render();
+    }
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let doc = m47_v1_open_record(&mut h, "npcs", &wraith_key);
+    let _ = h.render();
+    let _ = h.render();
+
+    // Stand frame is faithfully blank: the gfx021 sprite is all black and keyed out.
+    let viewport = {
+        let editor = w2_editor(&h, &doc);
+        let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
+            panic!("NPC preview");
+        };
+        assert_eq!(preview.state.borrow().graphic, 171);
+        preview.viewport
+    };
+    let visible_npc_pixels = |h: &mut Harness<App>,
+                              viewport: bevel::Handle<
+        bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>,
+    >| {
+        let scene = h.ui()[viewport].renderer().scene();
+        let mut visible = 0usize;
+        for sprite in scene.sprites.iter().filter(|sprite| sprite.src.gfx == 21) {
+            if let Some(image) = source.pixels(sprite.src) {
+                visible += image
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+                    .count();
+            }
+        }
+        visible
+    };
+    assert_eq!(
+        visible_npc_pixels(&mut h, viewport),
+        0,
+        "Ancient Wraith stand frame is intentionally blank"
+    );
+
+    // Action = Attack draws its visible attack frames (base + 12..), not blank.
+    h.send(Msg::Preview(PreviewMsg::NpcAction {
+        doc: doc.clone(),
+        action: eostudio_render::NpcAction::Attack,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        visible_npc_pixels(&mut h, viewport) > 0,
+        "Ancient Wraith attack preview draws visible art"
+    );
+    let attack_scene = h.ui()[viewport].renderer().scene().clone();
+    assert!(
+        attack_scene
+            .sprites
+            .iter()
+            .any(|sprite| sprite.src.gfx == 21 && (6913..=6918).contains(&sprite.src.id)),
+        "attack preview uses an attack-frame gfx021 resource: {:?}",
+        attack_scene
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src.gfx == 21)
+            .map(|sprite| sprite.src.id)
+            .collect::<Vec<_>>()
+    );
+
+    // The inline graphic thumbnail falls back to the first non-blank frame of
+    // the same NPC instead of showing an empty transparent button image.
+    let editor = w2_editor(&h, &doc);
+    let gfx = editor
+        .gfx_fields
+        .get(&FieldPath::new("graphic_id"))
+        .expect("NPC graphic field");
+    let thumbnail = crate::editor::record::graphic_field_thumbnail(&source, &gfx.gfx_file, 171)
+        .expect("Ancient Wraith fallback thumbnail");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&thumbnail),
+        "fallback thumbnail has visible opaque pixels"
+    );
+}
