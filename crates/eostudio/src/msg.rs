@@ -221,6 +221,8 @@ pub enum GfxMsg {
     PathChanged(String),
     /// A resource-action dialog closed.
     PathResult(ModalResult),
+    /// Open a map document centred on (and selecting) a map graphic tile.
+    OpenMapTile { map: Key, tile: (i32, i32) },
 }
 
 impl GfxMsg {
@@ -246,7 +248,8 @@ impl GfxMsg {
             | Self::PickerActivate(_)
             | Self::PickerResult(_)
             | Self::PathChanged(_)
-            | Self::PathResult(_) => None,
+            | Self::PathResult(_)
+            | Self::OpenMapTile { .. } => None,
         }
     }
 }

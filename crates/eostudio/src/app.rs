@@ -12,6 +12,7 @@ use bevel::{
     ScrollBox, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
+use eostudio_core::gfx_usage::MapUsageCache;
 use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
@@ -125,6 +126,8 @@ pub struct App {
     /// Debounce timer for simulator re-runs after editor field edits.
     pub(crate) sim_timer: Option<TimerId>,
     pub(crate) pending_sim_docs: Vec<DocKey>,
+    /// Map graphic usage index, invalidated lazily by `Project::revision`.
+    pub(crate) gfx_usage_cache: MapUsageCache,
 }
 
 impl Application for App {
@@ -200,6 +203,7 @@ impl Application for App {
             sim_session: SimState::default(),
             sim_timer: None,
             pending_sim_docs: Vec::new(),
+            gfx_usage_cache: MapUsageCache::new(),
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -683,6 +687,7 @@ impl App {
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
         self.sim_session = SimState::formula_defaults(&open.project);
+        self.gfx_usage_cache = MapUsageCache::new();
         self.open = Some(open);
         self.bitmaps = Some(AppBitmapSource::new(Arc::new(NativeFs), path.clone()));
         // The notes are taken after the new project is installed, and via the
@@ -779,6 +784,7 @@ impl App {
         self.pending_load = None;
         self.discard_documents(ui);
         self.ref_project_closed(ui);
+        self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
         self.bitmaps = None;
         self.tree_project_closed(ui);
@@ -867,7 +873,15 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                gfx_doc::build_gfx_document(ui, self.dock, &file, &open.project, source)
+                gfx_doc::build_gfx_document(
+                    ui,
+                    self.dock,
+                    &file,
+                    &open.project,
+                    source,
+                    self.ref_ui.service(),
+                    &mut self.gfx_usage_cache,
+                )
             };
             let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
             let mut document = Document::new(key.clone(), panel, None, None, None);
