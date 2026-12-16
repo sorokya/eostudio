@@ -1,5 +1,6 @@
 //! Unit tests and real-data contact sheets for R4 (`docs/rendering/effects.md`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -828,9 +829,37 @@ fn write_contact_sheet(path: &str, image: &Rgba8) {
 }
 
 fn sample_ground_tile(source: &ProjectBitmapSource) -> Option<BitmapRef> {
-    let mut ids = source.project().gfx_ids("gfx003");
-    ids.sort_unstable();
-    for id in ids {
+    // Pick a real ground tile: the most common non-zero graphic in the ground
+    // layer of all project maps. The stored map graphic `g` is gfx003 resource
+    // `g + 100` (`docs/rendering/map.md` §3.1). Never use the pillow
+    // (resource 100), which the client only draws under items in locker, chest
+    // and trade views.
+    let project = source.project();
+    let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
+    for map in project.maps.values() {
+        let Some(layer) = map.graphic_layers.first() else {
+            continue;
+        };
+        for row in &layer.rows {
+            for tile in &row.tiles {
+                if tile.graphic > 0 {
+                    *counts.entry(tile.graphic).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let mut candidates: Vec<(i32, usize)> = counts.into_iter().collect();
+    candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    for (graphic, _) in candidates {
+        let Some(id) = u32::try_from(graphic)
+            .ok()
+            .and_then(|graphic| graphic.checked_add(100))
+        else {
+            continue;
+        };
+        if id == 100 {
+            continue;
+        }
         let reference = BitmapRef::new(3, id);
         if source.size(reference) != Some((64, 32)) {
             continue;

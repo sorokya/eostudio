@@ -303,6 +303,31 @@ pub enum EditorMsg {
     OpenRef { doc: DocKey, path: FieldPath },
     /// Open the source record of a "Used by" row.
     OpenSource { source: Source },
+    /// A grid cell selection moved; nested grids under `path` follow `row`.
+    GridSelected {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+    },
+    /// Add a row to a list nested inside an outer list row.
+    NestedAddRow {
+        doc: DocKey,
+        outer_path: FieldPath,
+        field_name: String,
+    },
+    /// Remove the selected row of a nested list.
+    NestedRemoveRow {
+        doc: DocKey,
+        outer_path: FieldPath,
+        field_name: String,
+    },
+    /// Move the selected row of a nested list.
+    NestedMoveRow {
+        doc: DocKey,
+        outer_path: FieldPath,
+        field_name: String,
+        delta: i32,
+    },
 }
 
 /// Project tree events: filter edits, lazy expansion, opening and thumbnails.

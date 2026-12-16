@@ -11,7 +11,8 @@ pub mod value;
 pub use refs::{RefError, ids_to_refs, refs_to_ids};
 pub use toml::{
     RecordTomlError, RecordTomlErrorKind, RecordTomlWarning, default_record, owner_field_name,
-    record_from_toml, record_from_toml_with_owner, record_from_toml_with_owner_and_warnings,
-    record_from_toml_with_warnings, record_to_toml,
+    record_from_toml, record_from_toml_table, record_from_toml_with_owner,
+    record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
+    record_to_toml_table,
 };
 pub use value::{Record, RefValue, Value};

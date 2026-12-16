@@ -30,7 +30,7 @@ pub enum ManifestError {
 }
 
 /// Metadata carried for one exported binary pub file (including split parts).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct BinaryFileMeta {
     /// The header's checksum/signature values in layout order.
     pub checksums: Vec<i64>,
@@ -41,6 +41,10 @@ pub struct BinaryFileMeta {
     /// Record key order when it differs from ascending locked id order.
     /// Attached files store the owning record's key per record.
     pub order: Option<Vec<Key>>,
+    /// The trailing `eof` export record dropped on import, stored as raw
+    /// decoded field values in the manifest. It is never a project record,
+    /// key or id-lock entry, but export writes it back byte-identically.
+    pub eof: Option<toml::Table>,
 }
 
 /// The `eostudio.toml` manifest.
@@ -101,6 +105,7 @@ impl Manifest {
                         version: meta.version,
                         content_hash: meta.content_hash,
                         order: meta.order,
+                        eof: meta.eof,
                     },
                 )
             })
@@ -171,8 +176,65 @@ impl Manifest {
                 }
                 out.push_str("]\n");
             }
+            if let Some(eof) = &meta.eof {
+                out.push('\n');
+                out.push_str("[files.");
+                out.push_str(&emit_key(path));
+                out.push_str(".eof]\n");
+                emit_toml_table(&mut out, eof);
+            }
         }
         out
+    }
+}
+
+fn emit_toml_table(out: &mut String, table: &toml::Table) {
+    let mut keys: Vec<&String> = table.keys().collect();
+    keys.sort();
+    for key in keys {
+        out.push_str(&crate::record::toml::emit_key(key));
+        out.push_str(" = ");
+        if let Some(value) = table.get(key) {
+            emit_toml_value(out, value);
+        }
+        out.push('\n');
+    }
+}
+
+fn emit_toml_value(out: &mut String, value: &toml::Value) {
+    use crate::record::toml::emit_string;
+    match value {
+        toml::Value::String(text) => emit_string(out, text),
+        toml::Value::Integer(number) => out.push_str(&number.to_string()),
+        toml::Value::Float(number) => out.push_str(&number.to_string()),
+        toml::Value::Boolean(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        toml::Value::Datetime(datetime) => out.push_str(&datetime.to_string()),
+        toml::Value::Array(values) => {
+            out.push('[');
+            for (index, item) in values.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                emit_toml_value(out, item);
+            }
+            out.push(']');
+        }
+        toml::Value::Table(table) => {
+            out.push_str("{ ");
+            let mut keys: Vec<&String> = table.keys().collect();
+            keys.sort();
+            for (index, key) in keys.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&crate::record::toml::emit_key(key));
+                out.push_str(" = ");
+                if let Some(item) = table.get(*key) {
+                    emit_toml_value(out, item);
+                }
+            }
+            out.push_str(" }");
+        }
     }
 }
 
@@ -199,6 +261,8 @@ struct RawFileMeta {
     content_hash: String,
     #[serde(default)]
     order: Option<Vec<Key>>,
+    #[serde(default)]
+    eof: Option<toml::Table>,
 }
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -255,6 +319,7 @@ mod tests {
                     "wooden_sword".parse().unwrap(),
                     "iron_sword".parse().unwrap(),
                 ]),
+                eof: None,
             },
         );
         manifest.files.insert(
@@ -264,6 +329,7 @@ mod tests {
                 version: None,
                 content_hash: hash_bytes(b"shops"),
                 order: None,
+                eof: None,
             },
         );
         let text = manifest.to_toml();

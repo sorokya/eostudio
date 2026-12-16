@@ -44,6 +44,71 @@ fn fresh_project_round_trips_through_memory_fs_and_second_save_writes_nothing() 
 }
 
 #[test]
+fn loading_legacy_eof_record_drops_it_and_preserves_manifest_metadata() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Legacy Eof", "0.3.x").unwrap();
+    let schema = project.schema("items").unwrap().clone();
+    let mut sword = blank_record(&schema);
+    sword.insert("name".into(), Value::Str("Sword".into()));
+    project.insert_record("items", key("sword"), sword);
+    project
+        .lock
+        .insert_if_missing("items", key("sword"), 1)
+        .unwrap();
+    let mut eof = blank_record(&schema);
+    eof.insert("name".into(), Value::Str("eof".into()));
+    eof.insert("graphic_id".into(), Value::Int(7));
+    project.insert_record("items", key("eof"), eof);
+    project
+        .lock
+        .insert_if_missing("items", key("eof"), 2)
+        .unwrap();
+    project.manifest.files.insert(
+        "pub/dat001.eif".into(),
+        BinaryFileMeta {
+            checksums: vec![3, 4],
+            version: Some(1),
+            content_hash: hash_bytes(b"legacy"),
+            order: None,
+            eof: None,
+        },
+    );
+    project.mark_manifest_dirty();
+    project.mark_lock_dirty();
+    project.save(&fs, "legacy").unwrap();
+    assert!(fs.exists("legacy/items/eof.toml").unwrap());
+
+    let mut loaded = Project::load(&fs, "legacy").unwrap();
+    assert!(loaded.tables["items"].get(&key("eof")).is_none());
+    assert_eq!(loaded.tables["items"].len(), 1);
+    assert!(
+        loaded
+            .lock
+            .table("items")
+            .is_none_or(|entry| entry.id_of(&key("eof")).is_none())
+    );
+    let eof_meta = loaded.manifest.files["pub/dat001.eif"]
+        .eof
+        .as_ref()
+        .expect("legacy eof moves into manifest metadata");
+    assert_eq!(
+        eof_meta.get("graphic_id").and_then(toml::Value::as_integer),
+        Some(7)
+    );
+    assert_eq!(loaded.load_notes.len(), 1);
+    assert!(loaded.is_dirty(), "migration marks cleanup files dirty");
+
+    loaded.save(&fs, "legacy").unwrap();
+    assert!(!fs.exists("legacy/items/eof.toml").unwrap());
+    let again = Project::load(&fs, "legacy").unwrap();
+    assert!(
+        again.load_notes.is_empty(),
+        "the Output note is one-time after the migration is saved"
+    );
+    assert_eq!(again.tables["items"].len(), 1);
+}
+
+#[test]
 fn save_writes_only_the_dirty_record_and_deletes_removed_files() {
     let fs = MemoryFs::new();
     let mut project = Project::from_preset("0.3.x", "Dirty", "0.3.x").unwrap();
@@ -119,6 +184,7 @@ fn manifest_round_trips_with_binary_header_metadata() {
             version: Some(1),
             content_hash: hash_bytes(b"abc"),
             order: Some(vec![key("iron_sword"), key("wooden_sword")]),
+            eof: None,
         },
     );
     let text = project.manifest.to_toml();

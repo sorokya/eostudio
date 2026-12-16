@@ -23,7 +23,10 @@ use eostudio_core::map::ProjectMap;
 use eostudio_core::project::{
     BinaryFileMeta, Project, QuestDialect, QuestSource, content_hash, derive_checksum,
 };
-use eostudio_core::record::{Record, RefValue, Value, default_record, ids_to_refs, refs_to_ids};
+use eostudio_core::record::{
+    Record, RefValue, Value, default_record, ids_to_refs, record_from_toml_table,
+    record_to_toml_table, refs_to_ids,
+};
 use eostudio_core::schema::presets;
 use eostudio_core::schema::{Field, FieldType, HeaderRole, Role, ScalarEncoding, Schema};
 use eostudio_core::text::{decode_cp1252, encode_cp1252};
@@ -279,6 +282,9 @@ struct RawPart {
     path: String,
     header: Header,
     records: Vec<Record>,
+    /// Content hash of the original decoded records, including any trailing
+    /// `eof` record that import drops from `records`.
+    content_hash: String,
 }
 
 fn bodies_hash(schema: &Schema, records: &[Record]) -> Result<String, CodecError> {
@@ -312,6 +318,24 @@ fn record_name(record: &Record) -> &str {
     match record.get("name") {
         Some(Value::Str(name)) => name.as_str(),
         _ => "",
+    }
+}
+
+/// Whether this table's Vanilla pub files end with an `eof` export record.
+pub fn is_eof_pub_table(table: &str) -> bool {
+    split_format(table).is_some()
+}
+
+/// Drops the final record when its name is exactly `eof`, returning its raw
+/// fields as a TOML table. Only a trailing, exact `eof` record is removed.
+pub fn drop_trailing_eof(records: &mut Vec<Record>) -> Option<toml::Table> {
+    if records
+        .last()
+        .is_some_and(|record| record_name(record) == "eof")
+    {
+        records.pop().map(|record| record_to_toml_table(&record))
+    } else {
+        None
     }
 }
 
@@ -351,6 +375,11 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                         source,
                     }
                 })?;
+            let content_hash =
+                bodies_hash(schema, &records).map_err(|source| VanillaError::Codec {
+                    path: path.clone(),
+                    source,
+                })?;
             // Validate the part size of split tables for diagnostics.
             let part_number = part.unwrap_or(1);
             pub_parts.entry(table).or_default().push((
@@ -359,6 +388,7 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                     path,
                     header,
                     records,
+                    content_hash,
                 },
             ));
         } else if let Some((id, _stem)) = classify_map(&path) {
@@ -391,6 +421,21 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
             continue;
         };
         parts.sort_by_key(|(part, _)| *part);
+        // The trailing `eof` record is an export artifact, not data:
+        // etheos eodata.cpp:121-124, 219-222, 322-325, 403-406 pops the last
+        // record when its name is `eof`; reoserv appends it on save
+        // (reoserv src/utils/load_item_file.rs:80-85 and the NPC/spell/class
+        // loaders). Drop it only when it is the final record and named exactly
+        // `eof`, keeping its fields in the manifest pub metadata.
+        let mut eof_meta: Option<toml::Table> = None;
+        if split_format(&table).is_some()
+            && let Some((_, last)) = parts.last_mut()
+            && let Some(last_record) = last.records.last()
+            && record_name(last_record) == "eof"
+            && let Some(record) = last.records.pop()
+        {
+            eof_meta = Some(record_to_toml_table(&record));
+        }
         let mut combined = Vec::new();
         for (_, part) in &parts {
             combined.extend(part.records.iter().cloned());
@@ -458,12 +503,9 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
         }
         // Re-split the combined key list across the source part record counts.
         let mut key_offset = 0usize;
-        for (_, part) in &parts {
-            let hash =
-                bodies_hash(schema, &part.records).map_err(|source| VanillaError::Codec {
-                    path: part.path.clone(),
-                    source,
-                })?;
+        let part_count = parts.len();
+        for (part_index, (_, part)) in parts.iter().enumerate() {
+            let hash = part.content_hash.clone();
             let part_keys = source_keys[key_offset..key_offset + part.records.len()].to_vec();
             let order = if id_field.is_some() {
                 let mut id_order: Vec<Key> = source_keys
@@ -496,6 +538,11 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                     version: part.header.version,
                     content_hash: hash,
                     order,
+                    eof: if part_index + 1 == part_count {
+                        eof_meta.clone()
+                    } else {
+                        None
+                    },
                 },
             );
             key_offset += part.records.len();
@@ -640,11 +687,7 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
         // Manifest metadata with minimal order override.
         let mut key_offset = 0usize;
         for (_, part) in &parts {
-            let hash =
-                bodies_hash(schema, &part.records).map_err(|source| VanillaError::Codec {
-                    path: part.path.clone(),
-                    source,
-                })?;
+            let hash = part.content_hash.clone();
             let part_keys = order_keys[key_offset..key_offset + part.records.len()].to_vec();
             let part_owner_ids = &source_owner_ids[key_offset..key_offset + part.records.len()];
             let mut expected_indices: Vec<usize> = (0..part_keys.len()).collect();
@@ -665,6 +708,7 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                     version: part.header.version,
                     content_hash: hash,
                     order,
+                    eof: None,
                 },
             );
             key_offset += part.records.len();
@@ -879,15 +923,77 @@ fn fallback_version_for_table(project: &Project, table: &str) -> Option<i64> {
         .and_then(|(_, meta)| meta.version)
 }
 
+fn eof_from_table(
+    schema: &Schema,
+    path: &str,
+    table: &toml::Table,
+) -> Result<Record, VanillaError> {
+    record_from_toml_table(table, schema)
+        .map_err(|message| invalid(path, format!("invalid `eof` pub metadata: {message}")))
+}
+
+fn synthetic_eof(schema: &Schema, path: &str) -> Result<Record, VanillaError> {
+    let mut record = default_record(schema);
+    let name_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .map(|field| field.name.clone())
+        .or_else(|| schema.field("name").map(|field| field.name.clone()));
+    if let Some(name) = name_field {
+        record.insert(name, Value::Str("eof".to_owned()));
+    }
+    refs_to_ids(&record, schema, &|_, _| None).map_err(|source| VanillaError::Ref {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+/// The trailing `eof` record to append on export. A file whose manifest entry
+/// has stored `eof` bytes is restored from them; an imported file without one
+/// (legacy 0.0.28 classes) stays without; a new file gets a default record.
+fn eof_record_for_path(
+    project: &Project,
+    schema: &Schema,
+    table: &str,
+    path: &str,
+) -> Result<Option<Record>, VanillaError> {
+    if let Some(meta) = project.manifest.files.get(path) {
+        return match &meta.eof {
+            Some(eof) => Ok(Some(eof_from_table(schema, path, eof)?)),
+            None => Ok(None),
+        };
+    }
+    if let Some(eof) = project
+        .manifest
+        .files
+        .iter()
+        .filter(|(candidate, _)| {
+            classify_pub(candidate).is_some_and(|(candidate_table, _)| candidate_table == table)
+        })
+        .find_map(|(_, meta)| meta.eof.as_ref())
+    {
+        return Ok(Some(eof_from_table(schema, path, eof)?));
+    }
+    Ok(Some(synthetic_eof(schema, path)?))
+}
+
 fn encode_pub_file(
     project: &Project,
     schema: &Schema,
     path: &str,
     fallback_version: Option<i64>,
     records: &[Record],
+    eof: Option<&Record>,
 ) -> Result<Vec<u8>, VanillaError> {
-    let mut bodies = Vec::with_capacity(records.len());
-    for record in records {
+    let mut all_records: Vec<Record> =
+        Vec::with_capacity(records.len() + usize::from(eof.is_some()));
+    all_records.extend_from_slice(records);
+    if let Some(eof) = eof {
+        all_records.push(eof.clone());
+    }
+    let mut bodies = Vec::with_capacity(all_records.len());
+    for record in &all_records {
         bodies.push(
             codec::encode_record(schema, VANILLA_LAYOUT, record).map_err(|source| {
                 VanillaError::Codec {
@@ -929,9 +1035,11 @@ fn encode_pub_file(
         record_count: None,
         version,
     };
-    codec::encode(schema, VANILLA_LAYOUT, &header, records).map_err(|source| VanillaError::Codec {
-        path: path.to_owned(),
-        source,
+    codec::encode(schema, VANILLA_LAYOUT, &header, &all_records).map_err(|source| {
+        VanillaError::Codec {
+            path: path.to_owned(),
+            source,
+        }
     })
 }
 
@@ -1048,7 +1156,7 @@ fn export_selected(
                 records.push(converted);
             }
             let fallback_version = fallback_version_for_table(project, &table);
-            let bytes = encode_pub_file(project, schema, &path, fallback_version, &records)?;
+            let bytes = encode_pub_file(project, schema, &path, fallback_version, &records, None)?;
             out.push(VanillaFile { path, bytes });
         } else {
             // Positional table: ids are 1-based positions, gaps are blanks.
@@ -1096,16 +1204,37 @@ fn export_selected(
                     if let Some(path) = split_pub_path(&table, 1)
                         && project.manifest.files.contains_key(&path)
                     {
-                        let bytes = encode_pub_file(project, schema, &path, fallback_version, &[])?;
+                        let eof = eof_record_for_path(project, schema, &table, &path)?;
+                        let bytes = encode_pub_file(
+                            project,
+                            schema,
+                            &path,
+                            fallback_version,
+                            &[],
+                            eof.as_ref(),
+                        )?;
                         out.push(VanillaFile { path, bytes });
                     }
                 } else {
-                    for (index, chunk) in records.chunks(chunk_size).enumerate() {
+                    let chunks: Vec<&[Record]> = records.chunks(chunk_size).collect();
+                    let chunk_count = chunks.len();
+                    for (index, chunk) in chunks.into_iter().enumerate() {
                         let part = (index as u32) + 1;
                         let path = split_pub_path(&table, part)
                             .ok_or_else(|| invalid(&table, "cannot build split pub path"))?;
-                        let bytes =
-                            encode_pub_file(project, schema, &path, fallback_version, chunk)?;
+                        let eof = if index + 1 == chunk_count {
+                            eof_record_for_path(project, schema, &table, &path)?
+                        } else {
+                            None
+                        };
+                        let bytes = encode_pub_file(
+                            project,
+                            schema,
+                            &path,
+                            fallback_version,
+                            chunk,
+                            eof.as_ref(),
+                        )?;
                         out.push(VanillaFile { path, bytes });
                     }
                 }
@@ -1115,7 +1244,7 @@ fn export_selected(
                     .to_owned();
                 if !records.is_empty() || project.manifest.files.contains_key(&path) {
                     let bytes =
-                        encode_pub_file(project, schema, &path, fallback_version, &records)?;
+                        encode_pub_file(project, schema, &path, fallback_version, &records, None)?;
                     out.push(VanillaFile { path, bytes });
                 }
             }
@@ -1219,7 +1348,8 @@ fn export_selected(
                 )?);
             }
             let fallback_version = fallback_version_for_table(project, &table);
-            let bytes = encode_pub_file(project, schema, &path, fallback_version, &converted)?;
+            let bytes =
+                encode_pub_file(project, schema, &path, fallback_version, &converted, None)?;
             out.push(VanillaFile { path, bytes });
         }
     }
@@ -1334,7 +1464,8 @@ mod tests {
         );
 
         let mut all_records = Vec::new();
-        let expected_counts = [900usize, 900, 200];
+        // The final part also carries the trailing `eof` export record.
+        let expected_counts = [900usize, 900, 201];
         for (file, expected) in exported
             .iter()
             .filter(|file| file.path.starts_with("pub/dat"))
@@ -1345,9 +1476,10 @@ mod tests {
             assert_eq!(records.len(), expected, "{}", file.path);
             all_records.extend(records);
         }
-        assert_eq!(all_records.len(), 2000);
+        assert_eq!(all_records.len(), 2001);
         assert_eq!(all_records[0]["name"], Value::Str("Item 1".into()));
         assert_eq!(all_records[1999]["name"], Value::Str("Item 2000".into()));
+        assert_eq!(all_records[2000]["name"], Value::Str("eof".into()));
 
         // Importing the parts again reassembles the same 2000 records.
         let files: Vec<VanillaFile> = exported
@@ -1359,6 +1491,122 @@ mod tests {
         let report = import(&files, &mut imported).unwrap();
         assert_eq!(report.counts["items"], 2000);
         assert_eq!(imported.tables["items"].len(), 2000);
+    }
+
+    #[test]
+    fn trailing_eof_is_dropped_on_import_stored_in_manifest_and_exported_identically() {
+        for preset in ["0.0.28", "0.3.x"] {
+            let schema = presets::load_table(preset, "items").unwrap();
+            let mut first = raw_blank(&schema);
+            first.insert("name".into(), Value::Str("Alpha".into()));
+            let mut second = raw_blank(&schema);
+            second.insert("name".into(), Value::Str("Beta".into()));
+            let mut eof = raw_blank(&schema);
+            eof.insert("name".into(), Value::Str("eof".into()));
+            eof.insert("graphic_id".into(), Value::Int(7));
+            eof.insert("weight".into(), Value::Int(3));
+            let source_records = vec![first, second, eof.clone()];
+            let header = CodecHeader {
+                magic: Some("EIF".into()),
+                checksums: vec![101, 202],
+                record_count: None,
+                version: Some(5),
+            };
+            let source = codec_encode(&schema, VANILLA_LAYOUT, &header, &source_records).unwrap();
+
+            let mut project = Project::from_preset(preset, "Eof", preset).unwrap();
+            let report = import(
+                &[VanillaFile {
+                    path: "pub/dat001.eif".into(),
+                    bytes: source.clone(),
+                }],
+                &mut project,
+            )
+            .unwrap();
+            assert_eq!(report.counts["items"], 2, "preset {preset}");
+            assert_eq!(project.tables["items"].len(), 2);
+            assert!(
+                !project.tables["items"]
+                    .keys()
+                    .any(|key| key.as_str() == "eof"),
+                "preset {preset}: eof must not be a record key"
+            );
+            assert!(
+                project
+                    .lock
+                    .table("items")
+                    .is_none_or(|lock| lock.iter().all(|(key, _)| key.as_str() != "eof")),
+                "preset {preset}: eof must not be in the id lock"
+            );
+            let meta = &project.manifest.files["pub/dat001.eif"];
+            let stored = meta.eof.as_ref().expect("eof metadata stored");
+            assert_eq!(
+                stored.get("name").and_then(toml::Value::as_str),
+                Some("eof")
+            );
+            assert_eq!(
+                stored.get("graphic_id").and_then(toml::Value::as_integer),
+                Some(7)
+            );
+            assert_eq!(
+                stored.get("weight").and_then(toml::Value::as_integer),
+                Some(3)
+            );
+
+            let exported = export(&mut project).unwrap();
+            let file = exported
+                .iter()
+                .find(|file| file.path == "pub/dat001.eif")
+                .unwrap();
+            assert_eq!(file.bytes, source, "preset {preset}: eof bytes restored");
+        }
+    }
+
+    #[test]
+    fn eof_is_only_dropped_when_final_and_named_exactly() {
+        let schema = presets::load_table("0.3.x", "items").unwrap();
+        let build = |names: &[&str]| -> Vec<u8> {
+            let records: Vec<Record> = names
+                .iter()
+                .map(|name| {
+                    let mut record = raw_blank(&schema);
+                    record.insert("name".into(), Value::Str((*name).to_owned()));
+                    record
+                })
+                .collect();
+            let header = CodecHeader {
+                magic: Some("EIF".into()),
+                checksums: vec![1, 2],
+                record_count: None,
+                version: Some(0),
+            };
+            codec_encode(&schema, VANILLA_LAYOUT, &header, &records).unwrap()
+        };
+
+        // Leading `eof` is data; only the final exact `eof` is an artifact.
+        let mut project = Project::from_preset("0.3.x", "Leading", "0.3.x").unwrap();
+        import(
+            &[VanillaFile {
+                path: "pub/dat001.eif".into(),
+                bytes: build(&["eof", "Sword"]),
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(project.tables["items"].len(), 2);
+
+        // A final record with a different name is kept.
+        let mut project = Project::from_preset("0.3.x", "Suffix", "0.3.x").unwrap();
+        import(
+            &[VanillaFile {
+                path: "pub/dat001.eif".into(),
+                bytes: build(&["Sword", "eof "]),
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(project.tables["items"].len(), 2);
+        assert!(project.manifest.files["pub/dat001.eif"].eof.is_none());
     }
 
     #[test]

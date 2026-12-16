@@ -424,6 +424,10 @@ fn decode_pub_group(
         }
         records.extend(part_records);
     }
+    if vanilla::is_eof_pub_table(table) {
+        // The trailing `eof` record is an export artifact, not a record.
+        vanilla::drop_trailing_eof(&mut records);
+    }
     Ok(ParsedPubGroup {
         table: table.to_owned(),
         path,
