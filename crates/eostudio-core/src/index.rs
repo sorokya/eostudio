@@ -351,6 +351,18 @@ impl RefIndex {
             return;
         }
         for edge in &edges {
+            // An attached record's owner field points back at the record it
+            // belongs to; that is part of the record, not a reference to it.
+            if let Source::Attached {
+                owner_table,
+                owner_key,
+                ..
+            } = &source
+                && *owner_table == edge.table
+                && *owner_key == edge.key
+            {
+                continue;
+            }
             let target = RefTarget {
                 table: edge.table.clone(),
                 key: edge.key.clone(),
@@ -667,8 +679,16 @@ mod tests {
         );
         assert_eq!(shop_refs[0].path, FieldPath::new("behavior_id"));
 
-        assert_eq!(index.refs_to("npcs", &key("smithy")).len(), 2);
-        assert_eq!(index.count_refs_to("npcs", &key("smithy")), 2);
+        // The drops record's owner field points back at its own NPC and is
+        // not a "Used by" reference; only the map spawn refers to the NPC.
+        assert_eq!(index.refs_to("npcs", &key("smithy")).len(), 1);
+        assert_eq!(index.count_refs_to("npcs", &key("smithy")), 1);
+        assert!(
+            index
+                .refs_to("npcs", &key("smithy"))
+                .iter()
+                .all(|site| !matches!(site.source, Source::Attached { .. }))
+        );
 
         let outgoing = index.refs_from_record("npcs", &key("smithy"));
         assert_eq!(outgoing.len(), 1);
@@ -685,6 +705,57 @@ mod tests {
                 site: MapSite::Warp { x: 6, y: 5 },
             }
         );
+    }
+
+    #[test]
+    fn own_attached_rows_are_not_used_by_references() {
+        // Apozen Overlord-like case: an NPC whose drops list exists. The
+        // drops record's owner field points at the NPC itself, so it must not
+        // appear in the NPC's "Used by" list or count as a reference.
+        let mut project = Project::from_preset("0.3.x", "Self refs", "0.3.x").unwrap();
+        let npcs_schema = project.schema("npcs").unwrap().clone();
+        let items_schema = project.schema("items").unwrap().clone();
+        let drops_schema = project.schema("drops").unwrap().clone();
+        let npc_key = key("apozen_overlord");
+        project.insert_record(
+            "items",
+            key("gold_ingot"),
+            record_with(&items_schema, &[("name", Value::Str("Gold ingot".into()))]),
+        );
+        project.insert_record(
+            "npcs",
+            npc_key.clone(),
+            record_with(
+                &npcs_schema,
+                &[("name", Value::Str("Apozen Overlord".into()))],
+            ),
+        );
+        let mut drop_record = blank_record(&drops_schema);
+        drop_record.insert(
+            "npc_id".to_owned(),
+            Value::Ref(RefValue::Key(npc_key.clone())),
+        );
+        let mut row = Record::new();
+        row.insert(
+            "item_id".to_owned(),
+            Value::Ref(RefValue::Key(key("gold_ingot"))),
+        );
+        row.insert("min_amount".to_owned(), Value::Int(1));
+        row.insert("max_amount".to_owned(), Value::Int(1));
+        row.insert("rate".to_owned(), Value::Int(64000));
+        drop_record.insert("drops".to_owned(), Value::List(vec![Value::Struct(row)]));
+        project.set_attached("drops", &npc_key, vec![drop_record]);
+
+        let index = RefIndex::build(&project);
+        assert!(
+            index.refs_to("npcs", &npc_key).is_empty(),
+            "own drops owner field must not count as a reference to the NPC"
+        );
+        assert_eq!(index.count_refs_to("npcs", &npc_key), 0);
+        // The drop's item reference is still a real reference to the item.
+        let item_refs = index.refs_to("items", &key("gold_ingot"));
+        assert_eq!(item_refs.len(), 1);
+        assert!(matches!(item_refs[0].source, Source::Attached { .. }));
     }
 
     #[test]

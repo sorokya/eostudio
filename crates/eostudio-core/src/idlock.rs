@@ -303,6 +303,19 @@ impl IdLock {
         Assignment { ids, export }
     }
 
+    /// Removes one key from a table without lowering its high water mark, so
+    /// the removed id is never reused. Returns whether the key was present.
+    pub fn remove(&mut self, table: &str, key: &Key) -> bool {
+        let Some(entry) = self.tables.get_mut(table) else {
+            return false;
+        };
+        let Some(id) = entry.by_key.remove(key) else {
+            return false;
+        };
+        entry.by_id.remove(&id);
+        true
+    }
+
     /// Inserts an explicit `key -> id` pair for `table` if the key is not
     /// already present, keeping the table's high water mark at least `id`.
     ///
@@ -868,6 +881,21 @@ _high_water = 2
             lock.insert_if_missing("items", key("d"), 0).unwrap_err(),
             IdLockError::ZeroId { .. }
         ));
+    }
+
+    #[test]
+    fn remove_drops_key_and_keeps_high_water() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        let b = key("b");
+        lock.assign("items", &[a.clone(), b.clone()]);
+        assert!(lock.remove("items", &a));
+        assert!(!lock.remove("items", &a));
+        let table = lock.table("items").unwrap();
+        assert_eq!(table.id_of(&a), None);
+        assert_eq!(table.key_of(1), None);
+        assert_eq!(table.id_of(&b), Some(2));
+        assert_eq!(table.high_water(), 2);
     }
 
     #[test]

@@ -514,8 +514,9 @@ impl App {
         self.load_task = Some(task);
     }
 
-    fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
+    fn finish_open_project(&mut self, ui: &mut Ui<Msg>, mut open: OpenProject) {
         self.discard_documents(ui);
+        let notes = std::mem::take(&mut open.project.load_notes);
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
         let load_ms = open.load_ms;
@@ -532,6 +533,9 @@ impl App {
         let loaded = format!("Loaded project in {load_ms} ms");
         status::set_message(ui, self.status, loaded.clone());
         self.log_output(ui, loaded);
+        for note in notes {
+            self.log_output(ui, note);
+        }
 
         self.settings.add_recent(&path);
         self.save_settings(ui);
@@ -786,13 +790,10 @@ impl App {
                 let panel = document.panel;
                 let dirty = document.dirty;
                 ui.set_panel_dirty(panel, dirty);
-                if let Some(editor) = document.editor.as_ref() {
-                    record_editor::refresh_record_editor(
-                        ui,
-                        editor,
-                        &open.project,
-                        self.ref_ui.service(),
-                    );
+                let service = self.ref_ui.service();
+                if let Some(editor) = document.editor.as_mut() {
+                    record_editor::sync_nested_selection(ui, editor);
+                    record_editor::refresh_record_editor(ui, editor, &open.project, service);
                 }
                 status::set_message(
                     ui,
@@ -959,6 +960,212 @@ impl App {
         ok
     }
 
+    fn refresh_after_selection(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let service = self.ref_ui.service();
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(editor) = self
+            .documents
+            .iter_mut()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_mut())
+        else {
+            return;
+        };
+        record_editor::sync_nested_selection(ui, editor);
+        record_editor::refresh_record_editor(ui, editor, &open.project, service);
+    }
+
+    fn nested_list_path(
+        &self,
+        doc: &DocKey,
+        outer_path: &FieldPath,
+        field_name: &str,
+    ) -> Option<FieldPath> {
+        let editor = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)?
+            .editor
+            .as_ref()?;
+        record_editor::nested_grid_path(editor, outer_path, field_name)
+    }
+
+    fn editor_add_row(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(target) = self.documents[index]
+            .editor
+            .as_ref()
+            .map(|editor| editor.target.clone())
+        else {
+            return;
+        };
+        let rows = match edit::value_at(&open.project, &target, &path) {
+            Ok(Value::List(rows)) => rows.len(),
+            Ok(_) => return,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                return;
+            }
+        };
+        let value = match edit::default_list_item(&open.project, &target, &path) {
+            Ok(value) => value,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                return;
+            }
+        };
+        let command = Command::InsertListItem {
+            target,
+            path: path.clone(),
+            index: rows,
+            value,
+        };
+        match self.execute_command(ui, &doc, command, false) {
+            Ok(()) => {
+                self.refresh_grid_for_doc(ui, &doc, &path);
+                if let Some(grid) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.grids.get(&path))
+                    .map(|grid| grid.grid)
+                {
+                    ui[grid].select(Some((rows, 0)));
+                }
+                self.refresh_after_selection(ui, &doc);
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
+    fn editor_remove_row(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        else {
+            return;
+        };
+        let Some(grid) = self.documents[index]
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.grids.get(&path))
+            .map(|grid| grid.grid)
+        else {
+            return;
+        };
+        let Some(((row, _), _)) = ui[grid].selection() else {
+            status::set_message(ui, self.status, "Select a row to remove");
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(target) = self.documents[index]
+            .editor
+            .as_ref()
+            .map(|editor| editor.target.clone())
+        else {
+            return;
+        };
+        let value = match edit::value_at(&open.project, &target, &path) {
+            Ok(Value::List(rows)) => match rows.get(row) {
+                Some(value) => value.clone(),
+                None => return,
+            },
+            _ => return,
+        };
+        let command = Command::RemoveListItem {
+            target,
+            path: path.clone(),
+            index: row,
+            value,
+        };
+        match self.execute_command(ui, &doc, command, false) {
+            Ok(()) => {
+                self.refresh_grid_for_doc(ui, &doc, &path);
+                self.refresh_after_selection(ui, &doc);
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
+    fn editor_move_row(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath, delta: i32) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        else {
+            return;
+        };
+        let Some(grid) = self.documents[index]
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.grids.get(&path))
+            .map(|grid| grid.grid)
+        else {
+            return;
+        };
+        let Some(((row, col), _)) = ui[grid].selection() else {
+            status::set_message(ui, self.status, "Select a row to move");
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(target) = self.documents[index]
+            .editor
+            .as_ref()
+            .map(|editor| editor.target.clone())
+        else {
+            return;
+        };
+        let len = match edit::value_at(&open.project, &target, &path) {
+            Ok(Value::List(rows)) => rows.len(),
+            _ => return,
+        };
+        let target_row = row as i32 + delta;
+        if target_row < 0 || target_row as usize >= len {
+            status::set_message(ui, self.status, "Cannot move the row further");
+            return;
+        }
+        let command = Command::MoveListItem {
+            target,
+            path: path.clone(),
+            from: row,
+            to: target_row as usize,
+        };
+        match self.execute_command(ui, &doc, command, false) {
+            Ok(()) => {
+                self.refresh_grid_for_doc(ui, &doc, &path);
+                if let Some(grid) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                    .and_then(|editor| editor.grids.get(&path))
+                    .map(|grid| grid.grid)
+                {
+                    ui[grid].select(Some((target_row as usize, col)));
+                }
+                self.refresh_after_selection(ui, &doc);
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
     pub(crate) fn open_record_ref(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
         let exists = self.open.as_ref().is_some_and(|open| match table {
             "maps" => open.project.maps.contains_key(key),
@@ -1112,169 +1319,51 @@ impl App {
                 self.refresh_grid_for_doc(ui, &doc, &path);
             }
             EditorMsg::AddRow { doc, path } => {
-                let Some(index) = self
-                    .documents
-                    .iter()
-                    .position(|document| document.key == doc)
-                else {
-                    return;
-                };
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(target) = self.documents[index]
-                    .editor
-                    .as_ref()
-                    .map(|editor| editor.target.clone())
-                else {
-                    return;
-                };
-                let rows = match edit::value_at(&open.project, &target, &path) {
-                    Ok(Value::List(rows)) => rows.len(),
-                    Ok(_) => return,
-                    Err(error) => {
-                        status::set_message(ui, self.status, format!("Edit failed: {error}"));
-                        return;
-                    }
-                };
-                let value = match edit::default_list_item(&open.project, &target, &path) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        status::set_message(ui, self.status, format!("Edit failed: {error}"));
-                        return;
-                    }
-                };
-                let command = Command::InsertListItem {
-                    target,
-                    path: path.clone(),
-                    index: rows,
-                    value,
-                };
-                match self.execute_command(ui, &doc, command, false) {
-                    Ok(()) => {
-                        self.refresh_grid_for_doc(ui, &doc, &path);
-                        if let Some(grid) = self
-                            .documents
-                            .iter()
-                            .find(|document| document.key == doc)
-                            .and_then(|document| document.editor.as_ref())
-                            .and_then(|editor| editor.grids.get(&path))
-                            .map(|grid| grid.grid)
-                        {
-                            ui[grid].select(Some((rows, 0)));
-                        }
-                    }
-                    Err(message) => status::set_message(ui, self.status, message),
-                }
+                self.editor_add_row(ui, doc, path);
             }
             EditorMsg::RemoveRow { doc, path } => {
-                let Some(index) = self
-                    .documents
-                    .iter()
-                    .position(|document| document.key == doc)
-                else {
-                    return;
-                };
-                let Some(grid) = self.documents[index]
-                    .editor
-                    .as_ref()
-                    .and_then(|editor| editor.grids.get(&path))
-                    .map(|grid| grid.grid)
-                else {
-                    return;
-                };
-                let Some(((row, _), _)) = ui[grid].selection() else {
-                    status::set_message(ui, self.status, "Select a row to remove");
-                    return;
-                };
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(target) = self.documents[index]
-                    .editor
-                    .as_ref()
-                    .map(|editor| editor.target.clone())
-                else {
-                    return;
-                };
-                let value = match edit::value_at(&open.project, &target, &path) {
-                    Ok(Value::List(rows)) => match rows.get(row) {
-                        Some(value) => value.clone(),
-                        None => return,
-                    },
-                    _ => return,
-                };
-                let command = Command::RemoveListItem {
-                    target,
-                    path: path.clone(),
-                    index: row,
-                    value,
-                };
-                match self.execute_command(ui, &doc, command, false) {
-                    Ok(()) => self.refresh_grid_for_doc(ui, &doc, &path),
-                    Err(message) => status::set_message(ui, self.status, message),
-                }
+                self.editor_remove_row(ui, doc, path);
             }
             EditorMsg::MoveRow { doc, path, delta } => {
-                let Some(index) = self
+                self.editor_move_row(ui, doc, path, delta);
+            }
+            EditorMsg::GridSelected { doc, path, row } => {
+                if let Some(editor) = self
                     .documents
-                    .iter()
-                    .position(|document| document.key == doc)
-                else {
-                    return;
-                };
-                let Some(grid) = self.documents[index]
-                    .editor
-                    .as_ref()
-                    .and_then(|editor| editor.grids.get(&path))
-                    .map(|grid| grid.grid)
-                else {
-                    return;
-                };
-                let Some(((row, col), _)) = ui[grid].selection() else {
-                    status::set_message(ui, self.status, "Select a row to move");
-                    return;
-                };
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let Some(target) = self.documents[index]
-                    .editor
-                    .as_ref()
-                    .map(|editor| editor.target.clone())
-                else {
-                    return;
-                };
-                let len = match edit::value_at(&open.project, &target, &path) {
-                    Ok(Value::List(rows)) => rows.len(),
-                    _ => return,
-                };
-                let target_row = row as i32 + delta;
-                if target_row < 0 || target_row as usize >= len {
-                    status::set_message(ui, self.status, "Cannot move the row further");
-                    return;
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_mut())
+                {
+                    record_editor::select_nested_row(editor, &path, row);
                 }
-                let command = Command::MoveListItem {
-                    target,
-                    path: path.clone(),
-                    from: row,
-                    to: target_row as usize,
-                };
-                match self.execute_command(ui, &doc, command, false) {
-                    Ok(()) => {
-                        self.refresh_grid_for_doc(ui, &doc, &path);
-                        if let Some(grid) = self
-                            .documents
-                            .iter()
-                            .find(|document| document.key == doc)
-                            .and_then(|document| document.editor.as_ref())
-                            .and_then(|editor| editor.grids.get(&path))
-                            .map(|grid| grid.grid)
-                        {
-                            ui[grid].select(Some((target_row as usize, col)));
-                        }
-                    }
-                    Err(message) => status::set_message(ui, self.status, message),
+                self.refresh_after_selection(ui, &doc);
+            }
+            EditorMsg::NestedAddRow {
+                doc,
+                outer_path,
+                field_name,
+            } => {
+                if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
+                    self.editor_add_row(ui, doc, path);
+                }
+            }
+            EditorMsg::NestedRemoveRow {
+                doc,
+                outer_path,
+                field_name,
+            } => {
+                if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
+                    self.editor_remove_row(ui, doc, path);
+                }
+            }
+            EditorMsg::NestedMoveRow {
+                doc,
+                outer_path,
+                field_name,
+                delta,
+            } => {
+                if let Some(path) = self.nested_list_path(&doc, &outer_path, &field_name) {
+                    self.editor_move_row(ui, doc, path, delta);
                 }
             }
             EditorMsg::OpenRef { doc, path } => {

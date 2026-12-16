@@ -79,6 +79,11 @@ order = ["iron_sword", "wooden_sword"]
     header count and checksums are not part of the hash.
   - `order`: optional record key order, written only when it differs from
     ascending locked-id order (see below).
+  - `eof`: for split pub files whose source ended with the export artifact
+    record named `eof`, the dropped record's raw field values as a nested
+    `[files."<source path>".eof]` table. `eof` is never a project record, key
+    or lock entry; export writes it back byte-identically. A source file
+    without a trailing `eof` (the 0.0.28 class pub) has no `eof` table.
 
 On export, a file whose current content hash equals `content_hash` reuses the
 stored checksums and version, giving byte identity. If the content changed, a
@@ -90,6 +95,12 @@ its version from another manifest entry for the same table when one exists.
 
 Map `rid` signatures live in `maps/<key>.toml` (the map header itself). Quests
 are plain text and have no header. Passthrough files are copied verbatim.
+
+Projects created before M4.5 may still contain a trailing `eof` record in
+`items/`, `npcs/`, `spells/` or `classes/` and its lock entry. Loading such a
+project drops the record and lock entry, stores its fields in the pub manifest
+metadata, marks the cleanup files dirty and logs a one-time Output note; saving
+completes the migration.
 
 ## Graphics
 

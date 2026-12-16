@@ -37,8 +37,8 @@ use crate::map::ProjectMap;
 use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
 };
-use crate::record::{Record, default_record};
-use crate::schema::{Schema, presets};
+use crate::record::{Record, Value, default_record, record_to_toml_table, refs_to_ids};
+use crate::schema::{Role, Schema, presets};
 use crate::text::decode_cp1252;
 
 pub use fs::{DirEntry, Fs, FsError, MemoryFs};
@@ -176,6 +176,9 @@ pub struct Project {
     /// Lazy graphics store: metadata loaded at project load, PNG bytes on demand.
     pub graphics: GraphicsStore,
     pub lock: IdLock,
+    /// Notes from `Project::load` for the Output pane (for example a one-time
+    /// note that legacy trailing `eof` pub records were dropped).
+    pub load_notes: Vec<String>,
     /// Raw schema source bytes, keyed by table name.
     pub schema_files: IndexMap<String, Vec<u8>>,
     dirty: Dirty,
@@ -236,6 +239,7 @@ impl Project {
             client_files: IndexMap::new(),
             graphics: GraphicsStore::default(),
             lock: IdLock::new(),
+            load_notes: Vec::new(),
             schema_files,
             dirty,
         })
@@ -485,7 +489,7 @@ impl Project {
         let manifest_path = join(root, MANIFEST_FILE);
         let manifest_bytes = fs.read(&manifest_path)?;
         let manifest_text = utf8(&manifest_path, &manifest_bytes)?;
-        let manifest = Manifest::from_toml(&manifest_text)?;
+        let mut manifest = Manifest::from_toml(&manifest_text)?;
 
         let schema_dir = join(root, SCHEMA_DIR);
         let mut schema_entries: Vec<(String, String)> = Vec::new();
@@ -534,7 +538,7 @@ impl Project {
         }
 
         let lock_path = join(root, LOCK_FILE);
-        let lock = if fs.exists(&lock_path)? {
+        let mut lock = if fs.exists(&lock_path)? {
             let bytes = fs.read(&lock_path)?;
             let text = utf8(&lock_path, &bytes)?;
             IdLock::from_toml(&text)?
@@ -722,6 +726,90 @@ impl Project {
         }
         let graphics = graphics::load_graphics(fs, root)?;
 
+        // One-time migration: older projects stored the trailing `eof` export
+        // record as a normal record (and id-lock key). Drop it from the model
+        // and lock here, preserving it in the manifest pub metadata so export
+        // still writes the original bytes back.
+        let mut dirty = Dirty::default();
+        let mut migrated_tables: Vec<String> = Vec::new();
+        for schema in schemas.values() {
+            if schema.attach_to.is_some()
+                || schema.id_field().is_some()
+                || schema.layout("vanilla").is_none()
+            {
+                continue;
+            }
+            let Some(name_field) = schema
+                .fields
+                .iter()
+                .find(|field| field.role(&Role::Name))
+                .map(|field| field.name.clone())
+            else {
+                continue;
+            };
+            let table = schema.table.clone();
+            let candidate = lock
+                .table(&table)
+                .and_then(|entry| entry.iter_by_id().last().map(|(_, key)| key.clone()))
+                .or_else(|| {
+                    tables.get(&table).and_then(|records| {
+                        records.keys().find(|key| key.as_str() == "eof").cloned()
+                    })
+                });
+            let Some(key) = candidate else {
+                continue;
+            };
+            let is_eof = tables
+                .get(&table)
+                .and_then(|records| records.get(&key))
+                .and_then(|record| record.get(&name_field))
+                .is_some_and(|value| matches!(value, Value::Str(name) if name == "eof"));
+            if !is_eof {
+                continue;
+            }
+            let Some(record) = tables
+                .get_mut(&table)
+                .and_then(|records| records.shift_remove(&key))
+            else {
+                continue;
+            };
+            let raw = refs_to_ids(&record, schema, &|target_table, target_key| {
+                lock.table(target_table)
+                    .and_then(|entry| entry.id_of(target_key))
+            })
+            .map_err(|error| ProjectError::Parse {
+                path: format!("{table}/{key}"),
+                message: error.to_string(),
+            })?;
+            let eof_table = record_to_toml_table(&raw);
+            lock.remove(&table, &key);
+            dirty.lock = true;
+            dirty.manifest = true;
+            dirty.records.remove(&(table.clone(), key.clone()));
+            dirty.deleted_records.insert((table.clone(), key));
+            let mut paths: Vec<String> = manifest
+                .files
+                .keys()
+                .filter(|path| split_pub_table(path) == Some(table.as_str()))
+                .cloned()
+                .collect();
+            paths.sort();
+            if let Some(path) = paths.last()
+                && let Some(meta) = manifest.files.get_mut(path)
+                && meta.eof.is_none()
+            {
+                meta.eof = Some(eof_table);
+            }
+            migrated_tables.push(table);
+        }
+        let mut load_notes = Vec::new();
+        if !migrated_tables.is_empty() {
+            load_notes.push(format!(
+                "Dropped trailing `eof` export artifact from {} (removed from records and id lock; save to apply)",
+                migrated_tables.join(", ")
+            ));
+        }
+
         Ok(Self {
             manifest,
             schemas,
@@ -733,8 +821,9 @@ impl Project {
             client_files,
             graphics,
             lock,
+            load_notes,
             schema_files,
-            dirty: Dirty::default(),
+            dirty,
         })
     }
 
@@ -902,6 +991,34 @@ impl Project {
 
         self.dirty = Dirty::default();
         Ok(())
+    }
+}
+
+/// Maps a split Vanilla pub path (`pub/dat001.eif`, ...) to its table name.
+fn split_pub_table(path: &str) -> Option<&'static str> {
+    let rest = path.strip_prefix("pub/")?;
+    if rest.contains('/') {
+        return None;
+    }
+    let is_part = |prefix: &str, extension: &str| -> bool {
+        let Some(rest) = rest.strip_prefix(prefix) else {
+            return false;
+        };
+        let Some(digits) = rest.strip_suffix(extension) else {
+            return false;
+        };
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if is_part("dat", ".eif") {
+        Some("items")
+    } else if is_part("dtn", ".enf") {
+        Some("npcs")
+    } else if is_part("dsl", ".esf") {
+        Some("spells")
+    } else if is_part("dat", ".ecf") {
+        Some("classes")
+    } else {
+        None
     }
 }
 

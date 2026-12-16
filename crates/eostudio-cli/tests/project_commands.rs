@@ -357,7 +357,7 @@ fn import_client_into_server_project_reports_pub_differences_without_changing_re
         "client import failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
-        stdout.contains("client 484 records, project 491 records"),
+        stdout.contains("client 483 records, project 490 records"),
         "items difference was not reported:\n{stdout}"
     );
     assert!(stdout.contains("project unchanged"), "{stdout}");

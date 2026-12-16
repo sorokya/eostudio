@@ -172,6 +172,109 @@ pub fn record_to_toml(
     out
 }
 
+/// Converts a raw decoded record to a TOML table for manifest pub metadata
+/// (the trailing `eof` record that is kept out of the project model).
+pub fn record_to_toml_table(record: &Record) -> ::toml::Table {
+    let mut table = ::toml::Table::new();
+    for (name, value) in record {
+        if let Some(value) = value_to_toml(value) {
+            table.insert(name.clone(), value);
+        }
+    }
+    table
+}
+
+fn value_to_toml(value: &Value) -> Option<TomlValue> {
+    match value {
+        Value::Int(number) => Some(TomlValue::Integer(*number)),
+        Value::Str(text) => Some(TomlValue::String(text.clone())),
+        Value::Bool(flag) => Some(TomlValue::Boolean(*flag)),
+        Value::Enum(variant) => Some(TomlValue::String(variant.clone())),
+        Value::List(values) => Some(TomlValue::Array(
+            values.iter().filter_map(value_to_toml).collect(),
+        )),
+        Value::Struct(record) => Some(TomlValue::Table(record_to_toml_table(record))),
+        Value::Ref(RefValue::None) => Some(TomlValue::Integer(0)),
+        Value::Ref(RefValue::Dangling(id)) => Some(TomlValue::Integer(i64::from(*id))),
+        Value::Ref(RefValue::Key(_)) => None,
+    }
+}
+
+/// Converts a manifest TOML table back to a raw decoded record using the
+/// schema's field types (so enum strings and numeric reference ids recover
+/// the exact values the codec encodes).
+pub fn record_from_toml_table(table: &::toml::Table, schema: &Schema) -> Result<Record, String> {
+    record_from_toml_table_fields(table, &schema.fields, schema, "")
+}
+
+fn record_from_toml_table_fields(
+    table: &::toml::Table,
+    fields: &[Field],
+    schema: &Schema,
+    prefix: &str,
+) -> Result<Record, String> {
+    let mut record = Record::new();
+    for field in fields {
+        let path = join_path(prefix, &field.name);
+        let Some(raw) = table.get(&field.name) else {
+            return Err(format!("missing field `{path}`"));
+        };
+        let value = toml_to_typed_value(raw, &field.ty, schema, &path)?;
+        record.insert(field.name.clone(), value);
+    }
+    Ok(record)
+}
+
+fn toml_to_typed_value(
+    raw: &TomlValue,
+    ty: &FieldType,
+    schema: &Schema,
+    path: &str,
+) -> Result<Value, String> {
+    match ty {
+        FieldType::Int { .. } => raw
+            .as_integer()
+            .map(Value::Int)
+            .ok_or_else(|| format!("field `{path}` expected an integer")),
+        FieldType::String { .. } => raw
+            .as_str()
+            .map(|text| Value::Str(text.to_owned()))
+            .ok_or_else(|| format!("field `{path}` expected a string")),
+        FieldType::Bool => raw
+            .as_bool()
+            .map(Value::Bool)
+            .ok_or_else(|| format!("field `{path}` expected a boolean")),
+        FieldType::Enum { name } => match raw {
+            TomlValue::String(variant) => Ok(Value::Enum(variant.clone())),
+            TomlValue::Integer(number) => schema
+                .enum_def(name)
+                .and_then(|definition| definition.variant(*number))
+                .map(|variant| Value::Enum(variant.to_owned()))
+                .ok_or_else(|| format!("field `{path}` has unknown enum value {number}")),
+            _ => Err(format!("field `{path}` expected an enum value")),
+        },
+        FieldType::List { item, .. } => {
+            let values = raw
+                .as_array()
+                .ok_or_else(|| format!("field `{path}` expected an array"))?;
+            let mut converted = Vec::with_capacity(values.len());
+            for (index, value) in values.iter().enumerate() {
+                let element_path = join_index(path, index);
+                converted.push(toml_to_typed_value(value, item, schema, &element_path)?);
+            }
+            Ok(Value::List(converted))
+        }
+        FieldType::Struct(subfields) => {
+            let table = raw
+                .as_table()
+                .ok_or_else(|| format!("field `{path}` expected a table"))?;
+            Ok(Value::Struct(record_from_toml_table_fields(
+                table, subfields, schema, path,
+            )?))
+        }
+    }
+}
+
 /// Loads one record and its attached tables from canonical TOML.
 ///
 /// Missing fields are filled with their schema defaults. Use

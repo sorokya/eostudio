@@ -12,8 +12,9 @@
 //! at the cell rectangle, and typing opens it pre-filtered. F12 on a focused
 //! reference cell is "Go to definition": it opens the referenced record.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use bevel::{
     Alignment, Anchors, Button, CheckBox, ColorRole, ComboBox, ComboStyle, Edit, Grid, GridColumn,
@@ -82,6 +83,24 @@ pub struct GridColumnSpec {
     pub reference: bool,
 }
 
+/// The outer grid a nested list grid belongs to.
+#[derive(Debug, Clone)]
+pub struct NestedListBinding {
+    pub outer_path: FieldPath,
+    pub field_name: String,
+    /// Human label of the inner list field, e.g. `Ingredients`.
+    pub list_label: String,
+    /// Selected outer row shared with the grid's dynamic path callbacks;
+    /// `usize::MAX` means no row is selected.
+    pub row: Rc<Cell<usize>>,
+    pub outer_caption_field: Option<Field>,
+    pub label: Handle<Label>,
+    pub add: Handle<Button<Msg>>,
+    pub remove: Handle<Button<Msg>>,
+    pub up: Handle<Button<Msg>>,
+    pub down: Handle<Button<Msg>>,
+}
+
 /// The grid bound to one list field.
 #[derive(Debug, Clone)]
 pub struct GridBinding {
@@ -93,6 +112,41 @@ pub struct GridBinding {
     /// Thumbnail key for each reference cell, so `ThumbReady` can fill in an
     /// arrived icon with `set_cell_image` without resetting the selection.
     pub cell_icons: RefCell<Vec<Vec<Option<ThumbKey>>>>,
+    /// Set for a grid showing a list nested inside an outer list row.
+    pub parent: Option<NestedListBinding>,
+}
+
+#[derive(Debug, Clone)]
+enum GridPathSource {
+    Fixed(FieldPath),
+    Nested {
+        outer_path: FieldPath,
+        field_name: String,
+        row: Rc<Cell<usize>>,
+    },
+}
+
+impl GridPathSource {
+    fn current(&self) -> FieldPath {
+        match self {
+            Self::Fixed(path) => path.clone(),
+            Self::Nested {
+                outer_path,
+                field_name,
+                row,
+            } => nested_list_path(outer_path, field_name, row.get()),
+        }
+    }
+}
+
+const NESTED_GRID_HEIGHT: i32 = 140;
+
+fn nested_list_path(outer_path: &FieldPath, field_name: &str, row: usize) -> FieldPath {
+    if row == usize::MAX {
+        FieldPath::new(format!("{}.{}", outer_path.as_str(), field_name))
+    } else {
+        outer_path.index(row).field(field_name)
+    }
 }
 
 /// State for one open record document.
@@ -519,20 +573,8 @@ fn enum_items(variants: &[String], value: Option<&Value>) -> (Vec<String>, Optio
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_list_field(
-    ui: &mut Ui<Msg>,
-    group: Handle<GroupBox>,
-    doc_key: &DocKey,
-    editor: &mut RecordEditor,
-    schema: Option<&Schema>,
-    schema_table: &str,
-    list_path: &FieldPath,
-    item: &FieldType,
-    value: Option<&Value>,
-    offset: i32,
-) -> i32 {
-    let (columns, item_fields) = match item {
+fn columns_for_item(item: &FieldType) -> (Vec<GridColumnSpec>, Vec<Field>) {
+    match item {
         FieldType::Struct(fields) => {
             let item_fields: Vec<Field> = fields
                 .iter()
@@ -559,8 +601,20 @@ fn add_list_field(
             }],
             Vec::new(),
         ),
-    };
+    }
+}
 
+#[allow(clippy::too_many_arguments)]
+fn build_list_grid(
+    ui: &mut Ui<Msg>,
+    group: Handle<GroupBox>,
+    doc_key: &DocKey,
+    source: &GridPathSource,
+    schema: Option<&Schema>,
+    columns: &[GridColumnSpec],
+    y: i32,
+    height: i32,
+) -> Handle<Grid<Msg>> {
     let mut grid_builder = Grid::new()
         .header(true)
         .row_select(true)
@@ -568,11 +622,11 @@ fn add_list_field(
         .indicator(false)
         .on_edit({
             let doc = doc_key.clone();
-            let path = list_path.clone();
+            let source = source.clone();
             move |row, col, text| {
                 Msg::Editor(EditorMsg::Cell {
                     doc: doc.clone(),
-                    path: path.clone(),
+                    path: source.current(),
                     row,
                     col,
                     text,
@@ -581,11 +635,11 @@ fn add_list_field(
         })
         .on_app_edit({
             let doc = doc_key.clone();
-            let path = list_path.clone();
+            let source = source.clone();
             move |row, col, anchor| {
                 Msg::Ref(RefMsg::OpenGridPicker {
                     doc: doc.clone(),
-                    path: path.clone(),
+                    path: source.current(),
                     row,
                     col,
                     anchor,
@@ -595,19 +649,30 @@ fn add_list_field(
         })
         .on_app_edit_text({
             let doc = doc_key.clone();
-            let path = list_path.clone();
+            let source = source.clone();
             move |row, col, anchor, text| {
                 Msg::Ref(RefMsg::OpenGridPicker {
                     doc: doc.clone(),
-                    path: path.clone(),
+                    path: source.current(),
                     row,
                     col,
                     anchor,
                     filter: Some(text),
                 })
             }
+        })
+        .on_select({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |row, _col| {
+                Msg::Editor(EditorMsg::GridSelected {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    row,
+                })
+            }
         });
-    for column in &columns {
+    for column in columns {
         let mut grid_column = GridColumn::new(column.label.clone())
             .width(column_width(&column.ty, column.reference))
             .alignment(
@@ -632,6 +697,28 @@ fn add_list_field(
         };
         grid_builder = grid_builder.column(grid_column);
     }
+    ui.add(group, grid_builder.bounds(INPUT_X, y, GRID_WIDTH, height))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_list_field(
+    ui: &mut Ui<Msg>,
+    group: Handle<GroupBox>,
+    doc_key: &DocKey,
+    editor: &mut RecordEditor,
+    schema: Option<&Schema>,
+    schema_table: &str,
+    list_path: &FieldPath,
+    item: &FieldType,
+    value: Option<&Value>,
+    offset: i32,
+) -> i32 {
+    let (columns, item_fields) = columns_for_item(item);
+    let nested_fields: Vec<Field> = item_fields
+        .iter()
+        .filter(|field| matches!(field.ty, FieldType::List { .. }))
+        .cloned()
+        .collect();
 
     let rows = match value {
         Some(Value::List(values)) => values.len(),
@@ -641,12 +728,19 @@ fn add_list_field(
     // columns can trigger one) so the first row is not clipped.
     let grid_height = (((rows as i32) + 1) * 24 + 20).clamp(72, 160);
     let row_height = grid_height.max(96) + 8;
-    let grid = ui.add(
+    let source = GridPathSource::Fixed(list_path.clone());
+    let grid = build_list_grid(
+        ui,
         group,
-        grid_builder.bounds(INPUT_X, offset, GRID_WIDTH, grid_height),
+        doc_key,
+        &source,
+        schema,
+        &columns,
+        offset,
+        grid_height,
     );
 
-    let add = ui.add(
+    ui.add(
         group,
         Button::new("&Add")
             .bounds(BUTTON_X, offset, BUTTON_WIDTH, 21)
@@ -655,7 +749,6 @@ fn add_list_field(
                 path: list_path.clone(),
             })),
     );
-    let _ = add;
     ui.add(
         group,
         Button::new("&Remove")
@@ -686,6 +779,15 @@ fn add_list_field(
             })),
     );
 
+    let outer_caption_field = item_fields
+        .iter()
+        .find(|field| field.reference.is_some())
+        .or_else(|| {
+            item_fields
+                .iter()
+                .find(|field| matches!(field.ty, FieldType::String { .. }))
+        })
+        .cloned();
     editor.grids.insert(
         list_path.clone(),
         GridBinding {
@@ -695,9 +797,115 @@ fn add_list_field(
             item_fields,
             columns,
             cell_icons: RefCell::new(Vec::new()),
+            parent: None,
         },
     );
-    offset + row_height
+
+    let mut next_y = offset + row_height;
+    if !nested_fields.is_empty() {
+        let selected_row = Rc::new(Cell::new(if rows > 0 { 0 } else { usize::MAX }));
+        for field in &nested_fields {
+            let FieldType::List {
+                item: inner_item, ..
+            } = &field.ty
+            else {
+                continue;
+            };
+            let (columns, item_fields) = columns_for_item(inner_item);
+            let list_label = field_label(field);
+            let label = ui.add(
+                group,
+                Label::new(list_label.clone()).bounds(INPUT_X, next_y, GRID_WIDTH, 16),
+            );
+            let grid_y = next_y + 20;
+            let source = GridPathSource::Nested {
+                outer_path: list_path.clone(),
+                field_name: field.name.clone(),
+                row: selected_row.clone(),
+            };
+            let path = source.current();
+            let grid = build_list_grid(
+                ui,
+                group,
+                doc_key,
+                &source,
+                schema,
+                &columns,
+                grid_y,
+                NESTED_GRID_HEIGHT,
+            );
+            let nested_message = |field_name: &str| {
+                Msg::Editor(EditorMsg::NestedAddRow {
+                    doc: doc_key.clone(),
+                    outer_path: list_path.clone(),
+                    field_name: field_name.to_owned(),
+                })
+            };
+            let add = ui.add(
+                group,
+                Button::new("&Add")
+                    .bounds(BUTTON_X, grid_y, BUTTON_WIDTH, 21)
+                    .on_click(nested_message(&field.name)),
+            );
+            let remove = ui.add(
+                group,
+                Button::new("&Remove")
+                    .bounds(BUTTON_X, grid_y + 24, BUTTON_WIDTH, 21)
+                    .on_click(Msg::Editor(EditorMsg::NestedRemoveRow {
+                        doc: doc_key.clone(),
+                        outer_path: list_path.clone(),
+                        field_name: field.name.clone(),
+                    })),
+            );
+            let up = ui.add(
+                group,
+                Button::new("&Up")
+                    .bounds(BUTTON_X, grid_y + 48, BUTTON_WIDTH, 21)
+                    .on_click(Msg::Editor(EditorMsg::NestedMoveRow {
+                        doc: doc_key.clone(),
+                        outer_path: list_path.clone(),
+                        field_name: field.name.clone(),
+                        delta: -1,
+                    })),
+            );
+            let down = ui.add(
+                group,
+                Button::new("&Down")
+                    .bounds(BUTTON_X, grid_y + 72, BUTTON_WIDTH, 21)
+                    .on_click(Msg::Editor(EditorMsg::NestedMoveRow {
+                        doc: doc_key.clone(),
+                        outer_path: list_path.clone(),
+                        field_name: field.name.clone(),
+                        delta: 1,
+                    })),
+            );
+            editor.grids.insert(
+                path.clone(),
+                GridBinding {
+                    grid,
+                    path,
+                    schema_table: schema_table.to_owned(),
+                    item_fields,
+                    columns,
+                    cell_icons: RefCell::new(Vec::new()),
+                    parent: Some(NestedListBinding {
+                        outer_path: list_path.clone(),
+                        field_name: field.name.clone(),
+                        list_label,
+                        row: selected_row.clone(),
+                        outer_caption_field: outer_caption_field.clone(),
+                        label,
+                        add,
+                        remove,
+                        up,
+                        down,
+                    }),
+                },
+            );
+            next_y = grid_y + NESTED_GRID_HEIGHT + 8;
+        }
+    }
+    next_y
 }
 
 fn column_width(ty: &FieldType, reference: bool) -> i32 {
@@ -946,7 +1154,8 @@ pub fn refresh_field(
     }
 }
 
-/// Updates only one list grid.
+/// Updates only one list grid, plus any outer grid or nested child grids
+/// whose display depends on it.
 pub fn refresh_grid_field(
     ui: &mut Ui<Msg>,
     editor: &RecordEditor,
@@ -954,9 +1163,99 @@ pub fn refresh_grid_field(
     path: &FieldPath,
     thumbs: Option<&ThumbService>,
 ) {
+    let parent_outer = editor
+        .grids
+        .get(path)
+        .and_then(|grid| grid.parent.as_ref())
+        .map(|parent| parent.outer_path.clone());
     if let Some(grid) = editor.grids.get(path) {
         refresh_grid(ui, &editor.target, project, grid, thumbs);
     }
+    if let Some(outer) = parent_outer
+        && let Some(grid) = editor.grids.get(&outer)
+    {
+        refresh_grid(ui, &editor.target, project, grid, thumbs);
+    }
+    let nested: Vec<FieldPath> = editor
+        .grids
+        .iter()
+        .filter(|(_, grid)| {
+            grid.parent
+                .as_ref()
+                .is_some_and(|parent| parent.outer_path == *path)
+        })
+        .map(|(nested_path, _)| nested_path.clone())
+        .collect();
+    for nested_path in nested {
+        if let Some(grid) = editor.grids.get(&nested_path) {
+            refresh_grid(ui, &editor.target, project, grid, thumbs);
+        }
+    }
+}
+
+/// Moves the selected outer row of every nested list under `outer_path`,
+/// updating the shared row cell and the nested grid's current path key.
+pub fn select_nested_row(editor: &mut RecordEditor, outer_path: &FieldPath, row: usize) {
+    let keys: Vec<FieldPath> = editor.grids.keys().cloned().collect();
+    for key in keys {
+        let Some(binding) = editor.grids.get(&key) else {
+            continue;
+        };
+        let Some(parent) = binding.parent.clone() else {
+            continue;
+        };
+        if parent.outer_path != *outer_path {
+            continue;
+        }
+        parent.row.set(row);
+        let new_path = nested_list_path(outer_path, &parent.field_name, row);
+        if new_path == key {
+            continue;
+        }
+        if let Some(mut binding) = editor.grids.remove(&key) {
+            binding.path = new_path.clone();
+            editor.grids.insert(new_path, binding);
+        }
+    }
+}
+
+/// Reads every outer grid's current caret row and makes its nested grids
+/// follow it. Call after programmatic selection changes and undo/redo.
+pub fn sync_nested_selection(ui: &mut Ui<Msg>, editor: &mut RecordEditor) {
+    let outers: Vec<(FieldPath, usize)> = editor
+        .grids
+        .iter()
+        .filter(|(_, grid)| grid.parent.is_none())
+        .map(|(path, grid)| {
+            let row = ui[grid.grid]
+                .caret()
+                .map(|(row, _)| row)
+                .unwrap_or(usize::MAX);
+            (path.clone(), row)
+        })
+        .collect();
+    for (path, row) in outers {
+        select_nested_row(editor, &path, row);
+    }
+}
+
+/// The current full path of a nested list grid for resolving its row buttons.
+pub fn nested_grid_path(
+    editor: &RecordEditor,
+    outer_path: &FieldPath,
+    field_name: &str,
+) -> Option<FieldPath> {
+    editor
+        .grids
+        .values()
+        .find(|grid| {
+            grid.parent.as_ref().is_some_and(|parent| {
+                parent.row.get() != usize::MAX
+                    && parent.outer_path == *outer_path
+                    && parent.field_name == field_name
+            })
+        })
+        .map(|grid| grid.path.clone())
 }
 
 /// Updates grid cell images whose thumbnail just finished decoding.
@@ -1157,6 +1456,25 @@ fn refresh_binding(
     }
 }
 
+fn outer_row_caption(
+    project: &Project,
+    target: &RecordRef,
+    parent: &NestedListBinding,
+    row: usize,
+) -> String {
+    let Some(field) = &parent.outer_caption_field else {
+        return format!("row {}", row + 1);
+    };
+    let path = parent.outer_path.index(row).field(&field.name);
+    if let Ok(Some(info)) = edit::reference_info(project, target, &path) {
+        return format_ref_value(project, info.table.as_deref(), &info.value).0;
+    }
+    match edit::value_at(project, target, &path) {
+        Ok(Value::Str(text)) if !text.is_empty() => text,
+        _ => format!("row {}", row + 1),
+    }
+}
+
 fn refresh_grid(
     ui: &mut Ui<Msg>,
     target: &RecordRef,
@@ -1164,9 +1482,29 @@ fn refresh_grid(
     grid: &GridBinding,
     thumbs: Option<&ThumbService>,
 ) {
-    let rows = match edit::value_at(project, target, &grid.path) {
-        Ok(Value::List(rows)) => rows,
-        _ => Vec::new(),
+    let rows = if let Some(parent) = &grid.parent {
+        let row = parent.row.get();
+        let enabled = row != usize::MAX;
+        for button in [parent.add, parent.remove, parent.up, parent.down] {
+            ui[button].set_enabled(enabled);
+        }
+        if row == usize::MAX {
+            ui[parent.label].set_caption(format!("{} of (no row selected)", parent.list_label));
+            ui[grid.grid].set_cells(Vec::<Vec<String>>::new());
+            *grid.cell_icons.borrow_mut() = Vec::new();
+            return;
+        }
+        let caption = outer_row_caption(project, target, parent, row);
+        ui[parent.label].set_caption(format!("{} of {caption}", parent.list_label));
+        match edit::value_at(project, target, &grid.path) {
+            Ok(Value::List(rows)) => rows,
+            _ => Vec::new(),
+        }
+    } else {
+        match edit::value_at(project, target, &grid.path) {
+            Ok(Value::List(rows)) => rows,
+            _ => Vec::new(),
+        }
     };
     let schema = project.schema(&grid.schema_table);
     let mut cells: Vec<Vec<String>> = Vec::with_capacity(rows.len());
