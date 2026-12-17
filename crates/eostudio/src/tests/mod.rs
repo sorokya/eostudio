@@ -11,6 +11,7 @@ mod git;
 mod harness;
 mod icons;
 mod items;
+mod keys;
 mod map_docks;
 mod map_edit;
 mod map_preview;
