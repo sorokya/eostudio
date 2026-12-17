@@ -517,36 +517,29 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
         map_model::graphic_cell(&after_delete, &ground_key, 5, 4),
         None
     );
-    // Layer scope toolbar toggle: unchecked ("Active layer") copies just the
-    // active layer.
+    // Copy/cut/delete/paste act on the visible layers: hiding Ground removes
+    // it from the copied layers without any separate scope toggle.
     send_edit(
         &mut h,
         &doc_a,
-        MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_key.clone())),
-    );
-    let scope_button = map_doc_at(&h, &doc_a)
-        .clipboard_scope_button
-        .expect("editable map has a clipboard scope toggle");
-    h.click_widget(scope_button);
-    h.render();
-    assert_eq!(
-        map_doc_at(&h, &doc_a).edit.clipboard_scope,
-        clipboard::ClipboardScope::ActiveLayer
+        MapEditMsg::ToggleLayerVisibility {
+            layer: LayerId::Graphic(ground_key.clone()),
+            visible: false,
+        },
     );
     drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
     focus_view(&mut h, &doc_a);
     h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
     h.render();
-    let active_only = h.app().clipboard.clone().expect("clipboard");
-    assert_eq!(
-        active_only.layers.len(),
-        1,
-        "only the active layer is copied"
+    let visible_only = h.app().clipboard.clone().expect("clipboard");
+    assert!(
+        visible_only
+            .layers
+            .iter()
+            .all(|layer| layer.layer_id() != LayerId::Graphic(ground_key.clone())),
+        "a hidden layer is not copied"
     );
-    assert_eq!(
-        active_only.layers[0].layer_id(),
-        LayerId::Graphic(ground_key)
-    );
+    assert!(!visible_only.layers.is_empty(), "visible layers are copied");
 }
 
 #[test]
@@ -586,9 +579,8 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     );
     assert!(h.app().nav_history.can_back());
     assert!(!h.app().nav_history.can_forward());
-    // Toolbar Back button returns to the source map.
-    let back_button = map_doc_at(&h, &dest_doc).back_button;
-    h.click_widget(back_button);
+    // Main-toolbar Back button returns to the source map.
+    click_toolbar_button(&mut h, crate::shell::toolbar::BACK);
     h.render();
     assert_eq!(
         h.ui()[dock]
@@ -600,8 +592,7 @@ fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     );
     assert_eq!(map_doc_at(&h, &source_doc).center, source_center);
     // Forward returns to the destination at its target tile.
-    let forward_button = map_doc_at(&h, &source_doc).forward_button;
-    h.click_widget(forward_button);
+    click_toolbar_button(&mut h, crate::shell::toolbar::FORWARD);
     h.render();
     assert_eq!(
         h.ui()[dock]

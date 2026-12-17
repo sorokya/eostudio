@@ -758,27 +758,62 @@ fn m7_b1_pan_zoom_pinch_arrows_and_right_drag_no_menu() {
     h.press_key(BevelKey::Down, Modifiers::SHIFT);
     assert_eq!(map_doc_at(&h, &doc).camera, camera_before);
 
-    // Wheel, smooth touchpad scroll and pinch all zoom around the pointer.
+    // Wheel, smooth touchpad scroll and pinch all zoom around the pointer on
+    // the fine ladder; fractional touchpad deltas accumulate so a gentle swipe
+    // moves exactly one step.
     let tile_before = map_doc_at(&h, &doc).tile_at_point((point.x - rect.x, point.y - rect.y));
     let local = (point.x - rect.x, point.y - rect.y);
     h.wheel(point, 1);
-    assert_eq!(map_doc_at(&h, &doc).zoom, 200, "wheel zooms");
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        125,
+        "one wheel notch is one step"
+    );
     assert_eq!(
         map_doc_at(&h, &doc).tile_at_point(local),
         tile_before,
         "wheel zooms around the pointer"
     );
     h.wheel_pixels(point, 0.0, 10.0);
-    assert_eq!(map_doc_at(&h, &doc).zoom, 100, "smooth scroll zooms out");
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        125,
+        "a partial touchpad delta does not zoom yet"
+    );
+    h.wheel_pixels(point, 0.0, 5.0);
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        100,
+        "a gentle 15 px touchpad swipe is one step out"
+    );
     assert_eq!(
         map_doc_at(&h, &doc).tile_at_point(local),
         tile_before,
         "smooth scroll zooms around the pointer"
     );
+    h.wheel_pixels(point, 0.0, -7.0);
+    assert_eq!(map_doc_at(&h, &doc).zoom, 100, "partial swipe inward waits");
+    h.wheel_pixels(point, 0.0, -8.0);
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        125,
+        "a gentle swipe inward zooms in"
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).tile_at_point(local),
+        tile_before,
+        "gentle inward swipe zooms around the pointer"
+    );
+    h.wheel_pixels(point, 0.0, 15.0);
+    assert_eq!(
+        map_doc_at(&h, &doc).zoom,
+        100,
+        "one notch-equivalent back out"
+    );
     h.pinch_gesture(point, 0.0, bevel::GesturePhase::Started);
     h.pinch(point, 0.2);
     h.pinch_gesture(point, 0.0, bevel::GesturePhase::Ended);
-    assert_eq!(map_doc_at(&h, &doc).zoom, 200, "pinch zooms in");
+    assert_eq!(map_doc_at(&h, &doc).zoom, 125, "pinch zooms in");
     assert_eq!(
         map_doc_at(&h, &doc).tile_at_point(local),
         tile_before,
@@ -1266,29 +1301,31 @@ fn fb_mapui_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "fb-mapui-overview.png");
 
-    // Brush shape drop-down opened from the toolbar.
-    let shape_button = map_doc_at(&h, &doc)
-        .shape_button
-        .expect("editable map has brush dropdown");
-    h.click_widget(shape_button);
+    // Brush shape drop-down opened from the main toolbar.
+    click_toolbar_button_arrow(&mut h, crate::shell::toolbar::SHAPE);
     let _ = h.render();
     save_app_screenshot(&mut h, "fb-mapui-brush-dropdown.png");
-    // Toggle a cell and use a preset from the popup.
-    if let Some(rect) = h.ui().popup_rect(0) {
-        let toggled = Point::new(rect.x + 4 + 35 + 20 + 9, rect.y + 4 + 30 + 18 + 8);
-        h.click(toggled);
-        let _ = h.render();
-        let preset = Point::new(rect.x + 4 + 6 + 36 + 18, rect.y + 4 + 4 + 10);
-        h.click(preset);
-        let _ = h.render();
+    let items: Vec<String> = h.menu_items().into_iter().map(|(c, _)| c).collect();
+    for expected in ["1×1", "2×2", "3×3", "5×5", "Custom shape"] {
+        assert!(
+            items.iter().any(|caption| caption.starts_with(expected)),
+            "brush shape menu has {expected}: {items:?}"
+        );
     }
+    let preset_index = items
+        .iter()
+        .position(|caption| caption.starts_with("2×2"))
+        .expect("2×2 preset");
+    for _ in 0..=preset_index {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
     assert_eq!(
         map_doc_at(&h, &doc).edit.shape.summary(),
         "2×2",
-        "preset click sets the shape"
+        "preset menu item sets the shape"
     );
-    h.press_key(InputKey::Escape, Modifiers::NONE);
-    let _ = h.render();
 
     // NPC Spawn properties with a real NPC selected and a stack entry.
     let npc_layer = entity_layer_by_role(&schema, "npc_spawn")

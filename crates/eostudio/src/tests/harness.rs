@@ -1081,6 +1081,37 @@ pub(super) fn find_chest_object_tile(project: &Project) -> Option<(Key, (i32, i3
     None
 }
 
+/// Clicks the centre of main-toolbar button `index` (the flat toolbar starts
+/// after its 9 px gripper; hidden buttons take no space).
+pub(super) fn click_toolbar_button(h: &mut Harness<App>, index: usize) {
+    let point = toolbar_button_point(h, index, false);
+    h.click(point);
+}
+
+/// Clicks the drop-down arrow part of main-toolbar button `index`.
+pub(super) fn click_toolbar_button_arrow(h: &mut Harness<App>, index: usize) {
+    let point = toolbar_button_point(h, index, true);
+    h.click(point);
+}
+
+fn toolbar_button_point(h: &mut Harness<App>, index: usize, arrow: bool) -> Point {
+    let toolbar = h.app().toolbar;
+    let rect = h.widget_rect(toolbar).expect("main toolbar is visible");
+    let mut x = 9;
+    for slot in 0..index {
+        if h.ui()[toolbar].is_button_visible(slot) {
+            x += crate::shell::toolbar::button_width(slot);
+        }
+    }
+    let width = crate::shell::toolbar::button_width(index);
+    let local_x = if arrow {
+        x + crate::shell::toolbar::BUTTON_WIDTH + 5
+    } else {
+        x + width / 2
+    };
+    Point::new(rect.x + local_x, rect.y + 2 + 11)
+}
+
 /// Saves the app render to `<scratchpad>/<name>.png` for review.
 ///
 /// Add new app tests to the matching area module under `crates/eostudio/src/tests/`

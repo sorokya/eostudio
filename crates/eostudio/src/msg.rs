@@ -19,7 +19,7 @@ use eostudio_render::{Direction, NpcAction};
 use crate::app::OpenProject;
 use crate::documents::DocKey;
 use crate::map_doc::LayerToggle;
-use crate::map_edit::MapEditMsg;
+use crate::map_edit::{MapEditMsg, tools::Tool};
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)] // project commands keep full records/maps for revert
@@ -1025,7 +1025,7 @@ pub enum PanelKind {
     Output,
 }
 
-/// View menu actions.
+/// View menu and main-toolbar actions.
 #[derive(Debug, Clone, Copy)]
 pub enum ViewMsg {
     TogglePanel(PanelKind),
@@ -1035,6 +1035,17 @@ pub enum ViewMsg {
     MapZoomActual,
     ToggleMapGrid,
     ToggleMapSpecs,
+    ToggleMapAnimate,
+    ToggleMapOverlays,
+    /// Main toolbar map tool radio buttons.
+    MapTool(Tool),
+    /// Main toolbar Brush shape dropdown preset.
+    SetBrushShapePreset(i32),
+    /// Open the 5×5 Brush Shape editor dialog.
+    OpenBrushShapeEditor,
+    /// Main toolbar map history buttons.
+    MapBack,
+    MapForward,
 }
 
 /// Help menu message boxes.

@@ -8,6 +8,7 @@ mod gfx;
 mod gfx_edit;
 mod git;
 mod harness;
+mod icons;
 mod items;
 mod map_docks;
 mod map_edit;

@@ -1,17 +1,119 @@
-//! The main toolbar (Open, Save, Undo, Redo).
+//! The application main toolbar: file/edit commands followed by the active
+//! map document's tool, view, zoom and history controls.
 
-use bevel::{Handle, ImageList, ToolBar, ToolButton, Ui};
+use bevel::{Handle, ImageList, Menu, MenuItem, ToolBar, ToolButton, Ui};
 
 use crate::art::icon;
-use crate::msg::{MenuMsg, Msg};
+use crate::map_doc::{MapDocument, ZOOM_DEFAULT, ZOOM_LEVELS};
+use crate::map_edit::tools::Tool;
+use crate::msg::{MenuMsg, Msg, ViewMsg};
 
+pub const OPEN: usize = 0;
 pub const SAVE: usize = 1;
 pub const UNDO: usize = 2;
 pub const REDO: usize = 3;
+pub const SEP_MAP: usize = 4;
+pub const TOOL_BRUSH: usize = 5;
+pub const TOOL_ERASER: usize = 6;
+pub const TOOL_FILL: usize = 7;
+pub const TOOL_EYEDROPPER: usize = 8;
+pub const TOOL_SELECT: usize = 9;
+pub const SHAPE: usize = 10;
+pub const SEP_VIEW: usize = 11;
+pub const GRID: usize = 12;
+pub const SPECS: usize = 13;
+pub const ANIMATE: usize = 14;
+pub const OVERLAYS: usize = 15;
+pub const SEP_ZOOM: usize = 16;
+pub const ZOOM_OUT: usize = 17;
+pub const ZOOM_IN: usize = 18;
+pub const ZOOM_ACTUAL: usize = 19;
+pub const SEP_NAV: usize = 20;
+pub const BACK: usize = 21;
+pub const FORWARD: usize = 22;
+
+/// Every button hidden when the active document is not a map document.
+pub const MAP_BUTTONS: &[usize] = &[
+    SEP_MAP,
+    TOOL_BRUSH,
+    TOOL_ERASER,
+    TOOL_FILL,
+    TOOL_EYEDROPPER,
+    TOOL_SELECT,
+    SHAPE,
+    SEP_VIEW,
+    GRID,
+    SPECS,
+    ANIMATE,
+    OVERLAYS,
+    SEP_ZOOM,
+    ZOOM_OUT,
+    ZOOM_IN,
+    ZOOM_ACTUAL,
+    SEP_NAV,
+    BACK,
+    FORWARD,
+];
+
+/// Width of an ordinary toolbar button in the Classic flat style.
+#[allow(dead_code)]
+pub const BUTTON_WIDTH: i32 = 23;
+/// Width of a flat toolbar separator.
+#[allow(dead_code)]
+pub const SEPARATOR_WIDTH: i32 = 8;
+/// Width of a button with a drop-down arrow part (23 + 11).
+#[allow(dead_code)]
+pub const DROPDOWN_WIDTH: i32 = 34;
+
+/// Toolbar button width for layout and test hit points.
+#[allow(dead_code)]
+pub fn button_width(index: usize) -> i32 {
+    match index {
+        SEP_MAP | SEP_VIEW | SEP_ZOOM | SEP_NAV => SEPARATOR_WIDTH,
+        SHAPE => DROPDOWN_WIDTH,
+        _ => BUTTON_WIDTH,
+    }
+}
+
+pub fn tool_button(tool: Tool) -> usize {
+    match tool {
+        Tool::Brush => TOOL_BRUSH,
+        Tool::Eraser => TOOL_ERASER,
+        Tool::Fill => TOOL_FILL,
+        Tool::EyeDropper => TOOL_EYEDROPPER,
+        Tool::Select => TOOL_SELECT,
+    }
+}
+
+fn tool_image(tool: Tool) -> usize {
+    match tool {
+        Tool::Brush => icon::BRUSH,
+        Tool::Eraser => icon::ERASER,
+        Tool::Fill => icon::FILL,
+        Tool::EyeDropper => icon::EYEDROPPER,
+        Tool::Select => icon::SELECT,
+    }
+}
+
+fn shape_menu() -> Menu<Msg> {
+    let mut menu = Menu::new();
+    for size in [1, 2, 3, 5] {
+        menu = menu.item(
+            MenuItem::new(format!("{size}×{size}"))
+                .image(icon::BRUSH_SHAPE)
+                .on_click(Msg::View(ViewMsg::SetBrushShapePreset(size))),
+        );
+    }
+    menu.separator().item(
+        MenuItem::new("Custom shape\u{2026}")
+            .image(icon::BRUSH_SHAPE)
+            .on_click(Msg::View(ViewMsg::OpenBrushShapeEditor)),
+    )
+}
 
 /// Builds the main toolbar.
 pub fn build(images: ImageList) -> ToolBar<Msg> {
-    ToolBar::new()
+    let mut bar = ToolBar::new()
         .flat(true)
         .images(images)
         .button(
@@ -41,11 +143,143 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
                 .hint("Redo (Ctrl+Y)")
                 .on_click(|| Msg::Menu(MenuMsg::Redo)),
         )
+        .button(ToolButton::separator());
+
+    for tool in Tool::ALL {
+        bar = bar.button(
+            ToolButton::check(tool.label())
+                .image(tool_image(tool))
+                .grouped(true)
+                .down(tool == Tool::Brush)
+                .hint(tool.hint())
+                .on_click(move || Msg::View(ViewMsg::MapTool(tool))),
+        );
+    }
+    bar = bar
+        .button(
+            ToolButton::drop_down("Brush shape", shape_menu())
+                .image(icon::BRUSH_SHAPE)
+                .hint("Brush shape: choose a 1×1, 2×2, 3×3 or 5×5 preset; click the button for a custom shape")
+                .on_click(|| Msg::View(ViewMsg::OpenBrushShapeEditor)),
+        )
+        .button(ToolButton::separator())
+        .button(
+            ToolButton::check("Iso Grid")
+                .image(icon::GRID)
+                .hint("Iso Grid: show or hide the iso grid overlay")
+                .on_click(|| Msg::View(ViewMsg::ToggleMapGrid)),
+        )
+        .button(
+            ToolButton::check("Specs")
+                .image(icon::SPECS)
+                .hint("Specs: show or hide the tile-specs layer")
+                .on_click(|| Msg::View(ViewMsg::ToggleMapSpecs)),
+        )
+        .button(
+            ToolButton::check("Animate")
+                .image(icon::ANIMATE)
+                .hint("Animate: animate tiles and standing NPCs")
+                .on_click(|| Msg::View(ViewMsg::ToggleMapAnimate)),
+        )
+        .button(
+            ToolButton::check("Overlays")
+                .image(icon::OVERLAYS)
+                .hint("Overlays: show warp, sign, item and NPC spawn markers")
+                .on_click(|| Msg::View(ViewMsg::ToggleMapOverlays)),
+        )
+        .button(ToolButton::separator())
+        .button(
+            ToolButton::new("Zoom Out")
+                .image(icon::ZOOM_OUT)
+                .hint("Zoom out (Ctrl+-)")
+                .on_click(|| Msg::View(ViewMsg::MapZoomOut)),
+        )
+        .button(
+            ToolButton::new("Zoom In")
+                .image(icon::ZOOM_IN)
+                .hint("Zoom in (Ctrl+=)")
+                .on_click(|| Msg::View(ViewMsg::MapZoomIn)),
+        )
+        .button(
+            ToolButton::new("Actual Size")
+                .image(icon::ZOOM_ACTUAL)
+                .hint("Actual size, 100% (Ctrl+0)")
+                .on_click(|| Msg::View(ViewMsg::MapZoomActual)),
+        )
+        .button(ToolButton::separator())
+        .button(
+            ToolButton::new("Back")
+                .image(icon::BACK)
+                .enabled(false)
+                .hint("Back in map history (Alt+Left)")
+                .on_click(|| Msg::View(ViewMsg::MapBack)),
+        )
+        .button(
+            ToolButton::new("Forward")
+                .image(icon::FORWARD)
+                .enabled(false)
+                .hint("Forward in map history (Alt+Right)")
+                .on_click(|| Msg::View(ViewMsg::MapForward)),
+        );
+    bar
 }
 
-/// Enables Save (and later Undo/Redo) according to whether a project is open.
+/// Enables the project commands according to whether a project is open.
 pub fn set_enabled(ui: &mut Ui<Msg>, toolbar: Handle<ToolBar<Msg>>, has_project: bool) {
-    ui[toolbar].set_button_enabled(SAVE, has_project);
-    ui[toolbar].set_button_enabled(UNDO, false);
-    ui[toolbar].set_button_enabled(REDO, false);
+    let bar = &mut ui[toolbar];
+    if !bar.is_button_enabled(OPEN) {
+        bar.set_button_enabled(OPEN, true);
+    }
+    if bar.is_button_enabled(SAVE) != has_project {
+        bar.set_button_enabled(SAVE, has_project);
+    }
+}
+
+fn set_down(bar: &mut ToolBar<Msg>, index: usize, down: bool) {
+    if bar.is_down(index) != down {
+        bar.set_down(index, down);
+    }
+}
+
+fn set_enabled_at(bar: &mut ToolBar<Msg>, index: usize, enabled: bool) {
+    if bar.is_button_enabled(index) != enabled {
+        bar.set_button_enabled(index, enabled);
+    }
+}
+
+/// Shows the map controls only for a map document and mirrors its per-document
+/// tool, view toggle, zoom and history state.
+pub fn set_map_state(
+    ui: &mut Ui<Msg>,
+    toolbar: Handle<ToolBar<Msg>>,
+    map: Option<&MapDocument>,
+    can_back: bool,
+    can_forward: bool,
+) {
+    let bar = &mut ui[toolbar];
+    let visible = map.is_some();
+    for &index in MAP_BUTTONS {
+        if bar.is_button_visible(index) != visible {
+            bar.set_button_visible(index, visible);
+        }
+    }
+    let Some(map) = map else {
+        return;
+    };
+    for tool in Tool::ALL {
+        set_down(bar, tool_button(tool), map.edit.tool == tool);
+    }
+    set_down(bar, GRID, map.show_iso_grid);
+    set_down(bar, SPECS, map.show_specs);
+    set_down(bar, ANIMATE, map.animate);
+    set_down(bar, OVERLAYS, map.show_editor_overlays);
+    set_enabled_at(bar, ZOOM_OUT, map.zoom > ZOOM_LEVELS[0]);
+    set_enabled_at(
+        bar,
+        ZOOM_IN,
+        map.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT),
+    );
+    set_enabled_at(bar, ZOOM_ACTUAL, map.zoom != ZOOM_DEFAULT);
+    set_enabled_at(bar, BACK, can_back);
+    set_enabled_at(bar, FORWARD, can_forward);
 }
