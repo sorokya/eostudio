@@ -1874,7 +1874,8 @@ order = 999
     h.press_key(InputKey::Escape, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
 
-    // The NPC preview stays faithful and blank on Stand for Ancient Wraith.
+    // The NPC preview falls back to the first visible frame for Ancient Wraith
+    // and draws it translucent, the way the client draws its wraith graphics.
     let wraith_doc = m47_v1_open_record(&mut h, "npcs", &wraith_key);
     let _ = h.render();
     let wraith_viewport = {
@@ -1892,7 +1893,12 @@ order = 999
         .collect();
     assert!(
         !npc_sprites.is_empty(),
-        "Ancient Wraith preview has a stand sprite"
+        "Ancient Wraith preview has a fallback sprite"
+    );
+    assert_eq!(npc_sprites[0].src, BitmapRef::new(21, 6913));
+    assert_eq!(
+        npc_sprites[0].blend,
+        Blend::Alpha(eostudio_render::NPC_PREVIEW_TRANSLUCENT_ALPHA)
     );
     let preview_visible = npc_sprites.iter().any(|sprite| {
         source.pixels(sprite.src).is_some_and(|image| {
@@ -1905,7 +1911,7 @@ order = 999
         })
     });
     assert!(
-        !preview_visible,
-        "Ancient Wraith preview stays blank on its blank stand frame"
+        preview_visible,
+        "Ancient Wraith preview shows its first visible frame"
     );
 }

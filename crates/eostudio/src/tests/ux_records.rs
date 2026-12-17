@@ -703,3 +703,894 @@ fn ux_records_shop_has_no_empty_general_tab_and_formulas_fit() {
         grid_rect.width
     );
 }
+
+// ---------------------------------------------------------------------------
+// ux-fix1: record, graphics and map preview sweep
+// ---------------------------------------------------------------------------
+
+fn ux_fix1_rasterise(
+    scene: &eostudio_render::Scene,
+    source: &crate::bitmap_source::AppBitmapSource,
+    width: u32,
+    height: u32,
+    camera: eostudio_render::Camera,
+) -> eostudio_render::Rgba8 {
+    eostudio_render::rasterise(scene, source, width, height, camera)
+}
+
+fn ux_fix1_diff_pixels(full: &eostudio_render::Rgba8, base: &eostudio_render::Rgba8) -> usize {
+    full.pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(base.pixels.as_chunks::<4>().0.iter())
+        .filter(|(a, b)| a != b)
+        .count()
+}
+
+fn ux_fix1_graphic_of(project: &Project, table: &str, record: &Record, gfx_file: &str) -> i64 {
+    let Some(schema) = project.schema(table) else {
+        return 0;
+    };
+    schema
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Graphic(Some(file)) if file == gfx_file))
+        })
+        .and_then(|field| match record.get(&field.name) {
+            Some(Value::Int(value)) => Some(*value),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+fn ux_fix1_finish(failures: &[String], what: &str) {
+    if failures.is_empty() {
+        return;
+    }
+    panic!(
+        "{what} preview sweep found {} failure(s):\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(25)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn ux_fix1_record_previews_render_visible_art() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-fix1-record-sweep", 1100, 720) else {
+        eprintln!("skipping ux_fix1_record_previews_render_visible_art: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let ground = crate::iso_stage::ground_tile(&project, &source);
+    let mut failures = Vec::new();
+
+    // NPC preview: a spread across the whole table plus every translucent
+    // wraith graphic (85, 99, 171), including Ancient Wraith's blank stand
+    // frame that must fall back to a visible frame.
+    let all_npc_keys = m47_v1_sorted_keys(&project, "npcs");
+    let mut npc_checked = 0usize;
+    for (index, key) in all_npc_keys.iter().enumerate() {
+        let graphic = project
+            .tables
+            .get("npcs")
+            .and_then(|npcs| npcs.get(key))
+            .map(|record| ux_fix1_graphic_of(&project, "npcs", record, "gfx021"))
+            .unwrap_or(0);
+        if index % 5 != 0 && !matches!(graphic, 85 | 99 | 171) {
+            continue;
+        }
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, "npcs", key);
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Npc(preview)) = editor.preview.as_ref() else {
+            failures.push(format!("NPC {key}: no preview"));
+            continue;
+        };
+        let graphic = preview.state.borrow().graphic;
+        let viewport = preview.viewport;
+        let scene = h.ui()[viewport].renderer().scene().clone();
+        let camera = h.ui()[viewport].renderer().camera();
+        let rect = h.widget_rect(viewport).expect("npc preview viewport");
+        let Some(base) = eostudio_core::gfx_ids::npc_standing_frame(graphic) else {
+            continue;
+        };
+        if source.size(BitmapRef::new(21, base)).is_none() {
+            continue;
+        }
+        npc_checked += 1;
+        let stage = crate::iso_stage::iso_stage(
+            &source,
+            ground,
+            crate::editor::preview::NPC_PREVIEW_WIDTH as i32,
+            crate::editor::preview::NPC_PREVIEW_HEIGHT as i32,
+        );
+        let base_scene = crate::iso_stage::with_sprites(stage, Vec::new());
+        let full = ux_fix1_rasterise(
+            &scene,
+            &source,
+            rect.width as u32,
+            rect.height as u32,
+            camera,
+        );
+        let base_img = ux_fix1_rasterise(
+            &base_scene,
+            &source,
+            rect.width as u32,
+            rect.height as u32,
+            camera,
+        );
+        if ux_fix1_diff_pixels(&full, &base_img) == 0 {
+            failures.push(format!(
+                "NPC {key} graphic {graphic}: preview has no visible sprite pixels"
+            ));
+        }
+    }
+    assert!(npc_checked >= 50, "NPC preview sweep checked {npc_checked}");
+
+    // Item preview: 60 inventory, 60 ground and 60 equipment records, chosen
+    // from the records whose graphics exist in the project.
+    let items_schema = project.schema("items").expect("items schema");
+    let mut inventory_keys = BTreeSet::new();
+    let mut ground_keys = BTreeSet::new();
+    let mut equipment_keys = BTreeSet::new();
+    let pick_previews = |record: &Record| project.item_previews(record);
+    for key in m47_v1_sorted_keys(&project, "items") {
+        let Some(record) = project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&key))
+        else {
+            continue;
+        };
+        let previews = pick_previews(record);
+        let graphic = ux_fix1_graphic_of(&project, "items", record, "gfx023");
+        if previews.contains(&eostudio_core::schema::PreviewPane::Inventory)
+            && inventory_keys.len() < 60
+            && eostudio_render::effects::inventory_icon(graphic)
+                .is_some_and(|(icon, _)| source.size(icon).is_some())
+        {
+            inventory_keys.insert(key.clone());
+        }
+        if previews.contains(&eostudio_core::schema::PreviewPane::Ground)
+            && ground_keys.len() < 60
+            && eostudio_render::effects::ground_item_resource(graphic, 1, false)
+                .is_some_and(|resource| source.size(BitmapRef::new(23, resource)).is_some())
+        {
+            ground_keys.insert(key.clone());
+        }
+        if previews.contains(&eostudio_core::schema::PreviewPane::Equipment)
+            && equipment_keys.len() < 60
+            && project
+                .item_paperdoll(record)
+                .and_then(eostudio_render::EquipSlot::from_sheet_kind)
+                .and_then(|slot| eostudio_render::doll_from_item(record, items_schema, slot))
+                .is_some()
+        {
+            equipment_keys.insert(key.clone());
+        }
+    }
+    let mut item_candidates: BTreeSet<Key> = BTreeSet::new();
+    item_candidates.extend(inventory_keys.iter().cloned());
+    item_candidates.extend(ground_keys.iter().cloned());
+    item_candidates.extend(equipment_keys.iter().cloned());
+    let mut inventory_checked = 0usize;
+    let mut ground_checked = 0usize;
+    let mut equipment_checked = 0usize;
+    for key in &item_candidates {
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, "items", key);
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Item(preview)) = editor.preview.as_ref() else {
+            failures.push(format!("ITEM {key}: no preview"));
+            continue;
+        };
+        let (graphic, size, equipment, gender, previews) = {
+            let state = preview.state.borrow();
+            (
+                state.graphic,
+                state.size,
+                state.equipment,
+                state.gender,
+                state.previews.clone(),
+            )
+        };
+        if inventory_keys.contains(key) {
+            inventory_checked += 1;
+            let viewport = preview.icon_viewport;
+            let scene = h.ui()[viewport].renderer().scene().clone();
+            let camera = h.ui()[viewport].renderer().camera();
+            let rect = h.widget_rect(viewport).expect("item inventory viewport");
+            let mut base_scene = scene.clone();
+            base_scene.sprites.retain(|sprite| sprite.src.gfx != 23);
+            let full = ux_fix1_rasterise(
+                &scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            let base_img = ux_fix1_rasterise(
+                &base_scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            if ux_fix1_diff_pixels(&full, &base_img) == 0 {
+                failures.push(format!(
+                    "ITEM {key} inventory graphic {graphic}: icon not visible"
+                ));
+            }
+        }
+        if ground_keys.contains(key) {
+            ground_checked += 1;
+            let viewport = preview.ground_viewport;
+            let scene = h.ui()[viewport].renderer().scene().clone();
+            let camera = h.ui()[viewport].renderer().camera();
+            let rect = h.widget_rect(viewport).expect("item ground viewport");
+            let stage = crate::iso_stage::iso_stage(
+                &source,
+                ground,
+                crate::editor::preview::ITEM_GROUND_VIEWPORT.0,
+                crate::editor::preview::ITEM_GROUND_VIEWPORT.1,
+            );
+            let base_scene = crate::iso_stage::with_sprites(stage, Vec::new());
+            let full = ux_fix1_rasterise(
+                &scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            let base_img = ux_fix1_rasterise(
+                &base_scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            if ux_fix1_diff_pixels(&full, &base_img) == 0 {
+                failures.push(format!(
+                    "ITEM {key} ground graphic {graphic}: ground item not visible"
+                ));
+            }
+        }
+        if equipment_keys.contains(key) {
+            equipment_checked += 1;
+            let Some(doll) = equipment else {
+                failures.push(format!("ITEM {key}: equipment preview has no doll graphic"));
+                continue;
+            };
+            let viewport = preview.character_viewport;
+            let scene = h.ui()[viewport].renderer().scene().clone();
+            let camera = h.ui()[viewport].renderer().camera();
+            let rect = h.widget_rect(viewport).expect("item equipment viewport");
+            let stage = crate::iso_stage::iso_stage(
+                &source,
+                ground,
+                crate::editor::preview::ITEM_CHARACTER_VIEWPORT.0,
+                crate::editor::preview::ITEM_CHARACTER_VIEWPORT.1,
+            );
+            let anchor = crate::gfx_preview::character_stage_anchor(stage.anchor);
+            let base_sprites = eostudio_render::character_sprites(
+                eostudio_render::Appearance::new(gender),
+                eostudio_render::Equipment::none(),
+                Direction::Down,
+                eostudio_render::CharacterAction::Stand,
+                0,
+                anchor,
+            );
+            let base_scene = crate::iso_stage::with_sprites(stage, base_sprites);
+            let full = ux_fix1_rasterise(
+                &scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            let base_img = ux_fix1_rasterise(
+                &base_scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            if ux_fix1_diff_pixels(&full, &base_img) == 0 {
+                failures.push(format!(
+                    "ITEM {key} equipment {doll:?} size {size}: item layer not visible (gender {gender:?}, previews {previews:?})"
+                ));
+            }
+        }
+    }
+    assert!(
+        inventory_checked >= 50 && ground_checked >= 50 && equipment_checked >= 50,
+        "item preview sweep checked inventory {inventory_checked}, ground {ground_checked}, equipment {equipment_checked}"
+    );
+
+    // Spell effect preview: every spell record. Falling effects start on their
+    // last frame so the effect is visible in the compact viewport immediately.
+    let mut spell_checked = 0usize;
+    for key in m47_v1_sorted_keys(&project, "spells") {
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, "spells", &key);
+        let editor = w2_editor(&h, &doc);
+        let Some(RecordPreview::Spell(preview)) = editor.preview.as_ref() else {
+            failures.push(format!("SPELL {key}: no preview"));
+            continue;
+        };
+        let graphic = preview.state.borrow().graphic;
+        if graphic <= 0 {
+            continue;
+        }
+        let viewport = preview.viewport;
+        let scene = h.ui()[viewport].renderer().scene().clone();
+        let camera = h.ui()[viewport].renderer().camera();
+        let rect = h.widget_rect(viewport).expect("spell viewport");
+        let stage = crate::iso_stage::iso_stage(
+            &source,
+            ground,
+            crate::editor::preview::SPELL_PREVIEW_WIDTH as i32,
+            crate::editor::preview::SPELL_PREVIEW_HEIGHT as i32,
+        );
+        let anchor = crate::gfx_preview::character_stage_anchor(stage.anchor);
+        let base_sprites = eostudio_render::character_sprites(
+            eostudio_render::Appearance::new(eostudio_render::Gender::Female),
+            eostudio_render::Equipment::none(),
+            Direction::Down,
+            eostudio_render::CharacterAction::Stand,
+            0,
+            anchor,
+        );
+        let base_scene = crate::iso_stage::with_sprites(stage, base_sprites);
+        let full = ux_fix1_rasterise(
+            &scene,
+            &source,
+            rect.width as u32,
+            rect.height as u32,
+            camera,
+        );
+        let base_img = ux_fix1_rasterise(
+            &base_scene,
+            &source,
+            rect.width as u32,
+            rect.height as u32,
+            camera,
+        );
+        if !scene.sprites.iter().any(|sprite| sprite.src.gfx == 24) {
+            failures.push(format!(
+                "SPELL {key} graphic {graphic}: preview has no effect sprite"
+            ));
+            continue;
+        }
+        spell_checked += 1;
+        if ux_fix1_diff_pixels(&full, &base_img) == 0 {
+            failures.push(format!(
+                "SPELL {key} graphic {graphic}: effect is not visible over the target"
+            ));
+        }
+    }
+    assert!(
+        spell_checked >= 31,
+        "spell preview sweep checked {spell_checked}"
+    );
+
+    ux_fix1_finish(&failures, "record");
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ux_fix1_map_scene_diff(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    map: &map_model::MapDocument,
+    options: &eostudio_render::MapRenderOptions,
+    show_npcs: bool,
+    show_items: bool,
+) -> usize {
+    let clock = Clock::from_ticks(0);
+    let (scene, camera) = map_doc::build_scene_for_map(
+        map,
+        project,
+        source,
+        options,
+        &clock,
+        false,
+        show_npcs,
+        show_items,
+        None,
+        (200, 160),
+        100,
+    );
+    let (base_scene, _) = map_doc::build_scene_for_map(
+        map,
+        project,
+        source,
+        options,
+        &clock,
+        false,
+        false,
+        false,
+        None,
+        (200, 160),
+        100,
+    );
+    let full = ux_fix1_rasterise(&scene, source, 200, 160, camera);
+    let base_img = ux_fix1_rasterise(&base_scene, source, 200, 160, camera);
+    ux_fix1_diff_pixels(&full, &base_img)
+}
+
+#[test]
+fn ux_fix1_graphics_and_map_markers_render_visible_art() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-fix1-gfx-sweep", 1100, 720) else {
+        eprintln!(
+            "skipping ux_fix1_graphics_and_map_markers_render_visible_art: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let ground = crate::iso_stage::ground_tile(&project, &source);
+    let mut failures = Vec::new();
+
+    // Graphics browser preview across every library (all entries for the
+    // compact NPC/effect/icon/body libraries, a 30-entry sample for large ones).
+    let mut gfx_files: Vec<String> = project.graphics.files.keys().cloned().collect();
+    gfx_files.sort();
+    let mut gfx_checked = 0usize;
+    let mut saw_wraith_entry = false;
+    let mut saw_falling_effect_entry = false;
+    for file in &gfx_files {
+        let file = file.as_str();
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_gfx(&mut h, file);
+        let max_entries = match file {
+            "gfx021" | "gfx024" | "gfx025" | "gfx008" => usize::MAX,
+            _ => 30usize,
+        };
+        let count = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.gfx.as_ref())
+            .map_or(0, |gfx| gfx.entries.len().min(max_entries));
+        for row in 0..count {
+            h.send(Msg::Gfx(GfxMsg::DocSelect {
+                doc: doc.clone(),
+                row,
+            }));
+            let _ = h.render();
+            let (
+                entry,
+                kind,
+                iso_ground,
+                direction,
+                character_action,
+                animate,
+                clock,
+                viewport,
+                image_preview,
+            ) = {
+                let gfx = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.gfx.as_ref())
+                    .expect("gfx document");
+                let Some(entry_index) = gfx.selected else {
+                    continue;
+                };
+                (
+                    gfx.entries[entry_index].clone(),
+                    gfx.kind,
+                    gfx.iso_ground,
+                    gfx.direction,
+                    gfx.character_action,
+                    gfx.animate,
+                    gfx.clock,
+                    gfx.preview,
+                    gfx.image_preview,
+                )
+            };
+            let Some(full_image) = crate::gfx_preview::entry_full_image(&source, file, &entry)
+            else {
+                continue;
+            };
+            if !crate::gfx_preview::image_has_visible_pixels(&full_image) {
+                continue;
+            }
+            gfx_checked += 1;
+            if file == "gfx021" && entry.id == 171 {
+                saw_wraith_entry = true;
+            }
+            if file == "gfx024" && matches!(entry.id, 14 | 21 | 23) {
+                saw_falling_effect_entry = true;
+            }
+            let plain = gfx_lib::is_interface_library(file)
+                || crate::gfx_preview::entry_is_plain_bitmap(&source, file, &entry);
+            if plain {
+                let image = if gfx_lib::is_interface_library(file) {
+                    crate::gfx_preview::entry_interface_preview(
+                        &source,
+                        file,
+                        &entry,
+                        crate::gfx_doc::GFX_PREVIEW_SIZE.0 as u32,
+                        crate::gfx_doc::GFX_PREVIEW_SIZE.1 as u32,
+                    )
+                } else {
+                    crate::gfx_preview::entry_plain_preview(
+                        &source,
+                        file,
+                        &entry,
+                        crate::gfx_doc::GFX_PREVIEW_SIZE.0 as u32,
+                        crate::gfx_doc::GFX_PREVIEW_SIZE.1 as u32,
+                    )
+                };
+                let shown = image_preview.is_some_and(|handle| h.ui()[handle].is_visible());
+                if !shown
+                    || image
+                        .is_none_or(|image| !crate::gfx_preview::image_has_visible_pixels(&image))
+                {
+                    failures.push(format!(
+                        "GFX {file} entry {} plain preview is blank or hidden",
+                        entry.id
+                    ));
+                }
+                continue;
+            }
+            let scene = h.ui()[viewport].renderer().scene().clone();
+            let camera = h.ui()[viewport].renderer().camera();
+            let rect = h.widget_rect(viewport).expect("gfx preview viewport");
+            let base_scene = match kind {
+                crate::gfx_doc::GfxDocKind::Icons => {
+                    let mut base = scene.clone();
+                    base.sprites.retain(|sprite| sprite.src.gfx != 25);
+                    base
+                }
+                crate::gfx_doc::GfxDocKind::Paperdoll(kind) => {
+                    let stage = crate::iso_stage::iso_stage(&source, iso_ground, 220, 200);
+                    let male = gfx_lib::paperdoll_is_male(file);
+                    let mut appearance = eostudio_render::Appearance::new(if male {
+                        eostudio_render::Gender::Male
+                    } else {
+                        eostudio_render::Gender::Female
+                    });
+                    if kind == gfx_lib::SheetKind::Hair {
+                        appearance.hair_style = 0;
+                        appearance.hair_color = 0;
+                    }
+                    let sprites = eostudio_render::character_sprites(
+                        appearance,
+                        eostudio_render::Equipment::none(),
+                        direction,
+                        character_action,
+                        if animate {
+                            (clock.animate_passes() % 4) as u8
+                        } else {
+                            0
+                        },
+                        crate::gfx_preview::character_stage_anchor(stage.anchor),
+                    );
+                    crate::iso_stage::with_sprites(stage, sprites)
+                }
+                _ if source.is_map_library(file) => {
+                    let layer = source.map_layer_for_file(file).expect("map layer");
+                    if layer.pass == eostudio_core::schema::DrawPass::Ground {
+                        eostudio_render::Scene {
+                            sprites: Vec::new(),
+                            lines: scene.lines.clone(),
+                            clear: scene.clear,
+                        }
+                    } else {
+                        crate::iso_stage::iso_stage(&source, ground, 220, 200).scene
+                    }
+                }
+                _ => crate::iso_stage::iso_stage(&source, ground, 220, 200).scene,
+            };
+            let full = ux_fix1_rasterise(
+                &scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            let base_img = ux_fix1_rasterise(
+                &base_scene,
+                &source,
+                rect.width as u32,
+                rect.height as u32,
+                camera,
+            );
+            if ux_fix1_diff_pixels(&full, &base_img) == 0 {
+                failures.push(format!(
+                    "GFX {file} entry {} kind {kind:?}: preview has no visible art",
+                    entry.id
+                ));
+            }
+        }
+    }
+    assert!(
+        gfx_checked >= 50,
+        "graphics preview sweep checked {gfx_checked}"
+    );
+    assert!(saw_wraith_entry, "graphics sweep selected NPC graphic 171");
+    assert!(
+        saw_falling_effect_entry,
+        "graphics sweep selected falling effect entries"
+    );
+
+    // Map entity markers: put the Ancient Wraith map first, then sample NPC
+    // and item spawns across small maps.
+    let schema = project.map_schema().expect("map schema");
+    let mut map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+    map_keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    if let Some(position) = map_keys
+        .iter()
+        .position(|key| key.as_str() == "ghost_mansion_4_2")
+        && position != 0
+    {
+        let key = map_keys.remove(position);
+        map_keys.insert(0, key);
+    }
+    let mut npc_markers_checked = 0usize;
+    let mut item_markers_checked = 0usize;
+    let mut saw_wraith_marker = false;
+    if let Some(layer) = map_model::entity_layer_by_role(schema, "npc_spawn") {
+        for map_key in &map_keys {
+            if npc_markers_checked >= 55 {
+                break;
+            }
+            let map = &project.map_documents[map_key];
+            let width = map_model::map_width(map, schema);
+            let height = map_model::map_height(map, schema);
+            if width * height > 48 * 48 {
+                continue;
+            }
+            for record in map_model::entity_layer_records(map, &layer.key) {
+                if npc_markers_checked >= 55 {
+                    break;
+                }
+                let Some(tile) = map_model::entity_coord(&layer.fields, record) else {
+                    continue;
+                };
+                if tile.0 < 0 || tile.1 < 0 || tile.0 >= width || tile.1 >= height {
+                    continue;
+                }
+                let Some(reference) = map_model::entity_first_ref(layer, record) else {
+                    continue;
+                };
+                let Some(graphic) =
+                    map_doc::npc_graphic_from_ref(&project, &reference.table, reference.value)
+                else {
+                    continue;
+                };
+                let Some(base) = eostudio_core::gfx_ids::npc_standing_frame(graphic) else {
+                    continue;
+                };
+                if source.size(BitmapRef::new(21, base)).is_none() {
+                    continue;
+                }
+                if map_key.as_str() == "ghost_mansion_4_2" && graphic == 171 {
+                    saw_wraith_marker = true;
+                }
+                let options = eostudio_render::MapRenderOptions::default()
+                    .with_center(tile.0, tile.1)
+                    .with_animation(false);
+                npc_markers_checked += 1;
+                if ux_fix1_map_scene_diff(&project, &source, map, &options, true, false) == 0 {
+                    failures.push(format!(
+                        "MAP {map_key} NPC spawn at {tile:?} graphic {graphic}: marker not visible"
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(layer) = map_model::entity_layer_by_role(schema, "item_spawn") {
+        for map_key in &map_keys {
+            if item_markers_checked >= 55 {
+                break;
+            }
+            let map = &project.map_documents[map_key];
+            let width = map_model::map_width(map, schema);
+            let height = map_model::map_height(map, schema);
+            if width * height > 48 * 48 {
+                continue;
+            }
+            for record in map_model::entity_layer_records(map, &layer.key) {
+                if item_markers_checked >= 55 {
+                    break;
+                }
+                let Some(tile) = map_model::entity_coord(&layer.fields, record) else {
+                    continue;
+                };
+                if tile.0 < 0 || tile.1 < 0 || tile.0 >= width || tile.1 >= height {
+                    continue;
+                }
+                let Some(reference) = map_model::entity_first_ref(layer, record) else {
+                    continue;
+                };
+                let Some((graphic, is_gold)) =
+                    map_doc::item_graphic_from_ref(&project, &reference.table, reference.value)
+                else {
+                    continue;
+                };
+                let amount = i64::from(map_model::entity_amount(layer, record).max(1));
+                let Some(resource) =
+                    eostudio_render::effects::ground_item_resource(graphic, amount, is_gold)
+                else {
+                    continue;
+                };
+                if source.size(BitmapRef::new(23, resource)).is_none() {
+                    continue;
+                }
+                let options = eostudio_render::MapRenderOptions::default()
+                    .with_center(tile.0, tile.1)
+                    .with_animation(false);
+                item_markers_checked += 1;
+                if ux_fix1_map_scene_diff(&project, &source, map, &options, false, true) == 0 {
+                    failures.push(format!(
+                        "MAP {map_key} item spawn at {tile:?} graphic {graphic}: marker not visible"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        npc_markers_checked >= 50 && item_markers_checked >= 50,
+        "map marker sweep checked NPCs {npc_markers_checked}, items {item_markers_checked}"
+    );
+    assert!(saw_wraith_marker, "map marker sweep checked Ancient Wraith");
+
+    ux_fix1_finish(&failures, "graphics/map");
+}
+
+#[test]
+#[ignore = "UX fix1 preview screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+fn ux_fix1_previews_screenshots() {
+    for (size, width, height) in [("1024", 1024, 768), ("1920", 1920, 1080)] {
+        let Some((mut h, _temp, _hooks)) =
+            open_project(&format!("ux-fix1-shots-{size}"), width, height)
+        else {
+            eprintln!("skipping ux_fix1_previews_screenshots: test data is missing");
+            return;
+        };
+        let project = h.app().open.as_ref().expect("project").project.clone();
+        let settle = |h: &mut Harness<App>| {
+            let _ = h.render();
+            let _ = h.render();
+        };
+        let shot = |h: &mut Harness<App>, name: &str| {
+            settle(h);
+            save_app_screenshot(h, &format!("ux-fix1-{size}-{name}.png"));
+        };
+
+        // Ancient Wraith NPC editor: fallback visible frame, translucent.
+        let wraith_key = m47_v1_sorted_keys(&project, "npcs")
+            .into_iter()
+            .find(|key| {
+                project
+                    .tables
+                    .get("npcs")
+                    .and_then(|npcs| npcs.get(key))
+                    .is_some_and(|record| {
+                        ux_fix1_graphic_of(&project, "npcs", record, "gfx021") == 171
+                    })
+            })
+            .expect("Ancient Wraith record");
+        m47_v1_close_all_docs(&mut h);
+        let _ = m47_v1_open_record(&mut h, "npcs", &wraith_key);
+        w2_settle_thumbs(&mut h);
+        w2_scroll_top(
+            &mut h,
+            &DocKey::Record {
+                table: "npcs".to_owned(),
+                key: wraith_key,
+            },
+        );
+        shot(&mut h, "npc-wraith");
+
+        // Equipment item editor with Inv, Ground and Equipment previews.
+        let source = h.app().bitmaps.clone().expect("bitmap source");
+        if let Some(item_key) = scan_equipment_item(&project, &source) {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "items", &item_key);
+            w2_settle_thumbs(&mut h);
+            w2_scroll_top(&mut h, &doc);
+            shot(&mut h, "item-preview");
+        }
+
+        // Fire Ball spell: falling effect starts visible over the target.
+        if let Some(spell_key) = m47_v1_sorted_keys(&project, "spells")
+            .into_iter()
+            .find(|key| {
+                project
+                    .tables
+                    .get("spells")
+                    .and_then(|spells| spells.get(key))
+                    .is_some_and(|record| {
+                        ux_fix1_graphic_of(&project, "spells", record, "gfx024") == 14
+                    })
+            })
+        {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "spells", &spell_key);
+            w2_settle_thumbs(&mut h);
+            w2_scroll_top(&mut h, &doc);
+            shot(&mut h, "spell-effect");
+        }
+
+        // Graphics browser: NPC entry 171 and effect entry 14.
+        for (file, wanted, name) in [
+            ("gfx021", 171u32, "gfx-npc-wraith"),
+            ("gfx024", 14u32, "gfx-effect"),
+        ] {
+            if !project.graphics.files.contains_key(file) {
+                continue;
+            }
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_gfx(&mut h, file);
+            let row = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.gfx.as_ref())
+                .and_then(|gfx| gfx.entries.iter().position(|entry| entry.id == wanted));
+            if let Some(row) = row {
+                h.send(Msg::Gfx(GfxMsg::DocSelect {
+                    doc: doc.clone(),
+                    row,
+                }));
+                let _ = h.render();
+                shot(&mut h, name);
+            }
+        }
+
+        // Map editor: Ancient Wraith spawn markers on Ghost Mansion #4.
+        if let Some(map_key) = project
+            .map_documents
+            .keys()
+            .find(|key| key.as_str() == "ghost_mansion_4_2")
+            .cloned()
+        {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_map(&mut h, &map_key);
+            let spawn_tile = project.map_schema().and_then(|schema| {
+                let layer = map_model::entity_layer_by_role(schema, "npc_spawn")?;
+                let map = project.map_documents.get(&map_key)?;
+                map_model::entity_layer_records(map, &layer.key)
+                    .iter()
+                    .find_map(|record| {
+                        let reference = map_model::entity_first_ref(layer, record)?;
+                        let graphic = map_doc::npc_graphic_from_ref(
+                            &project,
+                            &reference.table,
+                            reference.value,
+                        )?;
+                        (graphic == 171)
+                            .then(|| map_model::entity_coord(&layer.fields, record))
+                            .flatten()
+                    })
+            });
+            if let Some(tile) = spawn_tile {
+                h.send(Msg::Map(MapMsg::CenterOn {
+                    doc: doc.clone(),
+                    tile: Some(tile),
+                }));
+                h.run_timers_after(Duration::from_millis(250));
+                shot(&mut h, "map-wraith-marker");
+            }
+        }
+    }
+}

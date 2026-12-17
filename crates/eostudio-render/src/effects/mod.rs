@@ -28,7 +28,8 @@ pub use items::{
 };
 pub use spells::{
     EffectAnchor, EffectFlags, EffectLayer, EffectWalkDirection, effect_flags,
-    effect_layer_enabled, effect_preview_scene, effect_size, effect_sprites, walking_effect_offset,
+    effect_layer_enabled, effect_preview_scene, effect_preview_start_frame, effect_size,
+    effect_sprites, walking_effect_offset,
 };
 
 /// Clamps an `i64` coordinate into `i32` without panicking on bad input.

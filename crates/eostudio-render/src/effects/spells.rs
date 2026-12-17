@@ -419,6 +419,24 @@ fn actor_effect_offset(effect_id: u8, frame: u32) -> (i32, i32) {
     (x, y)
 }
 
+/// Initial frame for a compact effect preview.
+///
+/// Falling actor effects — FireBall (13), Boulders (20) and IceBall (22) —
+/// start 160 px above the target (`y -= 160 - 30 * frame`;
+/// `TMainForm.cpp:1797-1804,2045-2052`, `docs/rendering/effects.md` §3.4).
+/// That is above a compact preview viewport, so the preview starts on the
+/// last frame (near the target) where the effect is visible immediately; the
+/// animation still cycles through every frame.
+pub fn effect_preview_start_frame(effect_graphic: i64) -> u32 {
+    let Ok(effect_id) = u8::try_from(effect_graphic - 1) else {
+        return 0;
+    };
+    if !matches!(effect_id, 13 | 20 | 22) {
+        return 0;
+    }
+    effect_timing(effect_id).map_or(0, |timing| u32::from(timing.frames.saturating_sub(1)))
+}
+
 /// Builds the sprite for one layer of a spell effect, if that layer exists
 /// for this effect and anchor.
 ///

@@ -44,6 +44,116 @@ pub fn npc_graphic_info(graphic: i64) -> Option<NpcGraphicInfo> {
     })
 }
 
+/// Wraith graphics drawn translucent by the 0.3.29K client
+/// (`NpcGraphic_Wraith = 85`, `NpcGraphic_CursedMask = 99`,
+/// `NpcGraphic_AncientWraith = 171`; `K/Tmainform.h:67-71`).
+const TRANSLUCENT_NPC_GRAPHICS: [i64; 3] = [85, 99, 171];
+
+/// Editor preview alpha for the special wraith graphics. The client picks
+/// `random(40) + 24` (24..=63) for standing/walking (`K/TMainForm.cpp:
+/// 2094-2100`) and blits attack branches opaque (`K/Gfx_global_npcs.cpp:
+/// 86-96,103-110,153-165,176-187`); the preview uses the bright end of that
+/// range so the translucent ghost stays readable in the compact previews.
+pub const NPC_PREVIEW_TRANSLUCENT_ALPHA: u8 = 63;
+
+/// Preview alpha for an NPC action: the special wraith graphics are drawn
+/// translucent while standing or walking, as the client does, and opaque
+/// otherwise. `None` means the client's default opaque blit.
+pub fn npc_preview_alpha(graphic: i64, action: NpcAction) -> Option<u8> {
+    if TRANSLUCENT_NPC_GRAPHICS.contains(&graphic)
+        && matches!(action, NpcAction::Stand | NpcAction::Walk)
+    {
+        Some(NPC_PREVIEW_TRANSLUCENT_ALPHA)
+    } else {
+        None
+    }
+}
+
+/// Builds the sprites for one NPC for editor previews and map markers.
+///
+/// This is [`npc_sprites`] with two editor-only adjustments:
+/// - If the selected frame is blank (all pure black, so the colour key makes
+///   it invisible) but the graphic has a visible frame on the same sheet side,
+///   the first visible frame is substituted. Some shipped NPC graphics (for
+///   example Ancient Wraith, graphic 171, whose stand/walk resources are all
+///   black and only attack frames have art) would otherwise vanish in every
+///   preview and marker. This matches the representative-frame fallback used
+///   by record icons and tooltips ([`npc_sprites`] itself stays faithful to
+///   the client and does not substitute frames).
+/// - The special wraith graphics default to the client's translucent alpha
+///   ([`npc_preview_alpha`]) unless `alpha` overrides it.
+pub fn npc_preview_sprites(
+    graphic: i64,
+    direction: Direction,
+    action: NpcAction,
+    frame: u8,
+    anchor: (i32, i32),
+    alpha: Option<u8>,
+    source: &dyn BitmapSource,
+) -> Vec<Sprite> {
+    let effective_alpha = alpha.or_else(|| npc_preview_alpha(graphic, action));
+    let mut sprites = npc_sprites(
+        graphic,
+        direction,
+        action,
+        frame,
+        anchor,
+        effective_alpha,
+        source,
+    );
+    let Some(base) = standing_resource(graphic) else {
+        return sprites;
+    };
+    let Some((width, height)) = source.size(BitmapRef::new(21, base)) else {
+        return sprites;
+    };
+    let frame_size = (width, height);
+    for sprite in &mut sprites {
+        if frame_has_visible_pixels(source, sprite.src) {
+            continue;
+        }
+        if let Some(resource) =
+            first_visible_frame(graphic, direction.uses_front_sheet(), frame_size, source)
+        {
+            sprite.src = BitmapRef::new(21, resource);
+        }
+    }
+    sprites
+}
+
+fn frame_has_visible_pixels(source: &dyn BitmapSource, bitmap: BitmapRef) -> bool {
+    source.pixels(bitmap).is_some_and(|image| {
+        image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+    })
+}
+
+/// First non-blank frame resource on one NPC sheet side, in frame-slot order
+/// (`K/Gfx_mapnpcs.cpp:68-155`; `docs/rendering/actors.md` §1.1).
+fn first_visible_frame(
+    graphic: i64,
+    front: bool,
+    frame_size: (u32, u32),
+    source: &dyn BitmapSource,
+) -> Option<u32> {
+    let base = standing_resource(graphic)?;
+    for slot in 0..=8u8 {
+        let offset = frame_resource_offset(slot, front)?;
+        let Some(resource) = base.checked_add(offset) else {
+            continue;
+        };
+        let bitmap = BitmapRef::new(21, resource);
+        if source.size(bitmap) == Some(frame_size) && frame_has_visible_pixels(source, bitmap) {
+            return Some(resource);
+        }
+    }
+    None
+}
+
 /// Builds the sprites for one NPC (`docs/rendering/actors.md` §1).
 ///
 /// `graphic` is the raw ENF `graphic_id`; valid values are `1..=240`, and

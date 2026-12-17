@@ -1924,7 +1924,8 @@ fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
     let _ = h.render();
     let _ = h.render();
 
-    // Stand frame is faithfully blank: the gfx021 sprite is all black and keyed out.
+    // The stand frame (6901) is blank in gfx021; the record preview falls back
+    // to the first visible frame (6913) and draws the wraith translucent.
     let viewport = {
         let editor = w2_editor(&h, &doc);
         let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
@@ -1952,10 +1953,20 @@ fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
         }
         visible
     };
+    assert!(
+        visible_npc_pixels(&mut h, viewport) > 0,
+        "Ancient Wraith stand preview falls back to a visible frame"
+    );
+    let stand_scene = h.ui()[viewport].renderer().scene().clone();
+    let stand_sprite = stand_scene
+        .sprites
+        .iter()
+        .find(|sprite| sprite.src.gfx == 21)
+        .expect("Ancient Wraith fallback sprite");
+    assert_eq!(stand_sprite.src, BitmapRef::new(21, 6913));
     assert_eq!(
-        visible_npc_pixels(&mut h, viewport),
-        0,
-        "Ancient Wraith stand frame is intentionally blank"
+        stand_sprite.blend,
+        Blend::Alpha(eostudio_render::NPC_PREVIEW_TRANSLUCENT_ALPHA)
     );
 
     // Action = Attack draws its visible attack frames (base + 12..), not blank.

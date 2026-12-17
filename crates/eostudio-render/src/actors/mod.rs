@@ -19,7 +19,10 @@ mod tables;
 pub use character::{
     Appearance, DollGraphic, EquipSlot, Equipment, character_sprites, doll_from_item,
 };
-pub use npc::{NpcGraphicInfo, npc_graphic_info, npc_sprites, npc_sprites_with_size};
+pub use npc::{
+    NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcGraphicInfo, npc_graphic_info, npc_preview_alpha,
+    npc_preview_sprites, npc_sprites, npc_sprites_with_size,
+};
 pub use preview::{ActorPreview, character_scene, npc_scene};
 
 use crate::Clock;
