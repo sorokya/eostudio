@@ -4,7 +4,8 @@
 //! warning), and applies the selected changes as one undoable schema edit.
 
 use bevel::{
-    BorderStyle, Button, CheckBox, ComboBox, ComboStyle, FormId, Handle, Label, ScrollBox, Ui,
+    Anchors, BorderStyle, Button, CheckBox, ComboBox, ComboStyle, FormId, Handle, Label, ScrollBox,
+    Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -35,7 +36,7 @@ pub fn show_schema_update_dialog(
     owner: FormId,
     project: &Project,
 ) -> SchemaUpdateDialog {
-    let width = 860;
+    let width = 900;
     let height = 560;
     let presets_list = presets::preset_names();
     let preset_index = presets_list
@@ -55,50 +56,57 @@ pub fn show_schema_update_dialog(
         .form()
         .caption("Update Schemas from Preset")
         .size(width, height)
-        .border(BorderStyle::Dialog)
+        .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::SchemaUpdateResult(result)));
     form.add(
         Label::new(
-            "Compare each project schema (schema/*.toml) with a built-in preset. Check the \
-             changes to apply. Additions are checked by default; changes that alter existing \
-             fields or remove things are unchecked with a warning. Applying is one undoable \
-             schema change and validates every record.",
+            "Compare project schemas with a built-in preset. Additions are checked; changes \
+             that alter or remove existing data are unchecked and marked.",
         )
         .show_accel_char(false)
         .word_wrap(true)
-        .bounds(12, 10, width - 24, 32),
+        .bounds(14, 10, width - 28, 32)
+        .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
-    form.add(Label::new("&Preset:").bounds(12, 50, 60, 14));
+    form.add(Label::new("&Preset:").bounds(14, 50, 60, 14));
     let preset_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(presets_list.iter().copied())
             .selected(preset_index)
-            .bounds(76, 46, 180, 21)
+            .bounds(78, 46, 180, 21)
             .on_change(|row| Msg::Work(WorkMsg::SchemaUpdatePreset(row.unwrap_or(0)))),
     );
     let summary = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(270, 46, width - 282, 32),
+            .bounds(272, 46, width - 286, 32)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
-    let scroll = form.add(ScrollBox::new().bounds(12, 86, width - 24, height - 148));
+    let scroll = form.add(
+        ScrollBox::new()
+            .bounds(14, 86, width - 28, height - 148)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
+    );
     let ok = form.add(
         Button::new("&Apply Selected")
             .default(true)
             .enabled(false)
-            .bounds(width - 12 - 118 - 8 - 78, height - 53, 118, 23)
+            .bounds(width - 14 - 118 - 8 - 78, height - 53, 118, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::SchemaUpdateApply)),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, height - 53, 78, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
+    form.ui().focus(preset_combo);
     let mut dialog = SchemaUpdateDialog {
         form: form.id(),
         preset_combo,
@@ -129,31 +137,36 @@ fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
             dialog.scroll,
             Label::new("Project schemas already match the selected preset.")
                 .show_accel_char(false)
-                .bounds(8, y, 760, 18),
+                .bounds(8, y, 812, 18)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
         dialog.headings.push(label);
     }
     for (table, entries) in grouped {
+        let title = crate::git_diff_doc::table_title(table);
         let heading = ui.add(
             dialog.scroll,
-            Label::new(format!("Table `{table}`"))
+            Label::new(format!("{title} ({table})"))
                 .show_accel_char(false)
                 .bold(true)
-                .bounds(6, y, 760, 18),
+                .bounds(6, y, 812, 18)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
         dialog.headings.push(heading);
         y += 22;
         for (index, item) in entries {
             let mut caption = format!("{}: {}", item.category, item.description);
             if item.warning.is_some() {
-                caption.push_str("  [warning: alters or removes existing data]");
+                caption.push_str(" \u{2014} alters or removes existing data");
             }
             let checked = dialog.selected.get(index).copied().unwrap_or(false);
             let check = ui.add(
                 dialog.scroll,
-                CheckBox::new(caption)
+                CheckBox::new(caption.clone())
+                    .hint(caption)
                     .checked(checked)
-                    .bounds(18, y, 760, 17)
+                    .bounds(18, y, 800, 17)
+                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                     .on_change(move |checked| {
                         Msg::Work(WorkMsg::SchemaUpdateToggle(index, checked))
                     }),
@@ -171,10 +184,10 @@ fn refresh_summary(ui: &mut Ui<Msg>, dialog: &SchemaUpdateDialog) {
     let total = dialog.plan.items.len();
     let tables = dialog.plan.grouped().len();
     let text = if total == 0 {
-        "No differences from the preset.".to_owned()
+        format!("No differences from preset {}.", dialog.plan.preset)
     } else {
         format!(
-            "{selected} of {total} change(s) selected across {tables} table(s). Preset {}.",
+            "{selected} of {total} change(s) selected across {tables} table(s) (preset {}).",
             dialog.plan.preset
         )
     };
@@ -226,7 +239,7 @@ fn apply_selected(app: &mut App, ui: &mut Ui<Msg>) {
             status::set_message(ui, app.status, "Schema update failed");
             ui.message_box(
                 app.form,
-                &format!("Could not update schemas:\n\n{error}"),
+                "Could not update the schemas.\n\nNo changes were made. See Output for details.",
                 "Update Schemas",
                 bevel::MessageIcon::Error,
                 bevel::MessageButtons::Ok,
@@ -274,7 +287,7 @@ fn apply_selected(app: &mut App, ui: &mut Ui<Msg>) {
             status::set_message(ui, app.status, "Schema update failed");
             ui.message_box(
                 app.form,
-                &format!("Could not update schemas:\n\n{error}"),
+                "Could not update the schemas.\n\nNo changes were made. See Output for details.",
                 "Update Schemas",
                 bevel::MessageIcon::Error,
                 bevel::MessageButtons::Ok,

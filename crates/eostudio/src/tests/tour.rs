@@ -2010,12 +2010,12 @@ fn m47_v1_screenshot_tour() {
         h.press_key(InputKey::F(4), Modifiers::CTRL);
         let _ = h.render();
         let _ = h.render();
-        if h.find::<Button<Msg>>("Yes").is_some() {
+        if h.find::<Button<Msg>>("Save").is_some() {
             tour.shot(
                 &mut h,
                 "dialogs",
                 "unsaved-close-prompt",
-                "Prompt shown when closing a dirty item document with Ctrl+F4: 'Save changes to <title>?' with Yes / No / Cancel.",
+                "Prompt shown when closing a dirty item document with Ctrl+F4, listing the unsaved document with Save / Don't Save / Cancel.",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
             let _ = h.render();
@@ -3512,7 +3512,7 @@ fn m11_final_tour() {
         h.click_widget(ok);
         let deadline = Instant::now() + Duration::from_secs(240);
         loop {
-            if let Some(yes) = m11_dialog_button(&mut h, "Yes") {
+            if let Some(yes) = m11_dialog_button(&mut h, "Build Anyway") {
                 h.click_widget(yes);
                 let _ = h.render();
                 break;

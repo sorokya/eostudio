@@ -170,6 +170,13 @@ pub enum GitMsg {
     },
     /// Run `git init` in the project folder through system git.
     InitRepository,
+    /// Show the Output panel for details of a failed Git operation.
+    ShowOutput,
+    /// The Git panel was resized; fit its two list columns to the new width.
+    PanelResized(i32),
+    /// Test hook: simulate a machine without the system git binary.
+    #[cfg(test)]
+    TestGitAvailable(bool),
 }
 
 /// The network Git operations that run through system git.
@@ -966,7 +973,6 @@ pub enum MenuMsg {
     Save,
     SaveAll,
     CloseDocument,
-    ExitPromptResult(ModalResult),
     NextDocument,
     PreviousDocument,
     CloseProject,
@@ -1038,6 +1044,10 @@ pub enum DocumentMsg {
     CloseAll,
     /// The "Save changes?" prompt for a dirty document was answered.
     ClosePromptResult(ModalResult),
+    /// The unsaved-changes prompt for Close Project was answered.
+    ProjectClosePromptResult(ModalResult),
+    /// The unsaved-changes prompt for Exit was answered.
+    ExitPromptResult(ModalResult),
 }
 
 /// Tool panels that View can toggle.

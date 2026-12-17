@@ -48,74 +48,74 @@ pub fn show_export_dialog(
         .on_result(|result| Msg::Work(WorkMsg::ExportResult(result)));
     form.add(
         Label::new(
-            "Export the open project as Vanilla, client, EOSERV/etheos or Deep data. \
-             The loss report opens in a tab when the export completes.",
+            "Export the open project. The loss report opens in a tab when the export finishes.",
         )
         .show_accel_char(false)
         .word_wrap(true)
-        .bounds(12, 10, width - 24, 32),
+        .bounds(14, 12, width - 28, 30),
     );
-    form.add(Label::new("&Format:").bounds(12, 52, 86, 14));
+    form.add(Label::new("&Format:").bounds(14, 54, 104, 14));
     let format_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(ExportFormat::ALL.iter().map(|f| f.label()))
             .selected(format_index)
-            .bounds(100, 48, 260, 21)
+            .bounds(126, 50, 280, 21)
             .on_change(|row| Msg::Work(WorkMsg::ExportFormat(row.unwrap_or(0)))),
     );
-    form.add(Label::new("&Output folder:").bounds(12, 84, 86, 14));
+    form.add(Label::new("&Output folder:").bounds(14, 86, 104, 14));
     let output_edit = form.add(
         Edit::new(initial_output)
-            .bounds(100, 80, 390, 21)
+            .bounds(126, 82, width - 126 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::Work(WorkMsg::ExportOutput(text))),
     );
     form.add(
         Button::new("&Browse\u{2026}")
-            .bounds(496, 79, 92, 23)
+            .bounds(width - 14 - 92, 81, 92, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ExportOutput))),
     );
-    form.add(Label::new("&Id policy:").bounds(12, 116, 86, 14));
+    form.add(Label::new("File &IDs:").bounds(14, 118, 104, 14));
     let id_policy_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items([
-                "Stable (keep locked ids)",
-                "Compact (renumber densely in key order)",
+                "Keep existing IDs (stable)",
+                "Renumber in key order (compact)",
             ])
             .selected(0)
-            .bounds(100, 112, 320, 21)
+            .bounds(126, 114, 320, 21)
             .on_change(|row| Msg::Work(WorkMsg::ExportIdPolicy(row.unwrap_or(0)))),
     );
     form.add(
         Label::new("Progress:")
             .show_accel_char(false)
-            .bounds(12, 148, 64, 14),
+            .bounds(14, 150, 104, 14),
     );
     let progress = form.add(ProgressBar::horizontal().range(0, 100).position(0).bounds(
-        80,
-        146,
-        width - 92,
+        126,
+        148,
+        width - 140,
         16,
     ));
     let status_label = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 170, width - 24, 54),
+            .bounds(14, 174, width - 28, 44),
     );
     let ok = form.add(
         Button::new("&Export")
             .default(true)
-            .bounds(width - 12 - 82 - 8 - 78, height - 53, 82, 23)
+            .bounds(width - 14 - 82 - 8 - 78, height - 53, 82, 23)
             .on_click(Msg::Work(WorkMsg::ExportStart)),
     );
     let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, height - 53, 78, 23),
     );
+    form.ui()[output_edit].select(0, 0);
     form.ui().focus(output_edit);
     let dialog = ExportDialog {
         form: form.id(),
@@ -139,6 +139,15 @@ pub fn show_export_dialog(
 
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ExportDialog) {
     let has_output = !dialog.output.trim().is_empty();
+    let output_text = dialog.output.trim().to_owned();
+    ui[dialog.output_edit].set_hint(if output_text.is_empty() {
+        "Output folder".to_owned()
+    } else {
+        output_text
+    });
+    if !ui.has_focus(dialog.output_edit) {
+        ui[dialog.output_edit].select(0, 0);
+    }
     ui[dialog.ok].set_enabled(has_output && !dialog.running);
     ui[dialog.cancel].set_enabled(!dialog.running);
     if dialog.running {
@@ -146,15 +155,12 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ExportDialog) {
     }
     if has_output {
         let format = ExportFormat::from_index(dialog.format_index);
-        let policy = if dialog.id_policy_index == 0 {
-            "stable"
+        let ids = if dialog.id_policy_index == 0 {
+            "existing numeric IDs are kept"
         } else {
-            "compact"
+            "numeric IDs are renumbered in key order"
         };
-        ui[dialog.status_label].set_caption(format!(
-            "Export as {} with the {policy} id policy.",
-            format.label()
-        ));
+        ui[dialog.status_label].set_caption(format!("Export as {}. Note: {ids}.", format.label()));
     } else {
         ui[dialog.status_label]
             .set_caption("Choose an output folder for the exported files.".to_owned());

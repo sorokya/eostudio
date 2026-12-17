@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    BorderStyle, Button, CheckBox, Column, ComboBox, ComboStyle, Edit, FormId, Handle, Label,
-    ListItem, ListView, Ui,
+    Anchors, BorderStyle, Button, CheckBox, Column, ComboBox, ComboStyle, Edit, FormId, GroupBox,
+    Handle, Label, ListItem, ListView, Ui,
 };
 use eostudio_core::idlock::IdPolicy;
 use eostudio_core::keys::Key;
@@ -42,6 +42,7 @@ pub struct TargetsDialog {
     pub mysql_check: Handle<CheckBox<Msg>>,
     pub validation: Handle<Label>,
     pub add_button: Handle<Button<Msg>>,
+    pub remove_button: Handle<Button<Msg>>,
     #[allow(dead_code)] // kept for tests and dialog focus
     pub ok: Handle<Button<Msg>>,
     pub pending: BTreeMap<String, Target>,
@@ -81,141 +82,190 @@ pub fn show_targets_dialog(
     targets: &BTreeMap<String, Target>,
     default_version: &str,
 ) -> TargetsDialog {
-    let width = 700;
-    let height = 440;
+    let width = 740;
+    let list_width = width - 24 - 24;
+    let list_height = (26 + targets.len() as i32 * 22).clamp(44, 140);
+    let targets_group_height = 60 + list_height;
+    let settings_y = 44 + targets_group_height + 10;
+    let settings_height = 204;
+    let buttons_y = settings_y + settings_height + 12;
+    let height = buttons_y + 23 + 32;
     let mut form = ui
         .form()
         .caption("Manage Build Targets")
         .size(width, height)
-        .border(BorderStyle::Dialog)
+        .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::TargetsResult(result)));
     form.add(
         Label::new(
-            "Named export targets live in eostudio.toml under [targets]. Select one to edit it, \
-             or use New to add another.",
+            "Export targets are saved in eostudio.toml. Select a target to edit it, or choose New to add another.",
         )
         .show_accel_char(false)
         .word_wrap(true)
-        .bounds(12, 10, width - 24, 30),
+        .bounds(14, 12, width - 28, 28)
+        .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
-    let list = form.add(
+    let targets_group = form.add(
+        GroupBox::new("Targets")
+            .bounds(12, 44, width - 24, targets_group_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
+    );
+    let list = form.add_to(
+        targets_group,
         ListView::new()
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(130))
-            .column(Column::new("Format").width(80))
-            .column(Column::new("Output").width(245))
-            .column(Column::new("Id policy").width(85))
-            .column(Column::new("Migrations").width(130))
-            .bounds(12, 44, width - 24, 150)
+            .column(Column::new("Target").width(132))
+            .column(Column::new("Format").width(152))
+            .column(Column::new("Output").width(170))
+            .column(Column::new("File IDs").width(75))
+            .column(Column::new("Migrations").width(usable_width(list_width)))
+            .bounds(12, 22, list_width, list_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Work(WorkMsg::TargetsSelect(row.unwrap_or(usize::MAX)))),
     );
-    form.add(
+    form.add_to(
+        targets_group,
         Button::new("&New")
-            .bounds(12, 200, 82, 23)
+            .bounds(12, list_height + 28, 82, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsNew)),
     );
-    form.add(
+    let remove_button = form.add_to(
+        targets_group,
         Button::new("&Remove")
-            .bounds(102, 200, 82, 23)
+            .bounds(102, list_height + 28, 82, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsRemove)),
     );
 
-    form.add(Label::new("&Name:").bounds(12, 238, 60, 14));
-    let name_edit = form.add(
+    let settings = form.add(
+        GroupBox::new("Target settings")
+            .bounds(12, settings_y, width - 24, settings_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
+    );
+    let inner_right = width - 24 - 12;
+    form.add_to(settings, Label::new("&Name:").bounds(12, 26, 48, 14));
+    let name_edit = form.add_to(
+        settings,
         Edit::new("")
             .max_length(64)
-            .bounds(76, 234, 180, 21)
+            .bounds(66, 22, 176, 21)
             .on_change(|text| Msg::Work(WorkMsg::TargetsName(text))),
     );
-    form.add(Label::new("&Format:").bounds(270, 238, 58, 14));
-    let format_combo = form.add(
+    form.add_to(settings, Label::new("&Format:").bounds(258, 26, 56, 14));
+    let format_combo = form.add_to(
+        settings,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .items(FORMATS.iter().map(|f| f.as_str()))
+            .items(
+                FORMATS
+                    .iter()
+                    .map(|f| super::build::target_format_label(*f)),
+            )
             .selected(0)
-            .bounds(332, 234, 140, 21)
+            .bounds(318, 22, 150, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsFormat(row.unwrap_or(0)))),
     );
-    form.add(Label::new("&Version:").bounds(484, 238, 62, 14));
-    let version_combo = form.add(
+    form.add_to(settings, Label::new("&Version:").bounds(484, 26, 60, 14));
+    let version_combo = form.add_to(
+        settings,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(TARGET_GAME_VERSIONS.iter().copied())
             .selected(0)
-            .bounds(548, 234, 140, 21)
+            .bounds(548, 22, 150, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsVersion(row.unwrap_or(0)))),
     );
-    form.add(Label::new("&Output:").bounds(12, 266, 60, 14));
-    let output_edit = form.add(
+    form.add_to(settings, Label::new("&Output:").bounds(12, 58, 70, 14));
+    let browse_x = inner_right - 100;
+    let output_edit = form.add_to(
+        settings,
         Edit::new("")
-            .bounds(76, 262, 504, 21)
+            .bounds(84, 54, browse_x - 8 - 84, 21)
             .on_change(|text| Msg::Work(WorkMsg::TargetsOutput(text))),
     );
-    form.add(
+    form.add_to(
+        settings,
         Button::new("B&rowse\u{2026}")
-            .bounds(588, 261, 100, 23)
+            .bounds(browse_x, 53, 100, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::TargetOutput))),
     );
-    form.add(Label::new("Id &policy:").bounds(12, 294, 70, 14));
-    let id_policy_combo = form.add(
+    form.add_to(settings, Label::new("File &IDs:").bounds(12, 90, 100, 14));
+    let id_policy_combo = form.add_to(
+        settings,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .items(["stable", "compact"])
+            .items([
+                "Keep existing IDs (stable)",
+                "Renumber in key order (compact)",
+            ])
             .selected(0)
-            .bounds(88, 290, 180, 21)
+            .bounds(116, 86, 200, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsIdPolicy(row.unwrap_or(0)))),
     );
-    form.add(Label::new("Server &schema:").bounds(286, 294, 96, 14));
-    let server_schema_combo = form.add(
+    form.add_to(
+        settings,
+        Label::new("SQL &migrations:").bounds(330, 90, 92, 14),
+    );
+    let server_schema_combo = form.add_to(
+        settings,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .items(["(none)", "eo-verity", "eoserv", "REOSERV database"])
+            .items(["(none)", "eo-verity", "EOSERV / etheos", "REOSERV"])
             .selected(0)
-            .bounds(386, 290, 164, 21)
+            .bounds(426, 86, 200, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsServerSchema(row.unwrap_or(0)))),
     );
-    form.add(
+    form.add_to(
+        settings,
         Label::new("Migration engines:")
             .show_accel_char(false)
-            .bounds(12, 322, 130, 14),
+            .bounds(12, 122, 130, 14),
     );
-    let sqlite_check = form.add(
+    let sqlite_check = form.add_to(
+        settings,
         CheckBox::new("SQLite")
             .checked(true)
-            .bounds(150, 318, 110, 17)
+            .bounds(150, 118, 110, 17)
             .on_change(|checked| Msg::Work(WorkMsg::TargetsEngineSqlite(checked))),
     );
-    let mysql_check = form.add(
+    let mysql_check = form.add_to(
+        settings,
         CheckBox::new("MySQL / MariaDB")
             .checked(true)
-            .bounds(270, 318, 160, 17)
+            .bounds(270, 118, 160, 17)
             .on_change(|checked| Msg::Work(WorkMsg::TargetsEngineMysql(checked))),
     );
-    let validation = form.add(
+    let validation = form.add_to(
+        settings,
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 344, width - 24, 34),
+            .bounds(12, 146, width - 24 - 24, 48)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
     );
     let add_button = form.add(
-        Button::new("&Add")
-            .bounds(12, height - 53, 110, 23)
+        Button::new("&Add Target")
+            .bounds(14, height - 53, 110, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsAddOrUpdate)),
     );
     let ok = form.add(
         Button::new("&OK")
             .default(true)
-            .bounds(width - 12 - 75 - 8 - 78, height - 53, 75, 23)
+            .bounds(width - 14 - 75 - 8 - 78, height - 53, 75, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsCommit)),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, height - 53, 78, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let mut dialog = TargetsDialog {
         form: form.id(),
@@ -230,6 +280,7 @@ pub fn show_targets_dialog(
         mysql_check,
         validation,
         add_button,
+        remove_button,
         ok,
         pending: targets.clone(),
         names: Vec::new(),
@@ -253,13 +304,20 @@ pub fn show_targets_dialog(
     dialog
 }
 
+fn usable_width(list_width: i32) -> i32 {
+    (list_width - 4 - 132 - 152 - 170 - 75).max(80)
+}
+
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &TargetsDialog) {
+    ui[dialog.remove_button].set_enabled(dialog.selected.is_some() && !dialog.pending.is_empty());
     match validate_fields(dialog) {
-        Ok((_, target)) => {
-            ui[dialog.validation].set_caption(format!(
-                "Target fields are valid (output {}, format {}, id policy {}).",
-                target.output, target.format, target.id_policy
-            ));
+        Ok((name, _target)) => {
+            let action = if dialog.selected.is_some() {
+                "update"
+            } else {
+                "add"
+            };
+            ui[dialog.validation].set_caption(format!("Target `{name}` is ready to {action}."));
             ui[dialog.add_button].set_enabled(true);
         }
         Err(error) => {
@@ -336,15 +394,26 @@ fn target_migrations_label(target: &Target) -> String {
         target
             .engines
             .iter()
-            .map(|engine| engine.as_str())
+            .map(|engine| match engine {
+                SqlEngine::Sqlite => "SQLite",
+                SqlEngine::Mysql => "MySQL",
+            })
             .collect::<Vec<_>>()
-            .join("+")
+            .join(" + ")
     };
     let label = match schema {
-        ServerSchema::Reoserv => "REOSERV database",
-        other => other.as_str(),
+        ServerSchema::EoVerity => "eo-verity",
+        ServerSchema::Eoserv => "EOSERV",
+        ServerSchema::Reoserv => "REOSERV",
     };
-    format!("{label} {engines}")
+    format!("{label} ({engines})")
+}
+
+fn id_policy_short(policy: IdPolicy) -> &'static str {
+    match policy {
+        IdPolicy::Stable => "Keep IDs",
+        IdPolicy::Compact => "Renumber",
+    }
 }
 
 fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
@@ -354,10 +423,11 @@ fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
         .iter()
         .map(|(name, target)| {
             ListItem::new(name.clone())
-                .subitem(target.format.as_str())
+                .subitem(super::build::target_format_label(target.format))
                 .subitem(target.output.clone())
-                .subitem(target.id_policy.as_str())
+                .subitem(id_policy_short(target.id_policy))
                 .subitem(target_migrations_label(target))
+                .hint(super::build::target_summary(name, target))
         })
         .collect();
     ui[dialog.list].set_items(items);
@@ -395,11 +465,13 @@ fn load_target(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog, name: &str) {
     ui[dialog.format_combo].select(Some(dialog.format_index));
     ui[dialog.version_combo].select(Some(dialog.version_index));
     ui[dialog.output_edit].set_text(dialog.output.clone());
+    ui[dialog.name_edit].select(0, 0);
+    ui[dialog.output_edit].set_hint(dialog.output.clone());
     ui[dialog.id_policy_combo].select(Some(dialog.id_policy_index));
     ui[dialog.server_schema_combo].select(Some(dialog.server_schema_index));
     ui[dialog.sqlite_check].set_checked(dialog.sqlite);
     ui[dialog.mysql_check].set_checked(dialog.mysql);
-    ui[dialog.add_button].set_caption("&Update");
+    ui[dialog.add_button].set_caption("&Update Target");
     update_dialog(ui, dialog);
 }
 
@@ -416,11 +488,12 @@ fn clear_fields(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
     ui[dialog.format_combo].select(Some(0));
     ui[dialog.version_combo].select(Some(dialog.version_index));
     ui[dialog.output_edit].set_text(dialog.output.clone());
+    ui[dialog.output_edit].set_hint(dialog.output.clone());
     ui[dialog.id_policy_combo].select(Some(0));
     ui[dialog.server_schema_combo].select(Some(0));
     ui[dialog.sqlite_check].set_checked(true);
     ui[dialog.mysql_check].set_checked(true);
-    ui[dialog.add_button].set_caption("&Add");
+    ui[dialog.add_button].set_caption("&Add Target");
     update_dialog(ui, dialog);
 }
 
@@ -436,8 +509,14 @@ impl App {
                 }
             }
             WorkMsg::TargetsNew => {
-                if let Some(dialog) = self.targets_dialog.as_mut() {
+                let name_edit = if let Some(dialog) = self.targets_dialog.as_mut() {
                     clear_fields(ui, dialog);
+                    Some(dialog.name_edit)
+                } else {
+                    None
+                };
+                if let Some(name_edit) = name_edit {
+                    ui.focus(name_edit);
                 }
             }
             WorkMsg::TargetsRemove => {
@@ -515,7 +594,8 @@ impl App {
                         rebuild_list(ui, dialog);
                         ui[dialog.validation]
                             .set_caption(format!("Saved target `{}`.", dialog.name.trim()));
-                        ui[dialog.add_button].set_caption("&Update");
+                        ui[dialog.add_button].set_caption("&Update Target");
+                        ui[dialog.remove_button].set_enabled(true);
                     }
                     Err(error) => {
                         ui[dialog.validation].set_caption(error);
@@ -554,6 +634,10 @@ impl App {
         if let Some(dialog) = dialog {
             ui.close(dialog.form);
         }
+        let reopen_build = self.build_dialog.take();
+        if let Some(build) = reopen_build.as_ref() {
+            ui.close(build.form);
+        }
         self.edit_project(|project, _| {
             project.manifest.targets = pending;
             project.mark_manifest_dirty();
@@ -565,6 +649,9 @@ impl App {
         status::set_message(ui, self.status, "Build targets updated");
         self.refresh_commands(ui);
         self.sync_caption(ui);
+        if reopen_build.is_some() && self.build_dialog.is_none() {
+            self.open_build_dialog(ui);
+        }
     }
 
     fn targets_summary(&self) -> String {
@@ -594,7 +681,12 @@ impl App {
         };
         let targets = open.project.manifest.targets.clone();
         let version = open.project.manifest.target_game_version.clone();
-        let dialog = show_targets_dialog(ui, self.form, &targets, &version);
+        let owner = self
+            .build_dialog
+            .as_ref()
+            .map(|build| build.form)
+            .unwrap_or(self.form);
+        let dialog = show_targets_dialog(ui, owner, &targets, &version);
         self.targets_dialog = Some(dialog);
     }
 }

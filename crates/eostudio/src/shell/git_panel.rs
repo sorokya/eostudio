@@ -10,9 +10,9 @@ use std::process::Command;
 use std::sync::Arc;
 
 use bevel::{
-    Align, Bevel, BorderStyle, Button, ComboBox, ComboStyle, Edit, FormId, Handle, ImageList,
-    Label, ListGroup, ListItem, ListView, ListViewStyle, Menu, MenuItem, ModalResult, Panel, Point,
-    Tooltip, Ui,
+    Align, Bevel, BorderStyle, Button, Canvas, ComboBox, ComboStyle, Edit, FormId, Handle,
+    ImageList, Label, LinkLabel, ListGroup, ListItem, ListView, ListViewStyle, Menu, MenuItem,
+    ModalResult, Panel, Point, Tooltip, Ui,
 };
 use eostudio_core::project::Project;
 use eostudio_git::{
@@ -47,6 +47,7 @@ const ICON_DEFAULT: usize = 16;
 pub struct GitSnapshot {
     pub status: Vec<FileStatus>,
     pub branches: BranchList,
+    pub remotes: Vec<String>,
 }
 
 /// Handles to the Git panel's widgets.
@@ -65,6 +66,7 @@ pub struct GitWidgets {
     pub message_edit: Handle<Edit<Msg>>,
     pub commit_button: Handle<Button<Msg>>,
     pub notice_label: Handle<Label>,
+    pub details_link: Handle<LinkLabel<Msg>>,
     pub list: Handle<ListView<Msg>>,
 }
 
@@ -104,12 +106,16 @@ pub struct GitPanelState {
     pub widgets: GitWidgets,
     pub repo_root: Option<PathBuf>,
     pub not_repo: bool,
+    pub git_available: bool,
+    pub custom_columns: bool,
+    pub remotes: Vec<String>,
     pub status: Vec<FileStatus>,
     pub branches: BranchList,
     pub rows: Vec<GitRow>,
     pub branch_names: Vec<String>,
     pub message: String,
     pub notice: String,
+    pub notice_error: bool,
     pub busy: Option<GitOperation>,
     pub refresh_token: u64,
     pub network_token: u64,
@@ -124,6 +130,9 @@ impl GitPanelState {
             widgets,
             repo_root: None,
             not_repo: false,
+            git_available: true,
+            custom_columns: false,
+            remotes: Vec::new(),
             status: Vec::new(),
             branches: BranchList {
                 current: None,
@@ -133,6 +142,7 @@ impl GitPanelState {
             branch_names: Vec::new(),
             message: String::new(),
             notice: String::new(),
+            notice_error: false,
             busy: None,
             refresh_token: 0,
             network_token: 0,
@@ -191,15 +201,15 @@ fn icon_index(table: &str) -> usize {
     }
 }
 
-/// Builds the Git panel body: branch and action toolbar, commit box and
-/// grouped changes list.
+/// Builds the Git panel body: branch and action toolbar, commit box, notice
+/// line and grouped changes list.
 pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let top = ui.add(
         body,
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 60),
+            .bounds(0, 0, 0, 84),
     );
     let branch_label = ui.add(
         top,
@@ -211,9 +221,9 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         top,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .items(["(no commits)"])
+            .items(["(no repository)"])
             .selected(0)
-            .bounds(52, 2, 150, 22)
+            .bounds(52, 2, 140, 22)
             .on_change(|row| Msg::Git(GitMsg::BranchPicked(row))),
     );
     let new_branch_button = ui.add(
@@ -221,64 +231,64 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("New\u{2026}")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitBranch))
             .hint("Create a new branch")
-            .bounds(208, 2, 58, 23)
+            .bounds(198, 2, 60, 23)
             .on_click(Msg::Git(GitMsg::ShowBranchDialog(GitBranchDialogKind::New))),
     );
     let stage_all_button = ui.add(
         top,
         Button::new("Stage All")
             .hint("Stage every changed path")
-            .bounds(272, 2, 72, 23)
+            .bounds(264, 2, 72, 23)
             .on_click(Msg::Git(GitMsg::StageAll)),
     );
     let unstage_all_button = ui.add(
         top,
         Button::new("Unstage All")
             .hint("Unstage every staged path")
-            .bounds(350, 2, 82, 23)
+            .bounds(342, 2, 82, 23)
             .on_click(Msg::Git(GitMsg::UnstageAll)),
     );
     let pull_button = ui.add(
         top,
         Button::new("Pull")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitPull))
-            .hint("git pull (system git)")
-            .bounds(438, 2, 50, 23)
+            .hint("Pull changes from the remote")
+            .bounds(430, 2, 62, 23)
             .on_click(Msg::Git(GitMsg::Pull)),
     );
     let push_button = ui.add(
         top,
         Button::new("Push")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitPush))
-            .hint("git push (system git)")
-            .bounds(494, 2, 50, 23)
+            .hint("Push commits to the remote")
+            .bounds(498, 2, 62, 23)
             .on_click(Msg::Git(GitMsg::Push)),
     );
     let fetch_button = ui.add(
         top,
         Button::new("Fetch")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitFetch))
-            .hint("git fetch (system git)")
-            .bounds(550, 2, 54, 23)
+            .hint("Fetch changes from the remote")
+            .bounds(566, 2, 62, 23)
             .on_click(Msg::Git(GitMsg::Fetch)),
     );
     let refresh_button = ui.add(
         top,
         Button::new("Refresh")
             .hint("Refresh status and branches")
-            .bounds(610, 2, 64, 23)
+            .bounds(634, 2, 68, 23)
             .on_click(Msg::Git(GitMsg::Refresh)),
     );
     ui.add(
         top,
         Label::new("Message:")
             .show_accel_char(false)
-            .bounds(6, 37, 56, 14),
+            .bounds(6, 39, 56, 14),
     );
     let message_edit = ui.add(
         top,
         Edit::new("")
-            .bounds(64, 31, 420, 22)
+            .bounds(64, 33, 380, 22)
             .on_change(|text| Msg::Git(GitMsg::CommitMessage(text))),
     );
     let commit_button = ui.add(
@@ -286,14 +296,26 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         Button::new("&Commit")
             .image(eostudio::icons::image(eostudio::icons::Icon::GitCommit))
             .enabled(false)
-            .bounds(490, 31, 78, 23)
+            .bounds(450, 33, 88, 23)
             .on_click(Msg::Git(GitMsg::Commit)),
     );
     let notice_label = ui.add(
         top,
-        Label::new("")
-            .show_accel_char(false)
-            .bounds(576, 37, 420, 16),
+        Label::new("").show_accel_char(false).bounds(6, 63, 650, 15),
+    );
+    let details_link = ui.add(
+        top,
+        LinkLabel::new("Details in Output")
+            .visible(false)
+            .bounds(662, 62, 130, 16)
+            .on_click(Msg::Git(GitMsg::ShowOutput)),
+    );
+    // A transparent probe fits the two columns to the panel width as docks move.
+    ui.add(
+        body,
+        Canvas::new()
+            .align(Align::Client)
+            .on_resize(|size| Msg::Git(GitMsg::PanelResized(size.width))),
     );
     let list = ui.add(
         body,
@@ -304,7 +326,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
             .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
-            .column(bevel::Column::new("Name").width(580))
+            .column(bevel::Column::new("Name").width(560))
             .column(bevel::Column::new("Status").width(240))
             .virtual_rows(0, |_| ListItem::new(""))
             .on_activate(|row| Msg::Git(GitMsg::ActivateRow(row)))
@@ -323,6 +345,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
         message_edit,
         commit_button,
         notice_label,
+        details_link,
         list,
     }
 }
@@ -424,6 +447,17 @@ fn build_rows(project: Option<&Project>, statuses: &[FileStatus]) -> Vec<GitRow>
     rows
 }
 
+fn apply_button_state(
+    ui: &mut Ui<Msg>,
+    button: Handle<Button<Msg>>,
+    reason: Option<String>,
+    enabled_hint: &str,
+) {
+    let enabled = reason.is_none();
+    ui[button].set_enabled(enabled);
+    ui[button].set_hint(reason.unwrap_or_else(|| enabled_hint.to_owned()));
+}
+
 fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
     let project = app.open.as_ref().map(|open| open.project.as_ref());
     let rows = build_rows(project, &app.git.status);
@@ -454,9 +488,13 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
     let pull = widgets.pull_button;
     let push = widgets.push_button;
     let fetch = widgets.fetch_button;
+    let refresh = widgets.refresh_button;
     let notice_label = widgets.notice_label;
+    let details_link = widgets.details_link;
     let message_edit = widgets.message_edit;
 
+    let has_repo = app.git.repo_root.is_some() && !app.git.not_repo;
+    let busy = app.git.busy.is_some();
     let names: Vec<String> = app
         .git
         .branches
@@ -465,7 +503,10 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
         .map(|branch| branch.name.clone())
         .collect();
     let current = app.git.branches.current.clone();
-    if names.is_empty() {
+    if !has_repo {
+        ui[branch_combo].set_items(["(no repository)"]);
+        ui[branch_combo].select(Some(0));
+    } else if names.is_empty() {
         ui[branch_combo].set_items(["(no commits)"]);
         ui[branch_combo].select(Some(0));
     } else {
@@ -476,42 +517,181 @@ fn refresh_git_ui(app: &mut App, ui: &mut Ui<Msg>) {
         ui[branch_combo].set_items(names.clone());
         ui[branch_combo].select(selected);
     }
+    let has_commits = !names.is_empty();
     app.git.branch_names = names;
 
-    let has_repo = app.git.repo_root.is_some();
-    let busy = app.git.busy.is_some();
+    let repo_block = if !has_repo {
+        Some("No Git repository. Use Git > Initialize Repository first.".to_owned())
+    } else if busy {
+        Some("A Git operation is running.".to_owned())
+    } else {
+        None
+    };
+    let conflict_count = app
+        .git
+        .status
+        .iter()
+        .filter(|entry| entry.conflicted)
+        .count();
     let has_working = app
         .git
         .status
         .iter()
         .any(|entry| entry.unstaged.is_some() || entry.untracked || entry.conflicted);
     let has_staged = app.git.status.iter().any(|entry| entry.staged.is_some());
-    ui[commit_button]
-        .set_enabled(has_repo && !busy && !app.git.message.trim().is_empty() && has_staged);
-    ui[stage_all].set_enabled(has_repo && !busy && has_working);
-    ui[unstage_all].set_enabled(has_repo && !busy && has_staged);
-    ui[new_branch].set_enabled(has_repo && !busy);
-    ui[pull].set_enabled(has_repo && !busy);
-    ui[push].set_enabled(has_repo && !busy);
-    ui[fetch].set_enabled(has_repo && !busy);
+    let staged_count = app
+        .git
+        .status
+        .iter()
+        .filter(|entry| entry.staged.is_some())
+        .count();
+    let message_missing = app.git.message.trim().is_empty();
+
+    let commit_reason = repo_block.clone().or_else(|| {
+        if conflict_count > 0 {
+            Some("Resolve merge conflicts before committing.".to_owned())
+        } else if !has_staged {
+            Some(if count == 0 {
+                "Nothing to commit.".to_owned()
+            } else {
+                "Stage changes before committing.".to_owned()
+            })
+        } else if message_missing {
+            Some("Enter a commit message.".to_owned())
+        } else {
+            None
+        }
+    });
+    let stage_reason = repo_block.clone().or_else(|| {
+        if has_working {
+            None
+        } else {
+            Some("No unstaged changes.".to_owned())
+        }
+    });
+    let unstage_reason = repo_block.clone().or_else(|| {
+        if has_staged {
+            None
+        } else {
+            Some("No staged changes.".to_owned())
+        }
+    });
+    let new_branch_reason = repo_block.clone().or_else(|| {
+        if has_commits {
+            None
+        } else {
+            Some("Create an initial commit first.".to_owned())
+        }
+    });
+    let network_reason = repo_block.clone().or_else(|| {
+        if !app.git.git_available {
+            Some("Git is not installed; pull, push and fetch are unavailable.".to_owned())
+        } else if app.git.remotes.is_empty() {
+            Some("No remote repository is configured.".to_owned())
+        } else if conflict_count > 0 {
+            Some("Resolve merge conflicts first.".to_owned())
+        } else {
+            None
+        }
+    });
+    let refresh_reason = repo_block.clone();
+
+    apply_button_state(
+        ui,
+        commit_button,
+        commit_reason,
+        "Commit the staged changes",
+    );
+    apply_button_state(ui, stage_all, stage_reason, "Stage every changed path");
+    apply_button_state(ui, unstage_all, unstage_reason, "Unstage every staged path");
+    apply_button_state(ui, new_branch, new_branch_reason, "Create a new branch");
+    apply_button_state(
+        ui,
+        pull,
+        network_reason.clone(),
+        "Pull changes from the remote",
+    );
+    apply_button_state(
+        ui,
+        push,
+        network_reason.clone(),
+        "Push commits to the remote",
+    );
+    apply_button_state(ui, fetch, network_reason, "Fetch changes from the remote");
+    apply_button_state(ui, refresh, refresh_reason, "Refresh status and branches");
+
+    let branch_reason = if !has_repo {
+        Some("No Git repository.".to_owned())
+    } else if busy {
+        Some("A Git operation is running.".to_owned())
+    } else if !has_commits {
+        Some("No commits yet.".to_owned())
+    } else {
+        None
+    };
+    ui[branch_combo].set_enabled(branch_reason.is_none());
+    ui[branch_combo].set_hint(branch_reason.unwrap_or_else(|| "Switch branch".to_owned()));
+    ui[message_edit].set_enabled(repo_block.is_none());
+    ui[message_edit].set_hint(
+        repo_block
+            .clone()
+            .unwrap_or_else(|| "Type a commit message".to_owned()),
+    );
     if ui[message_edit].text() != app.git.message {
         ui[message_edit].set_text(app.git.message.clone());
     }
 
-    let notice = if let Some(operation) = app.git.busy {
-        format!("Running git {}...", operation_label(operation))
+    let mut notice = if let Some(operation) = app.git.busy {
+        format!("Running {}...", operation_label(operation))
+    } else if !has_repo {
+        "No Git repository. Use Git > Initialize Repository to create one.".to_owned()
+    } else if !app.git.git_available {
+        "Git is not installed; pull, push and fetch are unavailable.".to_owned()
+    } else if conflict_count > 0 {
+        format!(
+            "Merge conflict in {conflict_count} file{}. Resolve conflicts, then stage and commit.",
+            if conflict_count == 1 { "" } else { "s" }
+        )
     } else if !app.git.notice.is_empty() {
         app.git.notice.clone()
-    } else if app.git.rows.is_empty() {
-        "Working tree clean".to_owned()
-    } else {
+    } else if count == 0 {
+        "Working tree clean. Nothing to commit.".to_owned()
+    } else if !has_staged {
         format!(
-            "{} changed file{}",
+            "{} changed file{}; stage changes to commit.",
             count,
             if count == 1 { "" } else { "s" }
         )
+    } else if message_missing {
+        format!(
+            "{staged_count} staged file{}; enter a commit message.",
+            if staged_count == 1 { "" } else { "s" }
+        )
+    } else {
+        format!(
+            "Ready to commit {staged_count} staged file{}.",
+            if staged_count == 1 { "" } else { "s" }
+        )
     };
+    if has_repo
+        && app.git.git_available
+        && app.git.remotes.is_empty()
+        && conflict_count == 0
+        && !app.git.notice_error
+        && app.git.busy.is_none()
+        && !notice.to_lowercase().contains("remote")
+    {
+        if !notice.ends_with(['.', '!', '?']) {
+            notice.push('.');
+        }
+        notice.push_str(" No remote configured.");
+    }
+    ui[notice_label].set_hint(notice.clone());
     ui[notice_label].set_caption(notice);
+    let is_error = app.git.notice_error && has_repo && app.git.git_available && conflict_count == 0;
+    ui[notice_label]
+        .set_text_color(is_error.then_some(bevel::TextColor::Role(bevel::ColorRole::ErrorText)));
+    ui[details_link].set_visible(is_error);
 
     let selected = ui[list].selection();
     let rows = Arc::new(app.git.rows.clone());
@@ -550,7 +730,63 @@ fn repo_for_state(app: &App) -> Result<GitRepo, String> {
 
 fn set_notice(app: &mut App, ui: &mut Ui<Msg>, message: String) {
     app.git.notice = message.clone();
+    app.git.notice_error = false;
     status::set_message(ui, app.status, message);
+}
+
+/// Shows a plain-language error in the panel and logs the raw detail in Output.
+fn set_error_notice(app: &mut App, ui: &mut Ui<Msg>, plain: String, detail: String) {
+    app.git.notice = plain.clone();
+    app.git.notice_error = true;
+    app.log_output(ui, detail);
+    status::set_message(ui, app.status, plain);
+}
+
+/// Turns a raw git/gix error into a short, user-facing sentence with what to do next.
+fn plain_git_error(operation: &str, error: &str) -> String {
+    let lower = error.to_lowercase();
+    if lower.contains("not a git repository") || lower.contains("no repository") {
+        return "This folder is not a Git repository.".to_owned();
+    }
+    if lower.contains("no remote") || lower.contains("no such remote") {
+        return "No remote repository is configured.".to_owned();
+    }
+    if lower.contains("could not resolve host")
+        || lower.contains("unable to access")
+        || lower.contains("failed to connect")
+        || lower.contains("does not appear to be a git repository")
+    {
+        return "Could not reach the remote repository. Check the network and remote address."
+            .to_owned();
+    }
+    if lower.contains("authentication failed")
+        || lower.contains("permission denied")
+        || lower.contains("could not read username")
+        || lower.contains("terminal prompts disabled")
+    {
+        return "Authentication failed. Check your Git credentials or SSH key.".to_owned();
+    }
+    if lower.contains("non-fast-forward")
+        || lower.contains("fetch first")
+        || lower.contains("rejected")
+        || lower.contains("diverg")
+    {
+        return "The remote has changes you do not have. Pull before pushing.".to_owned();
+    }
+    if lower.contains("conflict") {
+        return "Git stopped because of merge conflicts. Resolve them, then stage and commit."
+            .to_owned();
+    }
+    if lower.contains("uncommitted changes prevent switching") {
+        return "Commit or discard your changes before switching branches.".to_owned();
+    }
+    if lower.contains("no head") || lower.contains("unborn") {
+        return "This repository has no commits yet.".to_owned();
+    }
+    if lower.contains("no such file or directory") && lower.contains("git") {
+        return "Git is not installed on this computer.".to_owned();
+    }
+    format!("Could not {operation}. See Output for details.")
 }
 
 /// Starts a background status/branch refresh.
@@ -568,7 +804,12 @@ pub(crate) fn refresh_git(app: &mut App, ui: &mut Ui<Msg>) {
             let repo = GitRepo::discover(&root).map_err(|error| error.to_string())?;
             let status = repo.status().map_err(|error| error.to_string())?;
             let branches = repo.branches().map_err(|error| error.to_string())?;
-            Ok(GitSnapshot { status, branches })
+            let remotes = repo.remotes();
+            Ok(GitSnapshot {
+                status,
+                branches,
+                remotes,
+            })
         })();
         Msg::Git(GitMsg::StatusReady { token, result })
     });
@@ -581,7 +822,10 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
     close_branch_dialog(app, ui);
     app.git.status.clear();
     app.git.rows.clear();
+    app.git.remotes.clear();
     app.git.notice.clear();
+    app.git.notice_error = false;
+    app.git.git_available = crate::dialogs::new_project::git_available();
     app.git.branches = BranchList {
         current: None,
         branches: Vec::new(),
@@ -591,6 +835,7 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
         Ok(repo) => {
             app.git.repo_root = Some(repo.root().to_path_buf());
             app.git.not_repo = false;
+            app.git.remotes = repo.remotes();
             // Restore the project's saved Git layout: docked, pinned, floating,
             // auto-hidden or closed. Only show it for layouts that never named it
             // (for example an older settings file) or when there is no layout yet.
@@ -622,7 +867,10 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
         Err(_) => {
             app.git.repo_root = None;
             app.git.not_repo = true;
-            ui.close_panel(app.git_panel);
+            // Keep the panel visible as a tab so it can explain why Git is
+            // unavailable instead of silently disappearing (without hiding the
+            // Problems panel that reports the newly loaded project).
+            ui.show_panel(app.git_panel);
             refresh_git_ui(app, ui);
         }
     }
@@ -641,6 +889,8 @@ pub(crate) fn project_closed(app: &mut App, ui: &mut Ui<Msg>) {
     app.git.network_token = app.git.network_token.wrapping_add(1);
     app.git.repo_root = None;
     app.git.not_repo = false;
+    app.git.remotes.clear();
+    app.git.notice_error = false;
     app.git.status.clear();
     app.git.rows.clear();
     app.git.branches = BranchList {
@@ -697,12 +947,11 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
                 Ok(snapshot) => {
                     app.git.status = snapshot.status;
                     app.git.branches = snapshot.branches;
+                    app.git.remotes = snapshot.remotes;
                 }
                 Err(error) => {
-                    let message = format!("Git status failed: {error}");
-                    app.git.notice = message.clone();
-                    app.log_output(ui, message.clone());
-                    status::set_message(ui, app.status, message);
+                    let plain = plain_git_error("read Git status", &error);
+                    set_error_notice(app, ui, plain, format!("Git status failed: {error}"));
                 }
             }
             refresh_git_ui(app, ui);
@@ -792,22 +1041,50 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: GitMsg) {
             match result {
                 Ok(output) => {
                     let done = format!("git {} complete", operation_label(operation));
-                    app.log_output(ui, done.clone());
+                    app.log_output(ui, done);
                     for line in output.lines {
                         app.log_output(ui, line);
                     }
-                    app.git.notice = done;
-                    status::set_message(ui, app.status, "Git fetch/pull/push complete");
+                    let plain = match operation {
+                        GitOperation::Pull => "Pulled from the remote.".to_owned(),
+                        GitOperation::Push => "Pushed to the remote.".to_owned(),
+                        GitOperation::Fetch => "Fetched from the remote.".to_owned(),
+                    };
+                    app.git.notice = plain.clone();
+                    app.git.notice_error = false;
+                    status::set_message(ui, app.status, plain);
                 }
                 Err(error) => {
-                    let message = format!("git {} failed: {error}", operation_label(operation));
-                    app.git.notice = message.clone();
-                    app.log_output(ui, message.clone());
-                    status::set_message(ui, app.status, message);
+                    let op = operation_label(operation);
+                    let plain = plain_git_error(op, &error);
+                    set_error_notice(app, ui, plain, format!("git {op} failed: {error}"));
                 }
             }
             refresh_git_ui(app, ui);
             refresh_git(app, ui);
+        }
+        GitMsg::ShowOutput => {
+            ui.show_panel(app.output_panel);
+            ui.activate_panel(app.output_panel);
+            app.refresh_view_checks(ui);
+        }
+        GitMsg::PanelResized(width) => {
+            if app.git.custom_columns {
+                return;
+            }
+            let list = app.git.widgets.list;
+            let inner = (width - 22).max(200);
+            let status_w = (inner / 3).clamp(110, 360);
+            let name_w = (inner - status_w).max(120);
+            ui[list].set_column_width(0, name_w);
+            ui[list].set_column_width(1, status_w);
+        }
+        #[cfg(test)]
+        GitMsg::TestGitAvailable(available) => {
+            app.git.git_available = available;
+            app.git.notice.clear();
+            app.git.notice_error = false;
+            refresh_git_ui(app, ui);
         }
         GitMsg::ShowBranchDialog(kind) => show_branch_dialog(app, ui, kind),
         GitMsg::BranchDialogText(text) => {
@@ -883,14 +1160,13 @@ fn stage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) {
             };
             app.log_output(ui, message.clone());
             app.git.notice = message.clone();
+            app.git.notice_error = false;
             status::set_message(ui, app.status, message);
             refresh_git(app, ui);
         }
         Err(error) => {
-            let message = format!("Git stage failed: {error}");
-            app.git.notice = message.clone();
-            app.log_output(ui, message.clone());
-            status::set_message(ui, app.status, message);
+            let plain = plain_git_error("stage changes", &error);
+            set_error_notice(app, ui, plain, format!("Git stage failed: {error}"));
             refresh_git_ui(app, ui);
         }
     }
@@ -919,14 +1195,13 @@ fn unstage_paths(app: &mut App, ui: &mut Ui<Msg>, paths: &[String]) {
             };
             app.log_output(ui, message.clone());
             app.git.notice = message.clone();
+            app.git.notice_error = false;
             status::set_message(ui, app.status, message);
             refresh_git(app, ui);
         }
         Err(error) => {
-            let message = format!("Git unstage failed: {error}");
-            app.git.notice = message.clone();
-            app.log_output(ui, message.clone());
-            status::set_message(ui, app.status, message);
+            let plain = plain_git_error("unstage changes", &error);
+            set_error_notice(app, ui, plain, format!("Git unstage failed: {error}"));
             refresh_git_ui(app, ui);
         }
     }
@@ -948,14 +1223,13 @@ fn commit(app: &mut App, ui: &mut Ui<Msg>) {
             ui[edit].set_text("");
             app.log_output(ui, notice.clone());
             app.git.notice = notice.clone();
+            app.git.notice_error = false;
             status::set_message(ui, app.status, notice);
             refresh_git(app, ui);
         }
         Err(error) => {
-            let message = format!("Git commit failed: {error}");
-            app.git.notice = message.clone();
-            app.log_output(ui, message.clone());
-            status::set_message(ui, app.status, message);
+            let plain = plain_git_error("commit changes", &error);
+            set_error_notice(app, ui, plain, format!("Git commit failed: {error}"));
             refresh_git_ui(app, ui);
         }
     }
@@ -969,19 +1243,14 @@ fn switch_branch(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
             let message = format!("Switched to branch {name}");
             app.log_output(ui, message.clone());
             app.git.notice = message.clone();
+            app.git.notice_error = false;
             status::set_message(ui, app.status, message);
             refresh_git(app, ui);
         }
         Err(error) => {
-            let message = format!("Cannot switch branch: {error}");
-            app.log_output(ui, message.clone());
-            app.git.notice = message.clone();
-            let first_line = message
-                .lines()
-                .next()
-                .unwrap_or("Cannot switch branch")
-                .to_owned();
-            status::set_message(ui, app.status, first_line);
+            let reason = plain_git_error("switch branches", &error);
+            let message = format!("Cannot switch branch: {reason}");
+            set_error_notice(app, ui, message, format!("Cannot switch branch: {error}"));
             refresh_git_ui(app, ui);
         }
     }
@@ -995,14 +1264,18 @@ fn create_branch(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
             let message = format!("Created branch {}", info.name);
             app.log_output(ui, message.clone());
             app.git.notice = message.clone();
+            app.git.notice_error = false;
             status::set_message(ui, app.status, message);
             refresh_git(app, ui);
         }
         Err(error) => {
-            let message = format!("Could not create branch: {error}");
-            app.git.notice = message.clone();
-            app.log_output(ui, message.clone());
-            status::set_message(ui, app.status, message);
+            let plain = plain_git_error("create a branch", &error);
+            set_error_notice(
+                app,
+                ui,
+                format!("Could not create branch: {plain}"),
+                format!("Could not create branch: {error}"),
+            );
             refresh_git_ui(app, ui);
         }
     }
@@ -1010,9 +1283,39 @@ fn create_branch(app: &mut App, ui: &mut Ui<Msg>, name: &str) {
 
 fn start_network(app: &mut App, ui: &mut Ui<Msg>, operation: GitOperation) {
     let Some(root) = app.git.repo_root.clone() else {
-        set_notice(app, ui, "Not a Git repository".to_owned());
+        set_notice(
+            app,
+            ui,
+            "No Git repository. Use Git > Initialize Repository first.".to_owned(),
+        );
         return;
     };
+    if !app.git.git_available {
+        set_error_notice(
+            app,
+            ui,
+            "Git is not installed; pull, push and fetch are unavailable.".to_owned(),
+            "Git network operation skipped: system git was not found on PATH".to_owned(),
+        );
+        refresh_git_ui(app, ui);
+        return;
+    }
+    if app.git.remotes.is_empty() {
+        set_error_notice(
+            app,
+            ui,
+            format!(
+                "Could not {}: no remote repository is configured.",
+                operation_label(operation)
+            ),
+            format!(
+                "Git {} skipped: no remote configured",
+                operation_label(operation)
+            ),
+        );
+        refresh_git_ui(app, ui);
+        return;
+    }
     if app.git.busy.is_some() {
         set_notice(app, ui, "A Git operation is already running".to_owned());
         return;
@@ -1079,7 +1382,7 @@ pub(crate) fn open_history(app: &mut App, ui: &mut Ui<Msg>, path: Option<String>
         return;
     }
     if app.git.repo_root.is_none() {
-        status::set_message(ui, app.status, "Not a Git repository");
+        status::set_message(ui, app.status, "No Git repository in this project");
         return;
     }
     app.open_document(DocKey::GitHistory { path }, ui);
@@ -1095,7 +1398,7 @@ pub(crate) fn open_history_for_node(app: &mut App, ui: &mut Ui<Msg>, node_key: &
         return;
     };
     if app.git.repo_root.is_none() {
-        status::set_message(ui, app.status, "Not a Git repository");
+        status::set_message(ui, app.status, "No Git repository in this project");
         return;
     }
     app.open_document(DocKey::GitHistory { path: Some(path) }, ui);
@@ -1380,31 +1683,45 @@ pub(crate) fn initialize_repository(app: &mut App, ui: &mut Ui<Msg>) {
                 Ok(repo) => {
                     app.git.repo_root = Some(repo.root().to_path_buf());
                     app.git.not_repo = false;
+                    app.git.git_available = true;
+                    app.git.remotes = repo.remotes();
                     app.git.notice.clear();
+                    app.git.notice_error = false;
                     ui.show_panel(app.git_panel);
                     refresh_git_ui(app, ui);
                     refresh_git(app, ui);
                     set_notice(app, ui, "Initialized Git repository".to_owned());
                 }
                 Err(error) => {
-                    let message = format!("git init failed: {error}");
-                    app.log_output(ui, message.clone());
-                    status::set_message(ui, app.status, message);
+                    set_error_notice(
+                        app,
+                        ui,
+                        "Git repository was created, but could not be opened.".to_owned(),
+                        format!("git init failed: {error}"),
+                    );
+                    refresh_git_ui(app, ui);
                 }
             }
         }
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let message = format!("git init failed: {stderr}");
-            app.log_output(ui, message.clone());
-            app.git.notice = message.clone();
-            status::set_message(ui, app.status, message);
+            set_error_notice(
+                app,
+                ui,
+                "Could not initialize a Git repository. See Output for details.".to_owned(),
+                format!("git init failed: {stderr}"),
+            );
+            refresh_git_ui(app, ui);
         }
         Err(error) => {
-            let message = format!("Could not run git: {error}");
-            app.log_output(ui, message.clone());
-            app.git.notice = message.clone();
-            status::set_message(ui, app.status, message);
+            app.git.git_available = false;
+            set_error_notice(
+                app,
+                ui,
+                "Git is not installed on this computer.".to_owned(),
+                format!("Could not run git: {error}"),
+            );
+            refresh_git_ui(app, ui);
         }
     }
     app.refresh_commands(ui);

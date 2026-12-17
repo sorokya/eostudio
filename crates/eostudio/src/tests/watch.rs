@@ -538,6 +538,11 @@ _high_water = 2
         "merge choice is reported in Output: {:?}",
         h.app().output_lines
     );
+    let ok = h
+        .find::<Button<Msg>>("OK")
+        .expect("lock repair prompt is shown");
+    h.click_widget(ok);
+    let _ = h.render();
 
     // A conflicted lock appearing while the project is open is repaired on reload too.
     let second_conflict = "\
@@ -580,4 +585,9 @@ _high_water = 2
         2,
         "both repairs are reported in Output"
     );
+    let ok = h
+        .find::<Button<Msg>>("OK")
+        .expect("reload lock repair prompt is shown");
+    h.click_widget(ok);
+    let _ = h.render();
 }

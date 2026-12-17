@@ -145,6 +145,18 @@ impl GitRepo {
         &self.repo
     }
 
+    /// Configured remote names, sorted. Empty when the repository has no remote.
+    pub fn remotes(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .repo
+            .remote_names()
+            .into_iter()
+            .map(|name| name.to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
     /// Returns whether any tracked/untracked change is present, ignoring untracked files.
     pub fn is_dirty(&self) -> Result<bool> {
         Ok(self

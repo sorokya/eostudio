@@ -759,14 +759,7 @@ impl App {
                 let text = validation_prompt_text(&names, &summary);
                 self.log_output(ui, format!("Build blocked: {}", summary));
                 status::set_message(ui, self.status, "Build blocked: validation errors");
-                ui.message_box(
-                    self.form,
-                    &text,
-                    "Build blocked",
-                    MessageIcon::Warning,
-                    MessageButtons::YesNo,
-                    |result| Msg::Work(WorkMsg::BuildOverrideResult(result)),
-                );
+                crate::dialogs::build::show_build_blocked_dialog(ui, self.form, &text);
             }
             Err(BuildJobFail::Error(error)) => {
                 self.log_output(ui, format!("Build failed: {error}"));
@@ -774,12 +767,12 @@ impl App {
                 if is_export && let Some(dialog) = self.export_dialog.as_mut() {
                     dialog.running = false;
                     dialog.job_token = None;
-                    ui[dialog.status_label].set_caption(format!("Export failed: {error}"));
+                    ui[dialog.status_label].set_caption("Export failed. See Output for details.");
                     ui[dialog.ok].set_enabled(true);
                 } else {
                     ui.message_box(
                         self.form,
-                        &format!("Build failed:\n{error}"),
+                        "The build could not be completed.\n\nSee Output for details, then try again.",
                         "Build",
                         MessageIcon::Error,
                         MessageButtons::Ok,
@@ -838,10 +831,21 @@ impl App {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.running = false;
                     dialog.last_error = error.clone();
-                    ui[dialog.status_label].set_caption(format!("Import failed: {error}"));
                     ui[dialog.progress].set_position(0);
-                    ui[dialog.ok].set_enabled(true);
-                    ui[dialog.cancel].set_enabled(true);
+                    let message = if error.contains("offset") {
+                        format!("Import failed: {error}")
+                    } else {
+                        format!("Import failed. {error}")
+                    };
+                    ui[dialog.status_label].set_caption(message);
+                    crate::dialogs::import::update_dialog(ui, dialog);
+                    if !dialog.last_error.is_empty() {
+                        // Keep the failure message until the user changes an input.
+                        if let Some(dialog) = self.import_dialog.as_ref() {
+                            ui[dialog.status_label]
+                                .set_caption(format!("Import failed: {}", dialog.last_error));
+                        }
+                    }
                 }
                 self.log_output(ui, format!("Import failed: {error}"));
                 status::set_message(ui, self.status, "Import failed");
@@ -960,6 +964,5 @@ fn validation_prompt_text(names: &[String], summary: &ValidationSummary) -> Stri
     if errors.len() > 6 {
         text.push_str(&format!("... and {} more error(s).\n", errors.len() - 6));
     }
-    text.push_str("\nBuild anyway?");
-    text
+    text.trim_end().to_owned()
 }
