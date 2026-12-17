@@ -276,11 +276,39 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
     });
 }
 
+/// The `questname "..."` string from the parsed source, used as the title when
+/// no metadata title override is set.
+fn source_quest_name(doc: &QuestDoc) -> Option<String> {
+    doc.analysis
+        .ast()
+        .main
+        .as_ref()
+        .and_then(|main| main.quest_name.as_ref())
+        .map(|name| name.value.trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
+fn ellipsize_label(text: &str, max_chars: usize) -> String {
+    let max_chars = max_chars.max(1);
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_none() || max_chars == 1 {
+        head
+    } else {
+        let mut out: String = head.chars().take(max_chars - 1).collect();
+        out.push('\u{2026}');
+        out
+    }
+}
+
 fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
-    let key_text = format!(
-        "{} · {}",
-        crate::tooltips::quest_header_name(project, &doc.key),
-        dialect_label(doc.dialect)
+    let key_text = ellipsize_label(
+        &format!(
+            "{} · {}",
+            crate::tooltips::quest_header_name(project, &doc.key),
+            dialect_label(doc.dialect)
+        ),
+        96,
     );
     if ui[doc.dialect_label].caption() != key_text {
         ui[doc.dialect_label].set_caption(key_text);
@@ -297,8 +325,13 @@ fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
         .get(&doc.key)
         .cloned()
         .unwrap_or_default();
-    if ui[doc.title_edit].text() != meta.title {
-        ui[doc.title_edit].set_text(meta.title);
+    let title = if meta.title.trim().is_empty() {
+        source_quest_name(doc).unwrap_or_default()
+    } else {
+        meta.title
+    };
+    if ui[doc.title_edit].text() != title {
+        ui[doc.title_edit].set_text(title);
     }
     if ui[doc.notes_edit].text() != meta.notes {
         ui[doc.notes_edit].set_text(meta.notes);
@@ -532,19 +565,21 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         ))
         .bold(true)
         .show_accel_char(false)
-        .bounds(8, 7, 232, 14),
+        .bounds(8, 6, 580, 14),
     );
     ui.add(
         header,
         Label::new("Title:")
             .show_accel_char(false)
-            .bounds(244, 9, 34, 14),
+            .hint("Display title used in the project tree and tab. Leave empty to use the questname in the source.")
+            .bounds(8, 35, 38, 14),
     );
     let title_edit = ui.add(
         header,
         Edit::new(meta.title)
+            .hint("Display title used in the project tree and tab. Defaults to the questname in the source; type here to override it.")
             .max_length(120)
-            .bounds(280, 5, 200, 21)
+            .bounds(50, 29, 250, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -562,7 +597,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let translate_button = ui.add(
         header,
         Button::new(translate_caption)
-            .bounds(492, 4, 156, 22)
+            .bounds(596, 3, 156, 22)
             .on_click(Msg::Quest(QuestMsg::TranslateRequest {
                 doc: doc_key.clone(),
             })),
@@ -571,13 +606,15 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         header,
         Label::new("Notes:")
             .show_accel_char(false)
-            .bounds(8, 34, 38, 14),
+            .hint("Private notes stored in quests/<key>.toml; they are not exported to the game.")
+            .bounds(312, 35, 42, 14),
     );
     let notes_edit = ui.add(
         header,
         Edit::new(meta.notes)
+            .hint("Private notes stored in quests/<key>.toml; they are not exported to the game.")
             .max_length(500)
-            .bounds(50, 30, 598, 21)
+            .bounds(358, 29, 394, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -1718,6 +1755,7 @@ fn update_quest_meta_field(
         return;
     };
     let quest_key = quest.key.clone();
+    let source_name = source_quest_name(quest);
     let built = {
         let Some(open) = app.open.as_ref() else {
             return;
@@ -1725,7 +1763,14 @@ fn update_quest_meta_field(
         let old = open.project.quest_meta.get(&quest_key).cloned();
         let mut meta = old.clone().unwrap_or_default();
         if let Some(title) = title {
-            meta.title = title;
+            // An empty title, or one equal to the source questname, means "no
+            // override": the header already shows the source name.
+            let trimmed = title.trim();
+            if trimmed.is_empty() || source_name.as_deref() == Some(trimmed) {
+                meta.title.clear();
+            } else {
+                meta.title = title;
+            }
         }
         if let Some(notes) = notes {
             meta.notes = notes;
