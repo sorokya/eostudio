@@ -640,6 +640,170 @@ fn perf_busiest_map_release_timing() {
 }
 
 #[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_open_map_tab() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_open_map_tab: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_open_map_tab: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-perf-map-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let map_key = find_map_with_ground(&project).expect("a map with ground tiles");
+    let doc = DocKey::Map(map_key.clone());
+    let started = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc && document.open),
+        "map tab opened"
+    );
+    let map = h
+        .app()
+        .documents
+        .iter()
+        .find(|d| d.key == doc)
+        .and_then(|d| d.map.as_ref())
+        .expect("map doc");
+    eprintln!(
+        "perf open map tab {} ({}x{}): {:.3} ms, viewport {:?}, build {:.3} ms",
+        map_key,
+        map_width(
+            &project.map_documents[&map_key],
+            project.map_schema().unwrap()
+        ),
+        map_height(
+            &project.map_documents[&map_key],
+            project.map_schema().unwrap()
+        ),
+        elapsed,
+        map.viewport_size,
+        map.last_build_ms
+    );
+    perf_budget("open a map tab", elapsed, 100.0, true);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_pan_1080p() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_map_pan_1080p: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_map_pan_1080p: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-perf-pan");
+    let project_dir = temp.path.join("project");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let project = Project::load(&NativeFs, project_dir.to_string_lossy().as_ref())
+        .expect("reload imported project");
+    let fs: std::sync::Arc<dyn eostudio_core::project::Fs> = std::sync::Arc::new(NativeFs);
+    let source =
+        crate::bitmap_source::AppBitmapSource::new(fs, project_dir.to_string_lossy().into_owned());
+    let map_schema = project.map_schema().expect("maps schema");
+    let clock = Clock::from_ticks(0);
+    let mut busiest: Option<(Key, usize)> = None;
+    for (key, map) in &project.map_documents {
+        let center = eostudio_render::map::default_view_center(map_schema, map);
+        let options = eostudio_render::MapRenderOptions::default()
+            .with_center(center.0, center.1)
+            .with_editor_overlays(true)
+            .with_animation(true);
+        let (scene, _) = map_doc::build_scene_for_map(
+            map,
+            &project,
+            &source,
+            &options,
+            &clock,
+            true,
+            true,
+            true,
+            None,
+            (640, 360),
+            100,
+        );
+        let count = scene.sprites.len();
+        if busiest.as_ref().is_none_or(|(_, old)| count > *old) {
+            busiest = Some((key.clone(), count));
+        }
+    }
+    let (key, _) = busiest.expect("maps in test data");
+    let map = &project.map_documents[&key];
+    let center = eostudio_render::map::default_view_center(map_schema, map);
+    let mut options = eostudio_render::MapRenderOptions::default()
+        .with_editor_overlays(true)
+        .with_animation(true);
+    options.center = Some((0, 0));
+    let base_camera = map_doc::camera_for_center((1920, 1080), center, 100);
+    let mut build_ms = Vec::new();
+    let mut frame_ms = Vec::new();
+    const WARMUP: usize = 3;
+    const FRAMES: usize = 24;
+    for frame in 0..(WARMUP + FRAMES) {
+        let scroll = frame as f64 * 6.0;
+        let camera = (base_camera.0 + scroll, base_camera.1 + scroll * 0.5);
+        let tick = frame as u64 * 17;
+        let clock = Clock::from_ticks(tick);
+        let started = Instant::now();
+        let (scene, camera) = map_doc::build_scene_for_camera(
+            map,
+            &project,
+            &source,
+            &options,
+            &clock,
+            true,
+            true,
+            true,
+            None,
+            (1920, 1080),
+            camera,
+            100,
+        );
+        let built = started.elapsed().as_secs_f64() * 1000.0;
+        let render_started = Instant::now();
+        let image = eostudio_render::rasterise(&scene, &source, 1920, 1080, camera);
+        let rendered = render_started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!((image.width, image.height), (1920, 1080));
+        if frame >= WARMUP {
+            build_ms.push(built);
+            frame_ms.push(built + rendered);
+        }
+    }
+    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+    let mut sorted = frame_ms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = sorted[sorted.len() / 2];
+    let p95 = sorted[(sorted.len() * 95) / 100];
+    let avg_build = avg(&build_ms);
+    let avg_frame = avg(&frame_ms);
+    eprintln!(
+        "perf map pan 1920x1080 {} ({}): build {avg_build:.3} ms, total avg {avg_frame:.3} ms/frame, median {median:.3} ms, p95 {p95:.3} ms ({:.1} fps)",
+        key,
+        map_name(map, map_schema),
+        1000.0 / avg_frame.max(0.001)
+    );
+    perf_budget("map pan scene build 1080p", avg_build, 16.7, true);
+    perf_budget("map pan frame 1080p", avg_frame, 16.7, true);
+}
+
+#[test]
 fn f2_map_view_fixes_and_screenshots() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping F2 map view test: test data is missing");

@@ -643,7 +643,11 @@ pub(crate) fn parse_record(
         }
     }
 
-    let defaults = default_record_for_fields(fields, schema);
+    // Canonical records spell out every stored field, so build the default
+    // record lazily: only a missing field or an id-locked own-id field needs
+    // it. Building it up front made every entity row in a map TOML allocate a
+    // full default record (hot during project open).
+    let mut defaults: Option<Record> = None;
     let mut record = Record::new();
     for field in fields {
         let path = join_path(prefix, &field.name);
@@ -660,6 +664,8 @@ pub(crate) fn parse_record(
             None if field.role(&Role::Id) => {
                 // Own-id fields are not stored in record TOML; the id lock
                 // supplies them on export.
+                let defaults =
+                    defaults.get_or_insert_with(|| default_record_for_fields(fields, schema));
                 defaults
                     .get(&field.name)
                     .cloned()
@@ -672,6 +678,8 @@ pub(crate) fn parse_record(
                         field: field.name.clone(),
                     },
                 });
+                let defaults =
+                    defaults.get_or_insert_with(|| default_record_for_fields(fields, schema));
                 let base = defaults
                     .get(&field.name)
                     .cloned()
@@ -738,7 +746,9 @@ fn parse_ref_value(
             if *number == 0 {
                 Ok(Value::Ref(RefValue::None))
             } else {
-                if let FieldType::Int { min, max } = &field.ty {
+                if let FieldType::Int { min, max } = &field.ty
+                    && (*number < *min || *number > *max)
+                {
                     let (storage_min, storage_max) =
                         schema.int_storage_capacity(path).unwrap_or((*min, *max));
                     if *number < storage_min || *number > storage_max {
@@ -802,7 +812,9 @@ fn parse_int_value(
             },
         ));
     };
-    if let FieldType::Int { min, max } = &field.ty {
+    if let FieldType::Int { min, max } = &field.ty
+        && (*number < *min || *number > *max)
+    {
         let (storage_min, storage_max) = schema.int_storage_capacity(path).unwrap_or((*min, *max));
         if *number < storage_min || *number > storage_max {
             return Err(error_at(
@@ -836,20 +848,22 @@ fn parse_type_value(
             let TomlValue::Integer(number) = raw else {
                 return Err(wrong_type(raw, "integer", source, section, path));
             };
-            let (storage_min, storage_max) =
-                schema.int_storage_capacity(path).unwrap_or((*min, *max));
-            if *number < storage_min || *number > storage_max {
-                return Err(error_at(
-                    source,
-                    section,
-                    last_path_key(path),
-                    path.to_owned(),
-                    RecordTomlErrorKind::OutOfRange {
-                        value: *number,
-                        min: storage_min,
-                        max: storage_max,
-                    },
-                ));
+            if *number < *min || *number > *max {
+                let (storage_min, storage_max) =
+                    schema.int_storage_capacity(path).unwrap_or((*min, *max));
+                if *number < storage_min || *number > storage_max {
+                    return Err(error_at(
+                        source,
+                        section,
+                        last_path_key(path),
+                        path.to_owned(),
+                        RecordTomlErrorKind::OutOfRange {
+                            value: *number,
+                            min: storage_min,
+                            max: storage_max,
+                        },
+                    ));
+                }
             }
             Ok(Value::Int(*number))
         }

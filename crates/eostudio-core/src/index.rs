@@ -18,7 +18,9 @@ use serde::Serialize;
 use crate::keys::Key;
 use crate::map_model::{MapDocument, entity_layer_records, entity_refs};
 use crate::project::{Project, QuestSource};
-use crate::quest::{language_dialect, quest_reference_sites, quest_site_path, table_for_ref_kind};
+use crate::quest::{
+    language_dialect, quest_reference_sites_parsed, quest_site_path, table_for_ref_kind,
+};
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Schema};
 
@@ -529,7 +531,10 @@ fn collect_type_edges(
 fn collect_quest_edges(project: &Project, source: &QuestSource) -> Vec<RefEdge> {
     let dialect = language_dialect(source.dialect);
     let mut edges = Vec::new();
-    for site in quest_reference_sites(&source.text, dialect) {
+    // Parse once: both symbolic references and quest-to-quest calls read the
+    // same AST.
+    let parsed = eostudio_quest::parse(&source.text, dialect);
+    for site in quest_reference_sites_parsed(&parsed) {
         let Ok(key) = Key::new(site.reference.key.clone()) else {
             continue;
         };
@@ -542,7 +547,6 @@ fn collect_quest_edges(project: &Project, source: &QuestSource) -> Vec<RefEdge> 
     // Quest-to-quest references (`StartQuest`, `ResetQuest`, `SetQuestState`)
     // carry a numeric quest id; resolve it through the lock so D17 delete
     // warnings and the references panel list them.
-    let parsed = eostudio_quest::parse(&source.text, dialect);
     let quests_lock = project.lock.table("quests");
     for state in &parsed.ast.states {
         for entry in &state.entries {

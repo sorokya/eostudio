@@ -26,11 +26,6 @@ const FLOPPY: Color = Color::rgb(0x3a5f9e);
 const FLOPPY_LIGHT: Color = Color::rgb(0x7fa4dc);
 const ARROW: Color = Color::rgb(0x2050a0);
 const ARROW_LIGHT: Color = Color::rgb(0x6fa0e8);
-const CAPTION: Color = Color::rgb(0x2a5fa8);
-const CAPTION_LIGHT: Color = Color::rgb(0x7fb4e8);
-const GREEN: Color = Color::rgb(0x3f8a3f);
-const GOLD: Color = Color::rgb(0xd8b048);
-const RED: Color = Color::rgb(0xb03030);
 
 /// A fixed-size RGBA scratch image.
 struct Bitmap {
@@ -158,16 +153,11 @@ pub fn drop_arrow() -> Image {
     b.image()
 }
 
-/// A small application icon: a window with a blue caption and four data cells.
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/eostudio.png");
+
+/// The original 32×32 application icon from `assets/eostudio.png`: a small data
+/// window with a blue caption and four data cells. Used as the window/caption
+/// icon and in the Windows exe resource (`assets/eostudio.ico`).
 pub fn app_icon() -> Image {
-    let mut b = Bitmap::new(16, 16);
-    b.fill(1, 2, 14, 12, WHITE);
-    b.fill(1, 2, 14, 3, CAPTION);
-    b.fill(2, 3, 12, 1, CAPTION_LIGHT);
-    b.frame(1, 2, 14, 12, INK);
-    b.fill(3, 7, 4, 2, GREEN);
-    b.fill(8, 7, 4, 2, GOLD);
-    b.fill(3, 10, 4, 2, RED);
-    b.fill(8, 10, 4, 2, CAPTION);
-    b.image()
+    Image::from_png(APP_ICON_PNG).expect("the embedded application icon is a valid PNG")
 }

@@ -171,6 +171,9 @@ pub struct App {
     pub(crate) sim_session: SimState,
     /// Debounce timer for simulator re-runs after editor field edits.
     pub(crate) sim_timer: Option<TimerId>,
+    /// Count of messages handled, for idle checks in tests.
+    #[cfg(test)]
+    pub(crate) handled_messages: u64,
     pub(crate) pending_sim_docs: Vec<DocKey>,
     /// Map graphic usage index, invalidated lazily by `Project::revision`.
     pub(crate) gfx_usage_cache: MapUsageCache,
@@ -294,6 +297,8 @@ impl Application for App {
             remembered_tabs: BTreeMap::new(),
             sim_session: SimState::default(),
             sim_timer: None,
+            #[cfg(test)]
+            handled_messages: 0,
             pending_sim_docs: Vec::new(),
             gfx_usage_cache: MapUsageCache::new(),
             watch: crate::watch::WatchState::default(),
@@ -330,6 +335,10 @@ impl Application for App {
     }
 
     fn update(&mut self, message: Msg, ui: &mut Ui<Msg>) {
+        #[cfg(test)]
+        {
+            self.handled_messages += 1;
+        }
         self.handle_message(message, ui);
     }
 }
@@ -792,8 +801,9 @@ impl App {
         match message {
             HelpMsg::About => {
                 let text = format!(
-                    "EO Studio {}\nA source-controlled data studio for Endless Online.\n\nBuilt on bevel {}.",
+                    "EO Studio {}\nA source-controlled data studio for Endless Online.\n\nLicence: {} (see LICENSE).\n\nBuilt on bevel {}.",
                     env!("CARGO_PKG_VERSION"),
+                    env!("CARGO_PKG_LICENSE"),
                     bevel::VERSION
                 );
                 ui.message_box(

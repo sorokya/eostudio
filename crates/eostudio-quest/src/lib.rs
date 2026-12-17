@@ -72,7 +72,7 @@ pub mod span;
 pub mod symbols;
 pub mod translate;
 
-pub use analyze::{Analysis, analyze, analyze_with_env};
+pub use analyze::{Analysis, analyze, analyze_parsed, analyze_with_env};
 pub use ast::{
     Arg, ArgValue, Call, Desc, Dialect, Entry, EntryKind, Ident, Main, Quest, QuestDialect,
     RuleAction, State, StateRef, StateRefKind, StringValue, Version,
