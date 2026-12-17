@@ -82,6 +82,8 @@ pub struct Document {
     pub help: Option<crate::help_doc::HelpDoc>,
     /// The state of a schema editor document.
     pub schema_doc: Option<SchemaDoc>,
+    /// The state of a quest editor document (M8 C).
+    pub quest: Option<crate::quest_doc::QuestDoc>,
 }
 
 impl Document {
@@ -111,6 +113,7 @@ impl Document {
             strings: None,
             help: None,
             schema_doc: None,
+            quest: None,
         }
     }
 }

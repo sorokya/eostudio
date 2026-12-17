@@ -130,6 +130,8 @@ pub struct App {
     /// focus changes so the form-level tree shortcuts do not steal keys from
     /// text controls.
     pub(crate) tree_focused: Arc<AtomicBool>,
+    /// Whether a quest editor Memo currently has keyboard focus (so F2/F12 stay local).
+    pub(crate) quest_focused: Arc<AtomicBool>,
     /// Open tree modal dialogs and their live state.
     pub(crate) delete_dialog: Option<dialogs::DeleteDialog>,
     pub(crate) rename_key_dialog: Option<dialogs::RenameKeyDialog>,
@@ -169,7 +171,8 @@ impl Application for App {
 
         let settings = Settings::load();
         let tree_focused = Arc::new(AtomicBool::new(true));
-        let form_key = project_tree::form_key(tree_focused.clone());
+        let quest_focused = Arc::new(AtomicBool::new(false));
+        let form_key = project_tree::form_key(tree_focused.clone(), quest_focused.clone());
         let mut form = ui
             .form()
             .caption("EO Studio")
@@ -232,6 +235,7 @@ impl Application for App {
             map_pick_targets: Vec::new(),
             project_undo: UndoStack::new(),
             tree_focused,
+            quest_focused,
             delete_dialog: None,
             rename_key_dialog: None,
             new_map_dialog: None,
@@ -304,6 +308,7 @@ impl App {
             Msg::Ref(message) => {
                 if let crate::msg::RefMsg::ThumbReady(ready) = &message {
                     crate::schema_doc::apply_thumb_ready(self, ui, ready);
+                    crate::quest_doc::apply_thumb_ready(self, ui, ready);
                 }
                 self.handle_ref_message(ui, message)
             }
@@ -320,6 +325,7 @@ impl App {
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
             Msg::Strings(message) => self.handle_strings_message(ui, message),
             Msg::HelpDoc(message) => self.handle_help_doc_message(ui, message),
+            Msg::Quest(message) => self.handle_quest_message(ui, message),
         }
         self.refresh_live_references(ui);
     }
@@ -457,6 +463,10 @@ impl App {
 
     /// Moves the document's undo cursor back to its save point, reverting its edits.
     fn revert_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        if matches!(key, DocKey::Quest(_)) {
+            crate::quest_doc::revert_document(self, ui, key);
+            return;
+        }
         let Some(index) = self
             .documents
             .iter()
@@ -913,6 +923,7 @@ impl App {
                     let panel = document.panel;
                     ui.set_panel_dirty(panel, false);
                 }
+                crate::quest_doc::mark_saved(self);
                 status::set_message(ui, self.status, "Project saved");
                 self.log_output(ui, "Saved project".to_owned());
                 self.refresh_commands(ui);
@@ -979,6 +990,10 @@ impl App {
             ui.activate_panel(panel);
             self.focus_document(ui, &key);
             self.refresh_commands(ui);
+            return;
+        }
+        if let DocKey::Quest(_) = &key {
+            crate::quest_doc::open_quest_document(self, ui, &key);
             return;
         }
 
@@ -1199,6 +1214,8 @@ impl App {
         else {
             return;
         };
+        self.quest_focused
+            .store(document.quest.is_some(), Ordering::Relaxed);
         if let Some(editor) = document.editor.as_ref() {
             record_editor::focus_first_field(ui, editor);
         } else if let Some(map) = document.map.as_ref() {
@@ -1215,6 +1232,8 @@ impl App {
             ui.focus(*memo);
         } else if let Some(schema) = document.schema_doc.as_ref() {
             ui.focus(schema.fields_grid);
+        } else if let Some(quest) = document.quest.as_ref() {
+            ui.focus(quest.memo);
         }
     }
 
@@ -1277,6 +1296,13 @@ impl App {
                     .iter()
                     .position(|document| document.open && document.key.panel_id() == active)
             });
+        if let Some(index) = active_index {
+            let key = self.documents[index].key.clone();
+            if self.documents[index].quest.is_some() {
+                crate::quest_doc::undo_redo(self, ui, &key, undo);
+                return;
+            }
+        }
         let tree_focus = self.tree_or_filter_focused(ui);
         let use_project = match active_index {
             None => true,
@@ -1284,11 +1310,7 @@ impl App {
                 tree_focus
                     || matches!(
                         self.documents[index].key,
-                        DocKey::Gfx(_)
-                            | DocKey::Map(_)
-                            | DocKey::Quest(_)
-                            | DocKey::Simulator
-                            | DocKey::Schema(_)
+                        DocKey::Gfx(_) | DocKey::Map(_) | DocKey::Simulator | DocKey::Schema(_)
                     )
             }
         };
@@ -1512,6 +1534,7 @@ impl App {
             record_editor::refresh_references(ui, editor, &project, &refs, service);
             editor.references_revision = revision;
         }
+        crate::quest_doc::refresh_project_data(self, ui);
     }
 
     pub(crate) fn refresh_grid_for_doc(
@@ -2576,6 +2599,15 @@ impl App {
                     new.is_some() && (new == tree || new == filter),
                     Ordering::Relaxed,
                 );
+                let quest = new.is_some_and(|id| {
+                    self.documents.iter().any(|document| {
+                        document
+                            .quest
+                            .as_ref()
+                            .is_some_and(|quest| quest.memo.id() == id)
+                    })
+                });
+                self.quest_focused.store(quest, Ordering::Relaxed);
                 self.refresh_help_after_focus(ui, new);
                 self.refresh_commands(ui);
             }
@@ -3533,27 +3565,29 @@ impl App {
                 tree_focus
                     || matches!(
                         document.key,
-                        DocKey::Gfx(_)
-                            | DocKey::Map(_)
-                            | DocKey::Quest(_)
-                            | DocKey::Simulator
-                            | DocKey::Schema(_)
+                        DocKey::Gfx(_) | DocKey::Map(_) | DocKey::Simulator | DocKey::Schema(_)
                     )
             }
         };
-        let (undo_label, redo_label) = if use_project {
-            (
-                self.project_undo.undo_command().map(Command::label),
-                self.project_undo.redo_command().map(Command::label),
-            )
-        } else if let Some(document) = active_document {
-            (
-                document.undo.undo_command().map(Command::label),
-                document.undo.redo_command().map(Command::label),
-            )
-        } else {
-            (None, None)
-        };
+        let (undo_label, redo_label) =
+            if let Some(quest) = active_document.and_then(|document| document.quest.as_ref()) {
+                (
+                    crate::quest_doc::undo_label(quest, true).map(str::to_owned),
+                    crate::quest_doc::undo_label(quest, false).map(str::to_owned),
+                )
+            } else if use_project {
+                (
+                    self.project_undo.undo_command().map(Command::label),
+                    self.project_undo.redo_command().map(Command::label),
+                )
+            } else if let Some(document) = active_document {
+                (
+                    document.undo.undo_command().map(Command::label),
+                    document.undo.redo_command().map(Command::label),
+                )
+            } else {
+                (None, None)
+            };
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
         set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
         ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());

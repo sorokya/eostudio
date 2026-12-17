@@ -45,6 +45,7 @@ pub enum Msg {
     Schema(SchemaMsg),
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
+    Quest(QuestMsg),
 }
 
 /// Detail-form text edits in the schema editor's Fields tab.
@@ -851,6 +852,29 @@ pub enum StringsMsg {
         width: i32,
         height: i32,
     },
+}
+
+/// Events from a quest editor document (M8 C).
+#[derive(Debug, Clone)]
+pub enum QuestMsg {
+    /// The source memo changed its text.
+    TextChanged { doc: DocKey, text: String },
+    /// A completion item was accepted; command items act without inserting.
+    CompletionAccepted { doc: DocKey, text: String },
+    /// F12: go to the state at the caret.
+    GotoState { doc: DocKey },
+    /// Shift+F12: show every reference to the state at the caret.
+    FindReferences { doc: DocKey },
+    /// F2: open the rename-state dialog.
+    RenameState { doc: DocKey },
+    /// The rename dialog's edit changed.
+    RenameText { doc: DocKey, text: String },
+    /// The rename dialog closed.
+    RenameResult { doc: DocKey, result: ModalResult },
+    /// A row in the references list was activated.
+    ReferenceActivate { doc: DocKey, row: usize },
+    /// The references list closed.
+    ReferenceResult { doc: DocKey, result: ModalResult },
 }
 
 /// Events from an EHF help page document.

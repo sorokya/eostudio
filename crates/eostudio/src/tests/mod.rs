@@ -9,6 +9,7 @@ mod harness;
 mod items;
 mod maps;
 mod npcs;
+mod quests;
 mod record_layouts;
 mod records;
 mod records_crud;
