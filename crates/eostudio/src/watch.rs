@@ -3,10 +3,13 @@
 //! A `notify` recursive watcher runs on its own thread and sends debounced batches of
 //! project-relative changed paths through bevel's thread-safe `Sender` to the UI thread.
 //! Events under `.git/` and `.eostudio/` and access-only events are ignored. The studio's own
-//! saves produce events too, but the core reload compares disk content with the model and
-//! ignores paths that already match. Dirty open documents are held back: their external paths
-//! stay pending behind a notice bar ("Changed on disk: Reload / Keep mine") until the user
-//! chooses, so an external edit never silently discards unsaved studio edits.
+//! saves produce events too; the project records path → content hash plus a save generation at
+//! save time, and the watcher ignores events whose disk content equals the last studio-written
+//! content for that path regardless of the current model. Other changed files are external.
+//! Dirty open documents (including model paths with unsaved edits) are held back: their external
+//! paths stay pending behind a notice bar ("<document> changed on disk while you have unsaved
+//! edits." with Reload / Keep mine buttons) until the user chooses, so an external edit never
+//! silently discards unsaved studio edits.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -22,7 +25,7 @@ use eostudio_core::project::{NativeFs, ReloadChange, ReloadReport};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::app::{App, ProjectEffect};
-use crate::documents::{DocKey, Document};
+use crate::documents::{DocKey, Document, document_title};
 use crate::msg::{FindMsg, Msg, WatchMsg};
 
 /// Quiet period after the last event before a watcher batch is delivered.
@@ -230,19 +233,37 @@ fn document_owns_path(key: &DocKey, path: &str) -> bool {
 }
 
 fn dirty_documents_for_path(app: &App, path: &str) -> Vec<DocKey> {
+    let model_has_edits = app
+        .open
+        .as_ref()
+        .is_some_and(|open| open.project.has_unsaved_path(path));
     app.documents
         .iter()
-        .filter(|document| document.dirty && document_owns_path(&document.key, path))
+        .filter(|document| {
+            (document.dirty || model_has_edits) && document_owns_path(&document.key, path)
+        })
         .map(|document| document.key.clone())
         .collect()
 }
 
 fn handle_changed(app: &mut App, ui: &mut Ui<Msg>, paths: Vec<String>) {
     app.watch.batch_count += 1;
-    let Some(open) = app.open.as_ref() else {
-        return;
+    let (root, paths) = {
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        let root = open.path.to_string_lossy().into_owned();
+        // Ignore delayed events from our own saves by comparing disk content with the
+        // content hash recorded at save time, never with the (possibly undone) model.
+        let external: Vec<String> = paths
+            .into_iter()
+            .filter(|path| !open.project.matches_saved_content(&NativeFs, &root, path))
+            .collect();
+        if external.is_empty() {
+            return;
+        }
+        (root, external)
     };
-    let root = open.path.to_string_lossy().into_owned();
     let mut reload_paths = Vec::new();
     let mut held = Vec::new();
     for path in paths {
@@ -306,7 +327,7 @@ fn handle_choice(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, reload: bool) {
         return;
     };
     let Some(report) = app.edit_project(|project, refs| {
-        let report = project.reload_changed(&NativeFs, &root, &paths);
+        let report = project.reload_changed_forced(&NativeFs, &root, &paths);
         if report.has_model_changes() {
             *refs = RefIndex::build(project);
         }
@@ -447,12 +468,16 @@ fn show_notice(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         app.watch.pending.remove(key);
         return;
     };
-    const TEXT: &str = "Changed on disk: Reload / Keep mine";
+    let text = {
+        let project = app.open.as_ref().map(|open| open.project.as_ref());
+        let title = document_title(project, key);
+        format!("{title} changed on disk while you have unsaved edits.")
+    };
     if let Some(bar) = app.watch.notices.get(key).copied()
         && ui.get(bar.panel).is_some()
     {
         if let Some(label) = ui.get(bar.label) {
-            label.set_caption(TEXT);
+            label.set_caption(&text);
         }
         if let Some(panel) = ui.get(bar.panel) {
             panel.set_visible(true);
@@ -466,7 +491,7 @@ fn show_notice(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             .align(Align::Top)
             .bounds(0, 0, 0, 30),
     );
-    let label = ui.add(bar_panel, Label::new(TEXT).bounds(8, 8, 460, 15));
+    let label = ui.add(bar_panel, Label::new(&text).bounds(8, 8, 460, 15));
     let keep = ui.add(
         bar_panel,
         Button::new("Keep mine")

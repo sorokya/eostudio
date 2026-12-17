@@ -29,7 +29,7 @@ pub mod reload;
 
 pub use reload::{ReloadChange, ReloadError, ReloadReport};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -311,6 +311,12 @@ pub struct Project {
     /// Monotonic model revision, bumped on every project mutation so derived
     /// caches (for example the map usage index) can invalidate lazily.
     revision: u64,
+    /// Content hashes of files last written (or deleted) by the studio's own
+    /// saves, keyed by project-relative path. A `None` value records a deleted
+    /// file. Watcher events matching this snapshot are the studio's own writes.
+    saved_content: BTreeMap<String, Option<String>>,
+    /// Incremented after every successful studio save.
+    save_generation: u64,
     dirty: Dirty,
 }
 
@@ -381,6 +387,8 @@ impl Project {
             schema_files,
             schema_backups: IndexMap::new(),
             revision: 0,
+            saved_content: BTreeMap::new(),
+            save_generation: 0,
             dirty,
         })
     }
@@ -1561,41 +1569,48 @@ impl Project {
             schema_files,
             schema_backups: IndexMap::new(),
             revision: 0,
+            saved_content: BTreeMap::new(),
+            save_generation: 0,
             dirty,
         })
     }
 
     /// Saves only dirty items to `root` through `fs`, comparing bytes before
     /// writing and deleting files of removed records/maps/quests/files.
+    ///
+    /// Records the content hash of every target path together with a new save
+    /// generation so the file watcher can ignore events caused by this save
+    /// even if the model later changes (for example an undo).
     pub fn save(&mut self, fs: &dyn Fs, root: &str) -> Result<(), ProjectError> {
         let dirty = self.dirty.clone();
         if !root.is_empty() {
             fs.create_dir_all(root)?;
         }
+        let mut saved: BTreeMap<String, Option<String>> = BTreeMap::new();
 
         for table in &dirty.schemas {
             if let Some(bytes) = self.schema_files.get(table) {
-                let path = join(root, &format!("{SCHEMA_DIR}/{table}.toml"));
-                write_if_changed(fs, &path, bytes)?;
+                let relative = format!("{SCHEMA_DIR}/{table}.toml");
+                write_saved(fs, root, &relative, bytes, &mut saved)?;
             }
         }
         for relative in &dirty.backups {
             if let Some(bytes) = self.schema_backups.get(relative) {
-                let path = join(root, &format!("{BACKUP_DIR}/{relative}"));
-                write_if_changed(fs, &path, bytes)?;
+                let path_relative = format!("{BACKUP_DIR}/{relative}");
+                write_saved(fs, root, &path_relative, bytes, &mut saved)?;
             }
         }
         if dirty.manifest {
             let text = self.manifest.to_toml();
-            write_if_changed(fs, &join(root, MANIFEST_FILE), text.as_bytes())?;
+            write_saved(fs, root, MANIFEST_FILE, text.as_bytes(), &mut saved)?;
         }
         if dirty.lock {
             let text = self.lock.to_toml();
-            write_if_changed(fs, &join(root, LOCK_FILE), text.as_bytes())?;
+            write_saved(fs, root, LOCK_FILE, text.as_bytes(), &mut saved)?;
         }
         if dirty.formulas {
             let text = self.formulas.to_toml();
-            write_if_changed(fs, &join(root, FORMULAS_FILE), text.as_bytes())?;
+            write_saved(fs, root, FORMULAS_FILE, text.as_bytes(), &mut saved)?;
         }
 
         for (table, key) in &dirty.records {
@@ -1629,12 +1644,12 @@ impl Project {
             } else {
                 record_to_toml(schema, record, &[]).into_bytes()
             };
-            let path = join(root, &format!("{table}/{key}.toml"));
-            write_if_changed(fs, &path, &bytes)?;
+            let relative = format!("{table}/{key}.toml");
+            write_saved(fs, root, &relative, &bytes, &mut saved)?;
         }
         for (table, key) in &dirty.deleted_records {
-            let path = join(root, &format!("{table}/{key}.toml"));
-            delete_if_exists(fs, &path)?;
+            let relative = format!("{table}/{key}.toml");
+            delete_saved(fs, root, &relative, &mut saved)?;
         }
 
         for key in &dirty.maps {
@@ -1645,12 +1660,12 @@ impl Project {
                 continue;
             };
             let text = document.to_toml(&schema);
-            let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
-            write_if_changed(fs, &path, text.as_bytes())?;
+            let relative = format!("{MAPS_DIR}/{key}.toml");
+            write_saved(fs, root, &relative, text.as_bytes(), &mut saved)?;
         }
         for key in &dirty.deleted_maps {
-            let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
-            delete_if_exists(fs, &path)?;
+            let relative = format!("{MAPS_DIR}/{key}.toml");
+            delete_saved(fs, root, &relative, &mut saved)?;
         }
 
         for key in &dirty.quests {
@@ -1661,11 +1676,8 @@ impl Project {
                         message: error.to_string(),
                     }
                 })?;
-                let path = join(
-                    root,
-                    &format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension()),
-                );
-                write_if_changed(fs, &path, &text)?;
+                let relative = format!("{QUESTS_DIR}/{key}.{}", source.dialect.extension());
+                write_saved(fs, root, &relative, &text, &mut saved)?;
             }
         }
         for key in &dirty.quest_meta {
@@ -1676,63 +1688,66 @@ impl Project {
                 continue;
             };
             let text = meta.to_toml(key, source.dialect);
-            let path = join(root, &format!("{QUESTS_DIR}/{key}.toml"));
-            write_if_changed(fs, &path, text.as_bytes())?;
+            let relative = format!("{QUESTS_DIR}/{key}.toml");
+            write_saved(fs, root, &relative, text.as_bytes(), &mut saved)?;
         }
         for key in &dirty.quest_meta {
             if self.quest_meta.contains_key(key) {
                 continue;
             }
-            delete_if_exists(fs, &join(root, &format!("{QUESTS_DIR}/{key}.toml")))?;
+            let relative = format!("{QUESTS_DIR}/{key}.toml");
+            delete_saved(fs, root, &relative, &mut saved)?;
         }
         for relative in &dirty.deleted_quests {
-            delete_if_exists(fs, &join(root, relative))?;
+            delete_saved(fs, root, relative, &mut saved)?;
         }
         for relative in &dirty.deleted_quest_meta {
-            delete_if_exists(fs, &join(root, relative))?;
+            delete_saved(fs, root, relative, &mut saved)?;
         }
 
         for relative in &dirty.passthrough {
             if let Some(bytes) = self.passthrough.get(relative) {
-                let path = join(root, &format!("{PASSTHROUGH_DIR}/{relative}"));
-                write_if_changed(fs, &path, bytes)?;
+                let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
+                write_saved(fs, root, &path_relative, bytes, &mut saved)?;
             }
         }
         for relative in &dirty.deleted_passthrough {
-            let path = join(root, &format!("{PASSTHROUGH_DIR}/{relative}"));
-            delete_if_exists(fs, &path)?;
+            let path_relative = format!("{PASSTHROUGH_DIR}/{relative}");
+            delete_saved(fs, root, &path_relative, &mut saved)?;
         }
 
         for relative in &dirty.client_files {
             if let Some(bytes) = self.client_files.get(relative) {
-                let path = join(root, &format!("{CLIENT_DIR}/{relative}"));
-                write_if_changed(fs, &path, bytes)?;
+                let path_relative = format!("{CLIENT_DIR}/{relative}");
+                write_saved(fs, root, &path_relative, bytes, &mut saved)?;
             }
         }
         for relative in &dirty.deleted_client_files {
-            let path = join(root, &format!("{CLIENT_DIR}/{relative}"));
-            delete_if_exists(fs, &path)?;
+            let path_relative = format!("{CLIENT_DIR}/{relative}");
+            delete_saved(fs, root, &path_relative, &mut saved)?;
         }
 
         for file in &dirty.gfx_meta {
             let Some(gfx) = self.graphics.files.get(file) else {
                 continue;
             };
-            let path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
+            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
+            let path = join(root, &relative);
             match graphics::gfx_meta_toml(gfx).map_err(|error| ProjectError::Parse {
                 path: path.clone(),
                 message: error.to_string(),
             })? {
-                Some(text) => write_if_changed(fs, &path, text.as_bytes())?,
-                None => delete_if_exists(fs, &path)?,
+                Some(text) => write_saved(fs, root, &relative, text.as_bytes(), &mut saved)?,
+                None => delete_saved(fs, root, &relative, &mut saved)?,
             }
         }
         for file in &dirty.deleted_gfx_meta {
-            let path = join(root, &format!("{GFX_DIR}/{file}/_meta.toml"));
-            delete_if_exists(fs, &path)?;
+            let relative = format!("{GFX_DIR}/{file}/_meta.toml");
+            delete_saved(fs, root, &relative, &mut saved)?;
         }
         for (file, id) in &dirty.gfx_pngs {
-            let path = join(root, &format!("{GFX_DIR}/{file}/{id}.png"));
+            let relative = format!("{GFX_DIR}/{file}/{id}.png");
+            let path = join(root, &relative);
             let Some(bitmap) = self
                 .graphics
                 .files
@@ -1747,11 +1762,11 @@ impl Project {
                     message: "dirty graphic has no pending PNG bytes".to_owned(),
                 });
             };
-            write_if_changed(fs, &path, png)?;
+            write_saved(fs, root, &relative, png, &mut saved)?;
         }
         for (file, id) in &dirty.deleted_gfx_pngs {
-            let path = join(root, &format!("{GFX_DIR}/{file}/{id}.png"));
-            delete_if_exists(fs, &path)?;
+            let relative = format!("{GFX_DIR}/{file}/{id}.png");
+            delete_saved(fs, root, &relative, &mut saved)?;
         }
         for (file, id) in &dirty.gfx_pngs {
             if let Some(gfx) = self.graphics.files.get_mut(file)
@@ -1762,6 +1777,8 @@ impl Project {
         }
 
         self.dirty = Dirty::default();
+        self.saved_content.extend(saved);
+        self.save_generation = self.save_generation.wrapping_add(1);
         Ok(())
     }
 }
@@ -1824,6 +1841,29 @@ fn delete_if_exists(fs: &dyn Fs, path: &str) -> Result<(), ProjectError> {
     if fs.exists(path)? {
         fs.remove_file(path)?;
     }
+    Ok(())
+}
+
+fn write_saved(
+    fs: &dyn Fs,
+    root: &str,
+    relative: &str,
+    bytes: &[u8],
+    saved: &mut BTreeMap<String, Option<String>>,
+) -> Result<(), ProjectError> {
+    write_if_changed(fs, &join(root, relative), bytes)?;
+    saved.insert(relative.to_owned(), Some(hash_bytes(bytes)));
+    Ok(())
+}
+
+fn delete_saved(
+    fs: &dyn Fs,
+    root: &str,
+    relative: &str,
+    saved: &mut BTreeMap<String, Option<String>>,
+) -> Result<(), ProjectError> {
+    delete_if_exists(fs, &join(root, relative))?;
+    saved.insert(relative.to_owned(), None);
     Ok(())
 }
 
