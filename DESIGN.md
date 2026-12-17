@@ -590,7 +590,10 @@ Scope:
 - Graphics editor completion on the existing library documents (browsing, previews, used-by and
   map tile usage are built in M4.5–M4.7): Add (next free id or a chosen id), Remove (warns when
   referenced and links references), Replace from PNG/BMP with size and colour-key checks,
-  Export bitmap, and drag-and-drop from the file manager. Use file dialogs rather than path
+  Export bitmap, and drag-and-drop from the file manager.
+  (M4.9 follow-up: when a bitmap is replaced, `ThumbService::invalidate` must also drop the
+  thumbnail of any NPC whose icon falls back to that walk/attack frame, not only the exact
+  resource id.) Use file dialogs rather than path
   boxes; edits are undoable and save canonically.
 
 Done when: edited EDF/EHF/client text files export byte-identically, and graphics add, remove,
