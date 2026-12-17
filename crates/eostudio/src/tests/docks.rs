@@ -575,7 +575,10 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
     h.send(Msg::Dock(DockMsg::CloseRequested(docs[2].panel_id())));
     let _ = h.render();
     assert!(
-        !h.app().documents.iter().any(|document| document.key == docs[2]),
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == docs[2]),
         "the closed document is removed"
     );
     assert_eq!(
