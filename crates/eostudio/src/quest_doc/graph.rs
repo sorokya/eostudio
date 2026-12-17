@@ -28,10 +28,12 @@ pub const NODE_HEIGHT: f32 = 92.0;
 /// Minimum horizontal gap between two layer columns. Wider labels grow the gap
 /// further so their wrapped lines fit instead of being cut mid-word.
 const MIN_GAP_X: f32 = 160.0;
-/// Below this scale graph text and edge labels stop being comfortably legible;
-/// when a whole graph cannot fit at this zoom, start here with the start state
-/// in view and let the user pan.
-pub const LEGIBLE_ZOOM: f32 = 1.0;
+/// Below this scale boxes and labels stop being comfortably legible; when a
+/// whole graph cannot fit at this zoom, open at full 100% scale with the start
+/// state in view and let the user pan.
+pub const LEGIBLE_ZOOM: f32 = 0.75;
+/// Zoom used when the whole graph cannot fit legibly: full-size boxes and text.
+const FALLBACK_ZOOM: f32 = 1.0;
 const GAP_Y: f32 = 16.0;
 /// Vertical room between wrapped column bands: enough for a cross-band edge
 /// and its label without touching the boxes above or below.
@@ -403,19 +405,22 @@ impl QuestGraph {
         let columns = self.layers.len().max(1);
         let max_band = columns.clamp(1, MAX_COLUMNS_PER_BAND);
         let mut best_whole: Option<usize> = None;
-        let mut best_width: Option<usize> = None;
+        let mut best_fallback: Option<usize> = None;
         for per_band in 1..=max_band {
             self.apply_layout_with_band(per_band);
-            let fits_width = self.width <= avail_w + 0.5;
-            let fits_height = self.height <= avail_h + 0.5;
-            if fits_width && fits_height {
+            let fit_zoom = (avail_w / self.width.max(1.0))
+                .min(avail_h / self.height.max(1.0))
+                .min(1.0);
+            if fit_zoom >= LEGIBLE_ZOOM {
+                // Prefer the widest band that still fits legibly (fewer wrapped
+                // bands keeps the left-to-right flow intact).
                 best_whole = Some(per_band);
             }
-            if fits_width {
-                best_width = Some(per_band);
+            if self.width <= avail_w + 0.5 {
+                best_fallback = Some(per_band);
             }
         }
-        let chosen = best_whole.or(best_width).unwrap_or(1);
+        let chosen = best_whole.or(best_fallback).unwrap_or(1);
         self.apply_layout_with_band(chosen);
     }
 
@@ -1905,7 +1910,7 @@ pub fn initial_view(graph: &QuestGraph, width: i32, height: i32) -> ((f32, f32),
     if zoom >= LEGIBLE_ZOOM {
         return (pan, zoom);
     }
-    let zoom = LEGIBLE_ZOOM;
+    let zoom = FALLBACK_ZOOM;
     let w = width.max(80) as f32;
     let h = height.max(60) as f32;
     let root = graph
