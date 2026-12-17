@@ -518,3 +518,118 @@ fn workspace_restores_tree_documents_active_and_panel_columns() {
     let _ = map_doc;
     let _ = strings_doc;
 }
+
+#[test]
+fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb4 closing documents: server test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb4-tab-close");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let keys: Vec<Key> = h
+        .app()
+        .open
+        .as_ref()
+        .map(|open| m47_v1_sorted_keys(&open.project, "items"))
+        .expect("open project")
+        .into_iter()
+        .take(4)
+        .collect();
+    assert!(keys.len() >= 4, "four items for document tabs");
+    let docs: Vec<DocKey> = keys
+        .iter()
+        .map(|key| DocKey::Record {
+            table: "items".to_owned(),
+            key: key.clone(),
+        })
+        .collect();
+    for doc in &docs {
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+    }
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[3].panel_id().as_str()),
+        "the last opened document is active"
+    );
+
+    // Visit docs[1] so the MRU order is docs[1], docs[3], docs[2], docs[0].
+    h.send(Msg::Document(DocumentMsg::Activate(docs[1].clone())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[1].panel_id().as_str())
+    );
+
+    // Closing a non-active tab must not change the active document.
+    h.send(Msg::Dock(DockMsg::CloseRequested(docs[2].panel_id())));
+    let _ = h.render();
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == docs[2]),
+        "the closed document is removed"
+    );
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[1].panel_id().as_str()),
+        "closing a non-active tab keeps the active tab"
+    );
+
+    // Closing the active tab activates the most recently used remaining document,
+    // which here is docs[3], not the first tab.
+    h.send(Msg::Dock(DockMsg::CloseRequested(docs[1].panel_id())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[3].panel_id().as_str()),
+        "closing the active tab activates the previous MRU document"
+    );
+
+    // Ctrl+Tab and the Window menu walk the same MRU order, active first.
+    let order = h.ui()[dock].document_mru_order();
+    assert_eq!(
+        order,
+        vec![docs[3].panel_id(), docs[0].panel_id()],
+        "remaining documents stay in MRU order"
+    );
+    h.ui().focus(dock);
+    h.press_key(InputKey::Tab, Modifiers::CTRL);
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[0].panel_id().as_str()),
+        "Ctrl+Tab uses the same MRU order"
+    );
+    h.send(Msg::Menu(MenuMsg::PreviousDocument));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[3].panel_id().as_str()),
+        "Previous Document uses the MRU order"
+    );
+
+    // With one tab left, closing the active tab activates nothing and shows no stale tab.
+    h.send(Msg::Dock(DockMsg::CloseRequested(docs[0].panel_id())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(docs[3].panel_id().as_str())
+    );
+    h.send(Msg::Dock(DockMsg::CloseRequested(docs[3].panel_id())));
+    let _ = h.render();
+    assert!(h.app().documents.is_empty(), "the last document closed");
+    assert_eq!(
+        h.ui()[dock].active_document_id(),
+        Some(crate::shell::welcome::EMPTY_WORKSPACE_ID),
+        "the empty workspace placeholder replaces the last tab"
+    );
+    assert!(h.app().empty_panel.is_some(), "empty workspace placeholder");
+}
