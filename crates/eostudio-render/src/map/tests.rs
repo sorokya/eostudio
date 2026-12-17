@@ -634,16 +634,22 @@ fn chest_spec_renders_its_object_layer_art_and_editor_marker() {
 }
 
 #[test]
-fn stack_offsets_anchor_every_entry_on_the_tile_centre() {
-    for count in 1..=24usize {
+fn stack_offsets_fan_entries_tightly_around_the_tile_centre() {
+    for count in 1..=crate::map::GROUP_VISIBLE_LIMIT {
         let offsets = stack_offsets(count);
         assert_eq!(offsets.len(), count);
-        assert!(
-            offsets.iter().all(|&offset| offset == (0, 0)),
-            "count {count} has no leaf padding: {offsets:?}"
-        );
-        for index in 0..count {
-            assert_eq!(stack_offset(index, count), (0, 0));
+        let unique: std::collections::HashSet<_> = offsets.iter().copied().collect();
+        assert_eq!(unique.len(), count, "count {count} has unique fan offsets");
+        for (index, &offset) in offsets.iter().enumerate() {
+            assert_eq!(stack_offset(index, count), offset);
+            let radius_sq = i64::from(offset.0).pow(2) + i64::from(offset.1).pow(2);
+            assert!(
+                radius_sq <= 52 * 52,
+                "count {count} offset too far: {offset:?}"
+            );
+            if count > 1 {
+                assert_ne!(offset, (0, 0), "count {count} fans off the tile centre");
+            }
         }
     }
 }

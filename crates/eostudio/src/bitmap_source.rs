@@ -454,7 +454,8 @@ struct Shared {
     /// The open project's map schema for schema-driven spec marker art and
     /// graphics previews.
     map_schema: Mutex<Option<Schema>>,
-    /// Fitted entity-marker bitmaps generated from real sprite frames.
+    /// Fitted entity-marker bitmaps: source frames cropped to their visible
+    /// pixels and scaled down (never up) for fanned spawn groups.
     fitted: Mutex<FittedMarkers>,
 }
 

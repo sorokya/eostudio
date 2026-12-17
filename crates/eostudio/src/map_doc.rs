@@ -6,7 +6,7 @@
 //! cursor. Following a warp reuses (or opens) the destination document and
 //! centres it on the destination tile with a brief highlight.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -29,9 +29,9 @@ use eostudio_core::schema::{EntityLayerDef, Role, Schema};
 use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
-    EDITOR_MARKER_GFX, MapHooks, MapPreview, MapRenderOptions, MapSceneCache, MapSpatialIndex,
-    PreviewEntityKind, STACK_BADGE_THRESHOLD, marker_sprite, preview_blend, stack_badge_ref,
-    tile_to_view, view_to_tile,
+    EDITOR_MARKER_GFX, GROUP_VISIBLE_LIMIT, MapHooks, MapPreview, MapRenderOptions, MapSceneCache,
+    MapSpatialIndex, PreviewEntityKind, group_marker_sprite, stack_badge_ref, tile_to_view,
+    view_to_tile,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite, npc_sprites,
@@ -213,6 +213,8 @@ pub struct MapDocument {
     highlight_timer: Option<TimerId>,
     hover_tile: Option<(i32, i32)>,
     selected_tile: Option<(i32, i32)>,
+    /// Activation chooser entry picked by double-clicking a fanned member.
+    activation_entry: Option<usize>,
     last_pointer: Option<(i32, i32)>,
     last_hint: String,
     last_tile_status: String,
@@ -360,19 +362,104 @@ impl MapDocument {
         view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
     }
 
-    /// Tile under a viewport-relative screen point. Stacked spawns/items anchor
-    /// on their tile centre, so the tile inverse is the stack hit-test.
+    /// Hit-tests a visible single or fanned spawn marker under a
+    /// viewport-relative screen point. Returns the marker's tile and the
+    /// visible group member hit, if any.
+    fn marker_hit_at(
+        &self,
+        map: &CoreMapDocument,
+        project: &Project,
+        source: &AppBitmapSource,
+        point: (i32, i32),
+    ) -> Option<MarkerHit> {
+        let schema = project.map_schema()?;
+        let index = self.scene_cache.index();
+        let zoom = f64::from(self.zoom.max(1));
+        let view_x = self.camera.0 + f64::from(point.0) * 100.0 / zoom;
+        let view_y = self.camera.1 + f64::from(point.1) * 100.0 / zoom;
+        let base = view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32));
+        let mut best: Option<(f64, MarkerHit)> = None;
+        for dy in -4..=4 {
+            for dx in -4..=4 {
+                let tile = (base.0 + dx, base.1 + dy);
+                if index.entity_count_at("npc_spawn", tile) == 0
+                    && index.entity_count_at("item_spawn", tile) == 0
+                {
+                    continue;
+                }
+                let entries = placed_marker_entries(
+                    project,
+                    map,
+                    schema,
+                    index,
+                    tile,
+                    self.show_npcs,
+                    self.show_items,
+                );
+                if entries.is_empty() {
+                    continue;
+                }
+                let anchor = tile_to_view((0, 0), tile);
+                let mut members = Vec::new();
+                for entry in entries {
+                    if let Some(natural) = natural_marker_sprite(source, &entry, anchor) {
+                        members.push(MarkerMember { entry, natural });
+                    }
+                }
+                for placed in place_marker_group(source, anchor, &members) {
+                    let Some((width, height)) = source.size(placed.sprite.src) else {
+                        continue;
+                    };
+                    let left = f64::from(placed.sprite.dst.0);
+                    let top = f64::from(placed.sprite.dst.1);
+                    let right = left + f64::from(width);
+                    let bottom = top + f64::from(height);
+                    if view_x < left - 1.0
+                        || view_x >= right + 1.0
+                        || view_y < top - 1.0
+                        || view_y >= bottom + 1.0
+                    {
+                        continue;
+                    }
+                    let cx = (left + right) / 2.0;
+                    let cy = (top + bottom) / 2.0;
+                    let distance = (view_x - cx).powi(2) + (view_y - cy).powi(2);
+                    if best.as_ref().is_none_or(|(old, _)| distance < *old) {
+                        best = Some((
+                            distance,
+                            MarkerHit {
+                                tile,
+                                kind: placed.entry.kind,
+                                record_index: placed.entry.record_index,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        best.map(|(_, hit)| hit)
+    }
+
+    /// Tile under a viewport-relative screen point, preferring a visible
+    /// leafed/fanned spawn or item marker when the pointer is on it.
     fn stack_hit_tile(
         &self,
-        _map: &CoreMapDocument,
-        _project: &Project,
-        _source: &AppBitmapSource,
+        map: &CoreMapDocument,
+        project: &Project,
+        source: &AppBitmapSource,
         point: (i32, i32),
     ) -> (i32, i32) {
+        if let Some(hit) = self.marker_hit_at(map, project, source, point) {
+            return hit.tile;
+        }
         let zoom = f64::from(self.zoom.max(1));
         let view_x = self.camera.0 + f64::from(point.0) * 100.0 / zoom;
         let view_y = self.camera.1 + f64::from(point.1) * 100.0 / zoom;
         view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
+    }
+
+    pub(crate) fn take_activation_entry(&mut self) -> Option<usize> {
+        self.activation_entry.take()
     }
 
     fn sync_center(&mut self) {
@@ -875,6 +962,29 @@ pub fn activation_entries(
     out
 }
 
+fn activation_entry_for_marker_hit(
+    project: &Project,
+    map: &CoreMapDocument,
+    hit: MarkerHit,
+) -> Option<usize> {
+    let schema = project.map_schema()?;
+    let role = match hit.kind {
+        PreviewEntityKind::Npc => "npc_spawn",
+        PreviewEntityKind::Item => "item_spawn",
+    };
+    let layer = entity_layer_by_role(schema, role)?;
+    let records = entity_layer_records(map, &layer.key);
+    let record = records.get(hit.record_index)?;
+    let (_, key) = entity_ref_target(layer, record)?;
+    let target = match hit.kind {
+        PreviewEntityKind::Npc => TileTarget::Npc(key),
+        PreviewEntityKind::Item => TileTarget::Item(key),
+    };
+    activation_entries(project, map, hit.tile)
+        .iter()
+        .position(|entry| entry.target == target)
+}
+
 /// What a tile activation (double click, Enter, F12) does when unambiguous.
 #[allow(dead_code)]
 pub fn activation_at(
@@ -888,6 +998,178 @@ pub fn activation_at(
         .map(|entry| entry.target)
 }
 
+#[derive(Debug, Clone, Copy)]
+struct MarkerHit {
+    tile: (i32, i32),
+    kind: PreviewEntityKind,
+    record_index: usize,
+}
+
+#[derive(Debug, Clone)]
+struct MarkerEntry {
+    kind: PreviewEntityKind,
+    graphic: i64,
+    amount: i64,
+    is_gold: bool,
+    direction: Direction,
+    record_index: usize,
+    alpha: Option<u8>,
+}
+
+struct MarkerMember {
+    entry: MarkerEntry,
+    natural: Sprite,
+}
+
+struct PlacedMarker {
+    entry: MarkerEntry,
+    sprite: Sprite,
+}
+
+fn placed_marker_entries(
+    project: &Project,
+    map: &CoreMapDocument,
+    schema: &Schema,
+    index: &MapSpatialIndex,
+    tile: (i32, i32),
+    show_npcs: bool,
+    show_items: bool,
+) -> Vec<MarkerEntry> {
+    let mut out = Vec::new();
+    if show_npcs && let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
+        let records = entity_layer_records(map, &layer.key);
+        for record_index in index.entity_indices_at("npc_spawn", tile) {
+            let Some(record) = records.get(record_index) else {
+                continue;
+            };
+            let Some(reference) = entity_first_ref(layer, record) else {
+                continue;
+            };
+            let Some(graphic) = npc_graphic_from_ref(project, &reference.table, reference.value)
+            else {
+                continue;
+            };
+            let direction = entity_direction(layer, record)
+                .and_then(Direction::from_u8)
+                .unwrap_or(Direction::Down);
+            out.push(MarkerEntry {
+                kind: PreviewEntityKind::Npc,
+                graphic,
+                amount: 0,
+                is_gold: false,
+                direction,
+                record_index,
+                alpha: None,
+            });
+        }
+    }
+    if show_items && let Some(layer) = entity_layer_by_role(schema, "item_spawn") {
+        let records = entity_layer_records(map, &layer.key);
+        for record_index in index.entity_indices_at("item_spawn", tile) {
+            let Some(record) = records.get(record_index) else {
+                continue;
+            };
+            let Some(reference) = entity_first_ref(layer, record) else {
+                continue;
+            };
+            let Some((graphic, is_gold)) =
+                item_graphic_from_ref(project, &reference.table, reference.value)
+            else {
+                continue;
+            };
+            out.push(MarkerEntry {
+                kind: PreviewEntityKind::Item,
+                graphic,
+                amount: i64::from(entity_amount(layer, record).max(1)),
+                is_gold,
+                direction: Direction::Down,
+                record_index,
+                alpha: None,
+            });
+        }
+    }
+    out
+}
+
+fn preview_marker_entries(
+    preview: &MapPreview,
+    tile: (i32, i32),
+    kind: PreviewEntityKind,
+) -> Vec<MarkerEntry> {
+    preview
+        .entities
+        .iter()
+        .filter(|entity| entity.kind == kind && entity.tile == tile)
+        .enumerate()
+        .map(|(position, entity)| MarkerEntry {
+            kind: entity.kind,
+            graphic: entity.graphic,
+            amount: entity.amount,
+            is_gold: entity.is_gold,
+            direction: entity.direction,
+            record_index: position,
+            alpha: Some(preview.alpha),
+        })
+        .collect()
+}
+
+fn natural_marker_sprite(
+    source: &dyn BitmapSource,
+    entry: &MarkerEntry,
+    anchor: (i32, i32),
+) -> Option<Sprite> {
+    match entry.kind {
+        PreviewEntityKind::Item => {
+            ground_item_sprites(source, entry.graphic, entry.amount, entry.is_gold, anchor)
+                .into_iter()
+                .next()
+        }
+        PreviewEntityKind::Npc => npc_sprites(
+            entry.graphic,
+            entry.direction,
+            NpcAction::Stand,
+            0,
+            anchor,
+            None,
+            source,
+        )
+        .into_iter()
+        .next(),
+    }
+}
+
+fn place_marker_group(
+    source: &dyn BitmapSource,
+    anchor: (i32, i32),
+    members: &[MarkerMember],
+) -> Vec<PlacedMarker> {
+    let count = members.len();
+    let visible = count.min(GROUP_VISIBLE_LIMIT);
+    let mut out = Vec::with_capacity(visible);
+    for (position, member) in members.iter().take(visible).enumerate() {
+        if let Some(sprite) = group_marker_sprite(
+            source,
+            &member.natural,
+            anchor,
+            position,
+            count,
+            member.entry.alpha,
+        ) {
+            out.push(PlacedMarker {
+                entry: member.entry.clone(),
+                sprite,
+            });
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct PendingTileGroup {
+    npcs: Vec<Sprite>,
+    badge: Option<Sprite>,
+}
+
 struct MapSceneHooks<'a> {
     project: &'a Project,
     map: &'a CoreMapDocument,
@@ -896,7 +1178,7 @@ struct MapSceneHooks<'a> {
     show_npcs: bool,
     show_items: bool,
     source: &'a dyn BitmapSource,
-    badges_drawn: HashSet<(i32, i32)>,
+    pending: HashMap<(i32, i32), PendingTileGroup>,
     preview: Option<MapPreview>,
 }
 
@@ -920,186 +1202,85 @@ impl<'a> MapSceneHooks<'a> {
             show_npcs,
             show_items,
             source,
-            badges_drawn: HashSet::new(),
+            pending: HashMap::new(),
             preview,
         }
-    }
-
-    fn visible_counts(&self, tile: (i32, i32)) -> (usize, usize) {
-        let spawns = if self.show_npcs {
-            self.index.entity_count_at("npc_spawn", tile)
-        } else {
-            0
-        };
-        let items = if self.show_items {
-            self.index.entity_count_at("item_spawn", tile)
-        } else {
-            0
-        };
-        (spawns, items)
-    }
-
-    fn push_item_marker(
-        &self,
-        graphic: i64,
-        amount: i64,
-        is_gold: bool,
-        anchor: (i32, i32),
-        alpha: Option<u8>,
-        scene: &mut Scene,
-    ) {
-        let Some(frame) = ground_item_sprites(self.source, graphic, amount, is_gold, anchor)
-            .into_iter()
-            .next()
-        else {
-            return;
-        };
-        let Some(mut marker) =
-            marker_sprite(self.source, frame.src, frame.flip_x, anchor, frame.blend)
-        else {
-            return;
-        };
-        if let Some(alpha) = alpha {
-            marker.blend = preview_blend(marker.blend, alpha);
-        }
-        scene.sprites.push(marker);
-    }
-
-    fn push_npc_marker(
-        &self,
-        graphic: i64,
-        direction: Direction,
-        anchor: (i32, i32),
-        alpha: Option<u8>,
-        scene: &mut Scene,
-    ) {
-        let Some(frame) = npc_sprites(
-            graphic,
-            direction,
-            NpcAction::Stand,
-            0,
-            anchor,
-            None,
-            self.source,
-        )
-        .into_iter()
-        .next() else {
-            return;
-        };
-        let Some(mut marker) =
-            marker_sprite(self.source, frame.src, frame.flip_x, anchor, frame.blend)
-        else {
-            return;
-        };
-        if let Some(alpha) = alpha {
-            marker.blend = preview_blend(marker.blend, alpha);
-        }
-        scene.sprites.push(marker);
-    }
-
-    fn push_badge(
-        &mut self,
-        tile: (i32, i32),
-        anchor: (i32, i32),
-        count: usize,
-        scene: &mut Scene,
-    ) {
-        if count <= STACK_BADGE_THRESHOLD || !self.badges_drawn.insert(tile) {
-            return;
-        }
-        let mut sprite = Sprite::new(stack_badge_ref(count), (anchor.0 + 34, anchor.1 - 8));
-        sprite.blend = eostudio_render::Blend::Keyed;
-        scene.sprites.push(sprite);
     }
 }
 
 impl MapHooks for MapSceneHooks<'_> {
     fn ground_items(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if self.show_items
-            && self.index.entity_count_at("item_spawn", tile) > 0
-            && let Some(layer) = entity_layer_by_role(self.schema, "item_spawn")
-        {
-            let (spawn_count, item_count) = self.visible_counts(tile);
-            let total = spawn_count + item_count;
-            let records = entity_layer_records(self.map, &layer.key);
-            for index in self.index.entity_indices_at("item_spawn", tile) {
-                let Some(record) = records.get(index) else {
-                    continue;
-                };
-                let Some(reference) = entity_first_ref(layer, record) else {
-                    continue;
-                };
-                let Some((graphic, is_gold)) =
-                    item_graphic_from_ref(self.project, &reference.table, reference.value)
-                else {
-                    continue;
-                };
-                let amount = i64::from(entity_amount(layer, record).max(1));
-                self.push_item_marker(graphic, amount, is_gold, anchor, None, scene);
-                break;
+        let placed = placed_marker_entries(
+            self.project,
+            self.map,
+            self.schema,
+            self.index,
+            tile,
+            self.show_npcs,
+            self.show_items,
+        );
+        let preview_npcs = self
+            .preview
+            .as_ref()
+            .map(|preview| preview_marker_entries(preview, tile, PreviewEntityKind::Npc))
+            .unwrap_or_default();
+        let preview_items = self
+            .preview
+            .as_ref()
+            .map(|preview| preview_marker_entries(preview, tile, PreviewEntityKind::Item))
+            .unwrap_or_default();
+        if placed.is_empty() && preview_npcs.is_empty() && preview_items.is_empty() {
+            return;
+        }
+        let mut placed_npcs = Vec::new();
+        let mut placed_items = Vec::new();
+        for entry in placed {
+            match entry.kind {
+                PreviewEntityKind::Npc => placed_npcs.push(entry),
+                PreviewEntityKind::Item => placed_items.push(entry),
             }
-            self.push_badge(tile, anchor, total, scene);
         }
-        let preview_item = self.preview.as_ref().and_then(|preview| {
-            let mut matching = preview.entities.iter().filter(|entity| {
-                entity.kind == PreviewEntityKind::Item && entity.tile == tile && entity.graphic > 0
-            });
-            let first = matching.next()?;
-            let count = 1 + matching.count();
-            Some((
-                first.graphic,
-                first.amount,
-                first.is_gold,
-                preview.alpha,
-                count,
-            ))
-        });
-        if let Some((graphic, amount, is_gold, alpha, count)) = preview_item {
-            self.push_item_marker(graphic, amount, is_gold, anchor, Some(alpha), scene);
-            self.push_badge(tile, anchor, count, scene);
+        let npc_entries = if preview_npcs.is_empty() {
+            placed_npcs
+        } else {
+            preview_npcs
+        };
+        let item_entries = if preview_items.is_empty() {
+            placed_items
+        } else {
+            preview_items
+        };
+        let mut members = Vec::new();
+        for entry in npc_entries.into_iter().chain(item_entries) {
+            if let Some(natural) = natural_marker_sprite(self.source, &entry, anchor) {
+                members.push(MarkerMember { entry, natural });
+            }
         }
+        let total = members.len();
+        let placed_markers = place_marker_group(self.source, anchor, &members);
+        let mut npcs = Vec::new();
+        for placed in placed_markers {
+            match placed.entry.kind {
+                PreviewEntityKind::Item => scene.sprites.push(placed.sprite),
+                PreviewEntityKind::Npc => npcs.push(placed.sprite),
+            }
+        }
+        let badge = if total > GROUP_VISIBLE_LIMIT {
+            let mut sprite = Sprite::new(stack_badge_ref(total), (anchor.0 + 34, anchor.1 - 8));
+            sprite.blend = eostudio_render::Blend::Keyed;
+            Some(sprite)
+        } else {
+            None
+        };
+        self.pending.insert(tile, PendingTileGroup { npcs, badge });
     }
 
-    fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if self.show_npcs
-            && self.index.entity_count_at("npc_spawn", tile) > 0
-            && let Some(layer) = entity_layer_by_role(self.schema, "npc_spawn")
-        {
-            let (spawn_count, item_count) = self.visible_counts(tile);
-            let total = spawn_count + item_count;
-            let records = entity_layer_records(self.map, &layer.key);
-            for index in self.index.entity_indices_at("npc_spawn", tile) {
-                let Some(record) = records.get(index) else {
-                    continue;
-                };
-                let Some(reference) = entity_first_ref(layer, record) else {
-                    continue;
-                };
-                let Some(graphic) =
-                    npc_graphic_from_ref(self.project, &reference.table, reference.value)
-                else {
-                    continue;
-                };
-                let direction = entity_direction(layer, record)
-                    .and_then(Direction::from_u8)
-                    .unwrap_or(Direction::Down);
-                self.push_npc_marker(graphic, direction, anchor, None, scene);
-                break;
+    fn npcs(&mut self, tile: (i32, i32), _anchor: (i32, i32), scene: &mut Scene) {
+        if let Some(group) = self.pending.remove(&tile) {
+            scene.sprites.extend(group.npcs);
+            if let Some(badge) = group.badge {
+                scene.sprites.push(badge);
             }
-            self.push_badge(tile, anchor, total, scene);
-        }
-        let preview_npc = self.preview.as_ref().and_then(|preview| {
-            let mut matching = preview
-                .entities
-                .iter()
-                .filter(|entity| entity.kind == PreviewEntityKind::Npc && entity.tile == tile);
-            let first = matching.next()?;
-            let count = 1 + matching.count();
-            Some((first.graphic, first.direction, preview.alpha, count))
-        });
-        if let Some((graphic, direction, alpha, count)) = preview_npc {
-            self.push_npc_marker(graphic, direction, anchor, Some(alpha), scene);
-            self.push_badge(tile, anchor, count, scene);
         }
     }
 }
@@ -2075,6 +2256,7 @@ pub(crate) fn build_map_view_inner(
         highlight_timer: None,
         hover_tile: None,
         selected_tile: highlight,
+        activation_entry: None,
         last_pointer: None,
         last_hint: String::new(),
         last_tile_status: String::new(),
@@ -2478,11 +2660,18 @@ pub fn handle_mouse(
             doc.drag = None;
             doc.last_pointer = Some(point);
             update_hover(ui, doc, map, project, source);
-            return Some(doc.stack_hit_tile(map, project, source, point));
+            let hit = doc.marker_hit_at(map, project, source, point);
+            doc.activation_entry =
+                hit.and_then(|hit| activation_entry_for_marker_hit(project, map, hit));
+            return Some(
+                hit.map(|hit| hit.tile)
+                    .unwrap_or_else(|| doc.stack_hit_tile(map, project, source, point)),
+            );
         }
         MouseKind::Down(MouseButton::Left) => {
             doc.drag = None;
             doc.last_pointer = Some(point);
+            doc.activation_entry = None;
             doc.selected_tile = Some(doc.stack_hit_tile(map, project, source, point));
             update_hover(ui, doc, map, project, source);
         }

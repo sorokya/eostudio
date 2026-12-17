@@ -3937,7 +3937,13 @@ impl App {
         status::set_message(ui, self.status, format!("Opened {title}"));
     }
 
-    fn activate_map_tile(&mut self, ui: &mut Ui<Msg>, from_key: &Key, tile: (i32, i32)) {
+    fn activate_map_tile(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        from_key: &Key,
+        tile: (i32, i32),
+        chosen_entry: Option<usize>,
+    ) {
         let entries = {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -3948,6 +3954,13 @@ impl App {
             map_doc::activation_entries(&open.project, map, tile)
         };
         if entries.is_empty() {
+            return;
+        }
+        if let Some(index) = chosen_entry
+            && let Some(entry) = entries.get(index)
+        {
+            let target = entry.target.clone();
+            self.open_tile_target(ui, &target, Some(from_key));
             return;
         }
         if entries.len() == 1 {
@@ -4167,6 +4180,7 @@ impl App {
             _ => return,
         };
         let mut frame_tick = false;
+        let mut activation_entry = None;
         let activation = match message {
             MapMsg::PickActivation(_)
             | MapMsg::PickCancel
@@ -4198,7 +4212,10 @@ impl App {
                 let Some(state) = document.map.as_mut() else {
                     return;
                 };
-                map_doc::handle_mouse(ui, state, map, &open.project, source, event)
+                let activation =
+                    map_doc::handle_mouse(ui, state, map, &open.project, source, event);
+                activation_entry = state.take_activation_entry();
+                activation
             }
             MapMsg::Key { event, .. } => {
                 let doc_key = DocKey::Map(map_key.clone());
@@ -4485,7 +4502,7 @@ impl App {
             self.apply_map_view_change(ui, view);
         }
         if let Some(tile) = activation {
-            self.activate_map_tile(ui, &map_key, tile);
+            self.activate_map_tile(ui, &map_key, tile, activation_entry);
         }
         self.refresh_commands(ui);
     }

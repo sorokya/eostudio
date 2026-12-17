@@ -1880,11 +1880,7 @@ fn fb_mapdata_static_npc_direction_render_and_screenshot() {
     let _ = index;
     let expected_direction = Direction::from_u8(direction).expect("direction 0..3");
     let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
-    let offset = eostudio_render::map::stack_offset(position, total);
-    let anchor = {
-        let (x, y) = eostudio_render::map::tile_to_view((0, 0), tile);
-        (x + offset.0, y + offset.1)
-    };
+    let anchor = eostudio_render::map::tile_to_view((0, 0), tile);
     let expected = eostudio_render::npc_sprites(
         graphic,
         expected_direction,
@@ -1921,14 +1917,15 @@ fn fb_mapdata_static_npc_direction_render_and_screenshot() {
     let viewport = map_doc_at(&h, &doc).viewport;
     let scene = h.ui()[viewport].renderer().scene();
     let expected_frame = expected.first().expect("expected NPC standing frame");
-    let want_marker = eostudio_render::map::marker_sprite(
+    let want_marker = eostudio_render::map::group_marker_sprite(
         &source,
-        expected_frame.src,
-        expected_frame.flip_x,
+        expected_frame,
         anchor,
-        expected_frame.blend,
+        position,
+        total,
+        None,
     )
-    .expect("fitted NPC marker");
+    .expect("expected NPC marker");
     assert!(
         scene.sprites.iter().any(|sprite| {
             sprite.src == want_marker.src
@@ -1940,12 +1937,8 @@ fn fb_mapdata_static_npc_direction_render_and_screenshot() {
     );
     assert!(
         !down.iter().any(|wrong| {
-            let Some(wrong_marker) = eostudio_render::map::marker_sprite(
-                &source,
-                wrong.src,
-                wrong.flip_x,
-                anchor,
-                wrong.blend,
+            let Some(wrong_marker) = eostudio_render::map::group_marker_sprite(
+                &source, wrong, anchor, position, total, None,
             ) else {
                 return false;
             };
