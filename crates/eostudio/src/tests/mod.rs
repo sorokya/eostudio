@@ -6,6 +6,7 @@ mod maps;
 mod npcs;
 mod record_layouts;
 mod records;
+mod records_crud;
 mod schema_driven;
 mod schema_driven_m49;
 mod shell;

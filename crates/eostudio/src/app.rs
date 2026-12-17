@@ -5,11 +5,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevel::{
     Application, Bevel, CommandBarStyle, DockHost, DockLayout, DockPanel, Edit, Font, FormId,
-    Handle, ListView, Memo, MessageButtons, MessageIcon, ModalResult, Panel, PickList, ScrollBars,
-    ScrollBox, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
+    Handle, ListView, Memo, MenuItem, MessageButtons, MessageIcon, ModalResult, Modifiers, Panel,
+    PickList, ScrollBars, ScrollBox, Shortcut, StatusBar, TimerId, ToolBar, TreeView, Ui, WidgetId,
 };
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef, UndoStack};
 use eostudio_core::gfx_usage::MapUsageCache;
@@ -118,8 +119,16 @@ pub struct App {
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
-    /// Project-level undo history for manifest edits (graphics library names).
-    pub(crate) shell_undo: UndoStack,
+    /// Project-level undo history (record/map commands and manifest edits).
+    pub(crate) project_undo: UndoStack,
+    /// Whether the project tree (or its filter) had keyboard focus; updated on
+    /// focus changes so the form-level tree shortcuts do not steal keys from
+    /// text controls.
+    pub(crate) tree_focused: Arc<AtomicBool>,
+    /// Open tree modal dialogs and their live state.
+    pub(crate) delete_dialog: Option<dialogs::DeleteDialog>,
+    pub(crate) rename_key_dialog: Option<dialogs::RenameKeyDialog>,
+    pub(crate) new_map_dialog: Option<dialogs::NewMapDialog>,
     pub(crate) gfx_picker: Option<GfxPicker>,
     pub(crate) gfx_dialog: Option<GfxDialog>,
     pub(crate) rename_gfx_number: Option<u32>,
@@ -146,6 +155,8 @@ impl Application for App {
         ui.set_menu_images(images.clone());
 
         let settings = Settings::load();
+        let tree_focused = Arc::new(AtomicBool::new(true));
+        let form_key = project_tree::form_key(tree_focused.clone());
         let mut form = ui
             .form()
             .caption("EO Studio")
@@ -153,7 +164,7 @@ impl Application for App {
             .size(WINDOW_WIDTH, WINDOW_HEIGHT)
             .menu(menus::main_menu(&settings.recent_projects, &[]))
             .accelerators_first(true)
-            .on_key(project_tree::form_key)
+            .on_key(form_key)
             .on_context_menu(project_tree::form_context_menu)
             .on_focus_change(|_old, new| Msg::Editor(EditorMsg::FocusChanged { new }))
             .on_close(Msg::Menu(MenuMsg::Exit));
@@ -203,7 +214,11 @@ impl Application for App {
             pending_close: None,
             map_pick,
             map_pick_targets: Vec::new(),
-            shell_undo: UndoStack::new(),
+            project_undo: UndoStack::new(),
+            tree_focused,
+            delete_dialog: None,
+            rename_key_dialog: None,
+            new_map_dialog: None,
             gfx_picker: None,
             gfx_dialog: None,
             rename_gfx_number: None,
@@ -1144,6 +1159,10 @@ impl App {
         self.pending_sim_docs.clear();
     }
 
+    fn tree_or_filter_focused(&self, ui: &Ui<Msg>) -> bool {
+        ui.has_focus(self.project_tree) || self.tree.filter_has_focus(ui)
+    }
+
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
         let active_index = ui[self.dock]
             .active_document_id()
@@ -1153,21 +1172,45 @@ impl App {
                     .iter()
                     .position(|document| document.open && document.key.panel_id() == active)
             });
-        let use_shell = match active_index {
+        let tree_focus = self.tree_or_filter_focused(ui);
+        let use_project = match active_index {
             None => true,
-            Some(index) => matches!(self.documents[index].key, DocKey::Gfx(_)),
+            Some(index) => {
+                tree_focus
+                    || matches!(
+                        self.documents[index].key,
+                        DocKey::Gfx(_) | DocKey::Map(_) | DocKey::Quest(_) | DocKey::Simulator
+                    )
+            }
         };
-        if use_shell {
-            let shell_undo = &mut self.shell_undo;
+        if use_project {
+            let command = if undo {
+                self.project_undo.undo_command().cloned()
+            } else {
+                self.project_undo.redo_command().cloned()
+            };
+            let Some(command) = command else {
+                status::set_message(
+                    ui,
+                    self.status,
+                    if undo {
+                        "Nothing to undo"
+                    } else {
+                        "Nothing to redo"
+                    },
+                );
+                return;
+            };
+            let project_undo = &mut self.project_undo;
             let Some(result) = edit_project_fields(
                 &mut self.open,
                 &self.tree,
                 &self.bitmaps,
                 |project, refs| {
                     if undo {
-                        shell_undo.undo(project, refs)
+                        project_undo.undo(project, refs)
                     } else {
-                        shell_undo.redo(project, refs)
+                        project_undo.redo(project, refs)
                     }
                 },
             ) else {
@@ -1176,11 +1219,21 @@ impl App {
             };
             match result {
                 Ok(true) => {
-                    self.refresh_after_shell_edit(ui);
+                    let effects = command_effects(&command, !undo);
+                    let notice = self.apply_project_effects(ui, &effects);
+                    if tree_focus {
+                        self.tree_focused.store(true, Ordering::Relaxed);
+                    }
                     status::set_message(
                         ui,
                         self.status,
-                        if undo { "Undid edit" } else { "Redid edit" },
+                        notice.unwrap_or_else(|| {
+                            if undo {
+                                "Undid edit".to_owned()
+                            } else {
+                                "Redid edit".to_owned()
+                            }
+                        }),
                     );
                 }
                 Ok(false) => status::set_message(
@@ -1431,13 +1484,13 @@ impl App {
         ok
     }
 
-    /// Applies a project-wide command (a manifest rename) on the shell undo
-    /// stack. Edits are undoable even when no document tab is active.
+    /// Applies a project-wide command on the project undo stack, refreshing
+    /// open documents and the tree afterwards.
     pub(crate) fn execute_project_command(
         &mut self,
         ui: &mut Ui<Msg>,
         command: Command,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -1446,33 +1499,318 @@ impl App {
                 .validate(&open.project)
                 .map_err(|error| format!("Invalid value: {error}"))?;
         }
+        let effects = command_effects(&command, true);
         let Some(applied) = self.edit_project(|project, refs| command.apply(project, refs)) else {
             return Err("No project open".to_owned());
         };
         applied.map_err(|error| format!("Edit failed: {error}"))?;
-        self.shell_undo.push(command, false);
-        self.refresh_commands(ui);
-        Ok(())
+        self.project_undo.push(command, false);
+        let notice = self.apply_project_effects(ui, &effects);
+        Ok(notice)
     }
 
-    /// Refreshes the tree and open graphics document titles after a shell
-    /// undo/redo. Renames are the only shell-level commands today.
-    pub(crate) fn refresh_after_shell_edit(&mut self, ui: &mut Ui<Msg>) {
+    fn active_document_key(&self, ui: &Ui<Msg>) -> Option<DocKey> {
+        let active = ui[self.dock].active_document_id().map(str::to_owned)?;
+        self.documents
+            .iter()
+            .find(|document| document.open && document.key.panel_id() == active)
+            .map(|document| document.key.clone())
+    }
+
+    fn build_record_document(&self, ui: &mut Ui<Msg>, key: &DocKey) -> Option<Document> {
+        let open = self.open.as_ref()?;
+        let target = record_target(&open.project, key)?;
+        let title = document_title(Some(&open.project), key);
+        let id = key.panel_id();
+        let root = Panel::new().bevel_outer(Bevel::None);
+        let (panel, root) =
+            ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+        let mut editor = record_editor::build_record_editor(
+            ui,
+            root,
+            key,
+            &target,
+            &open.project,
+            &open.refs,
+            self.ref_ui.service(),
+            self.bitmaps.as_ref(),
+        );
+        if let Some(caption) = self.remembered_tabs.get(&target.table).cloned() {
+            record_editor::select_tab_by_caption(ui, &mut editor, &open.project, &caption);
+        }
+        Some(Document::new(key.clone(), panel, Some(editor), None, None))
+    }
+
+    fn rebuild_open_documents(&mut self, ui: &mut Ui<Msg>) {
+        let record_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.editor.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in record_keys {
+            let Some(index) = self.documents.iter().position(|doc| doc.key == key) else {
+                continue;
+            };
+            let mut old = self.documents.remove(index);
+            let caption = old
+                .editor
+                .as_ref()
+                .map(|editor| editor.active_tab_caption())
+                .filter(|caption| !caption.is_empty());
+            ui.remove_panel(old.panel);
+            let Some(mut new_document) = self.build_record_document(ui, &key) else {
+                continue;
+            };
+            if let Some(caption) = caption
+                && let Some(editor) = new_document.editor.as_mut()
+                && let Some(open) = self.open.as_ref()
+            {
+                record_editor::select_tab_by_caption(ui, editor, &open.project, &caption);
+            }
+            new_document.undo = std::mem::take(&mut old.undo);
+            new_document.save_point = old.save_point;
+            new_document.save_cursor = old.save_cursor;
+            new_document.dirty = old.dirty;
+            ui.set_panel_dirty(new_document.panel, new_document.dirty);
+            let index = index.min(self.documents.len());
+            self.documents.insert(index, new_document);
+        }
+
+        let map_keys: Vec<DocKey> = self
+            .documents
+            .iter()
+            .filter(|document| document.map.is_some())
+            .map(|document| document.key.clone())
+            .collect();
+        for key in map_keys {
+            let Some(index) = self.documents.iter().position(|doc| doc.key == key) else {
+                continue;
+            };
+            let DocKey::Map(map_key) = key else {
+                continue;
+            };
+            if !self
+                .open
+                .as_ref()
+                .is_some_and(|open| open.project.maps.contains_key(&map_key))
+            {
+                let mut old = self.documents.remove(index);
+                if let Some(map) = old.map.as_mut() {
+                    map_doc::cancel_timers(ui, map);
+                }
+                ui.remove_panel(old.panel);
+                continue;
+            }
+            let mut old = self.documents.remove(index);
+            let view = old
+                .map
+                .as_ref()
+                .map(map_doc::view_state)
+                .unwrap_or_else(|| self.settings.map_view.clone());
+            if let Some(map) = old.map.as_mut() {
+                map_doc::cancel_timers(ui, map);
+            }
+            ui.remove_panel(old.panel);
+            let built = {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    continue;
+                };
+                let (panel, map_doc) = map_doc::build_map_document(
+                    ui,
+                    self.dock,
+                    &map_key,
+                    &open.project,
+                    source,
+                    None,
+                    None,
+                    &view,
+                );
+                Document::new(DocKey::Map(map_key), panel, None, Some(map_doc), None)
+            };
+            let index = index.min(self.documents.len());
+            self.documents.insert(index, built);
+        }
+    }
+
+    /// Applies document/tree refreshes after a project command was applied,
+    /// reverted or redone. Returns a status notice when undo entries had to be
+    /// dropped for a deleted record.
+    pub(crate) fn apply_project_effects(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        effects: &[ProjectEffect],
+    ) -> Option<String> {
+        let tree_had_focus = self.tree_or_filter_focused(ui);
+        let mut active_key = self.active_document_key(ui);
+        let mut notice: Option<String> = None;
+        for effect in effects {
+            match effect {
+                ProjectEffect::RecordRenamed { table, old, new } => {
+                    for document in &mut self.documents {
+                        document.undo.remap_record(table, old, new);
+                        if let DocKey::Record {
+                            table: doc_table,
+                            key: doc_key,
+                        } = &mut document.key
+                            && doc_table == table
+                            && doc_key == old
+                        {
+                            *doc_key = new.clone();
+                        }
+                    }
+                    if let Some(DocKey::Record { table: at, key }) = &active_key
+                        && at == table
+                        && key == old
+                    {
+                        active_key = Some(DocKey::Record {
+                            table: table.clone(),
+                            key: new.clone(),
+                        });
+                    }
+                }
+                ProjectEffect::RecordDeleted { table, key } => {
+                    let mut total = 0usize;
+                    for document in &mut self.documents {
+                        let dropped = document.undo.drop_record(
+                            table,
+                            key,
+                            &mut document.save_point,
+                            &mut document.save_cursor,
+                        );
+                        if dropped > 0 {
+                            total += dropped;
+                            document.dirty = !document.undo.is_clean_at(document.save_point);
+                            ui.set_panel_dirty(document.panel, document.dirty);
+                        }
+                    }
+                    if total > 0 {
+                        notice = Some(format!(
+                            "Dropped {total} undo step(s) targeting deleted {table}/{key}"
+                        ));
+                    }
+                    if matches!(
+                        &active_key,
+                        Some(DocKey::Record { table: at, key: ak }) if at == table && ak == key
+                    ) {
+                        active_key = None;
+                    }
+                    let mut index = 0;
+                    while index < self.documents.len() {
+                        if self.documents[index].key
+                            == (DocKey::Record {
+                                table: table.clone(),
+                                key: key.clone(),
+                            })
+                        {
+                            let mut document = self.documents.remove(index);
+                            if let Some(map) = document.map.as_mut() {
+                                map_doc::cancel_timers(ui, map);
+                            }
+                            ui.remove_panel(document.panel);
+                        } else {
+                            index += 1;
+                        }
+                    }
+                }
+                ProjectEffect::MapRenamed { old, new } => {
+                    for document in &mut self.documents {
+                        document.undo.remap_record("maps", old, new);
+                        if let DocKey::Map(key) = &mut document.key
+                            && key == old
+                        {
+                            *key = new.clone();
+                        }
+                    }
+                    if let Some(DocKey::Map(key)) = &active_key
+                        && key == old
+                    {
+                        active_key = Some(DocKey::Map(new.clone()));
+                    }
+                }
+                ProjectEffect::MapDeleted { key } => {
+                    let mut total = 0usize;
+                    for document in &mut self.documents {
+                        let dropped = document.undo.drop_record(
+                            "maps",
+                            key,
+                            &mut document.save_point,
+                            &mut document.save_cursor,
+                        );
+                        if dropped > 0 {
+                            total += dropped;
+                            document.dirty = !document.undo.is_clean_at(document.save_point);
+                            ui.set_panel_dirty(document.panel, document.dirty);
+                        }
+                    }
+                    if total > 0 {
+                        notice = Some(format!(
+                            "Dropped {total} undo step(s) targeting deleted maps/{key}"
+                        ));
+                    }
+                    if matches!(&active_key, Some(DocKey::Map(active)) if active == key) {
+                        active_key = None;
+                    }
+                    let mut index = 0;
+                    while index < self.documents.len() {
+                        if self.documents[index].key == DocKey::Map(key.clone()) {
+                            let mut document = self.documents.remove(index);
+                            if let Some(map) = document.map.as_mut() {
+                                map_doc::cancel_timers(ui, map);
+                            }
+                            ui.remove_panel(document.panel);
+                        } else {
+                            index += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        self.rebuild_open_documents(ui);
+        if let Some(key) = active_key.as_ref()
+            && let Some(index) = self.documents.iter().position(|doc| &doc.key == key)
+        {
+            let panel = self.documents[index].panel;
+            ui.activate_panel(panel);
+        }
         if let Some(open) = self.open.as_ref() {
             let model = crate::shell::project_tree::build_model_for_app(
                 &open.project,
                 self.bitmaps.as_ref(),
             );
             self.tree.update_model(ui, &mut self.project_tree, model);
-            for document in &self.documents {
-                if let DocKey::Gfx(file) = &document.key {
-                    let title = open.project.gfx_display_name(file);
-                    ui.set_panel_title(document.panel, title.as_str());
-                }
+            let panels: Vec<(Handle<DockPanel>, DocKey)> = self
+                .documents
+                .iter()
+                .map(|document| (document.panel, document.key.clone()))
+                .collect();
+            for (panel, key) in panels {
+                let title = document_title(Some(&open.project), &key);
+                ui.set_panel_title(panel, title);
             }
+        }
+        if tree_had_focus {
+            ui.focus(self.project_tree);
+            self.tree_focused.store(true, Ordering::Relaxed);
+        } else if let Some(key) = active_key.as_ref() {
+            self.focus_document(ui, key);
+        } else if let Some(key) = self
+            .documents
+            .iter()
+            .find(|doc| doc.open)
+            .map(|doc| doc.key.clone())
+        {
+            self.focus_document(ui, &key);
         }
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
+        self.sync_caption(ui);
+        self.schedule_validation(ui, None, false);
+        notice
     }
 
     /// Rebuilds an open graphics document from the current project model.
@@ -1943,7 +2281,14 @@ impl App {
                 }
             }
             EditorMsg::FocusChanged { new } => {
+                let tree = Some(self.project_tree.id());
+                let filter = Some(self.tree.filter_edit_id());
+                self.tree_focused.store(
+                    new.is_some() && (new == tree || new == filter),
+                    Ordering::Relaxed,
+                );
                 self.refresh_help_after_focus(ui, new);
+                self.refresh_commands(ui);
             }
             EditorMsg::ToggleHelp { doc } => {
                 if let Some(editor) = self
@@ -2807,14 +3152,34 @@ impl App {
                 .iter()
                 .find(|document| document.open && document.key.panel_id() == id)
         });
-        let (can_undo, can_redo) = match active_document {
-            None => (self.shell_undo.can_undo(), self.shell_undo.can_redo()),
-            Some(document) if matches!(document.key, DocKey::Gfx(_)) => {
-                (self.shell_undo.can_undo(), self.shell_undo.can_redo())
+        let tree_focus = ui.has_focus(self.project_tree) || self.tree.filter_has_focus(ui);
+        let use_project = match active_document {
+            None => true,
+            Some(document) => {
+                tree_focus
+                    || matches!(
+                        document.key,
+                        DocKey::Gfx(_) | DocKey::Map(_) | DocKey::Quest(_) | DocKey::Simulator
+                    )
             }
-            Some(document) => (document.undo.can_undo(), document.undo.can_redo()),
         };
-        menus::set_edit_commands(ui, self.form, can_undo, can_redo);
+        let (undo_label, redo_label) = if use_project {
+            (
+                self.project_undo.undo_command().map(Command::label),
+                self.project_undo.redo_command().map(Command::label),
+            )
+        } else if let Some(document) = active_document {
+            (
+                document.undo.undo_command().map(Command::label),
+                document.undo.redo_command().map(Command::label),
+            )
+        } else {
+            (None, None)
+        };
+        menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
+        set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
+        ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());
+        ui[self.toolbar].set_button_enabled(toolbar::REDO, redo_label.is_some());
         let map_state = active_document
             .and_then(|document| document.map.as_ref())
             .map(|map| (map.show_iso_grid, map.show_specs));
@@ -2848,6 +3213,39 @@ impl App {
             caption.push_str(" *");
         }
         ui.set_caption(self.form, caption);
+    }
+}
+
+fn set_edit_menu_captions(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    undo_label: Option<&str>,
+    redo_label: Option<&str>,
+) {
+    let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(menus::bar::EDIT))
+        .and_then(MenuItem::submenu_mut)
+    else {
+        return;
+    };
+    let caption = |prefix: &str, label: Option<&str>| match label {
+        Some(label) => format!("{prefix} {}", menus::escape_mnemonic(label)),
+        None => prefix.to_owned(),
+    };
+    if let Some(item) = items.items_mut().get_mut(menus::edit::UNDO) {
+        *item = MenuItem::new(caption("&Undo", undo_label))
+            .image(art::icon::UNDO)
+            .shortcut(Shortcut::command('z'))
+            .enabled(undo_label.is_some())
+            .on_click(Msg::Menu(MenuMsg::Undo));
+    }
+    if let Some(item) = items.items_mut().get_mut(menus::edit::REDO) {
+        *item = MenuItem::new(caption("&Redo", redo_label))
+            .image(art::icon::REDO)
+            .shortcut(Shortcut::new(bevel::Key::Char('y'), Modifiers::CTRL))
+            .enabled(redo_label.is_some())
+            .on_click(Msg::Menu(MenuMsg::Redo));
     }
 }
 
@@ -2903,6 +3301,87 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
             }
         }
         FieldType::List { .. } | FieldType::Struct(_) => Err("this cell is read-only".to_owned()),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectEffect {
+    RecordRenamed { table: String, old: Key, new: Key },
+    RecordDeleted { table: String, key: Key },
+    MapRenamed { old: Key, new: Key },
+    MapDeleted { key: Key },
+}
+
+fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
+    match command {
+        Command::CreateRecord { table, key, .. } => {
+            if applying {
+                Vec::new()
+            } else {
+                vec![ProjectEffect::RecordDeleted {
+                    table: table.clone(),
+                    key: key.clone(),
+                }]
+            }
+        }
+        Command::DeleteRecord { table, key, .. } => {
+            if applying {
+                vec![ProjectEffect::RecordDeleted {
+                    table: table.clone(),
+                    key: key.clone(),
+                }]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::RenameKey { table, old, new } => {
+            let (from, to) = if applying { (old, new) } else { (new, old) };
+            vec![ProjectEffect::RecordRenamed {
+                table: table.clone(),
+                old: from.clone(),
+                new: to.clone(),
+            }]
+        }
+        Command::CreateMap { key, .. } | Command::DuplicateMap { key, .. } => {
+            if applying {
+                Vec::new()
+            } else {
+                vec![ProjectEffect::MapDeleted { key: key.clone() }]
+            }
+        }
+        Command::DeleteMap { key, .. } => {
+            if applying {
+                vec![ProjectEffect::MapDeleted { key: key.clone() }]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::RenameMapKey { old, new } => {
+            let (from, to) = if applying { (old, new) } else { (new, old) };
+            vec![ProjectEffect::MapRenamed {
+                old: from.clone(),
+                new: to.clone(),
+            }]
+        }
+        Command::Composite(commands) => {
+            let mut effects = Vec::new();
+            if applying {
+                for command in commands {
+                    effects.extend(command_effects(command, true));
+                }
+            } else {
+                for command in commands.iter().rev() {
+                    effects.extend(command_effects(command, false));
+                }
+            }
+            effects
+        }
+        Command::SetValue { .. }
+        | Command::InsertListItem { .. }
+        | Command::RemoveListItem { .. }
+        | Command::MoveListItem { .. }
+        | Command::SetFormula { .. }
+        | Command::SetGfxName { .. } => Vec::new(),
     }
 }
 

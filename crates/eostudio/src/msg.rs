@@ -20,6 +20,7 @@ use crate::documents::DocKey;
 use crate::map_doc::LayerGroup;
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // project commands keep full records/maps for revert
 pub enum Msg {
     Menu(MenuMsg),
     Dock(DockMsg),
@@ -635,6 +636,27 @@ pub enum TreeMsg {
     Selected(Option<NodeId>),
     RenameGfxText(String),
     RenameGfxResult(ModalResult),
+    /// Delete / F2 / Ctrl+N pressed with the tree focused.
+    KeyDelete,
+    KeyRename,
+    KeyNew,
+    /// The D17 delete confirmation dialog closed.
+    DeleteResult(ModalResult),
+    /// A reference link in the delete dialog was clicked; opens the project
+    /// map tile that was clicked.
+    DeleteOpenSource {
+        source: Source,
+        tile: Option<(i32, i32)>,
+    },
+    /// The rename-key dialog's text edit changed.
+    RenameKeyText(String),
+    /// The rename-key dialog closed.
+    RenameKeyResult(ModalResult),
+    /// The new-map size dialog's width/height edits changed.
+    NewMapWidth(String),
+    NewMapHeight(String),
+    /// The new-map size dialog closed.
+    NewMapResult(ModalResult),
     ThumbReady(ThumbReady),
 }
 

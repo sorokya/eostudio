@@ -303,6 +303,28 @@ impl IdLock {
         Assignment { ids, export }
     }
 
+    /// Moves the locked id from `old` to `new` in `table`, keeping the id and
+    /// high water mark. Returns whether an entry was renamed (false when `old`
+    /// had no id or `new` already has one).
+    pub fn rename(&mut self, table: &str, old: &Key, new: &Key) -> bool {
+        if old == new {
+            return false;
+        }
+        let Some(entry) = self.tables.get_mut(table) else {
+            return false;
+        };
+        if entry.by_key.contains_key(new) {
+            return false;
+        }
+        let Some(id) = entry.by_key.remove(old) else {
+            return false;
+        };
+        entry.by_id.remove(&id);
+        entry.by_key.insert(new.clone(), id);
+        entry.by_id.insert(id, new.clone());
+        true
+    }
+
     /// Removes one key from a table without lowering its high water mark, so
     /// the removed id is never reused. Returns whether the key was present.
     pub fn remove(&mut self, table: &str, key: &Key) -> bool {
@@ -881,6 +903,22 @@ _high_water = 2
             lock.insert_if_missing("items", key("d"), 0).unwrap_err(),
             IdLockError::ZeroId { .. }
         ));
+    }
+
+    #[test]
+    fn rename_moves_id_and_keeps_high_water() {
+        let mut lock = IdLock::new();
+        let a = key("a");
+        let b = key("b");
+        let renamed = key("renamed");
+        lock.assign("items", &[a.clone(), b.clone()]);
+        assert!(lock.rename("items", &a, &renamed));
+        assert_eq!(lock.table("items").unwrap().id_of(&renamed), Some(1));
+        assert_eq!(lock.table("items").unwrap().id_of(&a), None);
+        assert_eq!(lock.table("items").unwrap().high_water(), 2);
+        assert!(!lock.rename("items", &a, &renamed));
+        assert!(!lock.rename("items", &renamed, &b));
+        assert_eq!(lock.table("items").unwrap().id_of(&renamed), Some(1));
     }
 
     #[test]

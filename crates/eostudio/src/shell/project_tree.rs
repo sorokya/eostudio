@@ -8,6 +8,7 @@
 //! shell only forwards messages.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
@@ -17,7 +18,7 @@ use bevel::{
 };
 use bevel::{BorderStyle, Button, ModalResult};
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbService, record_icon};
-use eostudio_core::edit::Command;
+use eostudio_core::edit::{self, Command};
 use eostudio_core::gfx_lib;
 use eostudio_core::index::RefIndex;
 use eostudio_core::keys::Key;
@@ -27,6 +28,7 @@ use eostudio_core::schema::Role;
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
+use crate::dialogs::{self, DeleteTarget, RenameTarget};
 use crate::documents::DocKey;
 use crate::msg::{Msg, TreeAction, TreeMsg, ViewMsg};
 use crate::shell::status;
@@ -300,27 +302,45 @@ pub(crate) fn show_no_project(ui: &mut Ui<Msg>, tree: Handle<TreeView<Msg>>) {
 }
 
 /// Form-level key handler: Esc clears the filter box, F12 follows the
-/// reference in the focused grid cell ("Go to definition").
-pub(crate) fn form_key(event: &KeyEvent) -> Option<Msg> {
-    if !event.pressed {
-        return None;
-    }
-    if event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
+/// reference in the focused grid cell ("Go to definition"), and Delete / F2 /
+/// Ctrl+N act on tree rows while the project tree has focus.
+pub(crate) fn form_key(
+    tree_focused: Arc<AtomicBool>,
+) -> impl Fn(&KeyEvent) -> Option<Msg> + 'static {
+    move |event| {
+        if !event.pressed {
+            return None;
+        }
+        let tree_focused = tree_focused.load(Ordering::Relaxed);
+        if event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
+            match event.key {
+                bevel::Key::Char('=' | '+') => return Some(Msg::View(ViewMsg::MapZoomIn)),
+                bevel::Key::Char('-') => return Some(Msg::View(ViewMsg::MapZoomOut)),
+                bevel::Key::Char('0') => return Some(Msg::View(ViewMsg::MapZoomActual)),
+                bevel::Key::Char('n') => {
+                    return Some(Msg::Tree(TreeMsg::KeyNew));
+                }
+                _ => {}
+            }
+        }
+        if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
+            match event.key {
+                bevel::Key::Delete if tree_focused => {
+                    return Some(Msg::Tree(TreeMsg::KeyDelete));
+                }
+                bevel::Key::F(2) => return Some(Msg::Tree(TreeMsg::KeyRename)),
+                _ => {}
+            }
+        }
         match event.key {
-            bevel::Key::Char('=' | '+') => return Some(Msg::View(ViewMsg::MapZoomIn)),
-            bevel::Key::Char('-') => return Some(Msg::View(ViewMsg::MapZoomOut)),
-            bevel::Key::Char('0') => return Some(Msg::View(ViewMsg::MapZoomActual)),
-            _ => {}
+            bevel::Key::Escape => Some(Msg::Tree(TreeMsg::Escape)),
+            bevel::Key::F(12)
+                if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo =>
+            {
+                Some(Msg::Ref(crate::msg::RefMsg::FollowFocused))
+            }
+            _ => None,
         }
-    }
-    match event.key {
-        bevel::Key::Escape => Some(Msg::Tree(TreeMsg::Escape)),
-        bevel::Key::F(12)
-            if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo =>
-        {
-            Some(Msg::Ref(crate::msg::RefMsg::FollowFocused))
-        }
-        _ => None,
     }
 }
 
@@ -457,6 +477,32 @@ impl ProjectTreeState {
     #[cfg(test)]
     pub(crate) fn filter_text(&self) -> &str {
         &self.filter
+    }
+
+    /// The widget id of the tree filter box (for focus routing).
+    pub(crate) fn filter_edit_id(&self) -> bevel::WidgetId {
+        self.filter_edit.id()
+    }
+
+    /// Whether the tree filter box currently has keyboard focus.
+    pub(crate) fn filter_has_focus(&self, ui: &Ui<Msg>) -> bool {
+        ui.has_focus(self.filter_edit)
+    }
+
+    /// Selects a tree node by key, expanding its section first.
+    pub(crate) fn select_node(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        node_key: &str,
+    ) {
+        if let Some(section) = section_for_node_key(node_key) {
+            self.expanded.insert(section.to_owned());
+        }
+        self.refresh_tree(ui, tree_handle);
+        if let Some(node) = ui[*tree_handle].find(node_key) {
+            ui[*tree_handle].select(Some(node));
+        }
     }
 
     /// Replaces the app-side model (for example after a library rename)
@@ -976,6 +1022,25 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     }
 }
 
+fn section_for_node_key(node_key: &str) -> Option<&str> {
+    if let Some(rest) = node_key.strip_prefix("table:") {
+        return Some(rest);
+    }
+    if let Some(rest) = node_key.strip_prefix("record:") {
+        return rest.split_once(':').map(|(table, _)| table);
+    }
+    if node_key.starts_with("map:") {
+        return Some("maps");
+    }
+    if node_key.starts_with("quest:") {
+        return Some("quests");
+    }
+    if node_key.starts_with("gfx:") {
+        return Some("graphics");
+    }
+    None
+}
+
 fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
     if let Some(rest) = node_key.strip_prefix("record:") {
         let (table, key) = rest.split_once(':')?;
@@ -1010,6 +1075,50 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
         Some(relative)
     } else {
         node_key.strip_prefix("help:")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NodeTarget {
+    Record { table: String, key: Key },
+    Map { key: Key },
+}
+
+impl NodeTarget {
+    fn parse(node_key: &str) -> Option<Self> {
+        if let Some(rest) = node_key.strip_prefix("record:") {
+            let (table, key) = rest.split_once(':')?;
+            return Some(Self::Record {
+                table: table.to_owned(),
+                key: Key::new(key).ok()?,
+            });
+        }
+        if let Some(key) = node_key.strip_prefix("map:") {
+            return Some(Self::Map {
+                key: Key::new(key).ok()?,
+            });
+        }
+        None
+    }
+
+    fn delete_target(&self) -> DeleteTarget {
+        match self {
+            Self::Record { table, key } => DeleteTarget::Record {
+                table: table.clone(),
+                key: key.clone(),
+            },
+            Self::Map { key } => DeleteTarget::Map { key: key.clone() },
+        }
+    }
+
+    fn rename_target(&self) -> RenameTarget {
+        match self {
+            Self::Record { table, key } => RenameTarget::Record {
+                table: table.clone(),
+                key: key.clone(),
+            },
+            Self::Map { key } => RenameTarget::Map { key: key.clone() },
+        }
     }
 }
 
@@ -1110,6 +1219,57 @@ impl App {
             TreeMsg::RenameGfxResult(result) => {
                 self.finish_rename_gfx(ui, result);
             }
+            TreeMsg::KeyDelete => {
+                if ui.has_focus(self.project_tree)
+                    && let Some(node_key) = self.selected_tree_key(ui)
+                {
+                    self.tree_context_action(ui, TreeAction::Delete, &node_key);
+                }
+            }
+            TreeMsg::KeyRename => {
+                if ui.has_focus(self.project_tree)
+                    && let Some(node_key) = self.selected_tree_key(ui)
+                {
+                    self.tree_context_action(ui, TreeAction::RenameKey, &node_key);
+                }
+            }
+            TreeMsg::KeyNew => {
+                if ui.has_focus(self.project_tree)
+                    && let Some(node_key) = self.selected_tree_key(ui)
+                    && node_key.starts_with("table:")
+                {
+                    self.tree_context_action(ui, TreeAction::New, &node_key);
+                }
+            }
+            TreeMsg::DeleteResult(result) => self.finish_delete_dialog(ui, result),
+            TreeMsg::DeleteOpenSource { source, tile } => {
+                if let Some(dialog) = self.delete_dialog.take() {
+                    ui.close(dialog.form);
+                }
+                match source {
+                    eostudio_core::index::Source::Record { table, key } => {
+                        self.open_record_ref(ui, &table, &key);
+                    }
+                    eostudio_core::index::Source::Attached {
+                        owner_table,
+                        owner_key,
+                        ..
+                    } => {
+                        self.open_record_ref(ui, &owner_table, &owner_key);
+                    }
+                    eostudio_core::index::Source::Map { key, .. } => {
+                        self.open_map_at(ui, &key, tile);
+                    }
+                    eostudio_core::index::Source::Quest { key } => {
+                        status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
+                    }
+                }
+            }
+            TreeMsg::RenameKeyText(text) => self.rename_key_text(ui, text),
+            TreeMsg::RenameKeyResult(result) => self.finish_rename_key_dialog(ui, result),
+            TreeMsg::NewMapWidth(text) => self.new_map_size_text(ui, Some(text), None),
+            TreeMsg::NewMapHeight(text) => self.new_map_size_text(ui, None, Some(text)),
+            TreeMsg::NewMapResult(result) => self.finish_new_map_dialog(ui, result),
             TreeMsg::ThumbReady(ready) => {
                 let key = ready.into_key();
                 if self.tree.pending.remove(&key) {
@@ -1151,30 +1311,6 @@ impl App {
         };
         ui[tree_handle].select(Some(node));
 
-        if node_key.starts_with("table:") {
-            let action_item = |caption: &str, action: TreeAction| {
-                MenuItem::new(caption).on_click(Msg::Tree(TreeMsg::ContextAction {
-                    action,
-                    node_key: node_key.clone(),
-                }))
-            };
-            let menu = Menu::new()
-                .item(action_item("&Expand all", TreeAction::ExpandAll))
-                .item(action_item("&Collapse all", TreeAction::CollapseAll));
-            ui.popup_menu(self.form, menu, point);
-            return;
-        }
-
-        let is_record = node_key.starts_with("record:");
-        let is_gfx = node_key.starts_with("gfx:");
-        let is_openable = doc_key_for_node(&node_key).is_some();
-        if !is_record && !is_openable {
-            return;
-        }
-        let sim_record = node_key
-            .strip_prefix("record:")
-            .and_then(|rest| rest.split_once(':'))
-            .is_some_and(|(table, _)| table == "npcs" || table == "items");
         let action_item = |caption: &str, action: TreeAction, enabled: bool| {
             MenuItem::new(caption)
                 .enabled(enabled)
@@ -1183,6 +1319,39 @@ impl App {
                     node_key: node_key.clone(),
                 }))
         };
+
+        if let Some(section) = node_key.strip_prefix("table:") {
+            let can_new = self.open.as_ref().is_some_and(|open| {
+                section == "maps"
+                    || open
+                        .project
+                        .schema(section)
+                        .is_some_and(|schema| schema.attach_to.is_none())
+            });
+            let mut menu = Menu::new();
+            if can_new {
+                menu = menu
+                    .item(action_item("&New", TreeAction::New, true))
+                    .separator();
+            }
+            let menu = menu
+                .item(action_item("&Expand all", TreeAction::ExpandAll, true))
+                .item(action_item("&Collapse all", TreeAction::CollapseAll, true));
+            ui.popup_menu(self.form, menu, point);
+            return;
+        }
+
+        let is_record = node_key.starts_with("record:");
+        let is_gfx = node_key.starts_with("gfx:");
+        let is_entry = NodeTarget::parse(&node_key).is_some();
+        let is_openable = doc_key_for_node(&node_key).is_some();
+        if !is_record && !is_openable && !is_entry {
+            return;
+        }
+        let sim_record = node_key
+            .strip_prefix("record:")
+            .and_then(|rest| rest.split_once(':'))
+            .is_some_and(|(table, _)| table == "npcs" || table == "items");
         let mut menu = Menu::new().item(action_item("&Open", TreeAction::Open, true));
         if sim_record {
             menu = menu.item(action_item(
@@ -1191,16 +1360,16 @@ impl App {
                 true,
             ));
         }
-        if is_record {
+        if is_entry {
             menu = menu
                 .separator()
-                .item(action_item("&New", TreeAction::New, false))
-                .item(action_item("&Duplicate", TreeAction::Duplicate, false))
-                .item(action_item("&Delete\u{2026}", TreeAction::Delete, false))
+                .item(action_item("&New", TreeAction::New, true))
+                .item(action_item("&Duplicate", TreeAction::Duplicate, true))
+                .item(action_item("&Delete\u{2026}", TreeAction::Delete, true))
                 .item(action_item(
                     "&Rename Key\u{2026}",
                     TreeAction::RenameKey,
-                    false,
+                    true,
                 ));
         }
         if is_gfx {
@@ -1253,23 +1422,350 @@ impl App {
                     status::set_message(ui, self.status, format!("Copied key: {text}"));
                 }
             }
-            TreeAction::New => {
-                status::set_message(ui, self.status, "New record is not available yet");
-            }
-            TreeAction::Duplicate => {
-                status::set_message(ui, self.status, "Duplicate is not available yet");
-            }
-            TreeAction::Delete => {
-                status::set_message(ui, self.status, "Delete is not available yet");
-            }
-            TreeAction::RenameKey => {
-                status::set_message(ui, self.status, "Rename Key is not available yet");
-            }
+            TreeAction::New => self.tree_new(ui, node_key),
+            TreeAction::Duplicate => self.tree_duplicate(ui, node_key),
+            TreeAction::Delete => self.tree_delete_request(ui, node_key),
+            TreeAction::RenameKey => self.tree_rename_request(ui, node_key),
             TreeAction::RenameGfx => {
                 if let Some(file) = node_key.strip_prefix("gfx:") {
                     self.show_rename_gfx_dialog(ui, file);
                 }
             }
+        }
+    }
+
+    fn selected_tree_key(&self, ui: &Ui<Msg>) -> Option<String> {
+        let tree = &ui[self.project_tree];
+        tree.selection()
+            .and_then(|node| tree.key(node).map(str::to_owned))
+    }
+
+    fn tree_new(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
+        if let Some(section) = node_key.strip_prefix("table:") {
+            if section == "maps" {
+                self.show_new_map_dialog(ui);
+            } else {
+                self.tree_new_record(ui, section);
+            }
+            return;
+        }
+        match NodeTarget::parse(node_key) {
+            Some(NodeTarget::Record { table, .. }) => self.tree_new_record(ui, &table),
+            Some(NodeTarget::Map { .. }) => self.show_new_map_dialog(ui),
+            None => {}
+        }
+    }
+
+    fn tree_new_record(&mut self, ui: &mut Ui<Msg>, table: &str) {
+        let Some(command) = self
+            .open
+            .as_ref()
+            .and_then(|open| edit::create_record_command(&open.project, table).ok())
+        else {
+            status::set_message(
+                ui,
+                self.status,
+                format!("Cannot create a record in {table}"),
+            );
+            return;
+        };
+        let key = match &command {
+            Command::CreateRecord { key, .. } => key.clone(),
+            _ => return,
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                let node_key = format!("record:{table}:{key}");
+                self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                self.open_document(
+                    DocKey::Record {
+                        table: table.to_owned(),
+                        key: key.clone(),
+                    },
+                    ui,
+                );
+                let message = notice.unwrap_or_else(|| format!("Created {table}/{key}"));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => status::set_message(ui, self.status, error),
+        }
+    }
+
+    fn tree_duplicate(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
+        let Some(target) = NodeTarget::parse(node_key) else {
+            return;
+        };
+        let command = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            match &target {
+                NodeTarget::Record { table, key } => {
+                    edit::duplicate_record_command(&open.project, table, key)
+                }
+                NodeTarget::Map { key } => edit::duplicate_map_command(&open.project, key),
+            }
+        };
+        let command = match command {
+            Ok(command) => command,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Duplicate failed: {error}"));
+                return;
+            }
+        };
+        let copy_key = match &command {
+            Command::CreateRecord { key, .. } | Command::DuplicateMap { key, .. } => key.clone(),
+            _ => return,
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => match target {
+                NodeTarget::Record { table, .. } => {
+                    let node_key = format!("record:{table}:{copy_key}");
+                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                    self.open_document(
+                        DocKey::Record {
+                            table: table.clone(),
+                            key: copy_key.clone(),
+                        },
+                        ui,
+                    );
+                    let message =
+                        notice.unwrap_or_else(|| format!("Duplicated as {table}/{copy_key}"));
+                    status::set_message(ui, self.status, message.clone());
+                    self.log_output(ui, message);
+                }
+                NodeTarget::Map { .. } => {
+                    let node_key = format!("map:{copy_key}");
+                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                    self.open_map_at(ui, &copy_key, None);
+                    let message = notice.unwrap_or_else(|| format!("Duplicated map as {copy_key}"));
+                    status::set_message(ui, self.status, message.clone());
+                    self.log_output(ui, message);
+                }
+            },
+            Err(error) => status::set_message(ui, self.status, error),
+        }
+    }
+
+    fn tree_delete_request(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
+        let Some(target) = NodeTarget::parse(node_key) else {
+            return;
+        };
+        let delete_target = target.delete_target();
+        let dialog = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            dialogs::show_delete_dialog(
+                ui,
+                self.form,
+                &open.project,
+                &open.refs,
+                delete_target,
+                self.ref_ui.service(),
+            )
+        };
+        self.delete_dialog = Some(dialog);
+    }
+
+    fn finish_delete_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.delete_dialog.take() else {
+            return;
+        };
+        if result != ModalResult::Ok {
+            return;
+        }
+        let command = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            match &dialog.target {
+                DeleteTarget::Record { table, key } => {
+                    edit::delete_record_command(&open.project, table, key)
+                }
+                DeleteTarget::Map { key } => edit::delete_map_command(&open.project, key),
+            }
+        };
+        let command = match command {
+            Ok(command) => command,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Delete failed: {error}"));
+                return;
+            }
+        };
+        let label = match &dialog.target {
+            DeleteTarget::Record { table, key } => format!("{table}/{key}"),
+            DeleteTarget::Map { key } => format!("maps/{key}"),
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                let message = notice.unwrap_or_else(|| format!("Deleted {label}"));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => status::set_message(ui, self.status, error),
+        }
+    }
+
+    fn tree_rename_request(&mut self, ui: &mut Ui<Msg>, node_key: &str) {
+        let Some(target) = NodeTarget::parse(node_key) else {
+            return;
+        };
+        let rename_target = target.rename_target();
+        let dialog = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            dialogs::show_rename_key_dialog(ui, self.form, &open.project, &open.refs, rename_target)
+        };
+        self.rename_key_dialog = Some(dialog);
+    }
+
+    fn rename_key_text(&mut self, ui: &mut Ui<Msg>, text: String) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(dialog) = self.rename_key_dialog.as_mut() else {
+            return;
+        };
+        dialog.text = text.clone();
+        let _ = dialogs::update_rename_key_dialog(ui, dialog, &open.project, &text);
+    }
+
+    fn finish_rename_key_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.rename_key_dialog.take() else {
+            return;
+        };
+        if result != ModalResult::Ok {
+            return;
+        }
+        let built = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            match &dialog.target {
+                RenameTarget::Record { table, key } => {
+                    edit::validate_rename_key_text(&open.project, table, key, &dialog.text)
+                        .map_err(|error| error.to_string())
+                        .and_then(|new_key| {
+                            if new_key == *key {
+                                return Ok(None);
+                            }
+                            edit::rename_key_command(&open.project, table, key, &new_key)
+                                .map(|command| {
+                                    let node = format!("record:{table}:{new_key}");
+                                    Some((command, new_key, node))
+                                })
+                                .map_err(|error| error.to_string())
+                        })
+                }
+                RenameTarget::Map { key } => {
+                    edit::validate_rename_map_key_text(&open.project, key, &dialog.text)
+                        .map_err(|error| error.to_string())
+                        .and_then(|new_key| {
+                            if new_key == *key {
+                                return Ok(None);
+                            }
+                            edit::rename_map_key_command(&open.project, key, &new_key)
+                                .map(|command| {
+                                    let node = format!("map:{new_key}");
+                                    Some((command, new_key, node))
+                                })
+                                .map_err(|error| error.to_string())
+                        })
+                }
+            }
+        };
+        let Some((command, new_key, node_key)) = (match built {
+            Ok(value) => value,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Rename failed: {error}"));
+                return;
+            }
+        }) else {
+            return;
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                let message = notice
+                    .unwrap_or_else(|| format!("Renamed key {} to {new_key}", dialog.target.key()));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => status::set_message(ui, self.status, error),
+        }
+    }
+
+    fn show_new_map_dialog(&mut self, ui: &mut Ui<Msg>) {
+        let dialog = dialogs::show_new_map_dialog(ui, self.form);
+        self.new_map_dialog = Some(dialog);
+    }
+
+    fn new_map_size_text(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        width: Option<String>,
+        height: Option<String>,
+    ) {
+        if let Some(width) = width
+            && let Some(dialog) = self.new_map_dialog.as_mut()
+        {
+            dialog.width = width;
+        }
+        if let Some(height) = height
+            && let Some(dialog) = self.new_map_dialog.as_mut()
+        {
+            dialog.height = height;
+        }
+        if let Some(dialog) = self.new_map_dialog.as_ref() {
+            let _ = dialogs::update_new_map_dialog(ui, dialog, &dialog.width, &dialog.height);
+        }
+    }
+
+    fn finish_new_map_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.new_map_dialog.take() else {
+            return;
+        };
+        if result != ModalResult::Ok {
+            return;
+        }
+        let parsed = dialogs::update_new_map_dialog(ui, &dialog, &dialog.width, &dialog.height);
+        let (width, height) = match parsed {
+            Ok(size) => size,
+            Err(error) => {
+                status::set_message(ui, self.status, error);
+                return;
+            }
+        };
+        let command = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            edit::create_map_command(&open.project, width, height)
+        };
+        let command = match command {
+            Ok(command) => command,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Create map failed: {error}"));
+                return;
+            }
+        };
+        let key = match &command {
+            Command::CreateMap { key, .. } => key.clone(),
+            _ => return,
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                let node_key = format!("map:{key}");
+                self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                self.open_map_at(ui, &key, None);
+                let message = notice.unwrap_or_else(|| format!("Created map {key}"));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => status::set_message(ui, self.status, error),
         }
     }
 
@@ -1340,15 +1836,16 @@ impl App {
             new: new.map(str::to_owned),
         };
         match self.execute_project_command(ui, command) {
-            Ok(()) => {
+            Ok(notice) => {
                 let file = format!("gfx{number:03}");
                 let title = self
                     .open
                     .as_ref()
                     .map(|open| open.project.gfx_display_name(&file))
                     .unwrap_or_else(|| file.clone());
-                self.refresh_after_shell_edit(ui);
-                self.log_output(ui, format!("Renamed {file} to {title}"));
+                let message = notice.unwrap_or_else(|| format!("Renamed {file} to {title}"));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
             }
             Err(error) => status::set_message(ui, self.status, error),
         }
