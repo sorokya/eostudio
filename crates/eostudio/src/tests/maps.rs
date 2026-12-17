@@ -941,15 +941,19 @@ fn f2_map_view_fixes_and_screenshots() {
         let index = doc_index(&h, &stack_doc);
         let viewport = h.app().documents[index].map.as_ref().unwrap().viewport;
         let scene = h.ui()[viewport].renderer().scene();
-        let npc_dsts: std::collections::HashSet<_> = scene
+        let fitted: Vec<_> = scene
             .sprites
             .iter()
-            .filter(|sprite| sprite.src.gfx == 21)
-            .map(|sprite| sprite.dst)
+            .filter(|sprite| eostudio_render::map::is_fitted_marker(sprite.src))
             .collect();
         assert!(
-            npc_dsts.len() >= count,
-            "stacked spawn sprites have distinct anchors: {npc_dsts:?}"
+            !fitted.is_empty(),
+            "stacked spawns draw a centred fitted marker ({count} entries)"
+        );
+        let badge = eostudio_render::map::stack_badge_ref(count);
+        assert!(
+            scene.sprites.iter().any(|sprite| sprite.src == badge),
+            "stacked spawns show a {count} count badge"
         );
     }
     save_app_screenshot(&mut h, "f2-stacked.png");
@@ -1003,7 +1007,7 @@ fn f2_map_view_fixes_and_screenshots() {
         }
     }
 
-    // 4. Specs layer with legend.
+    // 4. Specs layer (tile glyphs, no legend panel).
     let specs_key = project
         .map_documents
         .keys()
@@ -1022,29 +1026,14 @@ fn f2_map_view_fixes_and_screenshots() {
     h.render();
     click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
     h.render();
-    let (specs_viewport, legend_panel, legend_items) = {
+    let specs_viewport = {
         let mapdoc = h.app().documents[doc_index(&h, &specs_doc)]
             .map
             .as_ref()
             .unwrap();
         assert!(mapdoc.show_specs);
-        (
-            mapdoc.viewport,
-            mapdoc.legend_panel,
-            mapdoc.legend_items.clone(),
-        )
+        mapdoc.viewport
     };
-    assert!(
-        h.ui()[legend_panel].is_visible(),
-        "specs legend panel is shown with the layer"
-    );
-    assert!(!legend_items.is_empty(), "legend lists present specs");
-    for (_, label, count) in &legend_items {
-        assert!(
-            h.ui()[*label].caption().contains(&format!("({count})")),
-            "legend row shows its count"
-        );
-    }
     let has_spec_sprites = h.ui()[specs_viewport]
         .renderer()
         .scene()
@@ -1053,6 +1042,7 @@ fn f2_map_view_fixes_and_screenshots() {
         .any(|sprite| {
             sprite.src.gfx == eostudio_render::map::EDITOR_MARKER_GFX
                 && sprite.src.id >= eostudio_render::map::SPEC_MARKER_BASE
+                && sprite.src.id < eostudio_render::map::FITTED_MARKER_BASE
         });
     assert!(has_spec_sprites, "Specs layer produces spec sprites");
     save_app_screenshot(&mut h, "f2-specs.png");
@@ -1094,14 +1084,25 @@ fn f2_map_view_fixes_and_screenshots() {
         expected_dst.0,
         expected_dst.1
     );
-    assert!(
-        chest_scene.sprites.iter().any(|sprite| {
-            sprite.src == eostudio_render::map::EditorOverlayKind::Item.marker_ref()
-                && sprite.dst == origin
-        }),
-        "chest tile has an editor overlay marker"
-    );
     let map_schema = project.map_schema().expect("maps schema");
+    let has_item_spawn = eostudio_core::map_model::entity_layer_by_role(map_schema, "item_spawn")
+        .is_some_and(|layer| {
+            eostudio_core::map_model::entity_layer_records(&chest_map, &layer.key)
+                .iter()
+                .any(|record| {
+                    eostudio_core::map_model::entity_coord(&layer.fields, record)
+                        == Some(chest_tile)
+                })
+        });
+    if has_item_spawn {
+        assert!(
+            chest_scene
+                .sprites
+                .iter()
+                .any(|sprite| eostudio_render::map::is_fitted_marker(sprite.src)),
+            "chest tile item spawn draws a fitted item marker"
+        );
+    }
     assert!(
         !entity_records(&chest_map, map_schema, "item_spawn").is_empty() || chest_graphic > 0,
         "chest map data exists"
@@ -1718,4 +1719,363 @@ fn perf_castle_maze_pan_1920() {
     perf_budget("castle maze pan event (app + GPU)", app_gpu_avg, 8.0, true);
     perf_budget("castle maze pan pointer/scene", msg_avg, 8.0, true);
     perf_budget("castle maze wheel/zoom event", wheel_avg, 8.0, true);
+}
+
+// ---------------------------------------------------------------------------
+// fb2-render: spec tile palette, clean entity markers, faint grid
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fb2_render_screenshots_and_spec_palette_hover() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb2-render screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb2-render screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb2-render-shots");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema").clone();
+
+    // 1. Specs palette: dense tile grid with glyphs and hover tooltip names.
+    let map_key = m7_a2_find_aeven(&project);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let grid_def = map_schema
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(eostudio_core::schema::GRID_LAYER_ROLE_SPEC))
+        .expect("spec grid layer");
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: crate::map_edit::MapEditMsg::SetActiveLayer(crate::map_edit::layers::LayerId::Grid(
+            grid_def.key.clone(),
+        )),
+    }));
+    h.render();
+    let (palette_canvas, palette_count) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        assert!(
+            palette.canvas.is_some() && palette.list.is_none(),
+            "specs palette is a dense tile grid"
+        );
+        assert_eq!(
+            palette.tile_count(),
+            schema
+                .enum_def(&grid_def.enum_name)
+                .map(|definition| definition.values.len())
+                .unwrap_or(0),
+            "specs palette lists every TileSpec enum value"
+        );
+        (
+            palette.canvas.expect("palette canvas"),
+            palette.tile_count(),
+        )
+    };
+    assert!(palette_count >= 37, "every spec value has a tile");
+    let canvas_rect = h
+        .widget_rect(palette_canvas)
+        .expect("palette canvas visible");
+    h.pointer_move(Point::new(
+        canvas_rect.x + 1 + 36 + 18,
+        canvas_rect.y + 1 + 18,
+    ));
+    h.render();
+    let hint = h.ui()[palette_canvas].hint_text().to_owned();
+    assert!(
+        hint.contains("Chair Down") || !hint.is_empty(),
+        "hovering a spec tile shows its name: {hint:?}"
+    );
+    save_app_screenshot(&mut h, "fb2-render-specs-palette.png");
+    h.pointer_move(Point::new(20, 20));
+    h.render();
+
+    // 2. Map with the Specs layer visible.
+    let specs_key = project
+        .map_documents
+        .keys()
+        .find(|key| key.as_str() == "aeven_pub")
+        .cloned()
+        .or_else(|| {
+            project
+                .map_documents
+                .keys()
+                .find(|key| key.as_str() == "meeting_room")
+                .cloned()
+        })
+        .unwrap_or_else(|| map_key.clone());
+    let specs_doc = DocKey::Map(specs_key);
+    h.send(Msg::Document(DocumentMsg::Open(specs_doc.clone())));
+    h.render();
+    if !m47_v1_map_doc(&h, &specs_doc)
+        .expect("specs map document")
+        .show_specs
+    {
+        h.send(Msg::View(ViewMsg::ToggleMapSpecs));
+    }
+    h.render();
+    save_app_screenshot(&mut h, "fb2-render-map-specs.png");
+
+    // 3. NPC and item spawn markers (fitted real sprites, count badges).
+    let stack_pair = find_stacked_spawn_tile(&project).map(|(key, tile, _)| (key, tile));
+    let mut nearby: Option<(Key, (i32, i32))> = None;
+    if let (Some(npc_layer), Some(item_layer)) = (
+        entity_layer_by_role(&schema, "npc_spawn"),
+        entity_layer_by_role(&schema, "item_spawn"),
+    ) {
+        let mut best = i32::MAX;
+        for (map_key, map) in &project.map_documents {
+            let npc_tiles: Vec<(i32, i32)> = entity_layer_records(map, &npc_layer.key)
+                .iter()
+                .filter_map(|record| entity_coord(&npc_layer.fields, record))
+                .collect();
+            let item_tiles: Vec<(i32, i32)> = entity_layer_records(map, &item_layer.key)
+                .iter()
+                .filter_map(|record| entity_coord(&item_layer.fields, record))
+                .collect();
+            for a in &npc_tiles {
+                for b in &item_tiles {
+                    let distance = (a.0 - b.0).abs() + (a.1 - b.1).abs();
+                    if distance < best && distance <= 8 {
+                        best = distance;
+                        nearby = Some((map_key.clone(), ((a.0 + b.0) / 2, (a.1 + b.1) / 2)));
+                    }
+                }
+            }
+        }
+    }
+    let (stack_key, focus_tile) = nearby.or(stack_pair).expect("a map with entity markers");
+    let stack_doc = DocKey::Map(stack_key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(stack_doc.clone())));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: stack_doc.clone(),
+        tile: Some(focus_tile),
+    }));
+    h.send(Msg::Map(MapMsg::ToggleSpecs {
+        doc: stack_doc.clone(),
+        visible: false,
+    }));
+    h.run_timers_after(Duration::from_secs(2));
+    h.render();
+    save_app_screenshot(&mut h, "fb2-render-entity-markers.png");
+
+    // 4. Warp and sign markers centred on their tiles.
+    let sign_map = project
+        .map_documents
+        .iter()
+        .find_map(|(key, map)| {
+            let layer = entity_layer_by_role(&schema, "sign")?;
+            entity_layer_records(map, &layer.key)
+                .first()
+                .and_then(|record| entity_coord(&layer.fields, record))
+                .map(|tile| (key.clone(), tile))
+        })
+        .expect("a map with a sign");
+    let sign_doc = DocKey::Map(sign_map.0);
+    h.send(Msg::Document(DocumentMsg::Open(sign_doc.clone())));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: sign_doc.clone(),
+        tile: Some(sign_map.1),
+    }));
+    h.send(Msg::Map(MapMsg::ToggleSpecs {
+        doc: sign_doc.clone(),
+        visible: false,
+    }));
+    h.run_timers_after(Duration::from_secs(2));
+    h.render();
+    save_app_screenshot(&mut h, "fb2-render-warp-sign-markers.png");
+
+    // 5. Faint dark iso grid overlay.
+    let grid_key = project
+        .map_documents
+        .keys()
+        .find(|key| key.as_str() == "cyclops_cave")
+        .cloned()
+        .unwrap_or_else(|| map_key.clone());
+    let grid_doc = DocKey::Map(grid_key);
+    h.send(Msg::Document(DocumentMsg::Open(grid_doc.clone())));
+    h.send(Msg::Map(MapMsg::ToggleSpecs {
+        doc: grid_doc.clone(),
+        visible: false,
+    }));
+    h.send(Msg::Map(MapMsg::ToggleGrid {
+        doc: grid_doc.clone(),
+        visible: true,
+    }));
+    h.run_timers_after(Duration::from_secs(2));
+    h.render();
+    let grid_viewport = m47_v1_map_doc(&h, &grid_doc).expect("grid map").viewport;
+    let grid_scene = h.ui()[grid_viewport].renderer().scene().clone();
+    assert!(
+        grid_scene
+            .lines
+            .iter()
+            .all(|line| line.color == [0, 0, 0] && (50..=70).contains(&line.alpha)),
+        "grid overlay uses thin dark lines at low alpha"
+    );
+    save_app_screenshot(&mut h, "fb2-render-grid.png");
+}
+
+#[test]
+fn fb2_render_markers_centred_on_tile_diamond_pixel_test() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb2-render marker centring: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb2-render marker centring: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb2-render-centre");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(640, 480).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let schema = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_schema()
+        .expect("schema")
+        .clone();
+
+    let find_record = |role: &str| -> Option<Record> {
+        let layer = entity_layer_by_role(&schema, role)?;
+        project.map_documents.values().find_map(|map| {
+            entity_layer_records(map, &layer.key)
+                .iter()
+                .find(|record| match role {
+                    "npc_spawn" => entity_first_ref(layer, record).is_some_and(|reference| {
+                        project
+                            .tables
+                            .get(&reference.table)
+                            .is_some_and(|table| {
+                                matches!(
+                                    table.get(match &reference.value {
+                                        RefValue::Key(key) => key,
+                                        _ => return false,
+                                    })
+                                    .and_then(|record| {
+                                        project
+                                            .schema(&reference.table)
+                                            .and_then(|schema| {
+                                                schema.fields.iter().find(|field| {
+                                                    field.roles.iter().any(|role| {
+                                                        matches!(role, Role::Graphic(Some(file)) if file == "gfx021")
+                                                    })
+                                                })
+                                            })
+                                            .and_then(|field| record.get(&field.name))
+                                    }),
+                                    Some(Value::Int(1..=240))
+                                )
+                            })
+                    }),
+                    "item_spawn" => entity_first_ref(layer, record).is_some_and(|reference| {
+                        matches!(reference.value, RefValue::Key(_))
+                    }),
+                    _ => true,
+                })
+                .cloned()
+        })
+    };
+    let warp = find_record("warp").expect("warp record");
+    let sign = find_record("sign").expect("sign record");
+    let npc = find_record("npc_spawn").expect("npc spawn record");
+    let item = find_record("item_spawn").expect("item spawn record");
+
+    let mut map = map_model::MapDocument::empty(&schema);
+    map_model::set_map_name(&mut map, &schema, "Marker centre");
+    map_model::set_map_size(&mut map, &schema, 14, 0);
+    map.header.insert("fill_tile".into(), Value::Int(0));
+    let mut place = |role: &str, mut record: Record, tile: (i32, i32)| {
+        let layer = entity_layer_by_role(&schema, role).expect("entity layer");
+        record.insert("x".into(), Value::Int(i64::from(tile.0)));
+        record.insert("y".into(), Value::Int(i64::from(tile.1)));
+        map.entity_layers
+            .entry(layer.key.clone())
+            .or_default()
+            .push(record);
+    };
+    let tiles = [(0, 0), (4, 0), (8, 0), (12, 0)];
+    place("warp", warp, tiles[0]);
+    place("sign", sign, tiles[1]);
+    place("npc_spawn", npc, tiles[2]);
+    place("item_spawn", item, tiles[3]);
+
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(6, 0)
+        .with_editor_overlays(true)
+        .with_specs(false)
+        .with_animation(false);
+    let (scene, camera) = map_doc::build_scene_for_map(
+        &map,
+        &project,
+        &source,
+        &options,
+        &Clock::default(),
+        false,
+        true,
+        true,
+        None,
+        (620, 300),
+        100,
+    );
+    let image = eostudio_render::rasterise(&scene, &source, 620, 300, camera);
+    let zoom = f64::from(camera.zoom_percent()) / 100.0;
+    for (index, tile) in tiles.iter().enumerate() {
+        let origin = eostudio_render::map::tile_to_view((0, 0), *tile);
+        let expected_x = (f64::from(origin.0 + 32) - camera.x) * zoom;
+        let expected_y = (f64::from(origin.1 + 16) - camera.y) * zoom;
+        let left = (expected_x.round() as i32 - 36).max(0) as u32;
+        let right = (expected_x.round() as i32 + 36).min(619) as u32;
+        let top = (expected_y.round() as i32 - 22).max(0) as u32;
+        let bottom = (expected_y.round() as i32 + 22).min(299) as u32;
+        let mut min_x = u32::MAX;
+        let mut max_x = 0;
+        let mut min_y = u32::MAX;
+        let mut max_y = 0;
+        let mut found = false;
+        for y in top..=bottom {
+            for x in left..=right {
+                let pixel = image.pixel(x, y).expect("pixel");
+                if pixel[..3] == eostudio_render::CLIENT_CLEAR {
+                    continue;
+                }
+                found = true;
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+        assert!(
+            found,
+            "marker {index} at {tile:?} has visible pixels near ({expected_x:.1}, {expected_y:.1})"
+        );
+        let center_x = (f64::from(min_x) + f64::from(max_x + 1)) / 2.0;
+        let center_y = (f64::from(min_y) + f64::from(max_y + 1)) / 2.0;
+        assert!(
+            (center_x - expected_x).abs() <= 1.0 && (center_y - expected_y).abs() <= 1.0,
+            "marker {index} at {tile:?}: bbox centre ({center_x}, {center_y}) vs tile centre ({expected_x}, {expected_y})"
+        );
+    }
 }

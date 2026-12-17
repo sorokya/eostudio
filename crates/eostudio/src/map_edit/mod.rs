@@ -125,7 +125,7 @@ impl EditState {
         for layer in &map.grid_layers {
             let value = schema
                 .enum_def(&layer.enum_name)
-                .and_then(|definition| definition.values.values().next().copied())
+                .and_then(|definition| definition.values.values().copied().min())
                 .and_then(|value| i32::try_from(value).ok())
                 .unwrap_or(0);
             self.grid_selection.insert(layer.key.clone(), value);

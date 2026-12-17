@@ -62,9 +62,18 @@ label = "Very slow"
 [enum_attrs.NpcSpawnType.static]
 label = "Static"
 
-# Tile-spec enum. Stored values are eo-protocol/xml/map/protocol.xml:39-84;
-# the client's internal TileSpec is one lower for values 1-36
-# (client/game-0.3.29k/Mapobject.h:40-69, docs/rendering/map.md §7.3).
+# Tile-spec enum. Stored values are the MapTileSpec enum (EMF tile spec,
+# 1-byte char) in eo-protocol/xml/map/protocol.xml (MapTileSpec, the eo-protocol
+# "EmfTileSpec"): 0 Wall, 1-7 chairs, 8 Reserved8 (the 0.3.29K client calls it
+# Door), 9 Chest, 10-15 Reserved, 16 BankVault, 17 NpcBoundary, 18 Edge,
+# 19 FakeWall, 20-27 Board1-8, 28 Jukebox, 29 Jump, 30 Water, 31 Reserved31
+# ("deep water", no client behaviour), 32 Arena, 33 AmbientSource,
+# 34 TimedSpikes, 35 Spikes, 36 HiddenSpikes.
+# The 0.0.28 files use the same stored values (eo-verity
+# server/src/game/Mapcontrol.cpp:986-1015, client/game/Mapobject.h:4-35).
+# EMF stores the numeric values, so renaming a variant does not change bytes.
+# Existing projects receive this schema via Project > Update schemas from preset.
+
 [enums.TileSpec]
 wall = 0
 chair_down = 1
@@ -105,7 +114,7 @@ spikes = 35
 hidden_spikes = 36
 
 # Grid enum flags used by entity layer `requires` rules: an item spawn needs
-# a tile whose spec carries this flag (in the vanilla schema, the Chest spec).
+# a tile whose spec carries this flag (in the vanilla schema, the Chest spec, value 9).
 [enum_flags.TileSpec]
 chest = ["chest"]
 
@@ -124,185 +133,228 @@ label = "Finish, repeat"
 [enum_attrs.MusicControl.interrupt_play_nothing]
 label = "Stop music"
 
-# Spec icons use the editor's synthetic marker library gfx000 at resource
-# 200 + stored spec value (crates/eostudio-render/src/map/mod.rs SPEC_MARKER_BASE).
+# Spec icons use the editor's synthetic tile-glyph library gfx000 at
+# resource 200 + stored spec value (crates/eostudio-render/src/map/mod.rs
+# SPEC_MARKER_BASE). `glyph` names the drawn tile glyph (wall, chair_down,
+# chest, bank_vault, npc_boundary, edge, fake_wall, board1-8, jukebox, jump,
+# water, arena, ambient_source, timed_spikes, spikes, hidden_spikes,
+# reserved); `color` tints it; `label` is the hover/tooltip name; `cursor`
+# marks client cursor-frame-1 specs; `trap`/`hidden` drive the object-layer
+# hiding rule; `marker = "item_spawn"` marks the chest tile in overlays.
+# Reserved8 is the client's Door value; Reserved31 is "deep water" in
+# eo-protocol with no client behaviour.
 [enum_attrs.TileSpec.wall]
 icon = "gfx000:200"
-color = "#60749c"
-glyph = "#"
+color = "#8a8f98"
+glyph = "wall"
+label = "Wall"
 [enum_attrs.TileSpec.chair_down]
 icon = "gfx000:201"
-color = "#de9230"
-glyph = "V"
+color = "#d69a48"
+glyph = "chair_down"
+label = "Chair Down"
 cursor = 1
 [enum_attrs.TileSpec.chair_left]
 icon = "gfx000:202"
-color = "#de9230"
-glyph = "L"
+color = "#d69a48"
+glyph = "chair_left"
+label = "Chair Left"
 cursor = 1
 [enum_attrs.TileSpec.chair_right]
 icon = "gfx000:203"
-color = "#de9230"
-glyph = "R"
+color = "#d69a48"
+glyph = "chair_right"
+label = "Chair Right"
 cursor = 1
 [enum_attrs.TileSpec.chair_up]
 icon = "gfx000:204"
-color = "#de9230"
-glyph = "U"
+color = "#d69a48"
+glyph = "chair_up"
+label = "Chair Up"
 cursor = 1
 [enum_attrs.TileSpec.chair_down_right]
 icon = "gfx000:205"
-color = "#de9230"
-glyph = "D"
+color = "#d69a48"
+glyph = "chair_down_right"
+label = "Chair Down Right"
 cursor = 1
 [enum_attrs.TileSpec.chair_up_left]
 icon = "gfx000:206"
-color = "#de9230"
-glyph = "Z"
+color = "#d69a48"
+glyph = "chair_up_left"
+label = "Chair Up Left"
 cursor = 1
 [enum_attrs.TileSpec.chair_all]
 icon = "gfx000:207"
-color = "#de9230"
-glyph = "X"
+color = "#d69a48"
+glyph = "chair_all"
+label = "Chair All"
 cursor = 1
 [enum_attrs.TileSpec.reserved8]
 icon = "gfx000:208"
-color = "#c4563c"
-glyph = "D"
-label = "door"
+color = "#8c8c8c"
+glyph = "reserved"
+label = "Reserved 8"
 cursor = 1
 [enum_attrs.TileSpec.chest]
 icon = "gfx000:209"
-color = "#d6aa3c"
-glyph = "T"
+color = "#c9973c"
+glyph = "chest"
 label = "Chest"
-marker = "item_spawn"
 cursor = 1
+marker = "item_spawn"
 [enum_attrs.TileSpec.reserved10]
 icon = "gfx000:210"
 color = "#8c8c8c"
-glyph = "?"
+glyph = "reserved"
+label = "Reserved 10"
 cursor = 1
 [enum_attrs.TileSpec.reserved11]
 icon = "gfx000:211"
 color = "#8c8c8c"
-glyph = "?"
+glyph = "reserved"
+label = "Reserved 11"
 cursor = 1
 [enum_attrs.TileSpec.reserved12]
 icon = "gfx000:212"
 color = "#8c8c8c"
-glyph = "?"
+glyph = "reserved"
+label = "Reserved 12"
 cursor = 1
 [enum_attrs.TileSpec.reserved13]
 icon = "gfx000:213"
 color = "#8c8c8c"
-glyph = "?"
+glyph = "reserved"
+label = "Reserved 13"
 cursor = 1
 [enum_attrs.TileSpec.reserved14]
 icon = "gfx000:214"
 color = "#8c8c8c"
-glyph = "?"
+glyph = "reserved"
+label = "Reserved 14"
 cursor = 1
 [enum_attrs.TileSpec.reserved15]
 icon = "gfx000:215"
 color = "#8c8c8c"
-glyph = "?"
+glyph = "reserved"
+label = "Reserved 15"
 cursor = 1
 [enum_attrs.TileSpec.bank_vault]
 icon = "gfx000:216"
 color = "#b076d8"
-glyph = "B"
+glyph = "bank_vault"
+label = "Bank Vault"
 cursor = 1
 [enum_attrs.TileSpec.npc_boundary]
 icon = "gfx000:217"
-color = "#50be96"
-glyph = "N"
+color = "#d64a4a"
+glyph = "npc_boundary"
+label = "NPC Boundary"
 [enum_attrs.TileSpec.edge]
 icon = "gfx000:218"
-color = "#9c9c9c"
-glyph = "E"
+color = "#3c3c48"
+glyph = "edge"
+label = "Edge"
 [enum_attrs.TileSpec.fake_wall]
 icon = "gfx000:219"
-color = "#787848"
-glyph = "F"
+color = "#9aa88a"
+glyph = "fake_wall"
+label = "Fake Wall"
 [enum_attrs.TileSpec.board1]
 icon = "gfx000:220"
 color = "#b08a58"
-glyph = "1"
+glyph = "board1"
+label = "Board 1"
 cursor = 1
 [enum_attrs.TileSpec.board2]
 icon = "gfx000:221"
 color = "#b08a58"
-glyph = "2"
+glyph = "board2"
+label = "Board 2"
 cursor = 1
 [enum_attrs.TileSpec.board3]
 icon = "gfx000:222"
 color = "#b08a58"
-glyph = "3"
+glyph = "board3"
+label = "Board 3"
 cursor = 1
 [enum_attrs.TileSpec.board4]
 icon = "gfx000:223"
 color = "#b08a58"
-glyph = "4"
+glyph = "board4"
+label = "Board 4"
 cursor = 1
 [enum_attrs.TileSpec.board5]
 icon = "gfx000:224"
 color = "#b08a58"
-glyph = "5"
+glyph = "board5"
+label = "Board 5"
 cursor = 1
 [enum_attrs.TileSpec.board6]
 icon = "gfx000:225"
 color = "#b08a58"
-glyph = "6"
+glyph = "board6"
+label = "Board 6"
 cursor = 1
 [enum_attrs.TileSpec.board7]
 icon = "gfx000:226"
 color = "#b08a58"
-glyph = "7"
+glyph = "board7"
+label = "Board 7"
 cursor = 1
 [enum_attrs.TileSpec.board8]
 icon = "gfx000:227"
 color = "#b08a58"
-glyph = "8"
+glyph = "board8"
+label = "Board 8"
 cursor = 1
 [enum_attrs.TileSpec.jukebox]
 icon = "gfx000:228"
 color = "#e0569a"
-glyph = "J"
+glyph = "jukebox"
+label = "Jukebox"
 cursor = 1
 [enum_attrs.TileSpec.jump]
 icon = "gfx000:229"
 color = "#4ac0d6"
-glyph = "^"
+glyph = "jump"
+label = "Jump"
 [enum_attrs.TileSpec.water]
 icon = "gfx000:230"
 color = "#387cde"
-glyph = "~"
+glyph = "water"
+label = "Water"
 [enum_attrs.TileSpec.reserved31]
 icon = "gfx000:231"
-color = "#828282"
-glyph = "?"
+color = "#8c8c8c"
+glyph = "reserved"
+label = "Reserved 31"
 [enum_attrs.TileSpec.arena]
 icon = "gfx000:232"
 color = "#d64456"
-glyph = "A"
+glyph = "arena"
+label = "Arena"
 [enum_attrs.TileSpec.ambient_source]
 icon = "gfx000:233"
 color = "#92d64e"
-glyph = "S"
+glyph = "ambient_source"
+label = "Ambient Source"
 [enum_attrs.TileSpec.timed_spikes]
 icon = "gfx000:234"
 color = "#ec4e4e"
-glyph = "!"
+glyph = "timed_spikes"
+label = "Timed Spikes"
 trap = 1
 [enum_attrs.TileSpec.spikes]
 icon = "gfx000:235"
 color = "#cc3838"
-glyph = "X"
+glyph = "spikes"
+label = "Spikes"
 [enum_attrs.TileSpec.hidden_spikes]
 icon = "gfx000:236"
-color = "#9a3030"
-glyph = "x"
+color = "#8a6a6a"
+glyph = "hidden_spikes"
+label = "Hidden Spikes"
 hidden = 1
 
 [[fields]]

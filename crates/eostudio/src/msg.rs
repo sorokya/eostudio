@@ -731,6 +731,10 @@ pub enum MapMsg {
         doc: DocKey,
         edit: MapEditMsg,
     },
+    /// The pointer moved over a palette cell; sets the palette canvas tooltip.
+    PaletteHint {
+        hint: String,
+    },
     /// Follow the warp at `tile` (tile context menu, D27).
     FollowWarp {
         doc: DocKey,

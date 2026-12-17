@@ -21,7 +21,9 @@ use std::thread::{self, JoinHandle};
 use eostudio_core::project::Fs;
 use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
-use eostudio_render::map::{EDITOR_MARKER_GFX, SPEC_MARKER_BASE, STACK_BADGE_BASE, spec_style};
+use eostudio_render::map::{
+    EDITOR_MARKER_GFX, FITTED_MARKER_BASE, SPEC_MARKER_BASE, STACK_BADGE_BASE,
+};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
 
 /// Default decoded-image cache budget in bytes (128 MiB of RGBA pixels).
@@ -33,8 +35,6 @@ pub const DEFAULT_BITMAP_WORKERS: usize = 2;
 /// `EditorOverlayKind::marker_id` (`map::EditorOverlayKind`).
 pub const MARKER_WARP: u32 = 1;
 pub const MARKER_SIGN: u32 = 2;
-pub const MARKER_CHEST: u32 = 3;
-pub const MARKER_SPAWN: u32 = 4;
 /// Destination-tile highlight ring drawn by the map document (64x32).
 pub const HIGHLIGHT_MARKER: u32 = 99;
 
@@ -53,7 +53,7 @@ fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Op
     if let Some(image) = BASE
         .get_or_init(|| {
             let mut map = HashMap::new();
-            for id in [MARKER_WARP, MARKER_SIGN, MARKER_CHEST, MARKER_SPAWN] {
+            for id in [MARKER_WARP, MARKER_SIGN] {
                 if let Some(image) = marker_art(id) {
                     map.insert(id, Arc::new(image));
                 }
@@ -89,16 +89,6 @@ fn marker_art(id: u32) -> Option<Rgba8> {
             [0xd8, 0xb0, 0x58, 255],
             [0x7a, 0x4f, 0x18, 255],
             [0xff, 0xf3, 0xbf, 255],
-        ),
-        MARKER_CHEST => (
-            [0x9a, 0x62, 0x32, 255],
-            [0x4f, 0x2c, 0x12, 255],
-            [0xf2, 0xc8, 0x4c, 255],
-        ),
-        MARKER_SPAWN => (
-            [0x4f, 0xa8, 0x58, 255],
-            [0x1d, 0x55, 0x28, 255],
-            [0xf4, 0xff, 0xe8, 255],
         ),
         _ => return None,
     };
@@ -144,34 +134,6 @@ fn marker_art(id: u32) -> Option<Rgba8> {
             }
             image.set_pixel(14, 13, edge);
             image.set_pixel(17, 13, edge);
-        }
-        MARKER_CHEST => {
-            for x in 11..=20 {
-                for y in 6..=11 {
-                    let border = x == 11 || x == 20 || y == 6 || y == 11;
-                    let lid = y == 8;
-                    let lock = (x == 15 || x == 16) && (y == 8 || y == 9);
-                    let color = if lock {
-                        detail
-                    } else if border || lid {
-                        edge
-                    } else {
-                        fill
-                    };
-                    image.set_pixel(x, y, color);
-                }
-            }
-        }
-        MARKER_SPAWN => {
-            for y in 6..=10 {
-                for x in 14..=17 {
-                    image.set_pixel(x, y, detail);
-                }
-            }
-            image.set_pixel(15, 5, detail);
-            image.set_pixel(16, 5, detail);
-            image.set_pixel(13, 8, detail);
-            image.set_pixel(18, 8, detail);
         }
         _ => {}
     }
@@ -341,47 +303,10 @@ fn spec_art(spec: i32, map_schema: Option<&Schema>) -> Rgba8 {
             default_schema.as_ref()
         }
     };
-    let style = schema.map_or(
-        eostudio_render::map::SpecStyle {
-            color: [170, 170, 170],
-            glyph: '?',
-        },
-        |schema| spec_style(schema, spec),
-    );
-    let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
-    let fill = style.color;
-    let border = [
-        fill[0].saturating_add(48),
-        fill[1].saturating_add(48),
-        fill[2].saturating_add(48),
-    ];
-    let inner = [
-        fill[0].saturating_sub(22),
-        fill[1].saturating_sub(22),
-        fill[2].saturating_sub(22),
-    ];
-    for y in 0..32i32 {
-        for x in 0..64i32 {
-            let dx = ((2 * x + 1) - 64).abs();
-            let dy = ((2 * y + 1) - 32).abs();
-            let metric = dx + 2 * dy;
-            if metric > 64 {
-                continue;
-            }
-            let color = if metric >= 56 {
-                border
-            } else if metric >= 52 {
-                inner
-            } else {
-                fill
-            };
-            image.set_pixel(x as u32, y as u32, [color[0], color[1], color[2], 255]);
-        }
+    match schema {
+        Some(schema) => eostudio_render::map::spec_bitmap(schema, spec),
+        None => Rgba8::filled(64, 32, [0, 0, 0, 255]),
     }
-    // Small white glyph with a dark shadow for contrast on any spec colour.
-    draw_glyph(&mut image, style.glyph, 33, 17, [15, 15, 20, 255]);
-    draw_glyph(&mut image, style.glyph, 32, 16, [255, 255, 255, 255]);
-    image
 }
 
 fn badge_art(count: u32) -> Rgba8 {
@@ -529,6 +454,15 @@ struct Shared {
     /// The open project's map schema for schema-driven spec marker art and
     /// graphics previews.
     map_schema: Mutex<Option<Schema>>,
+    /// Fitted entity-marker bitmaps generated from real sprite frames.
+    fitted: Mutex<FittedMarkers>,
+}
+
+#[derive(Default)]
+struct FittedMarkers {
+    by_key: HashMap<(BitmapRef, u32, u32), BitmapRef>,
+    by_id: HashMap<u32, Arc<Rgba8>>,
+    next: u32,
 }
 
 struct Inner {
@@ -666,6 +600,7 @@ impl AppBitmapSource {
             root,
             overrides: Mutex::new(HashMap::new()),
             map_schema: Mutex::new(None),
+            fitted: Mutex::new(FittedMarkers::default()),
         });
         let mut handles = Vec::new();
         for index in 0..workers.max(1) {
@@ -723,6 +658,9 @@ impl AppBitmapSource {
         for r in stale {
             state.cache.remove(r);
         }
+        let mut fitted = lock(&self.inner.shared.fitted);
+        fitted.by_key.clear();
+        fitted.by_id.clear();
     }
 
     /// Whether `file` is used by any map graphic layer in the project schema.
@@ -756,6 +694,11 @@ impl AppBitmapSource {
 
     fn load(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
         if r.gfx == EDITOR_MARKER_GFX {
+            if r.id >= FITTED_MARKER_BASE
+                && let Some(image) = lock(&self.inner.shared.fitted).by_id.get(&r.id).cloned()
+            {
+                return Some(image);
+            }
             let schema = lock(&self.inner.shared.map_schema).clone();
             return synthetic_bitmap_with_schema(r, schema.as_ref());
         }
@@ -808,6 +751,9 @@ impl AppBitmapSource {
         state.pending.remove(&r);
         state.queue.retain(|queued| *queued != r);
         state.generation = state.generation.wrapping_add(1);
+        let mut fitted = lock(&shared.fitted);
+        fitted.by_key.clear();
+        fitted.by_id.clear();
         shared.result_ready.notify_all();
     }
 
@@ -848,6 +794,28 @@ impl BitmapSource for AppBitmapSource {
     fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
         self.load(r)
     }
+
+    fn fitted_marker(&self, r: BitmapRef, max_width: u32, max_height: u32) -> Option<BitmapRef> {
+        if r.gfx == EDITOR_MARKER_GFX {
+            return None;
+        }
+        let key = (r, max_width, max_height);
+        if let Some(marker) = lock(&self.inner.shared.fitted).by_key.get(&key).copied() {
+            return Some(marker);
+        }
+        let image = self.pixels(r)?;
+        let fitted = eostudio_render::map::fitted_marker_image(&image, max_width, max_height)?;
+        let mut cache = lock(&self.inner.shared.fitted);
+        if let Some(marker) = cache.by_key.get(&key).copied() {
+            return Some(marker);
+        }
+        let id = FITTED_MARKER_BASE.checked_add(cache.next)?;
+        cache.next = cache.next.saturating_add(1);
+        let marker = BitmapRef::new(EDITOR_MARKER_GFX, id);
+        cache.by_key.insert(key, marker);
+        cache.by_id.insert(id, Arc::new(fitted));
+        Some(marker)
+    }
 }
 
 #[cfg(test)]
@@ -872,8 +840,6 @@ mod tests {
         for kind in [
             eostudio_render::EditorOverlayKind::Warp,
             eostudio_render::EditorOverlayKind::Sign,
-            eostudio_render::EditorOverlayKind::Item,
-            eostudio_render::EditorOverlayKind::Spawn,
         ] {
             let r = kind.marker_ref();
             let image = synthetic_bitmap(r).expect("synthetic marker bitmap");

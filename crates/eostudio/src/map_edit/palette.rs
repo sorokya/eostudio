@@ -1,6 +1,6 @@
 //! Right-hand Palette/Properties dock that follows the active schema layer
 //! (M7 D25): graphic layer tile palette with a dense thumbnail grid, grid
-//! layer enum value list with icons/labels, and entity layer form generated
+//! layer enum value tile grid (spec glyphs with hover names), and entity layer form generated
 //! from the layer's schema fields (stack layers get a compact entry list with
 //! Add/Remove).
 
@@ -22,6 +22,7 @@ use eostudio_core::schema::{
     EntityLayerDef, Field, FieldPresentation, FieldRef, FieldType, GraphicLayerDef, GridLayerDef,
     Role, Schema,
 };
+use eostudio_render::map::spec_marker_ref;
 use eostudio_render::{BitmapRef, BitmapSource};
 
 use crate::app::App;
@@ -66,13 +67,14 @@ struct GraphicGridState {
     frame: u8,
     animation_frames: u8,
     animated: bool,
+    hover_hint: String,
 }
 
 impl PaletteUi {
     /// Number of entries in the active tile palette (tests).
     #[cfg(test)]
     pub fn tile_count(&self) -> usize {
-        self.graphic_entries.len()
+        self.graphic_entries.len().max(self.grid_entries.len())
     }
 
     /// Number of animation frame thumbnails currently cached (tests).
@@ -477,6 +479,7 @@ fn build_graphic_palette(
         frame: graphic_frame(def, clock),
         animation_frames,
         animated: animation_frames > 1,
+        hover_hint: String::new(),
     }));
 
     let scroll = ui.add(
@@ -557,19 +560,19 @@ fn build_graphic_palette(
 }
 
 fn ensure_selected_visible(ui: &mut Ui<Msg>, palette: &PaletteUi) {
-    let (Some(scroll), Some(rows)) = (palette.scroll, palette.grid.as_ref()) else {
+    let (Some(scroll), Some(grid)) = (palette.scroll, palette.grid.as_ref()) else {
         return;
     };
-    let rows = rows
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .rows
-        .len();
+    let (rows, selected_index) = {
+        let state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        let index = state
+            .rows
+            .iter()
+            .position(|(value, _)| *value == palette.grid_selected);
+        (state.rows.len(), index)
+    };
     let columns = grid_columns();
-    if let Some(index) = palette
-        .graphic_entries
-        .iter()
-        .position(|(graphic, _)| *graphic == palette.grid_selected)
+    if let Some(index) = selected_index
         && index < rows
     {
         let band = (index / columns) as i32;
@@ -603,6 +606,18 @@ pub fn scroll_palette(ui: &mut Ui<Msg>, palette: &mut PaletteUi, layer: &str, de
     ui[scroll].scroll_to(Point::new(0, (position.y - delta).max(0)));
 }
 
+fn palette_cell_index(point: bevel::Point) -> Option<usize> {
+    let x = point.x - GRID_PAD;
+    let y = point.y - GRID_PAD;
+    if x < 0 || y < 0 {
+        return None;
+    }
+    let columns = grid_columns();
+    let col = (x / TILE_CELL) as usize;
+    let row = (y / TILE_CELL) as usize;
+    (col < columns).then_some(row * columns + col)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_grid_palette(
     ui: &mut Ui<Msg>,
@@ -618,12 +633,18 @@ fn build_grid_palette(
         content_heading(ui, content, &def.label);
         return;
     };
-    let mut images = ImageList::new(32, 16);
     let mut entries: Vec<(i32, String)> = Vec::new();
-    let mut items: Vec<ListItem> = Vec::new();
-    let mut rows_values: Vec<i32> = Vec::new();
-    for (variant, number) in &definition.values {
-        let Ok(value) = i32::try_from(*number) else {
+    let mut rows_values: Vec<(i32, u32)> = Vec::new();
+    let mut thumbs: HashMap<i32, Image> = HashMap::new();
+    let mut labels: HashMap<i32, String> = HashMap::new();
+    let mut variants: Vec<(&String, i64)> = definition
+        .values
+        .iter()
+        .map(|(variant, number)| (variant, *number))
+        .collect();
+    variants.sort_by_key(|(_, number)| *number);
+    for (variant, number) in variants {
+        let Ok(value) = i32::try_from(number) else {
             continue;
         };
         let label = definition
@@ -631,69 +652,103 @@ fn build_grid_palette(
             .and_then(|value| value.as_str())
             .map(str::to_owned)
             .unwrap_or_else(|| variant.replace('_', " "));
-        let mut item = ListItem::new(label.clone());
-        let icon = definition
-            .attr(variant, "icon")
-            .and_then(|value| value.as_str())
-            .and_then(parse_icon_ref);
-        if let Some(icon) = icon
-            && let Some(pixels) = source.pixels(icon)
-            && let Ok(image) = Image::from_rgba(pixels.width, pixels.height, pixels.pixels.clone())
+        if let Some(image) =
+            crate::gfx_preview::bitmap_thumbnail(source, spec_marker_ref(value), None, Some(32))
         {
-            let index = images.push(image);
-            item = item.image(index);
+            thumbs.insert(value, image);
         }
-        entries.push((value, label));
-        rows_values.push(value);
-        items.push(item);
+        entries.push((value, label.clone()));
+        labels.insert(value, label);
+        rows_values.push((value, 0));
     }
-    palette.images = images;
     palette.grid_entries = entries;
     let selected = edit.grid_selected(&def.key);
-    let list = ui.add(
+    palette.grid_selected = selected;
+    palette.grid_layer = Some(def.key.clone());
+    palette.gfx_file = None;
+    let rows = rows_values.clone();
+    let grid = Arc::new(Mutex::new(GraphicGridState {
+        rows: rows_values,
+        thumbs,
+        frames: HashMap::new(),
+        frame: 0,
+        animation_frames: 0,
+        animated: false,
+        hover_hint: String::new(),
+    }));
+    let scroll = ui.add(
         content,
-        ListView::new()
-            .style(ListViewStyle::List)
-            .show_header(false)
-            .images(palette.images.clone())
-            .align(Align::Client)
-            .bounds(0, 0, 0, 0)
-            .on_change({
+        ScrollBox::new().align(Align::Client).bounds(0, 0, 0, 0),
+    );
+    let grid_for_mouse = grid.clone();
+    let canvas = ui.add(
+        scroll,
+        Canvas::new()
+            .bounds(0, 0, GRID_WIDTH, grid_canvas_height(rows.len()))
+            .on_mouse({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
-                let rows = rows_values.clone();
-                move |row| {
-                    let value = row
-                        .and_then(|row| rows.get(row).copied())
-                        .or_else(|| rows.first().copied())
-                        .unwrap_or(0);
-                    Msg::Map(MapMsg::Edit {
-                        doc: doc.clone(),
-                        edit: MapEditMsg::SelectGridValue {
-                            layer: layer.clone(),
-                            value,
-                        },
-                    })
+                move |event| {
+                    let mut state = grid_for_mouse
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    match event.kind {
+                        bevel::MouseKind::Down(bevel::MouseButton::Left) => {
+                            let index = palette_cell_index(event.position)?;
+                            let value = state.rows.get(index).map(|(value, _)| *value)?;
+                            Some(Msg::Map(MapMsg::Edit {
+                                doc: doc.clone(),
+                                edit: MapEditMsg::SelectGridValue {
+                                    layer: layer.clone(),
+                                    value,
+                                },
+                            }))
+                        }
+                        bevel::MouseKind::Move | bevel::MouseKind::Enter => {
+                            let hint = palette_cell_index(event.position)
+                                .and_then(|index| state.rows.get(index))
+                                .and_then(|(value, _)| labels.get(value))
+                                .cloned()
+                                .unwrap_or_default();
+                            if state.hover_hint == hint {
+                                return None;
+                            }
+                            state.hover_hint = hint.clone();
+                            Some(Msg::Map(MapMsg::PaletteHint { hint }))
+                        }
+                        bevel::MouseKind::Leave => {
+                            if state.hover_hint.is_empty() {
+                                return None;
+                            }
+                            state.hover_hint.clear();
+                            Some(Msg::Map(MapMsg::PaletteHint {
+                                hint: String::new(),
+                            }))
+                        }
+                        bevel::MouseKind::Wheel(lines) => Some(Msg::Map(MapMsg::Edit {
+                            doc: doc.clone(),
+                            edit: MapEditMsg::ScrollPalette {
+                                layer: layer.clone(),
+                                delta: lines * TILE_CELL * 2,
+                            },
+                        })),
+                        bevel::MouseKind::WheelPixels { y, .. } => Some(Msg::Map(MapMsg::Edit {
+                            doc: doc.clone(),
+                            edit: MapEditMsg::ScrollPalette {
+                                layer: layer.clone(),
+                                delta: y.round() as i32,
+                            },
+                        })),
+                        _ => None,
+                    }
                 }
             }),
     );
-    ui[list].set_items(items);
-    if let Some(row) = palette
-        .grid_entries
-        .iter()
-        .position(|(value, _)| *value == selected)
-    {
-        ui[list].select(Some(row));
-    }
-    palette.list = Some(list);
-}
-
-fn parse_icon_ref(text: &str) -> Option<BitmapRef> {
-    let (file, id) = text.split_once(':')?;
-    let digits = file.strip_prefix("gfx")?;
-    let gfx = digits.parse::<u16>().ok()?;
-    let id = id.parse::<u32>().ok()?;
-    Some(BitmapRef::new(gfx, id))
+    palette.grid = Some(grid.clone());
+    palette.canvas = Some(canvas);
+    palette.scroll = Some(scroll);
+    draw_graphic_canvas(ui, palette);
+    ensure_selected_visible(ui, palette);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1655,14 +1710,10 @@ fn refresh_dynamic(
         }
         LayerId::Grid(key) => {
             let selected = edit.grid_selected(key);
-            if let Some(list) = palette.list
-                && let Some(row) = palette
-                    .grid_entries
-                    .iter()
-                    .position(|(value, _)| *value == selected)
-                && ui[list].selected_rows().first().copied() != Some(row)
-            {
-                ui[list].select(Some(row));
+            if palette.grid_selected != selected {
+                palette.grid_selected = selected;
+                draw_graphic_canvas(ui, palette);
+                ensure_selected_visible(ui, palette);
             }
         }
         LayerId::Entity(key) => {
