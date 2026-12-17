@@ -625,9 +625,9 @@ pub fn show_rename_key_dialog(
     );
     form.add(
         Label::new(if is_help {
-            "New page &name:"
+            "New page name:"
         } else {
-            "New &key:"
+            "New key:"
         })
         .show_accel_char(false)
         .bounds(12, 36, 120, 14),
@@ -728,7 +728,7 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
             .bounds(12, 12, width - 24, 16),
     );
     form.add(
-        Label::new("Page &name:")
+        Label::new("Page name:")
             .show_accel_char(false)
             .bounds(12, 40, 100, 14),
     );
@@ -831,7 +831,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
             .bounds(12, 12, width - 24, 30),
     );
     form.add(
-        Label::new("&Width:")
+        Label::new("Width:")
             .show_accel_char(false)
             .bounds(12, 52, 70, 14),
     );
@@ -842,7 +842,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
             .on_change(|text| Msg::Tree(TreeMsg::NewMapWidth(text))),
     );
     form.add(
-        Label::new("&Height:")
+        Label::new("Height:")
             .show_accel_char(false)
             .bounds(198, 52, 70, 14),
     );
@@ -1228,11 +1228,98 @@ pub struct GfxFilePick {
     pub purpose: GfxFilePurpose,
 }
 
+/// A bitmap export format (PNG or BMP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GfxExportFormat {
+    Png,
+    Bmp,
+}
+
+impl GfxExportFormat {
+    /// The file extension written for this format.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Bmp => "bmp",
+        }
+    }
+}
+
 pub struct GfxFolderPick {
     pub dialog: FolderDialog<Msg>,
     pub file: String,
     pub entry_id: u32,
     pub resources: Vec<u32>,
+    pub format: GfxExportFormat,
+}
+
+/// The format choice shown before exporting a multi-resource entry to a folder.
+#[allow(dead_code)] // handles/ids kept for tests
+pub struct GfxExportFolderDialog {
+    pub form: FormId,
+    pub file: String,
+    pub entry_id: u32,
+    pub resources: Vec<u32>,
+    pub format_combo: Handle<ComboBox<Msg>>,
+}
+
+/// Shows the folder-export format dialog (PNG or BMP) before the folder picker.
+pub fn show_gfx_export_folder_format_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    resources: Vec<u32>,
+) -> GfxExportFolderDialog {
+    let width = 360;
+    let height = 132;
+    let display = project.gfx_display_name(file);
+    let mut form = ui
+        .form()
+        .caption(format!("Export {display} #{entry_id} to Folder"))
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
+    form.add(
+        Label::new("Choose the image format for every bitmap in this entry:")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 12, width - 24, 30),
+    );
+    form.add(
+        Label::new("Format:")
+            .show_accel_char(false)
+            .bounds(12, 50, 60, 14),
+    );
+    let format_combo = form.add(
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .items(["PNG image (*.png)", "BMP image (*.bmp)"])
+            .selected(0)
+            .bounds(76, 46, width - 88, 21),
+    );
+    form.add(
+        Button::new("&Export")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
+    );
+    GfxExportFolderDialog {
+        form: form.id(),
+        file: file.to_owned(),
+        entry_id,
+        resources,
+        format_combo,
+    }
 }
 
 /// An error message dialog for malformed/unreadable graphics input.
@@ -1366,7 +1453,7 @@ pub fn show_gfx_replace_dialog(
             })
             .collect();
         form.add(
-            Label::new("&Frame:")
+            Label::new("Frame:")
                 .show_accel_char(false)
                 .bounds(12, next_y + 4, 60, 14),
         );
@@ -1391,7 +1478,7 @@ pub fn show_gfx_replace_dialog(
     );
     next_y += 34;
     form.add(
-        Label::new("&Warnings:")
+        Label::new("Warnings:")
             .show_accel_char(false)
             .bounds(12, next_y, width - 24, 14),
     );
@@ -1478,6 +1565,11 @@ pub struct GfxAddDialog {
     pub warnings_label: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub slots: Vec<GfxFrameSlot>,
+    /// The entry id each slot row belongs to, aligned with `slots`.
+    pub entry_ids: Vec<u32>,
+    /// True when each row is its own consecutive single-resource entry (a
+    /// multi-file drop on a single-resource library).
+    pub multi_entry: bool,
     pub files: Vec<Option<PathBuf>>,
     pub prepared: Vec<Option<GfxPreparedImage>>,
 }
@@ -1489,9 +1581,41 @@ pub fn show_gfx_add_dialog(
     project: &Project,
     file: &str,
 ) -> GfxAddDialog {
-    let width = 600;
     let entry_id = gfx_next_free_entry(project, file);
-    let slots = gfx_entry_slots(file, entry_id);
+    show_gfx_add_dialog_with_drop(ui, owner, project, file, entry_id, false, Vec::new())
+}
+
+/// Shows the Add Entry dialog prefilled from dropped files. `multi_entry`
+/// assigns one consecutive id per row (single-resource libraries); otherwise
+/// dropped files fill the entry's frame slots in order.
+pub fn show_gfx_add_dialog_with_drop(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    multi_entry: bool,
+    dropped: Vec<(PathBuf, GfxPreparedImage)>,
+) -> GfxAddDialog {
+    let width = 600;
+    let mut slots = if multi_entry {
+        dropped
+            .iter()
+            .enumerate()
+            .filter_map(|(row, _)| {
+                let id = entry_id.checked_add(row as u32)?;
+                let mut slot = gfx_entry_slots(file, id).into_iter().next()?;
+                slot.slot = row;
+                slot.name = format!("Entry #{id}");
+                Some(slot)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        gfx_entry_slots(file, entry_id)
+    };
+    if slots.is_empty() {
+        slots = gfx_entry_slots(file, entry_id);
+    }
     let slot_count = slots.len().max(1);
     let scroll_height = (slot_count as i32 * 28 + 8).clamp(60, 280);
     let height = 56 + scroll_height + 76;
@@ -1505,7 +1629,7 @@ pub fn show_gfx_add_dialog(
         .centered()
         .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
     form.add(
-        Label::new("&Entry id:")
+        Label::new("Entry id:")
             .show_accel_char(false)
             .bounds(12, 12, 64, 14),
     );
@@ -1577,6 +1701,21 @@ pub fn show_gfx_add_dialog(
             .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
     );
     form.ui().focus(id_edit);
+    let mut files = vec![None; slots.len()];
+    let mut prepared = vec![None; slots.len()];
+    for (index, (path, image)) in dropped.into_iter().enumerate() {
+        if index < slots.len() {
+            files[index] = Some(path);
+            prepared[index] = Some(image);
+        }
+    }
+    let entry_ids = if multi_entry {
+        (0..slots.len())
+            .filter_map(|row| entry_id.checked_add(row as u32))
+            .collect()
+    } else {
+        vec![entry_id; slots.len()]
+    };
     let mut dialog = GfxAddDialog {
         form: form.id(),
         file: file.to_owned(),
@@ -1590,9 +1729,11 @@ pub fn show_gfx_add_dialog(
         slot_buttons,
         warnings_label,
         ok,
-        files: vec![None; slots.len()],
-        prepared: vec![None; slots.len()],
         slots,
+        entry_ids,
+        multi_entry,
+        files,
+        prepared,
     };
     refresh_gfx_add_dialog(ui, &mut dialog, project);
     dialog
@@ -1602,21 +1743,63 @@ pub fn show_gfx_add_dialog(
 pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, project: &Project) {
     let trimmed = dialog.id_text.trim();
     let parsed = trimmed.parse::<u32>();
-    let (valid, warning) = match parsed {
-        Err(_) => (false, "Enter a whole number entry id.".to_owned()),
-        Ok(0) => (false, "Entry id must be at least 1.".to_owned()),
-        Ok(id) => {
-            dialog.entry_id = id;
-            if gfx_entry_id_taken(project, &dialog.file, id) {
-                (false, format!("Entry #{id} is already in use."))
-            } else {
-                (
-                    true,
-                    format!(
-                        "Entry #{id} is available ({} slot(s)).",
-                        gfx_entry_slots(&dialog.file, id).len()
-                    ),
-                )
+    let rows = dialog.slots.len().max(1);
+    let slot_word = |count: usize| if count == 1 { "slot" } else { "slots" };
+    let (valid, warning) = if dialog.multi_entry {
+        match parsed {
+            Err(_) => (false, "Enter a whole number entry id.".to_owned()),
+            Ok(0) => (false, "Entry id must be at least 1.".to_owned()),
+            Ok(start) => {
+                let mut problem = None;
+                for offset in 0..rows as u32 {
+                    let Some(id) = start.checked_add(offset) else {
+                        problem = Some("Entry id is too large.".to_owned());
+                        break;
+                    };
+                    if gfx_entry_id_taken(project, &dialog.file, id) {
+                        problem = Some(format!("Entry #{id} is already in use."));
+                        break;
+                    }
+                }
+                match problem {
+                    Some(problem) => (false, problem),
+                    None => {
+                        dialog.entry_id = start;
+                        if rows == 1 {
+                            let slots = gfx_entry_slots(&dialog.file, start).len();
+                            (
+                                true,
+                                format!(
+                                    "Entry #{start} is available ({slots} {}).",
+                                    slot_word(slots)
+                                ),
+                            )
+                        } else {
+                            let last = start.saturating_add(rows as u32 - 1);
+                            (
+                                true,
+                                format!("Entries #{start}-#{last} are available ({rows} entries)."),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        match parsed {
+            Err(_) => (false, "Enter a whole number entry id.".to_owned()),
+            Ok(0) => (false, "Entry id must be at least 1.".to_owned()),
+            Ok(id) => {
+                dialog.entry_id = id;
+                if gfx_entry_id_taken(project, &dialog.file, id) {
+                    (false, format!("Entry #{id} is already in use."))
+                } else {
+                    let slots = gfx_entry_slots(&dialog.file, id).len();
+                    (
+                        true,
+                        format!("Entry #{id} is available ({slots} {}).", slot_word(slots)),
+                    )
+                }
             }
         }
     };
@@ -1625,13 +1808,36 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
     if let Ok(id) = parsed
         && id > 0
     {
-        let slots = gfx_entry_slots(&dialog.file, id);
-        if slots.len() == dialog.slots.len() {
-            for (index, slot) in slots.iter().enumerate() {
-                ui[dialog.slot_labels[index]]
-                    .set_caption(format!("{} (#{})", slot.name, slot.resource));
+        if dialog.multi_entry {
+            let new_slots: Vec<GfxFrameSlot> = (0..dialog.slots.len())
+                .filter_map(|row| {
+                    let entry_id = id.checked_add(row as u32)?;
+                    let mut slot = gfx_entry_slots(&dialog.file, entry_id).into_iter().next()?;
+                    slot.slot = row;
+                    slot.name = format!("Entry #{entry_id}");
+                    Some(slot)
+                })
+                .collect();
+            if new_slots.len() == dialog.slots.len() {
+                for (index, slot) in new_slots.iter().enumerate() {
+                    ui[dialog.slot_labels[index]]
+                        .set_caption(format!("{} (#{})", slot.name, slot.resource));
+                }
+                dialog.entry_ids = (0..new_slots.len())
+                    .filter_map(|row| id.checked_add(row as u32))
+                    .collect();
+                dialog.slots = new_slots;
             }
-            dialog.slots = slots;
+        } else {
+            let slots = gfx_entry_slots(&dialog.file, id);
+            if slots.len() == dialog.slots.len() {
+                for (index, slot) in slots.iter().enumerate() {
+                    ui[dialog.slot_labels[index]]
+                        .set_caption(format!("{} (#{})", slot.name, slot.resource));
+                }
+                dialog.entry_ids = vec![id; slots.len()];
+                dialog.slots = slots;
+            }
         }
     }
     for (index, path) in dialog.files.iter().enumerate() {
@@ -1652,7 +1858,7 @@ pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, proje
             continue;
         };
         for warning in prepared.warnings(None) {
-            if dialog.slots.len() > 1 {
+            if dialog.slots.len() > 1 || dialog.multi_entry {
                 let name = dialog
                     .slots
                     .get(index)
@@ -1829,6 +2035,7 @@ pub enum GfxDialog {
     Add(GfxAddDialog),
     Replace(GfxReplaceDialog),
     Remove(GfxRemoveDialog),
+    ExportFolder(GfxExportFolderDialog),
     Error(GfxMessageDialog),
 }
 
@@ -1838,6 +2045,7 @@ impl GfxDialog {
             Self::Add(dialog) => dialog.form,
             Self::Replace(dialog) => dialog.form,
             Self::Remove(dialog) => dialog.form,
+            Self::ExportFolder(dialog) => dialog.form,
             Self::Error(dialog) => dialog.form,
         }
     }

@@ -1967,7 +1967,7 @@ impl App {
             .centered()
             .on_result(|result| Msg::Tree(TreeMsg::RenameGfxResult(result)));
         form.add(
-            Label::new("Library &name:")
+            Label::new("Library name:")
                 .show_accel_char(false)
                 .bounds(12, 12, 160, 14),
         );

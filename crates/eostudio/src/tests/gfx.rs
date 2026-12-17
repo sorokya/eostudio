@@ -195,6 +195,7 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         doc: npc_doc.clone(),
         action: crate::msg::GfxResourceAction::Export,
     }));
+    h.send(Msg::Gfx(GfxMsg::DialogResult(bevel::ModalResult::Ok)));
     assert!(
         h.app().gfx_folder_dialog.is_some(),
         "Export opens a folder picker"

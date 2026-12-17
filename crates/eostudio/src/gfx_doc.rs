@@ -357,6 +357,16 @@ pub fn build_gfx_document(
                         row,
                     })
                 }
+            })
+            .on_files_dropped({
+                let doc = doc_key.clone();
+                move |item, files| {
+                    Some(Msg::Gfx(GfxMsg::DocFilesDropped {
+                        doc: doc.clone(),
+                        item,
+                        files: files.to_vec(),
+                    }))
+                }
             }),
     );
     let detail = ui.add(
