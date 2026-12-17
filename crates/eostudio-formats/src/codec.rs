@@ -312,6 +312,18 @@ fn scalar_width(encoding: ScalarEncoding) -> usize {
     }
 }
 
+fn raw_item_width(encoding: &Encoding) -> Option<usize> {
+    match encoding {
+        Encoding::Char | Encoding::Byte => Some(1),
+        Encoding::Short => Some(2),
+        Encoding::Three => Some(3),
+        Encoding::Int => Some(4),
+        Encoding::Scaled { encoding, .. } => Some(scalar_width(*encoding)),
+        Encoding::FixedString { length, .. } => Some(*length as usize),
+        _ => None,
+    }
+}
+
 fn scalar_encoding_for_prefix(prefix: LengthPrefix) -> ScalarEncoding {
     match prefix {
         LengthPrefix::Char => ScalarEncoding::Char,
@@ -494,14 +506,19 @@ fn decode_record_items(
                 lengths.insert(name.clone(), value);
             }
             _ => {
-                let field_name = item.field.as_deref().ok_or_else(|| {
-                    CodecError::new(
-                        cursor.offset(),
-                        record_index,
-                        path_prefix,
-                        CodecErrorKind::UnboundItem,
-                    )
-                })?;
+                let Some(field_name) = item.field.as_deref() else {
+                    let Some(width) = raw_item_width(&item.encoding) else {
+                        return Err(CodecError::new(
+                            cursor.offset(),
+                            record_index,
+                            path_prefix,
+                            CodecErrorKind::UnboundItem,
+                        ));
+                    };
+                    let path = join_path(path_prefix, "#reserved");
+                    cursor.read_bytes(width, record_index, &path)?;
+                    continue;
+                };
                 let field = fields
                     .iter()
                     .find(|field| field.name == field_name)
@@ -1009,14 +1026,42 @@ fn encode_record_items(
                 encoder.add_scalar(*encoding, length, record_index, &path)?;
             }
             _ => {
-                let field_name = item.field.as_deref().ok_or_else(|| {
-                    CodecError::new(
-                        encoder.offset,
-                        record_index,
-                        path_prefix,
-                        CodecErrorKind::UnboundItem,
-                    )
-                })?;
+                let Some(field_name) = item.field.as_deref() else {
+                    let path = join_path(path_prefix, "#reserved");
+                    match &item.encoding {
+                        Encoding::Char
+                        | Encoding::Short
+                        | Encoding::Three
+                        | Encoding::Int
+                        | Encoding::Byte => {
+                            let scalar = match &item.encoding {
+                                Encoding::Char => ScalarEncoding::Char,
+                                Encoding::Short => ScalarEncoding::Short,
+                                Encoding::Three => ScalarEncoding::Three,
+                                Encoding::Int => ScalarEncoding::Int,
+                                Encoding::Byte => ScalarEncoding::Byte,
+                                _ => unreachable!(),
+                            };
+                            encoder.add_scalar(scalar, 0, record_index, &path)?;
+                        }
+                        Encoding::Scaled { encoding, .. } => {
+                            encoder.add_scalar(*encoding, 0, record_index, &path)?;
+                        }
+                        Encoding::FixedString { length, pad } => {
+                            let bytes = vec![*pad; *length as usize];
+                            encoder.add_bytes(&bytes, record_index, &path)?;
+                        }
+                        _ => {
+                            return Err(CodecError::new(
+                                encoder.offset,
+                                record_index,
+                                path_prefix,
+                                CodecErrorKind::UnboundItem,
+                            ));
+                        }
+                    }
+                    continue;
+                };
                 let field = fields
                     .iter()
                     .find(|field| field.name == field_name)

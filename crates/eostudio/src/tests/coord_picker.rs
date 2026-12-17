@@ -447,3 +447,28 @@ fn m5_e_coordinate_picker_inn_triples_and_screenshot() {
     let _ = h.render();
     assert!(h.app().coord_picker.is_none());
 }
+
+#[test]
+fn m5_f_coordinate_picker_bounds_use_case_bounds() {
+    let project = Project::from_preset("0.3.x", "Bounds", "0.3.x").expect("preset");
+    let schema = project.schema("items").expect("items schema");
+    let spec2 = schema.field("spec2").expect("spec2");
+    let spec3 = schema.field("spec3").expect("spec3");
+    let teleport = Record::from_iter([("type".to_owned(), Value::Enum("Teleport".to_owned()))]);
+    let armor = Record::from_iter([("type".to_owned(), Value::Enum("Armor".to_owned()))]);
+    assert_eq!(
+        crate::editor::coord_picker::field_bounds(spec2, &teleport),
+        (0, 249),
+        "Teleport spec2 uses its case bounds"
+    );
+    assert_eq!(
+        crate::editor::coord_picker::field_bounds(spec3, &teleport),
+        (0, 249),
+        "Teleport spec3 uses its case bounds"
+    );
+    assert_eq!(
+        crate::editor::coord_picker::field_bounds(spec2, &armor),
+        (0, 252),
+        "Armor spec2 keeps the base field bounds"
+    );
+}

@@ -826,3 +826,566 @@ fn m5_c2_screenshots() {
     let _ = small.render();
     save_app_screenshot(&mut small, "m5-c2-layouts-900.png");
 }
+
+#[test]
+fn m5_f_schema_undo_on_project_stack_menu_and_record_undo_pruning() {
+    let temp = TempDir::new("m5-f-schema-undo");
+    let project_dir = temp.path.join("project");
+    let (teleport_key, _) = build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1600, 900);
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: teleport_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+
+    // Two record edits on the item document: one unrelated field, one that
+    // the schema rename below will touch.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Renamed Scroll".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Int {
+        doc: item_doc.clone(),
+        path: FieldPath::new("weight"),
+        value: 42,
+    }));
+    let _ = h.render();
+    let item_undo_len = |h: &Harness<App>| {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .map(|document| document.undo.len())
+            .unwrap()
+    };
+    assert_eq!(item_undo_len(&h), 2, "two record undo steps");
+
+    let schema_doc = open_schema(&mut h);
+    let row = field_row(&h, &schema_doc, "weight");
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row,
+            col: crate::schema_doc::FIELD_COL_NAME,
+            text: "mass".into(),
+        },
+    );
+    assert_eq!(
+        h.app().project_undo.undo_command().map(Command::label),
+        Some("Rename field weight to mass".to_owned()),
+        "schema edit is one project undo command"
+    );
+    assert_eq!(
+        item_undo_len(&h),
+        1,
+        "only the undo entry touching the renamed field is dropped"
+    );
+    let status = h.app().status;
+    let message = h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        message.contains("Dropped 1 undo step"),
+        "status reports dropped entry: {message}"
+    );
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_doc)
+            .is_some_and(|document| document.dirty),
+        "the record editor kept its remaining dirty undo state"
+    );
+
+    // The Edit menu names the schema action while the schema document is active.
+    h.press_key(InputKey::Char('e'), Modifiers::ALT);
+    let items = h.menu_items();
+    assert!(
+        items.iter().any(|(caption, enabled)| {
+            caption.replace('&', "") == "Undo Rename field weight to mass" && *enabled
+        }),
+        "Edit menu schema undo caption: {items:?}"
+    );
+    save_app_screenshot(&mut h, "m5-f-schema-undo-menu.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Undo/redo go to the project stack and rebuild the schema and record editors.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert!(
+            open.project
+                .schema("items")
+                .unwrap()
+                .field("weight")
+                .is_some()
+        );
+        assert!(
+            open.project
+                .schema("items")
+                .unwrap()
+                .field("mass")
+                .is_none()
+        );
+    }
+    assert!(
+        schema_state(&h, &schema_doc)
+            .field_rows
+            .iter()
+            .any(|meta| meta.path.to_string() == "weight"),
+        "schema document rebuilt after undo"
+    );
+    assert_eq!(
+        item_undo_len(&h),
+        1,
+        "unrelated record undo entry survived undo"
+    );
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .field("mass")
+            .is_some()
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+
+    // The preserved record undo entry still reverts the unrelated edit.
+    h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let record = &h.app().open.as_ref().unwrap().project.tables["items"][&teleport_key];
+    assert_eq!(
+        record.get("name"),
+        Some(&Value::Str("Teleport Scroll".into()))
+    );
+}
+
+#[test]
+fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
+    let temp = TempDir::new("m5-f-schema-parts");
+    let project_dir = temp.path.join("project");
+    build_schema_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1600, 900);
+    let schema_doc = open_schema(&mut h);
+
+    // Top-level description.
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::Description {
+            doc: schema_doc.clone(),
+            text: "M5 F updated description".into(),
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("M5 F updated description")
+    );
+
+    // Field reserved toggle and missing hints (tab, order, labels).
+    let special_row = field_row(&h, &schema_doc, "special");
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldCell {
+            doc: schema_doc.clone(),
+            row: special_row,
+            col: crate::schema_doc::FIELD_COL_RESERVED,
+            text: "true".into(),
+        },
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .field("special")
+            .unwrap()
+            .reserved
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectField {
+            doc: schema_doc.clone(),
+            row: special_row,
+        },
+    );
+    for (key, text) in [
+        (crate::msg::SchemaDetailKey::Tab, "General"),
+        (crate::msg::SchemaDetailKey::Order, "42"),
+        (crate::msg::SchemaDetailKey::Labels, "Alpha, Beta"),
+    ] {
+        send_schema(
+            &mut h,
+            crate::msg::SchemaMsg::FieldDetail {
+                doc: schema_doc.clone(),
+                key,
+                text: text.into(),
+            },
+        );
+    }
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let field = open
+            .project
+            .schema("items")
+            .unwrap()
+            .field("special")
+            .unwrap();
+        assert_eq!(field.hints.tab.as_deref(), Some("General"));
+        assert_eq!(field.hints.order, Some(42));
+        assert_eq!(field.hints.labels, vec!["Alpha", "Beta"]);
+    }
+
+    // Layout item binding: select spec2, unbind to a reserved/raw item, undo,
+    // rebind to another field, undo, then toggle reserved.
+    tab(&mut h, &schema_doc, 3);
+    let layout_row = schema_state(&h, &schema_doc)
+        .layout_names
+        .iter()
+        .position(|name| name == "vanilla")
+        .unwrap();
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectLayout {
+            doc: schema_doc.clone(),
+            row: layout_row,
+        },
+    );
+    let spec2_row = schema_state(&h, &schema_doc)
+        .layout_rows
+        .iter()
+        .position(|meta| meta.field.as_deref() == Some("spec2") && meta.depth == 0)
+        .unwrap();
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectLayoutItem {
+            doc: schema_doc.clone(),
+            row: spec2_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::LayoutCell {
+            doc: schema_doc.clone(),
+            row: spec2_row,
+            col: crate::schema_doc::LAYOUT_COL_FIELD,
+            text: String::new(),
+        },
+    );
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.schema("items").unwrap();
+        let item = schema.layout("vanilla").unwrap().items.iter().find(|item| {
+            item.field.is_none() && matches!(item.encoding, eostudio_core::schema::Encoding::Char)
+        });
+        assert!(item.is_some(), "unbound spec2 became a raw/reserved item");
+        assert!(
+            schema_state(&h, &schema_doc)
+                .layout_rows
+                .iter()
+                .any(|meta| meta.raw && meta.reserved),
+            "unbound row is shown as reserved/raw"
+        );
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .layout("vanilla")
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| item.field.as_deref() == Some("spec2"))
+    );
+    let spec2_row = schema_state(&h, &schema_doc)
+        .layout_rows
+        .iter()
+        .position(|meta| meta.field.as_deref() == Some("spec2") && meta.depth == 0)
+        .unwrap();
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::LayoutCell {
+            doc: schema_doc.clone(),
+            row: spec2_row,
+            col: crate::schema_doc::LAYOUT_COL_FIELD,
+            text: "weight".into(),
+        },
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .layout("vanilla")
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| item.field.as_deref() == Some("weight"))
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    let spec2_row = schema_state(&h, &schema_doc)
+        .layout_rows
+        .iter()
+        .position(|meta| meta.field.as_deref() == Some("spec2") && meta.depth == 0)
+        .unwrap();
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectLayoutItem {
+            doc: schema_doc.clone(),
+            row: spec2_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::LayoutCell {
+            doc: schema_doc.clone(),
+            row: spec2_row,
+            col: crate::schema_doc::LAYOUT_COL_RESERVED,
+            text: "true".into(),
+        },
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .field("spec2")
+            .unwrap()
+            .reserved
+    );
+
+    // Layout header magic and header items.
+    tab(&mut h, &schema_doc, 3);
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::LayoutHeaderMagic {
+            doc: schema_doc.clone(),
+            text: "EIF".into(),
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .layout("vanilla")
+            .unwrap()
+            .header
+            .magic
+            .as_deref(),
+        Some("EIF")
+    );
+    let header_len = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .schema("items")
+        .unwrap()
+        .layout("vanilla")
+        .unwrap()
+        .header
+        .items
+        .len();
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::HeaderAdd {
+            doc: schema_doc.clone(),
+        },
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .schema("items")
+            .unwrap()
+            .layout("vanilla")
+            .unwrap()
+            .header
+            .items
+            .len(),
+        header_len + 1
+    );
+    let new_row = header_len;
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::HeaderCell {
+            doc: schema_doc.clone(),
+            row: new_row,
+            col: 0,
+            text: "version".into(),
+        },
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::HeaderCell {
+            doc: schema_doc.clone(),
+            row: new_row,
+            col: 1,
+            text: "byte".into(),
+        },
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::HeaderCell {
+            doc: schema_doc.clone(),
+            row: new_row,
+            col: 2,
+            text: "extra".into(),
+        },
+    );
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let item = &open
+            .project
+            .schema("items")
+            .unwrap()
+            .layout("vanilla")
+            .unwrap()
+            .header
+            .items[new_row];
+        assert_eq!(item.role, eostudio_core::schema::HeaderRole::Version);
+        assert_eq!(item.encoding, eostudio_core::schema::ScalarEncoding::Byte);
+        assert_eq!(item.name.as_deref(), Some("extra"));
+    }
+
+    // List default edited as TOML in the detail form; parse errors are shown.
+    let shops_doc = DocKey::Schema("shops".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(shops_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    tab(&mut h, &shops_doc, 0);
+    let trades_row = field_row(&h, &shops_doc, "trades");
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectField {
+            doc: shops_doc.clone(),
+            row: trades_row,
+        },
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldDetail {
+            doc: shops_doc.clone(),
+            key: crate::msg::SchemaDetailKey::Default,
+            text: "[{ item_id = 0, buy_price = 10, sell_price = 5, max_amount = 3 }]".into(),
+        },
+    );
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let field = open
+            .project
+            .schema("shops")
+            .unwrap()
+            .field("trades")
+            .unwrap();
+        let Some(eostudio_core::schema::DefaultValue::List(rows)) = &field.default else {
+            panic!("list default set: {:?}", field.default);
+        };
+        assert_eq!(rows.len(), 1);
+    }
+    let default_edit = schema_state(&h, &shops_doc).detail_edits[crate::schema_doc::DETAIL_DEFAULT];
+    let before_text = h.ui()[default_edit].text().to_owned();
+    assert!(
+        before_text.contains("item_id = 0"),
+        "full TOML default shown"
+    );
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldDetail {
+            doc: shops_doc.clone(),
+            key: crate::msg::SchemaDetailKey::Default,
+            text: "[".into(),
+        },
+    );
+    let status = h.app().status;
+    let message = h.ui()[status]
+        .text(crate::shell::status::MESSAGE)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        message.contains("Invalid value") && message.contains("TOML"),
+        "parse error shown: {message}"
+    );
+
+    // Restore a valid default so the status bar is clean for the screenshot.
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::FieldDetail {
+            doc: shops_doc.clone(),
+            key: crate::msg::SchemaDetailKey::Default,
+            text: "[]".into(),
+        },
+    );
+
+    // Screenshot: Layouts tab with header editor and spec2 selected/reserved.
+    h.send(Msg::Document(DocumentMsg::Activate(schema_doc.clone())));
+    let _ = h.render();
+    tab(&mut h, &schema_doc, 3);
+    let spec2_row = schema_state(&h, &schema_doc)
+        .layout_rows
+        .iter()
+        .position(|meta| meta.field.as_deref() == Some("spec2") && meta.depth == 0)
+        .unwrap();
+    send_schema(
+        &mut h,
+        crate::msg::SchemaMsg::SelectLayoutItem {
+            doc: schema_doc.clone(),
+            row: spec2_row,
+        },
+    );
+    save_app_screenshot(&mut h, "m5-f-layout-binding.png");
+    assert!(schema_state(&h, &schema_doc).selected_layout_item.is_some());
+}

@@ -24,7 +24,15 @@ validation errors carry the same file/line positions. The canonical writer is
 deterministic and drops TOML `#` comments; editing a project's schema file
 therefore rewrites it canonically without comments (the citation comments in
 the built-in presets and their `presets/legacy/` snapshots are the reference
-copy).
+copy). Schema commands are wrapped in `edit::Command::Schema` and share the
+project undo stack with record/map commands.
+
+The schema editor edits every documented schema part: top-level `description`,
+field types/bounds/roles/refs/applies/cases/defaults (scalar, list and struct
+defaults as TOML text), `reserved`, hints (`label`, `group`, `tab`, `help`,
+`order`, `unit`, `short_label`, `columns`, `labels`, `tooltip`, `widget`),
+groups, enums with flags and attributes, layout encodings and item bindings,
+and layout headers (magic and header items).
 
 ## File structure
 
@@ -383,7 +391,10 @@ A `[layouts.<format>]` table has:
 Every item in `items` has `encoding`. Ordinary items bind to a field with
 `field = "<field name>"` (which may be a normal or `reserved` field); a
 layout-only **length item** uses `length = "<name>"` instead and is never part
-of a record.
+of a record. An item with no `field` and a scalar or `fixed_string` encoding
+is a **reserved/raw item**: it occupies bytes in the record without a
+canonical field (decoding skips the bytes; encoding writes zero values, or the
+`pad` byte for `fixed_string`).
 
 | Item / `encoding` | Meaning / extra keys |
 |---|---|

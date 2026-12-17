@@ -159,8 +159,12 @@ fn potential_triples_for_fields<'a>(fields: &'a [Field]) -> Vec<FieldTriple<'a>>
     triples
 }
 
-/// Extracts the base schema integer bounds of a coordinate axis field.
-pub(crate) fn field_bounds(field: &Field) -> (i64, i64) {
+/// Extracts the effective integer bounds of a coordinate axis field for the
+/// record being edited (a matching `[[fields.cases]]` min/max wins).
+pub(crate) fn field_bounds(field: &Field, record: &Record) -> (i64, i64) {
+    if let Some(bounds) = field.presentation_for(record).int_bounds() {
+        return bounds;
+    }
     match &field.ty {
         FieldType::Int { min, max } => (*min, *max),
         _ => (i64::MIN, i64::MAX),
@@ -735,7 +739,10 @@ pub(crate) fn show_grid_context_menu(
         } else {
             String::new()
         };
-        let (x_bounds, y_bounds) = (field_bounds(triple.x), field_bounds(triple.y));
+        let (x_bounds, y_bounds) = (
+            field_bounds(triple.x, &row_record),
+            field_bounds(triple.y, &row_record),
+        );
         menu = menu
             .item(
                 MenuItem::new(format!("Pick on map\u{2026}{suffix}")).on_click(Msg::Editor(

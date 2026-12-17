@@ -562,6 +562,8 @@ pub struct RecordEditor {
     pub(crate) master_details: BTreeMap<FieldPath, MasterDetailUi>,
     /// Open generic fixed-reference-list modal, if any.
     pub(crate) ref_list_modal: Option<RefListModal>,
+    /// Project revision the references list was last built from.
+    pub(crate) references_revision: u64,
 }
 
 #[allow(dead_code)]
@@ -2382,8 +2384,8 @@ fn build_scalar_cell_with_path(
             FieldPathSource::Dynamic { list_path, .. } => Some(list_path.clone()),
             FieldPathSource::Fixed(_) => None,
         };
-        let x_bounds = coord_picker::field_bounds(&binding.x_field);
-        let y_bounds = coord_picker::field_bounds(&binding.y_field);
+        let x_bounds = coord_picker::field_bounds(&binding.x_field, condition_record);
+        let y_bounds = coord_picker::field_bounds(&binding.y_field, condition_record);
         let (pick, link) = coord_picker::build_coord_controls(
             ui,
             group,
@@ -3558,6 +3560,7 @@ pub fn build_record_editor(
         range_visible: BTreeMap::new(),
         master_details: BTreeMap::new(),
         ref_list_modal: None,
+        references_revision: project.revision(),
     };
     if let (Some(schema), Some(record)) = (schema_opt.clone(), record_opt) {
         {
@@ -5691,6 +5694,89 @@ pub(crate) fn build_references_list(
         group_headings,
         group_captions,
         row_kinds,
+    }
+}
+
+/// Rebuilds one editor's grouped Referenced-by list from the current project
+/// and reference index (live references, M5 F).
+pub fn refresh_references(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    project: &Project,
+    refs: &RefIndex,
+    thumbs: Option<&ThumbService>,
+) {
+    let table = editor.target.table.clone();
+    let key = editor.target.key.clone();
+    let old_widget = &editor.references;
+    for heading in &old_widget.group_headings {
+        ui.remove(*heading);
+    }
+    for link in &old_widget.links {
+        ui.remove(*link);
+    }
+    let widget = &mut editor.references;
+    widget.links.clear();
+    widget.captions.clear();
+    widget.icon_keys.clear();
+    widget.group_headings.clear();
+    widget.group_captions.clear();
+    widget.row_kinds.clear();
+    let specs = associations::reference_groups(project, refs, &table, &key);
+    let count: usize = specs.iter().map(|group| group.rows.len()).sum();
+    ui[widget.heading].set_caption(format!("Referenced by ({count})"));
+    ui[widget.scroll].set_visible(count > 0);
+    ui[widget.empty].set_visible(count == 0);
+    for spec in specs {
+        let group_caption = format!("{} ({})", spec.caption, spec.rows.len());
+        let group_heading = ui.add(
+            widget.scroll,
+            Label::new(group_caption.clone())
+                .bold(true)
+                .show_accel_char(false)
+                .bounds(4, 2, 232, 14),
+        );
+        widget
+            .row_kinds
+            .push(ReferenceListRow::Heading(widget.group_headings.len()));
+        widget.group_headings.push(group_heading);
+        widget.group_captions.push(group_caption);
+        for row in spec.rows {
+            let (image, icon_key) = associations::reference_row_icon(project, &row, thumbs);
+            let link = ui.add(
+                widget.scroll,
+                LinkLabel::new(row.caption.clone())
+                    .image(image)
+                    .hint(row.caption.clone())
+                    .bounds(4, 4, 10, 15)
+                    .on_click(Msg::Editor(EditorMsg::OpenSource { source: row.source })),
+            );
+            widget
+                .row_kinds
+                .push(ReferenceListRow::Link(widget.links.len()));
+            widget.links.push(link);
+            widget.captions.push(row.caption);
+            if let Some(key) = icon_key {
+                widget.icon_keys.push((link, key));
+            }
+        }
+    }
+    // Re-layout just the references panel in place. Re-running the whole
+    // editor layout for a background document would use its hidden tab pages'
+    // stale height budget and shrink the active tab's grids.
+    let panel_handle = editor.references.panel;
+    let group_handle = editor.header_layout.group;
+    if let (Some(panel_rect), Some(group_rect)) =
+        (ui.widget_rect(panel_handle), ui.widget_rect(group_handle))
+    {
+        layout_references_list(
+            ui,
+            &editor.references,
+            panel_rect.x - group_rect.x,
+            panel_rect.y - group_rect.y,
+            panel_rect.width,
+            panel_rect.height,
+        );
     }
 }
 

@@ -2094,14 +2094,13 @@ impl<'a> Validator<'a> {
             }
 
             let Some(field_name) = &raw.field else {
-                self.error(
-                    item_span.clone(),
-                    path,
-                    SchemaErrorKind::InvalidLayout {
-                        message: "layout item must bind to a field (only length and array element items omit it)"
-                            .to_owned(),
-                    },
-                );
+                if let Some(encoding) = self.validate_raw_layout_item(raw, &path) {
+                    items.push(LayoutItem {
+                        field: None,
+                        encoding,
+                        span: Some(item_span),
+                    });
+                }
                 continue;
             };
             let Some(field) = scope_fields
@@ -2187,6 +2186,120 @@ impl<'a> Validator<'a> {
                 },
             );
             None
+        }
+    }
+
+    fn validate_raw_layout_item(
+        &mut self,
+        raw: &RawLayoutItem,
+        item_path: &str,
+    ) -> Option<Encoding> {
+        if raw.prefix.is_some()
+            || raw.count.is_some()
+            || raw.pad_missing.is_some()
+            || !raw.items.is_empty()
+        {
+            self.error(
+                raw.encoding.span(),
+                format!("{item_path}.encoding"),
+                SchemaErrorKind::InvalidLayout {
+                    message: "an unbound reserved/raw layout item only takes a scalar or fixed_string encoding"
+                        .to_owned(),
+                },
+            );
+            return None;
+        }
+        let name = raw.encoding.get_ref().as_str();
+        match name {
+            "char" | "short" | "three" | "int" | "byte" => {
+                if raw.length.is_some() {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: format!("`{name}` encoding does not take a length"),
+                        },
+                    );
+                    return None;
+                }
+                let scalar = ScalarEncoding::parse(name)?;
+                if let Some(scale) = &raw.scale {
+                    let numerator = *scale.get_ref().numerator.get_ref();
+                    let denominator = *scale.get_ref().denominator.get_ref();
+                    if numerator <= 0 || denominator <= 0 {
+                        self.error(
+                            scale.span(),
+                            format!("{item_path}.scale"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "`scale` numerator and denominator must be positive"
+                                    .to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                    return Some(Encoding::Scaled {
+                        encoding: scalar,
+                        numerator,
+                        denominator,
+                    });
+                }
+                Some(match scalar {
+                    ScalarEncoding::Char => Encoding::Char,
+                    ScalarEncoding::Short => Encoding::Short,
+                    ScalarEncoding::Three => Encoding::Three,
+                    ScalarEncoding::Int => Encoding::Int,
+                    ScalarEncoding::Byte => Encoding::Byte,
+                })
+            }
+            "fixed_string" => {
+                if raw.scale.is_some() {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: "`scale` is only valid on a scalar integer encoding"
+                                .to_owned(),
+                        },
+                    );
+                    return None;
+                }
+                let Some(length) = &raw.length else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: "fixed_string requires a numeric `length`".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let RawLength::Fixed(length) = length.get_ref() else {
+                    self.error(
+                        length.span(),
+                        format!("{item_path}.length"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: "fixed_string `length` must be a number".to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                Some(Encoding::FixedString {
+                    length: *length,
+                    pad: raw.pad.as_ref().map(|pad| *pad.get_ref()).unwrap_or(0),
+                })
+            }
+            other => {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{item_path}.encoding"),
+                    SchemaErrorKind::InvalidLayout {
+                        message: format!(
+                            "unbound layout item must use a scalar or fixed_string encoding, not `{other}`"
+                        ),
+                    },
+                );
+                None
+            }
         }
     }
 

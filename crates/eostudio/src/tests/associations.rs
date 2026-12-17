@@ -953,3 +953,218 @@ fn m5_d_class_curve_900_screenshot() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m5-d-class-curve-900.png");
 }
+
+#[test]
+fn m5_f_references_refresh_after_edit_in_another_document() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping m5_f_references_refresh_after_edit_in_another_document: test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping m5_f_references_refresh_after_edit_in_another_document: client data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("m5-f-references");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let refs = RefIndex::build(&project);
+
+    // Pick an item referenced by a normal record field (shop trade or similar)
+    // and another item to repoint that reference at.
+    let mut picked = None;
+    for item_key in m47_v1_sorted_keys(&project, "items") {
+        if refs.count_refs_to("items", &item_key) < 4 {
+            continue;
+        }
+        for site in refs.refs_to("items", &item_key) {
+            let Source::Record { table, key } = &site.source else {
+                continue;
+            };
+            if table == "items" {
+                continue;
+            }
+            let Some(schema) = project.schema(table) else {
+                continue;
+            };
+            if schema.attach_to.is_some() {
+                continue;
+            }
+            let target = RecordRef::new(table.clone(), key.clone());
+            let Ok(old) = edit::value_at(&project, &target, &site.path) else {
+                continue;
+            };
+            if !matches!(old, Value::Ref(RefValue::Key(_))) {
+                continue;
+            }
+            let Some(other_item) = m47_v1_sorted_keys(&project, "items")
+                .into_iter()
+                .find(|candidate| candidate != &item_key)
+            else {
+                continue;
+            };
+            picked = Some((item_key.clone(), target, site.path.clone(), old, other_item));
+            break;
+        }
+        if picked.is_some() {
+            break;
+        }
+    }
+    let (item_key, source_target, source_path, old_value, other_item) =
+        picked.expect("a record field references an item");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    w2_scroll_top(&mut h, &item_doc);
+    let _ = h.render();
+    let before_count = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .refs
+        .count_refs_to("items", &item_key);
+    let before_captions = w2_editor(&h, &item_doc).references.captions.clone();
+    assert!(!before_captions.is_empty());
+    let source_doc = DocKey::Record {
+        table: source_target.table.clone(),
+        key: source_target.key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+
+    // Edit the referencing record in another document.
+    let command = Command::SetValue {
+        target: source_target.clone(),
+        path: source_path.clone(),
+        old: old_value.clone(),
+        new: Value::Ref(RefValue::Key(other_item.clone())),
+    };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: source_doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let after_count = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .refs
+        .count_refs_to("items", &item_key);
+    assert_eq!(after_count, before_count - 1, "reference index updated");
+    let editor = w2_editor(&h, &item_doc);
+    let after_captions = editor.references.captions.clone();
+    assert_ne!(
+        after_captions, before_captions,
+        "open item editor references list refreshed live"
+    );
+    assert_eq!(
+        h.ui()[editor.references.heading].caption(),
+        format!("Referenced by ({after_count})"),
+        "references heading count updated"
+    );
+    let expected: Vec<String> = {
+        let open = h.app().open.as_ref().unwrap();
+        reference_groups(&open.project, &open.refs, "items", &item_key)
+            .into_iter()
+            .flat_map(|group| group.rows.into_iter().map(|row| row.caption))
+            .collect()
+    };
+    assert_eq!(
+        after_captions, expected,
+        "references rows match the new index"
+    );
+
+    // Show the refreshed list in the item document for the screenshot.
+    h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let _ = h.render();
+    let heading = w2_editor(&h, &item_doc).references.heading;
+    assert!(
+        h.ui()[heading].caption().starts_with("Referenced by ("),
+        "references panel still lists remaining references"
+    );
+    save_app_screenshot(&mut h, "m5-f-references.png");
+
+    // Undo the edit in the source document; the item's references come back.
+    h.send(Msg::Document(DocumentMsg::Activate(source_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .refs
+            .count_refs_to("items", &item_key),
+        before_count,
+        "undo restores the reference"
+    );
+    assert_eq!(
+        w2_editor(&h, &item_doc).references.captions,
+        before_captions,
+        "undo refreshes the references list too"
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_reference_list_refresh_real_project() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_reference_list_refresh_real_project: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_reference_list_refresh_real_project: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("m5-f-ref-perf");
+    let project_dir = temp.path.join("project");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let refs = RefIndex::build(&project);
+    let targets: Vec<(String, Key)> = m47_v1_sorted_keys(&project, "items")
+        .into_iter()
+        .filter(|key| !refs.refs_to("items", key).is_empty())
+        .take(12)
+        .map(|key| ("items".to_owned(), key))
+        .collect();
+    assert!(!targets.is_empty(), "referenced items in test data");
+    let iterations = 50usize;
+    let start = Instant::now();
+    let mut total_rows = 0usize;
+    for _ in 0..iterations {
+        for (table, key) in &targets {
+            let groups = reference_groups(&project, &refs, table, key);
+            total_rows += groups.iter().map(|group| group.rows.len()).sum::<usize>();
+        }
+    }
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let per_refresh = elapsed_ms / (iterations * targets.len()) as f64;
+    eprintln!(
+        "perf references list rebuild: {per_refresh:.4} ms per open editor ({total_rows} rows total)"
+    );
+    perf_budget(
+        "reference list rebuild per open record editor",
+        per_refresh,
+        5.0,
+        false,
+    );
+}
