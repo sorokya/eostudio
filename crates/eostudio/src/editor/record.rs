@@ -3378,7 +3378,6 @@ fn build_master_detail_page(
             continue;
         }
         if let Some((slots, table)) = fixed_ref_list(item_field) {
-            let selected_for_button = selected.clone();
             let path_for_button = list_path.clone();
             let field_name = item_field.name.clone();
             let count = ref_list_count_at(&initial_row, &field_name);
@@ -3397,7 +3396,8 @@ fn build_master_detail_page(
                         doc: doc_key.clone(),
                         list_path: path_for_button,
                         field_name,
-                        row: row_now(&selected_for_button),
+                        // Resolved when clicked so the dialog edits the selected row.
+                        row: usize::MAX,
                     })),
             );
             let _ = table;
@@ -7943,6 +7943,24 @@ fn ref_list_count(row: &Value, field: &str) -> usize {
         .count()
 }
 
+/// Numeric id shown by the fixed reference-list dialog for one stored slot.
+/// Presets keep element reference ids as numbers, but resolved keys and
+/// dangling ids from older or custom schemas are accepted too.
+fn ref_list_value_id(project: &Project, table: &str, value: &Value) -> i64 {
+    match value {
+        Value::Int(number) => *number,
+        Value::Ref(RefValue::Key(key)) => project
+            .lock
+            .table(table)
+            .and_then(|lock| lock.id_of(key))
+            .map(i64::from)
+            .unwrap_or(0),
+        Value::Ref(RefValue::Dangling(id)) => i64::from(*id),
+        Value::Ref(RefValue::None) => 0,
+        _ => 0,
+    }
+}
+
 fn ref_list_count_at(record: &Record, field: &str) -> usize {
     let Some(Value::List(items)) = record.get(field) else {
         return 0;
@@ -8167,11 +8185,7 @@ pub(crate) fn open_ref_list_modal(
     let mut draft = vec![0i64; slots];
     if let Ok(Value::List(values)) = edit::value_at(project, &target, &path) {
         for (slot, value) in values.iter().take(slots).enumerate() {
-            draft[slot] = match value {
-                Value::Int(number) => *number,
-                Value::Ref(RefValue::Dangling(id)) => i64::from(*id),
-                _ => 0,
-            };
+            draft[slot] = ref_list_value_id(project, &table, value);
         }
     }
     let entries = ref_list_options(project, &table);
@@ -8670,6 +8684,67 @@ mod tests {
             dangling.error,
             "dangling reference cells use the error colour"
         );
+    }
+
+    #[test]
+    fn fixed_ref_list_preset_schema_and_stored_ids_round_trip() {
+        for preset in ["0.0.28", "0.3.x"] {
+            let mut project = Project::from_preset(preset, "Preset", preset).expect("preset");
+            let schema = project.schema("skill_masters").expect("skill_masters").clone();
+            let skills = schema.field("skills").expect("skills");
+            let FieldType::List { item, .. } = &skills.ty else {
+                panic!("{preset}: skills is a list");
+            };
+            let FieldType::Struct(fields) = item.as_ref() else {
+                panic!("{preset}: skills items are structs");
+            };
+            let requirements = fields
+                .iter()
+                .find(|field| field.name == "skill_requirements")
+                .expect("skill_requirements field");
+            assert_eq!(
+                fixed_ref_list(requirements),
+                Some((4, "spells".to_owned())),
+                "{preset}: skills store four required spell ids"
+            );
+            let spell_keys: Vec<Key> = ["heal", "ward", "fire", "ice"]
+                .iter()
+                .map(|name| key(name))
+                .collect();
+            project.lock.assign("spells", &spell_keys);
+            for (index, name) in ["Heal", "Ward", "Fire", "Ice"].iter().enumerate() {
+                let record = named_record(&project, "spells", name);
+                project.insert_record("spells", spell_keys[index].clone(), record);
+            }
+            assert_eq!(
+                ref_list_value_id(&project, "spells", &Value::Int(2)),
+                2,
+                "{preset}: numeric required spell id"
+            );
+            assert_eq!(
+                ref_list_value_id(
+                    &project,
+                    "spells",
+                    &Value::Ref(RefValue::Key(spell_keys[1].clone()))
+                ),
+                2,
+                "{preset}: resolved key maps to its locked spell id"
+            );
+            assert_eq!(
+                ref_list_value_id(&project, "spells", &Value::Ref(RefValue::Dangling(9))),
+                9,
+                "{preset}: dangling required spell id is preserved"
+            );
+            assert_eq!(
+                ref_list_value_id(&project, "spells", &Value::Ref(RefValue::None)),
+                0,
+                "{preset}: empty required spell slot"
+            );
+            let options = ref_list_options(&project, "spells");
+            assert_eq!(options.len(), 5, "{preset}: none plus four spells");
+            assert_eq!(options[2].id, 2);
+            assert_eq!(options[2].name, "Ward");
+        }
     }
 
     #[test]

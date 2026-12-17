@@ -34,6 +34,8 @@ Fields/Groups/Enums/File Layouts/Sample Record, graphics browser, client strings
 | 17 | polish | Record editor layout | Scalar columns were forced to 1 below 900 px, wasting width in side-by-side groups. | Each section fits up to 3 columns based on its own width. |
 | 18 | polish | Preset help text | Help text contained internal jargon (`the schema's combat flag`, `Class id`). | Reworded to plain user language in both presets (`project's NPC type rules`, `Class`). |
 
+| 19 | bug | Skill master editor, Required spells… | The report dialog was built with the row selected when the document opened, not the row selected when the button was clicked, so choosing a later skill always opened row 1's (usually empty) required spells. The dialog also only understood numeric slots, not resolved/dangling spell references. Fixed by resolving the selected row when clicking, loading existing slots with their spell names and icons, letting each slot be picked/cleared, and writing all changed slots as one undoable command; covered for both 0.0.28 and 0.3.x presets. Regression: `fb4_required_spells_modal_shows_existing_slots_with_names_and_icons` and `fixed_ref_list_preset_schema_and_stored_ids_round_trip`. |
+
 ## Follow-ups (other areas)
 
 - Shell: document header strips still contain technical wording (`encoding plain`, `trailing
