@@ -669,6 +669,45 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
     let suffix = app.suffix.clone();
     let h = &mut app.h;
 
+    // Map Properties: fill tile thumbnail/browse and the ground tile picker.
+    let town_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let _town_doc = m47_v1_open_map(h, &town_key);
+    w2_settle_thumbs(h);
+    let _ = h.render();
+    if let Some(panel) = h.app().properties_dock.as_ref().map(|dock| dock.panel) {
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let _ = h.render();
+        ux_fix2_shot(h, &format!("map-properties-{suffix}"));
+        let fill_button = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .and_then(|dock| {
+                dock.widgets.iter().find_map(|widget| match widget {
+                    crate::map_edit::properties::HeaderWidget::Graphic {
+                        field, button, ..
+                    } if field == "fill_tile" => Some(*button),
+                    _ => None,
+                })
+            });
+        if let Some(button) = fill_button {
+            h.click_widget(button);
+            let _ = h.render();
+            let _ = h.render();
+            if h.app().gfx_picker.is_some() {
+                ux_fix2_shot(h, &format!("fill-picker-{suffix}"));
+                h.send(Msg::Gfx(crate::msg::GfxMsg::PickerResult(
+                    ModalResult::Cancel,
+                )));
+                let _ = h.render();
+            }
+        }
+    }
+
     // Quest state graph: Ayla's Quest (branches) at both sizes.
     if let Some(key) = ux_fix2_find_quest(&project, "Ayla's Quest") {
         let doc = DocKey::Quest(key);
@@ -771,6 +810,189 @@ fn ux_fix2_review_screenshots() {
 }
 
 
+fn ux_fix2_fill_value(project: &Project, key: &Key) -> i64 {
+    match eostudio_core::edit::map_header_value_at(project, key, &FieldPath::new("fill_tile")) {
+        Ok(Value::Int(value)) => value,
+        _ => 0,
+    }
+}
+
+#[test]
+fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
+    let Some(mut app) = ux_open_width(1024, 768, "filltile") else {
+        eprintln!("skipping ux_fix2_fill_tile test: test data is missing");
+        return;
+    };
+    let project = app.project.clone();
+    let h = &mut app.h;
+    let town_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let _town_doc = m47_v1_open_map(h, &town_key);
+    w2_settle_thumbs(h);
+    let _ = h.render();
+    let props_panel = h
+        .app()
+        .properties_dock
+        .as_ref()
+        .map(|dock| dock.panel)
+        .expect("Map Properties dock");
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+
+    let schema = project.map_schema().expect("maps schema").clone();
+    let fill_info = crate::map_edit::properties::graphic_header_field(&schema, "fill_tile")
+        .expect("fill tile is a graphic header field");
+    assert_eq!(fill_info.file, "gfx003");
+    assert_eq!(fill_info.resource_offset, 100);
+    assert_eq!(fill_info.layer_key.as_deref(), Some("ground"));
+    let old = ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key);
+    assert!(old > 0, "the town map has a fill tile: {old}");
+    let (spin, button, browse) = h
+        .app()
+        .properties_dock
+        .as_ref()
+        .and_then(|dock| {
+            dock.widgets.iter().find_map(|widget| match widget {
+                crate::map_edit::properties::HeaderWidget::Graphic {
+                    field,
+                    spin,
+                    button,
+                    browse,
+                    ..
+                } if field == "fill_tile" => Some((*spin, *button, *browse)),
+                _ => None,
+            })
+        })
+        .expect("fill tile graphic widget");
+    assert_eq!(h.ui()[spin].get_value() as i64, old);
+    assert_eq!(h.ui()[button].caption(), "");
+    assert!(
+        h.ui()[button].hint_text().contains("Map Tiles graphic"),
+        "thumbnail button describes the graphic library: {}",
+        h.ui()[button].hint_text()
+    );
+    assert!(
+        h.ui()[browse].hint_text().contains("Graphics Browser"),
+        "browse button opens the Graphics Browser"
+    );
+
+    // Thumbnail button opens the ground tile palette picker, not raw ids.
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    let palette = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.iter().find(|layer| layer.key == "ground"))
+        .map(|layer| {
+            crate::map_edit::palette::graphic_palette_graphics(&project, layer)
+                .into_iter()
+                .filter_map(|value| u32::try_from(value).ok())
+                .collect::<Vec<_>>()
+        })
+        .expect("ground layer palette");
+    let (entries, list) = {
+        let picker = h.app().gfx_picker.as_ref().expect("picker open");
+        assert_eq!(picker.doc, DocKey::Map(town_key.clone()));
+        assert_eq!(picker.path, FieldPath::new("fill_tile"));
+        (
+            picker.entry_files().into_iter().map(|(value, _, _)| value).collect::<Vec<_>>(),
+            picker.list,
+        )
+    };
+    assert_eq!(
+        entries, palette,
+        "the picker lists the ground tile palette stored graphic values"
+    );
+    let old_row = entries
+        .iter()
+        .position(|value| i64::from(*value) == old)
+        .expect("current fill tile in the palette");
+    assert_eq!(
+        h.ui()[list].selection(),
+        Some(old_row),
+        "the picker highlights the current fill tile"
+    );
+    let target_row = entries
+        .iter()
+        .position(|value| i64::from(*value) != old)
+        .expect("another ground tile");
+    let target = i64::from(entries[target_row]);
+    h.send(Msg::Gfx(crate::msg::GfxMsg::PickerSelect(target_row)));
+    let _ = h.render();
+    h.send(Msg::Gfx(crate::msg::GfxMsg::PickerResult(ModalResult::Ok)));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(h.app().gfx_picker.is_none(), "OK closes the picker");
+    assert_eq!(
+        ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
+        target,
+        "choosing a tile stores its ground graphic value"
+    );
+    assert_eq!(h.ui()[spin].get_value() as i64, target);
+    assert_eq!(h.ui()[button].caption(), "");
+
+    // Undo/redo keep the thumbnail widget and map header in sync.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
+        old
+    );
+    assert_eq!(h.ui()[spin].get_value() as i64, old);
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        ux_fix2_fill_value(&h.app().open.as_ref().expect("open").project, &town_key),
+        target
+    );
+    assert_eq!(h.ui()[spin].get_value() as i64, target);
+
+    // Clearing to 0 shows the empty-graphic tooltip; undo restores it.
+    h.send(Msg::Map(MapMsg::HeaderEdit {
+        doc: DocKey::Map(town_key.clone()),
+        path: FieldPath::new("fill_tile"),
+        value: Value::Int(0),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(h.ui()[spin].get_value(), 0);
+    assert!(
+        h.ui()[button].hint_text().contains("No graphic chosen"),
+        "an empty fill tile shows the no-graphic hint: {}",
+        h.ui()[button].hint_text()
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(h.ui()[spin].get_value() as i64, target);
+
+    // Browse opens the Graphics Browser on the stored tile's resource id.
+    h.click_widget(browse);
+    let _ = h.render();
+    let gfx_doc = DocKey::Gfx("gfx003".to_owned());
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == gfx_doc)
+        .and_then(|document| document.gfx.as_ref())
+        .expect("Graphics Browser opened for gfx003");
+    let selected = document
+        .selected
+        .and_then(|index| document.entries.get(index))
+        .expect("selected tile entry");
+    assert_eq!(
+        i64::from(selected.id),
+        target + i64::from(fill_info.resource_offset),
+        "browser selects the fill tile's resource id (graphic + offset)"
+    );
+}
 
 #[test]
 fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {

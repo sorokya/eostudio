@@ -424,18 +424,146 @@ pub fn open_picker(
     if entries.is_empty() {
         return None;
     }
-    let title = match library_files.as_slice() {
-        [file] => format!("Choose {}", project.gfx_display_name(file)),
-        [first, ..] => {
-            let name = project.gfx_display_name(first);
-            let label = name
-                .strip_prefix("Male ")
-                .or_else(|| name.strip_prefix("Female "))
-                .unwrap_or(&name)
-                .to_owned();
-            format!("Choose {label} graphic")
+    build_picker_dialog(
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        path,
+        entries,
+        library_files,
+        current_value,
+        None,
+    )
+}
+
+/// Opens the smart picker for a map header graphic number (for example the
+/// ground layer's fill tile), listing the layer's tile palette with stored
+/// graphic values instead of raw resource ids.
+#[allow(clippy::too_many_arguments)]
+pub fn open_map_header_picker(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    thumbs: Option<&ThumbService>,
+    map_usage: &mut MapUsageCache,
+    doc: DocKey,
+    path: FieldPath,
+    field: &crate::map_edit::properties::GraphicHeaderField,
+) -> Option<GfxPicker> {
+    let DocKey::Map(map_key) = &doc else {
+        return None;
+    };
+    let current_value = edit::map_header_value_at(project, map_key, &path)
+        .ok()
+        .and_then(|value| match value {
+            Value::Int(raw) => u32::try_from(raw).ok(),
+            _ => None,
+        });
+    let schema = project.map_schema()?;
+    let layer = field.layer_key.as_deref().and_then(|key| {
+        schema
+            .map
+            .as_ref()?
+            .graphic_layers
+            .iter()
+            .find(|layer| layer.key == key)
+    });
+    let file = field.file.clone();
+    let usage_map = gfx_doc::usage_map(project, &file, map_usage);
+    let mut entries: Vec<PickerEntry> = Vec::new();
+    if let Some(layer) = layer {
+        let ids = project.gfx_ids(&file);
+        let groups = gfx_lib::group_entries(&file, &ids);
+        for graphic in crate::map_edit::palette::graphic_palette_graphics(project, layer) {
+            let Some(resource) = i64::from(graphic)
+                .checked_add(i64::from(layer.resource_offset))
+                .and_then(|resource| u32::try_from(resource).ok())
+            else {
+                continue;
+            };
+            let Some(entry) = groups.iter().find(|entry| {
+                entry.resources.contains(&resource)
+                    || entry.primary_resource(&file) == Some(resource)
+            }) else {
+                continue;
+            };
+            entries.push(PickerEntry {
+                value: u32::try_from(graphic).unwrap_or(0),
+                file: file.clone(),
+                resources: entry.resources.clone(),
+                pair: None,
+                usage: usage_map.get(&resource).cloned().unwrap_or_default(),
+            });
         }
-        [] => "Choose graphic".to_owned(),
+    } else {
+        let ids = project.gfx_ids(&file);
+        for entry in gfx_lib::group_entries(&file, &ids) {
+            entries.push(PickerEntry {
+                value: entry.id,
+                file: file.clone(),
+                resources: entry.resources,
+                pair: None,
+                usage: usage_map.get(&entry.id).cloned().unwrap_or_default(),
+            });
+        }
+    }
+    entries.sort_by_key(|entry| entry.value);
+    if entries.is_empty() {
+        return None;
+    }
+    let title = if field.layer_key.is_some() {
+        format!("Choose {} Tile", field.layer_label)
+    } else {
+        format!("Choose {}", project.gfx_display_name(&file))
+    };
+    build_picker_dialog(
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        path,
+        entries,
+        vec![file],
+        current_value,
+        Some(title),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_picker_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    thumbs: Option<&ThumbService>,
+    doc: DocKey,
+    path: FieldPath,
+    entries: Vec<PickerEntry>,
+    library_files: Vec<String>,
+    current_value: Option<u32>,
+    title: Option<String>,
+) -> Option<GfxPicker> {
+    let title = match title {
+        Some(title) => title,
+        None => match library_files.as_slice() {
+            [file] => format!("Choose {}", project.gfx_display_name(file)),
+            [first, ..] => {
+                let name = project.gfx_display_name(first);
+                let label = name
+                    .strip_prefix("Male ")
+                    .or_else(|| name.strip_prefix("Female "))
+                    .unwrap_or(&name)
+                    .to_owned();
+                format!("Choose {label} graphic")
+            }
+            [] => "Choose graphic".to_owned(),
+        },
     };
     let names: HashMap<String, String> = library_files
         .iter()
@@ -766,13 +894,23 @@ impl App {
         let Some(value) = picker.selected_value() else {
             return;
         };
-        self.apply_new_value(
-            ui,
-            &picker.doc,
-            picker.path.clone(),
-            Value::Int(i64::from(value)),
-            false,
-        );
+        if matches!(picker.doc, DocKey::Map(_)) {
+            self.map_header_edit(
+                ui,
+                &picker.doc,
+                picker.path.clone(),
+                Value::Int(i64::from(value)),
+                false,
+            );
+        } else {
+            self.apply_new_value(
+                ui,
+                &picker.doc,
+                picker.path.clone(),
+                Value::Int(i64::from(value)),
+                false,
+            );
+        }
     }
 
     fn open_gfx_picker(&mut self, ui: &mut Ui<Msg>, doc: DocKey, path: FieldPath) {
@@ -783,31 +921,53 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(target) = self
-            .documents
-            .iter()
-            .find(|document| document.key == doc)
-            .and_then(|document| document.editor.as_ref())
-            .map(|editor| editor.target.clone())
-        else {
-            return;
+        let picker = if let DocKey::Map(_) = &doc {
+            let Some(schema) = open.project.map_schema() else {
+                return;
+            };
+            let Some(field) = crate::map_edit::properties::graphic_header_field(schema, path.as_str())
+            else {
+                status::set_message(ui, self.status, "This field has no graphics library role");
+                return;
+            };
+            open_map_header_picker(
+                ui,
+                self.form,
+                &open.project,
+                self.bitmaps.as_ref(),
+                self.ref_ui.service(),
+                &mut self.gfx_usage_cache,
+                doc,
+                path,
+                &field,
+            )
+        } else {
+            let Some(target) = self
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .map(|editor| editor.target.clone())
+            else {
+                return;
+            };
+            let Some(role) = edit_role(&open.project, &target, &path) else {
+                status::set_message(ui, self.status, "This field has no graphics library role");
+                return;
+            };
+            open_picker(
+                ui,
+                self.form,
+                &open.project,
+                self.bitmaps.as_ref(),
+                self.ref_ui.service(),
+                &mut self.gfx_usage_cache,
+                doc,
+                path,
+                &target,
+                role,
+            )
         };
-        let Some(role) = edit_role(&open.project, &target, &path) else {
-            status::set_message(ui, self.status, "This field has no graphics library role");
-            return;
-        };
-        let picker = open_picker(
-            ui,
-            self.form,
-            &open.project,
-            self.bitmaps.as_ref(),
-            self.ref_ui.service(),
-            &mut self.gfx_usage_cache,
-            doc,
-            path,
-            &target,
-            role,
-        );
         match picker {
             Some(picker) => self.gfx_picker = Some(picker),
             None => {
@@ -860,6 +1020,31 @@ impl App {
             return;
         };
         let project = &open.project;
+        if let DocKey::Map(map_key) = doc {
+            let Some(schema) = project.map_schema() else {
+                return;
+            };
+            let Some(field) = crate::map_edit::properties::graphic_header_field(schema, path.as_str())
+            else {
+                status::set_message(ui, self.status, "This field has no graphics library role");
+                return;
+            };
+            let stored = match edit::map_header_value_at(project, map_key, path) {
+                Ok(Value::Int(value)) => value,
+                _ => 0,
+            };
+            let entry = if stored >= 1 {
+                i64::from(field.resource_offset)
+                    .checked_add(stored)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let file = field.file;
+            self.open_gfx_entry(ui, &file, entry);
+            return;
+        }
         let Some(target) = self
             .documents
             .iter()
