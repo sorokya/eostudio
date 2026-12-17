@@ -1679,18 +1679,24 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         return;
     };
     let doc = open_quest(&mut h, &key);
-    let (title_edit, notes_edit, dialect_label) = {
+    let (title_edit, notes_edit, title_label, dialect_label) = {
         let quest = quest_doc_state(&h, &doc);
-        (quest.title_edit, quest.notes_edit, quest.dialect_label)
+        (
+            quest.title_edit,
+            quest.notes_edit,
+            quest.title_label,
+            quest.dialect_label,
+        )
     };
     assert_eq!(
         h.ui()[title_edit].text(),
         "Final Tour",
         "the Title box shows the source questname when no override is set"
     );
+    assert_eq!(h.ui()[title_label].caption(), "Final Tour (ux_final_tour)");
     assert_eq!(
         h.ui()[dialect_label].caption(),
-        "Final Tour (ux_final_tour) · Original (.oqf)"
+        "Original quest format (.oqf)"
     );
     assert_eq!(h.ui()[notes_edit].text(), "");
     assert!(
@@ -1711,10 +1717,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         text: "Harbor Tour".to_owned(),
     }));
     let _ = h.render();
-    assert_eq!(
-        h.ui()[dialect_label].caption(),
-        "Harbor Tour (ux_final_tour) · Original (.oqf)"
-    );
+    assert_eq!(h.ui()[title_label].caption(), "Harbor Tour (ux_final_tour)");
     assert_eq!(
         h.app()
             .open
