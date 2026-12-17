@@ -1000,26 +1000,6 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     string_rows.sort_by(|left, right| left.0.cmp(&right.0));
     help_rows.sort_by(|left, right| left.0.cmp(&right.0));
 
-    let mut client_rows: Vec<(String, Row)> = project
-        .passthrough
-        .keys()
-        .filter_map(|relative| {
-            let client_relative = relative.strip_prefix("client/")?;
-            Some((
-                relative.clone(),
-                Row {
-                    node_key: format!("clientfile:{relative}"),
-                    caption: client_relative.to_owned(),
-                    lower_name: format!("{client_relative} {relative}").to_lowercase(),
-                    lower_key: relative.to_lowercase(),
-                    id_text: None,
-                    thumb: None,
-                },
-            ))
-        })
-        .collect();
-    client_rows.sort_by(|left, right| left.0.cmp(&right.0));
-
     let mut schema_rows: Vec<(String, Row)> = project
         .schema_files
         .keys()
@@ -1076,12 +1056,6 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 title: "Help Pages",
                 icon_table: "",
                 rows: help_rows.into_iter().map(|(_, row)| row).collect(),
-            },
-            Section {
-                id: "clientfiles",
-                title: "Client Files",
-                icon_table: "",
-                rows: client_rows.into_iter().map(|(_, row)| row).collect(),
             },
             Section {
                 id: "schemas",
@@ -1141,8 +1115,6 @@ fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
         .or_else(|| node_key.strip_prefix("help:"))
     {
         Some(DocKey::Text(rest.to_owned()))
-    } else if let Some(rest) = node_key.strip_prefix("clientfile:") {
-        Some(DocKey::Text(format!("passthrough/{rest}")))
     } else {
         node_key
             .strip_prefix("gfx:")
@@ -1163,8 +1135,6 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
         Some(relative)
     } else if let Some(table) = node_key.strip_prefix("schema:") {
         Some(table)
-    } else if let Some(relative) = node_key.strip_prefix("clientfile:") {
-        Some(relative)
     } else {
         node_key.strip_prefix("help:")
     }
@@ -2103,12 +2073,7 @@ mod tests {
             doc_key_for_node("help:help/index.txt"),
             Some(DocKey::Text("help/index.txt".to_owned()))
         );
-        assert_eq!(
-            doc_key_for_node("clientfile:client/config/setup.ini"),
-            Some(DocKey::Text(
-                "passthrough/client/config/setup.ini".to_owned()
-            ))
-        );
+        assert_eq!(doc_key_for_node("clientfile:client/config/setup.ini"), None);
         assert_eq!(doc_key_for_node("formulas"), Some(DocKey::Formulas));
     }
 

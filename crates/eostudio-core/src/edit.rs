@@ -109,8 +109,9 @@ pub enum Command {
         before: Option<GfxSnapshot>,
         after: Option<GfxSnapshot>,
     },
-    /// Create, edit or delete one client text/data file under `client/` or
-    /// `passthrough/` (path relative to the project root; `None` = absent).
+    /// Create, edit or delete one client data file under `client/` (path
+    /// relative to the project root; `None` = absent). Passthrough files are
+    /// kept verbatim and are not edited in the studio.
     SetClientFile {
         path: String,
         before: Option<Vec<u8>>,
@@ -356,13 +357,12 @@ impl Command {
             Self::SetGfxName { .. } => Ok(()),
             Self::SetGfxBitmap { .. } => Ok(()),
             Self::SetClientFile { path, .. } => {
-                if client_file_target(path).is_some() {
+                if client_file_relative(path).is_some() {
                     Ok(())
                 } else {
                     Err(EditError::InvalidValue {
                         path: path.clone(),
-                        reason: "client file paths must be under `client/` or `passthrough/`"
-                            .to_owned(),
+                        reason: "client file paths must be under `client/`".to_owned(),
                     })
                 }
             }
@@ -654,21 +654,12 @@ fn set_gfx_snapshot(project: &mut Project, file: &str, id: u32, snapshot: Option
     }
 }
 
-/// Splits a project-root-relative client file path into its project store kind
-/// and in-store key. `client/*` addresses canonical client files,
-/// `passthrough/*` extra client files kept verbatim.
-fn client_file_target(path: &str) -> Option<(bool, &str)> {
-    if let Some(relative) = path.strip_prefix("client/")
-        && !relative.is_empty()
-    {
-        return Some((true, relative));
-    }
-    if let Some(relative) = path.strip_prefix("passthrough/")
-        && !relative.is_empty()
-    {
-        return Some((false, relative));
-    }
-    None
+/// Splits a project-root-relative client file path into its in-store key.
+/// Only canonical `client/*` files are editable; `passthrough/*` files are
+/// kept verbatim and are not edited in the studio.
+fn client_file_relative(path: &str) -> Option<&str> {
+    let relative = path.strip_prefix("client/")?;
+    (!relative.is_empty()).then_some(relative)
 }
 
 fn set_client_file_bytes(
@@ -676,25 +667,16 @@ fn set_client_file_bytes(
     path: &str,
     bytes: Option<&[u8]>,
 ) -> Result<(), EditError> {
-    let Some((canonical, relative)) = client_file_target(path) else {
+    let Some(relative) = client_file_relative(path) else {
         return Err(EditError::InvalidValue {
             path: path.to_owned(),
-            reason: "client file paths must be under `client/` or `passthrough/`".to_owned(),
+            reason: "client file paths must be under `client/`".to_owned(),
         });
     };
-    if canonical {
-        match bytes {
-            Some(bytes) => project.insert_client_file(relative.to_owned(), bytes.to_vec()),
-            None => {
-                project.remove_client_file(relative);
-            }
-        }
-    } else {
-        match bytes {
-            Some(bytes) => project.insert_passthrough(relative.to_owned(), bytes.to_vec()),
-            None => {
-                project.remove_passthrough(relative);
-            }
+    match bytes {
+        Some(bytes) => project.insert_client_file(relative.to_owned(), bytes.to_vec()),
+        None => {
+            project.remove_client_file(relative);
         }
     }
     Ok(())
@@ -4172,7 +4154,7 @@ mod tests {
         let mut stack = UndoStack::new();
         let saved = stack.save_point();
 
-        // Create a canonical client file and a passthrough text file.
+        // Create a canonical client file.
         let create = Command::SetClientFile {
             path: "client/help/demo.txt".to_owned(),
             before: None,
@@ -4186,22 +4168,6 @@ mod tests {
             Some(&b"<title>Demo\n"[..])
         );
         stack.push(create.clone(), false);
-
-        let pass = Command::SetClientFile {
-            path: "passthrough/client/config/setup.ini".to_owned(),
-            before: None,
-            after: Some(b"Host=localhost\r\n".to_vec()),
-        };
-        pass.validate(&project).unwrap();
-        pass.apply(&mut project, &mut refs).unwrap();
-        assert_eq!(
-            project
-                .passthrough
-                .get("client/config/setup.ini")
-                .map(Vec::as_slice),
-            Some(&b"Host=localhost\r\n"[..])
-        );
-        stack.push(pass.clone(), false);
 
         // Two edits to the same client file coalesce into one typing step.
         let edit1 = Command::SetClientFile {
@@ -4219,17 +4185,14 @@ mod tests {
         };
         edit2.apply(&mut project, &mut refs).unwrap();
         stack.push(edit2, true);
-        assert_eq!(stack.len(), 3, "the two text edits coalesced");
+        assert_eq!(stack.len(), 2, "the two text edits coalesced");
 
-        // Undo the coalesced edit and the passthrough create, then redo both.
+        // Undo the coalesced edit, then redo it.
         assert!(stack.undo(&mut project, &mut refs).unwrap());
         assert_eq!(
             project.client_files.get("help/demo.txt").map(Vec::as_slice),
             Some(&b"<title>Demo\n"[..])
         );
-        assert!(stack.undo(&mut project, &mut refs).unwrap());
-        assert!(!project.passthrough.contains_key("client/config/setup.ini"));
-        assert!(stack.redo(&mut project, &mut refs).unwrap());
         assert!(stack.redo(&mut project, &mut refs).unwrap());
         assert_eq!(
             project.client_files.get("help/demo.txt").map(Vec::as_slice),
@@ -4252,13 +4215,19 @@ mod tests {
             Some(&b"<title>Demo3\n"[..])
         );
 
-        // Bad prefixes are rejected by validation.
+        // Bad prefixes, including passthrough paths, are rejected by validation.
         let bad = Command::SetClientFile {
             path: "elsewhere/file.txt".to_owned(),
             before: None,
             after: Some(b"x".to_vec()),
         };
         assert!(bad.validate(&project).is_err());
+        let passthrough = Command::SetClientFile {
+            path: "passthrough/client/config/setup.ini".to_owned(),
+            before: None,
+            after: Some(b"x".to_vec()),
+        };
+        assert!(passthrough.validate(&project).is_err());
         assert!(!stack.is_clean_at(saved));
     }
 }

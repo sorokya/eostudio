@@ -36,10 +36,7 @@ fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
     let _ = h.render();
 }
 
-fn load_fixture(
-    label: &str,
-    with_setup_ini: bool,
-) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
+fn load_fixture(label: &str) -> Option<(Harness<App>, TempDir, TestHooks, Arc<Project>)> {
     let server = eostudio_testdata::server()?;
     let client_dir = eostudio_testdata::client()?;
     let temp = TempDir::new(label);
@@ -52,13 +49,6 @@ fn load_fixture(
     vanilla::import(&server_files, &mut project).expect("import vanilla");
     let client_files = read_client_tree(&client_dir);
     client::import(&client_files, &mut project).expect("import client");
-    if with_setup_ini {
-        let bytes = fs::read(client_dir.join("config/setup.ini")).unwrap_or_else(|_| {
-            b"# Endless Online configuration\r\n[CONNECTION]\r\nHost=localhost\r\nPort=8078\r\n"
-                .to_vec()
-        });
-        project.insert_passthrough("client/config/setup.ini".to_owned(), bytes);
-    }
     let root = project_dir.to_string_lossy().into_owned();
     project.save(&NativeFs, &root).expect("save project");
     let hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
@@ -89,7 +79,7 @@ fn append_help_line(source: &str, line: &str) -> String {
 
 #[test]
 fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
-    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-edf", false) else {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-edf") else {
         eprintln!("skipping m6_a_edf_grid_edits_filter_moves_and_undoes: test data is missing");
         return;
     };
@@ -145,7 +135,44 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         assert!(line.contains('a') || (index + 1).to_string().contains('a'));
     }
     assert!(h.ui()[grid].rows() == filtered.len());
-    save_app_screenshot(&mut h, "m6-a-edf-grid.png");
+    // The Text column fills the remaining grid width, leaving only the row
+    // border/scrollbar, and follows a document resize.
+    let grid_width = |h: &Harness<App>| h.widget_rect(grid).expect("grid visible").width;
+    let text_column = |h: &mut Harness<App>| h.ui()[grid].columns()[1].get_width();
+    assert_eq!(h.ui()[grid].columns()[0].get_width(), 58);
+    let initial_text = text_column(&mut h);
+    let initial_grid = grid_width(&h);
+    assert!(
+        initial_text >= initial_grid - 58 - 32,
+        "Text column ({initial_text}) fills grid ({initial_grid})"
+    );
+    assert!(
+        initial_text <= initial_grid - 58 - 16,
+        "Text column ({initial_text}) leaves room for the grid frame ({initial_grid})"
+    );
+    save_app_screenshot(&mut h, "m6-a2-edf-grid.png");
+
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1500, 720);
+    let _ = h.render();
+    let _ = h.render();
+    let wide_text = text_column(&mut h);
+    let wide_grid = grid_width(&h);
+    assert!(
+        wide_grid > initial_grid + 300,
+        "document widens with the window: {initial_grid} -> {wide_grid}"
+    );
+    assert!(
+        wide_text > initial_text + 300,
+        "Text column widens with the document: {initial_text} -> {wide_text}"
+    );
+    assert!(
+        wide_text >= wide_grid - 58 - 32,
+        "Text column ({wide_text}) fills the wider grid ({wide_grid})"
+    );
+    h.ui().set_form_size(main_form, 1100, 720);
+    let _ = h.render();
+    let _ = h.render();
 
     let baseline_lines = h
         .app()
@@ -213,6 +240,11 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
         text: String::new(),
     }));
     let _ = h.render();
+    assert_eq!(
+        text_column(&mut h),
+        initial_text - 16,
+        "the vertical scrollbar shrinks the fill column instead of adding a horizontal bar"
+    );
     let lines_of = |h: &Harness<App>| -> Vec<String> {
         let bytes = h
             .app()
@@ -295,7 +327,7 @@ fn m6_a_edf_grid_edits_filter_moves_and_undoes() {
 
 #[test]
 fn m6_a_edf_preserves_encoding_and_trailing_newline_through_save_load_export_import() {
-    let Some((mut h, temp, _hooks, _project)) = load_fixture("m6-a-edf-export", false) else {
+    let Some((mut h, temp, _hooks, _project)) = load_fixture("m6-a-edf-export") else {
         eprintln!("skipping m6_a_edf_preserves_encoding: test data is missing");
         return;
     };
@@ -367,7 +399,7 @@ fn m6_a_edf_preserves_encoding_and_trailing_newline_through_save_load_export_imp
 
 #[test]
 fn m6_a_unchanged_client_files_export_byte_identically() {
-    let Some((_h, temp, _hooks, _project)) = load_fixture("m6-a-unchanged", false) else {
+    let Some((_h, temp, _hooks, _project)) = load_fixture("m6-a-unchanged") else {
         eprintln!(
             "skipping m6_a_unchanged_client_files_export_byte_identically: test data is missing"
         );
@@ -441,7 +473,7 @@ fn m6_a_help_preview_renders_tags_and_links_open_pages() {
         "<newline> adds a blank row"
     );
 
-    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-help", false) else {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-help") else {
         eprintln!(
             "skipping m6_a_help_preview_renders_tags_and_links_open_pages: test data is missing"
         );
@@ -492,7 +524,7 @@ fn m6_a_help_preview_renders_tags_and_links_open_pages() {
 
 #[test]
 fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
-    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-help-edit", false) else {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-help-edit") else {
         eprintln!(
             "skipping m6_a_help_source_edit_undo_redo_coalesces_and_validates: test data is missing"
         );
@@ -617,7 +649,7 @@ fn m6_a_help_source_edit_undo_redo_coalesces_and_validates() {
 
 #[test]
 fn m6_a_help_page_new_rename_delete_links_and_dialog() {
-    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-help-crud", false) else {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-help-crud") else {
         eprintln!(
             "skipping m6_a_help_page_new_rename_delete_links_and_dialog: test data is missing"
         );
@@ -816,134 +848,11 @@ fn m6_a_help_page_new_rename_delete_links_and_dialog() {
 }
 
 #[test]
-fn m6_a_setup_ini_editor_undo_redo_and_binary_read_only() {
-    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m6-a-setup", true) else {
+fn m6_a_edited_help_survives_save_load_export_import() {
+    let Some((mut h, temp, _hooks, _project)) = load_fixture("m6-a-cycle") else {
         eprintln!(
-            "skipping m6_a_setup_ini_editor_undo_redo_and_binary_read_only: test data is missing"
+            "skipping m6_a_edited_help_survives_save_load_export_import: test data is missing"
         );
-        return;
-    };
-    // The Client Files tree section lists passthrough files and opens them.
-    let tree = h.app().project_tree;
-    let section = h.ui()[tree]
-        .find("table:clientfiles")
-        .expect("Client Files tree section");
-    h.send(Msg::Tree(TreeMsg::Expand(section)));
-    let _ = h.render();
-    let row = h.ui()[tree]
-        .find("clientfile:client/config/setup.ini")
-        .expect("setup.ini tree row");
-    h.ui()[tree].select(Some(row));
-    h.send(Msg::Tree(TreeMsg::Activate(row)));
-    let _ = h.render();
-    let doc = DocKey::Text("passthrough/client/config/setup.ini".to_owned());
-    let (memo, original_memo) = {
-        let document = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == doc)
-            .expect("setup.ini opened");
-        assert!(document.client_text.is_some(), "setup.ini is editable text");
-        let memo = document.text.expect("memo");
-        (memo, h.ui()[memo].text().to_owned())
-    };
-    assert!(original_memo.contains("[CONNECTION]"));
-    save_app_screenshot(&mut h, "m6-a-setup-ini.png");
-
-    let original_bytes = h
-        .app()
-        .open
-        .as_ref()
-        .unwrap()
-        .project
-        .passthrough
-        .get("client/config/setup.ini")
-        .cloned()
-        .expect("setup bytes");
-    let edited = original_memo.replace("Host=72.232.135.114", "Host=127.0.0.1");
-    let edited = if edited == original_memo {
-        original_memo.replace("Port=8078", "Port=9000")
-    } else {
-        edited
-    };
-    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
-        doc: doc.clone(),
-        text: edited.clone(),
-    }));
-    let _ = h.render();
-    let changed_bytes = h
-        .app()
-        .open
-        .as_ref()
-        .unwrap()
-        .project
-        .passthrough
-        .get("client/config/setup.ini")
-        .cloned()
-        .expect("edited setup bytes");
-    assert_ne!(changed_bytes, original_bytes);
-    assert_eq!(h.ui()[memo].text(), edited);
-    if original_bytes.windows(2).any(|pair| pair == b"\r\n") {
-        assert!(
-            changed_bytes.windows(2).any(|pair| pair == b"\r\n"),
-            "CRLF line endings preserved"
-        );
-    }
-    assert_eq!(
-        h.app()
-            .documents
-            .iter()
-            .find(|document| document.key == doc)
-            .map(|document| document.undo.len()),
-        Some(1)
-    );
-    h.send(Msg::Menu(MenuMsg::Undo));
-    let _ = h.render();
-    assert_eq!(
-        h.app()
-            .open
-            .as_ref()
-            .unwrap()
-            .project
-            .passthrough
-            .get("client/config/setup.ini"),
-        Some(&original_bytes)
-    );
-    assert_eq!(h.ui()[memo].text(), original_memo);
-    h.send(Msg::Menu(MenuMsg::Redo));
-    let _ = h.render();
-    assert_eq!(
-        h.app()
-            .open
-            .as_ref()
-            .unwrap()
-            .project
-            .passthrough
-            .get("client/config/setup.ini"),
-        Some(&changed_bytes)
-    );
-
-    // Binary passthrough stays read-only.
-    let binary = DocKey::Text("passthrough/client/maps/00001.emf".to_owned());
-    h.send(Msg::Document(DocumentMsg::Open(binary.clone())));
-    let _ = h.render();
-    let document = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == binary)
-        .expect("binary doc");
-    assert!(document.client_text.is_none());
-    let binary_memo = document.text.expect("binary memo");
-    assert!(h.ui()[binary_memo].is_read_only());
-    assert!(h.ui()[binary_memo].text().contains("read-only"));
-}
-
-#[test]
-fn m6_a_edited_help_and_passthrough_survive_save_load_export_import() {
-    let Some((mut h, temp, _hooks, _project)) = load_fixture("m6-a-cycle", true) else {
-        eprintln!("skipping m6_a_edited_help_and_passthrough_survive: test data is missing");
         return;
     };
     let help_doc = DocKey::Text("help/buttons.txt".to_owned());
@@ -957,22 +866,6 @@ fn m6_a_edited_help_and_passthrough_survive_save_load_export_import() {
     h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
         doc: help_doc,
         text: edited_help.clone(),
-    }));
-    let readme_doc = DocKey::Text("passthrough/client/screen/readme.txt".to_owned());
-    h.send(Msg::Document(DocumentMsg::Open(readme_doc.clone())));
-    let _ = h.render();
-    let readme_memo = h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == readme_doc)
-        .and_then(|document| document.text)
-        .expect("readme memo");
-    let readme_text = h.ui()[readme_memo].text().to_owned();
-    let edited_readme = format!("{readme_text}M6 edit line\n");
-    h.send(Msg::HelpDoc(HelpDocMsg::TextChanged {
-        doc: readme_doc,
-        text: edited_readme.clone(),
     }));
     let _ = h.render();
     h.send(Msg::Menu(MenuMsg::Save));
@@ -993,30 +886,16 @@ fn m6_a_edited_help_and_passthrough_survive_save_load_export_import() {
             .any(|line| line.encode().contains("Round trip note")),
         "edited help line exported"
     );
-    let readme = exported
-        .iter()
-        .find(|file| file.path == "screen/readme.txt")
-        .expect("exported readme.txt");
-    assert!(
-        String::from_utf8_lossy(&readme.bytes).contains("M6 edit line"),
-        "edited passthrough text exported"
-    );
 
-    // Export -> import into a fresh project keeps both edits.
+    // Export -> import into a fresh project keeps the edit.
     let mut fresh = Project::from_preset("0.0.28", "M6 A Reimport", "0.0.28").expect("preset");
-    let files: Vec<ClientFile> = vec![ehf.clone(), readme.clone()];
-    client::import(&files, &mut fresh).expect("reimport client files");
+    client::import(std::slice::from_ref(ehf), &mut fresh).expect("reimport client files");
     let reimported_help = fresh
         .client_files
         .get("help/buttons.txt")
         .expect("reimported help");
     let reimported_help = String::from_utf8(reimported_help.clone()).expect("utf8");
     assert!(reimported_help.contains("Round trip note"));
-    let reimported_readme = fresh
-        .passthrough
-        .get("client/screen/readme.txt")
-        .expect("reimported readme");
-    assert_eq!(reimported_readme, &readme.bytes);
 }
 
 #[test]
@@ -1027,4 +906,32 @@ fn m6_a_command_labels_for_client_files() {
         after: Some(b"<title>\n".to_vec()),
     };
     assert_eq!(command.label(), "Create client/help/demo.txt");
+}
+
+#[test]
+fn m6_a2_passthrough_files_are_not_shown_or_openable() {
+    let Some((mut h, _temp, _hooks, project)) = load_fixture("m6-a2-passthrough") else {
+        eprintln!(
+            "skipping m6_a2_passthrough_files_are_not_shown_or_openable: test data is missing"
+        );
+        return;
+    };
+    let passthrough_key = project
+        .passthrough
+        .keys()
+        .find(|key| key.starts_with("client/"))
+        .cloned()
+        .expect("client import keeps unmodelled files under passthrough/client/");
+    let tree = h.app().project_tree;
+    assert!(
+        h.ui()[tree].find("table:clientfiles").is_none(),
+        "there is no Client Files tree section"
+    );
+    let doc = DocKey::Text(format!("passthrough/{passthrough_key}"));
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    assert!(
+        !h.app().documents.iter().any(|document| document.key == doc),
+        "passthrough documents do not open"
+    );
 }

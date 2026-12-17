@@ -1124,4 +1124,32 @@ mod tests {
         let ranges = find_ranges(text, "STRAßE", false, false);
         assert_eq!(ranges, vec![6..13]);
     }
+
+    #[test]
+    fn search_uses_canonical_client_files_and_ignores_passthrough() {
+        let mut project = Project::from_preset("0.3.x", "Search", "0.3.x").unwrap();
+        project.insert_client_file(
+            "help/demo.txt".to_owned(),
+            b"<normal>Needle in help\n".to_vec(),
+        );
+        project.insert_passthrough(
+            "client/config/setup.ini".to_owned(),
+            b"Needle=passthrough\n".to_vec(),
+        );
+        let matches = search(
+            &project,
+            &SearchQuery::new("Needle", SearchScope::all(&project)),
+        );
+        assert!(
+            matches.iter().any(|found| matches!(
+                &found.location,
+                SearchLocation::HelpPage { file, line } if file == "help/demo.txt" && *line == 1
+            )),
+            "canonical help page is searched"
+        );
+        assert!(
+            matches.len() == 1,
+            "passthrough files are not searched: {matches:?}"
+        );
+    }
 }

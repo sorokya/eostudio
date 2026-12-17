@@ -1,4 +1,4 @@
-//! EHF help page documents and editable passthrough client text documents.
+//! EHF help page documents.
 //!
 //! An EHF page is stored as UTF-8 LF text (`client/help/<name>.txt`) plus
 //! `client/help/_meta.toml`; the source memo edits the line text and the
@@ -17,7 +17,7 @@ use bevel::{
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
-use eostudio_core::text::{decode_cp1252, encode_cp1252};
+use eostudio_core::text::decode_cp1252;
 use eostudio_formats::ehf::parse_line;
 use eostudio_render::{BitmapRef, BitmapSource};
 use serde::{Deserialize, Serialize};
@@ -521,91 +521,6 @@ pub struct HelpDoc {
     pub icon: Option<Image>,
 }
 
-/// Widgets and state of one editable passthrough client text document.
-#[derive(Debug)]
-pub struct ClientTextDoc {
-    /// Project passthrough key, e.g. `client/config/setup.ini`.
-    pub file: String,
-    pub memo: Handle<Memo<Msg>>,
-    pub info: Handle<Label>,
-    pub encoding: TextEncoding,
-    pub line_ending: LineEnding,
-    pub synced_text: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextEncoding {
-    Utf8,
-    Cp1252,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineEnding {
-    Lf,
-    Crlf,
-}
-
-/// Whether a passthrough client file is text that the plain text editor edits.
-/// Binary passthrough stays read-only.
-pub fn is_text_client_file(key: &str, bytes: &[u8]) -> bool {
-    if bytes.contains(&0) {
-        return false;
-    }
-    let extension = key.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    matches!(
-        extension.as_str(),
-        "ini" | "txt" | "cfg" | "url" | "toml" | "log" | "json" | "xml" | "csv" | "md" | "lst"
-    )
-}
-
-fn decode_client_text(bytes: &[u8]) -> (String, TextEncoding) {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => (text.replace("\r\n", "\n"), TextEncoding::Utf8),
-        Err(_) => (
-            decode_cp1252(bytes).replace("\r\n", "\n"),
-            TextEncoding::Cp1252,
-        ),
-    }
-}
-
-fn detect_line_ending(bytes: &[u8]) -> LineEnding {
-    if bytes.windows(2).any(|pair| pair == b"\r\n") {
-        LineEnding::Crlf
-    } else {
-        LineEnding::Lf
-    }
-}
-
-fn encode_client_text(
-    text: &str,
-    encoding: TextEncoding,
-    line_ending: LineEnding,
-) -> Result<Vec<u8>, String> {
-    let normalized = text.replace("\r\n", "\n");
-    let converted = match line_ending {
-        LineEnding::Crlf => normalized.replace('\n', "\r\n"),
-        LineEnding::Lf => normalized,
-    };
-    match encoding {
-        TextEncoding::Utf8 => Ok(converted.into_bytes()),
-        TextEncoding::Cp1252 => encode_cp1252(&converted).map_err(|error| error.to_string()),
-    }
-}
-
-fn encoding_label(encoding: TextEncoding) -> &'static str {
-    match encoding {
-        TextEncoding::Utf8 => "UTF-8",
-        TextEncoding::Cp1252 => "Windows-1252",
-    }
-}
-
-fn line_ending_label(line_ending: LineEnding) -> &'static str {
-    match line_ending {
-        LineEnding::Lf => "LF",
-        LineEnding::Crlf => "CRLF",
-    }
-}
-
 fn load_help_icon(source: Option<&AppBitmapSource>) -> Option<Image> {
     if let Some(source) = source
         && let Some(raw) = source.pixels(BitmapRef::new(2, 132))
@@ -848,120 +763,12 @@ pub fn refresh_help_doc(ui: &mut Ui<Msg>, doc: &mut HelpDoc, project: &Project) 
     refresh_help_preview(ui, doc);
 }
 
-/// Builds the widgets of an editable passthrough client text document.
-pub fn build_client_text_document(
-    ui: &mut Ui<Msg>,
-    root: Handle<Panel>,
-    key: &DocKey,
-    project: &Project,
-    file: &str,
-    bytes: &[u8],
-) -> ClientTextDoc {
-    let (text, encoding) = decode_client_text(bytes);
-    let line_ending = detect_line_ending(bytes);
-    let info = ui.add(
-        root,
-        Label::new(format!(
-            "{file} \u{00b7} {} \u{00b7} {} \u{00b7} passthrough text",
-            encoding_label(encoding),
-            line_ending_label(line_ending)
-        ))
-        .auto_size(false)
-        .show_accel_char(false)
-        .align(Align::Top)
-        .bounds(0, 0, 0, 22),
-    );
-    let doc_key = key.clone();
-    let memo = ui.add(
-        root,
-        Memo::new(text.clone())
-            .align(Align::Client)
-            .word_wrap(false)
-            .line_numbers(true)
-            .scroll_bars(ScrollBars::Both)
-            .bounds(0, 0, 0, 0)
-            .on_change(move |next| {
-                Msg::HelpDoc(HelpDocMsg::TextChanged {
-                    doc: doc_key.clone(),
-                    text: next,
-                })
-            }),
-    );
-    let mut doc = ClientTextDoc {
-        file: file.to_owned(),
-        memo,
-        info,
-        encoding,
-        line_ending,
-        synced_text: text,
-    };
-    refresh_client_text_doc(ui, &mut doc, project);
-    doc
-}
-
-/// Builds a read-only summary memo for a binary passthrough client file.
-pub fn build_binary_client_document(
-    ui: &mut Ui<Msg>,
-    root: Handle<Panel>,
-    file: &str,
-    bytes: &[u8],
-) -> Handle<Memo<Msg>> {
-    let name = file.strip_prefix("passthrough/client/").unwrap_or(file);
-    ui.add(
-        root,
-        Label::new(format!(
-            "{name} \u{00b7} binary passthrough ({}) \u{00b7} read-only",
-            bytes.len()
-        ))
-        .auto_size(false)
-        .show_accel_char(false)
-        .align(Align::Top)
-        .bounds(0, 0, 0, 22),
-    );
-    let summary = format!(
-        "Binary client file: {name}\n\n{} bytes kept verbatim under passthrough/client/.\nBinary passthrough files are read-only in EO Studio.",
-        bytes.len()
-    );
-    ui.add(
-        root,
-        Memo::new(summary)
-            .align(Align::Client)
-            .read_only(true)
-            .word_wrap(true)
-            .scroll_bars(ScrollBars::Both)
-            .bounds(0, 0, 0, 0),
-    )
-}
-
-/// Reloads an editable passthrough text document from the project.
-pub fn refresh_client_text_doc(ui: &mut Ui<Msg>, doc: &mut ClientTextDoc, project: &Project) {
-    let Some(bytes) = project.passthrough.get(&doc.file) else {
-        return;
-    };
-    let (text, encoding) = decode_client_text(bytes);
-    let line_ending = detect_line_ending(bytes);
-    doc.encoding = encoding;
-    doc.line_ending = line_ending;
-    if ui[doc.memo].text() != text {
-        ui[doc.memo].set_text(text.clone());
-    }
-    doc.synced_text = text;
-    ui[doc.info].set_caption(format!(
-        "{} \u{00b7} {} \u{00b7} {} \u{00b7} passthrough text",
-        doc.file,
-        encoding_label(doc.encoding),
-        line_ending_label(doc.line_ending)
-    ));
-}
-
 /// Refreshes one open client document after undo/redo or a project effect.
 pub fn refresh_document(ui: &mut Ui<Msg>, document: &mut Document, project: &Project) {
     if let Some(strings) = document.strings.as_mut() {
         crate::strings_doc::refresh_strings_doc(ui, strings, project);
     } else if let Some(help) = document.help.as_mut() {
         refresh_help_doc(ui, help, project);
-    } else if let Some(text) = document.client_text.as_mut() {
-        refresh_client_text_doc(ui, text, project);
     }
 }
 
@@ -990,41 +797,19 @@ pub fn open_text_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         crate::strings_doc::open_strings_document(app, ui, key);
         return;
     }
-    let title = crate::documents::document_title(Some(&project), key);
-    let id = key.panel_id();
-    if let Some(stem) = help_stem(file) {
-        let _ = stem;
-        if !project.client_files.contains_key(file) {
-            return;
-        }
-        let content = Panel::new().bevel_outer(Bevel::None);
-        let (panel, root) =
-            ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), content);
-        let title_text = app.pending_help_title.take();
-        let help = build_help_document(ui, root, key, &project, app.bitmaps.as_ref(), title_text);
-        let mut document = Document::new(key.clone(), panel, None, None, None);
-        document.text = Some(help.memo);
-        document.help = Some(help);
-        app.documents.push(document);
-    } else if let Some(rest) = file.strip_prefix("passthrough/")
-        && let Some(bytes) = project.passthrough.get(rest)
-    {
-        let content = Panel::new().bevel_outer(Bevel::None);
-        let (panel, root) =
-            ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), content);
-        let mut document = Document::new(key.clone(), panel, None, None, None);
-        if is_text_client_file(rest, bytes) {
-            let text_doc = build_client_text_document(ui, root, key, &project, rest, bytes);
-            document.text = Some(text_doc.memo);
-            document.client_text = Some(text_doc);
-        } else {
-            let memo = build_binary_client_document(ui, root, file, bytes);
-            document.text = Some(memo);
-        }
-        app.documents.push(document);
-    } else {
+    if help_stem(file).is_none() || !project.client_files.contains_key(file) {
         return;
     }
+    let title = crate::documents::document_title(Some(&project), key);
+    let id = key.panel_id();
+    let content = Panel::new().bevel_outer(Bevel::None);
+    let (panel, root) = ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), content);
+    let title_text = app.pending_help_title.take();
+    let help = build_help_document(ui, root, key, &project, app.bitmaps.as_ref(), title_text);
+    let mut document = Document::new(key.clone(), panel, None, None, None);
+    document.text = Some(help.memo);
+    document.help = Some(help);
+    app.documents.push(document);
     let panel = app.documents.last().map(|document| document.panel);
     if let Some(panel) = panel {
         ui.activate_panel(panel);
@@ -1050,136 +835,72 @@ impl App {
                         document
                             .help
                             .as_ref()
-                            .map(|help| (true, help.file.clone(), help.stem.clone()))
-                            .or_else(|| {
-                                document
-                                    .client_text
-                                    .as_ref()
-                                    .map(|client| (false, client.file.clone(), String::new()))
-                            })
+                            .map(|help| (help.file.clone(), help.stem.clone()))
                     });
-                let Some((is_help, file, stem)) = kind else {
+                let Some((file, stem)) = kind else {
                     return;
                 };
-                if is_help {
-                    let prepared = {
-                        let Some(open) = self.open.as_ref() else {
-                            return;
-                        };
-                        let project = &open.project;
-                        let old_text = project.client_files.get(&file).cloned();
-                        let new_text = text.clone().into_bytes();
-                        let mut commands = Vec::new();
-                        if old_text.as_deref() != Some(new_text.as_slice()) {
+                let prepared = {
+                    let Some(open) = self.open.as_ref() else {
+                        return;
+                    };
+                    let project = &open.project;
+                    let old_text = project.client_files.get(&file).cloned();
+                    let new_text = text.clone().into_bytes();
+                    let mut commands = Vec::new();
+                    if old_text.as_deref() != Some(new_text.as_slice()) {
+                        commands.push(Command::SetClientFile {
+                            path: format!("client/{file}"),
+                            before: old_text,
+                            after: Some(new_text),
+                        });
+                    }
+                    if let Some(mut meta) = parse_help_meta(project) {
+                        let old_meta = project.client_files.get(HELP_META_FILE).cloned();
+                        let trailing = text.ends_with('\n');
+                        let key = meta_key_for_stem(&meta, &stem)
+                            .unwrap_or_else(|| format!("{stem}.ehf"));
+                        let entry = meta
+                            .files
+                            .entry(key)
+                            .or_insert_with(|| default_help_meta(trailing));
+                        entry.trailing_newline = trailing;
+                        if let Ok(after) = serialize_help_meta(&meta)
+                            && old_meta.as_deref() != Some(after.as_slice())
+                        {
                             commands.push(Command::SetClientFile {
-                                path: format!("client/{file}"),
-                                before: old_text,
-                                after: Some(new_text),
+                                path: format!("client/{HELP_META_FILE}"),
+                                before: old_meta,
+                                after: Some(after),
                             });
                         }
-                        if let Some(mut meta) = parse_help_meta(project) {
-                            let old_meta = project.client_files.get(HELP_META_FILE).cloned();
-                            let trailing = text.ends_with('\n');
-                            let key = meta_key_for_stem(&meta, &stem)
-                                .unwrap_or_else(|| format!("{stem}.ehf"));
-                            let entry = meta
-                                .files
-                                .entry(key)
-                                .or_insert_with(|| default_help_meta(trailing));
-                            entry.trailing_newline = trailing;
-                            if let Ok(after) = serialize_help_meta(&meta)
-                                && old_meta.as_deref() != Some(after.as_slice())
-                            {
-                                commands.push(Command::SetClientFile {
-                                    path: format!("client/{HELP_META_FILE}"),
-                                    before: old_meta,
-                                    after: Some(after),
-                                });
-                            }
-                        }
-                        if commands.is_empty() {
-                            return;
-                        }
-                        let coalesce = commands.len() == 1;
-                        let command = if commands.len() == 1 {
-                            commands.pop().unwrap_or(Command::Composite(Vec::new()))
-                        } else {
-                            Command::Composite(commands)
-                        };
-                        (command, coalesce)
-                    };
-                    let (command, coalesce) = prepared;
-                    if let Err(error) = self.execute_command(ui, &doc, command, coalesce) {
-                        status::set_message(ui, self.status, error);
+                    }
+                    if commands.is_empty() {
                         return;
                     }
-                    if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
-                        && let Some(help) = document.help.as_mut()
-                    {
-                        if ui[help.memo].text() != text {
-                            ui[help.memo].set_text(text);
-                        }
-                        refresh_help_preview(ui, help);
-                    }
-                    self.log_output(ui, format!("Edited {file}"));
-                    self.schedule_validation(ui, None, false);
-                } else {
-                    let prepared = {
-                        let Some(open) = self.open.as_ref() else {
-                            return;
-                        };
-                        let Some(document) = self.documents.iter().find(|d| d.key == doc) else {
-                            return;
-                        };
-                        let Some(client) = document.client_text.as_ref() else {
-                            return;
-                        };
-                        let old_bytes = open.project.passthrough.get(&file).cloned();
-                        match encode_client_text(&text, client.encoding, client.line_ending) {
-                            Ok(new_bytes) => Some((old_bytes, new_bytes)),
-                            Err(error) => {
-                                status::set_message(
-                                    ui,
-                                    self.status,
-                                    format!(
-                                        "Cannot save {file} as {}: {error}",
-                                        encoding_label(client.encoding)
-                                    ),
-                                );
-                                None
-                            }
-                        }
+                    let coalesce = commands.len() == 1;
+                    let command = if commands.len() == 1 {
+                        commands.pop().unwrap_or(Command::Composite(Vec::new()))
+                    } else {
+                        Command::Composite(commands)
                     };
-                    let Some((old_bytes, new_bytes)) = prepared else {
-                        if let Some(project) = self.open.as_ref().map(|open| open.project.clone())
-                            && let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
-                            && let Some(client) = document.client_text.as_mut()
-                        {
-                            refresh_client_text_doc(ui, client, &project);
-                        }
-                        return;
-                    };
-                    if old_bytes.as_deref() == Some(new_bytes.as_slice()) {
-                        return;
-                    }
-                    let command = Command::SetClientFile {
-                        path: format!("passthrough/{file}"),
-                        before: old_bytes,
-                        after: Some(new_bytes),
-                    };
-                    if let Err(error) = self.execute_command(ui, &doc, command, true) {
-                        status::set_message(ui, self.status, error);
-                        return;
-                    }
-                    if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
-                        && let Some(client) = document.client_text.as_mut()
-                    {
-                        if ui[client.memo].text() != text {
-                            ui[client.memo].set_text(text.clone());
-                        }
-                        client.synced_text = text;
-                    }
+                    (command, coalesce)
+                };
+                let (command, coalesce) = prepared;
+                if let Err(error) = self.execute_command(ui, &doc, command, coalesce) {
+                    status::set_message(ui, self.status, error);
+                    return;
                 }
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                    && let Some(help) = document.help.as_mut()
+                {
+                    if ui[help.memo].text() != text {
+                        ui[help.memo].set_text(text);
+                    }
+                    refresh_help_preview(ui, help);
+                }
+                self.log_output(ui, format!("Edited {file}"));
+                self.schedule_validation(ui, None, false);
             }
             HelpDocMsg::PreviewClick { doc, x, y } => {
                 if x < 20 || y < 4 {
