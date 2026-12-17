@@ -1,6 +1,6 @@
 use super::harness::*;
 
-use bevel::ModalResult;
+use bevel::{DroppedFile, ModalResult};
 use eostudio_core::edit::GfxSnapshot;
 use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, encode_dib};
 use eostudio_egf::png::encode_png;
@@ -902,4 +902,627 @@ fn m6_b_npc_fallback_icon_refreshes_after_edit() {
     }
     let restored = h.app().ref_ui.service().unwrap().get(&key).unwrap();
     assert_eq!(restored.rgba(), before.rgba());
+}
+
+fn assert_labels_render_no_literal_ampersand(h: &Harness<App>, context: &str) {
+    let labels = h.widgets::<Label>();
+    for label in labels {
+        if let Some(accessible) = h.accessible(label) {
+            assert!(
+                !accessible.name.contains('&'),
+                "{context}: label renders a literal &: {:?}",
+                accessible.name
+            );
+        }
+    }
+}
+
+#[test]
+fn m6_b2_labels_render_without_literal_ampersands() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("m6-b2-labels") else {
+        eprintln!("skipping m6_b2_labels_render_without_literal_ampersands: test data is missing");
+        return;
+    };
+    let _ = h.render();
+    assert_labels_render_no_literal_ampersand(&h, "main shell");
+
+    // Add Entry dialog.
+    let entry_id = project.gfx_ids("gfx024")[0];
+    open_gfx_and_select(&mut h, "gfx024", entry_id);
+    let doc = DocKey::Gfx("gfx024".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc.clone(),
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    assert_labels_render_no_literal_ampersand(&h, "Add Entry dialog");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Replace dialog with its Frame and Warnings labels.
+    let entry_id = project.gfx_ids("gfx003")[0];
+    open_gfx_and_select(&mut h, "gfx003", entry_id);
+    let doc = DocKey::Gfx("gfx003".to_owned());
+    let image = temp.path.join("label-replace.png");
+    fs::write(&image, make_png(4, 4, |_, _| [10, 20, 30, 255])).expect("write PNG");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc,
+        action: GfxResourceAction::Replace,
+    }));
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: image.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    let _ = h.render();
+    assert!(matches!(h.app().gfx_dialog, Some(GfxDialog::Replace(_))));
+    assert_labels_render_no_literal_ampersand(&h, "Replace dialog");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // New Map dialog (Width/Height labels).
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:maps".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.app().new_map_dialog.is_some());
+    assert_labels_render_no_literal_ampersand(&h, "New Map dialog");
+    h.send(Msg::Tree(TreeMsg::NewMapResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Rename key and library name dialogs.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next())
+        .cloned()
+        .expect("an item record");
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("record:items:{item_key}"),
+    }));
+    let _ = h.render();
+    assert!(h.app().rename_key_dialog.is_some());
+    assert_labels_render_no_literal_ampersand(&h, "Rename key dialog");
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameGfx,
+        node_key: "gfx:gfx015".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.app().rename_gfx_number.is_some());
+    assert_labels_render_no_literal_ampersand(&h, "Rename library dialog");
+    h.send(Msg::Tree(TreeMsg::RenameGfxResult(ModalResult::Cancel)));
+    let _ = h.render();
+}
+
+#[test]
+fn m6_b2_add_dialog_id_and_availability_agree_and_pluralise_slots() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("m6-b2-add-wording") else {
+        eprintln!(
+            "skipping m6_b2_add_dialog_id_and_availability_agree_and_pluralise_slots: test data is missing"
+        );
+        return;
+    };
+    let next = dialogs::gfx_next_free_entry(&project, "gfx024");
+    let mut chosen = next + 11;
+    while dialogs::gfx_entry_id_taken(&project, "gfx024", chosen) {
+        chosen += 1;
+    }
+    let existing = project.gfx_ids("gfx024")[0];
+    open_gfx_and_select(&mut h, "gfx024", existing);
+    let doc = DocKey::Gfx("gfx024".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let (entry, id_edit, id_warning) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert_eq!(dialog.entry_id, next);
+        (dialog.entry_id, dialog.id_edit, dialog.id_warning)
+    };
+    assert_eq!(entry, next);
+    {
+        let ui = h.ui();
+        assert_eq!(ui[id_edit].text(), next.to_string());
+        let warning = ui[id_warning].caption().to_owned();
+        assert_eq!(
+            warning,
+            format!("Entry #{next} is available (3 slots)."),
+            "availability text matches the id box and uses plural slots"
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::AddIdChanged(chosen.to_string())));
+    let _ = h.render();
+    let (entry, id_edit, id_warning) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        (dialog.entry_id, dialog.id_edit, dialog.id_warning)
+    };
+    assert_eq!(entry, chosen);
+    {
+        let ui = h.ui();
+        assert_eq!(
+            ui[id_edit].text(),
+            chosen.to_string(),
+            "id box follows the id change"
+        );
+        assert_eq!(
+            ui[id_warning].caption(),
+            format!("Entry #{chosen} is available (3 slots).")
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+
+    // Single-slot library uses the singular.
+    let next_icon = dialogs::gfx_next_free_entry(&project, "gfx025");
+    let existing_icon = project.gfx_ids("gfx025")[0];
+    open_gfx_and_select(&mut h, "gfx025", existing_icon);
+    let icon_doc = DocKey::Gfx("gfx025".to_owned());
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: icon_doc,
+        action: GfxResourceAction::Add,
+    }));
+    let _ = h.render();
+    let id_warning = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        dialog.id_warning
+    };
+    assert_eq!(
+        h.ui()[id_warning].caption(),
+        format!("Entry #{next_icon} is available (1 slot).")
+    );
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    let _ = h.render();
+}
+
+#[test]
+fn m6_b2_drag_drop_replace_onto_entry_undoes_and_reports_malformed() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("m6-b2-drop-replace") else {
+        eprintln!(
+            "skipping m6_b2_drag_drop_replace_onto_entry_undoes_and_reports_malformed: test data is missing"
+        );
+        return;
+    };
+    let entry_id = project.gfx_ids("gfx003")[0];
+    let doc = DocKey::Gfx("gfx003".to_owned());
+    open_gfx_and_select(&mut h, "gfx003", entry_id);
+    let (list, resource) = {
+        let index = doc_index(&h, &doc);
+        let gfx = h.app().documents[index].gfx.as_ref().expect("gfx doc");
+        let entry = gfx.entries[gfx.selected.expect("selected")].clone();
+        (gfx.list, entry.resources[0])
+    };
+    let before = project_snapshot(&h, "gfx003", resource);
+    let rect = h.widget_rect(list).expect("grid visible");
+    let item_point = Point::new(rect.x + 20, rect.y + 20);
+
+    let replacement = temp.path.join("dropped-replace.png");
+    fs::write(&replacement, make_png(7, 7, |_, _| [12, 200, 50, 255]))
+        .expect("write replacement PNG");
+    assert!(
+        h.files_dropped(
+            item_point,
+            vec![DroppedFile::from_path(replacement.clone())]
+        ),
+        "dropping onto an entry is accepted"
+    );
+    let _ = h.render();
+    {
+        let Some(GfxDialog::Replace(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("drop onto an entry opens the Replace dialog");
+        };
+        assert_eq!(dialog.file, "gfx003");
+        assert_eq!(dialog.entry_id, entry_id);
+        assert_eq!(dialog.resources[0], resource);
+        assert_eq!(dialog.prepared.size, (7, 7));
+    }
+    assert_labels_render_no_literal_ampersand(&h, "Replace dialog after drop");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    let replaced = project_snapshot(&h, "gfx003", resource);
+    assert_ne!(replaced.png, before.png);
+    focus_tree_and_undo(&mut h);
+    assert_eq!(project_snapshot(&h, "gfx003", resource), before);
+    focus_tree_and_redo(&mut h);
+    assert_eq!(project_snapshot(&h, "gfx003", resource), replaced);
+    focus_tree_and_undo(&mut h);
+
+    // Malformed and oversized files show the existing error dialog.
+    let bad = temp.path.join("drop-bad.png");
+    fs::write(&bad, b"not an image").expect("write malformed file");
+    assert!(h.file_dropped(item_point, bad));
+    let _ = h.render();
+    match h.app().gfx_dialog.as_ref() {
+        Some(GfxDialog::Error(dialog)) => assert!(
+            dialog.message.contains("neither a PNG nor a BMP")
+                || dialog.message.contains("Could not decode"),
+            "error message: {}",
+            dialog.message
+        ),
+        _ => panic!("malformed drop opens the error dialog"),
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    assert_eq!(project_snapshot(&h, "gfx003", resource), before);
+
+    let huge = temp.path.join("drop-huge.png");
+    fs::File::create(&huge)
+        .expect("create sparse file")
+        .set_len(dialogs::MAX_GFX_FILE_BYTES + 1)
+        .expect("size sparse file");
+    assert!(h.file_dropped(item_point, huge));
+    let _ = h.render();
+    match h.app().gfx_dialog.as_ref() {
+        Some(GfxDialog::Error(dialog)) => assert!(
+            dialog.message.contains("too large"),
+            "error message: {}",
+            dialog.message
+        ),
+        _ => panic!("oversized drop opens the error dialog"),
+    }
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+}
+
+#[test]
+fn m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("m6-b2-drop-add") else {
+        eprintln!(
+            "skipping m6_b2_drag_drop_adds_consecutive_single_resources_and_multi_frame_entry: test data is missing"
+        );
+        return;
+    };
+
+    // Single-resource library: two files on empty space become consecutive ids.
+    let doc = DocKey::Gfx("gfx003".to_owned());
+    let existing = project.gfx_ids("gfx003")[0];
+    open_gfx_and_select(&mut h, "gfx003", existing);
+    h.send(Msg::Gfx(GfxMsg::DocFilter {
+        doc: doc.clone(),
+        text: "no-such-entry-zzz".to_owned(),
+    }));
+    let _ = h.render();
+    let list = {
+        let index = doc_index(&h, &doc);
+        h.app().documents[index].gfx.as_ref().unwrap().list
+    };
+    let rect = h.widget_rect(list).expect("grid visible");
+    let empty_point = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let start = dialogs::gfx_next_free_entry(&project, "gfx003");
+
+    let b_png = temp.path.join("b-second.png");
+    let a_png = temp.path.join("a-first.png");
+    fs::write(&b_png, make_png(6, 4, |_, _| [220, 30, 30, 255])).expect("write b PNG");
+    fs::write(&a_png, make_png(5, 3, |_, _| [30, 220, 30, 255])).expect("write a PNG");
+    assert!(h.files_dropped(
+        empty_point,
+        vec![DroppedFile::from_path(b_png), DroppedFile::from_path(a_png),]
+    ));
+    let _ = h.render();
+    let (id_edit, id_warning, ok) = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("multi-file drop on empty space opens the Add dialog");
+        };
+        assert!(dialog.multi_entry, "one consecutive entry id per file");
+        assert_eq!(dialog.entry_id, start);
+        assert_eq!(dialog.entry_ids, vec![start, start + 1]);
+        assert_eq!(
+            dialog.files[0].as_ref().unwrap().file_name().unwrap(),
+            "a-first.png"
+        );
+        assert_eq!(
+            dialog.files[1].as_ref().unwrap().file_name().unwrap(),
+            "b-second.png"
+        );
+        assert!(dialog.prepared.iter().all(Option::is_some));
+        (dialog.id_edit, dialog.id_warning, dialog.ok)
+    };
+    {
+        let ui = h.ui();
+        assert_eq!(ui[id_edit].text(), start.to_string());
+        assert_eq!(
+            ui[id_warning].caption(),
+            format!("Entries #{start}-#{} are available (2 entries).", start + 1)
+        );
+        assert!(ui[ok].is_enabled());
+    }
+    assert_labels_render_no_literal_ampersand(&h, "multi-entry Add dialog");
+    // Changing the id shifts every consecutive entry and updates the id box.
+    let shifted = start + 5;
+    h.send(Msg::Gfx(GfxMsg::AddIdChanged(shifted.to_string())));
+    let _ = h.render();
+    let entry_ids = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("Add dialog");
+        };
+        assert_eq!(dialog.entry_ids, vec![shifted, shifted + 1]);
+        dialog.entry_ids.clone()
+    };
+    assert_eq!(entry_ids, vec![shifted, shifted + 1]);
+    {
+        let ui = h.ui();
+        assert_eq!(ui[id_edit].text(), shifted.to_string());
+        assert_eq!(
+            ui[id_warning].caption(),
+            format!(
+                "Entries #{shifted}-#{} are available (2 entries).",
+                shifted + 1
+            )
+        );
+    }
+    h.send(Msg::Gfx(GfxMsg::AddIdChanged(start.to_string())));
+    let _ = h.render();
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_dialog.is_none());
+    let added: Vec<GfxSnapshot> = (0..2)
+        .map(|offset| project_snapshot(&h, "gfx003", start + offset))
+        .collect();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let root = open.path.to_string_lossy().into_owned();
+        let first = open
+            .project
+            .gfx_load_image(&NativeFs, &root, "gfx003", start)
+            .expect("first added");
+        let second = open
+            .project
+            .gfx_load_image(&NativeFs, &root, "gfx003", start + 1)
+            .expect("second added");
+        assert_eq!((first.width, first.height), (5, 3));
+        assert_eq!(&first.pixels[..4], &[30, 220, 30, 255]);
+        assert_eq!((second.width, second.height), (6, 4));
+        assert_eq!(&second.pixels[..4], &[220, 30, 30, 255]);
+    }
+    focus_tree_and_undo(&mut h);
+    for offset in 0u32..2 {
+        assert!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .gfx_format("gfx003", start + offset)
+                .is_none()
+        );
+    }
+    focus_tree_and_redo(&mut h);
+    for (offset, snapshot) in added.iter().enumerate() {
+        assert_eq!(
+            project_snapshot(&h, "gfx003", start + offset as u32),
+            *snapshot
+        );
+    }
+    focus_tree_and_undo(&mut h);
+
+    // Multi-resource library: dropped files fill the frame slots in sorted name order.
+    let effect_doc = DocKey::Gfx("gfx024".to_owned());
+    let effect_existing = project.gfx_ids("gfx024")[0];
+    open_gfx_and_select(&mut h, "gfx024", effect_existing);
+    h.send(Msg::Gfx(GfxMsg::DocFilter {
+        doc: effect_doc.clone(),
+        text: "no-such-entry-zzz".to_owned(),
+    }));
+    let _ = h.render();
+    let effect_list = {
+        let index = doc_index(&h, &effect_doc);
+        h.app().documents[index].gfx.as_ref().unwrap().list
+    };
+    let effect_rect = h.widget_rect(effect_list).expect("effect grid visible");
+    let effect_empty = Point::new(
+        effect_rect.x + effect_rect.width / 2,
+        effect_rect.y + effect_rect.height / 2,
+    );
+    let effect_start = dialogs::gfx_next_free_entry(&project, "gfx024");
+    let slots = dialogs::gfx_entry_slots("gfx024", effect_start);
+    assert_eq!(slots.len(), 3);
+    let z_png = temp.path.join("z-red.png");
+    let a_png = temp.path.join("a-green.png");
+    let m_png = temp.path.join("m-blue.png");
+    fs::write(&z_png, make_png(6, 5, |_, _| [220, 20, 20, 255])).expect("write z PNG");
+    fs::write(&a_png, make_png(6, 5, |_, _| [20, 220, 20, 255])).expect("write a PNG");
+    fs::write(&m_png, make_png(6, 5, |_, _| [20, 20, 220, 255])).expect("write m PNG");
+    assert!(h.files_dropped(
+        effect_empty,
+        vec![
+            DroppedFile::from_path(z_png),
+            DroppedFile::from_path(a_png),
+            DroppedFile::from_path(m_png),
+        ]
+    ));
+    let _ = h.render();
+    let id_warning = {
+        let Some(GfxDialog::Add(dialog)) = h.app().gfx_dialog.as_ref() else {
+            panic!("multi-frame drop opens the Add dialog");
+        };
+        assert!(!dialog.multi_entry);
+        assert_eq!(dialog.entry_id, effect_start);
+        assert_eq!(dialog.slots.len(), 3);
+        assert_eq!(
+            dialog
+                .slots
+                .iter()
+                .map(|slot| slot.resource)
+                .collect::<Vec<_>>(),
+            slots.iter().map(|slot| slot.resource).collect::<Vec<_>>()
+        );
+        assert_eq!(dialog.slots[0].name, "Base layer");
+        assert_eq!(
+            dialog.files[0].as_ref().unwrap().file_name().unwrap(),
+            "a-green.png"
+        );
+        assert_eq!(
+            dialog.files[1].as_ref().unwrap().file_name().unwrap(),
+            "m-blue.png"
+        );
+        assert_eq!(
+            dialog.files[2].as_ref().unwrap().file_name().unwrap(),
+            "z-red.png"
+        );
+        dialog.id_warning
+    };
+    assert_eq!(
+        h.ui()[id_warning].caption(),
+        format!("Entry #{effect_start} is available (3 slots).")
+    );
+    assert_labels_render_no_literal_ampersand(&h, "multi-frame Add dialog");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let effect_snapshots: Vec<GfxSnapshot> = slots
+        .iter()
+        .map(|slot| project_snapshot(&h, "gfx024", slot.resource))
+        .collect();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        let root = open.path.to_string_lossy().into_owned();
+        let expected = [[20, 220, 20, 255], [20, 20, 220, 255], [220, 20, 20, 255]];
+        for (index, expected) in expected.iter().enumerate() {
+            let image = open
+                .project
+                .gfx_load_image(&NativeFs, &root, "gfx024", slots[index].resource)
+                .expect("added frame");
+            assert_eq!(
+                &image.pixels[..4],
+                expected,
+                "slot {index} follows sorted names"
+            );
+        }
+    }
+    // Select the new entry and screenshot the grid after the drop.
+    let new_entry_index = {
+        let index = doc_index(&h, &effect_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().unwrap();
+        gfx.visible
+            .iter()
+            .position(|entry_index| gfx.entries[*entry_index].id == effect_start)
+            .expect("new entry visible in the grid")
+    };
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: effect_doc.clone(),
+        row: new_entry_index,
+    }));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m6-b2-grid-after-drop.png");
+
+    focus_tree_and_undo(&mut h);
+    for (offset, _) in slots.iter().enumerate() {
+        assert!(
+            h.app()
+                .open
+                .as_ref()
+                .unwrap()
+                .project
+                .gfx_format("gfx024", slots[offset].resource)
+                .is_none()
+        );
+    }
+    focus_tree_and_redo(&mut h);
+    for (slot, snapshot) in slots.iter().zip(effect_snapshots.iter()) {
+        assert_eq!(project_snapshot(&h, "gfx024", slot.resource), *snapshot);
+    }
+    focus_tree_and_undo(&mut h);
+}
+
+#[test]
+fn m6_b2_folder_export_of_multi_resource_entry_offers_png_and_bmp() {
+    let Some((mut h, temp, _hooks, project)) = g1_import_project("m6-b2-folder-format") else {
+        eprintln!(
+            "skipping m6_b2_folder_export_of_multi_resource_entry_offers_png_and_bmp: test data is missing"
+        );
+        return;
+    };
+    let entry = project.gfx_ids("gfx024");
+    let entries = gfx_lib::group_entries("gfx024", &entry);
+    let Some(entry) = entries.into_iter().find(|entry| entry.resources.len() > 1) else {
+        eprintln!("skipping folder export test: no multi-resource effects entry");
+        return;
+    };
+    open_gfx_and_select(&mut h, "gfx024", entry.id);
+    let doc = DocKey::Gfx("gfx024".to_owned());
+
+    // PNG (default choice).
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: doc.clone(),
+        action: GfxResourceAction::Export,
+    }));
+    let _ = h.render();
+    assert!(
+        matches!(h.app().gfx_dialog, Some(GfxDialog::ExportFolder(_))),
+        "multi-resource export asks for PNG or BMP first"
+    );
+    assert_labels_render_no_literal_ampersand(&h, "folder export format dialog");
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    assert!(h.app().gfx_folder_dialog.is_some(), "folder picker opens");
+    let png_dir = temp.path.join("folder-png");
+    fs::create_dir_all(&png_dir).expect("create png folder");
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        bevel::FolderDialogResult::Folder {
+            path: png_dir.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    let open = h.app().open.as_ref().unwrap();
+    let root = open.path.to_string_lossy().into_owned();
+    for resource in &entry.resources {
+        let target = png_dir.join(format!("gfx024-{resource}.png"));
+        let bytes = fs::read(&target).expect("exported PNG exists");
+        assert_eq!(
+            bytes,
+            open.project
+                .gfx_png_bytes(&NativeFs, &root, "gfx024", *resource)
+                .expect("project PNG")
+        );
+    }
+
+    // BMP choice.
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc,
+        action: GfxResourceAction::Export,
+    }));
+    let _ = h.render();
+    let combo = match h.app().gfx_dialog.as_ref() {
+        Some(GfxDialog::ExportFolder(dialog)) => dialog.format_combo,
+        _ => panic!("folder export format dialog"),
+    };
+    h.ui()[combo].select(Some(1));
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    let _ = h.render();
+    let bmp_dir = temp.path.join("folder-bmp");
+    fs::create_dir_all(&bmp_dir).expect("create bmp folder");
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        bevel::FolderDialogResult::Folder {
+            path: bmp_dir.to_string_lossy().into_owned(),
+        },
+    )));
+    let _ = h.render();
+    let open = h.app().open.as_ref().unwrap();
+    for resource in &entry.resources {
+        let target = bmp_dir.join(format!("gfx024-{resource}.bmp"));
+        let bytes = fs::read(&target).expect("exported BMP exists");
+        assert!(bytes.starts_with(b"BM"), "BMP signature");
+        let decoded = dialogs::decode_gfx_image_bytes(&bytes).expect("BMP decodes");
+        let original = open
+            .project
+            .gfx_load_image(&NativeFs, &root, "gfx024", *resource)
+            .expect("project image");
+        assert_eq!(decoded.width, original.width);
+        assert_eq!(decoded.height, original.height);
+        assert_eq!(decoded.pixels, original.pixels);
+    }
 }

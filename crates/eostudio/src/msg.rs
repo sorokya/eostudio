@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bevel::{
-    DockPanelState, FileDialogAction, FileDialogResult, FolderDialogAction, FolderDialogResult,
-    KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size, WidgetId,
+    DockPanelState, DroppedFile, FileDialogAction, FileDialogResult, FolderDialogAction,
+    FolderDialogResult, KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size, WidgetId,
 };
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::combat::EquipSlot;
@@ -441,6 +441,13 @@ pub enum GfxMsg {
         doc: DocKey,
         action: GfxResourceAction,
     },
+    /// Files were dropped on a graphics library grid: onto an entry (Replace)
+    /// or onto empty grid space (Add).
+    DocFilesDropped {
+        doc: DocKey,
+        item: Option<usize>,
+        files: Vec<DroppedFile>,
+    },
     /// The active graphics editing dialog closed with OK/Cancel.
     DialogResult(ModalResult),
     /// The Add Entry dialog's id text changed.
@@ -483,7 +490,8 @@ impl GfxMsg {
             | Self::DocPlay { doc, .. }
             | Self::DocLoop { doc, .. }
             | Self::DocFrame { doc, .. }
-            | Self::DocResourceAction { doc, .. } => Some(doc),
+            | Self::DocResourceAction { doc, .. }
+            | Self::DocFilesDropped { doc, .. } => Some(doc),
             Self::PickerFilter(_)
             | Self::PickerSelect(_)
             | Self::PickerHover(_)
