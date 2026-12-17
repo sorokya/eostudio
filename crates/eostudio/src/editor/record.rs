@@ -3400,7 +3400,6 @@ fn build_master_detail_page(
             continue;
         }
         if let Some((slots, table)) = fixed_ref_list(item_field) {
-            let selected_for_button = selected.clone();
             let path_for_button = list_path.clone();
             let field_name = item_field.name.clone();
             let count = ref_list_count_at(&initial_row, &field_name);
@@ -3419,7 +3418,8 @@ fn build_master_detail_page(
                         doc: doc_key.clone(),
                         list_path: path_for_button,
                         field_name,
-                        row: row_now(&selected_for_button),
+                        // Resolved when clicked so the dialog edits the selected row.
+                        row: usize::MAX,
                     })),
             );
             let _ = table;
@@ -4753,6 +4753,91 @@ fn layout_master_detail(
     }
 }
 
+/// Lays out a page made only of list sections (for example a shop's Trades and
+/// Crafts tables): side by side on wide windows, stacked on narrow ones, with
+/// the grids filling the available height instead of clustering at the top.
+fn layout_list_sections_page(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    tab: &TabLayout,
+    content_width: i32,
+    available: i32,
+    max_tab_height: i32,
+) {
+    const LIST_SECTION_MIN_WIDTH: i32 = 520;
+    let gap = COLUMN_GAP;
+    let visible_height = max_tab_height.max(160);
+    let side_by_side = tab.sections.len() == 2 && available >= 2 * LIST_SECTION_MIN_WIDTH + gap;
+    if side_by_side {
+        let col_width = ((available - gap) / 2).max(1);
+        let fill = (visible_height - 4).max(140);
+        let mut max_height = 60;
+        for (index, section) in tab.sections.iter().enumerate() {
+            let height =
+                layout_section_with(ui, editor, section, col_width, 3, Some(fill), true, None);
+            let x = TAB_MARGIN + index as i32 * (col_width + gap);
+            ui[section.group].set_bounds(x, 0, col_width, height);
+            place_collapsed_label(ui, section, x, 0, col_width, height);
+            max_height = max_height.max(height);
+        }
+        let height = (max_height + TAB_BOTTOM).max(60);
+        ui[tab.container].set_bounds(0, 0, content_width, height);
+        return;
+    }
+    let count = tab.sections.len() as i32;
+    let gap = 8;
+    let share = ((visible_height - gap * (count - 1) - TAB_BOTTOM) / count).max(120);
+    let mut heights = Vec::with_capacity(tab.sections.len());
+    if tab.sections.len() == 2 {
+        // Measure the second section first, then give the first the remaining
+        // visible height so two stacked lists fit without a page scrollbar.
+        let second = layout_section_with(
+            ui,
+            editor,
+            &tab.sections[1],
+            available,
+            3,
+            Some(share),
+            true,
+            Some(72),
+        );
+        heights.push(0);
+        heights.push(second);
+        let remaining = (visible_height - gap - TAB_BOTTOM - second).max(120);
+        heights[0] = layout_section_with(
+            ui,
+            editor,
+            &tab.sections[0],
+            available,
+            3,
+            Some(remaining),
+            true,
+            Some(72),
+        );
+    } else {
+        for section in &tab.sections {
+            heights.push(layout_section_with(
+                ui,
+                editor,
+                section,
+                available,
+                3,
+                Some(share),
+                true,
+                Some(72),
+            ));
+        }
+    }
+    let mut y = 0;
+    for (section, height) in tab.sections.iter().zip(heights) {
+        ui[section.group].set_bounds(TAB_MARGIN, y, available, height);
+        place_collapsed_label(ui, section, TAB_MARGIN, y, available, height);
+        y += height + gap;
+    }
+    let height = (y - gap + TAB_BOTTOM).max(60);
+    ui[tab.container].set_bounds(0, 0, content_width, height);
+}
+
 fn layout_tab(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
@@ -4777,6 +4862,14 @@ fn layout_tab(
         return;
     }
     let available = (content_width - 2 * TAB_MARGIN).max(1);
+    let all_list_sections = tab.sections.len() > 1
+        && tab.sections.iter().all(|section| {
+            section.items.len() == 1 && matches!(section.items[0], TabItem::List(_))
+        });
+    if all_list_sections {
+        layout_list_sections_page(ui, editor, &tab, content_width, available, max_tab_height);
+        return;
+    }
     if let Some(height) = tab.fixed_height {
         let mut y = TAB_CONTENT_TOP;
         for section in &tab.sections {
@@ -4910,6 +5003,29 @@ pub(crate) fn layout_section(
     max_scalar_cols: i32,
     fill_height: Option<i32>,
 ) -> i32 {
+    layout_section_with(
+        ui,
+        editor,
+        section,
+        width,
+        max_scalar_cols,
+        fill_height,
+        false,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_section_with(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    section: &SectionLayout,
+    width: i32,
+    max_scalar_cols: i32,
+    fill_height: Option<i32>,
+    skip_group_help: bool,
+    list_fill_floor: Option<i32>,
+) -> i32 {
     let inner_width = (width - 2 * FIELD_X).max(1);
     if section.collapsed.get() {
         ui[section.group].set_visible(false);
@@ -4937,7 +5053,7 @@ pub(crate) fn layout_section(
     let mut y = top;
     if let Some(help) = section.group_help {
         let text = ui[help].caption().to_owned();
-        if text.trim().is_empty() {
+        if skip_group_help || text.trim().is_empty() {
             ui[help].set_visible(false);
         } else {
             let height = wrapped_label_height(ui, &text, inner_width).max(14);
@@ -4999,7 +5115,7 @@ pub(crate) fn layout_section(
         } else {
             None
         };
-        y = layout_list_cell(ui, cell, FIELD_X, y, inner_width, fill);
+        y = layout_list_cell_filtered(ui, cell, FIELD_X, y, inner_width, fill, list_fill_floor);
         if list_index + 1 < lists.len() {
             y += 8;
         }
@@ -5260,6 +5376,18 @@ fn layout_list_cell(
     width: i32,
     max_height: Option<i32>,
 ) -> i32 {
+    layout_list_cell_filtered(ui, cell, x, y, width, max_height, None)
+}
+
+fn layout_list_cell_filtered(
+    ui: &mut Ui<Msg>,
+    cell: &ListCell,
+    x: i32,
+    y: i32,
+    width: i32,
+    max_height: Option<i32>,
+    list_fill_floor: Option<i32>,
+) -> i32 {
     let mut cursor = y;
     if let Some(explanation) = cell.explanation {
         let text = ui[explanation].caption().to_owned();
@@ -5315,7 +5443,9 @@ fn layout_list_cell(
                 + if horizontal_buttons { 21 + 2 } else { 0 };
             // A filled single-list tab keeps room for its rows instead of
             // collapsing to the grid header when the tab is short.
-            (max_height - cursor - reserve).max(grid_height_for_rows(rows))
+            let natural_floor = grid_height_for_rows(rows);
+            let floor = list_fill_floor.map_or(natural_floor, |floor| natural_floor.min(floor));
+            (max_height - cursor - reserve).max(floor)
         }
     } else {
         grid_height_for_rows(rows)
@@ -7966,6 +8096,24 @@ fn ref_list_count(row: &Value, field: &str) -> usize {
         .count()
 }
 
+/// Numeric id shown by the fixed reference-list dialog for one stored slot.
+/// Presets keep element reference ids as numbers, but resolved keys and
+/// dangling ids from older or custom schemas are accepted too.
+fn ref_list_value_id(project: &Project, table: &str, value: &Value) -> i64 {
+    match value {
+        Value::Int(number) => *number,
+        Value::Ref(RefValue::Key(key)) => project
+            .lock
+            .table(table)
+            .and_then(|lock| lock.id_of(key))
+            .map(i64::from)
+            .unwrap_or(0),
+        Value::Ref(RefValue::Dangling(id)) => i64::from(*id),
+        Value::Ref(RefValue::None) => 0,
+        _ => 0,
+    }
+}
+
 fn ref_list_count_at(record: &Record, field: &str) -> usize {
     let Some(Value::List(items)) = record.get(field) else {
         return 0;
@@ -8163,11 +8311,7 @@ pub(crate) fn open_ref_list_modal(
     let mut draft = vec![0i64; slots];
     if let Ok(Value::List(values)) = edit::value_at(project, &target, &path) {
         for (slot, value) in values.iter().take(slots).enumerate() {
-            draft[slot] = match value {
-                Value::Int(number) => *number,
-                Value::Ref(RefValue::Dangling(id)) => i64::from(*id),
-                _ => 0,
-            };
+            draft[slot] = ref_list_value_id(project, &table, value);
         }
     }
     let entries = ref_list_options(project, &table);
@@ -8666,6 +8810,70 @@ mod tests {
             dangling.error,
             "dangling reference cells use the error colour"
         );
+    }
+
+    #[test]
+    fn fixed_ref_list_preset_schema_and_stored_ids_round_trip() {
+        for preset in ["0.0.28", "0.3.x"] {
+            let mut project = Project::from_preset(preset, "Preset", preset).expect("preset");
+            let schema = project
+                .schema("skill_masters")
+                .expect("skill_masters")
+                .clone();
+            let skills = schema.field("skills").expect("skills");
+            let FieldType::List { item, .. } = &skills.ty else {
+                panic!("{preset}: skills is a list");
+            };
+            let FieldType::Struct(fields) = item.as_ref() else {
+                panic!("{preset}: skills items are structs");
+            };
+            let requirements = fields
+                .iter()
+                .find(|field| field.name == "skill_requirements")
+                .expect("skill_requirements field");
+            assert_eq!(
+                fixed_ref_list(requirements),
+                Some((4, "spells".to_owned())),
+                "{preset}: skills store four required spell ids"
+            );
+            let spell_keys: Vec<Key> = ["heal", "ward", "fire", "ice"]
+                .iter()
+                .map(|name| key(name))
+                .collect();
+            project.lock.assign("spells", &spell_keys);
+            for (index, name) in ["Heal", "Ward", "Fire", "Ice"].iter().enumerate() {
+                let record = named_record(&project, "spells", name);
+                project.insert_record("spells", spell_keys[index].clone(), record);
+            }
+            assert_eq!(
+                ref_list_value_id(&project, "spells", &Value::Int(2)),
+                2,
+                "{preset}: numeric required spell id"
+            );
+            assert_eq!(
+                ref_list_value_id(
+                    &project,
+                    "spells",
+                    &Value::Ref(RefValue::Key(spell_keys[1].clone()))
+                ),
+                2,
+                "{preset}: resolved key maps to its locked spell id"
+            );
+            assert_eq!(
+                ref_list_value_id(&project, "spells", &Value::Ref(RefValue::Dangling(9))),
+                9,
+                "{preset}: dangling required spell id is preserved"
+            );
+            assert_eq!(
+                ref_list_value_id(&project, "spells", &Value::Ref(RefValue::None)),
+                0,
+                "{preset}: empty required spell slot"
+            );
+            let options = ref_list_options(&project, "spells");
+            assert_eq!(options.len(), 5, "{preset}: none plus four spells");
+            assert_eq!(options[2].id, 2);
+            assert_eq!(options[2].name, "Ward");
+        }
     }
 
     #[test]

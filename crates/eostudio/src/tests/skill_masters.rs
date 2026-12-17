@@ -1124,3 +1124,270 @@ fn m11_final_skill_grid_paints_inactive_and_active_selection() {
         "the focused grid paints the active highlight: {unfocused_highlight} -> {focused_highlight}"
     );
 }
+
+#[test]
+fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb4 required spells: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb4 required spells: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb4-required-spells");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let (master_key, row, required_id, required_name) = project
+        .tables
+        .get("skill_masters")
+        .and_then(|masters| {
+            masters.iter().find_map(|(key, record)| {
+                let Value::List(rows) = record.get("skills")? else {
+                    return None;
+                };
+                rows.iter().enumerate().find_map(|(index, skill)| {
+                    let Value::Struct(skill) = skill else {
+                        return None;
+                    };
+                    let Value::List(reqs) = skill.get("skill_requirements")? else {
+                        return None;
+                    };
+                    let (slot, id) =
+                        reqs.iter()
+                            .enumerate()
+                            .find_map(|(slot, value)| match value {
+                                Value::Int(id) if *id != 0 => Some((slot, *id as u32)),
+                                _ => None,
+                            })?;
+                    if slot != 0 {
+                        return None;
+                    }
+                    let spell_key = project.lock.table("spells")?.key_of(id)?.clone();
+                    let spell = project.tables.get("spells")?.get(&spell_key)?;
+                    let name = match spell.get("name") {
+                        Some(Value::Str(name)) => name.clone(),
+                        _ => spell_key.to_string(),
+                    };
+                    Some((key.clone(), index, id, name))
+                })
+            })
+        })
+        .expect("a skill master skill with a required spell");
+    let project_path = project_dir.clone();
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+    let grid = w2_editor(&h, &doc)
+        .grids
+        .get(&FieldPath::new("skills"))
+        .expect("skills grid")
+        .grid;
+    h.ui()[grid].select(Some((row, 0)));
+    h.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: doc.clone(),
+        path: FieldPath::new("skills"),
+        row,
+    }));
+    let _ = h.render();
+    let button = w2_editor(&h, &doc)
+        .master_details
+        .get(&FieldPath::new("skills"))
+        .expect("skills master detail")
+        .detail_lists
+        .iter()
+        .find(|list| list.field.name == "skill_requirements")
+        .map(|list| list.button)
+        .expect("required spells button");
+    h.click_widget(button);
+    let _ = h.render();
+    let _ = h.render();
+    let editor_after = w2_editor(&h, &doc);
+    let modal = editor_after
+        .ref_list_modal
+        .clone()
+        .expect("required spells modal");
+    assert_eq!(
+        modal.draft.first().copied(),
+        Some(i64::from(required_id)),
+        "existing required spell slot is loaded into the modal"
+    );
+    let caption = h.ui()[modal.slot_buttons[0]].caption().to_owned();
+    assert_eq!(
+        caption, required_name,
+        "existing required spell shows its name in slot 1"
+    );
+    let option = modal
+        .entries
+        .iter()
+        .find(|entry| entry.id == i64::from(required_id))
+        .expect("required spell is in the picker entries");
+    assert_eq!(
+        modal.slot_icon_keys[0], option.icon_key,
+        "existing required spell shows its icon key"
+    );
+    assert!(
+        option.icon_key.is_some(),
+        "the real spell data has an icon for the required spell"
+    );
+    assert_eq!(
+        modal.slot_buttons.len(),
+        4,
+        "the modal offers four required-spell slots"
+    );
+    save_app_screenshot(&mut h, "fb4-shell-required-spells-1024.png");
+
+    // Remove slot 1 and fill slot 2 through the modal's picker, then OK writes
+    // one undoable command and updates the button count.
+    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+        doc: doc.clone(),
+        slot: 0,
+    }));
+    let _ = h.render();
+    assert!(h.ui()[modal.pick_list].is_open(), "slot 1 picker opens");
+    h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
+        doc: doc.clone(),
+        index: 0,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[modal.slot_buttons[0]].caption(),
+        "(none)",
+        "picking the first entry clears the required spell slot"
+    );
+    h.send(Msg::Editor(EditorMsg::RefListSlotPick {
+        doc: doc.clone(),
+        slot: 1,
+    }));
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
+        doc: doc.clone(),
+        index: 2,
+    }));
+    let _ = h.render();
+    let picked = modal.entries.get(2).expect("second spell option").clone();
+    assert_ne!(picked.id, 0);
+    let picked_caption = h.ui()[modal.slot_buttons[1]].caption().to_owned();
+    assert_eq!(picked_caption, picked.name, "slot 2 shows the picked spell");
+    h.send(Msg::Editor(EditorMsg::RefListResult {
+        doc: doc.clone(),
+        result: bevel::ModalResult::Ok,
+    }));
+    let _ = h.render();
+    let expected = Value::List(vec![
+        Value::Int(0),
+        Value::Int(picked.id),
+        Value::Int(0),
+        Value::Int(0),
+    ]);
+    {
+        let open = h.app().open.as_ref().expect("project");
+        let target = RecordRef::new("skill_masters", master_key.clone());
+        assert_eq!(
+            edit::value_at(
+                &open.project,
+                &target,
+                &FieldPath::new(format!("skills[{row}].skill_requirements"))
+            )
+            .expect("required spells value"),
+            expected,
+            "OK writes the removed and added required-spell slots"
+        );
+    }
+    let updated_button = w2_editor(&h, &doc)
+        .master_details
+        .get(&FieldPath::new("skills"))
+        .expect("skills master detail")
+        .detail_lists
+        .iter()
+        .find(|list| list.field.name == "skill_requirements")
+        .map(|list| list.button)
+        .expect("required spells button");
+    assert_eq!(
+        h.ui()[updated_button].caption(),
+        "Required spells (1)\u{2026}",
+        "the button count follows the saved slots"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("project");
+        let target = RecordRef::new("skill_masters", master_key.clone());
+        assert_eq!(
+            edit::value_at(
+                &open.project,
+                &target,
+                &FieldPath::new(format!("skills[{row}].skill_requirements"))
+            )
+            .expect("required spells value"),
+            Value::List(vec![
+                Value::Int(i64::from(required_id)),
+                Value::Int(0),
+                Value::Int(0),
+                Value::Int(0),
+            ]),
+            "one undo restores the original required spell slots"
+        );
+    }
+    assert_eq!(
+        h.ui()[updated_button].caption(),
+        "Required spells (1)\u{2026}",
+        "undo restores the button count"
+    );
+
+    // The same data path works at 1920x1080 for visual review.
+    drop(h);
+    set_startup_path_for_test(Some(project_path));
+    let mut wide = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    while wide.app().open.is_none() {
+        assert!(
+            wide.wait_for_message(Duration::from_secs(30)),
+            "project load"
+        );
+    }
+    let wide_form = wide.app().form;
+    wide.ui().set_form_size(wide_form, 1920, 1080);
+    let wide_doc = m47_v1_open_record(&mut wide, "skill_masters", &master_key);
+    let wide_grid = w2_editor(&wide, &wide_doc)
+        .grids
+        .get(&FieldPath::new("skills"))
+        .expect("skills grid")
+        .grid;
+    wide.ui()[wide_grid].select(Some((row, 0)));
+    wide.send(Msg::Editor(EditorMsg::GridSelected {
+        doc: wide_doc.clone(),
+        path: FieldPath::new("skills"),
+        row,
+    }));
+    let _ = wide.render();
+    let wide_button = w2_editor(&wide, &wide_doc)
+        .master_details
+        .get(&FieldPath::new("skills"))
+        .expect("skills master detail")
+        .detail_lists
+        .iter()
+        .find(|list| list.field.name == "skill_requirements")
+        .map(|list| list.button)
+        .expect("required spells button");
+    wide.click_widget(wide_button);
+    let _ = wide.render();
+    let _ = wide.render();
+    let wide_modal = w2_editor(&wide, &wide_doc)
+        .ref_list_modal
+        .clone()
+        .expect("required spells modal");
+    assert_eq!(
+        wide.ui()[wide_modal.slot_buttons[0]].caption(),
+        required_name,
+        "existing required spell shows its name at 1920x1080"
+    );
+    save_app_screenshot(&mut wide, "fb4-shell-required-spells-1920.png");
+}

@@ -107,14 +107,20 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
             .label;
         (
             doc.panel_id(),
-            editor.tab_scroll("Crafts").unwrap_or(editor.scroll),
+            editor.scroll,
             crafts_grid,
             ingredients.grid,
             ingredients_label,
         )
     };
-    select_doc_tab(&mut h, &doc, "Crafts");
-    let scroll = doc_tab_scroll(&h, &doc, "Crafts");
+    let scroll = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .expect("shop editor")
+        .scroll;
     assert_eq!(h.ui()[ingredients_grid].cell(0, 0), old_ingredient_name);
     let label = h.ui()[ingredients_label].caption().to_owned();
     assert!(
@@ -251,4 +257,154 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
         Value::Ref(RefValue::None)
     );
     let _ = shop_name;
+}
+
+#[test]
+fn fb4_shop_editor_is_one_panel_with_trades_and_crafts_sized_at_both_resolutions() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb4 shop panel: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb4 shop panel: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb4-shop-panel");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let (shop_key, _) =
+        u1_find_shop_with_trades_and_crafts(&project).expect("a shop with trades and crafts");
+    let project_path = project_dir.clone();
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    assert!(
+        editor.tab_captions().is_empty(),
+        "shop editor has no tabs: {:?}",
+        editor.tab_captions()
+    );
+    let section_captions: Vec<String> = editor.tab_layouts[0]
+        .sections
+        .iter()
+        .map(|section| section.caption.clone())
+        .collect();
+    assert_eq!(section_captions, vec!["Trades", "Crafts"]);
+
+    let check = |h: &mut Harness<App>, doc: &DocKey, label: &str| {
+        let editor = w2_editor(h, doc);
+        let violations = editor.layout_violations(h.ui(), 4);
+        assert!(
+            violations.is_empty(),
+            "{label} shop layout violations: {violations:#?}"
+        );
+        let readability = editor.readability_violations(h.ui(), 120);
+        assert!(
+            readability.is_empty(),
+            "{label} shop readability violations: {readability:#?}"
+        );
+        let scroll = editor.scroll;
+        let (trades, crafts, nested) = {
+            let editor = w2_editor(h, doc);
+            let trades = editor
+                .grids
+                .get(&FieldPath::new("trades"))
+                .expect("trades grid")
+                .grid;
+            let crafts = editor
+                .grids
+                .get(&FieldPath::new("crafts"))
+                .expect("crafts grid")
+                .grid;
+            let nested = editor
+                .grids
+                .get(&FieldPath::new("crafts[0].ingredients"))
+                .expect("nested ingredients grid")
+                .grid;
+            (trades, crafts, nested)
+        };
+        let scroll_rect = h.widget_rect(scroll).expect("shop scroll visible");
+        let trades_rect = h.widget_rect(trades).expect("trades grid visible");
+        let crafts_rect = h.widget_rect(crafts).expect("crafts grid visible");
+        let nested_rect = h.widget_rect(nested).expect("ingredients grid visible");
+        assert!(
+            trades_rect.height >= 100,
+            "{label}: trades grid is usable: {trades_rect:?}"
+        );
+        assert!(
+            crafts_rect.height >= 100,
+            "{label}: crafts grid is usable: {crafts_rect:?}"
+        );
+        assert!(
+            nested_rect.height >= 56,
+            "{label}: ingredients grid is usable: {nested_rect:?}"
+        );
+        for (name, rect) in [
+            ("trades", trades_rect),
+            ("crafts", crafts_rect),
+            ("ingredients", nested_rect),
+        ] {
+            assert!(
+                rect.x >= scroll_rect.x
+                    && rect.right() <= scroll_rect.right()
+                    && rect.y >= scroll_rect.y
+                    && rect.bottom() <= scroll_rect.bottom(),
+                "{label}: {name} grid {rect:?} inside visible scroll {scroll_rect:?}"
+            );
+        }
+        assert!(
+            trades_rect.right() <= crafts_rect.x
+                || crafts_rect.right() <= trades_rect.x
+                || trades_rect.bottom() <= crafts_rect.y
+                || crafts_rect.bottom() <= trades_rect.y,
+            "{label}: trades {trades_rect:?} and crafts {crafts_rect:?} do not overlap"
+        );
+        for field in ["name", "min_level", "max_level", "class_requirement"] {
+            assert!(
+                editor.fields.contains_key(&FieldPath::new(field)),
+                "{label}: header field {field} stays in the Record panel"
+            );
+        }
+        (trades_rect, crafts_rect)
+    };
+
+    let (trades_1024, crafts_1024) = check(&mut h, &doc, "1024x768");
+    assert!(
+        trades_1024.bottom() <= crafts_1024.y || crafts_1024.bottom() <= trades_1024.y,
+        "at 1024x768 the shop lists stack vertically: {trades_1024:?} / {crafts_1024:?}"
+    );
+    save_app_screenshot(&mut h, "fb4-shell-shop-1024.png");
+
+    drop(h);
+    set_startup_path_for_test(Some(project_path));
+    let mut wide = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    while wide.app().open.is_none() {
+        assert!(
+            wide.wait_for_message(Duration::from_secs(30)),
+            "project load"
+        );
+    }
+    let wide_form = wide.app().form;
+    wide.ui().set_form_size(wide_form, 1920, 1080);
+    let _ = wide.render();
+    let wide_doc = m47_v1_open_record(&mut wide, "shops", &shop_key);
+    let _ = wide.render();
+    let _ = wide.render();
+    let wide_editor = w2_editor(&wide, &wide_doc);
+    assert!(wide_editor.tab_captions().is_empty());
+    let (trades_1920, crafts_1920) = check(&mut wide, &wide_doc, "1920x1080");
+    assert!(
+        trades_1920.right() <= crafts_1920.x || crafts_1920.right() <= trades_1920.x,
+        "at 1920x1080 the shop lists sit side by side: {trades_1920:?} / {crafts_1920:?}"
+    );
+    save_app_screenshot(&mut wide, "fb4-shell-shop-1920.png");
 }

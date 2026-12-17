@@ -671,6 +671,12 @@ impl App {
             }
             ui.remove_panel(document.panel);
         }
+        if let Some(active) = self.active_document_key(ui) {
+            if let DocKey::Map(map_key) = &active {
+                self.last_map_key = Some(map_key.clone());
+            }
+            self.focus_document(ui, &active);
+        }
         self.watch.document_closed(key);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
@@ -1245,10 +1251,11 @@ impl App {
         self.request_close_panel(ui, &id);
     }
 
-    /// Ctrl+Tab / Ctrl+Shift+Tab: walks the open documents in tab order.
+    /// Menu Next/Previous Document: walks the open documents in most-recently-used
+    /// order (the same order Ctrl+Tab uses in the dock).
     fn cycle_document(&mut self, ui: &mut Ui<Msg>, forward: bool) {
         let order: Vec<String> = ui[self.dock]
-            .document_order()
+            .document_mru_order()
             .into_iter()
             .map(str::to_owned)
             .filter(|id| {

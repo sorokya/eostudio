@@ -329,7 +329,6 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
-    select_doc_tab(&mut h, &shop_doc, "Crafts");
     let (crafts_tab_scroll, ingredients_grid, ingredients_parent) = {
         let document = h
             .app()
@@ -343,7 +342,7 @@ fn f5_item_tabs_fit_help_fixed_lists_and_screenshots() {
             .get(&FieldPath::new("crafts[0].ingredients"))
             .expect("nested ingredients grid");
         (
-            editor.tab_scroll("Crafts").expect("Crafts tab scroll"),
+            editor.scroll,
             binding.grid,
             binding.parent.clone().expect("nested parent"),
         )

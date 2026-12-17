@@ -471,7 +471,6 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
     let _ = h.render();
-    select_doc_tab(&mut h, &shop_doc, "Trades");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &shop_doc);
     let _ = h.render();

@@ -3713,3 +3713,36 @@ items = [
         Some("Skill requirements".to_owned())
     );
 }
+
+#[test]
+fn old_shop_tab_schema_upgrades_to_the_single_panel_preset() {
+    for preset in super::presets::preset_names() {
+        let current = super::presets::preset_sources(preset)
+            .into_iter()
+            .find_map(|(table, source)| (table == "shops").then_some(source))
+            .expect("shops preset source");
+        assert!(current.contains("label = \"Trades\"\ngroup = \"Trades\"\ntab = \"General\""));
+        assert!(current.contains("label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"General\""));
+        let old = current
+            .replace(
+                "label = \"Trades\"\ngroup = \"Trades\"\ntab = \"General\"",
+                "label = \"Trades\"\ngroup = \"Trades\"\ntab = \"Trades\"",
+            )
+            .replace(
+                "label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"General\"",
+                "label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"Crafts\"",
+            );
+        assert_ne!(old, current);
+        assert_eq!(
+            super::presets::upgrade_unmodified_schema(preset, "shops", &old).as_deref(),
+            Some(current),
+            "{preset} old unmodified shop schema upgrades"
+        );
+        let custom = old.replacen("max_length = 252", "max_length = 251", 1);
+        assert_eq!(
+            super::presets::upgrade_unmodified_schema(preset, "shops", &custom),
+            None,
+            "{preset} edited shop schema is kept"
+        );
+    }
+}

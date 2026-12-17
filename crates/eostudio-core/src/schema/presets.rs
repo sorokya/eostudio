@@ -101,6 +101,22 @@ pub fn upgrade_unmodified_schema(preset: &str, table: &str, source: &str) -> Opt
     if table == "skill_masters" {
         return rewrite_skill_master_vanilla_layout(source);
     }
+    // fb4-shell: the previous preset put Trades and Crafts on separate tabs;
+    // without those two tab hints the file is the current single-panel preset.
+    if table == "shops" {
+        let normalized = source
+            .replace(
+                "label = \"Trades\"\ngroup = \"Trades\"\ntab = \"Trades\"",
+                "label = \"Trades\"\ngroup = \"Trades\"\ntab = \"General\"",
+            )
+            .replace(
+                "label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"Crafts\"",
+                "label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"General\"",
+            );
+        if normalized != source && normalized == current {
+            return Some(current.to_owned());
+        }
+    }
     None
 }
 
