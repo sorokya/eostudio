@@ -5581,11 +5581,15 @@ pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
         }
         Source::Quest { key } => {
             let name = crate::tooltips::quest_display_name(project, key);
-            let state = path.as_str();
-            if state.is_empty() {
-                format!("Quest {name}")
-            } else {
-                format!("Quest {name} (state {state})")
+            let raw = path.as_str();
+            let state = eostudio_core::quest::quest_site_state(raw);
+            match eostudio_core::quest::quest_site_call(raw) {
+                Some(call) if !state.is_empty() => {
+                    format!("Quest {name} ({call} in state {state})")
+                }
+                Some(call) => format!("Quest {name} ({call})"),
+                None if state.is_empty() => format!("Quest {name}"),
+                None => format!("Quest {name} (state {state})"),
             }
         }
     }

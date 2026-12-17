@@ -1151,6 +1151,7 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
 enum NodeTarget {
     Record { table: String, key: Key },
     Map { key: Key },
+    Quest { key: Key },
     HelpPage { file: String },
 }
 
@@ -1165,6 +1166,11 @@ impl NodeTarget {
         }
         if let Some(key) = node_key.strip_prefix("map:") {
             return Some(Self::Map {
+                key: Key::new(key).ok()?,
+            });
+        }
+        if let Some(key) = node_key.strip_prefix("quest:") {
+            return Some(Self::Quest {
                 key: Key::new(key).ok()?,
             });
         }
@@ -1183,6 +1189,7 @@ impl NodeTarget {
                 key: key.clone(),
             },
             Self::Map { key } => DeleteTarget::Map { key: key.clone() },
+            Self::Quest { key } => DeleteTarget::Quest { key: key.clone() },
             Self::HelpPage { file } => DeleteTarget::HelpPage { file: file.clone() },
         }
     }
@@ -1194,6 +1201,7 @@ impl NodeTarget {
                 key: key.clone(),
             },
             Self::Map { key } => RenameTarget::Map { key: key.clone() },
+            Self::Quest { key } => RenameTarget::Quest { key: key.clone() },
             Self::HelpPage { file } => RenameTarget::HelpPage { file: file.clone() },
         }
     }
@@ -1350,6 +1358,19 @@ impl App {
             TreeMsg::NewMapWidth(text) => self.new_map_size_text(ui, Some(text), None),
             TreeMsg::NewMapHeight(text) => self.new_map_size_text(ui, None, Some(text)),
             TreeMsg::NewMapResult(result) => self.finish_new_map_dialog(ui, result),
+            TreeMsg::NewQuestDialect(row) => {
+                if let Some(dialog) = self.new_quest_dialog.as_mut() {
+                    let dialect = if row == 0 {
+                        eostudio_core::project::QuestDialect::Original
+                    } else {
+                        eostudio_core::project::QuestDialect::EoPlus
+                    };
+                    dialog.dialect = dialect;
+                    let combo = dialog.dialect_combo;
+                    ui[combo].select(Some(row.min(1)));
+                }
+            }
+            TreeMsg::NewQuestResult(result) => self.finish_new_quest_dialog(ui, result),
             TreeMsg::ThumbReady(ready) => {
                 let key = ready.into_key();
                 if self.tree.pending.remove(&key) {
@@ -1403,6 +1424,7 @@ impl App {
         if let Some(section) = node_key.strip_prefix("table:") {
             let can_new = self.open.as_ref().is_some_and(|open| {
                 section == "maps"
+                    || section == "quests"
                     || section == "help"
                     || open
                         .project
@@ -1461,6 +1483,18 @@ impl App {
                         true,
                     ));
             }
+        }
+        if let Some(NodeTarget::Quest { key }) = NodeTarget::parse(&node_key)
+            && let Some(open) = self.open.as_ref()
+            && let Some(source) = open.project.quests.get(&key)
+        {
+            let caption = match source.dialect {
+                eostudio_core::project::QuestDialect::Original => "&Translate to EO+\u{2026}",
+                eostudio_core::project::QuestDialect::EoPlus => "&Translate to Original\u{2026}",
+            };
+            menu = menu
+                .separator()
+                .item(action_item(caption, TreeAction::TranslateQuest, true));
         }
         if is_gfx {
             menu = menu.item(action_item("&Rename\u{2026}", TreeAction::RenameGfx, true));
@@ -1521,6 +1555,11 @@ impl App {
                     self.show_rename_gfx_dialog(ui, file);
                 }
             }
+            TreeAction::TranslateQuest => {
+                if let Some(NodeTarget::Quest { key }) = NodeTarget::parse(node_key) {
+                    crate::quest_doc::open_translation_report(self, ui, &key);
+                }
+            }
         }
     }
 
@@ -1534,6 +1573,8 @@ impl App {
         if let Some(section) = node_key.strip_prefix("table:") {
             if section == "maps" {
                 self.show_new_map_dialog(ui);
+            } else if section == "quests" {
+                self.show_new_quest_dialog(ui);
             } else if section == "help" {
                 self.show_new_help_dialog(ui);
             } else {
@@ -1544,6 +1585,7 @@ impl App {
         match NodeTarget::parse(node_key) {
             Some(NodeTarget::Record { table, .. }) => self.tree_new_record(ui, &table),
             Some(NodeTarget::Map { .. }) => self.show_new_map_dialog(ui),
+            Some(NodeTarget::Quest { .. }) => self.show_new_quest_dialog(ui),
             Some(NodeTarget::HelpPage { .. }) => self.show_new_help_dialog(ui),
             None => {}
         }
@@ -1598,6 +1640,7 @@ impl App {
                     edit::duplicate_record_command(&open.project, table, key)
                 }
                 NodeTarget::Map { key } => edit::duplicate_map_command(&open.project, key),
+                NodeTarget::Quest { key } => edit::duplicate_quest_command(&open.project, key),
                 NodeTarget::HelpPage { .. } => return,
             }
         };
@@ -1609,7 +1652,9 @@ impl App {
             }
         };
         let copy_key = match &command {
-            Command::CreateRecord { key, .. } | Command::DuplicateMap { key, .. } => key.clone(),
+            Command::CreateRecord { key, .. }
+            | Command::DuplicateMap { key, .. }
+            | Command::DuplicateQuest { key, .. } => key.clone(),
             _ => return,
         };
         match self.execute_project_command(ui, command) {
@@ -1634,6 +1679,15 @@ impl App {
                     self.tree.select_node(ui, &mut self.project_tree, &node_key);
                     self.open_map_at(ui, &copy_key, None);
                     let message = notice.unwrap_or_else(|| format!("Duplicated map as {copy_key}"));
+                    status::set_message(ui, self.status, message.clone());
+                    self.log_output(ui, message);
+                }
+                NodeTarget::Quest { .. } => {
+                    let node_key = format!("quest:{copy_key}");
+                    self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                    self.open_quest_at(ui, &copy_key, None, None);
+                    let message =
+                        notice.unwrap_or_else(|| format!("Duplicated quest as {copy_key}"));
                     status::set_message(ui, self.status, message.clone());
                     self.log_output(ui, message);
                 }
@@ -1680,6 +1734,7 @@ impl App {
                     edit::delete_record_command(&open.project, table, key)
                 }
                 DeleteTarget::Map { key } => edit::delete_map_command(&open.project, key),
+                DeleteTarget::Quest { key } => edit::delete_quest_command(&open.project, key),
                 DeleteTarget::HelpPage { file } => {
                     crate::help_doc::delete_help_page_command(&open.project, file).map_err(
                         |error| edit::EditError::InvalidValue {
@@ -1700,6 +1755,7 @@ impl App {
         let label = match &dialog.target {
             DeleteTarget::Record { table, key } => format!("{table}/{key}"),
             DeleteTarget::Map { key } => format!("maps/{key}"),
+            DeleteTarget::Quest { key } => format!("quests/{key}"),
             DeleteTarget::HelpPage { file } => format!(
                 "help page {}",
                 crate::help_doc::help_stem(file).unwrap_or(file)
@@ -1782,6 +1838,21 @@ impl App {
                                 .map_err(|error| error.to_string())
                         })
                 }
+                RenameTarget::Quest { key } => {
+                    edit::validate_rename_quest_key_text(&open.project, key, &dialog.text)
+                        .map_err(|error| error.to_string())
+                        .and_then(|new_key| {
+                            if new_key == *key {
+                                return Ok(None);
+                            }
+                            edit::rename_quest_key_command(&open.project, key, &new_key)
+                                .map(|command| {
+                                    let node = format!("quest:{new_key}");
+                                    Some((command, new_key.to_string(), node))
+                                })
+                                .map_err(|error| error.to_string())
+                        })
+                }
                 RenameTarget::HelpPage { file } => {
                     let old_stem = crate::help_doc::help_stem(file).unwrap_or(file).to_owned();
                     crate::help_doc::validate_help_page_name(
@@ -1825,6 +1896,48 @@ impl App {
                         dialog.target.old_label()
                     )
                 });
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => status::set_message(ui, self.status, error),
+        }
+    }
+
+    fn show_new_quest_dialog(&mut self, ui: &mut Ui<Msg>) {
+        let dialog = dialogs::show_new_quest_dialog(ui, self.form);
+        self.new_quest_dialog = Some(dialog);
+    }
+
+    fn finish_new_quest_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.new_quest_dialog.take() else {
+            return;
+        };
+        if result != ModalResult::Ok {
+            return;
+        }
+        let command = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            edit::create_quest_command(&open.project, dialog.dialect)
+        };
+        let command = match command {
+            Ok(command) => command,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("Create quest failed: {error}"));
+                return;
+            }
+        };
+        let key = match &command {
+            Command::CreateQuest { key, .. } => key.clone(),
+            _ => return,
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                let node_key = format!("quest:{key}");
+                self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                self.open_quest_at(ui, &key, None, None);
+                let message = notice.unwrap_or_else(|| format!("Created quest {key}"));
                 status::set_message(ui, self.status, message.clone());
                 self.log_output(ui, message);
             }

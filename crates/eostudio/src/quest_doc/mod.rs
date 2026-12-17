@@ -7,18 +7,21 @@
 //! [`eostudio_core::quest::ProjectQuestEnv`] via the small icon-carrying wrapper in [`env`].
 
 mod env;
+mod graph;
 mod highlight;
+pub(crate) mod translate;
 
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Button, Column, CompletionContext, CompletionItem as BevelCompletionItem, CompletionKind,
-    CompletionStyle, DockPanel, Edit, FormId, Handle, Key as BevelKey, KeyEvent, Label, ListItem,
-    ListView, ListViewStyle, Memo, ModalResult, ScrollBars, Signature, SignatureContext, Ui,
+    Align, Bevel, Button, Canvas, Column, CompletionContext, CompletionItem as BevelCompletionItem,
+    CompletionKind, CompletionStyle, DockPanel, Edit, FormId, Handle, Key as BevelKey, KeyEvent,
+    Label, ListItem, ListView, ListViewStyle, Memo, ModalResult, MouseButton, MouseKind,
+    PageControl, Panel, Point, ScrollBars, Signature, SignatureContext, TabSheet, Ui,
 };
-use eostudio_core::edit::RecordRef;
+use eostudio_core::edit::{Command as EditCommand, RecordRef};
 use eostudio_core::keys::Key;
-use eostudio_core::project::{Project, QuestSource};
+use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
 use eostudio_quest::{
     Analysis, CallKind, CompletionContext as QuestCompletionContext, CompletionItemKind, Dialect,
     ParamType, StateOccurrence, StateOccurrenceKind, TextEdit, analyze, complete, find_references,
@@ -31,11 +34,29 @@ use crate::msg::{Msg, QuestMsg};
 use crate::shell::status;
 
 use env::{QuestEnvData, QuestEnvView};
+use graph::QuestGraph;
+pub use translate::QuestTranslationDialog;
 
 const MONO_FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/bevel-mono.bvf");
 
 /// The completion item that opens the M5 coordinate picker for a coordinate argument.
 pub const PICK_ON_MAP_LABEL: &str = "Pick on map\u{2026}";
+
+/// One undo/redo snapshot of a quest document, including its dialect.
+#[derive(Debug, Clone)]
+pub struct QuestSnapshot {
+    pub text: String,
+    pub dialect: Dialect,
+}
+
+/// An in-progress left-drag on the state graph canvas.
+#[derive(Debug, Clone)]
+pub struct GraphDrag {
+    start: Point,
+    pan: (f32, f32),
+    pressed: Option<usize>,
+    moved: bool,
+}
 
 /// One open quest document's state.
 pub struct QuestDoc {
@@ -45,13 +66,32 @@ pub struct QuestDoc {
     pub data: Arc<Mutex<Arc<QuestEnvData>>>,
     pub current: String,
     pub saved: String,
-    pub undo: Vec<String>,
-    pub redo: Vec<String>,
+    pub saved_dialect: Dialect,
+    pub undo: Vec<QuestSnapshot>,
+    pub redo: Vec<QuestSnapshot>,
     pub analysis: Analysis,
     pub snapshot_revision: u64,
     pub pending_pick: Option<QuestPickRequest>,
     pub rename: Option<QuestRenameDialog>,
     pub reference_list: Option<QuestReferenceList>,
+    /// Header widgets and optional metadata (M8 D).
+    pub pages: Handle<PageControl<Msg>>,
+    pub title_edit: Handle<Edit<Msg>>,
+    pub notes_edit: Handle<Edit<Msg>>,
+    pub dialect_label: Handle<Label>,
+    pub translate_button: Handle<Button<Msg>>,
+    /// Read-only state-flow graph tab state (M8 D).
+    pub active_tab: usize,
+    pub graph_canvas: Handle<Canvas<Msg>>,
+    pub graph: QuestGraph,
+    pub graph_pan: (f32, f32),
+    pub graph_zoom: f32,
+    pub graph_fitted: bool,
+    pub graph_user_interacted: bool,
+    pub graph_size: (i32, i32),
+    pub graph_drag: Option<GraphDrag>,
+    pub selected_state: Option<usize>,
+    pub hover_state: Option<usize>,
 }
 
 impl std::fmt::Debug for QuestDoc {
@@ -59,9 +99,13 @@ impl std::fmt::Debug for QuestDoc {
         f.debug_struct("QuestDoc")
             .field("key", &self.key)
             .field("dialect", &self.dialect)
-            .field("dirty", &(self.current != self.saved))
+            .field(
+                "dirty",
+                &(self.current != self.saved || self.dialect != self.saved_dialect),
+            )
             .field("undo", &self.undo.len())
             .field("redo", &self.redo.len())
+            .field("active_tab", &self.active_tab)
             .finish_non_exhaustive()
     }
 }
@@ -141,17 +185,36 @@ fn doc_index(app: &App, key: &DocKey) -> Option<usize> {
         .position(|document| &document.key == key)
 }
 
-fn write_project_source(app: &mut App, key: &Key, text: &str) -> Option<u64> {
+fn core_dialect(dialect: Dialect) -> CoreQuestDialect {
+    match dialect {
+        Dialect::Original => CoreQuestDialect::Original,
+        Dialect::EoPlus => CoreQuestDialect::EoPlus,
+    }
+}
+
+fn dialect_label(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Original => "Original (.oqf)",
+        Dialect::EoPlus => "EO+ (.eqf)",
+    }
+}
+
+fn write_project_source(app: &mut App, key: &Key, dialect: Dialect, text: &str) -> Option<u64> {
     let key = key.clone();
-    let text = text.to_owned();
+    let new_source = QuestSource {
+        dialect: core_dialect(dialect),
+        text: text.to_owned(),
+    };
     let revision = app.edit_project(|project, refs| {
-        if let Some(source) = project.quests.get(&key).cloned() {
-            let source = QuestSource {
-                dialect: source.dialect,
-                text,
+        if let Some(old) = project.quests.get(&key).cloned()
+            && old != new_source
+        {
+            let command = EditCommand::SetQuestSource {
+                key: key.clone(),
+                old,
+                new: new_source.clone(),
             };
-            project.insert_quest(key.clone(), source.clone());
-            refs.update_quest(&key, Some(&source));
+            let _ = command.apply(project, refs);
         }
         project.revision()
     })?;
@@ -169,6 +232,66 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     ui[doc.memo].set_highlighter(Some(highlighter));
     ui[doc.memo].set_decorations(decorations);
     ui[doc.memo].set_chips(chips);
+}
+
+fn rebuild_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
+    doc.graph = QuestGraph::build(&doc.current, doc.dialect, &doc.analysis);
+    if let Some(selected) = doc.selected_state
+        && selected >= doc.graph.nodes.len()
+    {
+        doc.selected_state = None;
+    }
+    if (!doc.graph_fitted || !doc.graph_user_interacted)
+        && doc.graph_size.0 > 0
+        && doc.graph_size.1 > 0
+    {
+        let (pan, zoom) = graph::fit_view(&doc.graph, doc.graph_size.0, doc.graph_size.1);
+        doc.graph_pan = pan;
+        doc.graph_zoom = zoom;
+        doc.graph_fitted = true;
+    }
+    redraw_graph(ui, doc);
+}
+
+fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
+    let canvas = doc.graph_canvas;
+    let graph = &doc.graph;
+    let pan = doc.graph_pan;
+    let zoom = doc.graph_zoom;
+    let selected = doc.selected_state;
+    let hover = doc.hover_state;
+    ui[canvas].draw(|drawing| {
+        graph::draw(drawing, graph, pan, zoom, selected, hover);
+    });
+}
+
+fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
+    let key_text = format!("Quest {} \u{00b7} {}", doc.key, dialect_label(doc.dialect));
+    if ui[doc.dialect_label].caption() != key_text {
+        ui[doc.dialect_label].set_caption(key_text);
+    }
+    let button_text = match doc.dialect {
+        Dialect::Original => "Translate to EO+\u{2026}",
+        Dialect::EoPlus => "Translate to Original\u{2026}",
+    };
+    if ui[doc.translate_button].caption() != button_text {
+        ui[doc.translate_button].set_caption(button_text);
+    }
+    let meta = project
+        .quest_meta
+        .get(&doc.key)
+        .cloned()
+        .unwrap_or_default();
+    if ui[doc.title_edit].text() != meta.title {
+        ui[doc.title_edit].set_text(meta.title);
+    }
+    if ui[doc.notes_edit].text() != meta.notes {
+        ui[doc.notes_edit].set_text(meta.notes);
+    }
+}
+
+fn is_dirty(doc: &QuestDoc) -> bool {
+    doc.current != doc.saved || doc.dialect != doc.saved_dialect
 }
 
 fn completion_source(
@@ -311,9 +434,15 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let Some(source) = open.project.quests.get(quest_key).cloned() else {
         return;
     };
+    let meta = open
+        .project
+        .quest_meta
+        .get(quest_key)
+        .cloned()
+        .unwrap_or_default();
+    let project = open.project.clone();
     let dialect = env::dialect_of(&source);
     let text = source.text.clone();
-    let project = open.project.clone();
     let revision = project.revision();
     let snapshot = Arc::new(env::QuestEnvData::new(
         project.clone(),
@@ -361,11 +490,134 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     if let Some(mono) = mono {
         body = body.font(mono).font_size(10);
     }
-    let (panel, memo) = ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), body);
+
+    let content = Panel::new().bevel_outer(Bevel::None);
+    let (panel, root) = ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), content);
+
+    // Editor header: key/dialect, optional metadata (title, notes) and translation command.
+    let header = ui.add(
+        root,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 760, 56),
+    );
+    let dialect_label_handle = ui.add(
+        header,
+        Label::new(format!(
+            "Quest {} \u{00b7} {}",
+            quest_key,
+            dialect_label(dialect)
+        ))
+        .bold(true)
+        .show_accel_char(false)
+        .bounds(8, 7, 232, 14),
+    );
+    ui.add(
+        header,
+        Label::new("Title:")
+            .show_accel_char(false)
+            .bounds(244, 9, 34, 14),
+    );
+    let title_edit = ui.add(
+        header,
+        Edit::new(meta.title)
+            .max_length(120)
+            .bounds(280, 5, 200, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Quest(QuestMsg::MetaTitle {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
+    );
+    let translate_caption = match dialect {
+        Dialect::Original => "Translate to EO+\u{2026}",
+        Dialect::EoPlus => "Translate to Original\u{2026}",
+    };
+    let translate_button = ui.add(
+        header,
+        Button::new(translate_caption)
+            .bounds(492, 4, 156, 22)
+            .on_click(Msg::Quest(QuestMsg::TranslateRequest {
+                doc: doc_key.clone(),
+            })),
+    );
+    ui.add(
+        header,
+        Label::new("Notes:")
+            .show_accel_char(false)
+            .bounds(8, 34, 38, 14),
+    );
+    let notes_edit = ui.add(
+        header,
+        Edit::new(meta.notes)
+            .max_length(500)
+            .bounds(50, 30, 598, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Quest(QuestMsg::MetaNotes {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
+    );
+
+    let pages = ui.add(
+        root,
+        PageControl::new().align(Align::Client).on_change({
+            let doc = doc_key.clone();
+            move |index| {
+                Msg::Quest(QuestMsg::TabSelected {
+                    doc: doc.clone(),
+                    index,
+                })
+            }
+        }),
+    );
+    let source_sheet = ui.add(pages, TabSheet::new("Source"));
+    let graph_sheet = ui.add(pages, TabSheet::new("State graph"));
+    let memo = ui.add(
+        source_sheet,
+        body.align(Align::Client).bounds(0, 0, 640, 200),
+    );
+    let graph_canvas = ui.add(
+        graph_sheet,
+        Canvas::new()
+            .align(Align::Client)
+            .color(graph::BACKGROUND)
+            .bounds(0, 0, 640, 200)
+            .on_mouse({
+                let doc = doc_key.clone();
+                move |event| {
+                    Some(Msg::Quest(QuestMsg::GraphMouse {
+                        doc: doc.clone(),
+                        event,
+                    }))
+                }
+            })
+            .on_resize({
+                let doc = doc_key.clone();
+                move |size| {
+                    Msg::Quest(QuestMsg::GraphResize {
+                        doc: doc.clone(),
+                        width: size.width,
+                        height: size.height,
+                    })
+                }
+            }),
+    );
+
     let analysis = {
         let env = snapshot.env();
         analyze(&text, dialect, env.catalog(), Some(&env))
     };
+    let graph = QuestGraph::build(&text, dialect, &analysis);
     let mut doc = QuestDoc {
         key: quest_key.clone(),
         dialect,
@@ -373,6 +625,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         data,
         current: text.clone(),
         saved: text,
+        saved_dialect: dialect,
         undo: Vec::new(),
         redo: Vec::new(),
         analysis,
@@ -380,8 +633,26 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         pending_pick: None,
         rename: None,
         reference_list: None,
+        pages,
+        title_edit,
+        notes_edit,
+        dialect_label: dialect_label_handle,
+        translate_button,
+        active_tab: 0,
+        graph_canvas,
+        graph,
+        graph_pan: (24.0, 24.0),
+        graph_zoom: 1.0,
+        graph_fitted: false,
+        graph_user_interacted: false,
+        graph_size: (0, 0),
+        graph_drag: None,
+        selected_state: None,
+        hover_state: None,
     };
     refresh_presentation(ui, &mut doc);
+    sync_header(ui, &mut doc, &project);
+    rebuild_graph(ui, &mut doc);
     let mut document = Document::new(key.clone(), panel, None, None, None);
     document.quest = Some(doc);
     app.documents.push(document);
@@ -428,14 +699,31 @@ fn replace_source(ui: &mut Ui<Msg>, doc: &mut QuestDoc, new_text: &str, caret_by
     }
 }
 
+fn push_undo(quest: &mut QuestDoc) {
+    quest.undo.push(QuestSnapshot {
+        text: quest.current.clone(),
+        dialect: quest.dialect,
+    });
+    if quest.undo.len() > 200 {
+        quest.undo.remove(0);
+    }
+    quest.redo.clear();
+}
+
+fn restore_snapshot(ui: &mut Ui<Msg>, quest: &mut QuestDoc, snapshot: &QuestSnapshot) {
+    quest.dialect = snapshot.dialect;
+    replace_source(ui, quest, &snapshot.text, None);
+}
+
 fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
-    let (key, current) = {
+    let (key, current, dialect) = {
         let Some(quest) = app.documents[index].quest.as_ref() else {
             return;
         };
-        (quest.key.clone(), quest.current.clone())
+        (quest.key.clone(), quest.current.clone(), quest.dialect)
     };
-    let revision = write_project_source(app, &key, &current);
+    let revision = write_project_source(app, &key, dialect, &current);
+    let project = app.open.as_ref().map(|open| open.project.clone());
     let rebuilt = {
         let Some(open) = app.open.as_ref() else {
             return;
@@ -460,7 +748,11 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
             quest.snapshot_revision = revision;
         }
         refresh_presentation(ui, quest);
-        document.dirty = quest.current != quest.saved;
+        rebuild_graph(ui, quest);
+        if let Some(project) = project.as_deref() {
+            sync_header(ui, quest, project);
+        }
+        document.dirty = is_dirty(quest);
         let panel = document.panel;
         let dirty = document.dirty;
         ui.set_panel_dirty(panel, dirty);
@@ -478,11 +770,7 @@ fn record_user_change(app: &mut App, ui: &mut Ui<Msg>, index: usize, text: Strin
         if quest.current == text {
             false
         } else {
-            quest.undo.push(quest.current.clone());
-            if quest.undo.len() > 200 {
-                quest.undo.remove(0);
-            }
-            quest.redo.clear();
+            push_undo(quest);
             quest.current = text;
             true
         }
@@ -510,11 +798,7 @@ fn apply_programmatic_change(
         if quest.current == new_text {
             false
         } else {
-            quest.undo.push(quest.current.clone());
-            if quest.undo.len() > 200 {
-                quest.undo.remove(0);
-            }
-            quest.redo.clear();
+            push_undo(quest);
             replace_source(ui, quest, &new_text, caret_byte);
             true
         }
@@ -523,6 +807,43 @@ fn apply_programmatic_change(
         return;
     }
     after_source_changed(app, ui, index);
+}
+
+/// Applies a dialect translation as one undoable document edit.
+pub(crate) fn apply_translation(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    key: &Key,
+    new_text: String,
+    new_dialect: Dialect,
+) {
+    let doc = DocKey::Quest(key.clone());
+    let index = match doc_index(app, &doc) {
+        Some(index) => index,
+        None => {
+            app.open_document(doc.clone(), ui);
+            let Some(index) = doc_index(app, &doc) else {
+                return;
+            };
+            index
+        }
+    };
+    let changed = {
+        let Some(quest) = app.documents[index].quest.as_mut() else {
+            return;
+        };
+        if quest.current == new_text && quest.dialect == new_dialect {
+            false
+        } else {
+            push_undo(quest);
+            quest.dialect = new_dialect;
+            replace_source(ui, quest, &new_text, None);
+            true
+        }
+    };
+    if changed {
+        after_source_changed(app, ui, index);
+    }
 }
 
 /// Applies document undo/redo for a quest editor tab.
@@ -538,17 +859,23 @@ pub fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, undo: bool) {
             status::set_message(ui, app.status, "Nothing to undo");
             return;
         };
-        quest.redo.push(quest.current.clone());
+        quest.redo.push(QuestSnapshot {
+            text: quest.current.clone(),
+            dialect: quest.dialect,
+        });
         previous
     } else {
         let Some(next) = quest.redo.pop() else {
             status::set_message(ui, app.status, "Nothing to redo");
             return;
         };
-        quest.undo.push(quest.current.clone());
+        quest.undo.push(QuestSnapshot {
+            text: quest.current.clone(),
+            dialect: quest.dialect,
+        });
         next
     };
-    replace_source(ui, quest, &target, None);
+    restore_snapshot(ui, quest, &target);
     after_source_changed(app, ui, index);
     status::set_message(
         ui,
@@ -571,6 +898,7 @@ pub fn mark_saved(app: &mut App) {
     for document in &mut app.documents {
         if let Some(quest) = document.quest.as_mut() {
             quest.saved = quest.current.clone();
+            quest.saved_dialect = quest.dialect;
         }
     }
 }
@@ -580,22 +908,23 @@ pub fn revert_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let Some(index) = doc_index(app, key) else {
         return;
     };
-    let saved = {
+    {
         let Some(quest) = app.documents[index].quest.as_mut() else {
             return;
         };
         quest.undo.clear();
         quest.redo.clear();
-        let saved = quest.saved.clone();
-        replace_source(ui, quest, &saved, None);
-        saved
-    };
-    let _ = saved;
+        let saved = QuestSnapshot {
+            text: quest.saved.clone(),
+            dialect: quest.saved_dialect,
+        };
+        restore_snapshot(ui, quest, &saved);
+    }
     after_source_changed(app, ui, index);
 }
 
 /// Refreshes open quest documents when the project model changed (record names,
-/// renamed keys, icons, catalog or externally rewritten quest sources).
+/// renamed keys, icons, catalog, metadata or externally rewritten quest sources).
 pub fn refresh_project_data(app: &mut App, ui: &mut Ui<Msg>) {
     let Some(open) = app.open.as_ref() else {
         return;
@@ -627,24 +956,34 @@ pub fn refresh_project_data(app: &mut App, ui: &mut Ui<Msg>) {
             .quest
             .as_ref()
             .and_then(|quest| project.quests.get(&quest.key))
-            .map(|source| source.text.clone());
+            .map(|source| (source.text.clone(), env::dialect_of(source)));
         let document = &mut app.documents[index];
         let Some(quest) = document.quest.as_mut() else {
             continue;
         };
-        if let Some(source) = source
-            && source != quest.current
-        {
-            let was_clean = quest.current == quest.saved;
-            replace_source(ui, quest, &source, None);
-            if was_clean {
-                quest.saved = source;
+        let mut source_changed = false;
+        if let Some((source_text, source_dialect)) = source {
+            let was_clean = !is_dirty(quest);
+            if source_text != quest.current || source_dialect != quest.dialect {
+                quest.dialect = source_dialect;
+                if source_text != quest.current {
+                    replace_source(ui, quest, &source_text, None);
+                }
+                source_changed = true;
+                if was_clean {
+                    quest.saved = source_text;
+                    quest.saved_dialect = source_dialect;
+                }
             }
         }
         *quest.data.lock().unwrap_or_else(|error| error.into_inner()) = rebuilt.clone();
         quest.snapshot_revision = revision;
         refresh_presentation(ui, quest);
-        document.dirty = quest.current != quest.saved;
+        if source_changed {
+            rebuild_graph(ui, quest);
+        }
+        sync_header(ui, quest, &project);
+        document.dirty = is_dirty(quest);
         let panel = document.panel;
         let dirty = document.dirty;
         ui.set_panel_dirty(panel, dirty);
@@ -1318,6 +1657,210 @@ fn line_start_byte(text: &str, line: u32) -> usize {
     text.len()
 }
 
+/// Opens the translation loss report for `key`, opening its editor tab first
+/// so loss line links have a source to jump to.
+pub(crate) fn open_translation_report(app: &mut App, ui: &mut Ui<Msg>, key: &Key) {
+    let doc = DocKey::Quest(key.clone());
+    if doc_index(app, &doc).is_none() {
+        app.open_document(doc.clone(), ui);
+    }
+    if let Some(old) = app.quest_translate_dialog.take() {
+        ui.close(old.form);
+    }
+    match translate::request_translation(app, ui, key) {
+        Some(dialog) => {
+            app.quest_translate_dialog = Some(dialog);
+        }
+        None => {
+            status::set_message(ui, app.status, format!("Quest not found: {key}"));
+        }
+    }
+}
+
+fn update_quest_meta_field(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    key: &DocKey,
+    title: Option<String>,
+    notes: Option<String>,
+) {
+    let Some(index) = doc_index(app, key) else {
+        return;
+    };
+    let Some(quest) = app.documents[index].quest.as_ref() else {
+        return;
+    };
+    let quest_key = quest.key.clone();
+    let built = {
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        let old = open.project.quest_meta.get(&quest_key).cloned();
+        let mut meta = old.clone().unwrap_or_default();
+        if let Some(title) = title {
+            meta.title = title;
+        }
+        if let Some(notes) = notes {
+            meta.notes = notes;
+        }
+        let new = (!meta.is_empty()).then_some(meta);
+        if new == old {
+            return;
+        }
+        eostudio_core::edit::set_quest_meta_command(&open.project, &quest_key, new)
+            .map_err(|error| error.to_string())
+    };
+    match built {
+        Ok(command) => {
+            if let Err(error) = app.execute_project_command_coalesced(ui, command, true) {
+                status::set_message(ui, app.status, format!("Metadata edit failed: {error}"));
+            }
+        }
+        Err(error) => {
+            status::set_message(ui, app.status, format!("Metadata edit failed: {error}"));
+        }
+    }
+}
+
+fn handle_graph_resize(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, width: i32, height: i32) {
+    let Some(index) = doc_index(app, key) else {
+        return;
+    };
+    let Some(quest) = app.documents[index].quest.as_mut() else {
+        return;
+    };
+    quest.graph_size = (width.max(1), height.max(1));
+    if !quest.graph_user_interacted && width > 0 && height > 0 {
+        let (pan, zoom) = graph::fit_view(&quest.graph, width, height);
+        quest.graph_pan = pan;
+        quest.graph_zoom = zoom;
+        quest.graph_fitted = true;
+    }
+    redraw_graph(ui, quest);
+}
+
+fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: bevel::MouseEvent) {
+    let Some(index) = doc_index(app, key) else {
+        return;
+    };
+    match event.kind {
+        MouseKind::Down(MouseButton::Left) => {
+            let Some(quest) = app.documents[index].quest.as_mut() else {
+                return;
+            };
+            let (wx, wy) = graph::world_at(quest.graph_pan, quest.graph_zoom, event.position);
+            let pressed = quest.graph.node_at(wx, wy);
+            ui.focus(quest.graph_canvas);
+            quest.graph_drag = Some(GraphDrag {
+                start: event.position,
+                pan: quest.graph_pan,
+                pressed,
+                moved: false,
+            });
+        }
+        MouseKind::Move => {
+            let Some(quest) = app.documents[index].quest.as_mut() else {
+                return;
+            };
+            let mut redraw = false;
+            if event.buttons.left {
+                if let Some(drag) = quest.graph_drag.as_mut() {
+                    let dx = event.position.x - drag.start.x;
+                    let dy = event.position.y - drag.start.y;
+                    if dx.abs() > 3 || dy.abs() > 3 {
+                        drag.moved = true;
+                    }
+                    if drag.moved {
+                        quest.graph_pan = (drag.pan.0 + dx as f32, drag.pan.1 + dy as f32);
+                        quest.graph_user_interacted = true;
+                        redraw = true;
+                    }
+                }
+            } else {
+                let (wx, wy) = graph::world_at(quest.graph_pan, quest.graph_zoom, event.position);
+                let hover = quest.graph.node_at(wx, wy);
+                if quest.hover_state != hover {
+                    quest.hover_state = hover;
+                    redraw = true;
+                }
+            }
+            if redraw {
+                redraw_graph(ui, quest);
+            }
+        }
+        MouseKind::Up(MouseButton::Left) => {
+            let activated = {
+                let Some(quest) = app.documents[index].quest.as_mut() else {
+                    return;
+                };
+                let drag = quest.graph_drag.take();
+                let activated = match drag {
+                    Some(drag) if !drag.moved => drag.pressed.and_then(|node_index| {
+                        let node = quest.graph.nodes.get(node_index).cloned()?;
+                        quest.active_tab = 0;
+                        let pages = quest.pages;
+                        ui[pages].set_active_page(0);
+                        quest.selected_state = Some(node_index);
+                        Some(node)
+                    }),
+                    _ => None,
+                };
+                redraw_graph(ui, quest);
+                activated
+            };
+            if let Some(node) = activated
+                && let Some(index) = doc_index(app, key)
+            {
+                if let Some(quest) = app.documents[index].quest.as_ref() {
+                    jump_to_span(ui, quest, node.name_span.start, node.name_span.end);
+                }
+                status::set_message(
+                    ui,
+                    app.status,
+                    format!("State '{}' at line {}", node.state, node.line),
+                );
+            }
+        }
+        MouseKind::Wheel(lines) => {
+            let Some(quest) = app.documents[index].quest.as_mut() else {
+                return;
+            };
+            let factor = 1.15_f32.powi(lines);
+            let (pan, zoom) =
+                graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
+            quest.graph_pan = pan;
+            quest.graph_zoom = zoom;
+            quest.graph_user_interacted = true;
+            redraw_graph(ui, quest);
+        }
+        MouseKind::WheelPixels { x: _, y } => {
+            let Some(quest) = app.documents[index].quest.as_mut() else {
+                return;
+            };
+            let factor = (y as f32 / 200.0).exp();
+            let (pan, zoom) =
+                graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
+            quest.graph_pan = pan;
+            quest.graph_zoom = zoom;
+            quest.graph_user_interacted = true;
+            redraw_graph(ui, quest);
+        }
+        MouseKind::Zoom { delta, .. } => {
+            let Some(quest) = app.documents[index].quest.as_mut() else {
+                return;
+            };
+            let factor = (1.0 + delta as f32).max(0.1);
+            let (pan, zoom) =
+                graph::zoom_around(quest.graph_pan, quest.graph_zoom, event.position, factor);
+            quest.graph_pan = pan;
+            quest.graph_zoom = zoom;
+            quest.graph_user_interacted = true;
+            redraw_graph(ui, quest);
+        }
+        _ => {}
+    }
+}
+
 impl App {
     /// Opens (or reactivates) a quest editor document and places the caret on
     /// `line` (1-based) or at the definition of `state`, when given.
@@ -1341,9 +1884,14 @@ impl App {
         let Some(index) = doc_index(self, &doc) else {
             return;
         };
-        let Some(quest) = self.documents[index].quest.as_ref() else {
+        let Some(quest) = self.documents[index].quest.as_mut() else {
             return;
         };
+        if line.is_some() || state.is_some_and(|state| !state.is_empty()) {
+            quest.active_tab = 0;
+            let pages = quest.pages;
+            ui[pages].set_active_page(0);
+        }
         let memo = quest.memo;
         let target = if let Some(line) = line {
             Some(line_start_byte(ui[memo].text(), line))
@@ -1435,6 +1983,61 @@ impl App {
                     && let Some(quest) = self.documents[index].quest.as_mut()
                 {
                     quest.reference_list = None;
+                }
+            }
+            QuestMsg::MetaTitle { doc, text } => {
+                update_quest_meta_field(self, ui, &doc, Some(text), None);
+            }
+            QuestMsg::MetaNotes { doc, text } => {
+                update_quest_meta_field(self, ui, &doc, None, Some(text));
+            }
+            QuestMsg::TabSelected { doc, index } => {
+                if let Some(doc_index) = doc_index(self, &doc)
+                    && let Some(quest) = self.documents[doc_index].quest.as_mut()
+                {
+                    quest.active_tab = index.min(1);
+                    let pages = quest.pages;
+                    ui[pages].set_active_page(quest.active_tab);
+                    if quest.active_tab == 1 {
+                        redraw_graph(ui, quest);
+                    }
+                }
+            }
+            QuestMsg::GraphMouse { doc, event } => {
+                handle_graph_mouse(self, ui, &doc, event);
+            }
+            QuestMsg::GraphResize { doc, width, height } => {
+                handle_graph_resize(self, ui, &doc, width, height);
+            }
+            QuestMsg::TranslateRequest { doc } => {
+                if let DocKey::Quest(key) = doc {
+                    open_translation_report(self, ui, &key);
+                }
+            }
+            QuestMsg::TranslateLossActivate { doc, row } => {
+                let line = self
+                    .quest_translate_dialog
+                    .as_ref()
+                    .and_then(|dialog| dialog.loss_lines.get(row).copied().flatten());
+                if let (Some(line), DocKey::Quest(key)) = (line, doc) {
+                    self.open_quest_at(ui, &key, Some(line), None);
+                    status::set_message(ui, self.status, format!("Quest {} line {line}", key));
+                }
+            }
+            QuestMsg::TranslateResult { result } => {
+                let Some(dialog) = self.quest_translate_dialog.take() else {
+                    return;
+                };
+                if result == ModalResult::Ok {
+                    let target = dialog.target.clone();
+                    let to = dialog.to;
+                    let text = dialog.result.text.clone();
+                    apply_translation(self, ui, &target, text, to);
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("Translated {target} to {}", dialect_label(to)),
+                    );
                 }
             }
         }

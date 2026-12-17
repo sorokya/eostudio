@@ -136,7 +136,9 @@ pub struct App {
     pub(crate) delete_dialog: Option<dialogs::DeleteDialog>,
     pub(crate) rename_key_dialog: Option<dialogs::RenameKeyDialog>,
     pub(crate) new_map_dialog: Option<dialogs::NewMapDialog>,
+    pub(crate) new_quest_dialog: Option<dialogs::NewQuestDialog>,
     pub(crate) new_help_dialog: Option<dialogs::NewHelpDialog>,
+    pub(crate) quest_translate_dialog: Option<crate::quest_doc::QuestTranslationDialog>,
     /// Text of the help preview link that opened the next help page (shown on
     /// its `<title>` line, like the 0.3.29K help window).
     pub(crate) pending_help_title: Option<String>,
@@ -239,7 +241,9 @@ impl Application for App {
             delete_dialog: None,
             rename_key_dialog: None,
             new_map_dialog: None,
+            new_quest_dialog: None,
             new_help_dialog: None,
+            quest_translate_dialog: None,
             pending_help_title: None,
             gfx_picker: None,
             gfx_dialog: None,
@@ -952,6 +956,9 @@ impl App {
         if let Some(picker) = self.coord_picker.take() {
             ui.close(picker.form);
         }
+        if let Some(dialog) = self.quest_translate_dialog.take() {
+            ui.close(dialog.form);
+        }
         if let Some(task) = self.load_task.take() {
             task.abort();
         }
@@ -1227,7 +1234,11 @@ impl App {
             ui.focus(*memo);
         } else if let Some(schema) = document.schema_doc.as_ref() {
             ui.focus(schema.fields_grid);
-        } else if let Some(quest) = document.quest.as_ref() {
+        } else if let Some(quest) = document.quest.as_ref()
+            && !ui.has_focus(quest.title_edit)
+            && !ui.has_focus(quest.notes_edit)
+            && !ui.has_focus(quest.graph_canvas)
+        {
             ui.focus(quest.memo);
         }
     }
@@ -1291,14 +1302,14 @@ impl App {
                     .iter()
                     .position(|document| document.open && document.key.panel_id() == active)
             });
+        let tree_focus = self.tree_or_filter_focused(ui);
         if let Some(index) = active_index {
             let key = self.documents[index].key.clone();
-            if self.documents[index].quest.is_some() {
+            if self.documents[index].quest.is_some() && !tree_focus {
                 crate::quest_doc::undo_redo(self, ui, &key, undo);
                 return;
             }
         }
-        let tree_focus = self.tree_or_filter_focused(ui);
         let use_project = match active_index {
             None => true,
             Some(index) => {
@@ -1664,6 +1675,15 @@ impl App {
         ui: &mut Ui<Msg>,
         command: Command,
     ) -> Result<Option<String>, String> {
+        self.execute_project_command_coalesced(ui, command, false)
+    }
+
+    pub(crate) fn execute_project_command_coalesced(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        command: Command,
+        coalesce: bool,
+    ) -> Result<Option<String>, String> {
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -1677,7 +1697,7 @@ impl App {
             return Err("No project open".to_owned());
         };
         applied.map_err(|error| format!("Edit failed: {error}"))?;
-        self.project_undo.push(command, false);
+        self.project_undo.push(command, coalesce);
         let notice = self.apply_project_effects(ui, &effects);
         Ok(notice)
     }
@@ -1954,6 +1974,51 @@ impl App {
                         } else {
                             index += 1;
                         }
+                    }
+                }
+                ProjectEffect::QuestRenamed { old, new } => {
+                    for document in &mut self.documents {
+                        if let DocKey::Quest(key) = &mut document.key
+                            && key == old
+                        {
+                            *key = new.clone();
+                        }
+                        if let Some(quest) = document.quest.as_mut()
+                            && &quest.key == old
+                        {
+                            quest.key = new.clone();
+                        }
+                    }
+                    if let Some(DocKey::Quest(key)) = &active_key
+                        && key == old
+                    {
+                        active_key = Some(DocKey::Quest(new.clone()));
+                    }
+                }
+                ProjectEffect::QuestDeleted { key } => {
+                    if matches!(&active_key, Some(DocKey::Quest(active)) if active == key) {
+                        active_key = None;
+                    }
+                    let mut index = 0;
+                    while index < self.documents.len() {
+                        let matches_key = match &self.documents[index].key {
+                            DocKey::Quest(quest_key) => quest_key == key,
+                            _ => self.documents[index]
+                                .quest
+                                .as_ref()
+                                .is_some_and(|quest| &quest.key == key),
+                        };
+                        if matches_key {
+                            let document = self.documents.remove(index);
+                            ui.remove_panel(document.panel);
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    if let Some(dialog) = self.quest_translate_dialog.take()
+                        && &dialog.target == key
+                    {
+                        ui.close(dialog.form);
                     }
                 }
                 ProjectEffect::SchemaChanged { table, fields } => {
@@ -3564,25 +3629,29 @@ impl App {
                     )
             }
         };
-        let (undo_label, redo_label) =
-            if let Some(quest) = active_document.and_then(|document| document.quest.as_ref()) {
-                (
-                    crate::quest_doc::undo_label(quest, true).map(str::to_owned),
-                    crate::quest_doc::undo_label(quest, false).map(str::to_owned),
-                )
-            } else if use_project {
-                (
-                    self.project_undo.undo_command().map(Command::label),
-                    self.project_undo.redo_command().map(Command::label),
-                )
-            } else if let Some(document) = active_document {
-                (
-                    document.undo.undo_command().map(Command::label),
-                    document.undo.redo_command().map(Command::label),
-                )
-            } else {
-                (None, None)
-            };
+        let (undo_label, redo_label) = if tree_focus {
+            (
+                self.project_undo.undo_command().map(Command::label),
+                self.project_undo.redo_command().map(Command::label),
+            )
+        } else if let Some(quest) = active_document.and_then(|document| document.quest.as_ref()) {
+            (
+                crate::quest_doc::undo_label(quest, true).map(str::to_owned),
+                crate::quest_doc::undo_label(quest, false).map(str::to_owned),
+            )
+        } else if use_project {
+            (
+                self.project_undo.undo_command().map(Command::label),
+                self.project_undo.redo_command().map(Command::label),
+            )
+        } else if let Some(document) = active_document {
+            (
+                document.undo.undo_command().map(Command::label),
+                document.undo.redo_command().map(Command::label),
+            )
+        } else {
+            (None, None)
+        };
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
         set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
         ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());
@@ -3729,6 +3798,13 @@ pub(crate) enum ProjectEffect {
     MapDeleted {
         key: Key,
     },
+    QuestRenamed {
+        old: Key,
+        new: Key,
+    },
+    QuestDeleted {
+        key: Key,
+    },
     SchemaChanged {
         table: String,
         fields: Vec<SchemaFieldPath>,
@@ -3815,6 +3891,28 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
                 new: to.clone(),
             }]
         }
+        Command::CreateQuest { key, .. } | Command::DuplicateQuest { key, .. } => {
+            if applying {
+                Vec::new()
+            } else {
+                vec![ProjectEffect::QuestDeleted { key: key.clone() }]
+            }
+        }
+        Command::DeleteQuest { key, .. } => {
+            if applying {
+                vec![ProjectEffect::QuestDeleted { key: key.clone() }]
+            } else {
+                Vec::new()
+            }
+        }
+        Command::RenameQuestKey { old, new } => {
+            let (from, to) = if applying { (old, new) } else { (new, old) };
+            vec![ProjectEffect::QuestRenamed {
+                old: from.clone(),
+                new: to.clone(),
+            }]
+        }
+        Command::SetQuestSource { .. } | Command::SetQuestMeta { .. } => Vec::new(),
         Command::Schema(command) => vec![ProjectEffect::SchemaChanged {
             table: command.table().to_owned(),
             fields: command.touched_fields(),

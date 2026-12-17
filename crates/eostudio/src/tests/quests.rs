@@ -2,8 +2,9 @@ use super::harness::*;
 
 use std::sync::Arc;
 
-use bevel::TooltipOptions;
-use eostudio_core::project::{QuestDialect, QuestSource};
+use bevel::{Edit, LinkLabel, ModalResult, MouseButtons, MouseEvent, MouseKind, TooltipOptions};
+use eostudio_core::index::Source;
+use eostudio_core::project::{QuestDialect, QuestMeta, QuestSource};
 use eostudio_quest::{DiagnosticCode, Dialect};
 
 use crate::msg::QuestMsg;
@@ -614,5 +615,799 @@ fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
     assert!(
         refs_to_item(&h, &new_item),
         "renamed quest edge points at the new key"
+    );
+}
+
+fn button_with_caption(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
+    let widgets = h.widgets::<Button<Msg>>();
+    widgets.into_iter().find(|button| {
+        h.ui()[*button].caption().replace('&', "") == caption && h.widget_rect(*button).is_some()
+    })
+}
+
+fn type_into(h: &mut Harness<App>, edit: Handle<Edit<Msg>>, text: &str) {
+    h.focus_widget(edit);
+    h.ui()[edit].select_all();
+    if text.is_empty() {
+        h.press_key(InputKey::Backspace, Modifiers::NONE);
+    } else {
+        h.type_text(text);
+    }
+    let _ = h.render();
+}
+
+fn quest_doc_state<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::quest_doc::QuestDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.quest.as_ref())
+        .expect("quest document open")
+}
+
+fn wait_graph_ready(h: &mut Harness<App>, doc: &DocKey) {
+    for _ in 0..40 {
+        let _ = h.render();
+        let ready = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.quest.as_ref())
+            .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 700);
+        if ready {
+            let _ = h.render();
+            return;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(10));
+    }
+    panic!("state graph was not laid out");
+}
+
+#[test]
+fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
+    let alpha_source = "// M8 D lifecycle quest\nMain\n{\n\tquestname \"Alpha Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Start here\"\n\taction ShowHint(\"Hello\")\n\trule InputNpc(1) goto Next\n}\n\nstate Next\n{\n\tdesc \"Finish\"\n\taction End()\n}\n";
+    let other_source = "main\n{\n\tquestname \"Other Quest\"\n\tversion 2\n}\n\nstate begin\n{\n\tdesc \"Calls alpha\"\n\taction StartQuest(9001, \"Begin\")\n\taction SetQuestState(9001, \"Next\")\n\taction End()\n}\n";
+    let Some((mut h, temp, _hooks, _project, (alpha, other, npc_key, npc_name))) =
+        load_fixture("m8-d-lifecycle", |project| {
+            let alpha = insert_quest(project, "m8_d_alpha", alpha_source);
+            project
+                .lock
+                .insert_if_missing("quests", alpha.clone(), 9001)
+                .expect("lock alpha id");
+            let other = Key::new("m8_d_other").expect("other key");
+            project.insert_quest(
+                other.clone(),
+                QuestSource {
+                    dialect: QuestDialect::EoPlus,
+                    text: other_source.to_owned(),
+                },
+            );
+            project
+                .lock
+                .insert_if_missing("quests", other.clone(), 9002)
+                .expect("lock other id");
+            project.set_quest_meta(
+                alpha.clone(),
+                Some(QuestMeta {
+                    title: "Alpha Title".to_owned(),
+                    notes: "Original notes".to_owned(),
+                }),
+            );
+            let npc_key = first_key(project, "npcs");
+            let npc_name = {
+                let name_field = project
+                    .schema("npcs")
+                    .and_then(|schema| {
+                        schema
+                            .fields
+                            .iter()
+                            .find(|field| field.role(&Role::Name))
+                            .map(|field| field.name.clone())
+                    })
+                    .expect("npc name field");
+                let record = project
+                    .tables
+                    .get_mut("npcs")
+                    .and_then(|table| table.get_mut(&npc_key))
+                    .expect("npc record");
+                let name = match record.get(&name_field) {
+                    Some(Value::Str(name)) if !name.trim().is_empty() => name.clone(),
+                    _ => npc_key.to_string(),
+                };
+                record.insert("type".into(), Value::Enum("Quest".into()));
+                record.insert(
+                    "behavior_id".into(),
+                    Value::Ref(RefValue::Key(alpha.clone())),
+                );
+                name
+            };
+            (alpha, other, npc_key, npc_name)
+        })
+    else {
+        eprintln!(
+            "skipping m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots: test data is missing"
+        );
+        return;
+    };
+
+    let alpha_doc = open_quest(&mut h, &alpha);
+    {
+        let (label, title, notes, translate) = {
+            let quest = quest_doc_state(&h, &alpha_doc);
+            assert_eq!(quest.current, alpha_source);
+            (
+                quest.dialect_label,
+                quest.title_edit,
+                quest.notes_edit,
+                quest.translate_button,
+            )
+        };
+        assert_eq!(
+            h.ui()[label].caption(),
+            "Quest m8_d_alpha \u{00b7} Original (.oqf)"
+        );
+        assert_eq!(h.ui()[title].text(), "Alpha Title");
+        assert_eq!(h.ui()[notes].text(), "Original notes");
+        assert_eq!(h.ui()[translate].caption(), "Translate to EO+\u{2026}");
+    }
+
+    // Header metadata edits coalesce into one project undo step and save canonically.
+    let (title_edit, notes_edit) = {
+        let quest = quest_doc_state(&h, &alpha_doc);
+        (quest.title_edit, quest.notes_edit)
+    };
+    type_into(&mut h, title_edit, "Alpha Edited");
+    type_into(&mut h, notes_edit, "Saved notes");
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let meta = open.project.quest_meta.get(&alpha).expect("meta");
+        assert_eq!(meta.title, "Alpha Edited");
+        assert_eq!(meta.notes, "Saved notes");
+    }
+    // Undo the notes edit and then the title edit from the tree's project stack.
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let meta = open.project.quest_meta.get(&alpha).expect("meta");
+        assert_eq!(meta.title, "Alpha Edited", "title edit still applied");
+        assert_eq!(meta.notes, "Original notes", "notes edit undone");
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let meta = open.project.quest_meta.get(&alpha).expect("meta");
+        assert_eq!(meta.title, "Alpha Title", "title edit undone as one step");
+    }
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert_eq!(
+        h.app().open.as_ref().unwrap().project.quest_meta[&alpha].title,
+        "Alpha Edited"
+    );
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let meta_path = temp.path.join("project/quests/m8_d_alpha.toml");
+    let meta_text = fs::read_to_string(&meta_path).expect("saved quest metadata");
+    assert_eq!(
+        meta_text,
+        "key = \"m8_d_alpha\"\ndialect = \"original\"\ntitle = \"Alpha Edited\"\nnotes = \"Saved notes\"\n"
+    );
+
+    // Duplicate copies source and metadata under a unique key; undo removes it.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Duplicate,
+        node_key: format!("quest:{}", alpha.as_str()),
+    }));
+    let _ = h.render();
+    let dup = Key::new("m8_d_alpha_copy").expect("duplicate key");
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        assert_eq!(
+            open.project.quests[&dup].text, alpha_source,
+            "duplicate copies source"
+        );
+        let meta = open.project.quest_meta.get(&dup).expect("duplicate meta");
+        assert_eq!(meta.title, "Alpha Edited copy");
+        assert_eq!(meta.notes, "Saved notes");
+    }
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        assert!(!open.project.quests.contains_key(&dup));
+        assert!(!open.project.quest_meta.contains_key(&dup));
+    }
+
+    // New quest dialog: EO+ dialect and minimal template.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:quests".to_owned(),
+    }));
+    let _ = h.render();
+    assert!(h.app().new_quest_dialog.is_some(), "new quest dialog opens");
+    h.send(Msg::Tree(TreeMsg::NewQuestDialect(1)));
+    let _ = h.render();
+    let ok = button_with_caption(&mut h, "OK").expect("OK button");
+    h.click_widget(ok);
+    let _ = h.render();
+    let (new_key, newsrc) = {
+        let open = h.app().open.as_ref().expect("open project");
+        let key = open
+            .project
+            .quests
+            .keys()
+            .find(|key| key.as_str() == "new_quest")
+            .cloned()
+            .expect("new quest key");
+        let source = open.project.quests[&key].clone();
+        (key, source)
+    };
+    assert_eq!(newsrc.dialect, QuestDialect::EoPlus);
+    assert_eq!(
+        newsrc.text,
+        eostudio_core::edit::quest_template(QuestDialect::EoPlus)
+    );
+    let parsed = eostudio_quest::parse(&newsrc.text, Dialect::EoPlus);
+    assert!(!parsed.has_errors(), "template parses cleanly");
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Quest(new_key.clone()))
+    );
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&new_key),
+        "undo removes new quest"
+    );
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Quest(new_key.clone())),
+        "new quest document closes on undo"
+    );
+
+    // Rename key rewrites NPC behaviour links, keeps numeric quest references valid
+    // through the lock, moves metadata, and updates open documents.
+    let renamed = Key::new("m8_d_alpha_renamed").expect("new key");
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("quest:{}", alpha.as_str()),
+    }));
+    let _ = h.render();
+    h.send(Msg::Tree(TreeMsg::RenameKeyText(
+        renamed.as_str().to_owned(),
+    )));
+    let _ = h.render();
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(ModalResult::Ok)));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        assert!(!open.project.quests.contains_key(&alpha));
+        assert_eq!(open.project.quests[&renamed].text, alpha_source);
+        assert_eq!(
+            open.project
+                .lock
+                .table("quests")
+                .and_then(|lock| lock.id_of(&renamed)),
+            Some(9001),
+            "locked id follows the rename"
+        );
+        assert!(open.project.quest_meta.contains_key(&renamed));
+        assert!(!open.project.quest_meta.contains_key(&alpha));
+        let npc = open.project.tables["npcs"].get(&npc_key).expect("npc");
+        assert_eq!(
+            npc.get("behavior_id"),
+            Some(&Value::Ref(RefValue::Key(renamed.clone()))),
+            "NPC behaviour link rewritten"
+        );
+        assert_eq!(
+            open.project.quests[&other].text, other_source,
+            "numeric quest reference text is unchanged"
+        );
+        let sites = open.refs.refs_to("quests", &renamed);
+        assert!(
+            sites.iter().any(|site| matches!(
+                &site.source,
+                Source::Quest { key } if key == &other
+            )),
+            "other quest's StartQuest/SetQuestState link moved to the new key: {sites:?}"
+        );
+        assert!(sites.iter().any(|site| matches!(
+            &site.source,
+            Source::Record { table, key } if table == "npcs" && key == &npc_key
+        )));
+    }
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Quest(renamed.clone())),
+        "open quest document follows the rename"
+    );
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        assert!(open.project.quests.contains_key(&alpha));
+        assert!(!open.project.quests.contains_key(&renamed));
+        assert_eq!(
+            open.project
+                .lock
+                .table("quests")
+                .and_then(|lock| lock.id_of(&alpha)),
+            Some(9001)
+        );
+        let npc = open.project.tables["npcs"].get(&npc_key).expect("npc");
+        assert_eq!(
+            npc.get("behavior_id"),
+            Some(&Value::Ref(RefValue::Key(alpha.clone())))
+        );
+        assert!(
+            open.refs
+                .refs_to("quests", &alpha)
+                .iter()
+                .any(|site| matches!(
+                    &site.source,
+                    Source::Quest { key } if key == &other
+                )),
+            "undo restores other quest reference edge"
+        );
+    }
+
+    // Delete dialog (D17) lists the NPC behaviour link and other quest's
+    // StartQuest/SetQuestState links; nothing cascades.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Delete,
+        node_key: format!("quest:{}", alpha.as_str()),
+    }));
+    let _ = h.render();
+    assert!(h.app().delete_dialog.is_some(), "delete dialog opens");
+    let links: Vec<Handle<LinkLabel<Msg>>> = h
+        .widgets::<LinkLabel<Msg>>()
+        .into_iter()
+        .filter(|link| h.widget_rect(*link).is_some())
+        .collect();
+    let captions: Vec<String> = links
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert_eq!(
+        captions.len(),
+        3,
+        "NPC + StartQuest + SetQuestState: {captions:?}"
+    );
+    assert!(
+        captions.iter().any(|c| c.contains(&npc_name)),
+        "{captions:?}"
+    );
+    assert!(
+        captions
+            .iter()
+            .any(|c| c.contains("StartQuest") && c.contains("Quest Other Quest")),
+        "{captions:?}"
+    );
+    assert!(
+        captions
+            .iter()
+            .any(|c| c.contains("SetQuestState") && c.contains("Quest Other Quest")),
+        "{captions:?}"
+    );
+    save_app_screenshot(&mut h, "m8-d-quest-delete-dialog.png");
+    let delete_button = button_with_caption(&mut h, "Delete").expect("Delete button");
+    h.click_widget(delete_button);
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        assert!(!open.project.quests.contains_key(&alpha));
+        assert!(!open.project.quest_meta.contains_key(&alpha));
+        assert_eq!(
+            open.project
+                .lock
+                .table("quests")
+                .and_then(|lock| lock.id_of(&alpha)),
+            None
+        );
+        assert_eq!(
+            open.refs.refs_to("quests", &alpha).len(),
+            3,
+            "references stay dangling"
+        );
+    }
+    assert!(
+        !h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Quest(alpha.clone())),
+        "deleted quest document closes"
+    );
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        assert_eq!(open.project.quests[&alpha].text, alpha_source);
+        assert_eq!(open.project.quest_meta[&alpha].title, "Alpha Edited");
+        assert_eq!(
+            open.project
+                .lock
+                .table("quests")
+                .and_then(|lock| lock.id_of(&alpha)),
+            Some(9001)
+        );
+        assert_eq!(open.refs.refs_to("quests", &alpha).len(), 3);
+    }
+}
+
+#[test]
+fn m8_d_quest_translation_loss_report_apply_undo_and_screenshot() {
+    let source = "// M8 D translation quest\nMain\n{\n\tquestname \"Translate Me\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Start\"\n\taction PlayMusic(1)\n\trule InputNpc(1) goto Next\n}\n\nstate Next\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
+    let Some((mut h, temp, _hooks, _project, key)) = load_fixture("m8-d-translate", |project| {
+        insert_quest(project, "m8_d_translate", source)
+    }) else {
+        eprintln!(
+            "skipping m8_d_quest_translation_loss_report_apply_undo_and_screenshot: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let translate_button = quest_doc_state(&h, &doc).translate_button;
+    h.click_widget(translate_button);
+    let _ = h.render();
+    let (loss_count, loss_lines, expected_text) = {
+        let dialog = h
+            .app()
+            .quest_translate_dialog
+            .as_ref()
+            .expect("loss report dialog opens");
+        assert!(
+            !dialog.result.losses.is_empty(),
+            "translation reports losses"
+        );
+        let expected = eostudio_quest::translate(
+            source,
+            Dialect::Original,
+            Dialect::EoPlus,
+            &h.app().open.as_ref().unwrap().project.quest_catalog,
+        )
+        .text;
+        (
+            dialog.result.losses.len(),
+            dialog.loss_lines.clone(),
+            expected,
+        )
+    };
+    assert!(
+        loss_lines.iter().any(|line| line.is_some()),
+        "losses carry source line links"
+    );
+    let links: Vec<Handle<LinkLabel<Msg>>> = h
+        .widgets::<LinkLabel<Msg>>()
+        .into_iter()
+        .filter(|link| h.widget_rect(*link).is_some())
+        .collect();
+    let captions: Vec<String> = links
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert_eq!(
+        captions.iter().filter(|c| c.starts_with("Line ")).count(),
+        loss_count,
+        "one line link per loss: {captions:?}"
+    );
+    assert!(
+        captions
+            .iter()
+            .any(|caption| caption.contains("unsupported action")),
+        "{captions:?}"
+    );
+    save_app_screenshot(&mut h, "m8-d-translation-loss-report.png");
+
+    // A loss line link jumps the source editor to that line while the report stays open.
+    let first_line = loss_lines
+        .iter()
+        .flatten()
+        .next()
+        .copied()
+        .expect("first loss line");
+    let first_link = links
+        .iter()
+        .find(|link| {
+            let caption = h.ui()[**link].caption().to_owned();
+            caption.starts_with(&format!("Line {first_line} "))
+        })
+        .copied()
+        .expect("first loss link");
+    h.click_widget(first_link);
+    let _ = h.render();
+    assert!(
+        h.app().quest_translate_dialog.is_some(),
+        "line link keeps the report open"
+    );
+    {
+        let memo = quest_doc_state(&h, &doc).memo;
+        let text = h.ui()[memo].text().to_owned();
+        let target = source
+            .match_indices('\n')
+            .nth(first_line as usize - 2)
+            .map(|(index, _)| index + 1)
+            .unwrap_or(0);
+        let target = if first_line <= 1 { 0 } else { target };
+        assert_eq!(
+            h.ui()[memo].caret_byte(),
+            target.min(text.len()),
+            "caret moved to loss line {first_line}"
+        );
+    }
+
+    // Applying the translation is one undoable edit and changes dialect/extension.
+    let apply = button_with_caption(&mut h, "Apply Translation").expect("Apply Translation");
+    h.click_widget(apply);
+    let _ = h.render();
+    assert!(h.app().quest_translate_dialog.is_none());
+    {
+        let quest = quest_doc_state(&h, &doc);
+        assert_eq!(quest.dialect, Dialect::EoPlus);
+        assert_eq!(quest.current, expected_text);
+        let dialog_button = quest.translate_button;
+        assert_eq!(
+            h.ui()[dialog_button].caption(),
+            "Translate to Original\u{2026}"
+        );
+    }
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(open.project.quests[&key].dialect, QuestDialect::EoPlus);
+        assert_eq!(open.project.quests[&key].text, expected_text);
+    }
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let quest = quest_doc_state(&h, &doc);
+        assert_eq!(quest.dialect, Dialect::Original);
+        assert_eq!(quest.current, source);
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(open.project.quests[&key].dialect, QuestDialect::Original);
+        assert_eq!(open.project.quests[&key].text, source);
+    }
+    h.send(Msg::Menu(MenuMsg::Redo));
+    let _ = h.render();
+    assert_eq!(quest_doc_state(&h, &doc).dialect, Dialect::EoPlus);
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    assert!(
+        !temp.path.join("project/quests/m8_d_translate.oqf").exists(),
+        "old dialect source is removed on save"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path.join("project/quests/m8_d_translate.eqf"))
+            .expect("translated source saved"),
+        expected_text
+    );
+}
+
+#[test]
+fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
+    let unreachable_source = "Main\n{\n\tquestname \"Unreachable\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto Next\n}\n\nstate Next\n{\n\tdesc \"Done\"\n\taction End()\n}\n\nstate Orphan\n{\n\tdesc \"Nobody goes here\"\n\taction End()\n}\n";
+    let Some((mut h, _temp, _hooks, project, orphan_key)) = load_fixture("m8-d-graph", |project| {
+        insert_quest(project, "m8_d_unreachable", unreachable_source)
+    }) else {
+        eprintln!(
+            "skipping m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot: test data is missing"
+        );
+        return;
+    };
+
+    // Unreachable state marking and transitions from rules.
+    let orphan_doc = open_quest(&mut h, &orphan_key);
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: orphan_doc.clone(),
+        index: 1,
+    }));
+    wait_graph_ready(&mut h, &orphan_doc);
+    {
+        let quest = quest_doc_state(&h, &orphan_doc);
+        assert_eq!(quest.graph.nodes.len(), 3);
+        let orphan = quest
+            .graph
+            .nodes
+            .iter()
+            .find(|node| node.state == "Orphan")
+            .expect("orphan node");
+        assert!(orphan.unreachable, "unreachable state is marked");
+        let begin = quest
+            .graph
+            .nodes
+            .iter()
+            .find(|node| node.state == "Begin")
+            .expect("begin node");
+        assert!(!begin.unreachable);
+        assert!(
+            quest
+                .graph
+                .edges
+                .iter()
+                .any(|edge| edge.label.contains("InputNpc(1)")),
+            "rule labels the edge: {:?}",
+            quest.graph.edges
+        );
+    }
+
+    // A real quest: layered graph, pan/zoom and click-to-source.
+    let real_key = project
+        .quests
+        .iter()
+        .find(|(_, source)| {
+            source.dialect == QuestDialect::Original && source.text.contains("LostItems")
+        })
+        .map(|(key, _)| key.clone())
+        .or_else(|| {
+            project
+                .quests
+                .iter()
+                .find(|(_, source)| {
+                    let parsed = eostudio_quest::parse(&source.text, Dialect::Original);
+                    parsed.ast.states.len() >= 4 && parsed.ast.states.len() <= 10
+                })
+                .map(|(key, _)| key.clone())
+        })
+        .expect("a real multi-state quest");
+    let doc = open_quest(&mut h, &real_key);
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: doc.clone(),
+        index: 1,
+    }));
+    wait_graph_ready(&mut h, &doc);
+    let (node_count, edge_count) = {
+        let quest = quest_doc_state(&h, &doc);
+        assert_eq!(quest.active_tab, 1);
+        assert!(quest.graph.nodes.len() >= 4);
+        assert!(!quest.graph.edges.is_empty());
+        (quest.graph.nodes.len(), quest.graph.edges.len())
+    };
+    assert!(node_count > 0 && edge_count > 0);
+    save_app_screenshot(&mut h, "m8-d-quest-graph.png");
+
+    // Wheel zoom around the pointer.
+    let before_zoom = quest_doc_state(&h, &doc).graph_zoom;
+    h.send(Msg::Quest(QuestMsg::GraphMouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind: MouseKind::Wheel(2),
+            position: Point::new(220, 160),
+            buttons: MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 0,
+        },
+    }));
+    let _ = h.render();
+    assert!(
+        quest_doc_state(&h, &doc).graph_zoom > before_zoom,
+        "wheel zooms the graph"
+    );
+
+    // Left-drag pans without activating a node.
+    let before_pan = quest_doc_state(&h, &doc).graph_pan;
+    let down = Point::new(120, 120);
+    let moved = Point::new(165, 145);
+    h.send(Msg::Quest(QuestMsg::GraphMouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind: MouseKind::Down(MouseButton::Left),
+            position: down,
+            buttons: MouseButtons {
+                left: true,
+                ..MouseButtons::default()
+            },
+            modifiers: Modifiers::NONE,
+            clicks: 1,
+        },
+    }));
+    h.send(Msg::Quest(QuestMsg::GraphMouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind: MouseKind::Move,
+            position: moved,
+            buttons: MouseButtons {
+                left: true,
+                ..MouseButtons::default()
+            },
+            modifiers: Modifiers::NONE,
+            clicks: 0,
+        },
+    }));
+    h.send(Msg::Quest(QuestMsg::GraphMouse {
+        doc: doc.clone(),
+        event: MouseEvent {
+            kind: MouseKind::Up(MouseButton::Left),
+            position: moved,
+            buttons: MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 1,
+        },
+    }));
+    let _ = h.render();
+    let after_pan = quest_doc_state(&h, &doc).graph_pan;
+    assert!(
+        (after_pan.0 - before_pan.0 - 45.0).abs() < 0.5,
+        "{before_pan:?} -> {after_pan:?}"
+    );
+    assert!(
+        (after_pan.1 - before_pan.1 - 25.0).abs() < 0.5,
+        "{before_pan:?} -> {after_pan:?}"
+    );
+    assert_eq!(quest_doc_state(&h, &doc).active_tab, 1);
+
+    // Clicking a state box opens its definition in the source tab.
+    let (click_point, state_name, name_start, name_end) = {
+        let quest = quest_doc_state(&h, &doc);
+        let node = &quest.graph.nodes[0];
+        let local = Point::new(
+            (quest.graph_pan.0 + (node.x + node.width / 2.0) * quest.graph_zoom).round() as i32,
+            (quest.graph_pan.1 + (node.y + node.height / 2.0) * quest.graph_zoom).round() as i32,
+        );
+        (
+            local,
+            node.state.clone(),
+            node.name_span.start,
+            node.name_span.end,
+        )
+    };
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        h.send(Msg::Quest(QuestMsg::GraphMouse {
+            doc: doc.clone(),
+            event: MouseEvent {
+                kind,
+                position: click_point,
+                buttons: MouseButtons::default(),
+                modifiers: Modifiers::NONE,
+                clicks: 1,
+            },
+        }));
+    }
+    let _ = h.render();
+    let (memo, pages, source_text) = {
+        let quest = quest_doc_state(&h, &doc);
+        assert_eq!(quest.active_tab, 0);
+        (
+            quest.memo,
+            quest.pages,
+            h.app().open.as_ref().unwrap().project.quests[&real_key]
+                .text
+                .clone(),
+        )
+    };
+    assert_eq!(h.ui()[pages].active_page(), 0);
+    let start_char = source_text[..name_start.min(source_text.len())]
+        .chars()
+        .count();
+    let end_char = source_text[..name_end.min(source_text.len())]
+        .chars()
+        .count();
+    assert_eq!(
+        h.ui()[memo].selection(),
+        (start_char, end_char),
+        "clicking state {state_name} selects it in the source"
     );
 }

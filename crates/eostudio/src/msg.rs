@@ -875,6 +875,26 @@ pub enum QuestMsg {
     ReferenceActivate { doc: DocKey, row: usize },
     /// The references list closed.
     ReferenceResult { doc: DocKey, result: ModalResult },
+    /// The optional title header edit changed.
+    MetaTitle { doc: DocKey, text: String },
+    /// The optional notes header edit changed.
+    MetaNotes { doc: DocKey, text: String },
+    /// The Source / State graph tab changed.
+    TabSelected { doc: DocKey, index: usize },
+    /// Mouse input on the state graph canvas.
+    GraphMouse { doc: DocKey, event: MouseEvent },
+    /// The state graph canvas was laid out at a new size.
+    GraphResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    /// The header Translate button asked for a dialect translation report.
+    TranslateRequest { doc: DocKey },
+    /// A loss row in the translation report was clicked.
+    TranslateLossActivate { doc: DocKey, row: usize },
+    /// The translation report dialog closed.
+    TranslateResult { result: ModalResult },
 }
 
 /// Events from an EHF help page document.
@@ -1083,6 +1103,10 @@ pub enum TreeMsg {
     NewMapHeight(String),
     /// The new-map size dialog closed.
     NewMapResult(ModalResult),
+    /// The new-quest dialect choice changed (0 Original, 1 EO+).
+    NewQuestDialect(usize),
+    /// The new-quest dialog closed.
+    NewQuestResult(ModalResult),
     ThumbReady(ThumbReady),
 }
 
@@ -1173,5 +1197,6 @@ pub enum TreeAction {
     Delete,
     RenameKey,
     RenameGfx,
+    TranslateQuest,
     CopyKey,
 }

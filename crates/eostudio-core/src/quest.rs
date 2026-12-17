@@ -240,6 +240,29 @@ pub struct QuestReferenceSite {
     pub span: eostudio_quest::Span,
 }
 
+/// Path text stored on a `Source::Quest` reference site: the state name, with
+/// the call name in parentheses for quest-to-quest references
+/// (`StartQuest`, `ResetQuest`, `SetQuestState`).
+pub fn quest_site_path(state: &str, call: Option<&str>) -> String {
+    match call {
+        Some(call) => format!("{state} ({call})"),
+        None => state.to_owned(),
+    }
+}
+
+/// The state name part of a quest site path.
+pub fn quest_site_state(path: &str) -> &str {
+    path.rsplit_once(" (")
+        .and_then(|(state, call)| call.ends_with(')').then_some(state))
+        .unwrap_or(path)
+}
+
+/// The call label of a quest-to-quest site path, if any.
+pub fn quest_site_call(path: &str) -> Option<&str> {
+    let (_, call) = path.rsplit_once(" (")?;
+    call.strip_suffix(')')
+}
+
 /// Collects every symbolic reference argument in a quest source, with its state and line.
 pub fn quest_reference_sites(source: &str, dialect: Dialect) -> Vec<QuestReferenceSite> {
     let parsed = parse(source, dialect);

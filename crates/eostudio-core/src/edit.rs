@@ -16,7 +16,7 @@ pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
 use crate::map_model::{MapDocument, map_height, map_name, map_width, set_map_name, set_map_size};
-use crate::project::Project;
+use crate::project::{Project, QuestDialect, QuestMeta, QuestSource};
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
 use crate::schema::{EO_CHAR_MAX, Field, FieldType, Schema};
@@ -149,6 +149,36 @@ pub enum Command {
     },
     /// Rename a map key and rewrite every reference to it.
     RenameMapKey { old: Key, new: Key },
+    /// Create a quest source with a minimal template.
+    CreateQuest { key: Key, source: QuestSource },
+    /// Duplicate a quest source and its optional metadata under a new key.
+    DuplicateQuest {
+        key: Key,
+        source: QuestSource,
+        meta: Option<QuestMeta>,
+    },
+    /// Delete a quest source, its metadata and its locked id, keeping them for revert.
+    DeleteQuest {
+        key: Key,
+        source: QuestSource,
+        meta: Option<QuestMeta>,
+        index: usize,
+        lock_id: Option<u32>,
+    },
+    /// Rename a quest key and rewrite every reference to it.
+    RenameQuestKey { old: Key, new: Key },
+    /// Replace a quest source (used by dialect translation).
+    SetQuestSource {
+        key: Key,
+        old: QuestSource,
+        new: QuestSource,
+    },
+    /// Add, change or remove optional quest metadata.
+    SetQuestMeta {
+        key: Key,
+        old: Option<QuestMeta>,
+        new: Option<QuestMeta>,
+    },
     /// A schema edit (M5 C1); applies/reverts through `SchemaCommand`.
     Schema(Box<SchemaCommand>),
     /// A group of commands applied in order and reverted in reverse.
@@ -174,6 +204,12 @@ impl Command {
             | Self::DuplicateMap { .. }
             | Self::DeleteMap { .. }
             | Self::RenameMapKey { .. }
+            | Self::CreateQuest { .. }
+            | Self::DuplicateQuest { .. }
+            | Self::DeleteQuest { .. }
+            | Self::RenameQuestKey { .. }
+            | Self::SetQuestSource { .. }
+            | Self::SetQuestMeta { .. }
             | Self::Schema(_) => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
@@ -221,6 +257,12 @@ impl Command {
             Self::DuplicateMap { key, .. } => format!("Duplicate map {key}"),
             Self::DeleteMap { key, .. } => format!("Delete map {key}"),
             Self::RenameMapKey { old, .. } => format!("Rename key {old}"),
+            Self::CreateQuest { key, .. } => format!("Create quest {key}"),
+            Self::DuplicateQuest { key, .. } => format!("Duplicate quest {key}"),
+            Self::DeleteQuest { key, .. } => format!("Delete quest {key}"),
+            Self::RenameQuestKey { old, .. } => format!("Rename quest key {old}"),
+            Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
+            Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
             Self::Schema(command) => command.label(),
             Self::Composite(commands) => commands
                 .first()
@@ -403,6 +445,40 @@ impl Command {
                 }
             }
             Self::RenameMapKey { old, new } => validate_rename_map(project, old, new),
+            Self::CreateQuest { key, .. } | Self::DuplicateQuest { key, .. } => {
+                validate_create_quest(project, key)
+            }
+            Self::DeleteQuest { key, .. } => {
+                if project.quests.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "quests".to_owned(),
+                        key: key.clone(),
+                    })
+                }
+            }
+            Self::RenameQuestKey { old, new } => validate_rename_quest(project, old, new),
+            Self::SetQuestSource { key, .. } => {
+                if project.quests.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "quests".to_owned(),
+                        key: key.clone(),
+                    })
+                }
+            }
+            Self::SetQuestMeta { key, .. } => {
+                if project.quests.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "quests".to_owned(),
+                        key: key.clone(),
+                    })
+                }
+            }
             Self::Schema(_) => Ok(()),
             Self::Composite(commands) => {
                 for command in commands {
@@ -502,6 +578,25 @@ impl Command {
             }
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
+            Self::CreateQuest { key, source } => apply_create_quest(project, refs, key, source),
+            Self::DuplicateQuest { key, source, meta } => {
+                apply_create_quest(project, refs, key, source)?;
+                if let Some(meta) = meta {
+                    project.set_quest_meta(key.clone(), Some(meta.clone()));
+                }
+                Ok(())
+            }
+            Self::DeleteQuest { key, lock_id, .. } => {
+                apply_delete_quest(project, refs, key, *lock_id)
+            }
+            Self::RenameQuestKey { old, new } => apply_rename_quest_key(project, refs, old, new),
+            Self::SetQuestSource { key, old, new } => {
+                apply_set_quest_source(project, refs, key, old, new)
+            }
+            Self::SetQuestMeta { key, new, .. } => {
+                project.set_quest_meta(key.clone(), new.clone());
+                Ok(())
+            }
             Self::Schema(command) => command
                 .apply(project, refs)
                 .map(|_| ())
@@ -623,6 +718,27 @@ impl Command {
                 lock_id,
             } => revert_delete_map(project, refs, key, map, *index, *lock_id),
             Self::RenameMapKey { old, new } => revert_rename_map_key(project, refs, old, new),
+            Self::CreateQuest { key, .. } => revert_create_quest(project, refs, key),
+            Self::DuplicateQuest { key, .. } => {
+                revert_create_quest(project, refs, key)?;
+                project.set_quest_meta(key.clone(), None);
+                Ok(())
+            }
+            Self::DeleteQuest {
+                key,
+                source,
+                meta,
+                index,
+                lock_id,
+            } => revert_delete_quest(project, refs, key, source, meta, *index, *lock_id),
+            Self::RenameQuestKey { old, new } => revert_rename_quest_key(project, refs, old, new),
+            Self::SetQuestSource { key, old, new } => {
+                apply_set_quest_source(project, refs, key, new, old)
+            }
+            Self::SetQuestMeta { key, old, .. } => {
+                project.set_quest_meta(key.clone(), old.clone());
+                Ok(())
+            }
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
@@ -1008,6 +1124,169 @@ pub fn rename_map_key_command(
     Ok(command)
 }
 
+// ---------------------------------------------------------------------------
+// Quest project commands (M8 D)
+// ---------------------------------------------------------------------------
+
+/// Minimal valid source template for a new quest in `dialect`.
+pub fn quest_template(dialect: QuestDialect) -> String {
+    match dialect {
+        QuestDialect::Original => "Main\n{\n\tquestname \"New Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\taction End()\n}\n".to_owned(),
+        QuestDialect::EoPlus => "main\n{\n\tquestname \"New Quest\"\n\tversion 2\n}\n\nstate begin\n{\n\taction End()\n}\n".to_owned(),
+    }
+}
+
+/// Allocates a key for a quest name, unique among project quests.
+pub fn unique_quest_key(project: &Project, name: &str) -> Key {
+    let existing: Vec<Key> = project.quests.keys().cloned().collect();
+    let mut allocator = KeyAllocator::new(existing);
+    allocator.allocate(name, "quest", next_unused_id(project, "quests"))
+}
+
+/// Builds a command that creates a new quest with the minimal valid template.
+pub fn create_quest_command(
+    project: &Project,
+    dialect: QuestDialect,
+) -> Result<Command, EditError> {
+    let key = unique_quest_key(project, "New Quest");
+    Ok(Command::CreateQuest {
+        key,
+        source: QuestSource {
+            dialect,
+            text: quest_template(dialect),
+        },
+    })
+}
+
+/// Builds a command that duplicates an existing quest and its metadata.
+pub fn duplicate_quest_command(project: &Project, source: &Key) -> Result<Command, EditError> {
+    let quest = project
+        .quests
+        .get(source)
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: source.clone(),
+        })?;
+    let key = unique_quest_key(project, &format!("{} copy", source.as_str()));
+    let meta = project.quest_meta.get(source).cloned().map(|mut meta| {
+        if !meta.title.is_empty() {
+            meta.title.push_str(" copy");
+        }
+        meta
+    });
+    Ok(Command::DuplicateQuest {
+        key,
+        source: quest,
+        meta,
+    })
+}
+
+/// Builds a command that deletes a quest source, metadata and locked id.
+pub fn delete_quest_command(project: &Project, key: &Key) -> Result<Command, EditError> {
+    let source = project
+        .quests
+        .get(key)
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: key.clone(),
+        })?;
+    let index = project
+        .quests
+        .get_index_of(key)
+        .unwrap_or(project.quests.len());
+    let meta = project.quest_meta.get(key).cloned();
+    let lock_id = project
+        .lock
+        .table("quests")
+        .and_then(|lock| lock.id_of(key));
+    Ok(Command::DeleteQuest {
+        key: key.clone(),
+        source,
+        meta,
+        index,
+        lock_id,
+    })
+}
+
+/// Builds a command that renames a quest key and rewrites every reference to it.
+pub fn rename_quest_key_command(
+    project: &Project,
+    old: &Key,
+    new: &Key,
+) -> Result<Command, EditError> {
+    let command = Command::RenameQuestKey {
+        old: old.clone(),
+        new: new.clone(),
+    };
+    command.validate(project)?;
+    Ok(command)
+}
+
+/// Validates a candidate new quest key for a rename dialog.
+pub fn validate_rename_quest_key_text(
+    project: &Project,
+    old: &Key,
+    text: &str,
+) -> Result<Key, String> {
+    let key = Key::new(text).map_err(key_rule_message)?;
+    if key == *old {
+        return Ok(key);
+    }
+    if project.quests.contains_key(&key) {
+        return Err(format!("Key already used by quest {key}"));
+    }
+    if project
+        .lock
+        .table("quests")
+        .is_some_and(|lock| lock.id_of(&key).is_some())
+    {
+        return Err("Key already used in ids.lock.toml".to_owned());
+    }
+    Ok(key)
+}
+
+/// Builds a command that replaces a quest source (dialect translation).
+pub fn set_quest_source_command(
+    project: &Project,
+    key: &Key,
+    new: QuestSource,
+) -> Result<Command, EditError> {
+    let old = project
+        .quests
+        .get(key)
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: key.clone(),
+        })?;
+    let command = Command::SetQuestSource {
+        key: key.clone(),
+        old,
+        new,
+    };
+    command.validate(project)?;
+    Ok(command)
+}
+
+/// Builds a command that updates optional quest metadata.
+pub fn set_quest_meta_command(
+    project: &Project,
+    key: &Key,
+    new: Option<QuestMeta>,
+) -> Result<Command, EditError> {
+    let old = project.quest_meta.get(key).cloned();
+    let new = new.filter(|meta| !meta.is_empty());
+    let command = Command::SetQuestMeta {
+        key: key.clone(),
+        old,
+        new,
+    };
+    command.validate(project)?;
+    Ok(command)
+}
+
 fn key_rule_message(error: KeyError) -> String {
     match error {
         KeyError::Empty => "Key cannot be empty".to_owned(),
@@ -1247,6 +1526,48 @@ fn validate_rename_map(project: &Project, old: &Key, new: &Key) -> Result<(), Ed
     {
         return Err(EditError::InvalidValue {
             path: format!("maps/{new}"),
+            reason: "this key already has an id in ids.lock.toml".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_create_quest(project: &Project, key: &Key) -> Result<(), EditError> {
+    if project.quests.contains_key(key) {
+        return Err(EditError::InvalidValue {
+            path: format!("quests/{key}"),
+            reason: "a quest with this key already exists".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_rename_quest(project: &Project, old: &Key, new: &Key) -> Result<(), EditError> {
+    if !project.quests.contains_key(old) {
+        return Err(EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: old.clone(),
+        });
+    }
+    if old == new {
+        return Err(EditError::InvalidValue {
+            path: format!("quests/{old}"),
+            reason: "the key is unchanged".to_owned(),
+        });
+    }
+    if project.quests.contains_key(new) {
+        return Err(EditError::InvalidValue {
+            path: format!("quests/{new}"),
+            reason: "a quest with this key already exists".to_owned(),
+        });
+    }
+    if project
+        .lock
+        .table("quests")
+        .is_some_and(|lock| lock.id_of(new).is_some())
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("quests/{new}"),
             reason: "this key already has an id in ids.lock.toml".to_owned(),
         });
     }
@@ -1503,7 +1824,11 @@ fn rewrite_references(
                         text: new_text,
                     };
                     project.insert_quest(key.clone(), new_source.clone());
-                    refs.update_quest(key, Some(&new_source));
+                    refs.update_quest(key, Some(&new_source), project);
+                } else if target_table == "quests" {
+                    // Numeric quest-to-quest references resolve through the lock;
+                    // reindex so their edges point at the renamed key.
+                    refs.update_quest(key, Some(&old_source), project);
                 }
             }
         }
@@ -1803,6 +2128,170 @@ fn revert_rename_map_key(
     if project.lock.rename("maps", new, old) {
         project.mark_lock_dirty();
     }
+    Ok(())
+}
+
+fn apply_create_quest(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    source: &QuestSource,
+) -> Result<(), EditError> {
+    project.insert_quest(key.clone(), source.clone());
+    refs.update_quest(key, Some(source), project);
+    Ok(())
+}
+
+fn revert_create_quest(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+) -> Result<(), EditError> {
+    let removed = project
+        .remove_quest(key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: key.clone(),
+        })?;
+    let _ = removed;
+    refs.update_quest(key, None, project);
+    Ok(())
+}
+
+fn apply_delete_quest(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    lock_id: Option<u32>,
+) -> Result<(), EditError> {
+    project
+        .remove_quest(key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: key.clone(),
+        })?;
+    project.set_quest_meta(key.clone(), None);
+    refs.update_quest(key, None, project);
+    if lock_id.is_some() && project.lock.remove("quests", key) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn revert_delete_quest(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    source: &QuestSource,
+    meta: &Option<QuestMeta>,
+    index: usize,
+    lock_id: Option<u32>,
+) -> Result<(), EditError> {
+    if let Some(id) = lock_id {
+        project
+            .lock
+            .insert_if_missing("quests", key.clone(), id)
+            .map_err(|error| EditError::InvalidValue {
+                path: format!("quests/{key}"),
+                reason: error.to_string(),
+            })?;
+        project.mark_lock_dirty();
+    }
+    project.insert_quest_at(key.clone(), index, source.clone());
+    if let Some(meta) = meta {
+        project.set_quest_meta(key.clone(), Some(meta.clone()));
+    }
+    refs.update_quest(key, Some(source), project);
+    Ok(())
+}
+
+fn apply_set_quest_source(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    previous: &QuestSource,
+    source: &QuestSource,
+) -> Result<(), EditError> {
+    project.insert_quest(key.clone(), source.clone());
+    refs.update_quest(key, Some(source), project);
+    if project.quest_meta.contains_key(key) && previous.dialect != source.dialect {
+        project.mark_quest_meta_dirty(key);
+    }
+    Ok(())
+}
+
+fn apply_rename_quest_key(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let index = project
+        .quests
+        .get_index_of(old)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: old.clone(),
+        })?;
+    let source = project
+        .remove_quest(old)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: old.clone(),
+        })?;
+    let meta = project.quest_meta.get(old).cloned();
+    if meta.is_some() {
+        project.set_quest_meta(old.clone(), None);
+    }
+    if project.lock.rename("quests", old, new) {
+        project.mark_lock_dirty();
+    }
+    rewrite_references(project, refs, "quests", old, new)?;
+    project.insert_quest_at(new.clone(), index, source.clone());
+    refs.update_quest(old, None, project);
+    refs.update_quest(new, Some(&source), project);
+    if let Some(meta) = meta {
+        project.set_quest_meta(new.clone(), Some(meta));
+    }
+    rewrite_manifest_order(project, old, new);
+    Ok(())
+}
+
+fn revert_rename_quest_key(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let index = project
+        .quests
+        .get_index_of(new)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: new.clone(),
+        })?;
+    let source = project
+        .remove_quest(new)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "quests".to_owned(),
+            key: new.clone(),
+        })?;
+    let meta = project.quest_meta.get(new).cloned();
+    if meta.is_some() {
+        project.set_quest_meta(new.clone(), None);
+    }
+    if project.lock.rename("quests", new, old) {
+        project.mark_lock_dirty();
+    }
+    rewrite_references(project, refs, "quests", new, old)?;
+    project.insert_quest_at(old.clone(), index, source.clone());
+    refs.update_quest(new, None, project);
+    refs.update_quest(old, Some(&source), project);
+    if let Some(meta) = meta {
+        project.set_quest_meta(old.clone(), Some(meta));
+    }
+    rewrite_manifest_order(project, new, old);
     Ok(())
 }
 
@@ -2609,6 +3098,18 @@ struct Entry {
 }
 
 /// A per-document undo/redo history.
+/// Which quest metadata field a `SetQuestMeta` command changes (0 title, 1 notes),
+/// so typing in the two header fields does not coalesce into one undo step.
+fn meta_changed_field(old: &Option<QuestMeta>, new: &Option<QuestMeta>) -> Option<u8> {
+    let old = old.clone().unwrap_or_default();
+    let new = new.clone().unwrap_or_default();
+    match (old.title != new.title, old.notes != new.notes) {
+        (true, false) => Some(0),
+        (false, true) => Some(1),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct UndoStack {
     entries: Vec<Entry>,
@@ -2699,6 +3200,37 @@ impl UndoStack {
                 return true;
             }
             *last_after = next_after.clone();
+            let id = self.next_id;
+            self.next_id += 1;
+            last.id = id;
+            self.cursor = self.entries.len();
+            return true;
+        }
+        if let (
+            Command::SetQuestMeta {
+                key: last_key,
+                old: last_old,
+                new: last_new,
+            },
+            Command::SetQuestMeta {
+                key,
+                old: next_old,
+                new: next_new,
+            },
+        ) = (&mut last.command, command)
+        {
+            if last_key != key
+                || last_new != next_old
+                || meta_changed_field(last_old, last_new) != meta_changed_field(next_old, next_new)
+            {
+                return false;
+            }
+            if last_old == next_new {
+                self.entries.pop();
+                self.cursor = self.entries.len();
+                return true;
+            }
+            *last_new = next_new.clone();
             let id = self.next_id;
             self.next_id += 1;
             last.id = id;
