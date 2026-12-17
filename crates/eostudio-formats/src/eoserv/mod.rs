@@ -305,7 +305,7 @@ fn locked_order_keys(project: &Project, table: &str) -> Vec<Key> {
 pub(crate) fn assign_export_ids(project: &mut Project) {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     for schema in &schemas {
-        // Maps live in `project.maps`, not `project.tables`; assigning an
+        // Maps live in `project.map_documents`, not `project.tables`; assigning an
         // empty key list here would clear their locked ids before the map
         // assignment below (vanilla::export has the same guard).
         if schema.attach_to.is_some() || schema.table == "maps" {

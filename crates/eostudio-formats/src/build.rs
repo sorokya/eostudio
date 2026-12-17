@@ -179,7 +179,7 @@ fn assign_compact(project: &mut Project) {
             .lock
             .assign_with_policy(&table, &keys, IdPolicy::Compact);
     }
-    let map_keys: Vec<Key> = project.maps.keys().cloned().collect();
+    let map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
     project
         .lock
         .assign_with_policy("maps", &map_keys, IdPolicy::Compact);
