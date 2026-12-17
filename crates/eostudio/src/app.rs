@@ -116,6 +116,17 @@ pub struct App {
     pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
     /// The Welcome document shown while no project is open.
     pub(crate) welcome_panel: Option<Handle<DockPanel>>,
+    /// M11 project workflow dialogs and background job state.
+    pub(crate) new_project_dialog: Option<dialogs::new_project::NewProjectDialog>,
+    pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
+    pub(crate) export_dialog: Option<dialogs::export::ExportDialog>,
+    pub(crate) build_dialog: Option<dialogs::build::BuildDialog>,
+    pub(crate) targets_dialog: Option<dialogs::targets::TargetsDialog>,
+    pub(crate) settings_dialog: Option<dialogs::settings::SettingsDialog>,
+    pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
+    pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
+    pub(crate) build_state: crate::shell::build::BuildState,
+    pub(crate) pending_loss_after_open: Option<crate::dialogs::messages::LossContent>,
     pub(crate) ref_ui: RefUi,
     /// Shared renderer bitmap source for the open project.
     pub(crate) bitmaps: Option<AppBitmapSource>,
@@ -230,6 +241,16 @@ impl Application for App {
             open_dialog_edit: None,
             open_file_dialog: None,
             welcome_panel: None,
+            new_project_dialog: None,
+            import_dialog: None,
+            export_dialog: None,
+            build_dialog: None,
+            targets_dialog: None,
+            settings_dialog: None,
+            folder_pick: None,
+            loss_file_dialog: None,
+            build_state: crate::shell::build::BuildState::new(),
+            pending_loss_after_open: None,
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
             pending_close: None,
@@ -330,15 +351,14 @@ impl App {
             Msg::Strings(message) => self.handle_strings_message(ui, message),
             Msg::HelpDoc(message) => self.handle_help_doc_message(ui, message),
             Msg::Quest(message) => self.handle_quest_message(ui, message),
+            Msg::Work(message) => self.handle_work_message(ui, message),
         }
         self.refresh_live_references(ui);
     }
 
     fn handle_menu(&mut self, ui: &mut Ui<Msg>, message: MenuMsg) {
         match message {
-            MenuMsg::NewProject => {
-                status::set_message(ui, self.status, "New Project is not available yet");
-            }
+            MenuMsg::NewProject => self.open_new_project_dialog(ui),
             MenuMsg::OpenProject => self.show_open_dialog(ui),
             MenuMsg::OpenRecent(path) => self.open_project(ui, path),
             MenuMsg::Save => {
@@ -356,7 +376,14 @@ impl App {
             MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
+            MenuMsg::ImportProject(format) => self.open_import_dialog(ui, format),
+            MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
+            MenuMsg::BuildProject => self.open_build_dialog(ui),
+            MenuMsg::BuildTarget(name) => self.start_build_target(ui, &name),
+            MenuMsg::BuildAll => self.start_build_all(ui),
+            MenuMsg::ManageTargets => self.open_targets_dialog(ui),
             MenuMsg::CombatSimulator => self.open_document(DocKey::Simulator, ui),
+            MenuMsg::Options => self.open_settings_dialog(ui),
             MenuMsg::Unavailable(label) => {
                 status::set_message(ui, self.status, format!("{label} is not available yet"));
             }
@@ -775,7 +802,7 @@ impl App {
         Some(path)
     }
 
-    fn show_welcome(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn show_welcome(&mut self, ui: &mut Ui<Msg>) {
         if self.open.is_some() || self.welcome_panel.is_some() {
             return;
         }
@@ -783,13 +810,13 @@ impl App {
         self.welcome_panel = Some(panel);
     }
 
-    fn close_welcome(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn close_welcome(&mut self, ui: &mut Ui<Msg>) {
         if let Some(panel) = self.welcome_panel.take() {
             ui.remove_panel(panel);
         }
     }
 
-    fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
+    pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
         let path = if path.is_absolute() {
             path
         } else if let Ok(cwd) = std::env::current_dir() {
@@ -841,7 +868,7 @@ impl App {
         self.load_task = Some(task);
     }
 
-    fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
+    pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.close_welcome(ui);
         self.discard_documents(ui);
         let name = open.project.manifest.name.clone();
@@ -889,6 +916,9 @@ impl App {
         self.refresh_window_menu(ui);
         self.refresh_view_checks(ui);
         self.sync_caption(ui);
+        if let Some(content) = self.pending_loss_after_open.take() {
+            crate::loss_doc::open_loss_report(self, ui, content);
+        }
     }
 
     fn report_open_error(&mut self, ui: &mut Ui<Msg>, path: &Path, error: &str) {
@@ -990,6 +1020,15 @@ impl App {
         if let DocKey::Map(map_key) = &key {
             let map_key = map_key.clone();
             self.open_map_at(ui, &map_key, None);
+            return;
+        }
+        if matches!(key, DocKey::LossReport) {
+            if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
+                let panel = self.documents[index].panel;
+                ui.activate_panel(panel);
+                self.focus_document(ui, &key);
+                self.refresh_commands(ui);
+            }
             return;
         }
         if let Some(index) = self.documents.iter().position(|doc| doc.key == key) {
@@ -1240,6 +1279,8 @@ impl App {
             && !ui.has_focus(quest.graph_canvas)
         {
             ui.focus(quest.memo);
+        } else if let Some(loss) = document.loss.as_ref() {
+            ui.focus(loss.list);
         }
     }
 
@@ -3571,7 +3612,7 @@ impl App {
         }
     }
 
-    fn reset_layout(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn reset_layout(&mut self, ui: &mut Ui<Msg>) {
         let Some(mut layout) = self.default_layout.clone() else {
             ui.reset_dock_layout(self.dock);
             self.refresh_view_checks(ui);
@@ -3629,7 +3670,7 @@ impl App {
         self.save_settings(ui);
     }
 
-    fn save_settings(&mut self, ui: &mut Ui<Msg>) {
+    pub(crate) fn save_settings(&mut self, ui: &mut Ui<Msg>) {
         let result = self.settings.save();
         if let Err(error) = result {
             self.log_output(ui, format!("Could not save settings: {error}"));
@@ -3655,7 +3696,7 @@ impl App {
         dock::set_output_lines(ui, self.output, &self.output_lines);
     }
 
-    fn refresh_recent_menu(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_recent_menu(&self, ui: &mut Ui<Msg>) {
         menus::update_recent_menu(ui, self.form, &self.settings.recent_projects);
     }
 
@@ -3673,6 +3714,12 @@ impl App {
     pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
         let has_project = self.open.is_some();
         menus::set_project_commands(ui, self.form, has_project);
+        let targets: Vec<String> = self
+            .open
+            .as_ref()
+            .map(|open| open.project.manifest.targets.keys().cloned().collect())
+            .unwrap_or_default();
+        menus::update_build_menu(ui, self.form, has_project, &targets);
         toolbar::set_enabled(ui, self.toolbar, has_project);
         let active = ui[self.dock].active_document_id().map(str::to_owned);
         let active_document = active.as_deref().and_then(|id| {

@@ -1,0 +1,358 @@
+//! New Project dialog (M11 B): folder, name, schema preset, optional Git LFS
+//! and `git init`, writing the project skeleton through core's
+//! `create_project_files_with_lfs` (DESIGN.md D12).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bevel::{BorderStyle, Button, CheckBox, ComboBox, ComboStyle, Edit, FormId, Handle, Label, Ui};
+use eostudio_core::idlock;
+use eostudio_core::project::{Manifest, NativeFs, create_project_files_with_lfs};
+use eostudio_core::schema::presets;
+
+use crate::app::App;
+use crate::dialogs::messages::{FolderTarget, WorkMsg};
+use crate::msg::Msg;
+use crate::shell::status;
+
+pub struct NewProjectDialog {
+    #[allow(dead_code)] // kept for tests and future focus handling
+    pub form: FormId,
+    pub folder_edit: Handle<Edit<Msg>>,
+    pub name_edit: Handle<Edit<Msg>>,
+    #[allow(dead_code)] // kept for tests and future focus handling
+    pub preset_combo: Handle<ComboBox<Msg>>,
+    #[allow(dead_code)] // kept for tests and future focus handling
+    pub lfs_check: Handle<CheckBox<Msg>>,
+    #[allow(dead_code)] // kept for tests and future focus handling
+    pub git_check: Handle<CheckBox<Msg>>,
+    pub validation: Handle<Label>,
+    pub ok: Handle<Button<Msg>>,
+    pub folder: String,
+    pub name: String,
+    pub preset_index: usize,
+    pub lfs: bool,
+    pub git_init: bool,
+}
+
+pub fn show_new_project_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    initial_folder: &str,
+    default_preset_index: usize,
+) -> NewProjectDialog {
+    let width = 560;
+    let height = 334;
+    let presets = presets::preset_names();
+    let preset_index = default_preset_index.min(presets.len().saturating_sub(1));
+    let mut form = ui
+        .form()
+        .caption("New Project")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Work(WorkMsg::NewProjectResult(result)));
+    form.add(
+        Label::new(
+            "Create a project folder with eostudio.toml, schema files copied from a preset, \
+             .gitignore and .gitattributes (including the id-lock merge driver).",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(12, 12, width - 24, 30),
+    );
+    form.add(
+        Label::new("&Folder:")
+            .show_accel_char(false)
+            .bounds(12, 54, 72, 14),
+    );
+    let folder_edit = form.add(
+        Edit::new(initial_folder)
+            .bounds(88, 50, 360, 21)
+            .on_change(|text| Msg::Work(WorkMsg::NewProjectFolder(text))),
+    );
+    form.add(
+        Button::new("&Browse\u{2026}")
+            .bounds(456, 49, 92, 23)
+            .on_click(Msg::Work(WorkMsg::BrowseFolder(
+                FolderTarget::NewProjectFolder,
+            ))),
+    );
+    form.add(
+        Label::new("&Name:")
+            .show_accel_char(false)
+            .bounds(12, 84, 72, 14),
+    );
+    let name_edit = form.add(
+        Edit::new("")
+            .bounds(88, 80, 360, 21)
+            .on_change(|text| Msg::Work(WorkMsg::NewProjectName(text))),
+    );
+    form.add(
+        Label::new("&Preset:")
+            .show_accel_char(false)
+            .bounds(12, 114, 72, 14),
+    );
+    let preset_combo = form.add(
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .items(presets.iter().copied())
+            .selected(preset_index)
+            .bounds(88, 110, 180, 21)
+            .on_change(|row| Msg::Work(WorkMsg::NewProjectPreset(row.unwrap_or(0)))),
+    );
+    let lfs_check = form.add(
+        CheckBox::new("Use Git &LFS for graphics PNGs (gfx/**/*.png)")
+            .checked(false)
+            .bounds(88, 140, 420, 17)
+            .on_change(|checked| Msg::Work(WorkMsg::NewProjectLfs(checked))),
+    );
+    let git_check = form.add(
+        CheckBox::new("Run &git init and configure the id-lock merge driver")
+            .checked(true)
+            .bounds(88, 162, 440, 17)
+            .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),
+    );
+    let validation = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 194, width - 24, 70),
+    );
+    let ok = form.add(
+        Button::new("&Create")
+            .default(true)
+            .modal_result(bevel::ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 53, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(bevel::ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 53, 78, 23),
+    );
+    form.ui().focus(folder_edit);
+    let name = if initial_folder.trim().is_empty() {
+        String::new()
+    } else {
+        folder_leaf(Path::new(initial_folder.trim()))
+    };
+    let form_id = form.id();
+    if !name.is_empty() {
+        form.ui()[name_edit].set_text(name.clone());
+    }
+    let dialog = NewProjectDialog {
+        form: form_id,
+        folder_edit,
+        name_edit,
+        preset_combo,
+        lfs_check,
+        git_check,
+        validation,
+        ok,
+        folder: initial_folder.trim().to_owned(),
+        name,
+        preset_index,
+        lfs: false,
+        git_init: true,
+    };
+    update_dialog(ui, &dialog);
+    dialog
+}
+
+fn folder_leaf(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Validates the dialog's fields, returning the resolved name and checking
+/// that the target folder is absent or empty (matching `eostudio-cli new`).
+pub fn validate_new_project(
+    folder: &str,
+    name: &str,
+    preset_index: usize,
+) -> Result<(PathBuf, String, String), String> {
+    let trimmed_folder = folder.trim();
+    if trimmed_folder.is_empty() {
+        return Err("Enter a project folder.".to_owned());
+    }
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err("Enter a project name.".to_owned());
+    }
+    let preset = presets::preset_names()
+        .get(preset_index)
+        .copied()
+        .ok_or_else(|| "Choose a schema preset.".to_owned())?;
+    if !presets::preset_names().contains(&preset) {
+        return Err(format!("Unknown schema preset `{preset}`."));
+    }
+    let folder = PathBuf::from(trimmed_folder);
+    if folder.exists() {
+        if !folder.is_dir() {
+            return Err(format!("{} is not a folder.", folder.display()));
+        }
+        let mut entries = std::fs::read_dir(&folder)
+            .map_err(|error| format!("Could not read {}: {error}", folder.display()))?;
+        if entries.next().is_some() {
+            return Err(format!("{} is not empty.", folder.display()));
+        }
+    }
+    Ok((folder, trimmed_name.to_owned(), preset.to_owned()))
+}
+
+pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
+    match validate_new_project(&dialog.folder, &dialog.name, dialog.preset_index) {
+        Ok((folder, _, preset)) => {
+            ui[dialog.validation].set_caption(format!(
+                "Project folder is available. Preset {preset} will write schema/ files."
+            ));
+            ui[dialog.ok].set_enabled(!folder.as_os_str().is_empty());
+        }
+        Err(error) => {
+            ui[dialog.validation].set_caption(error);
+            ui[dialog.ok].set_enabled(false);
+        }
+    }
+}
+
+/// Whether `git` can be run from this process.
+pub(crate) fn git_available() -> bool {
+    Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|error| format!("running `git {}`: {error}", args.join(" ")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Runs `git init` and configures the id-lock merge driver, like `eostudio-cli new`.
+/// Returns a warning when git is unavailable; other git errors are returned.
+pub(crate) fn init_git_repository(dir: &Path) -> Result<Option<String>, String> {
+    if !git_available() {
+        return Ok(Some(
+            "git is not on PATH; skipped git init and merge-driver configuration".to_owned(),
+        ));
+    }
+    run_git(dir, &["init", "-q"])?;
+    for (key, value) in idlock::git_config_entries() {
+        run_git(dir, &["config", "--local", key, value])?;
+    }
+    Ok(None)
+}
+
+/// Handles messages from the New Project dialog.
+impl App {
+    pub(crate) fn handle_new_project_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
+        match message {
+            WorkMsg::NewProjectFolder(text) => {
+                if let Some(dialog) = self.new_project_dialog.as_mut() {
+                    dialog.folder = text;
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::NewProjectName(text) => {
+                if let Some(dialog) = self.new_project_dialog.as_mut() {
+                    dialog.name = text;
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::NewProjectPreset(row) => {
+                if let Some(dialog) = self.new_project_dialog.as_mut() {
+                    dialog.preset_index = row;
+                    update_dialog(ui, dialog);
+                }
+            }
+            WorkMsg::NewProjectLfs(checked) => {
+                if let Some(dialog) = self.new_project_dialog.as_mut() {
+                    dialog.lfs = checked;
+                }
+            }
+            WorkMsg::NewProjectGitInit(checked) => {
+                if let Some(dialog) = self.new_project_dialog.as_mut() {
+                    dialog.git_init = checked;
+                }
+            }
+            WorkMsg::NewProjectResult(result) => {
+                let Some(dialog) = self.new_project_dialog.take() else {
+                    return;
+                };
+                if result != bevel::ModalResult::Ok {
+                    return;
+                }
+                self.finish_new_project(ui, &dialog);
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_new_project(&mut self, ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
+        let (folder, name, preset) =
+            match validate_new_project(&dialog.folder, &dialog.name, dialog.preset_index) {
+                Ok(values) => values,
+                Err(error) => {
+                    status::set_message(ui, self.status, error.clone());
+                    self.log_output(ui, error);
+                    return;
+                }
+            };
+        let manifest = Manifest::new(name.clone(), preset.clone(), preset.clone());
+        let root = folder.to_string_lossy().into_owned();
+        if let Err(error) = create_project_files_with_lfs(&NativeFs, &root, &manifest, dialog.lfs) {
+            let text = format!("Could not create project in {}: {error}", folder.display());
+            self.log_output(ui, text.clone());
+            status::set_message(ui, self.status, "New project failed");
+            ui.message_box(
+                self.form,
+                &text,
+                "New Project",
+                bevel::MessageIcon::Error,
+                bevel::MessageButtons::Ok,
+                |_| Msg::Help(crate::msg::HelpMsg::MessageBoxClosed),
+            );
+            return;
+        }
+        if dialog.git_init {
+            match init_git_repository(&folder) {
+                Ok(Some(warning)) => self.log_output(ui, warning),
+                Ok(None) => {}
+                Err(error) => self.log_output(ui, format!("git init failed: {error}")),
+            }
+        }
+        self.log_output(
+            ui,
+            format!(
+                "Created project `{name}` in {} (preset {preset})",
+                folder.display()
+            ),
+        );
+        if let Some(parent) = folder
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            let parent = parent.to_string_lossy().into_owned();
+            if self.settings.default_projects_folder != parent {
+                self.settings.default_projects_folder = parent;
+                self.save_settings(ui);
+            }
+        }
+        self.open_project(ui, folder);
+    }
+}

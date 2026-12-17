@@ -1106,21 +1106,21 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
         "welcome page lists recent projects: {captions:?}"
     );
     let buttons: Vec<Handle<Button<Msg>>> = h.widgets::<Button<Msg>>();
-    let mut disabled = Vec::new();
+    let mut enabled = Vec::new();
     for button in &buttons {
-        if !h.ui()[*button].is_enabled() {
-            disabled.push(h.ui()[*button].caption().replace('&', ""));
+        if h.ui()[*button].is_enabled() {
+            enabled.push(h.ui()[*button].caption().replace('&', ""));
         }
     }
     assert!(
-        disabled
+        enabled
             .iter()
             .any(|caption| caption.contains("New Project")),
-        "welcome page has a greyed New Project entry: {disabled:?}"
+        "welcome page has an enabled New Project entry: {enabled:?}"
     );
     assert!(
-        disabled.iter().any(|caption| caption.contains("Import")),
-        "welcome page has a greyed Import entry: {disabled:?}"
+        enabled.iter().any(|caption| caption.contains("Import")),
+        "welcome page has an enabled Import entry: {enabled:?}"
     );
     save_app_screenshot(&mut h, "m47-w1-welcome.png");
 

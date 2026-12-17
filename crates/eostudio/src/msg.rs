@@ -47,6 +47,7 @@ pub enum Msg {
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
     Quest(QuestMsg),
+    Work(crate::dialogs::messages::WorkMsg),
 }
 
 /// Detail-form text edits in the schema editor's Fields tab.
@@ -754,7 +755,14 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
+    ImportProject(usize),
+    ExportProject(usize),
+    BuildProject,
+    BuildTarget(String),
+    BuildAll,
+    ManageTargets,
     CombatSimulator,
+    Options,
     Unavailable(&'static str),
 }
 

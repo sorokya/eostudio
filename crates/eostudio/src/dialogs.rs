@@ -1,6 +1,16 @@
 //! Small custom dialogs: the Open Project prompt (path edit, Browse… and recent projects)
 //! and the bevel file dialog it opens.
 
+pub mod build;
+pub mod export;
+pub mod folder;
+pub mod handler;
+pub mod import;
+pub mod messages;
+pub mod new_project;
+pub mod settings;
+pub mod targets;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 

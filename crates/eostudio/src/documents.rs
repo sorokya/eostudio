@@ -32,6 +32,8 @@ pub enum DocKey {
     Formulas,
     Simulator,
     Schema(String),
+    /// The single "Loss report" tab showing the latest import/build losses.
+    LossReport,
 }
 
 impl DocKey {
@@ -46,6 +48,7 @@ impl DocKey {
             Self::Formulas => "formulas".to_owned(),
             Self::Simulator => "simulator".to_owned(),
             Self::Schema(table) => format!("schema:{table}"),
+            Self::LossReport => "loss-report".to_owned(),
         }
     }
 }
@@ -84,6 +87,8 @@ pub struct Document {
     pub schema_doc: Option<SchemaDoc>,
     /// The state of a quest editor document (M8 C).
     pub quest: Option<crate::quest_doc::QuestDoc>,
+    /// The loss report document (M11 C).
+    pub loss: Option<crate::loss_doc::LossDoc>,
 }
 
 impl Document {
@@ -114,6 +119,7 @@ impl Document {
             help: None,
             schema_doc: None,
             quest: None,
+            loss: None,
         }
     }
 }
@@ -139,6 +145,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
         DocKey::Schema(table) => format!("Schema: {table}"),
+        DocKey::LossReport => "Loss report".to_owned(),
     }
 }
 
@@ -209,5 +216,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             "Combat Simulator\n\nPick an attacker and defender to simulate combat.".to_owned()
         }
         DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),
+        DocKey::LossReport => "Loss report".to_owned(),
     }
 }

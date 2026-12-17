@@ -1,0 +1,103 @@
+//! Routes [`WorkMsg`] values to the module that owns each dialog or job.
+
+use bevel::Ui;
+
+use crate::app::App;
+use crate::dialogs::messages::WorkMsg;
+use crate::dialogs::new_project::show_new_project_dialog;
+use crate::msg::Msg;
+use eostudio_core::schema::presets;
+
+impl App {
+    pub(crate) fn handle_work_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
+        match &message {
+            WorkMsg::BrowseFolder(_)
+            | WorkMsg::FolderDialogAction(_)
+            | WorkMsg::FolderDialogResult(_) => self.handle_folder_message(ui, message),
+            WorkMsg::NewProjectFolder(_)
+            | WorkMsg::NewProjectName(_)
+            | WorkMsg::NewProjectPreset(_)
+            | WorkMsg::NewProjectLfs(_)
+            | WorkMsg::NewProjectGitInit(_)
+            | WorkMsg::NewProjectResult(_) => self.handle_new_project_message(ui, message),
+            WorkMsg::ImportFormat(_)
+            | WorkMsg::ImportSource(_)
+            | WorkMsg::ImportTarget(_)
+            | WorkMsg::ImportPreset(_)
+            | WorkMsg::ImportStart
+            | WorkMsg::ImportResult(_) => self.handle_import_message(ui, message),
+            WorkMsg::ImportFinished { token, result } => {
+                let token = *token;
+                let result = result.clone();
+                self.handle_import_finished(ui, token, result);
+            }
+            WorkMsg::ExportFormat(_)
+            | WorkMsg::ExportOutput(_)
+            | WorkMsg::ExportIdPolicy(_)
+            | WorkMsg::ExportStart
+            | WorkMsg::ExportResult(_) => self.handle_export_message(ui, message),
+            WorkMsg::BuildSelect(_) => self.handle_build_dialog_only(ui, message),
+            WorkMsg::BuildStart | WorkMsg::BuildStartAll | WorkMsg::BuildResult(_) => {
+                self.handle_build_dialog_message(ui, message)
+            }
+            WorkMsg::JobProgress { .. }
+            | WorkMsg::BuildFinished { .. }
+            | WorkMsg::BuildOverrideResult(_) => self.handle_build_message(ui, message),
+            WorkMsg::TargetsSelect(_)
+            | WorkMsg::TargetsNew
+            | WorkMsg::TargetsRemove
+            | WorkMsg::TargetsName(_)
+            | WorkMsg::TargetsFormat(_)
+            | WorkMsg::TargetsVersion(_)
+            | WorkMsg::TargetsOutput(_)
+            | WorkMsg::TargetsIdPolicy(_)
+            | WorkMsg::TargetsServerSchema(_)
+            | WorkMsg::TargetsEngineSqlite(_)
+            | WorkMsg::TargetsEngineMysql(_)
+            | WorkMsg::TargetsAddOrUpdate
+            | WorkMsg::TargetsCommit
+            | WorkMsg::TargetsResult(_) => self.handle_targets_message(ui, message),
+            WorkMsg::SettingsProjectsFolder(_)
+            | WorkMsg::SettingsImportFolder(_)
+            | WorkMsg::SettingsExportFolder(_)
+            | WorkMsg::SettingsResetLayout
+            | WorkMsg::SettingsClearRecent
+            | WorkMsg::SettingsResult(_) => self.handle_settings_message(ui, message),
+            WorkMsg::LossSort(_)
+            | WorkMsg::LossActivate(_)
+            | WorkMsg::LossExportJson
+            | WorkMsg::LossFileDialogAction(_)
+            | WorkMsg::LossFileDialogResult(_)
+            | WorkMsg::LossOpenFolder(_) => self.handle_loss_message(ui, message),
+        }
+    }
+
+    pub(crate) fn open_new_project_dialog(&mut self, ui: &mut Ui<Msg>) {
+        if self.new_project_dialog.is_some() {
+            return;
+        }
+        let initial_folder = if !self.settings.default_projects_folder.trim().is_empty() {
+            self.settings.default_projects_folder.clone()
+        } else if let Some(open) = self.open.as_ref() {
+            open.path
+                .parent()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            std::env::current_dir()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let preset = self
+            .open
+            .as_ref()
+            .map(|open| open.project.manifest.preset.clone())
+            .unwrap_or_default();
+        let preset_index = presets::preset_names()
+            .iter()
+            .position(|name| *name == preset)
+            .unwrap_or(0);
+        let dialog = show_new_project_dialog(ui, self.form, &initial_folder, preset_index);
+        self.new_project_dialog = Some(dialog);
+    }
+}

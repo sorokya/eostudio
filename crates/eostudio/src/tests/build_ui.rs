@@ -1,0 +1,941 @@
+use super::harness::*;
+
+use bevel::{Button, ComboBox, Edit, ModalResult};
+use eostudio_core::project::{Manifest, NativeFs, TargetFormat, create_project_files_with_lfs};
+
+use crate::dialogs::messages::{LossLink, WorkMsg};
+use crate::documents::DocKey;
+use crate::loss_doc::{LossRowData, resolve_loss_link};
+use crate::msg::{MenuMsg, Msg};
+
+fn wait_for_open(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+}
+
+fn wait_until(h: &mut Harness<App>, label: &str, mut done: impl FnMut(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !done(h.app()) {
+        assert!(Instant::now() < deadline, "timed out waiting for {label}");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+}
+
+fn set_edit_text(h: &mut Harness<App>, handle: Handle<Edit<Msg>>, text: &str) {
+    h.ui()[handle].set_text(text);
+}
+
+fn set_combo(h: &mut Harness<App>, handle: Handle<ComboBox<Msg>>, row: usize) {
+    h.ui()[handle].select(Some(row));
+}
+
+fn copy_dir(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("create copy dir");
+    for entry in fs::read_dir(src).expect("read source dir") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            fs::copy(&path, &target).expect("copy test data file");
+        }
+    }
+}
+
+fn dialog_button(h: &mut Harness<App>, caption: &str) -> Option<Handle<Button<Msg>>> {
+    h.widgets::<Button<Msg>>().into_iter().find(|button| {
+        h.ui()[*button].caption().replace('&', "") == caption && h.widget_rect(*button).is_some()
+    })
+}
+
+fn wait_for_visible_button(h: &mut Harness<App>, caption: &str) -> Handle<Button<Msg>> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(button) = dialog_button(h, caption) {
+            return button;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for button `{caption}`"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+}
+
+fn new_empty_project(temp: &TempDir, label: &str) -> PathBuf {
+    let root = temp.path.join(label);
+    let manifest = Manifest::new("Empty Project", "0.3.x", "0.3.x");
+    let root_text = root.to_string_lossy().into_owned();
+    create_project_files_with_lfs(&NativeFs, &root_text, &manifest, false)
+        .expect("create empty project");
+    root
+}
+
+fn open_loss_doc(h: &Harness<App>) -> &crate::loss_doc::LossDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::LossReport)
+        .and_then(|document| document.loss.as_ref())
+        .expect("Loss report tab is open")
+}
+
+fn export_via_dialog(
+    h: &mut Harness<App>,
+    format_index: usize,
+    out_dir: &Path,
+    screenshot: Option<&str>,
+) {
+    h.send(Msg::Menu(MenuMsg::ExportProject(format_index)));
+    let _ = h.render();
+    let (output_edit, ok) = {
+        let dialog = h.app().export_dialog.as_ref().expect("Export dialog opens");
+        assert_eq!(dialog.format_index, format_index);
+        (dialog.output_edit, dialog.ok)
+    };
+    set_edit_text(h, output_edit, &out_dir.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ExportOutput(
+        out_dir.to_string_lossy().into_owned(),
+    )));
+    let _ = h.render();
+    if let Some(name) = screenshot {
+        save_app_screenshot(h, name);
+    }
+    h.click_widget(ok);
+    // Validation errors in the test data prompt; click Yes to build anyway. If
+    // the project validates cleanly the export finishes without a prompt.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(yes) = dialog_button(h, "Yes") {
+            h.click_widget(yes);
+            let _ = h.render();
+            break;
+        }
+        if h.app().export_dialog.is_none() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "export did not prompt or finish");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    wait_until(h, "export to finish", |app| {
+        app.export_dialog.is_none()
+            && app.build_state.active_token.is_none()
+            && app
+                .documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport)
+    });
+    let _ = h.render();
+}
+
+fn import_via_dialog(
+    h: &mut Harness<App>,
+    format_index: usize,
+    source: &Path,
+    target: &Path,
+    preset_index: usize,
+    screenshot: Option<&str>,
+) {
+    h.send(Msg::Menu(MenuMsg::ImportProject(format_index)));
+    let _ = h.render();
+    let (source_edit, target_edit, preset_combo, ok) = {
+        let dialog = h.app().import_dialog.as_ref().expect("Import dialog opens");
+        assert_eq!(dialog.format_index, format_index);
+        (
+            dialog.source_edit,
+            dialog.target_edit,
+            dialog.preset_combo,
+            dialog.ok,
+        )
+    };
+    set_edit_text(h, source_edit, &source.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportSource(
+        source.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(h, target_edit, &target.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportTarget(
+        target.to_string_lossy().into_owned(),
+    )));
+    set_combo(h, preset_combo, preset_index);
+    h.send(Msg::Work(WorkMsg::ImportPreset(preset_index)));
+    let _ = h.render();
+    if let Some(name) = screenshot {
+        save_app_screenshot(h, name);
+    }
+    h.click_widget(ok);
+    wait_until(h, "import to finish", |app| {
+        app.import_dialog.is_none() && app.open.as_ref().is_some_and(|open| open.path == target)
+    });
+    let _ = h.render();
+}
+
+#[test]
+fn m11_b_new_project_dialog_end_to_end() {
+    let temp = TempDir::new("m11-b-new-project");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project_dir = temp.path.join("harbor_world");
+    let _hooks = TestHooks::set(Some(config), None);
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_some());
+    let new_button =
+        dialog_button(&mut h, "New Project\u{2026}").expect("welcome New Project button");
+    let import_button = dialog_button(&mut h, "Import\u{2026}").expect("welcome Import button");
+    assert!(
+        h.ui()[new_button].is_enabled(),
+        "welcome New Project enabled"
+    );
+    assert!(h.ui()[import_button].is_enabled(), "welcome Import enabled");
+    save_app_screenshot(&mut h, "m11-b-welcome.png");
+
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    let _ = h.render();
+    assert!(
+        h.app().new_project_dialog.is_some(),
+        "New Project dialog opens"
+    );
+    let (folder_edit, name_edit, preset_combo, lfs_check, git_check) = {
+        let dialog = h.app().new_project_dialog.as_ref().unwrap();
+        (
+            dialog.folder_edit,
+            dialog.name_edit,
+            dialog.preset_combo,
+            dialog.lfs_check,
+            dialog.git_check,
+        )
+    };
+    set_edit_text(&mut h, folder_edit, &project_dir.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::NewProjectFolder(
+        project_dir.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(&mut h, name_edit, "Harbor World");
+    h.send(Msg::Work(WorkMsg::NewProjectName(
+        "Harbor World".to_owned(),
+    )));
+    set_combo(&mut h, preset_combo, 1);
+    h.send(Msg::Work(WorkMsg::NewProjectPreset(1)));
+    h.ui()[lfs_check].set_checked(true);
+    h.send(Msg::Work(WorkMsg::NewProjectLfs(true)));
+    h.send(Msg::Work(WorkMsg::NewProjectGitInit(true)));
+    let _ = h.render();
+    let create_enabled = {
+        let ok = h.app().new_project_dialog.as_ref().unwrap().ok;
+        h.ui()[ok].is_enabled()
+    };
+    assert!(create_enabled, "valid new project enables Create");
+    save_app_screenshot(&mut h, "m11-b-new-project.png");
+
+    let ok = h.app().new_project_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    wait_for_open(&mut h);
+    let _ = h.render();
+    assert!(h.app().new_project_dialog.is_none());
+
+    let open = h.app().open.as_ref().expect("new project opened");
+    assert_eq!(open.project.manifest.name, "Harbor World");
+    assert_eq!(open.project.manifest.preset, "0.0.28");
+    assert_eq!(open.path, project_dir);
+    let manifest = fs::read_to_string(project_dir.join("eostudio.toml")).expect("manifest written");
+    assert!(manifest.contains("name = \"Harbor World\""));
+    assert!(manifest.contains("preset = \"0.0.28\""));
+    let attributes = fs::read_to_string(project_dir.join(".gitattributes")).expect("gitattributes");
+    assert!(attributes.contains("ids.lock.toml merge=eostudio-ids"));
+    assert!(attributes.contains("gfx/**/*.png filter=lfs diff=lfs merge=lfs -text"));
+    assert!(project_dir.join(".gitignore").is_file());
+    assert!(project_dir.join("schema/items.toml").is_file());
+    assert!(project_dir.join("formulas.toml").is_file());
+    if crate::dialogs::new_project::git_available() {
+        let output = std::process::Command::new("git")
+            .args(["config", "--local", "--get", "merge.eostudio-ids.driver"])
+            .current_dir(&project_dir)
+            .output()
+            .expect("git config");
+        let driver = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            driver.contains("merge-ids"),
+            "merge driver configured: {driver}"
+        );
+        assert!(project_dir.join(".git").is_dir());
+    }
+    assert_eq!(
+        h.app().settings.default_projects_folder,
+        temp.path.to_string_lossy()
+    );
+    let _ = (git_check, lfs_check);
+}
+
+#[test]
+fn m11_b_import_dialog_vanilla_detect_and_failure_offset() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_b_import_dialog_vanilla_detect: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-b-import-vanilla");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let source_copy = temp.path.join("server_copy");
+    copy_dir(&server, &source_copy);
+    let target = temp.path.join("imported");
+    let _hooks = TestHooks::set(Some(config), None);
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+    let _ = h.render();
+    assert!(h.app().import_dialog.is_some(), "Import dialog opens");
+    let (source_edit, target_edit, preset_combo, ok) = {
+        let dialog = h.app().import_dialog.as_ref().unwrap();
+        (
+            dialog.source_edit,
+            dialog.target_edit,
+            dialog.preset_combo,
+            dialog.ok,
+        )
+    };
+    set_edit_text(&mut h, source_edit, &source_copy.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportSource(
+        source_copy.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(&mut h, target_edit, &target.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportTarget(
+        target.to_string_lossy().into_owned(),
+    )));
+    set_combo(&mut h, preset_combo, 2);
+    h.send(Msg::Work(WorkMsg::ImportPreset(2)));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m11-b-import.png");
+    h.click_widget(ok);
+    wait_until(&mut h, "vanilla import to open project", |app| {
+        app.import_dialog.is_none() && app.open.is_some()
+    });
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(open.path, target);
+        assert!(!open.project.manifest.preset.is_empty());
+        assert!(!open.project.tables["items"].is_empty());
+        assert!(!open.project.map_documents.is_empty());
+    }
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("Importing Vanilla server")),
+        "progress lines logged to Output"
+    );
+    let loss = open_loss_doc(&h);
+    assert!(loss.content.heading.contains("Import Vanilla server"));
+    assert!(loss.content.report.is_empty());
+    assert!(!loss.content.notes.is_empty());
+    let _ = h.render();
+
+    // Detection failure stays in the dialog and reports the byte offset.
+    let bad_source = temp.path.join("bad_source");
+    fs::create_dir_all(bad_source.join("pub")).expect("create bad source");
+    fs::write(bad_source.join("pub/dat001.eif"), [0u8, 1, 2, 3, 4, 5]).expect("write bad pub");
+    let bad_target = temp.path.join("bad_target");
+    h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+    let _ = h.render();
+    let (source_edit, target_edit, preset_combo, ok) = {
+        let dialog = h
+            .app()
+            .import_dialog
+            .as_ref()
+            .expect("second import dialog");
+        (
+            dialog.source_edit,
+            dialog.target_edit,
+            dialog.preset_combo,
+            dialog.ok,
+        )
+    };
+    set_edit_text(&mut h, source_edit, &bad_source.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportSource(
+        bad_source.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(&mut h, target_edit, &bad_target.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportTarget(
+        bad_target.to_string_lossy().into_owned(),
+    )));
+    set_combo(&mut h, preset_combo, 2);
+    h.send(Msg::Work(WorkMsg::ImportPreset(2)));
+    h.click_widget(ok);
+    wait_until(&mut h, "detection failure", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .import_dialog
+                .as_ref()
+                .is_some_and(|dialog| !dialog.running && !dialog.last_error.is_empty())
+    });
+    let last_error = h.app().import_dialog.as_ref().unwrap().last_error.clone();
+    assert!(
+        last_error.contains("offset"),
+        "error has offset: {last_error}"
+    );
+    let status_label = h.app().import_dialog.as_ref().unwrap().status_label;
+    let caption = h.ui()[status_label].caption().to_owned();
+    assert!(caption.contains("offset"), "dialog shows offset: {caption}");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().import_dialog.is_none(),
+        "Esc closes failed import dialog"
+    );
+}
+
+#[test]
+fn m11_b_import_client_dialog_end_to_end() {
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m11_b_import_client_dialog_end_to_end: client data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-b-import-client");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let source_copy = temp.path.join("client_copy");
+    for sub in ["data", "help", "config"] {
+        let from = client_dir.join(sub);
+        if from.is_dir() {
+            copy_dir(&from, &source_copy.join(sub));
+        }
+    }
+    let target = temp.path.join("client_project");
+    let _hooks = TestHooks::set(Some(config), None);
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    import_via_dialog(&mut h, 1, &source_copy, &target, 1, None);
+    let open = h.app().open.as_ref().unwrap();
+    assert!(
+        open.project
+            .client_files
+            .keys()
+            .any(|path| path.starts_with("strings/") || path.starts_with("help/")),
+        "client data imported"
+    );
+    let loss = open_loss_doc(&h);
+    assert!(loss.content.heading.contains("Vanilla client"));
+}
+
+#[test]
+fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_b_export_dialog: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-b-export");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out_eoserv");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    export_via_dialog(&mut h, 2, &out_dir, Some("m11-b-export.png"));
+    assert!(
+        out_dir.exists()
+            && fs::read_dir(&out_dir)
+                .expect("read export")
+                .next()
+                .is_some(),
+        "export wrote files"
+    );
+    let report_total = open_loss_doc(&h).content.report.issues.len();
+    assert!(report_total > 0, "EOSERV export has a loss report");
+    save_app_screenshot(&mut h, "m11-b-loss-report.png");
+
+    // Sorting and link activation on the loss tab.
+    let (row, link) = {
+        let app = h.app();
+        let project = app.open.as_ref().unwrap().project.as_ref();
+        let doc = open_loss_doc(&h);
+        let mut found = None;
+        for (row, data) in doc.rows.iter().enumerate() {
+            if let LossRowData::Entry { entry } = data {
+                let issue = &doc.content.report.issues[*entry];
+                let link = resolve_loss_link(project, issue);
+                if link != LossLink::None {
+                    found = Some((row, link));
+                    break;
+                }
+            }
+        }
+        found.expect("at least one loss entry links to a project item")
+    };
+    h.send(Msg::Work(WorkMsg::LossSort(2)));
+    let _ = h.render();
+    assert_eq!(open_loss_doc(&h).sort_column, 2);
+    h.send(Msg::Work(WorkMsg::LossActivate(row)));
+    let _ = h.render();
+    let expected_doc = match link {
+        LossLink::Record { table, key } => Some(DocKey::Record {
+            table,
+            key: Key::new(key).expect("record key"),
+        }),
+        LossLink::Map { key } => Some(DocKey::Map(Key::new(key).expect("map key"))),
+        LossLink::Quest { key, .. } => Some(DocKey::Quest(Key::new(key).expect("quest key"))),
+        LossLink::Text { file, .. } => Some(DocKey::Text(file)),
+        LossLink::None => None,
+    };
+    if let Some(expected_doc) = expected_doc {
+        assert!(
+            h.app().documents.iter().any(|doc| doc.key == expected_doc),
+            "loss link opened {expected_doc:?}"
+        );
+    }
+
+    // Export JSON uses bevel's Save dialog.
+    h.send(Msg::Work(WorkMsg::LossExportJson));
+    let _ = h.render();
+    assert!(h.app().loss_file_dialog.is_some());
+    let json_path = temp.path.join("loss-report.json");
+    h.send(Msg::Work(WorkMsg::LossFileDialogResult(
+        bevel::FileDialogResult::Save {
+            path: json_path.to_string_lossy().into_owned(),
+            filter: 0,
+        },
+    )));
+    let _ = h.render();
+    let json = fs::read_to_string(&json_path).expect("loss JSON written");
+    assert!(json.contains("\"issues\""));
+    assert_eq!(
+        open_loss_doc(&h).exported_json.as_deref(),
+        Some(json_path.to_string_lossy().as_ref())
+    );
+
+    // Import the exported EOSERV folder into a fresh project.
+    let imported = temp.path.join("imported_eoserv");
+    import_via_dialog(&mut h, 2, &out_dir, &imported, 1, None);
+    {
+        let open = h.app().open.as_ref().unwrap();
+        assert_eq!(open.path, imported);
+        assert!(!open.project.tables["items"].is_empty());
+    }
+    assert!(open_loss_doc(&h).content.heading.contains("EOSERV"));
+}
+
+#[test]
+fn m11_b_export_and_import_deep_dialog_end_to_end() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_b_export_and_import_deep: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-b-deep");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out_deep");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    export_via_dialog(&mut h, 3, &out_dir, None);
+    assert!(
+        out_dir.join("pub/serv_shops.epf").is_file(),
+        "Deep export writes serv_shops.epf"
+    );
+    let imported = temp.path.join("imported_deep");
+    import_via_dialog(&mut h, 3, &out_dir, &imported, 2, None);
+    let open = h.app().open.as_ref().unwrap();
+    assert_eq!(open.path, imported);
+    assert!(!open.project.tables["shops"].is_empty());
+    assert!(open_loss_doc(&h).content.heading.contains("Deep"));
+}
+
+fn add_target_via_dialog(
+    h: &mut Harness<App>,
+    name: &str,
+    format_index: usize,
+    version_index: usize,
+    output: &str,
+    id_policy_index: usize,
+    server_schema_index: usize,
+) {
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    let _ = h.render();
+    assert!(
+        h.app().targets_dialog.is_some(),
+        "Manage targets dialog opens"
+    );
+    // Always add a new target rather than overwriting the selected one.
+    let new_button = dialog_button(h, "New").expect("New target button");
+    h.click_widget(new_button);
+    let _ = h.render();
+    let (
+        name_edit,
+        format_combo,
+        version_combo,
+        output_edit,
+        id_policy_combo,
+        server_schema_combo,
+        add,
+        ok,
+    ) = {
+        let dialog = h.app().targets_dialog.as_ref().unwrap();
+        (
+            dialog.name_edit,
+            dialog.format_combo,
+            dialog.version_combo,
+            dialog.output_edit,
+            dialog.id_policy_combo,
+            dialog.server_schema_combo,
+            dialog.add_button,
+            dialog.ok,
+        )
+    };
+    set_edit_text(h, name_edit, name);
+    h.send(Msg::Work(WorkMsg::TargetsName(name.to_owned())));
+    set_combo(h, format_combo, format_index);
+    h.send(Msg::Work(WorkMsg::TargetsFormat(format_index)));
+    set_combo(h, version_combo, version_index);
+    h.send(Msg::Work(WorkMsg::TargetsVersion(version_index)));
+    set_edit_text(h, output_edit, output);
+    h.send(Msg::Work(WorkMsg::TargetsOutput(output.to_owned())));
+    set_combo(h, id_policy_combo, id_policy_index);
+    h.send(Msg::Work(WorkMsg::TargetsIdPolicy(id_policy_index)));
+    set_combo(h, server_schema_combo, server_schema_index);
+    h.send(Msg::Work(WorkMsg::TargetsServerSchema(server_schema_index)));
+    let _ = h.render();
+    let (add_enabled, validation_caption) = {
+        let validation = h.app().targets_dialog.as_ref().unwrap().validation;
+        let add_enabled = {
+            let add = h.app().targets_dialog.as_ref().unwrap().add_button;
+            h.ui()[add].is_enabled()
+        };
+        (add_enabled, h.ui()[validation].caption().to_owned())
+    };
+    assert!(
+        add_enabled,
+        "target validation enables Add: {validation_caption}"
+    );
+    h.click_widget(add);
+    let _ = h.render();
+    h.click_widget(ok);
+    let _ = h.render();
+    assert!(h.app().targets_dialog.is_none(), "targets dialog commits");
+}
+
+#[test]
+fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_b_build_dialog: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-b-build");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    // Manage targets: invalid name shows validation, then add a compact Deep
+    // target with eo-verity SQLite/MySQL migrations.
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    let _ = h.render();
+    {
+        let (name_edit, validation_handle) = {
+            let dialog = h.app().targets_dialog.as_ref().unwrap();
+            (dialog.name_edit, dialog.validation)
+        };
+        let new = dialog_button(&mut h, "New").expect("New target button");
+        h.click_widget(new);
+        let _ = h.render();
+        set_edit_text(&mut h, name_edit, "Bad Name");
+        h.send(Msg::Work(WorkMsg::TargetsName("Bad Name".to_owned())));
+        let validation = h.ui()[validation_handle].caption().to_owned();
+        assert!(
+            validation.contains("Target name") || validation.contains("invalid character"),
+            "invalid target name reported: {validation}"
+        );
+        let add = h.app().targets_dialog.as_ref().unwrap().add_button;
+        assert!(!h.ui()[add].is_enabled());
+        let cancel = dialog_button(&mut h, "Cancel").expect("Cancel targets dialog");
+        h.click_widget(cancel);
+        let _ = h.render();
+        assert!(h.app().targets_dialog.is_none());
+    }
+    let version_index = {
+        let open = h.app().open.as_ref().unwrap();
+        if open.project.manifest.target_game_version == "0.0.28" {
+            1
+        } else {
+            0
+        }
+    };
+    add_target_via_dialog(&mut h, "deep_compact", 2, version_index, "build/deep", 1, 1);
+    // Screenshot the targets dialog with the valid target loaded.
+    h.send(Msg::Menu(MenuMsg::ManageTargets));
+    let _ = h.render();
+    let (select_row, list) = {
+        let dialog = h.app().targets_dialog.as_ref().unwrap();
+        (0usize, dialog.list)
+    };
+    h.ui()[list].select(Some(select_row));
+    h.send(Msg::Work(WorkMsg::TargetsSelect(select_row)));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m11-b-targets.png");
+    let ok = h.app().targets_dialog.as_ref().unwrap().ok;
+    h.click_widget(ok);
+    let _ = h.render();
+    {
+        let manifest = &h.app().open.as_ref().unwrap().project.manifest;
+        assert!(manifest.targets.contains_key("deep_compact"));
+        let target = &manifest.targets["deep_compact"];
+        assert_eq!(target.format, TargetFormat::Deep);
+        assert_eq!(target.id_policy.as_str(), "compact");
+        assert!(target.server_schema.is_some());
+    }
+    // The Build menu lists the named target.
+    h.press_key(InputKey::Char('b'), Modifiers::ALT);
+    let _ = h.render();
+    let menu_items = h.menu_items();
+    assert!(
+        menu_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").contains("Build deep_compact")),
+        "Build menu lists target: {menu_items:?}"
+    );
+    m47_v1_close_menus(&mut h);
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let manifest_text = fs::read_to_string(project_dir.join("eostudio.toml")).expect("manifest");
+    assert!(manifest_text.contains("[targets.deep_compact]"));
+
+    // Build dialog end to end: validation blocks, the prompt offers Build anyway.
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    assert!(h.app().build_dialog.is_some(), "Build dialog opens");
+    {
+        let dialog = h.app().build_dialog.as_ref().unwrap();
+        assert_eq!(dialog.names, vec!["deep_compact".to_owned()]);
+    }
+    let build_ok = h.app().build_dialog.as_ref().unwrap().ok;
+    assert!(h.ui()[build_ok].is_enabled());
+    let build_ok = h.app().build_dialog.as_ref().unwrap().ok;
+    save_app_screenshot(&mut h, "m11-b-build.png");
+    h.click_widget(build_ok);
+    let yes = wait_for_visible_button(&mut h, "Yes");
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("Build blocked")),
+        "blocked build logged"
+    );
+    h.click_widget(yes);
+    wait_until(&mut h, "override build to finish", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built target `deep_compact`"))
+            && app
+                .documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport)
+    });
+    let _ = h.render();
+    let output = project_dir.join("build/deep");
+    assert!(output.is_dir(), "build output folder written");
+    assert!(output.join("pub/serv_shops.epf").is_file());
+    assert!(output.join("migrations/id-mapping.json").is_file());
+    assert!(
+        output.join("migrations/eo-verity-sqlite.sql").is_file(),
+        "SQLite migration script generated"
+    );
+    assert!(
+        output.join("migrations/eo-verity-mysql.sql").is_file(),
+        "MySQL migration script generated"
+    );
+    {
+        let loss = open_loss_doc(&h);
+        assert!(
+            !loss.content.migrations.is_empty(),
+            "migration scripts listed"
+        );
+        assert_eq!(loss.content.migrations.len(), 2);
+        let migration_link = loss.migration_links[0];
+        h.click_widget(migration_link);
+        let _ = h.render();
+        let opened = h
+            .app()
+            .build_state
+            .last_opened_folder
+            .clone()
+            .expect("Open folder records the folder");
+        assert!(
+            opened.ends_with("/migrations"),
+            "opened migrations folder: {opened}"
+        );
+    }
+    save_app_screenshot(&mut h, "m11-b-loss-report-migrations.png");
+}
+
+#[test]
+fn m11_b_build_without_validation_errors() {
+    let temp = TempDir::new("m11-b-build-clean");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project_dir = new_empty_project(&temp, "empty");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    add_target_via_dialog(&mut h, "local", 0, 0, "build/local", 0, 0);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .manifest
+            .targets
+            .contains_key("local")
+    );
+    h.send(Msg::Menu(MenuMsg::BuildTarget("local".to_owned())));
+    wait_until(&mut h, "clean build to finish", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built target `local`"))
+            && app
+                .documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport)
+    });
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("Build blocked")),
+        "clean build is not blocked by validation"
+    );
+    assert!(
+        h.app().build_state.pending_override.is_none(),
+        "no override was needed"
+    );
+    assert!(dialog_button(&mut h, "Yes").is_none());
+    assert!(project_dir.join("build/local").is_dir());
+    let loss = open_loss_doc(&h);
+    assert!(loss.content.heading.contains("Build local"));
+
+    // Build All runs every target in name order through the same background path.
+    add_target_via_dialog(&mut h, "second", 0, 0, "build/second", 0, 0);
+    h.send(Msg::Menu(MenuMsg::BuildAll));
+    wait_until(&mut h, "build all to finish", |app| {
+        app.build_state.active_token.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("Built 2 targets"))
+    });
+    let _ = h.render();
+    assert!(project_dir.join("build/second").is_dir());
+    assert!(open_loss_doc(&h).content.heading.contains("Build All"));
+}
+
+#[test]
+fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
+    let temp = TempDir::new("m11-b-settings");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    {
+        let mut settings = Settings::default();
+        settings.recent_projects.push("/projects/old".to_owned());
+        settings.default_projects_folder = "/projects".to_owned();
+        settings.default_import_folder = "/imports".to_owned();
+        settings.default_export_folder = "/exports".to_owned();
+        settings.save().expect("seed settings");
+    }
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+
+    // Make a custom layout so reset layout has something to clear.
+    h.send(Msg::View(ViewMsg::TogglePanel(PanelKind::Output)));
+    let _ = h.render();
+    assert!(h.app().settings.dock_layout.is_some());
+
+    h.send(Msg::Menu(MenuMsg::Options));
+    let _ = h.render();
+    assert!(h.app().settings_dialog.is_some(), "Options dialog opens");
+    let (projects_edit, import_edit, export_edit) = {
+        let dialog = h.app().settings_dialog.as_ref().unwrap();
+        (dialog.projects_edit, dialog.import_edit, dialog.export_edit)
+    };
+    let new_projects = temp.path.join("projects");
+    let new_import = temp.path.join("imports");
+    let new_export = temp.path.join("exports");
+    set_edit_text(&mut h, projects_edit, &new_projects.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::SettingsProjectsFolder(
+        new_projects.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(&mut h, import_edit, &new_import.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::SettingsImportFolder(
+        new_import.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(&mut h, export_edit, &new_export.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::SettingsExportFolder(
+        new_export.to_string_lossy().into_owned(),
+    )));
+    h.send(Msg::Work(WorkMsg::SettingsResetLayout));
+    h.send(Msg::Work(WorkMsg::SettingsClearRecent));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m11-b-settings.png");
+
+    let ok = dialog_button(&mut h, "OK").expect("Options OK button");
+    h.click_widget(ok);
+    let _ = h.render();
+    assert!(h.app().settings_dialog.is_none());
+    let loaded = Settings::load();
+    assert_eq!(
+        loaded.default_projects_folder,
+        new_projects.to_string_lossy()
+    );
+    assert_eq!(loaded.default_import_folder, new_import.to_string_lossy());
+    assert_eq!(loaded.default_export_folder, new_export.to_string_lossy());
+    assert!(loaded.recent_projects.is_empty());
+    assert!(loaded.dock_layout.is_none());
+    let dock = h.app().dock;
+    let output_id = crate::shell::dock::OUTPUT_ID;
+    assert_eq!(h.ui()[dock].is_panel_closed(output_id), Some(false));
+    // Folder browse targets resolve through the shared picker.
+    h.send(Msg::Menu(MenuMsg::Options));
+    let _ = h.render();
+    let browse =
+        dialog_button(&mut h, "Browse\u{2026}").or_else(|| dialog_button(&mut h, "Browse…"));
+    if let Some(browse) = browse {
+        h.click_widget(browse);
+        let _ = h.render();
+        assert!(
+            h.app().folder_pick.is_some(),
+            "folder picker opens from Options"
+        );
+        h.send(Msg::Work(WorkMsg::FolderDialogResult(
+            bevel::FolderDialogResult::Cancelled,
+        )));
+        let _ = h.render();
+        assert!(h.app().folder_pick.is_none());
+    }
+    h.send(Msg::Work(WorkMsg::SettingsResult(ModalResult::Cancel)));
+    let _ = h.render();
+    assert!(h.app().settings_dialog.is_none());
+}
