@@ -1,0 +1,1090 @@
+//! UX layout review: quest graph reflow, schema grid columns and ranges,
+//! list-grid stretching, graphics selection, empty Open Project state,
+//! 1920 record layouts, Problems columns in map layouts and the Start page.
+
+use super::harness::*;
+
+use crate::msg::{DocumentMsg, GfxMsg, MenuMsg, QuestMsg, SchemaMsg};
+
+fn settle(h: &mut Harness<App>) {
+    let _ = h.render();
+    let _ = h.wait_for_message(Duration::from_millis(10));
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn shot(h: &mut Harness<App>, name: &str) {
+    settle(h);
+    save_app_screenshot(h, &format!("ux-layout-{name}.png"));
+}
+
+fn open_project(
+    label: &str,
+    width: i32,
+    height: i32,
+) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, width, height);
+    settle(&mut h);
+    Some((h, temp, hooks))
+}
+
+fn find_quest(project: &Project, needle: &str) -> Option<Key> {
+    project
+        .quests
+        .iter()
+        .find(|(_, source)| source.text.contains(needle))
+        .map(|(key, _)| key.clone())
+}
+
+fn wait_graph(h: &mut Harness<App>, doc: &DocKey) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = h.render();
+        let ready = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.quest.as_ref())
+            .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 400);
+        if ready || Instant::now() >= deadline {
+            break;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let _ = h.render();
+}
+
+fn open_quest_graph(h: &mut Harness<App>, key: &Key) -> DocKey {
+    let doc = DocKey::Quest(key.clone());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    settle(h);
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: doc.clone(),
+        index: 1,
+    }));
+    wait_graph(h, &doc);
+    doc
+}
+
+fn capture_start_and_open_dialog(width: i32, height: i32) {
+    let temp = TempDir::new(&format!("ux-layout-start-{width}"));
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config");
+    let hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, width, height);
+    settle(&mut h);
+    shot(&mut h, &format!("{width}-start-page"));
+    h.send(Msg::Menu(MenuMsg::OpenProject));
+    settle(&mut h);
+    shot(&mut h, &format!("{width}-open-project-empty"));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    drop(h);
+    drop(hooks);
+}
+
+#[test]
+#[ignore = "UX layout review screenshots (run with --ignored)"]
+fn ux_layout_review_screenshots() {
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        capture_start_and_open_dialog(width, height);
+    }
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_layout_review_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_layout_review_screenshots: client test data is missing");
+        return;
+    };
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let temp = TempDir::new(&format!("ux-layout-{width}"));
+        let config = temp.path.join("config");
+        let project_dir = temp.path.join("project");
+        fs::create_dir_all(&config).expect("create config");
+        import_test_project_with_client(&server, &client_dir, &project_dir);
+        let hooks = TestHooks::set(Some(config), Some(project_dir));
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(100));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        settle(&mut h);
+        let project = h.app().open.as_ref().expect("project").project.clone();
+
+        // Quest graphs.
+        for (needle, label) in [("Ayla's Quest", "ayla"), ("Truth Quest", "truth")] {
+            if let Some(key) = find_quest(&project, needle) {
+                m47_v1_close_all_docs(&mut h);
+                let _doc = open_quest_graph(&mut h, &key);
+                shot(&mut h, &format!("{width}-quest-{label}"));
+            }
+        }
+
+        // Schema Fields grid.
+        m47_v1_close_all_docs(&mut h);
+        let schema_doc = DocKey::Schema("items".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+        settle(&mut h);
+        let row = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == schema_doc)
+            .and_then(|document| document.schema_doc.as_ref())
+            .and_then(|state| {
+                state
+                    .field_rows
+                    .iter()
+                    .position(|row| row.path.to_string() == "spec2")
+            });
+        if let Some(row) = row {
+            h.send(Msg::Schema(SchemaMsg::SelectField {
+                doc: schema_doc.clone(),
+                row,
+            }));
+            settle(&mut h);
+        }
+        shot(&mut h, &format!("{width}-schema-fields"));
+
+        // Graphics library with a selected cell.
+        m47_v1_close_all_docs(&mut h);
+        let gfx_file = if project.graphics.files.contains_key("gfx021") {
+            "gfx021"
+        } else {
+            project
+                .graphics
+                .files
+                .keys()
+                .next()
+                .map(String::as_str)
+                .unwrap_or("gfx021")
+        };
+        let gfx_doc = m47_v1_open_gfx(&mut h, gfx_file);
+        if let Some(gfx) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == gfx_doc)
+            .and_then(|document| document.gfx.as_ref())
+            && gfx.visible.len() > 4
+        {
+            h.send(Msg::Gfx(GfxMsg::DocSelect {
+                doc: gfx_doc.clone(),
+                row: 4,
+            }));
+        }
+        w2_settle_thumbs(&mut h);
+        shot(&mut h, &format!("{width}-graphics-library"));
+
+        // Shop trades and crafts.
+        if let Some((shop_key, craft_row)) = u1_find_shop_with_trades_and_crafts(&project) {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+            w2_settle_thumbs(&mut h);
+            m47_v1_select_tab(&mut h, &doc, "Trades");
+            w2_scroll_top(&mut h, &doc);
+            shot(&mut h, &format!("{width}-shop-trades"));
+            if m47_v1_select_tab(&mut h, &doc, "Crafts") {
+                if craft_row > 0 {
+                    h.send(Msg::Editor(crate::msg::EditorMsg::GridSelected {
+                        doc: doc.clone(),
+                        path: eostudio_core::edit::FieldPath::new("crafts"),
+                        row: craft_row,
+                    }));
+                    settle(&mut h);
+                }
+                w2_scroll_top(&mut h, &doc);
+                shot(&mut h, &format!("{width}-shop-crafts"));
+            }
+        }
+
+        // NPC drops, skill master skills and client strings.
+        if let Some(npc_key) = u1_find_npc_with_drops_and_talk(&project) {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+            w2_settle_thumbs(&mut h);
+            if m47_v1_select_tab(&mut h, &doc, "Drops") {
+                w2_scroll_top(&mut h, &doc);
+                shot(&mut h, &format!("{width}-npc-drops"));
+            }
+        }
+        if let Some((master_key, _)) = u1_find_skill_master(&project) {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+            w2_settle_thumbs(&mut h);
+            w2_scroll_top(&mut h, &doc);
+            shot(&mut h, &format!("{width}-skill-master"));
+        }
+        if let Some(key) = project
+            .client_files
+            .keys()
+            .find(|relative| relative.starts_with("strings/") && relative.ends_with(".toml"))
+            .cloned()
+        {
+            m47_v1_close_all_docs(&mut h);
+            h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(key))));
+            settle(&mut h);
+            shot(&mut h, &format!("{width}-strings"));
+        }
+
+        // Record editors at both sizes.
+        for (table, label, tab) in [
+            ("items", "item", "General"),
+            ("npcs", "npc", "General"),
+            ("spells", "spell", "General"),
+            ("classes", "class", "General"),
+        ] {
+            let Some(key) = m47_v1_sorted_keys(&project, table).first().cloned() else {
+                continue;
+            };
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, table, &key);
+            w2_settle_thumbs(&mut h);
+            if !m47_v1_select_tab(&mut h, &doc, tab) {
+                h.send(Msg::Editor(crate::msg::EditorMsg::TabSelected {
+                    doc: doc.clone(),
+                    index: 0,
+                }));
+            }
+            w2_scroll_top(&mut h, &doc);
+            shot(&mut h, &format!("{width}-{label}-editor"));
+            if table == "items" && m47_v1_select_tab(&mut h, &doc, "Stats") {
+                w2_scroll_top(&mut h, &doc);
+                shot(&mut h, &format!("{width}-item-stats"));
+            }
+        }
+        if let Some(inn_key) = u1_find_inn_with_map(&project) {
+            m47_v1_close_all_docs(&mut h);
+            let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
+            w2_settle_thumbs(&mut h);
+            w2_scroll_top(&mut h, &doc);
+            shot(&mut h, &format!("{width}-inn-editor"));
+        }
+
+        // Map layout with Problems dock open at 1024.
+        let map_key = project.map_documents.keys().next().cloned().expect("a map");
+        m47_v1_close_all_docs(&mut h);
+        let _map_doc = m47_v1_open_map(&mut h, &map_key);
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        shot(&mut h, &format!("{width}-map-problems"));
+        drop(h);
+        drop(hooks);
+    }
+}
+
+fn grid_usable(
+    ui: &bevel::Ui<Msg>,
+    grid: Handle<bevel::Grid<Msg>>,
+    grid_width: i32,
+    grid_height: i32,
+) -> i32 {
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let inner_h = (grid_height - border).max(0);
+    let rows = ui[grid].rows() as i32;
+    let vbar = rows * 24 > (inner_h - 24).max(0);
+    grid_width
+        - border
+        - if vbar {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        }
+}
+
+#[test]
+fn ux_layout_quest_graph_reflows_legibly_and_tooltips_full_state() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-graph", 1024, 768) else {
+        eprintln!(
+            "skipping ux_layout_quest_graph_reflows_legibly_and_tooltips_full_state: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let Some(key) = find_quest(&project, "Ayla's Quest") else {
+        eprintln!("skipping graph test: Ayla's Quest not found");
+        return;
+    };
+    let doc = open_quest_graph(&mut h, &key);
+    let (canvas, pan, zoom, begin, begin_desc, node_widths) = {
+        let quest = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.quest.as_ref())
+            .expect("quest document");
+        let begin = quest
+            .graph
+            .nodes
+            .iter()
+            .find(|node| node.state.eq_ignore_ascii_case("begin"))
+            .expect("Begin state")
+            .clone();
+        let widths: Vec<(String, f32)> = quest
+            .graph
+            .nodes
+            .iter()
+            .map(|node| (node.state.clone(), node.width))
+            .collect();
+        (
+            quest.graph_canvas,
+            quest.graph_pan,
+            quest.graph_zoom,
+            begin.clone(),
+            begin.desc.clone(),
+            widths,
+        )
+    };
+    let canvas_rect = h.widget_rect(canvas).expect("graph canvas");
+    assert!(
+        zoom >= crate::quest_doc::graph::LEGIBLE_ZOOM - 0.001,
+        "graph opens at a legible zoom at 1024x768: {zoom}"
+    );
+    let begin_left = pan.0 + begin.x * zoom;
+    let begin_top = pan.1 + begin.y * zoom;
+    assert!(
+        begin_left >= -1.0
+            && begin_top >= -1.0
+            && begin_left + begin.width * zoom <= canvas_rect.width as f32 + 1.0
+            && begin_top + begin.height * zoom <= canvas_rect.height as f32 + 1.0,
+        "start state is in view: ({begin_left}, {begin_top}) in {}x{}",
+        canvas_rect.width,
+        canvas_rect.height
+    );
+    for (state, width) in &node_widths {
+        let text_width = h.ui().text_size(state, false).width as f32;
+        assert!(
+            *width >= text_width + 12.0,
+            "box for {state:?} is wide enough for its name: {width} vs {text_width}"
+        );
+    }
+
+    // Hovering the start state shows its full name and description.
+    let local = Point::new(
+        (pan.0 + (begin.x + begin.width / 2.0) * zoom).round() as i32,
+        (pan.1 + (begin.y + begin.height / 2.0) * zoom).round() as i32,
+    );
+    let point = Point::new(canvas_rect.x + local.x, canvas_rect.y + local.y);
+    h.pointer_move(point);
+    let _ = h.render();
+    h.pointer_move(point);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    let hint = h.ui()[canvas].hint_text().to_owned();
+    assert!(
+        hint.contains("Begin") && hint.contains(&begin_desc),
+        "hovering a state shows its full name and description: {hint:?}"
+    );
+    let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        tip.contains("Begin") && tip.contains(&begin_desc),
+        "state tooltip carries the full description: {tip:?}"
+    );
+}
+
+#[test]
+fn ux_layout_schema_fields_fit_columns_and_format_ranges() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-schema", 1920, 1080) else {
+        eprintln!("skipping ux_layout_schema_fields: test data is missing");
+        return;
+    };
+    let schema_doc = DocKey::Schema("items".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    settle(&mut h);
+    let row_for = |h: &Harness<App>, name: &str| {
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == schema_doc)
+            .and_then(|document| document.schema_doc.as_ref())
+            .and_then(|state| {
+                state
+                    .field_rows
+                    .iter()
+                    .position(|row| row.path.to_string() == name)
+            })
+    };
+    if let Some(row) = row_for(&h, "spec2") {
+        h.send(Msg::Schema(SchemaMsg::SelectField {
+            doc: schema_doc.clone(),
+            row,
+        }));
+        settle(&mut h);
+    }
+    let (grid, rect, widths, captions) = {
+        let state = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == schema_doc)
+            .and_then(|document| document.schema_doc.as_ref())
+            .expect("schema doc");
+        let grid = state.fields_grid;
+        let rect = h.widget_rect(grid).expect("fields grid visible");
+        let widths: Vec<i32> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        let captions: Vec<String> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption().to_owned())
+            .collect();
+        (grid, rect, widths, captions)
+    };
+    for (index, caption) in captions.iter().enumerate() {
+        let header = h.ui().text_size(caption, false).width + 13;
+        assert!(
+            widths[index] >= header,
+            "1920: header {caption:?} fits: {} < {header}",
+            widths[index]
+        );
+    }
+    for row in 0..h.ui()[grid].rows() {
+        for (col, width) in widths.iter().enumerate() {
+            let text = h.ui()[grid].cell(row, col);
+            if text.is_empty() {
+                continue;
+            }
+            let needed = h.ui().text_size(&text, false).width + 8;
+            assert!(
+                *width >= needed,
+                "1920: cell {row},{col} {text:?} fits: {width} < {needed}"
+            );
+        }
+    }
+    let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
+    let total: i32 = widths.iter().sum();
+    assert!(
+        total <= usable + 1,
+        "1920: fields grid has no horizontal scrollbar: {total} > {usable} ({widths:?})"
+    );
+    // The cases grid in the detail pane also fits at 1920 without sideways
+    // scrolling; its Help column flexes.
+    let (cases_grid, cases_rect, case_widths) = {
+        let state = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == schema_doc)
+            .and_then(|document| document.schema_doc.as_ref())
+            .expect("schema doc");
+        let grid = state.cases_grid;
+        let rect = h.widget_rect(grid).expect("cases grid visible");
+        let widths: Vec<i32> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        (grid, rect, widths)
+    };
+    let case_usable = grid_usable(h.ui(), cases_grid, cases_rect.width, cases_rect.height);
+    assert!(
+        case_widths.iter().sum::<i32>() <= case_usable + 1,
+        "1920: cases grid has no horizontal scrollbar: {case_widths:?} vs {case_usable}"
+    );
+    // Min/Max uses the shared range formatter, with thousands separators.
+    let spec1 = row_for(&h, "spec1").expect("spec1 row");
+    assert_eq!(
+        h.ui()[grid].cell(spec1, crate::schema_doc::FIELD_COL_BOUNDS),
+        "0\u{2013}16,194,276"
+    );
+    let hp = row_for(&h, "hp").expect("hp row");
+    assert_eq!(
+        h.ui()[grid].cell(hp, crate::schema_doc::FIELD_COL_BOUNDS),
+        "0\u{2013}64,008"
+    );
+    let _ = hp;
+
+    // At 1024 the pane stacks and every column still fits its own content.
+    drop(h);
+    drop(_hooks);
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-schema-1024", 1024, 768) else {
+        return;
+    };
+    let schema_doc = DocKey::Schema("items".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+    settle(&mut h);
+    let (grid, rect, widths) = {
+        let state = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == schema_doc)
+            .and_then(|document| document.schema_doc.as_ref())
+            .expect("schema doc");
+        let grid = state.fields_grid;
+        let rect = h.widget_rect(grid).expect("fields grid visible");
+        let widths: Vec<i32> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        (grid, rect, widths)
+    };
+    assert!(
+        rect.width > 500,
+        "1024: fields grid stacks full width instead of a narrow side pane: {rect:?}"
+    );
+    let captions: Vec<String> = h.ui()[grid]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    for (index, caption) in captions.iter().enumerate() {
+        let header = h.ui().text_size(caption, false).width + 13;
+        assert!(
+            widths[index] >= header,
+            "1024: header {caption:?} fits: {} < {header}",
+            widths[index]
+        );
+    }
+    assert!(
+        !widths.is_empty(),
+        "columns remain available in the narrow layout"
+    );
+}
+
+#[test]
+fn ux_layout_list_grids_stretch_names_and_right_align_numbers() {
+    use bevel::Alignment;
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-grids", 1920, 1080) else {
+        eprintln!("skipping ux_layout_list_grids: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+
+    // Shop Trades: the Item column takes the spare width and numbers are right-aligned.
+    let Some((shop_key, _)) = u1_find_shop_with_trades_and_crafts(&project) else {
+        return;
+    };
+    let shop_doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+    w2_settle_thumbs(&mut h);
+    m47_v1_select_tab(&mut h, &shop_doc, "Trades");
+    settle(&mut h);
+    let grid = w2_editor(&h, &shop_doc)
+        .grids
+        .get(&FieldPath::new("trades"))
+        .expect("trades grid")
+        .grid;
+    let rect = h.widget_rect(grid).expect("trades grid visible");
+    let columns = h.ui()[grid].columns().to_vec();
+    let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
+    let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
+    assert!(
+        (widths.iter().sum::<i32>() - usable).abs() <= 1,
+        "Trades fills the grid width: {widths:?} vs {usable}"
+    );
+    assert!(
+        widths[0] > widths[1] * 2,
+        "Item column stretches to fill free width: {widths:?}"
+    );
+    for (col, column) in columns.iter().enumerate().skip(1) {
+        assert_eq!(
+            column.get_alignment(),
+            Alignment::Right,
+            "trade numeric column {col} {:?} is right-aligned",
+            column.caption()
+        );
+    }
+    for row in 0..h.ui()[grid].rows() {
+        let text = h.ui()[grid].cell(row, 0);
+        if !text.is_empty() {
+            assert!(
+                widths[0] >= h.ui().text_size(&text, false).width + 28,
+                "trade item {text:?} fits with its icon: {} < {}",
+                widths[0],
+                h.ui().text_size(&text, false).width + 28
+            );
+        }
+    }
+
+    // NPC Drops: same stretch and right-aligned numbers.
+    if let Some(npc_key) = u1_find_npc_with_drops_and_talk(&project) {
+        m47_v1_close_all_docs(&mut h);
+        let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+        w2_settle_thumbs(&mut h);
+        m47_v1_select_tab(&mut h, &npc_doc, "Drops");
+        settle(&mut h);
+        let grid = w2_editor(&h, &npc_doc)
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid")
+            .grid;
+        let rect = h.widget_rect(grid).expect("drops grid visible");
+        let columns = h.ui()[grid].columns().to_vec();
+        let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
+        let usable = grid_usable(h.ui(), grid, rect.width, rect.height);
+        assert!(
+            (widths.iter().sum::<i32>() - usable).abs() <= 1,
+            "Drops fills the grid width: {widths:?} vs {usable}"
+        );
+        assert!(
+            widths[0] > widths[1] * 2,
+            "drops Item stretches: {widths:?}"
+        );
+        for column in columns.iter().skip(1) {
+            assert_eq!(
+                column.get_alignment(),
+                Alignment::Right,
+                "drops numeric column {:?} is right-aligned",
+                column.caption()
+            );
+        }
+    }
+
+    // Skill master skills grid: first column stretches, numbers right-aligned.
+    if let Some((master_key, _)) = u1_find_skill_master(&project) {
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, "skill_masters", &master_key);
+        w2_settle_thumbs(&mut h);
+        let grid = w2_editor(&h, &doc)
+            .grids
+            .get(&FieldPath::new("skills"))
+            .expect("skills grid")
+            .grid;
+        let columns = h.ui()[grid].columns().to_vec();
+        let widths: Vec<i32> = columns.iter().map(|column| column.get_width()).collect();
+        assert!(
+            widths[0] > widths[1] * 2,
+            "Spell column stretches: {widths:?}"
+        );
+        assert_eq!(
+            columns[1].get_alignment(),
+            Alignment::Right,
+            "Lvl right-aligned"
+        );
+        assert_eq!(
+            columns[3].get_alignment(),
+            Alignment::Right,
+            "Price right-aligned"
+        );
+    }
+
+    // Client strings: Line is right-aligned and Text fills the remaining width.
+    if let Some(key) = project
+        .client_files
+        .keys()
+        .find(|relative| relative.starts_with("strings/") && relative.ends_with(".toml"))
+        .cloned()
+    {
+        m47_v1_close_all_docs(&mut h);
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Text(key))));
+        settle(&mut h);
+        let doc = h
+            .app()
+            .documents
+            .iter()
+            .find_map(|document| document.strings.as_ref())
+            .expect("strings document");
+        let grid = doc.grid;
+        let rect = h.widget_rect(grid).expect("strings grid visible");
+        let columns = h.ui()[grid].columns().to_vec();
+        assert_eq!(
+            columns[0].get_alignment(),
+            Alignment::Right,
+            "Line right-aligned"
+        );
+        assert!(
+            columns[1].get_width() > rect.width / 2,
+            "Text column takes the remaining width: {} of {}",
+            columns[1].get_width(),
+            rect.width
+        );
+    }
+}
+
+#[test]
+fn ux_layout_open_project_empty_state_and_centered_start_page() {
+    for (width, height) in [(1024, 768), (1920, 1080)] {
+        let temp = TempDir::new(&format!("ux-layout-start-test-{width}"));
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("create config");
+        let hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        settle(&mut h);
+        h.send(Msg::View(crate::msg::ViewMsg::WelcomeResize {
+            width: 0,
+            height: 0,
+        }));
+        settle(&mut h);
+
+        let layout = h
+            .app()
+            .welcome_layout
+            .as_ref()
+            .expect("welcome page layout")
+            .clone();
+        let root_rect = h.widget_rect(layout.root).expect("welcome root visible");
+        let title = h
+            .widgets::<Label>()
+            .into_iter()
+            .find(|label| h.ui()[*label].caption() == "EO Studio")
+            .expect("welcome title");
+        let title_rect = h.widget_rect(title).expect("welcome title visible");
+        let footnote = h
+            .widgets::<Label>()
+            .into_iter()
+            .find(|label| {
+                h.ui()[*label]
+                    .caption()
+                    .contains("Open a project to browse")
+            })
+            .expect("welcome footnote");
+        let footnote_rect = h.widget_rect(footnote).expect("welcome footnote visible");
+        let block_w = footnote_rect.width;
+        let left = title_rect.x - root_rect.x;
+        let right = root_rect.right() - footnote_rect.right();
+        assert!(
+            block_w <= 620 && (left - right).abs() <= 2,
+            "{width}: start page block is horizontally centred: left {left}, right {right}, width {block_w}, root {root_rect:?}"
+        );
+        let top = title_rect.y - root_rect.y;
+        let bottom = root_rect.bottom() - footnote_rect.bottom();
+        assert!(
+            top > 20 && bottom > 20 && (top - bottom).abs() <= 32,
+            "{width}: start page block is vertically centred: top {top}, bottom {bottom}"
+        );
+
+        h.send(Msg::Menu(MenuMsg::OpenProject));
+        settle(&mut h);
+        assert!(h.app().open_dialog, "Open Project dialog opened");
+        let visible_lists: Vec<_> = h
+            .widgets::<bevel::ListView<Msg>>()
+            .into_iter()
+            .filter(|list| h.widget_rect(*list).is_some())
+            .collect();
+        assert!(
+            visible_lists.iter().any(|list| h.ui()[*list].is_empty()),
+            "empty recent list has no dead placeholder row: {:?}",
+            visible_lists
+                .iter()
+                .map(|list| h.ui()[*list].len())
+                .collect::<Vec<_>>()
+        );
+        let mut labels = Vec::new();
+        for label in h.widgets::<Label>() {
+            if h.widget_rect(label).is_some() {
+                labels.push(h.ui()[label].caption().to_owned());
+            }
+        }
+        assert!(
+            labels.iter().any(|label| label == "No recent projects yet"),
+            "Open Project dialog shows an empty-state message: {labels:?}"
+        );
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("No recent projects)")),
+            "no selectable-looking placeholder row remains"
+        );
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        settle(&mut h);
+        drop(h);
+        drop(hooks);
+    }
+}
+
+#[test]
+fn ux_layout_record_forms_size_to_content_and_keep_help_adjacent() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-records", 1920, 1080) else {
+        eprintln!("skipping ux_layout_record_forms: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let checks: Vec<(&str, String)> = [
+        (
+            "items",
+            m47_v1_sorted_keys(&project, "items").first().cloned(),
+        ),
+        (
+            "spells",
+            m47_v1_sorted_keys(&project, "spells").first().cloned(),
+        ),
+        (
+            "classes",
+            m47_v1_sorted_keys(&project, "classes").first().cloned(),
+        ),
+        ("npcs", u1_find_npc_with_drops_and_talk(&project)),
+        ("inns", u1_find_inn_with_map(&project)),
+    ]
+    .into_iter()
+    .filter_map(|(table, key)| key.map(|key| (table, key.as_str().to_owned())))
+    .collect();
+    for (table, key_text) in checks {
+        let key = Key::new(key_text.as_str()).expect("key");
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, table, &key);
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        let editor = w2_editor(&h, &doc);
+        let root_rect = h.widget_rect(editor.root).expect("editor root");
+        let help_rect = h.widget_rect(editor.help_pane).expect("help pane");
+        let scroll_rect = h.widget_rect(editor.scroll).expect("active scroll");
+        let gap = help_rect.y - scroll_rect.bottom();
+        assert!(
+            (0..=32).contains(&gap),
+            "{table} at 1920: help strip sits directly below the form: gap {gap}, help {help_rect:?}, scroll {scroll_rect:?}"
+        );
+        assert!(
+            help_rect.bottom() <= root_rect.bottom() + 1,
+            "{table}: help strip stays inside the editor: {help_rect:?} in {root_rect:?}"
+        );
+        let violations = editor.layout_violations(h.ui(), 4);
+        assert!(
+            violations.is_empty(),
+            "{table} at 1920: layout violations: {violations:#?}"
+        );
+        for tab in &editor.tab_layouts {
+            for section in &tab.sections {
+                if let Some(rect) = h.widget_rect(section.group) {
+                    assert!(
+                        rect.height <= 520,
+                        "{table}: group {:?} sizes to its content rather than a giant empty box: {rect:?}",
+                        section.caption
+                    );
+                }
+            }
+        }
+        if table == "classes" {
+            let editor = w2_editor(&h, &doc);
+            let general = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .find(|section| section.caption == "General")
+                .map(|section| h.widget_rect(section.group).expect("General group"))
+                .expect("General section");
+            let stats = editor.tab_layouts[0]
+                .sections
+                .iter()
+                .find(|section| section.caption == "Stats")
+                .map(|section| h.widget_rect(section.group).expect("Stats group"))
+                .expect("Stats section");
+            assert!(
+                general.height < 140 && stats.height < 140,
+                "class groups size to content at 1920: {general:?} / {stats:?}"
+            );
+            assert!(
+                (general.y - stats.y).abs() <= 2 && stats.x >= general.right(),
+                "class General and Stats sit side by side: {general:?} / {stats:?}"
+            );
+        }
+    }
+
+    // At 1024 the forms stay inside their scroll pane with no clipping.
+    drop(h);
+    drop(_hooks);
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-records-1024", 1024, 768) else {
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    for (table, key) in [
+        (
+            "items",
+            m47_v1_sorted_keys(&project, "items").first().cloned(),
+        ),
+        (
+            "classes",
+            m47_v1_sorted_keys(&project, "classes").first().cloned(),
+        ),
+        (
+            "spells",
+            m47_v1_sorted_keys(&project, "spells").first().cloned(),
+        ),
+    ] {
+        let Some(key) = key else { continue };
+        m47_v1_close_all_docs(&mut h);
+        let doc = m47_v1_open_record(&mut h, table, &key);
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        let editor = w2_editor(&h, &doc);
+        let root_rect = h.widget_rect(editor.root).expect("editor root");
+        let help_rect = h.widget_rect(editor.help_pane).expect("help pane");
+        let scroll_rect = h.widget_rect(editor.scroll).expect("scroll");
+        assert!(
+            scroll_rect.right() <= root_rect.right() + 1
+                && scroll_rect.bottom() <= help_rect.y + 1
+                && help_rect.bottom() <= root_rect.bottom() + 1,
+            "{table} at 1024: no clipped content outside the page/help: scroll {scroll_rect:?}, help {help_rect:?}, root {root_rect:?}"
+        );
+        let violations = editor.layout_violations(h.ui(), 4);
+        assert!(
+            violations.is_empty(),
+            "{table} at 1024: layout violations: {violations:#?}"
+        );
+    }
+}
+
+#[test]
+fn ux_layout_map_problems_message_column_and_tooltip() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-map-problems", 1024, 768) else {
+        eprintln!("skipping ux_layout_map_problems: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let key = project.map_documents.keys().next().cloned().expect("a map");
+    let _doc = m47_v1_open_map(&mut h, &key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    let list = h.app().problems_list;
+    let rect = h.widget_rect(list).expect("problems list in map layout");
+    let widths: Vec<i32> = h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.get_width())
+        .collect();
+    assert_eq!(widths.len(), 4);
+    assert!(
+        widths[3] >= widths[2] * 2,
+        "Message gets the flexible width beside the map: {widths:?} in {rect:?}"
+    );
+    assert!(
+        widths[2] <= 120,
+        "Location stays compact and ellipsizes: {widths:?}"
+    );
+    let available = (rect.width - 24).max(260);
+    assert!(
+        widths.iter().sum::<i32>() <= available + 8,
+        "Problems columns fit the narrow map dock without horizontal scrolling: {widths:?} in {rect:?}"
+    );
+    // Hovering the first row shows the full location and message in its tooltip.
+    if h.app().problem_state.view.is_empty() {
+        return;
+    }
+    let point = Point::new(rect.x + rect.width / 2, rect.y + 30);
+    h.pointer_move(point);
+    let _ = h.render();
+    h.pointer_move(point);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    let first = &h.app().problem_state.view[0];
+    if !tooltip.is_empty() {
+        assert!(
+            tooltip.contains(&first.message) && tooltip.contains(&first.location),
+            "problem row tooltip has the full location and message: {tooltip:?}"
+        );
+    }
+}
+
+#[test]
+fn ux_layout_graphics_selection_is_visibly_painted() {
+    let Some((mut h, _temp, _hooks)) = open_project("ux-layout-gfx-select", 1024, 768) else {
+        eprintln!("skipping ux_layout_graphics_selection: test data is missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let file = if project.graphics.files.contains_key("gfx021") {
+        "gfx021"
+    } else {
+        project
+            .graphics
+            .files
+            .keys()
+            .next()
+            .map(String::as_str)
+            .unwrap_or("gfx021")
+    };
+    let doc = m47_v1_open_gfx(&mut h, file);
+    w2_settle_thumbs(&mut h);
+    let count = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .map(|gfx| gfx.visible.len())
+        .unwrap_or(0);
+    assert!(count > 4, "graphics library has entries to select");
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: doc.clone(),
+        row: 4,
+    }));
+    settle(&mut h);
+    let list = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .expect("gfx doc")
+        .list;
+    assert_eq!(h.ui()[list].selection(), Some(4));
+    let rect = h.widget_rect(list).expect("gfx list visible");
+    let image = h.render();
+    let (cols, _page, _bands) =
+        crate::gfx_doc::icon_grid_geometry(h.ui(), rect.width, rect.height, count);
+    let cell_w = 75i32;
+    let cell_h = 75i32;
+    let border = h.ui().theme_metrics().field_border.max(0);
+    let col = (4 % cols.max(1)) as i32;
+    let band = (4 / cols.max(1)) as i32;
+    let top_band = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .map(|gfx| gfx.top_band as i32)
+        .unwrap_or(0);
+    let x = rect.x + border + col * cell_w + 4;
+    let y = rect.y + border + (band - top_band) * cell_h + 4;
+    let pixel = |image: &bevel::testing::Image, x: i32, y: i32| -> [u8; 4] {
+        image.pixel(x.max(0) as u32, y.max(0) as u32)
+    };
+    let selected = pixel(&image, x, y);
+    // An empty area of the same list far from any cell is the white list window.
+    let empty_y = rect.bottom() - 4;
+    let background = pixel(&image, rect.x + border + 4, empty_y);
+    assert_ne!(
+        selected, background,
+        "selected graphics cell has a visible selection fill (not the plain list background): {selected:?}"
+    );
+    // Selection stays shown when the list loses focus.
+    if let Some(preview) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.gfx.as_ref())
+        .map(|gfx| gfx.preview)
+    {
+        h.ui().focus(preview);
+        let _ = h.render();
+        let image_after = h.render();
+        let selected_after = pixel(&image_after, x, y);
+        assert_ne!(
+            selected_after, background,
+            "selection remains visible after focus moves away: {selected_after:?}"
+        );
+    }
+}
