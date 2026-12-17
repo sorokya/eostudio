@@ -169,144 +169,144 @@ impl Formulas {
         add(
             "hp",
             "min(64000, trunc(base_hp + floor((level + 10) / 10) * (adj_con * 1.25)) + equip_bonus_hp)",
-            "Maximum HP (combat.md §1.4): base_hp plus level_mult=floor((level+10)/10) times adj_con*1.25, truncated into max_hp, then equip_bonus_hp, capped at 64000.",
+            "Maximum HP from base HP, level, adjusted CON and equipment bonus, capped at 64000.",
         );
         add(
             "tp",
             "min(64000, trunc(trunc(base_tp + floor((level + 10) / 10) * (adj_int * 1.25)) + floor((level + 10) / 10) * (adj_wis * 0.75)) + equip_bonus_tp)",
-            "Maximum TP (combat.md §1.4): base_tp plus level_mult*adj_int*1.25 and level_mult*adj_wis*0.75, each assignment truncated into max_tp, then equip_bonus_tp, capped at 64000.",
+            "Maximum TP from base TP, level, adjusted INT, adjusted WIS and equipment bonus, capped at 64000.",
         );
         add(
             "sp",
             "min(64000, trunc(trunc(base_sp + floor((level + 10) / 10) * floor((adj_con + 1) / 3)) + floor((level + 10) / 10) * floor((adj_con + 1) / 3)))",
-            "Maximum SP (combat.md §1.4): base_sp plus the same floor((adj_con+1)/3) bonus twice scaled by level_mult; capped at 64000.",
+            "Maximum SP from base SP, level and adjusted CON, capped at 64000.",
         );
         add(
             "max_weight",
             "min(250, adj_str + 70)",
-            "Maximum carried weight (combat.md §1.4): effective STR plus 70, capped at WEIGHT_DISPLAY_MAX 250.",
+            "Maximum carried weight from adjusted STR: adjusted STR plus 70, capped at 250.",
         );
         add(
             "weight_limit",
             "max_weight + 2",
-            "Encumbrance threshold (combat.md §1.4, §2.3): attacks and spells are refused only when weight_limit < weight_current, allowing two extra weight units. original-server quirk; see combat.md §9.6",
+            "Encumbrance threshold: maximum weight plus 2. Attacks and spells are refused only when current weight is above this limit, allowing two extra weight units.",
         );
         add(
             "level_up_hp",
             "min(64000, base_hp + 2 + random(2) + floor(level / 10))",
-            "New base_hp on level-up (combat.md §1.4), with level = the new level; consumes one random(2) draw, then TP consumes the next.",
+            "New base HP on level-up from base HP and the new level; uses one random(2) roll.",
         );
         add(
             "level_up_tp",
             "min(64000, base_tp + 2 + random(2))",
-            "New base_tp on level-up (combat.md §1.4); consumes the second random(2) draw of the level-up.",
+            "New base TP on level-up from base TP; uses the second random(2) roll.",
         );
         add(
             "level_up_sp",
             "min(64000, base_sp + 1 + floor(level / 20))",
-            "New base_sp on level-up (combat.md §1.4), with level = the new level.",
+            "New base SP on level-up from base SP and the new level.",
         );
         add(
             "exp_to_level",
             "level > 0 ? trunc(((level * 1.1) * (level * 1.1)) * (level * 1.1) * 100.0) : 0",
-            "Experience required to reach a level (combat.md §1.6): Game::Exp_RequiredForLevel truncates level*1.1*(level*1.1)*(level*1.1)*100.0; level <= 0 gives 0. The exp table stops at max_level (253); original-server quirk; see combat.md §9.2.",
+            "Experience required to reach a level from the level; 0 or less gives 0. The experience table stops at the maximum level.",
         );
         add(
             "hp_regen",
             "sitting ? floor(max_hp / 5) + 1 : floor(max_hp / 10) + 1",
-            "Player HP regenerated per game minute (combat.md §1.4): max_hp/5 + 1 while sitting, max_hp/10 + 1 standing, clamped to max_hp by the caller.",
+            "Player HP regenerated per game minute from maximum HP and sitting, clamped to maximum HP.",
         );
         add(
             "tp_regen",
             "sitting ? floor(max_tp / 5) + 1 : floor(max_tp / 10) + 1",
-            "Player TP regenerated per game minute (combat.md §1.4): max_tp/5 + 1 while sitting, max_tp/10 + 1 standing, clamped to max_tp by the caller.",
+            "Player TP regenerated per game minute from maximum TP and sitting, clamped to maximum TP.",
         );
         add(
             "npc_regen",
             "floor(npc_max_hp / 10) + 1",
-            "NPC HP regenerated every 451 NPC ticks (combat.md §1.4): npc_max_hp/10 + 1 capped at npc_max_hp.",
+            "NPC HP regenerated every 451 NPC ticks from maximum NPC HP, capped at maximum NPC HP.",
         );
         add(
             "hp_drain",
             "max(1, floor(max_hp / 10))",
-            "Map HP-drain effect per second (combat.md §4.4): a tenth of max_hp, at least 1 and never the last point.",
+            "Map HP drain per second from maximum HP: at least 1 and never the last point.",
         );
         add(
             "tp_drain",
             "max(1, floor(max_tp / 10))",
-            "Map TP-drain effect per second (combat.md §4.4): a tenth of max_tp, at least 1 and never the last point.",
+            "Map TP drain per second from maximum TP: at least 1 and never the last point.",
         );
         add(
             "spike_damage",
             "max(1, floor(max_hp / 5))",
-            "Spike tile damage per second (combat.md §4.4): a fifth of max_hp, at least 1.",
+            "Spike tile damage per second from maximum HP: at least 1.",
         );
         add(
             "equip_min_damage",
             "weapon_min_damage + shield_min_damage + armor_min_damage + hat_min_damage + boots_min_damage + gloves_min_damage + accessory_min_damage + belt_min_damage + necklace_min_damage + ring1_min_damage + ring2_min_damage + armlet1_min_damage + armlet2_min_damage + bracer1_min_damage + bracer2_min_damage",
-            "Sum of equipped items' min_damage (combat.md §1.5). Each slot, including bracer1, is counted once; the original server's double bracer1 count at V/Packets.cpp:8826-8827 is a bug and is not inherited (combat.md §9.5).",
+            "Sum of equipped items' minimum damage. Each slot is counted once.",
         );
         add(
             "hit_rate",
             "accuracy < target_evade ? (accuracy < max(0, target_evade - target_evade * factor) ? 20 : trunc(50 - ((target_evade - accuracy) / (target_evade - max(0, target_evade - target_evade * factor))) * 30)) : (accuracy > target_evade ? (accuracy > target_evade * factor + target_evade + 1 ? 80 : trunc(50 + ((accuracy - target_evade) / ((target_evade * factor + target_evade + 1) - target_evade)) * 30)) : 50)",
-            "Combat_CalcHitRate (combat.md §2.1): 20..80, 50 when equal, factor sets the span (player melee uses factor 0.9).",
+            "Hit chance from accuracy, target evade and factor: 50 when equal, otherwise 20 to 80. Player melee uses factor 0.9.",
         );
         add(
             "armor_pen",
             "avg_damage < target_armor ? (avg_damage < max(0, target_armor - target_armor * factor) ? 10 : trunc(50 - ((target_armor - avg_damage) / (target_armor - max(0, target_armor - target_armor * factor))) * 40)) : (avg_damage > target_armor ? (avg_damage > target_armor * factor + target_armor + 1 ? 90 : trunc(50 + ((avg_damage - target_armor) / ((target_armor * factor + target_armor + 1) - target_armor)) * 40)) : 50)",
-            "Combat_CalcArmorPen (combat.md §2.1): 10..90, 50 when equal, factor sets the span (damage uses 0.8). Spell and NPC hit checks reuse it with factor 0.9. original-server quirk; see combat.md §9.8",
+            "Armor penetration from average damage, target armor and factor: 50 when equal, otherwise 10 to 90. Damage uses factor 0.8; spells and NPC hit checks use factor 0.9.",
         );
         add(
             "damage",
             "hit ? max(1, trunc(armor_pen * 0.01 * max(min_damage, 1) + random(max_damage - min_damage + 2))) : 0",
-            "Common damage roll (combat.md §2.2): on a hit, armor_pen% of min_damage plus random(max_damage-min_damage+2), truncated and at least 1; miss is 0 without consuming the damage RNG draw.",
+            "Damage roll from hit, armor penetration, minimum damage and maximum damage: at least 1 on a hit and 0 on a miss.",
         );
         add(
             "back_bonus",
             "damage + floor(damage / 2)",
-            "Facing/back or full-HP/first-hit bonus (combat.md §2.6): damage += damage/2. The original has no random critical roll.",
+            "Facing, back or first-hit bonus: damage plus half damage. There is no random critical roll.",
         );
         add(
             "element_score",
             "floor(floor((min(element_power + atk_power, 100) + min(element_power + atk_power, 100) + min(target_value, 100)) / 3) / 3) + 15",
-            "Combat_ElementScore (combat.md §5.1): each input capped at 100, score=(2*a+t)/3 then score/3+15; every division is integer division.",
+            "Element score from element power, attack power and target value, each capped at 100.",
         );
         add(
             "element_mult",
             "element == 0 ? 1.0 : (element == 2 ? (atk_power + floor(element_power / 10) + 8) / 100.0 + 1.0 : (target_value > 0 ? element_score / 100.0 + 1.0 : 1.0))",
-            "Combat_CalcElementMult (combat.md §5.1): Dark (2) uses atk_power + element_power/10 + 8 ignoring target_value; other elements with target_value > 0 use element_score/100+1; otherwise 1.0. original-server quirk; see combat.md §9.3 (mapping oddities) and §9.14 (short narrowing).",
+            "Element damage multiplier from element, attack power, element power, target value and element score.",
         );
         add(
             "element_target_index",
             "element == 1 ? 2 : (element == 2 ? 1 : (element == 3 ? 6 : (element == 4 ? 3 : (element == 5 ? 4 : (element == 6 ? 5 : 0)))))",
-            "Defender element table index for an attack element (combat.md §5.2): Light->2, Dark->1, Earth->6, Wind->3, Water->4, Fire->5, None->0. original-server quirk; see combat.md §9.3",
+            "Defender element table index for element: Light 2, Dark 1, Earth 6, Wind 3, Water 4, Fire 5, None 0.",
         );
         add(
             "npc_attack_hit_rate",
             "player_sitting || player_on_chair ? 100 : armor_pen",
-            "NPC -> player hit percentage (combat.md §2.4): 100 when the player is sitting or on a chair, otherwise armor_pen(npc.accuracy, player.evasion, 0.9).",
+            "NPC hit chance against a player: 100 when sitting or on a chair, otherwise armor penetration.",
         );
         add(
             "spell_heal",
             "min(target_max_hp, target_hp + spell_hp_heal)",
-            "Heal spell HP restored (combat.md §3.4): the spell's flat hp_heal, clamped to the target's max HP; no stat scaling or dice roll.",
+            "Heal spell HP restored from spell HP heal and target HP, clamped to target maximum HP.",
         );
         add(
             "cast_timestamp",
             "30 * spell_cast_time + request_client_tick - 1",
-            "Spell cast timestamp check (combat.md §3.2): 30 hundredths of a second per cast_time unit plus the request client tick minus 1.",
+            "Spell cast timestamp from spell cast time and request client tick.",
         );
         add(
             "npc_exp_share",
             "members < 2 ? experience : max(1, floor((experience + (experience > 3 && members > 2 ? floor(experience / members) : 0)) / members))",
-            "Party experience share per member (combat.md §4.1): with 3+ same-map members and experience > 3, adds floor(experience/members) before dividing; result is at least 1. Pass members=1 for a solo kill.",
+            "Party experience share per member from experience and members; at least 1. Use one member for a solo kill.",
         );
 
         let mut stat_groups = std::collections::BTreeMap::new();
         stat_groups.insert(
             0,
             StatGroup {
-                doc: "Stat group 0 (Melee in EOSERV's formulas.ini): class derived damage/accuracy/evade/armor (combat.md §1.3, V/Packets.cpp:8431-8435). Uses adjusted stats including the class's own ECF stats.".to_owned(),
+                doc: "Stat group 0 (Melee): damage, accuracy, evade and armor derived from adjusted stats, including the class's own stats.".to_owned(),
                 damage: "floor(adj_str / 3)".to_owned(),
                 accuracy: "floor(adj_agi / 3)".to_owned(),
                 evade: "floor(adj_agi / 5)".to_owned(),
@@ -316,7 +316,7 @@ impl Formulas {
         stat_groups.insert(
             1,
             StatGroup {
-                doc: "Stat group 1 (Rogue): class derived damage/accuracy/evade/armor (combat.md §1.3, V/Packets.cpp:8436-8445).".to_owned(),
+                doc: "Stat group 1 (Rogue): damage, accuracy, evade and armor derived from adjusted stats.".to_owned(),
                 damage: "floor(adj_str / 5)".to_owned(),
                 accuracy: "floor(adj_agi / 3)".to_owned(),
                 evade: "floor(adj_agi / 3)".to_owned(),
@@ -326,7 +326,7 @@ impl Formulas {
         stat_groups.insert(
             2,
             StatGroup {
-                doc: "Stat group 2 (Magic): class derived damage/accuracy/evade/armor (combat.md §1.3, V/Packets.cpp:8446-8455).".to_owned(),
+                doc: "Stat group 2 (Magic): damage, accuracy, evade and armor derived from adjusted stats.".to_owned(),
                 damage: "floor(adj_int / 3)".to_owned(),
                 accuracy: "floor(adj_wis / 3)".to_owned(),
                 evade: "floor(adj_agi / 4)".to_owned(),
@@ -336,7 +336,7 @@ impl Formulas {
         stat_groups.insert(
             3,
             StatGroup {
-                doc: "Stat group 3 (Archer): class derived damage/accuracy/evade/armor (combat.md §1.3, V/Packets.cpp:8456-8465).".to_owned(),
+                doc: "Stat group 3 (Archer): damage, accuracy, evade and armor derived from adjusted stats.".to_owned(),
                 damage: "floor(adj_str / 6)".to_owned(),
                 accuracy: "floor(adj_agi / 5)".to_owned(),
                 evade: "floor(adj_agi / 4)".to_owned(),
@@ -346,7 +346,7 @@ impl Formulas {
         stat_groups.insert(
             4,
             StatGroup {
-                doc: "Stat group 4 (Peasant in EOSERV's formulas.ini): all zero; any other stat_group value also matches none of the original if-blocks and gives zero class-derived stats (combat.md §1.3, V/Packets.cpp:8430-8462; original-server quirk beyond the four groups, see combat.md §9.15).".to_owned(),
+                doc: "Stat group 4 (Peasant): all zero. Other stat group values also give zero class-derived stats.".to_owned(),
                 damage: "0".to_owned(),
                 accuracy: "0".to_owned(),
                 evade: "0".to_owned(),
@@ -987,23 +987,31 @@ mod tests {
     }
 
     #[test]
-    fn quirks_are_marked_in_default_docs() {
+    fn default_docs_are_plain_user_text_without_internal_references() {
         let formulas = Formulas::defaults();
-        let checks = [
-            ("exp_to_level", "original-server quirk; see combat.md §9.2"),
-            ("element_mult", "original-server quirk; see combat.md §9.3"),
-            (
-                "element_target_index",
-                "original-server quirk; see combat.md §9.3",
-            ),
-            ("weight_limit", "original-server quirk; see combat.md §9.6"),
-        ];
-        for (name, marker) in checks {
-            let doc = &formulas.formulas[name].doc;
-            assert!(doc.contains(marker), "{name}: {doc}");
+        for (name, def) in &formulas.formulas {
+            let doc = &def.doc;
+            assert!(!doc.trim().is_empty(), "{name} needs a doc comment");
+            for forbidden in ["combat.md", "§", "Packets.cpp", "original-server", "Game::"] {
+                assert!(
+                    !doc.contains(forbidden),
+                    "{name} doc leaks internal reference `{forbidden}`: {doc}"
+                );
+            }
+        }
+        for (id, group) in &formulas.stat_groups {
+            for forbidden in ["combat.md", "§", "Packets.cpp", "original-server"] {
+                assert!(
+                    !group.doc.contains(forbidden),
+                    "stat group {id} doc leaks `{forbidden}`: {}",
+                    group.doc
+                );
+            }
         }
         let equip = &formulas.formulas["equip_min_damage"].doc;
-        assert!(equip.contains("counted once"), "{equip}");
-        assert!(!equip.contains("original-server quirk"), "{equip}");
+        assert!(
+            equip.contains("counted once") || equip.contains("each slot"),
+            "{equip}"
+        );
     }
 }

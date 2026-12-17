@@ -211,33 +211,127 @@ pub fn readable_name(project: &Project, path: &str) -> Option<String> {
             let field = schema.fields.iter().find(|field| field.role(&Role::Name))?;
             match record.get(&field.name) {
                 Some(Value::Str(name)) if !name.trim().is_empty() => Some(name.clone()),
-                _ => Some(key.to_string()),
+                _ => Some(eostudio_core::keys::plain_record_name(table, &key)),
             }
         }
         PathKind::Map => {
             let key = mapping.record_key()?;
             let map = project.map_documents.get(&key)?;
             let schema = project.map_schema()?;
-            let name = eostudio_core::map_model::map_name(map, schema).trim();
-            Some(if name.is_empty() {
-                key.to_string()
-            } else {
-                name.to_owned()
-            })
+            Some(eostudio_core::map_model::map_display_name(
+                &key, map, schema,
+            ))
         }
-        PathKind::Quest | PathKind::QuestMeta => mapping.key,
+        PathKind::Quest | PathKind::QuestMeta => {
+            let key = mapping.record_key()?;
+            if let Some(meta) = project.quest_meta.get(&key)
+                && !meta.title.trim().is_empty()
+            {
+                return Some(meta.title.trim().to_owned());
+            }
+            if let Some(source) = project.quests.get(&key)
+                && let Some(name) = quest_name_from_source(&source.text)
+            {
+                return Some(name);
+            }
+            Some(eostudio_core::keys::plain_record_name("quests", &key))
+        }
         PathKind::Client => mapping.key.map(|relative| {
+            if let Some(rest) = relative.strip_prefix("strings/")
+                && let Some(stem) = rest.strip_suffix(".toml")
+            {
+                return match edf_display_name(stem) {
+                    Some(name) => name.to_owned(),
+                    None => humanize_slug(stem),
+                };
+            }
+            if let Some(rest) = relative.strip_prefix("help/")
+                && let Some(stem) = rest.strip_suffix(".txt")
+            {
+                return humanize_slug(stem);
+            }
             relative
                 .rsplit('/')
                 .next()
                 .unwrap_or(relative.as_str())
                 .to_owned()
         }),
-        PathKind::Schema => mapping.table,
+        PathKind::Schema => mapping
+            .table
+            .map(|table| format!("{} schema", table_title(&table))),
         PathKind::Manifest => Some(project.manifest.name.clone()),
         PathKind::Lock | PathKind::Formulas => Some(mapping.path),
         PathKind::Graphics | PathKind::Passthrough => mapping.key,
         PathKind::Other => None,
+    }
+}
+
+fn humanize_slug(text: &str) -> String {
+    let words = text.replace(['_', '-'], " ");
+    let trimmed = words.trim();
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().collect::<String>();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => text.to_owned(),
+    }
+}
+
+fn quest_name_from_source(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.len() < "questname".len()
+            || !trimmed[.."questname".len()].eq_ignore_ascii_case("questname")
+        {
+            continue;
+        }
+        let rest = trimmed["questname".len()..].trim_start();
+        let Some(quote) = rest.chars().next().filter(|ch| *ch == '"' || *ch == '\'') else {
+            continue;
+        };
+        let rest = &rest[quote.len_utf8()..];
+        if let Some(end) = rest.find(quote) {
+            let name = rest[..end].trim();
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn table_title(table: &str) -> String {
+    match table {
+        "items" => "Items".to_owned(),
+        "npcs" => "NPCs".to_owned(),
+        "spells" => "Spells".to_owned(),
+        "classes" => "Classes".to_owned(),
+        "shops" => "Shops".to_owned(),
+        "inns" => "Inns".to_owned(),
+        "skill_masters" => "Skill Masters".to_owned(),
+        other => humanize_slug(other),
+    }
+}
+
+fn edf_display_name(stem: &str) -> Option<&'static str> {
+    match stem {
+        "dat001" => Some("Credits"),
+        "dat002" => Some("Credits Check"),
+        "dat003" => Some("Word Filter"),
+        "dat004" => Some("Song Names"),
+        "dat005" => Some("English Dialog Texts"),
+        "dat006" => Some("English UI Texts"),
+        "dat007" => Some("Dutch Dialog Texts"),
+        "dat008" => Some("Dutch UI Texts"),
+        "dat009" => Some("Swedish Dialog Texts"),
+        "dat010" => Some("Swedish UI Texts"),
+        "dat011" => Some("Portuguese Dialog Texts"),
+        "dat012" => Some("Portuguese UI Texts"),
+        "dat013" => Some("Captcha"),
+        _ => None,
     }
 }
 
