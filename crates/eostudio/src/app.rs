@@ -407,8 +407,14 @@ impl App {
             Msg::Git(message) => git_panel::handle_message(self, ui, message),
             Msg::Work(message) => self.handle_work_message(ui, message),
         }
+        let map_panning = self
+            .documents
+            .iter()
+            .any(|document| document.map.as_ref().is_some_and(|map| map.is_panning()));
         self.refresh_live_references(ui);
-        self.refresh_map_docks(ui);
+        if !map_panning {
+            self.refresh_map_docks(ui);
+        }
     }
 
     fn handle_menu(&mut self, ui: &mut Ui<Msg>, message: MenuMsg) {

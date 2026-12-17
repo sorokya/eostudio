@@ -7,6 +7,8 @@
 //! resize, `renderer_mut` or `invalidate`), and animation is driven by the
 //! app's `Viewport::animate` / `on_frame` message.
 
+use std::time::Instant;
+
 use bevel::wgpu;
 use bevel::{ViewportCx, ViewportRenderer};
 
@@ -25,6 +27,13 @@ pub struct SceneViewport {
     dirty: bool,
     prepared_scale: Option<u32>,
     prepared_frames: u64,
+    /// Whether the viewport texture still needs a draw after the last prepare
+    /// (or because a new texture was handed to us).
+    needs_draw: bool,
+    /// CPU time of the last `prepare` (atlas ensure + instance encoding/upload).
+    last_prepare_ms: f64,
+    /// CPU time of the last `draw` recording.
+    last_draw_ms: f64,
 }
 
 impl SceneViewport {
@@ -41,6 +50,9 @@ impl SceneViewport {
             dirty: true,
             prepared_scale: None,
             prepared_frames: 0,
+            needs_draw: true,
+            last_prepare_ms: 0.0,
+            last_draw_ms: 0.0,
         }
     }
 
@@ -77,6 +89,16 @@ impl SceneViewport {
     pub fn prepared_frames(&self) -> u64 {
         self.prepared_frames
     }
+
+    /// CPU time spent preparing the last frame in milliseconds.
+    pub fn last_prepare_ms(&self) -> f64 {
+        self.last_prepare_ms
+    }
+
+    /// CPU time spent recording the last draw in milliseconds.
+    pub fn last_draw_ms(&self) -> f64 {
+        self.last_draw_ms
+    }
 }
 
 impl ViewportRenderer for SceneViewport {
@@ -88,6 +110,7 @@ impl ViewportRenderer for SceneViewport {
     ) {
         let scale = cx.scale.max(1);
         if self.dirty || self.prepared_scale != Some(scale) {
+            let started = Instant::now();
             self.renderer.prepare(
                 cx.device,
                 cx.queue,
@@ -96,19 +119,29 @@ impl ViewportRenderer for SceneViewport {
                 self.source.as_ref(),
                 scale,
             );
+            self.last_prepare_ms = started.elapsed().as_secs_f64() * 1000.0;
             self.dirty = false;
             self.prepared_scale = Some(scale);
             self.prepared_frames += 1;
+            self.needs_draw = true;
         }
-        self.renderer.draw(
-            cx.device,
-            cx.queue,
-            encoder,
-            TargetView {
-                view: target,
-                format: cx.format,
-                size: cx.size,
-            },
-        );
+        // An animating viewport is offered every display frame; its texture
+        // still holds the last scene when neither scene nor camera changed, so
+        // only redraw after a prepare.
+        if self.needs_draw {
+            let started = Instant::now();
+            self.renderer.draw(
+                cx.device,
+                cx.queue,
+                encoder,
+                TargetView {
+                    view: target,
+                    format: cx.format,
+                    size: cx.size,
+                },
+            );
+            self.last_draw_ms = started.elapsed().as_secs_f64() * 1000.0;
+            self.needs_draw = false;
+        }
     }
 }

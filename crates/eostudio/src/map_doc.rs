@@ -6,7 +6,7 @@
 //! cursor. Following a warp reuses (or opens) the destination document and
 //! centres it on the destination tile with a brief highlight.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -29,12 +29,12 @@ use eostudio_core::schema::{EntityLayerDef, Role, Schema};
 use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
-    EDITOR_MARKER_GFX, MapHooks, MapPreview, MapRenderOptions, PreviewEntityKind,
-    STACK_BADGE_THRESHOLD, preview_blend, spec_name, spec_style, stack_badge_ref, stack_offset,
-    tile_to_view, view_to_tile,
+    EDITOR_MARKER_GFX, MapHooks, MapPreview, MapRenderOptions, MapSceneCache, MapSpatialIndex,
+    PreviewEntityKind, STACK_BADGE_THRESHOLD, preview_blend, spec_name, spec_style,
+    stack_badge_ref, stack_offset, tile_to_view, view_to_tile,
 };
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite, map_scene,
+    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
     npc_frame_for, npc_sprites,
 };
 
@@ -154,6 +154,13 @@ struct SceneKey {
     paste_preview: Option<map_edit::clipboard::PastePreview>,
 }
 
+#[derive(Debug)]
+struct HoverDetail {
+    tile: Option<(i32, i32)>,
+    hint: String,
+    specials: String,
+}
+
 /// Widgets and state for one open map document.
 #[derive(Debug)]
 pub struct MapDocument {
@@ -208,6 +215,11 @@ pub struct MapDocument {
     last_specials_status: String,
     drag: Option<DragState>,
     last_build: Option<SceneKey>,
+    /// Cached map extents and entity/spatial indexes, rebuilt once when the
+    /// map changes instead of on every pan event.
+    scene_cache: MapSceneCache,
+    /// Cached `(tile, hover hint, status detail)` for the tile under the pointer.
+    hover_detail: Option<HoverDetail>,
     /// Number of actual scene rebuilds (tests and timing).
     pub build_count: u64,
     /// Duration of the last scene build in milliseconds.
@@ -374,6 +386,17 @@ impl MapDocument {
 
     fn reset_scene(&mut self) {
         self.last_build = None;
+    }
+
+    /// Whether a right/middle-button pan drag is in progress.
+    pub fn is_panning(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn invalidate_map_data(&mut self) {
+        self.last_build = None;
+        self.scene_cache.invalidate();
+        self.hover_detail = None;
     }
 
     fn scene_key(&self) -> SceneKey {
@@ -1004,8 +1027,7 @@ struct MapSceneHooks<'a> {
     project: &'a Project,
     map: &'a CoreMapDocument,
     schema: &'a Schema,
-    spawns_by_tile: HashMap<(i32, i32), Vec<usize>>,
-    items_by_tile: HashMap<(i32, i32), Vec<usize>>,
+    index: &'a MapSpatialIndex,
     clock: Clock,
     animate: bool,
     show_npcs: bool,
@@ -1022,6 +1044,7 @@ impl<'a> MapSceneHooks<'a> {
         project: &'a Project,
         map: &'a CoreMapDocument,
         schema: &'a Schema,
+        index: &'a MapSpatialIndex,
         clock: Clock,
         animate: bool,
         show_npcs: bool,
@@ -1030,28 +1053,11 @@ impl<'a> MapSceneHooks<'a> {
         source: &'a dyn BitmapSource,
         preview: Option<MapPreview>,
     ) -> Self {
-        let mut spawns_by_tile: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-        if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
-            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
-                if let Some(tile) = entity_coord(&layer.fields, record) {
-                    spawns_by_tile.entry(tile).or_default().push(index);
-                }
-            }
-        }
-        let mut items_by_tile: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-        if let Some(layer) = entity_layer_by_role(schema, "item_spawn") {
-            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
-                if let Some(tile) = entity_coord(&layer.fields, record) {
-                    items_by_tile.entry(tile).or_default().push(index);
-                }
-            }
-        }
         Self {
             project,
             map,
             schema,
-            spawns_by_tile,
-            items_by_tile,
+            index,
             clock,
             animate,
             show_npcs,
@@ -1065,12 +1071,12 @@ impl<'a> MapSceneHooks<'a> {
 
     fn visible_counts(&self, tile: (i32, i32)) -> (usize, usize) {
         let spawns = if self.show_npcs {
-            self.spawns_by_tile.get(&tile).map_or(0, Vec::len)
+            self.index.entity_count_at("npc_spawn", tile)
         } else {
             0
         };
         let items = if self.show_items {
-            self.items_by_tile.get(&tile).map_or(0, Vec::len)
+            self.index.entity_count_at("item_spawn", tile)
         } else {
             0
         };
@@ -1099,13 +1105,13 @@ impl<'a> MapSceneHooks<'a> {
 impl MapHooks for MapSceneHooks<'_> {
     fn ground_items(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
         if self.show_items
-            && let Some(indices) = self.items_by_tile.get(&tile)
+            && self.index.entity_count_at("item_spawn", tile) > 0
             && let Some(layer) = entity_layer_by_role(self.schema, "item_spawn")
         {
             let (spawn_count, item_count) = self.visible_counts(tile);
             let total = spawn_count + item_count;
             let records = entity_layer_records(self.map, &layer.key);
-            for (position, &index) in indices.iter().enumerate() {
+            for (position, index) in self.index.entity_indices_at("item_spawn", tile).enumerate() {
                 let Some(record) = records.get(index) else {
                     continue;
                 };
@@ -1154,13 +1160,13 @@ impl MapHooks for MapSceneHooks<'_> {
 
     fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
         if self.show_npcs
-            && let Some(indices) = self.spawns_by_tile.get(&tile)
+            && self.index.entity_count_at("npc_spawn", tile) > 0
             && let Some(layer) = entity_layer_by_role(self.schema, "npc_spawn")
         {
             let (spawn_count, item_count) = self.visible_counts(tile);
             let total = spawn_count + item_count;
             let records = entity_layer_records(self.map, &layer.key);
-            for (position, &index) in indices.iter().enumerate() {
+            for (position, index) in self.index.entity_indices_at("npc_spawn", tile).enumerate() {
                 let Some(record) = records.get(index) else {
                     continue;
                 };
@@ -1237,6 +1243,41 @@ pub(crate) fn build_scene_for_camera(
     camera: (f64, f64),
     zoom_percent: u16,
 ) -> (Scene, Camera) {
+    let mut cache = MapSceneCache::new();
+    build_scene_for_camera_cached(
+        map,
+        project,
+        source,
+        options,
+        clock,
+        animate,
+        show_npcs,
+        show_items,
+        highlight,
+        view_size,
+        camera,
+        zoom_percent,
+        &mut cache,
+    )
+}
+
+/// Builds one map scene around `camera` reusing a per-map spatial cache.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_scene_for_camera_cached(
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &dyn BitmapSource,
+    options: &MapRenderOptions,
+    clock: &Clock,
+    animate: bool,
+    show_npcs: bool,
+    show_items: bool,
+    highlight: Option<(i32, i32)>,
+    view_size: (i32, i32),
+    camera: (f64, f64),
+    zoom_percent: u16,
+    cache: &mut MapSceneCache,
+) -> (Scene, Camera) {
     let zoom = zoom_percent.max(1);
     let zoom_i64 = i64::from(zoom);
     let view_w = ((i64::from(view_size.0.max(1)) * 100 + zoom_i64 - 1) / zoom_i64) as i32;
@@ -1250,10 +1291,13 @@ pub(crate) fn build_scene_for_camera(
     let Some(schema) = project.map_schema() else {
         return (Scene::new(), Camera::at(camera.0, camera.1, zoom));
     };
+    cache.prepare(map, schema, source);
+    let index = cache.index();
     let mut hooks = MapSceneHooks::new(
         project,
         map,
         schema,
+        index,
         *clock,
         animate,
         show_npcs,
@@ -1262,7 +1306,9 @@ pub(crate) fn build_scene_for_camera(
         source,
         options.preview.clone(),
     );
-    let mut scene = map_scene(map, schema, view, clock, source, options, &mut hooks);
+    let mut scene = eostudio_render::map::map_scene_with_index(
+        map, schema, view, clock, source, options, &mut hooks, index,
+    );
     if let Some(tile) = highlight {
         let center = options
             .center
@@ -1384,7 +1430,7 @@ fn rebuild_scene(
     } else {
         map
     };
-    let (mut scene, camera) = build_scene_for_camera(
+    let (mut scene, camera) = build_scene_for_camera_cached(
         render_map,
         project,
         source,
@@ -1397,6 +1443,7 @@ fn rebuild_scene(
         doc.viewport_size,
         doc.camera,
         doc.zoom,
+        &mut doc.scene_cache,
     );
     if let Some(selection) = doc.edit.selection {
         map_edit::select::append_selection_overlay(
@@ -1496,9 +1543,12 @@ fn update_status(
         Some((x, y)) => format!("Tile ({x}, {y})"),
         None => "Tile: —".to_owned(),
     };
-    let specials = match doc.hover_tile {
-        Some(tile) => describe_tile(project, map, tile),
-        None => "—".to_owned(),
+    let specials = match &doc.hover_detail {
+        Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
+        _ => match doc.hover_tile {
+            Some(tile) => describe_tile(project, map, tile),
+            None => "—".to_owned(),
+        },
     };
     if doc.last_tile_status != tile_text {
         ui[doc.status].set_text(PANEL_TILE, tile_text.clone());
@@ -1517,16 +1567,43 @@ fn update_hover(
     project: &Project,
     source: &AppBitmapSource,
 ) {
+    update_hover_inner(ui, doc, map, project, source, false);
+}
+
+fn update_hover_inner(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    force_rebuild: bool,
+) {
     let tile = doc
         .last_pointer
         .map(|point| doc.stack_hit_tile(map, project, source, point));
     let tile_changed = doc.hover_tile != tile;
     doc.hover_tile = tile;
-    if tile_changed {
+    if tile_changed || force_rebuild {
         rebuild_scene(ui, doc, map, project, source);
     }
-    let hint = tile
-        .map(|tile| hover_text(project, map, tile))
+    if doc.hover_detail.as_ref().map(|detail| detail.tile) != Some(tile) {
+        let hint = tile
+            .map(|tile| hover_text(project, map, tile))
+            .unwrap_or_default();
+        let specials = match tile {
+            Some(tile) => describe_tile(project, map, tile),
+            None => "—".to_owned(),
+        };
+        doc.hover_detail = Some(HoverDetail {
+            tile,
+            hint,
+            specials,
+        });
+    }
+    let hint = doc
+        .hover_detail
+        .as_ref()
+        .map(|detail| detail.hint.clone())
         .unwrap_or_default();
     if hint != doc.last_hint {
         ui[doc.viewport].set_hint(hint.clone());
@@ -2188,6 +2265,8 @@ pub(crate) fn build_map_view_inner(
         last_specials_status: String::new(),
         drag: None,
         last_build: None,
+        scene_cache: MapSceneCache::new(),
+        hover_detail: None,
         build_count: 0,
         last_build_ms: 0.0,
         layer_entries,
@@ -2311,7 +2390,7 @@ pub fn refresh_after_edit(
     project: &Project,
     source: &AppBitmapSource,
 ) {
-    doc.last_build = None;
+    doc.invalidate_map_data();
     rebuild_scene(ui, doc, map, project, source);
     sync_controls(ui, doc);
     update_hover(ui, doc, map, project, source);
@@ -2355,7 +2434,7 @@ pub fn refresh_edit_state(
     thumbs: Option<&ThumbService>,
     force_palette: bool,
 ) {
-    doc.last_build = None;
+    doc.invalidate_map_data();
     palette::refresh(ui, doc, project, source, thumbs, force_palette);
     sync_controls(ui, doc);
     rebuild_scene(ui, doc, map, project, source);
@@ -2602,8 +2681,7 @@ fn scroll_by_screen(
     if camera != doc.camera {
         doc.camera = camera;
         doc.sync_center();
-        rebuild_scene(ui, doc, map, project, source);
-        update_hover(ui, doc, map, project, source);
+        update_hover_inner(ui, doc, map, project, source, true);
     }
 }
 
@@ -2646,6 +2724,7 @@ pub fn handle_mouse(
         }
         MouseKind::Move => {
             doc.last_pointer = Some(point);
+            let mut camera_changed = false;
             if let Some(drag) = doc.drag
                 && (event.buttons.middle || event.buttons.right)
             {
@@ -2655,10 +2734,10 @@ pub fn handle_mouse(
                 if camera != doc.camera {
                     doc.camera = camera;
                     doc.sync_center();
-                    rebuild_scene(ui, doc, map, project, source);
+                    camera_changed = true;
                 }
             }
-            update_hover(ui, doc, map, project, source);
+            update_hover_inner(ui, doc, map, project, source, camera_changed);
         }
         MouseKind::Enter => {
             doc.last_pointer = Some(point);
@@ -2813,6 +2892,7 @@ pub fn refresh(
     project: &Project,
     source: &AppBitmapSource,
 ) {
+    doc.invalidate_map_data();
     rebuild_scene(ui, doc, map, project, source);
     update_status(ui, doc, project, map);
     update_hover(ui, doc, map, project, source);

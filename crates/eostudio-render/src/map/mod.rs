@@ -384,15 +384,15 @@ pub trait MapHooks {
 
 struct SizeCache<'a> {
     source: &'a dyn BitmapSource,
-    sizes: HashMap<BitmapRef, Option<(u32, u32)>>,
+    sizes: &'a mut HashMap<BitmapRef, Option<(u32, u32)>>,
 }
 
 impl<'a> SizeCache<'a> {
-    fn new(source: &'a dyn BitmapSource) -> Self {
-        Self {
-            source,
-            sizes: HashMap::new(),
-        }
+    fn new(
+        source: &'a dyn BitmapSource,
+        sizes: &'a mut HashMap<BitmapRef, Option<(u32, u32)>>,
+    ) -> Self {
+        Self { source, sizes }
     }
 
     fn size(&mut self, r: BitmapRef) -> Option<(u32, u32)> {
@@ -437,6 +437,12 @@ impl Extents {
             min_y: self.min_y + dy,
             max_y: self.max_y + dy,
         }
+    }
+}
+
+impl Default for Extents {
+    fn default() -> Self {
+        Self::new(0, TILE_WIDTH, 0, TILE_HEIGHT)
     }
 }
 
@@ -507,6 +513,200 @@ fn layer_extents_stored(layer: &GraphicLayerDef, width: i32, height: i32) -> Ext
     } else {
         // Stored tile (x, y) is drawn while visiting cell (x, y - dy).
         box_.shift(32 * layer.cell_offset_y, -16 * layer.cell_offset_y)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct TileRecords {
+    rows: BTreeMap<i32, Vec<(i32, usize)>>,
+}
+
+impl TileRecords {
+    fn insert(&mut self, tile: (i32, i32), record_index: usize) {
+        self.rows
+            .entry(tile.1)
+            .or_default()
+            .push((tile.0, record_index));
+    }
+
+    fn sort(&mut self) {
+        for row in self.rows.values_mut() {
+            row.sort_unstable();
+        }
+    }
+
+    fn at(&self, tile: (i32, i32)) -> &[(i32, usize)] {
+        let Some(row) = self.rows.get(&tile.1) else {
+            return &[];
+        };
+        let start = row.partition_point(|&(x, _)| x < tile.0);
+        let len = row[start..]
+            .iter()
+            .take_while(|&&(x, _)| x == tile.0)
+            .count();
+        &row[start..start + len]
+    }
+
+    fn for_each_in(
+        &self,
+        x0: i32,
+        x1: i32,
+        y0: i32,
+        y1: i32,
+        mut visit: impl FnMut((i32, i32), usize),
+    ) {
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
+        for (&y, row) in self.rows.range(y0..=y1) {
+            let start = row.partition_point(|&(x, _)| x < x0);
+            for &(x, index) in &row[start..] {
+                if x > x1 {
+                    break;
+                }
+                visit((x, y), index);
+            }
+        }
+    }
+}
+
+/// A precomputed spatial index of one map's drawable overlay data. Building it
+/// scans the map once; each scene build then only visits tiles inside the view.
+#[derive(Debug, Clone, Default)]
+pub struct MapSpatialIndex {
+    prepared: bool,
+    extents: Extents,
+    warps: TileRecords,
+    signs: TileRecords,
+    spawns: TileRecords,
+    items: TileRecords,
+    item_marker_specs: TileRecords,
+}
+
+impl MapSpatialIndex {
+    fn role_records(&self, role: &str) -> &TileRecords {
+        match role {
+            "warp" => &self.warps,
+            "sign" => &self.signs,
+            "npc_spawn" => &self.spawns,
+            "item_spawn" => &self.items,
+            _ => &EMPTY_TILE_RECORDS,
+        }
+    }
+
+    /// Indices of `role`'s records at `tile`, in record order.
+    pub fn entity_indices_at(
+        &self,
+        role: &str,
+        tile: (i32, i32),
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.role_records(role)
+            .at(tile)
+            .iter()
+            .map(|&(_, index)| index)
+    }
+
+    /// Number of `role`'s records at `tile`.
+    pub fn entity_count_at(&self, role: &str, tile: (i32, i32)) -> usize {
+        self.role_records(role).at(tile).len()
+    }
+}
+
+static EMPTY_TILE_RECORDS: TileRecords = TileRecords {
+    rows: BTreeMap::new(),
+};
+
+/// Per-map scene-build cache: the spatial index (map extents and visible
+/// overlay queries). The map document keeps one and invalidates it when map
+/// data changes, so panning does not rescan the whole map on every mouse move.
+#[derive(Debug, Default)]
+pub struct MapSceneCache {
+    index: MapSpatialIndex,
+}
+
+impl MapSceneCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Clears the map-dependent index after a map edit.
+    pub fn invalidate(&mut self) {
+        self.index = MapSpatialIndex::default();
+    }
+
+    /// Rebuilds the index once for this map and schema. Repeated calls are
+    /// nearly free because an already prepared index is reused.
+    pub fn prepare(&mut self, map: &MapDocument, schema: &Schema, source: &dyn BitmapSource) {
+        if self.index.prepared {
+            return;
+        }
+        let mut bitmap_sizes = HashMap::new();
+        let extents = {
+            let mut sizes = SizeCache::new(source, &mut bitmap_sizes);
+            map_extents(map, schema, &mut sizes)
+        };
+        let mut warps = TileRecords::default();
+        if let Some(layer) = entity_layer_by_role(schema, "warp") {
+            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+                if let Some(tile) = entity_coord(&layer.fields, record) {
+                    warps.insert(tile, index);
+                }
+            }
+        }
+        let mut signs = TileRecords::default();
+        if let Some(layer) = entity_layer_by_role(schema, "sign") {
+            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+                if let Some(tile) = entity_coord(&layer.fields, record) {
+                    signs.insert(tile, index);
+                }
+            }
+        }
+        let mut spawns = TileRecords::default();
+        if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
+            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+                if let Some(tile) = entity_coord(&layer.fields, record) {
+                    spawns.insert(tile, index);
+                }
+            }
+        }
+        let mut items = TileRecords::default();
+        if let Some(layer) = entity_layer_by_role(schema, "item_spawn") {
+            for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+                if let Some(tile) = entity_coord(&layer.fields, record) {
+                    items.insert(tile, index);
+                }
+            }
+        }
+        warps.sort();
+        signs.sort();
+        spawns.sort();
+        items.sort();
+        let mut item_marker_specs = TileRecords::default();
+        if let Some((grid_def, grid)) = spec_grid(map, schema) {
+            for row in &grid.rows {
+                for tile in &row.tiles {
+                    let value = enum_value_i32(schema, &grid_def.enum_name, &tile.value);
+                    if spec_attr_str(schema, value, "marker") == Some("item_spawn") {
+                        item_marker_specs.insert((tile.x, row.y), 0);
+                    }
+                }
+            }
+        }
+        item_marker_specs.sort();
+        self.index = MapSpatialIndex {
+            prepared: true,
+            extents,
+            warps,
+            signs,
+            spawns,
+            items,
+            item_marker_specs,
+        };
+    }
+
+    /// The prepared spatial index.
+    pub fn index(&self) -> &MapSpatialIndex {
+        &self.index
     }
 }
 
@@ -587,15 +787,15 @@ impl VisibleGrid {
             if width == 0 || height == 0 {
                 continue;
             }
-            for row in &layer.rows {
-                if row.y < y0 || row.y > y1 {
-                    continue;
-                }
+            // Rows and tiles are stored in canonical y/x order (DESIGN.md D8).
+            let row_start = layer.rows.partition_point(|row| row.y < y0);
+            for row in layer.rows[row_start..].iter().take_while(|row| row.y <= y1) {
                 let gy = (row.y - y0) as usize;
-                for tile in &row.tiles {
-                    if tile.x < x0 || tile.x > x1 {
-                        continue;
-                    }
+                let tile_start = row.tiles.partition_point(|tile| tile.x < x0);
+                for tile in row.tiles[tile_start..]
+                    .iter()
+                    .take_while(|tile| tile.x <= x1)
+                {
                     let gx = (tile.x - x0) as usize;
                     layers[index][gy * width as usize + gx] = tile.graphic;
                 }
@@ -606,15 +806,14 @@ impl VisibleGrid {
             && height > 0
             && let Some((grid_def, grid)) = spec_grid(map, schema)
         {
-            for row in &grid.rows {
-                if row.y < y0 || row.y > y1 {
-                    continue;
-                }
+            let row_start = grid.rows.partition_point(|row| row.y < y0);
+            for row in grid.rows[row_start..].iter().take_while(|row| row.y <= y1) {
                 let gy = (row.y - y0) as usize;
-                for tile in &row.tiles {
-                    if tile.x < x0 || tile.x > x1 {
-                        continue;
-                    }
+                let tile_start = row.tiles.partition_point(|tile| tile.x < x0);
+                for tile in row.tiles[tile_start..]
+                    .iter()
+                    .take_while(|tile| tile.x <= x1)
+                {
                     let gx = (tile.x - x0) as usize;
                     specs[gy * width as usize + gx] =
                         enum_value_i32(schema, &grid_def.enum_name, &tile.value);
@@ -880,7 +1079,9 @@ fn push_preview_overlays(
 }
 
 /// Builds the ordered map scene for `view` (a rectangle in client view-space
-/// pixels).
+/// pixels). This wrapper builds a one-shot spatial index; callers that redraw
+/// repeatedly (the map editor's pan path) should keep a [`MapSceneCache`] and
+/// call [`map_scene_with_index`] instead.
 pub fn map_scene(
     map: &MapDocument,
     schema: &Schema,
@@ -889,6 +1090,33 @@ pub fn map_scene(
     source: &dyn BitmapSource,
     options: &MapRenderOptions,
     hooks: &mut dyn MapHooks,
+) -> Scene {
+    let mut cache = MapSceneCache::default();
+    cache.prepare(map, schema, source);
+    map_scene_with_index(
+        map,
+        schema,
+        view,
+        clock,
+        source,
+        options,
+        hooks,
+        cache.index(),
+    )
+}
+
+/// Builds the ordered map scene for `view` using a prebuilt [`MapSpatialIndex`]
+/// and reusable bitmap-size cache. Only the visible region is visited.
+#[allow(clippy::too_many_arguments)]
+pub fn map_scene_with_index(
+    map: &MapDocument,
+    schema: &Schema,
+    view: IRect,
+    clock: &Clock,
+    source: &dyn BitmapSource,
+    options: &MapRenderOptions,
+    hooks: &mut dyn MapHooks,
+    index: &MapSpatialIndex,
 ) -> Scene {
     let mut scene = Scene::new();
     if view.is_empty() {
@@ -907,8 +1135,9 @@ pub fn map_scene(
         .unwrap_or_else(|| default_view_center(schema, map));
     let (scroll_x, scroll_y) = view_scroll_offset(center);
     let map_origin = tile_to_view(center, (0, 0));
-    let mut sizes = SizeCache::new(source);
-    let extents = map_extents(map, schema, &mut sizes);
+    let mut bitmap_sizes = HashMap::new();
+    let mut sizes = SizeCache::new(source, &mut bitmap_sizes);
+    let extents = index.extents;
     let (candidate_x0, candidate_x1, candidate_y0, candidate_y1) =
         candidate_tile_bounds(view, map_origin, extents);
 
@@ -1203,7 +1432,17 @@ pub fn map_scene(
     hooks.post_map(&mut scene);
 
     if options.show_editor_overlays {
-        push_editor_overlays(&mut scene, map, schema, options, view, scroll_x, scroll_y);
+        push_editor_overlays(
+            &mut scene,
+            map,
+            schema,
+            options,
+            view,
+            scroll_x,
+            scroll_y,
+            index,
+            (candidate_x0, candidate_x1, candidate_y0, candidate_y1),
+        );
     }
     if options.show_specs {
         push_spec_overlay(&mut scene, schema, &grid, view, scroll_x, scroll_y);
@@ -1220,23 +1459,7 @@ pub fn map_scene(
     scene
 }
 
-fn entity_tiles(
-    map: &MapDocument,
-    schema: &Schema,
-    role: &str,
-) -> BTreeMap<(i32, i32), Vec<usize>> {
-    let Some(layer) = entity_layer_by_role(schema, role) else {
-        return BTreeMap::new();
-    };
-    let mut tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
-        if let Some(tile) = entity_coord(&layer.fields, record) {
-            tiles.entry(tile).or_default().push(index);
-        }
-    }
-    tiles
-}
-
+#[allow(clippy::too_many_arguments)]
 fn push_editor_overlays(
     scene: &mut Scene,
     map: &MapDocument,
@@ -1245,40 +1468,45 @@ fn push_editor_overlays(
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
+    index: &MapSpatialIndex,
+    bounds: (i32, i32, i32, i32),
 ) {
+    let (bx0, bx1, by0, by1) = bounds;
     type Marker = (i32, i32, EditorOverlayKind, (i32, i32), u32);
     let mut markers: Vec<Marker> = Vec::new();
-    let mut add_role_markers = |role: &str, kind: EditorOverlayKind| {
-        let Some(layer) = entity_layer_by_role(schema, role) else {
-            return;
-        };
-        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
-            if let Some((x, y)) = entity_coord(&layer.fields, record) {
-                markers.push((x, y, kind, (0, 0), index as u32));
-            }
-        }
-    };
-    add_role_markers("warp", EditorOverlayKind::Warp);
-    add_role_markers("sign", EditorOverlayKind::Sign);
-    let spawn_tiles = entity_tiles(map, schema, "npc_spawn");
-    let item_tiles = entity_tiles(map, schema, "item_spawn");
+    index
+        .warps
+        .for_each_in(bx0, bx1, by0, by1, |(x, y), record| {
+            markers.push((x, y, EditorOverlayKind::Warp, (0, 0), record as u32));
+        });
+    index
+        .signs
+        .for_each_in(bx0, bx1, by0, by1, |(x, y), record| {
+            markers.push((x, y, EditorOverlayKind::Sign, (0, 0), record as u32));
+        });
 
-    // One item marker per item-spawn tile or spec-marked tile.
+    let mut spawn_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    index
+        .spawns
+        .for_each_in(bx0, bx1, by0, by1, |tile, record| {
+            spawn_tiles.entry(tile).or_default().push(record);
+        });
+    let mut item_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    index.items.for_each_in(bx0, bx1, by0, by1, |tile, record| {
+        item_tiles.entry(tile).or_default().push(record);
+    });
+
+    // One item marker per visible item-spawn tile or spec-marked tile.
     let mut item_marker_tiles: HashSet<(i32, i32)> = item_tiles.keys().copied().collect();
-    if let Some((grid_def, grid)) = spec_grid(map, schema) {
-        for row in &grid.rows {
-            for tile in &row.tiles {
-                let value = enum_value_i32(schema, &grid_def.enum_name, &tile.value);
-                if spec_attr_str(schema, value, "marker") == Some("item_spawn") {
-                    item_marker_tiles.insert((tile.x, row.y));
-                }
-            }
-        }
-    }
+    index
+        .item_marker_specs
+        .for_each_in(bx0, bx1, by0, by1, |tile, _| {
+            item_marker_tiles.insert(tile);
+        });
     let mut item_marker_tiles: Vec<(i32, i32)> = item_marker_tiles.into_iter().collect();
     item_marker_tiles.sort_by_key(|&(x, y)| (y, x));
-    for (index, (x, y)) in item_marker_tiles.into_iter().enumerate() {
-        markers.push((x, y, EditorOverlayKind::Item, (0, 0), index as u32));
+    for (record_order, (x, y)) in item_marker_tiles.into_iter().enumerate() {
+        markers.push((x, y, EditorOverlayKind::Item, (0, 0), record_order as u32));
     }
     for ((x, y), indices) in &spawn_tiles {
         markers.push((

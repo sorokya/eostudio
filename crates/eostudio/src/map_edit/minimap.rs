@@ -7,6 +7,7 @@
 //! rectangle, and click/drag centres the map view. Redraws after edits are
 //! throttled with a short one-shot timer.
 
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use bevel::{
@@ -14,7 +15,10 @@ use bevel::{
     MouseKind, Panel, Point, Rect, TimerId, Ui,
 };
 use eostudio_core::keys::Key;
-use eostudio_core::map_model::{MapDocument, graphic_cell, map_height, map_width};
+use eostudio_core::map_model::{
+    MapDocument, entity_coord, entity_layer_by_role, entity_layer_records, map_height, map_width,
+    spec_grid,
+};
 use eostudio_core::schema::Schema;
 use eostudio_render::map::view_to_tile;
 
@@ -198,35 +202,74 @@ fn ground_key(schema: &Schema) -> Option<&str> {
         .map(|layer| layer.key.as_str())
 }
 
-fn tile_color(map: &MapDocument, schema: &Schema, tile: (i32, i32)) -> Option<Color> {
-    if map_doc::warp_at(map, schema, tile).is_some() {
-        return Some(Color::rgb(0x4a7cdc));
+struct MinimapTiles {
+    warps: HashSet<(i32, i32)>,
+    specs: HashSet<(i32, i32)>,
+    ground: HashMap<(i32, i32), i32>,
+}
+
+impl MinimapTiles {
+    fn build(map: &MapDocument, schema: &Schema) -> Self {
+        let mut warps = HashSet::new();
+        if let Some(layer) = entity_layer_by_role(schema, "warp") {
+            for record in entity_layer_records(map, &layer.key) {
+                if let Some(tile) = entity_coord(&layer.fields, record) {
+                    warps.insert(tile);
+                }
+            }
+        }
+        let mut specs = HashSet::new();
+        if let Some((_, grid)) = spec_grid(map, schema) {
+            for row in &grid.rows {
+                for tile in &row.tiles {
+                    specs.insert((tile.x, row.y));
+                }
+            }
+        }
+        let mut ground = HashMap::new();
+        if let Some(layer) = ground_key(schema).and_then(|key| map.graphic_layers.get(key)) {
+            for row in &layer.rows {
+                for tile in &row.tiles {
+                    ground.insert((tile.x, row.y), tile.graphic);
+                }
+            }
+        }
+        Self {
+            warps,
+            specs,
+            ground,
+        }
     }
-    if map_doc::spec_at(map, schema, tile).is_some() {
-        return Some(Color::rgb(0xc88a32));
+
+    fn color(&self, tile: (i32, i32)) -> Option<Color> {
+        if self.warps.contains(&tile) {
+            return Some(Color::rgb(0x4a7cdc));
+        }
+        if self.specs.contains(&tile) {
+            return Some(Color::rgb(0xc88a32));
+        }
+        let value = *self.ground.get(&tile)?;
+        if value <= 0 {
+            return None;
+        }
+        const PALETTE: [[u8; 3]; 8] = [
+            [0x3c, 0x6b, 0x3a],
+            [0x4a, 0x78, 0x42],
+            [0x5a, 0x6e, 0x46],
+            [0x60, 0x7c, 0x58],
+            [0x4c, 0x64, 0x54],
+            [0x6a, 0x76, 0x50],
+            [0x45, 0x5c, 0x6c],
+            [0x58, 0x52, 0x44],
+        ];
+        let index = (value.unsigned_abs() as usize) % PALETTE.len();
+        Some(Color::new(
+            PALETTE[index][0],
+            PALETTE[index][1],
+            PALETTE[index][2],
+            255,
+        ))
     }
-    let key = ground_key(schema)?;
-    let value = graphic_cell(map, key, tile.0, tile.1)?;
-    if value <= 0 {
-        return None;
-    }
-    const PALETTE: [[u8; 3]; 8] = [
-        [0x3c, 0x6b, 0x3a],
-        [0x4a, 0x78, 0x42],
-        [0x5a, 0x6e, 0x46],
-        [0x60, 0x7c, 0x58],
-        [0x4c, 0x64, 0x54],
-        [0x6a, 0x76, 0x50],
-        [0x45, 0x5c, 0x6c],
-        [0x58, 0x52, 0x44],
-    ];
-    let index = (value.unsigned_abs() as usize) % PALETTE.len();
-    Some(Color::new(
-        PALETTE[index][0],
-        PALETTE[index][1],
-        PALETTE[index][2],
-        255,
-    ))
 }
 
 /// Draws the minimap for one map view.
@@ -244,6 +287,7 @@ pub fn draw(
     let height = map_height(map, schema);
     let geometry = geometry(size, width, height);
     let map_cells = (width + 1, height + 1);
+    let tiles = MinimapTiles::build(map, schema);
     ui[dock.canvas].draw(|d| {
         d.fill_rect(
             Rect::new(0, 0, size.0.max(1), size.1.max(1)),
@@ -263,7 +307,7 @@ pub fn draw(
         while y <= height {
             let mut x = 0;
             while x <= width {
-                if let Some(color) = tile_color(map, schema, (x, y)) {
+                if let Some(color) = tiles.color((x, y)) {
                     let (left, top) = geometry.tile_origin((x, y));
                     let (right, bottom) = geometry
                         .tile_origin(((x + step).min(width + 1), (y + step).min(height + 1)));

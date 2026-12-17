@@ -1560,3 +1560,191 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
     assert_eq!(scene_sprites(&mut h), 1, "custom layer toggle restores it");
     save_app_screenshot(&mut h, "m7-a2-custom-layer.png");
 }
+
+/// Reproduces the user-visible Castle Maze pan path through the real app
+/// harness at 1920x1080 with the editor docks open: right-drag pan with many
+/// small pointer moves, then wheel zoom. Measures message handling and scene
+/// rebuilds (`PointerMove`), GPU prepare/upload and draw recording, and the
+/// full painted frame.
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_castle_maze_pan_1920() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_castle_maze_pan_1920: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_castle_maze_pan_1920: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-perf-castle-pan");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1920, 1080).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1920, 1080);
+    let _ = h.render();
+
+    let key = Key::new("castle_maze").expect("castle_maze key");
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.map_documents.contains_key(&key)),
+        "Castle Maze is in the vanilla test project"
+    );
+    let castle_name = {
+        let open = h.app().open.as_ref().expect("open project");
+        let schema = open.project.map_schema().expect("map schema");
+        map_name(&open.project.map_documents[&key], schema).to_owned()
+    };
+    let doc = m47_v1_open_map(&mut h, &key);
+    let _ = h.render();
+    // Keep every editor dock open, including the minimap, for the pan test.
+    if !h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.map.as_ref())
+        .is_some_and(|map| map.show_minimap)
+    {
+        h.send(Msg::View(ViewMsg::ToggleMapMinimap));
+    }
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+
+    let (viewport, rect) = {
+        let map = m47_v1_map_doc(&h, &doc).expect("Castle Maze map document");
+        assert!(map.show_minimap, "minimap dock shown for the pan test");
+        (
+            map.viewport,
+            h.widget_rect(map.viewport).expect("map viewport visible"),
+        )
+    };
+    assert!(
+        h.app().properties_dock.is_some(),
+        "Map Properties dock open"
+    );
+    assert!(h.app().entity_list_dock.is_some(), "Entity List dock open");
+    assert!(h.app().minimap_dock.is_some(), "Minimap dock open");
+    assert!(
+        rect.width >= 1000 && rect.height >= 700,
+        "1920x1080 with docks leaves a large viewport: {rect:?}"
+    );
+
+    let start = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pointer_move(start);
+    h.mouse_button(MouseButton::Right, true);
+
+    const WARMUP: usize = 4;
+    const MOVES: usize = 36;
+    let mut msg_ms = Vec::with_capacity(MOVES);
+    let mut build_ms = Vec::with_capacity(MOVES);
+    let mut prepare_ms = Vec::with_capacity(MOVES);
+    let mut draw_ms = Vec::with_capacity(MOVES);
+    let mut render_ms = Vec::with_capacity(MOVES);
+    let mut builds_before = 0u64;
+    let mut minimap_draws_before = 0u64;
+    for index in 0..(WARMUP + MOVES) {
+        let step = index as i32 + 1;
+        let point = Point::new(start.x + step * 3, start.y + step * 2);
+        let builds_prior = m47_v1_map_doc(&h, &doc).expect("map doc").build_count;
+        let started = Instant::now();
+        h.pointer_move(point);
+        let message_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let (build_count, last_build_ms) = {
+            let map = m47_v1_map_doc(&h, &doc).expect("map doc");
+            (map.build_count, map.last_build_ms)
+        };
+        let rebuilt = build_count != builds_prior;
+
+        let started = Instant::now();
+        let _ = h.render();
+        let painted_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let (prepare, draw) = {
+            let renderer = h.ui()[viewport].renderer();
+            (renderer.last_prepare_ms(), renderer.last_draw_ms())
+        };
+        if index < WARMUP {
+            continue;
+        }
+        if index == WARMUP {
+            builds_before = build_count;
+            minimap_draws_before = h
+                .app()
+                .minimap_dock
+                .as_ref()
+                .map_or(0, |dock| dock.draw_count);
+        }
+        msg_ms.push(message_ms);
+        build_ms.push(if rebuilt { last_build_ms } else { 0.0 });
+        prepare_ms.push(prepare);
+        draw_ms.push(draw);
+        render_ms.push(painted_ms);
+    }
+    let pan_builds = m47_v1_map_doc(&h, &doc).expect("map doc").build_count - builds_before;
+    let minimap_draws_during_pan = h
+        .app()
+        .minimap_dock
+        .as_ref()
+        .map_or(0, |dock| dock.draw_count)
+        - minimap_draws_before;
+    assert_eq!(
+        minimap_draws_during_pan, 0,
+        "no dock/minimap work during pan mouse moves"
+    );
+    assert!(pan_builds > 0, "pan moves rebuilt the visible scene");
+
+    let started = Instant::now();
+    h.mouse_button(MouseButton::Right, false);
+    let release_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let _ = h.render();
+
+    // Wheel zoom in and back out around the pointer.
+    let mut wheel_ms = Vec::new();
+    let mut wheel_render_ms = Vec::new();
+    for step in 0..8 {
+        let notches = if step % 2 == 0 { 1 } else { -1 };
+        let started = Instant::now();
+        h.wheel(start, notches);
+        let message_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        let _ = h.render();
+        let painted_ms = started.elapsed().as_secs_f64() * 1000.0;
+        wheel_ms.push(message_ms);
+        wheel_render_ms.push(painted_ms);
+    }
+
+    let avg = |values: &[f64]| values.iter().sum::<f64>() / values.len().max(1) as f64;
+    let median = |values: &[f64]| {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+    };
+    let msg_avg = avg(&msg_ms);
+    let scene_build_avg = avg(&build_ms);
+    let prepare_avg = avg(&prepare_ms);
+    let draw_avg = avg(&draw_ms);
+    let app_gpu_avg = msg_avg + prepare_avg + draw_avg;
+    let render_avg = avg(&render_ms);
+    let wheel_avg = avg(&wheel_ms);
+    let wheel_render_avg = avg(&wheel_render_ms);
+    eprintln!(
+        "perf Castle Maze `{castle_name}` pan 1920x1080 (viewport {}x{}): pointer_move {msg_avg:.3} ms (scene rebuild {scene_build_avg:.3} ms), GPU prepare {prepare_avg:.3} ms, GPU draw record {draw_avg:.3} ms, app+GPU event {app_gpu_avg:.3} ms; full headless frame paint+capture {render_avg:.3} ms (median {:.3} ms); release {release_ms:.3} ms; wheel zoom {wheel_avg:.3} ms + frame {wheel_render_avg:.3} ms; builds {pan_builds}/{MOVES} pan moves; minimap draws during pan {minimap_draws_during_pan}",
+        rect.width,
+        rect.height,
+        median(&render_ms),
+    );
+    perf_budget("castle maze pan event (app + GPU)", app_gpu_avg, 8.0, true);
+    perf_budget("castle maze pan pointer/scene", msg_avg, 8.0, true);
+    perf_budget("castle maze wheel/zoom event", wheel_avg, 8.0, true);
+}
