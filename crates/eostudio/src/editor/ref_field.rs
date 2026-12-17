@@ -27,7 +27,7 @@ use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
-use eostudio_core::schema::{FieldRef, Role};
+use eostudio_core::schema::{FieldLookup, FieldRef, Role};
 
 use crate::app::App;
 use crate::documents::{DocKey, Document};
@@ -63,7 +63,15 @@ impl RefPath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickerValueKind {
     Reference,
-    IntId { table: String },
+    IntId {
+        table: String,
+    },
+    /// A filtered table lookup written as a plain integer value (for example
+    /// a Key item's `spec1` key number). `apply_all` is set by map forms
+    /// where one picker edits every record of an entity stack (a chest key).
+    Lookup {
+        apply_all: bool,
+    },
 }
 
 /// A case-driven reference presentation override. `table` names the table to
@@ -738,6 +746,9 @@ fn truncate(text: &str, max_chars: usize) -> String {
 pub struct PickerEntry {
     /// `None` for the "(none)" row.
     pub key: Option<Key>,
+    /// The numeric value for a filtered lookup row (`None` on "(none)").
+    #[allow(dead_code)]
+    pub value: Option<i64>,
     pub icon_key: Option<ThumbKey>,
     /// The row's primary text.
     #[allow(dead_code)] // read by picker tests
@@ -810,6 +821,48 @@ impl RecordPicker {
             path,
             entries,
             value_kind,
+            formula_pick: None,
+        });
+    }
+
+    /// Opens the picker for a filtered table lookup, showing each matching
+    /// record with its real icon and writing the lookup value (for example an
+    /// item's `spec1` key number).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_lookup(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        project: &Project,
+        service: Option<&ThumbService>,
+        doc: DocKey,
+        path: FieldPath,
+        lookup: &FieldLookup,
+        current: Option<i64>,
+        anchor: Rect,
+        filter: Option<String>,
+        apply_all: bool,
+    ) {
+        let (entries, rows) = build_lookup_rows(project, lookup, service);
+        let selected = match current {
+            Some(value) if value != 0 => entries
+                .iter()
+                .position(|entry| entry.value == Some(value))
+                .or(Some(0)),
+            _ => Some(0),
+        };
+        ui[self.pick].set_rows(rows);
+        ui.open_pick_list(self.pick, anchor);
+        if let Some(index) = selected {
+            ui[self.pick].select(Some(index));
+        }
+        if let Some(filter) = filter {
+            ui[self.pick].set_filter(filter);
+        }
+        self.session = Some(PickerSession {
+            doc,
+            path,
+            entries,
+            value_kind: PickerValueKind::Lookup { apply_all },
             formula_pick: None,
         });
     }
@@ -920,6 +973,7 @@ fn build_picker_rows(
     let fallback = table_icon(table);
     let mut entries = vec![PickerEntry {
         key: None,
+        value: None,
         icon_key: None,
         label: "(none)".to_owned(),
         detail: None,
@@ -947,8 +1001,56 @@ fn build_picker_rows(
         rows.push(row);
         entries.push(PickerEntry {
             key: Some(record.key),
+            value: None,
             icon_key: record.icon_key,
             label: record.name,
+            detail,
+        });
+    }
+    (entries, rows)
+}
+
+fn build_lookup_rows(
+    project: &Project,
+    lookup: &FieldLookup,
+    service: Option<&ThumbService>,
+) -> (Vec<PickerEntry>, Vec<PickRow>) {
+    let fallback = table_icon(&lookup.table);
+    let mut entries = vec![PickerEntry {
+        key: None,
+        value: None,
+        icon_key: None,
+        label: "(none)".to_owned(),
+        detail: None,
+    }];
+    let mut rows = vec![PickRow::new("(none)")];
+    for choice in eostudio_core::map_model::lookup_entries(project, lookup) {
+        let icon_key = project
+            .tables
+            .get(&lookup.table)
+            .and_then(|records| records.get(&choice.key))
+            .and_then(|record| record_icon(project, &lookup.table, record))
+            .map(|mut key| {
+                key.size = ThumbSize::Small16;
+                key
+            });
+        let image = match (&icon_key, service) {
+            (Some(key), Some(service)) => service
+                .request(key.clone())
+                .unwrap_or_else(|| fallback.clone()),
+            _ => fallback.clone(),
+        };
+        let detail = Some(choice.key.as_str().to_owned());
+        let mut row = PickRow::new(choice.label.clone()).image(image);
+        if let Some(detail) = &detail {
+            row = row.detail(detail.clone());
+        }
+        rows.push(row);
+        entries.push(PickerEntry {
+            key: Some(choice.key),
+            value: Some(choice.value),
+            icon_key,
+            label: choice.label,
             detail,
         });
     }
@@ -1202,18 +1304,34 @@ impl App {
                         }
                         None => Value::Int(0),
                     },
+                    PickerValueKind::Lookup { .. } => Value::Int(entry.value.unwrap_or(0)),
                 };
                 if matches!(session.doc, DocKey::Map(_)) {
-                    crate::map_edit::apply_stamp_pick(
-                        self,
-                        ui,
-                        &session.doc,
-                        &session.path,
-                        match value {
-                            Value::Ref(reference) => reference,
-                            _ => RefValue::None,
-                        },
-                    );
+                    if let PickerValueKind::Lookup { apply_all } = &session.value_kind {
+                        let lookup_value = match value {
+                            Value::Int(number) if number != 0 => Some(number),
+                            _ => None,
+                        };
+                        crate::map_edit::apply_stamp_lookup(
+                            self,
+                            ui,
+                            &session.doc,
+                            &session.path,
+                            lookup_value,
+                            *apply_all,
+                        );
+                    } else {
+                        crate::map_edit::apply_stamp_pick(
+                            self,
+                            ui,
+                            &session.doc,
+                            &session.path,
+                            match value {
+                                Value::Ref(reference) => reference,
+                                _ => RefValue::None,
+                            },
+                        );
+                    }
                     return;
                 }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);

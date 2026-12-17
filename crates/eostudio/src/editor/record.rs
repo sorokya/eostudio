@@ -1344,7 +1344,7 @@ pub(crate) fn compact_range_bound(value: i64) -> String {
     format!("{trimmed}{suffix}")
 }
 
-fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Option<String> {
+pub(crate) fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Option<String> {
     match &field.ty {
         FieldType::Int { min, max } => {
             let (min, max) = bounds.unwrap_or((*min, *max));
@@ -1359,7 +1359,7 @@ fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Option<String
     }
 }
 
-fn field_range_hint(field: &Field, bounds: Option<(i64, i64)>) -> String {
+pub(crate) fn field_range_hint(field: &Field, bounds: Option<(i64, i64)>) -> String {
     match &field.ty {
         FieldType::Int { min, max } => {
             let (min, max) = bounds.unwrap_or((*min, *max));
