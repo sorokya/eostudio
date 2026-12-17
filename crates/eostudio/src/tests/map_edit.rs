@@ -2493,6 +2493,24 @@ fn fb2_tree_node_point(
     None
 }
 
+fn fb2_click_dock_tab(h: &mut Harness<App>, panel_id: &str) {
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host visible");
+    let tab = h.ui()[dock]
+        .tab_rect(panel_id)
+        .unwrap_or_else(|| panic!("dock tab {panel_id} visible"));
+    h.click(Point::new(
+        dock_rect.x + tab.x + tab.width / 2,
+        dock_rect.y + tab.y + tab.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].is_panel_active(panel_id),
+        Some(true),
+        "clicking a dock tab activates {panel_id}"
+    );
+}
+
 fn fb2_palette_help(h: &mut Harness<App>) -> (String, String) {
     let (title_handle, body_handle) = {
         let palette = h.app().palette_dock.as_ref().expect("palette dock");
@@ -2767,7 +2785,21 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
                 .contains_key(&format!("{}|{}", item_layer.key, key_field.name))
         });
         assert!(has_link);
-        save_app_screenshot(&mut h, "fb2-forms-chest.png");
+        save_app_screenshot(&mut h, "fb2-int-chest.png");
+        // The chest key link opens the picked key item's editor.
+        h.click_widget(key_link);
+        let _ = h.render();
+        let key_item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: picked_key.clone(),
+        };
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == key_item_doc && document.open),
+            "the chest key link opens the item editor"
+        );
     }
 
     // Back to the town map for NPC/warp/Entity List checks.
@@ -2910,7 +2942,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     h.focus_widget(respawn_spin);
     let _ = h.render();
     assert_eq!(ui_selected_row(&mut h, list), Some(1));
-    save_app_screenshot(&mut h, "fb2-forms-npc.png");
+    save_app_screenshot(&mut h, "fb2-int-npc.png");
 
     // Clicking between NPC/Item Spawns keeps the active-layer and stack-list
     // selection highlight visible.
@@ -3040,7 +3072,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     );
     w2_settle_thumbs(&mut h);
     let _ = h.render();
-    save_app_screenshot(&mut h, "fb2-forms-warp.png");
+    save_app_screenshot(&mut h, "fb2-int-warp.png");
 
     // ---- Entity List: real icons, selection preserved across a refresh ----
     let entity_rows = crate::map_edit::entity_list::collect_entities(
@@ -3070,12 +3102,13 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         .expect("row icon key");
     w2_settle_thumbs(&mut h);
     let _ = h.render();
-    let (tree, panel) = {
+    let (tree, host) = {
         let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
-        (dock.tree, dock.panel)
+        (dock.tree, h.app().dock)
     };
-    h.ui().activate_panel(panel);
-    let _ = h.render();
+    // Switch to the Entity List tab through the dock UI, as a user would after
+    // the warp layer change activated the palette tab.
+    fb2_click_dock_tab(&mut h, crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID);
     {
         let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
         assert!(
@@ -3100,6 +3133,11 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             dock.selected_key.as_deref(),
             Some(row_with_icon.key.as_str()),
             "clicking an Entity List row records its selection"
+        );
+        assert_eq!(
+            h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
+            Some(true),
+            "selecting an Entity List row keeps the Entity List tab visible"
         );
     }
     if let Some(stack_row) = entity_rows.iter().find(|row| !row.members.is_empty()) {
@@ -3134,7 +3172,17 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         }
     }
     let _ = h.render();
-    save_app_screenshot(&mut h, "fb2-forms-entity-list.png");
+    assert_eq!(
+        h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
+        Some(true),
+        "Entity List stays the visible tab while selecting and expanding rows"
+    );
+    save_app_screenshot(&mut h, "fb2-int-entity-list.png");
+
+    // The forms live in the palette tab, so bring that tab to the front through
+    // the dock UI before clicking a form's open-referenced-record link.
+    fb2_click_dock_tab(&mut h, crate::map_edit::palette::PALETTE_PANEL_ID);
+    let _ = h.render();
 
     // Key/reference links open the referenced record's editor.
     let wraith_doc = DocKey::Record {

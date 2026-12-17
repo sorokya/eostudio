@@ -4540,6 +4540,10 @@ impl App {
             && dock.map_key == *map_key
         {
             dock.selected_key = node_key;
+            // Selecting a row keeps the Entity List tab visible in the shared
+            // right-hand tab group, even if a preceding layer change showed the
+            // palette tab.
+            ui.activate_panel(dock.panel);
         }
         let Some(tile) = tile else {
             return;

@@ -1898,7 +1898,7 @@ pub(crate) fn build_map_view_inner(
                 .image(eostudio::icons::image(eostudio::icons::Icon::Overlays))
                 .toggle(true)
                 .checked(true)
-                .hint("Editor overlays: show warp, sign, item and NPC spawn markers")
+                .hint("Editor overlays: show warp and sign markers")
                 .bounds(132, 3, 24, 22)
                 .on_toggle({
                     let target = target.clone();
