@@ -519,6 +519,8 @@ fn build_graphic_palette(
     let canvas = ui.add(
         scroll,
         Canvas::new()
+            .focusable(true)
+            .accessible_name(def.label.clone())
             .bounds(0, 0, GRID_WIDTH, grid_canvas_height(rows.len()))
             .on_mouse({
                 let doc = doc_key.clone();
@@ -712,6 +714,8 @@ fn build_grid_palette(
     let canvas = ui.add(
         scroll,
         Canvas::new()
+            .focusable(true)
+            .accessible_name(def.label.clone())
             .bounds(0, 0, GRID_WIDTH, grid_canvas_height(rows.len()))
             .on_mouse({
                 let doc = doc_key.clone();
@@ -1132,6 +1136,7 @@ fn add_numeric_control(
         SpinEdit::new()
             .range(min_i32, max_i32)
             .value(number_i32)
+            .accessible_name(crate::editor::record::field_label(field))
             .hint(help.to_owned())
             .bounds(x, y, spin_width, 21)
             .on_change({
@@ -1725,6 +1730,7 @@ fn build_chest_form(
                 form,
                 Button::new("")
                     .image(crate::art::drop_arrow())
+                    .accessible_name(format!("Choose {}", item_title))
                     .hint("Choose an item")
                     .bounds(drop_x, y, drop_width, 21)
                     .on_click(Msg::Map(MapMsg::Edit {
@@ -1735,6 +1741,7 @@ fn build_chest_form(
             let remove = ui.add(
                 form,
                 Button::new("x")
+                    .accessible_name(format!("Remove {}", item_title))
                     .hint("Remove this item from the slot")
                     .enabled(stamp.records.len() > 1)
                     .bounds(remove_x, y + 1, 18, 19)
@@ -2147,6 +2154,7 @@ fn build_sign_form(
     let title_edit = ui.add(
         form,
         Edit::new(text.title)
+            .accessible_name("Title")
             .hint(title_help)
             .on_change({
                 let doc = doc_key.clone();
@@ -2173,6 +2181,7 @@ fn build_sign_form(
     let message_memo = ui.add(
         form,
         bevel::Memo::new(text.message)
+            .accessible_name("Message")
             .word_wrap(true)
             .scroll_bars(bevel::ScrollBars::Vertical)
             .hint(message_help)
@@ -2317,6 +2326,7 @@ fn build_stamp_field(
             form,
             CheckBox::new("")
                 .checked(checked)
+                .accessible_name(title.clone())
                 .hint(help.to_owned())
                 .bounds(x, y + 2, width, 17)
                 .on_change({
@@ -2393,6 +2403,7 @@ fn build_stamp_field(
                     None
                 };
                 let mut combo = ComboBox::new()
+                    .accessible_name(title.clone())
                     .style(ComboStyle::DropDownList)
                     .items(labels)
                     .hint(help.to_owned())
@@ -2450,6 +2461,7 @@ fn build_stamp_field(
             let edit = ui.add(
                 form,
                 Edit::new(text)
+                    .accessible_name(title.clone())
                     .hint(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
@@ -2482,6 +2494,7 @@ fn build_stamp_field(
                 form,
                 CheckBox::new("")
                     .checked(checked)
+                    .accessible_name(title.clone())
                     .hint(help.to_owned())
                     .bounds(x, y + 2, width, 17)
                     .on_change({
@@ -2528,6 +2541,7 @@ fn build_stamp_field(
             let selected = variants.iter().position(|label| *label == current);
             let commit_variants = variants.clone();
             let mut combo = ComboBox::new()
+                .accessible_name(title.clone())
                 .style(ComboStyle::DropDownList)
                 .items(labels)
                 .hint(help.to_owned())

@@ -309,6 +309,7 @@ fn tree_widget(
     tooltip_context: Arc<Mutex<TreeTooltipContext>>,
 ) -> TreeView<Msg> {
     TreeView::new()
+        .accessible_name("Project tree")
         .images(images)
         .show_lines(true)
         .show_buttons(true)
@@ -511,7 +512,6 @@ impl ProjectTreeState {
         context.tooltip(node)
     }
 
-    #[cfg(test)]
     pub(crate) fn filter_edit(&self) -> Handle<Edit<Msg>> {
         self.filter_edit
     }

@@ -236,7 +236,8 @@ pub fn build_gfx_document(
     let search = ui.add(
         toolbar,
         Edit::new("")
-            .placeholder("Filter")
+            .placeholder("Filter\u{2026}")
+            .accessible_name("Filter graphics")
             .hint("Filter by id or by a record using it")
             .bounds(6, 5, 190, 21)
             .on_change({
@@ -320,6 +321,7 @@ pub fn build_gfx_document(
     let list = ui.add(
         body,
         ListView::new()
+            .accessible_name("Graphics")
             .style(ListViewStyle::LargeIcon)
             .show_header(false)
             .images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
@@ -470,6 +472,7 @@ pub fn build_gfx_document(
     let action_combo = ui.add(
         detail,
         ComboBox::new()
+            .accessible_name("Action")
             .style(ComboStyle::DropDownList)
             .items(["Stand", "Walk", "Attack"])
             .selected(0)
@@ -509,6 +512,7 @@ pub fn build_gfx_document(
     let gender_combo = ui.add(
         detail,
         ComboBox::new()
+            .accessible_name("Gender")
             .style(ComboStyle::DropDownList)
             .items(["Female", "Male"])
             .selected(0)

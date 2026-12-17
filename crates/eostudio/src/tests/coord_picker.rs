@@ -234,7 +234,7 @@ fn m5_e_coordinate_picker_teleport_flow() {
     let _ = h.render();
     let pick_list = h.app().coord_picker.as_ref().expect("picker open").map_list;
     assert!(h.ui()[pick_list].is_open(), "map selector list opens");
-    assert_eq!(h.ui()[pick_list].placeholder_text(), "Filter items\u{2026}");
+    assert_eq!(h.ui()[pick_list].placeholder_text(), "Filter\u{2026}");
     h.send(Msg::CoordPicker(CoordPickerMsg::MapPicked(other_index)));
     let _ = h.render();
     let switched = h

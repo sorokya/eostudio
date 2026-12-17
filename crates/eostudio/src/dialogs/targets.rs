@@ -115,6 +115,7 @@ pub fn show_targets_dialog(
     let list = form.add_to(
         targets_group,
         ListView::new()
+            .accessible_name("Targets")
             .row_select(true)
             .show_header(true)
             .column(Column::new("Target").width(132))
@@ -151,6 +152,7 @@ pub fn show_targets_dialog(
     let name_edit = form.add_to(
         settings,
         Edit::new("")
+            .accessible_name("Name")
             .max_length(64)
             .bounds(66, 22, 176, 21)
             .on_change(|text| Msg::Work(WorkMsg::TargetsName(text))),
@@ -159,6 +161,7 @@ pub fn show_targets_dialog(
     let format_combo = form.add_to(
         settings,
         ComboBox::new()
+            .accessible_name("Format")
             .style(ComboStyle::DropDownList)
             .items(
                 FORMATS
@@ -173,6 +176,7 @@ pub fn show_targets_dialog(
     let version_combo = form.add_to(
         settings,
         ComboBox::new()
+            .accessible_name("Version")
             .style(ComboStyle::DropDownList)
             .items(TARGET_GAME_VERSIONS.iter().copied())
             .selected(0)
@@ -184,6 +188,7 @@ pub fn show_targets_dialog(
     let output_edit = form.add_to(
         settings,
         Edit::new("")
+            .accessible_name("Output folder")
             .bounds(84, 54, browse_x - 8 - 84, 21)
             .on_change(|text| Msg::Work(WorkMsg::TargetsOutput(text))),
     );
@@ -197,6 +202,7 @@ pub fn show_targets_dialog(
     let id_policy_combo = form.add_to(
         settings,
         ComboBox::new()
+            .accessible_name("File IDs")
             .style(ComboStyle::DropDownList)
             .items([
                 "Keep existing IDs (stable)",
@@ -213,6 +219,7 @@ pub fn show_targets_dialog(
     let server_schema_combo = form.add_to(
         settings,
         ComboBox::new()
+            .accessible_name("SQL migrations")
             .style(ComboStyle::DropDownList)
             .items(["(none)", "eo-verity", "EOSERV / etheos", "REOSERV"])
             .selected(0)

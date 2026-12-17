@@ -57,6 +57,7 @@ pub fn show_export_dialog(
     form.add(Label::new("&Format:").bounds(14, 54, 104, 14));
     let format_combo = form.add(
         ComboBox::new()
+            .accessible_name("Format")
             .style(ComboStyle::DropDownList)
             .items(ExportFormat::ALL.iter().map(|f| f.label()))
             .selected(format_index)
@@ -66,6 +67,7 @@ pub fn show_export_dialog(
     form.add(Label::new("&Output folder:").bounds(14, 86, 104, 14));
     let output_edit = form.add(
         Edit::new(initial_output)
+            .accessible_name("Output folder")
             .bounds(126, 82, width - 126 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::Work(WorkMsg::ExportOutput(text))),
     );
@@ -77,6 +79,7 @@ pub fn show_export_dialog(
     form.add(Label::new("File &IDs:").bounds(14, 118, 104, 14));
     let id_policy_combo = form.add(
         ComboBox::new()
+            .accessible_name("File IDs")
             .style(ComboStyle::DropDownList)
             .items([
                 "Keep existing IDs (stable)",

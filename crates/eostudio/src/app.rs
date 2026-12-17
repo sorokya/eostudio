@@ -595,6 +595,8 @@ impl App {
                         self.last_map_key = Some(map_key.clone());
                     }
                     self.focus_document(ui, &key);
+                } else {
+                    self.focus_panel_by_id(ui, &id);
                 }
                 self.refresh_commands(ui);
                 self.persist_layout(ui);
@@ -1141,8 +1143,55 @@ impl App {
         if self.open.is_some() || self.welcome_panel.is_some() {
             return;
         }
+        self.sync_shell_tab_stops(ui);
         let panel = welcome::show_welcome(ui, self.dock, &self.settings.recent_projects);
         self.welcome_panel = Some(panel);
+    }
+
+    /// Shell controls outside the active document are only Tab stops once a project is
+    /// open, so the Welcome page owns the keyboard on a blank workspace.
+    fn sync_shell_tab_stops(&self, ui: &mut Ui<Msg>) {
+        let has_project = self.open.is_some();
+        let filter = self.tree.filter_edit();
+        ui[filter].set_tab_stop(has_project);
+        ui[self.project_tree].set_tab_stop(has_project);
+        for button in [
+            self.problem_state.error_button,
+            self.problem_state.warning_button,
+            self.problem_state.info_button,
+            self.problem_state.collapse_button,
+        ] {
+            ui[button].set_tab_stop(has_project);
+        }
+        ui[self.problem_state.list].set_tab_stop(has_project);
+        if has_project {
+            // The project tree's filter is the first focusable shell control.
+            ui[self.project_tree].set_accessible_name("Project tree");
+        }
+    }
+
+    /// Focuses the first control of a dock panel selected by F6 or a tab click.
+    fn focus_panel_by_id(&mut self, ui: &mut Ui<Msg>, id: &str) {
+        let panel = match id {
+            dock::PROJECT_ID => Some(self.project_panel),
+            dock::PROBLEMS_ID => Some(self.problems_panel),
+            dock::OUTPUT_ID => Some(self.output_panel),
+            dock::FIND_ID => Some(self.find_panel),
+            dock::GIT_ID => Some(self.git_panel),
+            crate::map_edit::palette::PALETTE_PANEL_ID => {
+                self.palette_dock.as_ref().map(|dock| dock.panel)
+            }
+            crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID => {
+                self.entity_list_dock.as_ref().map(|dock| dock.panel)
+            }
+            crate::map_edit::properties::PROPERTIES_PANEL_ID => {
+                self.properties_dock.as_ref().map(|dock| dock.panel)
+            }
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            let _ = ui.focus_first_in(panel);
+        }
     }
 
     pub(crate) fn close_welcome(&mut self, ui: &mut Ui<Msg>) {
@@ -1367,6 +1416,7 @@ impl App {
         self.gfx_usage_cache = MapUsageCache::new();
         self.save_panel_columns(ui);
         self.open = Some(open);
+        self.sync_shell_tab_stops(ui);
         self.current_project_key = Some(project_key.clone());
         self.remembered_tabs = self.settings.tabs_for(&project_key);
         self.activate_palette_tab = false;
@@ -1545,6 +1595,7 @@ impl App {
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
+        self.sync_shell_tab_stops(ui);
         self.current_project_key = None;
         self.activate_palette_tab = false;
         self.bitmaps = None;

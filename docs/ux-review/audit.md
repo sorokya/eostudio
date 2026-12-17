@@ -129,3 +129,22 @@ The 35 steps per size are:
 - The tour test intentionally records focus traces and does not assert UX
   details, so it stays useful as a baseline while fixes land; add assertions as
   the defects above are fixed.
+
+## Outcomes — keyboard and focus fixes
+
+Keyboard/focus task completed 2026-12-17 on branch `ux-keys`, with generic support in bevel
+(`cd219bf`, `6efc4bb`, logged in `docs/bevel-gaps.md`).
+
+| Defect | Outcome |
+|---|---|
+| U1 | Fixed. Dock panes and documents are bevel focus scopes; the Welcome document focuses New Project… on open and owns Tab (New Project…, Open Project…, Import…, recent list, wrapping) while no project is open. The Project filter/tree and Problems controls are removed from the Tab order until a project opens (`App::sync_shell_tab_stops`). Regression test: `tests::keys::start_page_tab_order_reaches_actions_and_recent_projects`. |
+| U2 | Fixed. Dock panes are focus scopes with visual Tab order (laid-out top-to-bottom, then left-to-right) inside each pane; Tab no longer leaks from record/map/quest/graphics editors into the Project tree, Problems, or other docks. The record help collapse button sorts last visually, header/reference controls follow layout order, and F6/Shift+F6 cycles focus between the document area, Project tree, right map dock and bottom dock (focuses the active panel's first control; click/tab activation does the same). Regression tests: `tests::keys::record_editor_tab_order_and_accessible_names`, `tests::keys::f6_cycles_focus_between_panes_and_shift_f6_reverses`, `tests::keys::start_and_grid_tab_leave_the_widget_and_stay_in_the_document`. |
+| U3 | Fixed. Focusable `Canvas` and `Viewport` widgets now paint a dotted focus rectangle while focused; the RefField's focus shim therefore draws a visible focus box around the reference input (verified by `ux-keys-ref-field-focus.png`). Map viewport, quest state graph (now focusable), graphics grid and the map palette grids all show focus cues (`ux-keys-map-view-focus.png`, `ux-keys-quest-graph-focus.png`, `ux-keys-graphics-grid-focus.png`). Regression test: `tests::keys::focus_cues_show_on_ref_fields_viewports_and_graphics_grid`; bevel test `focused_canvas_draws_a_focus_rectangle`. |
+| U4 | Fixed. `Grid` and `PropertyGrid` no longer consume Tab; arrow keys move between cells/rows, Enter/F2 edit, and Tab/Shift+Tab move to the next/previous control in the focused pane. Toolbar buttons after the grid (for example Client strings Add/Insert/Remove/Up/Down and shop/skill grid buttons) are reachable with one Tab. Regression tests: `tests::keys::start_and_grid_tab_leave_the_widget_and_stay_in_the_document`; bevel tests `the_keyboard_moves_the_focused_cell`, `tab_leaves_the_grid_and_arrows_move_the_rows`. |
+| U19 | Fixed. Added bevel's `accessible_name` override (reported by the accessibility tree and harness) and set names from labels/context across record form combos, spins, edits, check boxes, reference focus shims/pickers and list grids; schema editor fields/detail controls/grids; client strings filter/grid; formulas list/expression/variables; graphics filter/list/action/gender; quest title/notes/tabs/source/graph; map viewport, palette/strip controls and Map Properties fields; shell Project tree/filter, Problems, Find, Git, Output; and the main dialogs (Open Project, Options, Build, New Project, Import/Export, Manage Targets). The audit tour focus trace now has no empty accessible names. Regression test: `tests::keys::record_editor_tab_order_and_accessible_names` and `tests::keys::start_and_grid_tab_leave_the_widget_and_stay_in_the_document`. |
+| Keyboard/focus audit summary | Fixed: Ctrl+Tab / Ctrl+Shift+Tab switch documents even from inside a record/quest/schema `PageControl` (`PageControl::ctrl_tab_pages(false)`, test `tests::keys::ctrl_tab_switches_documents_from_inside_a_page_control`); F6/Shift+F6 are shown in the F1 Help shortcut table and the empty-workspace shortcut list. |
+
+Follow-ups: the remaining audit items (U5–U18, U20–U35) are outside this task; in particular
+U21's stronger selection fill for the graphics-grid cell is untouched beyond showing the
+existing dotted focus ring. The map palette tile grids are focusable for F6/Tab and show a
+focus rectangle, but do not yet have arrow-key tile navigation.

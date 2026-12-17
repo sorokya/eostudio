@@ -761,7 +761,7 @@ fn open_purpose(
     );
     let map_list = form.add(
         PickList::new()
-            .placeholder("Filter items\u{2026}")
+            .placeholder("Filter\u{2026}")
             .visible_rows(10)
             .width(320)
             .on_pick(|index| Msg::CoordPicker(CoordPickerMsg::MapPicked(index)))

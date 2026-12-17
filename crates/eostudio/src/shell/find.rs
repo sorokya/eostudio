@@ -452,6 +452,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
         row,
         Edit::new("")
             .placeholder("Search the project")
+            .accessible_name("Find")
             .bounds(36, 4, 180, 22)
             .on_change(|text| Msg::Find(FindMsg::QueryChanged(text))),
     );
@@ -513,6 +514,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     let list = ui.add(
         body,
         ListView::new()
+            .accessible_name("Find results")
             .style(ListViewStyle::Report)
             .images(initial_images)
             .row_select(true)

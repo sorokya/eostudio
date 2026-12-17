@@ -2354,6 +2354,34 @@ fn build_scalar_cell_with_path(
         FieldType::Int { .. } | FieldType::List { .. } => {}
     }
 
+    // Give every input variant the field label as its accessible name.
+    if let Some(widget) = variants.int_spin {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(widget) = variants.int_edit {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(widget) = variants.str_edit {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(widget) = variants.bool_check {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(widget) = variants.checkbox {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(widget) = variants.enum_combo {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(widget) = variants.choice {
+        ui[widget].set_accessible_name(full_label.clone());
+    }
+    if let Some(field_widget) = &variants.reference {
+        ui[field_widget.focus].set_accessible_name(full_label.clone());
+        ui[field_widget.link].set_accessible_name(full_label.clone());
+        ui[field_widget.drop].set_accessible_name(format!("{full_label} picker"));
+    }
+
     let mut picker = None;
     if field_has_gfx_picker(field) {
         let gfx_file = field_graphic_file(field).map(str::to_owned);
@@ -2363,6 +2391,7 @@ fn build_scalar_cell_with_path(
             group,
             Button::new("")
                 .hint("Choose a graphic")
+                .accessible_name(full_label.clone())
                 .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
                     doc: doc_key.clone(),
                     path: source.current(),
@@ -2375,6 +2404,7 @@ fn build_scalar_cell_with_path(
             group,
             Button::new("\u{2026}")
                 .hint("Open this graphic in the Graphics Browser")
+                .accessible_name(format!("Browse {full_label}"))
                 .on_click(Msg::Editor(EditorMsg::BrowseGfx {
                     doc: doc_key.clone(),
                     path: path.clone(),
@@ -2462,6 +2492,8 @@ fn build_scalar_cell_with_path(
             y_bounds,
             active,
         );
+        ui[pick].set_accessible_name(format!("Pick {full_label} on map"));
+        ui[link].set_accessible_name(format!("Show {full_label} on map"));
         coord_pick = Some(pick);
         action_link = Some(link);
         coord_binding = Some(binding);
@@ -2811,6 +2843,7 @@ fn build_list_cell(
         FIELD_X,
         grid_height,
     );
+    ui[grid].set_accessible_name(field_label(field));
 
     let buttons = if fixed_len.is_none() {
         build_list_buttons(ui, group, doc_key, list_path, None)
@@ -2906,6 +2939,7 @@ fn build_list_cell(
                 20,
                 NESTED_GRID_HEIGHT,
             );
+            ui[grid].set_accessible_name(field_label(nested_field));
             let buttons = if nested_fixed.is_none() {
                 build_list_buttons(ui, group, doc_key, list_path, Some(&nested_field.name))
             } else {
@@ -3275,6 +3309,7 @@ fn build_master_detail_page(
         22,
         200,
     );
+    ui[grid].set_accessible_name(field_label(field));
     let list_buttons = if fixed_list_len(&field.ty).is_some() {
         Vec::new()
     } else {
@@ -3512,6 +3547,7 @@ pub fn build_record_editor(
     let help_toggle = ui.add(
         help_pane,
         Button::new("-")
+            .accessible_name("Toggle help")
             .hint("Collapse or expand help")
             .bounds(FALLBACK_WIDTH - 28, 2, 18, 16)
             .on_click(Msg::Editor(EditorMsg::ToggleHelp {
@@ -3554,18 +3590,24 @@ pub fn build_record_editor(
             .as_ref()
             .is_some_and(|schema| schema_uses_tabs(project, target, schema));
     let pages = if uses_tabs {
-        Some(ui.add(
-            root,
-            PageControl::new().align(Align::Client).on_change({
-                let doc = doc_key.clone();
-                move |index| {
-                    Msg::Editor(EditorMsg::TabSelected {
-                        doc: doc.clone(),
-                        index,
-                    })
-                }
-            }),
-        ))
+        Some(
+            ui.add(
+                root,
+                PageControl::new()
+                    .ctrl_tab_pages(false)
+                    .accessible_name("Record tabs")
+                    .align(Align::Client)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        move |index| {
+                            Msg::Editor(EditorMsg::TabSelected {
+                                doc: doc.clone(),
+                                index,
+                            })
+                        }
+                    }),
+            ),
+        )
     } else {
         None
     };
@@ -8207,7 +8249,7 @@ pub(crate) fn open_ref_list_modal(
     );
     let pick_list = form.add(
         PickList::new()
-            .placeholder("Filter items\u{2026}")
+            .placeholder("Filter\u{2026}")
             .visible_rows(10)
             .width(380)
             .on_pick({

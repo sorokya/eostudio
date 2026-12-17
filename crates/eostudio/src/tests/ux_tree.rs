@@ -147,7 +147,7 @@ fn review_shots(h: &mut Harness<App>, suffix: &str) {
     );
     assert_eq!(
         h.ui()[filter].placeholder_text(),
-        "Filter",
+        "Filter\u{2026}",
         "the empty filter box shows its cue banner"
     );
 
@@ -230,7 +230,7 @@ fn ux_tree_no_raw_ids_plain_captions_and_tooltips() {
     );
     assert_eq!(
         h.ui()[filter].placeholder_text(),
-        "Filter",
+        "Filter\u{2026}",
         "the project tree filter shows a cue banner inside the empty box"
     );
     assert!(
@@ -1484,7 +1484,7 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         return;
     };
     let tree_filter = h.app().tree.filter_edit();
-    assert_eq!(h.ui()[tree_filter].placeholder_text(), "Filter");
+    assert_eq!(h.ui()[tree_filter].placeholder_text(), "Filter\u{2026}");
     assert_eq!(
         h.ui()[tree_filter].hint_text(),
         "Filter records, maps and files"
@@ -1513,9 +1513,9 @@ fn ux_placeholder_all_search_and_filter_boxes() {
     let goto_pick = h.app().goto_state.pick;
     assert_eq!(h.ui()[goto_pick].placeholder_text(), "Search the project");
     let ref_pick = h.app().ref_ui.picker.pick_list();
-    assert_eq!(h.ui()[ref_pick].placeholder_text(), "Filter items\u{2026}");
+    assert_eq!(h.ui()[ref_pick].placeholder_text(), "Filter\u{2026}");
     let map_pick = h.app().map_pick;
-    assert_eq!(h.ui()[map_pick].placeholder_text(), "Filter items\u{2026}");
+    assert_eq!(h.ui()[map_pick].placeholder_text(), "Filter\u{2026}");
 
     // Graphics browser filter.
     let gfx_doc = m47_v1_open_gfx(&mut h, "gfx024");
@@ -1527,7 +1527,7 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         .and_then(|document| document.gfx.as_ref())
         .map(|gfx| gfx.search)
         .expect("graphics browser open");
-    assert_eq!(h.ui()[gfx_search].placeholder_text(), "Filter");
+    assert_eq!(h.ui()[gfx_search].placeholder_text(), "Filter\u{2026}");
     assert_eq!(
         h.ui()[gfx_search].hint_text(),
         "Filter by id or by a record using it"
@@ -1556,10 +1556,7 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         .and_then(|document| document.strings.as_ref())
         .map(|strings| strings.search)
         .expect("strings editor open");
-    assert_eq!(
-        h.ui()[strings_search].placeholder_text(),
-        "Filter items\u{2026}"
-    );
+    assert_eq!(h.ui()[strings_search].placeholder_text(), "Filter\u{2026}");
     assert_eq!(
         h.ui()[strings_search].hint_text(),
         "Filter by text or line number"
@@ -1576,10 +1573,7 @@ fn ux_placeholder_all_search_and_filter_boxes() {
         .as_ref()
         .map(|dock| dock.filter)
         .expect("Entity List dock created with the map");
-    assert_eq!(
-        h.ui()[entity_filter].placeholder_text(),
-        "Filter items\u{2026}"
-    );
+    assert_eq!(h.ui()[entity_filter].placeholder_text(), "Filter\u{2026}");
     assert_eq!(h.ui()[entity_filter].hint_text(), "Filter entities");
     assert_eq!(h.ui()[entity_filter].text(), "");
 }

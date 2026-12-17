@@ -68,6 +68,7 @@ pub fn show_open_project_dialog(
     );
     let edit = form.add(
         Edit::new(initial_path)
+            .accessible_name("Project folder or eostudio.toml")
             .hint(initial_path)
             .bounds(12, 30, 456, 21)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
@@ -94,6 +95,7 @@ pub fn show_open_project_dialog(
     };
     form.add(
         ListView::new()
+            .accessible_name("Recent projects")
             .row_select(!recent_projects.is_empty())
             .show_header(false)
             .column(bevel::Column::new("Project").width(520))

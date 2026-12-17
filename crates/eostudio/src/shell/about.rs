@@ -141,6 +141,7 @@ pub fn show_help_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
         ("Ctrl+W / Ctrl+F4", "Close the active document"),
         ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous document"),
+        ("F6 / Shift+F6", "Next / previous pane"),
     ];
     let mut y = 116;
     for (keys, description) in shortcuts {

@@ -647,6 +647,7 @@ pub fn build_help_document(
     let memo = ui.add(
         source_group,
         Memo::new(source_text)
+            .accessible_name("Help page source")
             .align(Align::Client)
             .word_wrap(false)
             .line_numbers(true)

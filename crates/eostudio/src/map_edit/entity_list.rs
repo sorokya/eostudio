@@ -143,7 +143,8 @@ pub fn build_dock(
     let filter = ui.add(
         body,
         Edit::new("")
-            .placeholder("Filter items\u{2026}")
+            .placeholder("Filter\u{2026}")
+            .accessible_name("Filter entities")
             .hint("Filter entities")
             .align(Align::Top)
             .bounds(0, 0, 0, 21)
@@ -157,6 +158,7 @@ pub fn build_dock(
     let tree = ui.add(
         body,
         TreeView::new()
+            .accessible_name("Entities")
             .align(Align::Client)
             .show_lines(true)
             .show_buttons(true)

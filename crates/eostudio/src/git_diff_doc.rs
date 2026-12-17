@@ -574,6 +574,7 @@ fn build_record_diff(
     let canvas = ui.add(
         root,
         Canvas::new()
+            .accessible_name("Record diff")
             .align(Align::Client)
             .focusable(true)
             .color(window_color)
@@ -1112,6 +1113,7 @@ fn build_map_diff(
     let viewport = ui.add(
         root,
         Viewport::new(SceneViewport::new(source.clone()))
+            .accessible_name("Map diff view")
             .align(Align::Client)
             .focusable(true)
             .animate(false)

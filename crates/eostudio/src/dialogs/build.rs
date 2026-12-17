@@ -98,6 +98,7 @@ pub fn show_build_dialog(
         .collect();
     let list = form.add(
         ListView::new()
+            .accessible_name("Build targets")
             .row_select(true)
             .show_header(true)
             .column(Column::new("Target").width(150))

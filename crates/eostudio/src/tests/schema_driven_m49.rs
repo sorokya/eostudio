@@ -1442,10 +1442,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
     }));
     let _ = h.render();
     assert!(h.ui()[modal.pick_list].is_open());
-    assert_eq!(
-        h.ui()[modal.pick_list].placeholder_text(),
-        "Filter items\u{2026}"
-    );
+    assert_eq!(h.ui()[modal.pick_list].placeholder_text(), "Filter\u{2026}");
     h.send(Msg::Editor(EditorMsg::RefListSlotPicked {
         doc: master_doc.clone(),
         index: 1,

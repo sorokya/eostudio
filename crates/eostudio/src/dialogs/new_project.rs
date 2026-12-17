@@ -62,6 +62,7 @@ pub fn show_new_project_dialog(
     form.add(Label::new("&Folder:").bounds(14, 52, 72, 14));
     let folder_edit = form.add(
         Edit::new(initial_folder)
+            .accessible_name("Folder")
             .hint(initial_folder)
             .bounds(90, 48, width - 90 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectFolder(text))),
@@ -76,12 +77,14 @@ pub fn show_new_project_dialog(
     form.add(Label::new("&Name:").bounds(14, 84, 72, 14));
     let name_edit = form.add(
         Edit::new("")
+            .accessible_name("Name")
             .bounds(90, 80, width - 90 - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectName(text))),
     );
     form.add(Label::new("&Preset:").bounds(14, 116, 72, 14));
     let preset_combo = form.add(
         ComboBox::new()
+            .accessible_name("Preset")
             .style(ComboStyle::DropDownList)
             .items(presets.iter().copied())
             .selected(preset_index)

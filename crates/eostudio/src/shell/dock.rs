@@ -75,7 +75,8 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let project_filter = form.add_to(
         project_body,
         Edit::new("")
-            .placeholder("Filter")
+            .placeholder("Filter\u{2026}")
+            .accessible_name("Filter records, maps and files")
             .hint("Filter records, maps and files")
             .align(Align::Top)
             .bounds(0, 0, 0, 21)
@@ -100,6 +101,7 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let problems_list = problems_widgets.list;
 
     let output = Memo::new("")
+        .accessible_name("Output")
         .read_only(true)
         .word_wrap(false)
         .scroll_bars(ScrollBars::Both);

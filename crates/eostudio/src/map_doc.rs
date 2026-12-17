@@ -2318,6 +2318,7 @@ pub(crate) fn build_map_view_inner(
     let viewport = ui.add(
         content,
         Viewport::new(SceneViewport::new(source.clone()))
+            .accessible_name("Map view")
             .align(Align::Client)
             .focusable(true)
             .animate(true)
@@ -3053,7 +3054,7 @@ pub fn refresh_hover(
 /// main form; double-clicking a tile with several spawns/items fills it.
 pub fn activation_picker() -> PickList<Msg> {
     PickList::new()
-        .placeholder("Filter items\u{2026}")
+        .placeholder("Filter\u{2026}")
         .visible_rows(8)
         .width(320)
         .on_pick(|row| Msg::Map(MapMsg::PickActivation(row)))
