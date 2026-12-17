@@ -813,10 +813,20 @@ fn display_name_for_key(project: &Project, table: &str, key: &Key) -> Option<Str
         return Some(map_display_name(key, map, schema));
     }
     if table == "quests" {
-        return project
+        if !project.quests.contains_key(key) {
+            return None;
+        }
+        if let Some(meta) = project.quest_meta.get(key) {
+            let title = meta.title.trim();
+            if !title.is_empty() {
+                return Some(title.to_owned());
+            }
+        }
+        let source_name = project
             .quests
-            .contains_key(key)
-            .then(|| key.as_str().to_owned());
+            .get(key)
+            .and_then(|source| crate::quest::quest_source_name(&source.text));
+        return Some(source_name.unwrap_or_else(|| crate::keys::plain_record_name("quests", key)));
     }
     let record = project.tables.get(table)?.get(key)?;
     let schema = project.schema(table)?;
@@ -828,11 +838,12 @@ fn display_name_for_key(project: &Project, table: &str, key: &Key) -> Option<Str
             Some(Value::Str(name)) if !name.trim().is_empty() => Some(name.clone()),
             _ => None,
         });
-    Some(name.unwrap_or_else(|| key.as_str().to_owned()))
+    Some(name.unwrap_or_else(|| crate::keys::plain_record_name(table, key)))
 }
 
 fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
-    display_name_for_key(project, table, key).unwrap_or_else(|| key.as_str().to_owned())
+    display_name_for_key(project, table, key)
+        .unwrap_or_else(|| crate::keys::plain_record_name(table, key))
 }
 
 fn map_display_name(key: &Key, map: &MapDocument, schema: &Schema) -> String {

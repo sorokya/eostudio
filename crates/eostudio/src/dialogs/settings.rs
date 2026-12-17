@@ -32,7 +32,15 @@ fn recent_items(recent: &[String]) -> Vec<ListItem> {
     } else {
         recent
             .iter()
-            .map(|path| ListItem::new(path.clone()))
+            .map(|path| {
+                let caption = crate::display::recent_project_caption_short(path);
+                let hint = if crate::display::project_folder_exists(path) {
+                    path.clone()
+                } else {
+                    format!("{path} \u{2014} not found")
+                };
+                ListItem::new(caption).hint(hint)
+            })
             .collect()
     }
 }

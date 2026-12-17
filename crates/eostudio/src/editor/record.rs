@@ -109,8 +109,8 @@ const REFERENCES_GAP: i32 = 12;
 const REFERENCES_HEADER_Y: i32 = 19;
 const REFERENCES_HEADER_PAD_BOTTOM: i32 = 8;
 const LINK_WIDTH: i32 = 86;
-const HEADER_FIELDS_Y: i32 = 36;
-const HEADER_FIELDS_Y_STACKED: i32 = 34;
+const HEADER_FIELDS_Y: i32 = 22;
+const HEADER_FIELDS_Y_STACKED: i32 = 22;
 const HEADER_PAD_BOTTOM: i32 = 12;
 const HEADER_PAD_BOTTOM_STACKED: i32 = 8;
 const FIELD_X: i32 = 8;
@@ -514,7 +514,6 @@ pub(crate) struct TabLayout {
 #[derive(Debug, Clone)]
 struct HeaderLayout {
     group: Handle<GroupBox>,
-    key_label: Handle<Label>,
     cells: Vec<ScalarCell>,
 }
 
@@ -730,15 +729,6 @@ impl RecordEditor {
             preview.layout_violations(ui, margin, &mut violations);
         }
         if let Some(group_rect) = ui.widget_rect(self.header_layout.group) {
-            audit_control(
-                ui,
-                group_rect,
-                margin,
-                "Record",
-                "key label",
-                self.header_layout.key_label,
-                &mut violations,
-            );
             for (index, cell) in self.header_layout.cells.iter().enumerate() {
                 audit_scalar_cell(
                     ui,
@@ -1287,27 +1277,11 @@ fn audit_list_cell(
 
 /// Humanises a schema field name: `min_amount` becomes `Min amount`.
 pub fn humanize_name(name: &str) -> String {
-    let mut out = String::new();
-    for (index, part) in name.split('_').filter(|part| !part.is_empty()).enumerate() {
-        if index > 0 {
-            out.push(' ');
-        }
-        let mut chars = part.chars();
-        if let Some(first) = chars.next() {
-            out.extend(first.to_uppercase());
-            out.push_str(chars.as_str());
-        }
-    }
-    if out.is_empty() { name.to_owned() } else { out }
+    crate::display::humanize_slug(name)
 }
 
 pub(crate) fn field_label(field: &Field) -> String {
-    field
-        .hints
-        .label
-        .clone()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| humanize_name(&field.name))
+    crate::display::field_label(field)
 }
 
 fn field_help(field: &Field) -> String {
@@ -2322,7 +2296,10 @@ fn build_scalar_cell_with_path(
                 .and_then(|schema| schema.enum_def(name))
                 .map(|definition| definition.values.keys().cloned().collect::<Vec<_>>())
                 .unwrap_or_default();
-            let (items, selected) = enum_items(&enum_variants, value);
+            let labels = schema
+                .map(|schema| crate::display::enum_display_labels(schema, name, &enum_variants))
+                .unwrap_or_else(|| enum_variants.clone());
+            let (items, selected) = enum_items(&labels, &enum_variants, value);
             let mut combo = ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(items)
@@ -2669,7 +2646,10 @@ fn build_list_grid(
                         .and_then(|schema| schema.enum_def(name))
                         .map(|definition| definition.values.keys().cloned().collect::<Vec<_>>())
                         .unwrap_or_default();
-                    grid_column.combo(variants)
+                    let labels = schema
+                        .map(|schema| crate::display::enum_display_labels(schema, name, &variants))
+                        .unwrap_or_else(|| variants.clone());
+                    grid_column.combo(labels)
                 }
                 FieldType::List { .. } | FieldType::Struct(_) => grid_column.read_only(),
             }
@@ -3007,14 +2987,21 @@ fn build_list_cell(
     }
 }
 
-fn enum_items(variants: &[String], value: Option<&Value>) -> (Vec<String>, Option<usize>) {
-    let mut items = variants.to_vec();
+fn enum_items(
+    labels: &[String],
+    variants: &[String],
+    value: Option<&Value>,
+) -> (Vec<String>, Option<usize>) {
+    let mut items = labels.to_vec();
     match value {
         Some(Value::Enum(variant)) => {
             if let Some(index) = variants.iter().position(|candidate| candidate == variant) {
                 (items, Some(index))
             } else {
-                items.push(format!("Unknown ({variant})"));
+                items.push(format!(
+                    "Unknown ({})",
+                    crate::display::humanize_slug(variant)
+                ));
                 let selected = items.len() - 1;
                 (items, Some(selected))
             }
@@ -3557,15 +3544,9 @@ pub fn build_record_editor(
     let identity = ui.add(
         header,
         GroupBox::new("Record")
+            .hint(format!("Key: {}", target.key))
             .anchors(Anchors::LEFT | Anchors::TOP)
             .bounds(0, 0, 200, 80),
-    );
-    let key_label = ui.add(
-        identity,
-        Label::new(format!("Key: {}", target.key))
-            .show_accel_char(false)
-            .text_color(ColorRole::GrayText)
-            .bounds(FIELD_X, 19, 200, 14),
     );
     let references = build_references_list(
         ui,
@@ -3661,7 +3642,6 @@ pub fn build_record_editor(
         preview_height: 0,
         header_layout: HeaderLayout {
             group: identity,
-            key_label,
             cells: Vec::new(),
         },
         tab_layouts: Vec::new(),
@@ -4465,10 +4445,8 @@ pub fn layout_editor_in(
     };
     let header = editor.header;
     let header_group = editor.header_layout.group;
-    let key_label = editor.header_layout.key_label;
     ui[header].set_bounds(0, 0, width, header_height);
     ui[header_group].set_bounds(identity_x, group_y, identity_w, group_height);
-    ui[key_label].set_bounds(FIELD_X, 19, (identity_w - 2 * FIELD_X).max(20), 14);
     if let Some(preview_host) = editor.preview_host {
         let host_height = if stacked { preview_h } else { header_height };
         ui[preview_host].set_bounds(0, 0, preview_w, host_height);
@@ -7444,13 +7422,16 @@ fn refresh_binding(
             schema_table,
             enum_name,
         } => {
-            let variants = project
-                .schema(schema_table)
+            let project_schema = project.schema(schema_table);
+            let variants = project_schema
                 .and_then(|schema| schema.enum_def(enum_name))
                 .map(|definition| definition.values.keys().cloned().collect::<Vec<_>>())
                 .unwrap_or_default();
+            let labels = project_schema
+                .map(|schema| crate::display::enum_display_labels(schema, enum_name, &variants))
+                .unwrap_or_else(|| variants.clone());
             let value = edit::value_at(project, target, path).ok();
-            let (items, selected) = enum_items(&variants, value.as_ref());
+            let (items, selected) = enum_items(&labels, &variants, value.as_ref());
             ui[*widget].set_items(items);
             ui[*widget].select(selected);
         }
@@ -7831,10 +7812,10 @@ fn grid_ref_cell(
                 {
                     (record_display_name(project, table, key), false)
                 } else {
-                    (format!("missing: {}", key.as_str()), true)
+                    ("missing reference".to_owned(), true)
                 }
             }
-            None => (format!("unresolved: {}", key.as_str()), true),
+            None => ("missing reference".to_owned(), true),
         },
         Value::Ref(RefValue::Dangling(id)) => (format!("dangling #{id}"), true),
         Value::Ref(RefValue::None) | Value::Int(0) => ("(none)".to_owned(), false),
@@ -7903,7 +7884,7 @@ fn nested_list_summary_text(
                 if record_exists(project, target_table, key) {
                     record_display_name(project, target_table, key)
                 } else {
-                    format!("missing: {}", key.as_str())
+                    "missing reference".to_owned()
                 }
             }
             Some(Value::Ref(RefValue::None)) | Some(Value::Int(0)) | None => continue,
@@ -8029,9 +8010,11 @@ pub(crate) fn format_grid_value(
                 .and_then(|schema| schema.enum_def(name))
                 .is_some_and(|definition| definition.value(variant).is_some());
             if known {
-                variant.clone()
+                schema
+                    .map(|schema| crate::display::enum_label(schema, name, variant))
+                    .unwrap_or_else(|| variant.clone())
             } else {
-                format!("Unknown ({variant})")
+                format!("Unknown ({})", crate::display::humanize_slug(variant))
             }
         }
         (FieldType::Enum { .. }, Value::Int(number)) => format!("Unknown ({number})"),
@@ -8058,15 +8041,15 @@ pub(crate) fn format_ref_value(
 ) -> (String, bool, bool) {
     match value {
         Value::Ref(RefValue::None) => ("(none)".to_owned(), false, false),
-        Value::Ref(RefValue::Dangling(id)) => (format!("dangling id {id}"), true, false),
+        Value::Ref(RefValue::Dangling(id)) => (format!("missing (id {id})"), true, false),
         Value::Ref(RefValue::Key(key)) => {
             let Some(table) = table else {
-                return (format!("unresolved: {key}"), true, false);
+                return ("missing reference".to_owned(), true, false);
             };
             if record_exists(project, table, key) {
                 (record_display_name(project, table, key), false, true)
             } else {
-                (format!("missing: {key}"), true, false)
+                ("missing reference".to_owned(), true, false)
             }
         }
         Value::Int(0) => ("(none)".to_owned(), false, false),
@@ -8087,36 +8070,7 @@ fn record_exists(project: &Project, table: &str, key: &Key) -> bool {
 }
 
 fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
-    match table {
-        "maps" => project
-            .map_documents
-            .get(key)
-            .and_then(|map| {
-                let schema = project.map_schema()?;
-                Some(eostudio_core::map_model::map_display_name(key, map, schema))
-            })
-            .unwrap_or_else(|| key.to_string()),
-        "quests" => project
-            .quests
-            .get(key)
-            .map(|_| key.to_string())
-            .unwrap_or_else(|| key.to_string()),
-        _ => {
-            let schema = project.schema(table);
-            let record = project
-                .tables
-                .get(table)
-                .and_then(|records| records.get(key));
-            if let (Some(schema), Some(record)) = (schema, record)
-                && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-                && let Some(Value::Str(name)) = record.get(&field.name)
-                && !name.is_empty()
-            {
-                return name.clone();
-            }
-            key.to_string()
-        }
-    }
+    crate::display::record_name(project, table, key)
 }
 
 fn ref_list_options(project: &Project, table: &str) -> Vec<RefListOption> {
@@ -8696,7 +8650,7 @@ mod tests {
             Some(&Value::Ref(RefValue::Key(key("ghost")))),
             None,
         );
-        assert_eq!(missing.text, "missing: ghost");
+        assert_eq!(missing.text, "missing reference");
         assert!(
             missing.error,
             "missing reference cells use the error colour"

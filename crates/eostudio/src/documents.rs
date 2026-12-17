@@ -149,26 +149,22 @@ impl Document {
 /// Resolves the tab title for a document from the open project, falling back to its key.
 pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
     match key {
-        DocKey::Record { table, key } => project
-            .map(|project| eostudio_core::edit::record_display_name(project, table, key))
-            .unwrap_or_else(|| eostudio_core::keys::plain_record_name(table, key)),
-        DocKey::Map(key) => project
-            .and_then(|project| {
-                let map = project.map_documents.get(key)?;
-                let schema = project.map_schema()?;
-                Some(eostudio_core::map_model::map_display_name(key, map, schema))
-            })
-            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key)),
-        DocKey::Quest(key) => project
-            .map(|project| crate::tooltips::quest_display_name(project, key))
-            .unwrap_or_else(|| key.to_string()),
+        DocKey::Record { table, key } => crate::display::record_name_opt(project, table, key),
+        DocKey::Map(key) => match project {
+            Some(project) => crate::display::map_name(project, key),
+            None => eostudio_core::keys::plain_map_name(key),
+        },
+        DocKey::Quest(key) => match project {
+            Some(project) => crate::display::quest_name(project, key),
+            None => eostudio_core::keys::plain_record_name("quests", key),
+        },
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
         DocKey::Text(file) => client_document_title(file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
-        DocKey::Schema(table) => format!("Schema: {table}"),
+        DocKey::Schema(table) => format!("Schema: {}", crate::display::table_title(table)),
         DocKey::GitDiff { path, .. } => format!(
             "Diff: {}",
             crate::git_diff_doc::path_display_name(project, path)
@@ -253,20 +249,7 @@ pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
 
 /// The tab title for a client data document key.
 pub fn client_document_title(file: &str) -> String {
-    if let Some(rest) = file.strip_prefix("strings/")
-        && let Some(stem) = rest.strip_suffix(".toml")
-    {
-        return match crate::strings_doc::edf_display_name(stem) {
-            Some(name) => name.to_owned(),
-            None => humanize_name(stem),
-        };
-    }
-    if let Some(rest) = file.strip_prefix("help/")
-        && let Some(stem) = rest.strip_suffix(".txt")
-    {
-        return format!("Help: {}", humanize_name(stem));
-    }
-    file.to_owned()
+    crate::display::client_file_title(file)
 }
 
 /// The document key for a project-root-relative client file path.
@@ -277,21 +260,6 @@ pub fn client_document_key(path: &str) -> Option<String> {
         return Some(rest.to_owned());
     }
     None
-}
-
-/// Humanise a file stem for display (`getting_started` -> `Getting started`).
-fn humanize_name(text: &str) -> String {
-    let words = text.replace(['_', '-'], " ");
-    let trimmed = words.trim();
-    let mut chars = trimmed.chars();
-    match chars.next() {
-        Some(first) => {
-            let mut out = first.to_uppercase().collect::<String>();
-            out.push_str(chars.as_str());
-            out
-        }
-        None => text.to_owned(),
-    }
 }
 
 /// The text shown by an A1 placeholder document.

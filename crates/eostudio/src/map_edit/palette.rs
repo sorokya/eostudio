@@ -677,11 +677,7 @@ fn build_grid_palette(
         let Ok(value) = i32::try_from(number) else {
             continue;
         };
-        let label = definition
-            .attr(variant, "label")
-            .and_then(|value| value.as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| variant.replace('_', " "));
+        let label = crate::display::enum_label(schema, &def.enum_name, variant);
         if let Some(image) =
             crate::gfx_preview::bitmap_thumbnail(source, spec_marker_ref(value), None, Some(32))
         {
@@ -886,8 +882,8 @@ fn layer_help_default(def: &EntityLayerDef) -> (String, String) {
                 .to_owned(),
         ),
         Some("door_key") => (
-            def.label.clone(),
-            "Key item needed to open a legacy door on this tile; choose (none) if it needs no key."
+            crate::display::entity_layer_label(def),
+            "Old-format door keys kept for compatibility; pick the key item needed on this tile."
                 .to_owned(),
         ),
         _ => (def.label.clone(), String::new()),
@@ -2126,7 +2122,7 @@ fn build_sign_form(
         ui,
         content,
         palette,
-        &def.label,
+        &crate::display::entity_layer_label(def),
         "Title and message appear in the sign window when a player clicks the sign.",
     );
     let scroll = ui.add(
@@ -2521,15 +2517,7 @@ fn build_stamp_field(
             let variants: Vec<String> = definition
                 .map(|definition| definition.values.keys().cloned().collect())
                 .unwrap_or_default();
-            let labels: Vec<String> = variants
-                .iter()
-                .map(|variant| {
-                    schema
-                        .enum_attr_str(name, variant, "label")
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| humanize(variant))
-                })
-                .collect();
+            let labels: Vec<String> = crate::display::enum_display_labels(schema, name, &variants);
             let current = match value {
                 Some(Value::Enum(label)) => label.clone(),
                 Some(Value::Int(number)) => definition

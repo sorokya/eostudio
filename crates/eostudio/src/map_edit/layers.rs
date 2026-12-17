@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use bevel::{Align, Bevel, Canvas, Handle, Panel, Ui};
 
-use eostudio_core::map_model::entity_layer_by_role;
+use eostudio_core::map_model::{
+    MapDocument as CoreMapDocument, entity_layer_by_role, entity_layer_records,
+};
 use eostudio_core::schema::Schema;
 
 use crate::documents::DocKey;
@@ -50,12 +52,12 @@ pub struct LayerEntry {
     pub role: Option<String>,
 }
 
-pub fn layer_entries(schema: &Schema) -> Vec<LayerEntry> {
-    let Some(map) = &schema.map else {
+pub fn layer_entries(schema: &Schema, map: Option<&CoreMapDocument>) -> Vec<LayerEntry> {
+    let Some(map_schema) = &schema.map else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for (index, layer) in map.graphic_layers.iter().enumerate() {
+    for (index, layer) in map_schema.graphic_layers.iter().enumerate() {
         out.push(LayerEntry {
             id: LayerId::Graphic(layer.key.clone()),
             label: layer.label.clone(),
@@ -64,7 +66,7 @@ pub fn layer_entries(schema: &Schema) -> Vec<LayerEntry> {
             role: None,
         });
     }
-    for (index, layer) in map.grid_layers.iter().enumerate() {
+    for (index, layer) in map_schema.grid_layers.iter().enumerate() {
         out.push(LayerEntry {
             id: LayerId::Grid(layer.key.clone()),
             label: layer.label.clone(),
@@ -73,10 +75,15 @@ pub fn layer_entries(schema: &Schema) -> Vec<LayerEntry> {
             role: layer.role.clone(),
         });
     }
-    for (index, layer) in map.entity_layers.iter().enumerate() {
+    for (index, layer) in map_schema.entity_layers.iter().enumerate() {
+        if layer.role.as_deref() == Some("door_key")
+            && map.is_none_or(|document| entity_layer_records(document, &layer.key).is_empty())
+        {
+            continue;
+        }
         out.push(LayerEntry {
             id: LayerId::Entity(layer.key.clone()),
-            label: layer.label.clone(),
+            label: crate::display::entity_layer_label(layer),
             kind: LayerKind::Entity,
             index,
             role: layer.role.clone(),
@@ -369,8 +376,13 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
 }
 
 /// Syncs visibility keys after the entity-layer definitions are known.
-pub fn ensure_state(doc: &mut MapDocument, schema: &Schema, view: &crate::map_doc::MapViewState) {
-    let entries = layer_entries(schema);
+pub fn ensure_state(
+    doc: &mut MapDocument,
+    schema: &Schema,
+    view: &crate::map_doc::MapViewState,
+    map: Option<&CoreMapDocument>,
+) {
+    let entries = layer_entries(schema, map);
     doc.layer_entries = entries.clone();
     let Some(map) = &schema.map else {
         return;

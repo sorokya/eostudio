@@ -27,87 +27,40 @@ use eostudio_render::effects::record_icon_bitmap;
 use crate::bitmap_source::AppBitmapSource;
 use crate::editor::record::format_value_with_unit;
 use crate::gfx_preview::{self, ImageSpec};
-use crate::map_doc::record_display_name as record_display_name_base;
 
-/// Display name of a record key, resolving quests from their source `questname` directive.
+/// Display name of a record key, resolving maps, quests, unnamed records and
+/// client-facing fallbacks through the shared display helper.
 pub fn display_name(project: &Project, table: &str, key: &Key) -> String {
-    if table == "quests" {
-        quest_display_name(project, key)
-    } else {
-        record_display_name_base(project, table, key)
-    }
+    crate::display::record_name(project, table, key)
 }
 
 /// Display name of a quest: its metadata title when set, else the source's
-/// `questname "..."` directive, falling back to the key when neither is present.
+/// `questname "..."` directive, falling back to a plain name.
 pub fn quest_display_name(project: &Project, key: &Key) -> String {
-    quest_name(project, key)
-        .unwrap_or_else(|| eostudio_core::keys::plain_record_name("quests", key))
+    crate::display::quest_name(project, key)
 }
 
-/// The quest's non-empty display name (metadata title first, then source `questname`).
-pub fn quest_name(project: &Project, key: &Key) -> Option<String> {
-    if let Some(meta) = project.quest_meta.get(key) {
-        let title = meta.title.trim();
-        if !title.is_empty() {
-            return Some(title.to_owned());
-        }
-    }
-    project
-        .quests
-        .get(key)
-        .and_then(|source| quest_name_from_source(&source.text))
-}
-
-/// Header form of a quest name: `Name (key)`, or just the key when no name is set.
+/// Header/tab form of a quest name. The raw key stays only in the tooltip.
 pub fn quest_header_name(project: &Project, key: &Key) -> String {
-    let name = quest_display_name(project, key);
-    if name == key.as_str() {
-        name
-    } else {
-        format!("{name} ({key})")
-    }
-}
-
-fn quest_name_from_source(text: &str) -> Option<String> {
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.len() < "questname".len()
-            || !trimmed[.."questname".len()].eq_ignore_ascii_case("questname")
-        {
-            continue;
-        }
-        let rest = trimmed["questname".len()..].trim_start();
-        let Some(quote) = rest.chars().next().filter(|ch| *ch == '"' || *ch == '\'') else {
-            continue;
-        };
-        let rest = &rest[quote.len_utf8()..];
-        if let Some(end) = rest.find(quote) {
-            let name = rest[..end].trim();
-            if !name.is_empty() {
-                return Some(name.to_owned());
-            }
-        }
-    }
-    None
+    quest_display_name(project, key)
 }
 
 /// Tooltip for a map tree node: name, size and entity counts.
 pub fn map_tooltip(project: &Project, key: &Key) -> String {
     let Some(map) = project.map_documents.get(key) else {
-        return key.as_str().to_owned();
+        return crate::display::map_name(project, key);
     };
     let Some(schema) = project.map_schema() else {
-        return key.as_str().to_owned();
+        return crate::display::map_name(project, key);
     };
-    let name = eostudio_core::map_model::map_display_name(key, map, schema);
+    let name = crate::display::map_name(project, key);
     let warps = eostudio_core::map_model::entity_records(map, schema, "warp").len();
     let npcs = eostudio_core::map_model::entity_records(map, schema, "npc_spawn").len();
     let items = eostudio_core::map_model::entity_records(map, schema, "item_spawn").len();
     let mut lines = vec![
         name,
         format!(
-            "Size: {} x {} tiles",
+            "Size: {} \u{00d7} {} tiles",
             eostudio_core::map_model::map_width(map, schema),
             eostudio_core::map_model::map_height(map, schema)
         ),
@@ -144,25 +97,16 @@ pub fn record_tooltip(
         .join("\n");
     }
     let Some(schema) = project.schema(table) else {
-        return eostudio_core::edit::record_display_name(project, table, key);
+        return crate::display::record_name(project, table, key);
     };
     let Some(record) = project
         .tables
         .get(table)
         .and_then(|records| records.get(key))
     else {
-        return eostudio_core::edit::record_display_name(project, table, key);
+        return crate::display::record_name(project, table, key);
     };
-    let name = schema
-        .fields
-        .iter()
-        .find(|field| field.role(&Role::Name))
-        .and_then(|field| record.get(&field.name))
-        .and_then(|value| match value {
-            Value::Str(text) if !text.trim().is_empty() => Some(text.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| eostudio_core::keys::plain_record_name(table, key));
+    let name = crate::display::record_name(project, table, key);
     let mut lines = vec![name];
     push_schema_field_lines(project, schema, record, &mut lines);
     let has_npc_type = schema.fields.iter().any(|field| field.role(&Role::NpcType));
@@ -238,16 +182,11 @@ fn presentation_label(field: &Field, presentation: &FieldPresentation) -> String
         .label
         .clone()
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+        .unwrap_or_else(|| crate::display::field_label(field))
 }
 
 fn field_label(field: &Field) -> String {
-    field
-        .hints
-        .label
-        .clone()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+    crate::display::field_label(field)
 }
 
 fn field_int(record: &Record, name: &str) -> Option<i64> {
@@ -325,9 +264,10 @@ fn push_field_lines(
             if number == Some(0) && !show_zero {
                 return;
             }
+            let label_text = crate::display::enum_label(schema, name, &variant);
             lines.push(format!(
                 "{label}: {}",
-                format_value_with_unit(&label, variant, unit)
+                format_value_with_unit(&label, label_text, unit)
             ));
         }
         (FieldType::Int { .. }, Value::Int(number)) => {

@@ -153,7 +153,7 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> Option<Stri
             Some(Value::Str(name)) if !name.trim().is_empty() => Some(name.clone()),
             _ => None,
         });
-    Some(name.unwrap_or_else(|| key.as_str().to_owned()))
+    Some(name.unwrap_or_else(|| crate::keys::plain_record_name(table, key)))
 }
 
 impl QuestEnv for ProjectQuestEnv<'_> {
@@ -224,6 +224,30 @@ impl QuestEnv for ProjectQuestEnv<'_> {
     fn catalog(&self) -> &Catalog {
         &self.project.quest_catalog
     }
+}
+
+/// The `questname "..."` title from a quest source, if present.
+pub fn quest_source_name(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.len() < "questname".len()
+            || !trimmed[.."questname".len()].eq_ignore_ascii_case("questname")
+        {
+            continue;
+        }
+        let rest = trimmed["questname".len()..].trim_start();
+        let Some(quote) = rest.chars().next().filter(|ch| *ch == '"' || *ch == '\'') else {
+            continue;
+        };
+        let rest = &rest[quote.len_utf8()..];
+        if let Some(end) = rest.find(quote) {
+            let name = rest[..end].trim();
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// One symbolic reference occurrence in a quest source.

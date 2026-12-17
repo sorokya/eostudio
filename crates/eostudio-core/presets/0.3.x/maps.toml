@@ -46,7 +46,7 @@ very_slow = 6
 static = 7
 
 [enum_attrs.NpcSpawnType.very_fast]
-label = "Very fast"
+label = "Very Fast"
 [enum_attrs.NpcSpawnType.fast]
 label = "Fast"
 [enum_attrs.NpcSpawnType.quick]
@@ -58,7 +58,7 @@ label = "Slow"
 [enum_attrs.NpcSpawnType.slower]
 label = "Slower"
 [enum_attrs.NpcSpawnType.very_slow]
-label = "Very slow"
+label = "Very Slow"
 [enum_attrs.NpcSpawnType.static]
 label = "Static"
 
@@ -119,19 +119,19 @@ hidden_spikes = 36
 chest = ["chest"]
 
 [enum_attrs.MusicControl.interrupt_if_different_play_once]
-label = "If diff, once"
+label = "If Different, Once"
 [enum_attrs.MusicControl.interrupt_play_once]
-label = "Interrupt, once"
+label = "Interrupt, Once"
 [enum_attrs.MusicControl.finish_play_once]
-label = "Finish, once"
+label = "Finish, Once"
 [enum_attrs.MusicControl.interrupt_if_different_play_repeat]
-label = "If diff, repeat"
+label = "If Different, Repeat"
 [enum_attrs.MusicControl.interrupt_play_repeat]
-label = "Interrupt, repeat"
+label = "Interrupt, Repeat"
 [enum_attrs.MusicControl.finish_play_repeat]
-label = "Finish, repeat"
+label = "Finish, Repeat"
 [enum_attrs.MusicControl.interrupt_play_nothing]
-label = "Stop music"
+label = "Stop Music"
 
 # Spec icons use the editor's synthetic tile-glyph library gfx000 at
 # resource 200 + stored spec value (crates/eostudio-render/src/map/mod.rs
@@ -463,7 +463,7 @@ min = 0
 max = 252
 default = 0
 label = "Relog X"
-help = "X tile used when a character relogs indoors." 
+help = "X tile where players reappear after reconnecting on this map."
 
 [[fields]]
 name = "relog_y"
@@ -472,7 +472,7 @@ min = 0
 max = 252
 default = 0
 label = "Relog Y"
-help = "Y tile used when a character relogs indoors."
+help = "Y tile where players reappear after reconnecting on this map."
 
 [[fields]]
 name = "reserved_header_byte"
@@ -739,7 +739,7 @@ max = 64008
 default = 0
 label = "Key"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Key item needed to open this legacy door; choose (none) if it needs no key."
+help = "Key item needed to open an old-format door; choose (none) if it needs no key."
 
 [[map.entity_layers]]
 key = "chests"

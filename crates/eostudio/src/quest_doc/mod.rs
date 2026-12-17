@@ -1760,7 +1760,7 @@ pub(crate) fn open_translation_report(app: &mut App, ui: &mut Ui<Msg>, key: &Key
             app.quest_translate_dialog = Some(dialog);
         }
         None => {
-            status::set_message(ui, app.status, format!("Quest not found: {key}"));
+            status::set_message(ui, app.status, "Quest not found".to_owned());
         }
     }
 }
@@ -2008,7 +2008,7 @@ impl App {
             .as_ref()
             .is_some_and(|open| open.project.quests.contains_key(key));
         if !exists {
-            status::set_message(ui, self.status, format!("Quest not found: {key}"));
+            status::set_message(ui, self.status, "Quest not found".to_owned());
             return;
         }
         let doc = DocKey::Quest(key.clone());

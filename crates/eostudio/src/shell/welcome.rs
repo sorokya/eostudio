@@ -1,7 +1,7 @@
 //! The Welcome start page (shown while no project is open) and the calm placeholder shown
 //! in the document area while a project is open but no document tab is.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bevel::{Bevel, Button, ColorRole, DockHost, DockPanel, Handle, Label, LinkLabel, Panel, Ui};
 use eostudio::icons::{self, Icon};
@@ -100,9 +100,8 @@ pub fn show_welcome(
         );
     } else {
         for path in recent_projects.iter().take(RECENT_LIMIT) {
-            let exists = project_folder_exists(path);
-            let name = recent_project_name(path);
-            let caption = recent_caption(&name, path, exists);
+            let exists = crate::display::project_folder_exists(path);
+            let caption = crate::display::recent_project_caption(path);
             if exists {
                 ui.add(
                     root,
@@ -214,55 +213,4 @@ pub fn show_empty_workspace(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>) -> Ha
         y += 21;
     }
     panel
-}
-
-fn project_folder_exists(path: &str) -> bool {
-    let path = Path::new(path);
-    if path.is_file() {
-        return path.file_name().is_some_and(|name| name == "eostudio.toml");
-    }
-    path.join(eostudio_core::project::MANIFEST_FILE).is_file()
-}
-
-fn recent_project_name(path: &str) -> String {
-    let path = Path::new(path);
-    let manifest_path = if path.is_file() {
-        path.to_path_buf()
-    } else {
-        path.join(eostudio_core::project::MANIFEST_FILE)
-    };
-    if let Ok(text) = std::fs::read_to_string(manifest_path)
-        && let Ok(value) = toml::from_str::<toml::Value>(&text)
-        && let Some(name) = value
-            .get("name")
-            .and_then(toml::Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-    {
-        return name.to_owned();
-    }
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
-fn recent_caption(name: &str, path: &str, exists: bool) -> String {
-    let shown_path = shortened_path(path, 64);
-    if exists {
-        format!("{name}  \u{2014}  {shown_path}")
-    } else {
-        format!("{name}  \u{2014}  {shown_path}  (missing)")
-    }
-}
-
-fn shortened_path(path: &str, max_chars: usize) -> String {
-    let count = path.chars().count();
-    if count <= max_chars {
-        return path.to_owned();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let tail: String = path.chars().skip(count - keep).collect();
-    format!("\u{2026}{tail}")
 }

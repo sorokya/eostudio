@@ -84,11 +84,11 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         "warp rows use plain text, never a missing arrow glyph"
     );
     assert!(
-        warp_row.caption.starts_with("Warp to ")
-            && warp_row.caption.chars().count() <= 40
-            && warp_row.detail().starts_with('(')
-            && warp_row.detail().contains(','),
-        "warp row caption is short with its source coordinate beside it: {:?} / {:?}",
+        warp_row.caption.starts_with('(')
+            && warp_row.caption.contains("Warp to ")
+            && warp_row.caption.chars().count() <= 44
+            && warp_row.detail().is_empty(),
+        "warp row caption leads with its source tile and names the destination: {:?} / {:?}",
         warp_row.caption,
         warp_row.detail()
     );
@@ -101,7 +101,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     assert!(
         expected_rows
             .iter()
-            .all(|row| row.caption.chars().count() <= 40),
+            .all(|row| row.caption.chars().count() <= 44),
         "Entity List captions stay short and scannable: {:?}",
         expected_rows
             .iter()
@@ -341,7 +341,10 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         assert_eq!(h.ui()[music_picker].selection(), Some(track_id as usize));
         assert_eq!(h.ui()[size_handles.0].get_value(), old_width);
         assert_eq!(h.ui()[size_handles.1].get_value(), old_height);
-        assert_eq!(h.ui()[size_handles.2].caption(), "No clipped entities");
+        assert!(
+            h.ui()[size_handles.2].caption().is_empty() || !h.ui()[size_handles.2].is_visible(),
+            "no warning when every entity is inside the map"
+        );
     }
     save_app_screenshot(&mut h, "m7-c-map-properties-music.png");
 
@@ -505,11 +508,15 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         };
         let caption = h.ui()[clipped_handle].caption().to_owned();
         if expected_clipped == 0 {
-            assert_eq!(caption, "No clipped entities");
+            assert!(
+                caption.is_empty() || !h.ui()[clipped_handle].is_visible(),
+                "no warning when every entity is inside the map: {caption:?}"
+            );
         } else {
             assert!(
-                caption.contains(&expected_clipped.to_string()),
-                "clipped notice shows {expected_clipped}: {caption}"
+                caption.contains(&expected_clipped.to_string())
+                    && caption.contains("outside the map"),
+                "outside-map warning shows {expected_clipped}: {caption}"
             );
         }
     }

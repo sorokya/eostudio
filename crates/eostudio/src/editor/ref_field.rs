@@ -27,7 +27,7 @@ use eostudio_core::edit::{self, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
-use eostudio_core::schema::{FieldLookup, FieldRef, Role};
+use eostudio_core::schema::{FieldLookup, FieldRef};
 
 use crate::app::App;
 use crate::documents::{DocKey, Document};
@@ -546,7 +546,7 @@ fn classify(
                         },
                         None => Display::Broken {
                             table,
-                            text: format!("missing id {number}"),
+                            text: format!("missing (id {number})"),
                         },
                     }
                 }
@@ -564,7 +564,7 @@ fn classify(
                 } else {
                     Display::Broken {
                         table,
-                        text: format!("missing: {}", key.as_str()),
+                        text: "missing reference".to_owned(),
                     }
                 }
             }
@@ -580,7 +580,7 @@ fn classify(
         Value::Ref(RefValue::None) | Value::Int(0) => Display::None { table: Some(table) },
         Value::Ref(RefValue::Dangling(id)) => Display::Broken {
             table,
-            text: format!("dangling id {id}"),
+            text: format!("missing (id {id})"),
         },
         Value::Ref(RefValue::Key(key)) => {
             if let Some((name, icon_key)) = record_name_and_icon(project, &table, &key) {
@@ -594,7 +594,7 @@ fn classify(
             } else {
                 Display::Broken {
                     table,
-                    text: format!("missing: {}", key.as_str()),
+                    text: "missing reference".to_owned(),
                 }
             }
         }
@@ -616,7 +616,7 @@ fn classify(
                         },
                         None => Display::Broken {
                             table,
-                            text: format!("id {number}"),
+                            text: format!("missing (id {number})"),
                         },
                     }
                 }
@@ -656,16 +656,12 @@ fn record_name_and_icon(
 ) -> Option<(String, Option<ThumbKey>)> {
     match table {
         "maps" => {
-            let map = project.map_documents.get(key)?;
-            let schema = project.map_schema()?;
-            Some((
-                eostudio_core::map_model::map_display_name(key, map, schema),
-                None,
-            ))
+            project.map_documents.get(key)?;
+            Some((crate::display::map_name(project, key), None))
         }
         "quests" => {
             project.quests.get(key)?;
-            Some((key.as_str().to_owned(), None))
+            Some((crate::display::quest_name(project, key), None))
         }
         _ => {
             let record = project.tables.get(table)?.get(key)?;
@@ -683,16 +679,9 @@ fn record_display_name(
     project: &Project,
     table: &str,
     key: &Key,
-    record: &eostudio_core::record::Record,
+    _record: &eostudio_core::record::Record,
 ) -> String {
-    if let Some(schema) = project.schema(table)
-        && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-        && let Some(Value::Str(name)) = record.get(&field.name)
-        && !name.trim().is_empty()
-    {
-        return name.clone();
-    }
-    key.as_str().to_owned()
+    crate::display::record_name(project, table, key)
 }
 
 fn update_icon(
@@ -1609,7 +1598,11 @@ impl App {
                     status::set_message(ui, self.status, "No reference set");
                 }
                 Value::Ref(RefValue::Dangling(id)) => {
-                    status::set_message(ui, self.status, format!("Dangling id {id}"));
+                    status::set_message(
+                        ui,
+                        self.status,
+                        format!("That record no longer exists (id {id})"),
+                    );
                 }
                 _ => status::set_message(ui, self.status, "No reference set"),
             },

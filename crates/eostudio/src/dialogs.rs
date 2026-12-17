@@ -90,7 +90,15 @@ pub fn show_open_project_dialog(
     } else {
         recent_projects
             .iter()
-            .map(|path| ListItem::new(path.clone()).hint(path))
+            .map(|path| {
+                let caption = crate::display::recent_project_caption_short(path);
+                let hint = if crate::display::project_folder_exists(path) {
+                    path.clone()
+                } else {
+                    format!("{path} \u{2014} not found")
+                };
+                ListItem::new(caption).hint(hint)
+            })
             .collect()
     };
     form.add(
@@ -337,26 +345,12 @@ pub const DEFAULT_MAP_HEIGHT: i32 = 49;
 
 fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
     match target {
-        DeleteTarget::Record { table, key } => {
-            eostudio_core::edit::record_display_name(project, table, key)
-        }
-        DeleteTarget::Map { key } => project
-            .map_documents
-            .get(key)
-            .and_then(|map| {
-                let schema = project.map_schema()?;
-                Some(eostudio_core::map_model::map_display_name(key, map, schema))
-            })
-            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key)),
-        DeleteTarget::Quest { key } => project
-            .quest_meta
-            .get(key)
-            .map(|meta| meta.title.trim())
-            .filter(|title| !title.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| crate::tooltips::quest_display_name(project, key)),
+        DeleteTarget::Record { table, key } => crate::display::record_name(project, table, key),
+        DeleteTarget::Map { key } => crate::display::map_name(project, key),
+        DeleteTarget::Quest { key } => crate::display::quest_name(project, key),
         DeleteTarget::HelpPage { file } => {
-            crate::help_doc::help_stem(file).unwrap_or(file).to_owned()
+            let stem = crate::help_doc::help_stem(file).unwrap_or(file);
+            crate::display::help_page_title(stem)
         }
     }
 }
@@ -1126,7 +1120,7 @@ impl GfxPreparedImage {
             && (original_width, original_height) != self.size
         {
             out.push(format!(
-                "Size differs from the original: {} x {} -> {} x {}.",
+                "Size differs from the original: {} × {} -> {} × {}.",
                 original_width, original_height, self.size.0, self.size.1
             ));
         }
@@ -1649,7 +1643,7 @@ pub fn refresh_gfx_replace_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxReplaceDialo
         "BI_BITFIELDS"
     };
     ui[dialog.info].set_caption(format!(
-        "New size: {} x {} · Depth: {}-bit {} (library common format)",
+        "New size: {} × {} · Depth: {}-bit {} (library common format)",
         dialog.prepared.size.0,
         dialog.prepared.size.1,
         dialog.prepared.format.bit_depth,

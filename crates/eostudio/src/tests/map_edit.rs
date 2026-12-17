@@ -131,9 +131,17 @@ fn m7_b1_layer_list_and_palette_follow_active_layer() {
     let project = h.app().open.as_ref().expect("open").project.clone();
     let schema = project.map_schema().expect("maps schema");
     let map_schema = schema.map.as_ref().expect("map schema");
+    let map_data = project.map_documents.get(&map_key).expect("map data");
     let expected_layers = map_schema.graphic_layers.len()
         + map_schema.grid_layers.len()
-        + map_schema.entity_layers.len();
+        + map_schema
+            .entity_layers
+            .iter()
+            .filter(|layer| {
+                layer.role.as_deref() != Some("door_key")
+                    || !map_model::entity_layer_records(map_data, &layer.key).is_empty()
+            })
+            .count();
     {
         let map = map_doc_at(&h, &doc);
         assert_eq!(map.layer_entries.len(), expected_layers);

@@ -1,0 +1,1035 @@
+//! Central user-facing display text.
+//!
+//! The UI shows names, labels and plain-language sentences, never raw record
+//! keys, numeric ids or internal schema/enum names (DESIGN.md §4.2, D30). This
+//! module is the single place that turns model data into that text: record,
+//! map, quest and client-file display names; field and enum labels; Problems
+//! categories, locations and messages; Find captions and tooltips; recent
+//! project captions; and build-target labels.
+
+use eostudio_core::keys::Key;
+use eostudio_core::project::{Project, ServerSchema};
+use eostudio_core::record::Value;
+use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Schema};
+use eostudio_core::search::{SearchLocation, SearchMatch};
+use eostudio_core::validate::{
+    BEHAVIOR_TARGET_MISSING, CHEST_OFF_MAP, COORD_OFF_MAP, DANGLING_REF, ENTITY_REQUIRES,
+    HELP_BROKEN_LINK, HELP_ENCODING, HELP_UNKNOWN_TAG, LEVEL_ABOVE_CAP, LIST_SIZE, Location,
+    MISSING_REF, ORPHAN_ATTACHED, Problem, SIGN_OFF_MAP, SPAWN_OFF_MAP, TILE_OFF_MAP,
+    UNKNOWN_ENUM_VALUE, UNREACHABLE_DROP, VALUE_OUT_OF_BOUNDS, VALUE_OUT_OF_RANGE, WARP_OFF_MAP,
+    WARP_TARGET_OFF_MAP,
+};
+
+// ---------------------------------------------------------------------------
+// Names
+// ---------------------------------------------------------------------------
+
+/// Display name of a map, falling back to `Unnamed map N` for an empty name.
+pub fn map_name(project: &Project, key: &Key) -> String {
+    project
+        .map_documents
+        .get(key)
+        .and_then(|map| {
+            let schema = project.map_schema()?;
+            Some(eostudio_core::map_model::map_display_name(key, map, schema))
+        })
+        .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key))
+}
+
+/// Display name of a quest: metadata title, then source `questname`, then a
+/// plain fallback name.
+pub fn quest_name(project: &Project, key: &Key) -> String {
+    if let Some(meta) = project.quest_meta.get(key) {
+        let title = meta.title.trim();
+        if !title.is_empty() {
+            return title.to_owned();
+        }
+    }
+    if let Some(source) = project.quests.get(key)
+        && let Some(name) = quest_name_from_source(&source.text)
+    {
+        return name;
+    }
+    eostudio_core::keys::plain_record_name("quests", key)
+}
+
+fn quest_name_from_source(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.len() < "questname".len()
+            || !trimmed[.."questname".len()].eq_ignore_ascii_case("questname")
+        {
+            continue;
+        }
+        let rest = trimmed["questname".len()..].trim_start();
+        let Some(quote) = rest.chars().next().filter(|ch| *ch == '"' || *ch == '\'') else {
+            continue;
+        };
+        let rest = &rest[quote.len_utf8()..];
+        if let Some(end) = rest.find(quote) {
+            let name = rest[..end].trim();
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Display name of a record. Maps and quests resolve their special models;
+/// other tables use their schema name field, then a plain fallback (never the
+/// raw auto key).
+pub fn record_name(project: &Project, table: &str, key: &Key) -> String {
+    match table {
+        "maps" => map_name(project, key),
+        "quests" => quest_name(project, key),
+        _ => eostudio_core::edit::record_display_name(project, table, key),
+    }
+}
+
+/// Display name when a project is available, otherwise a plain fallback from
+/// the table/key (still never the raw key when it looks automatic).
+pub fn record_name_opt(project: Option<&Project>, table: &str, key: &Key) -> String {
+    match project {
+        Some(project) => record_name(project, table, key),
+        None => match table {
+            "maps" => eostudio_core::keys::plain_map_name(key),
+            _ => eostudio_core::keys::plain_record_name(table, key),
+        },
+    }
+}
+
+/// Plain humanised text for a key-like slug (`getting_started` -> `Getting
+/// started`, `wooden_sword` -> `Wooden sword`).
+pub fn humanize_slug(text: &str) -> String {
+    let words = text.replace(['_', '-'], " ");
+    let trimmed = words.trim();
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().collect::<String>();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => text.to_owned(),
+    }
+}
+
+/// Display name of an EDF string table from its file stem.
+pub fn edf_title(stem: &str) -> String {
+    match crate::strings_doc::edf_display_name(stem) {
+        Some(name) => name.to_owned(),
+        None => humanize_slug(stem),
+    }
+}
+
+/// Display name of an EHF help page from its file stem.
+pub fn help_page_title(stem: &str) -> String {
+    humanize_slug(stem)
+}
+
+/// Display name of a client data file (`strings/...` or `help/...`).
+pub fn client_file_title(file: &str) -> String {
+    if let Some(rest) = file.strip_prefix("strings/")
+        && let Some(stem) = rest.strip_suffix(".toml")
+    {
+        return edf_title(stem);
+    }
+    if let Some(rest) = file.strip_prefix("help/")
+        && let Some(stem) = rest.strip_suffix(".txt")
+    {
+        return help_page_title(stem);
+    }
+    if let Some(stem) = file.strip_suffix(".toml") {
+        return humanize_slug(stem.rsplit('/').next().unwrap_or(stem));
+    }
+    if let Some(stem) = file.strip_suffix(".txt") {
+        return humanize_slug(stem.rsplit('/').next().unwrap_or(stem));
+    }
+    humanize_slug(file.rsplit('/').next().unwrap_or(file))
+}
+
+/// Title of a project-relative path for history/diff panels.
+pub fn repo_path_title(project: Option<&Project>, path: &str) -> String {
+    let mapping = eostudio_git::map_path(path);
+    if let Some(project) = project {
+        match mapping.kind {
+            eostudio_git::PathKind::Record => {
+                if let (Some(table), Some(key)) = (mapping.table.as_deref(), mapping.record_key()) {
+                    return record_name_opt(Some(project), table, &key);
+                }
+            }
+            eostudio_git::PathKind::Map => {
+                if let Some(key) = mapping.record_key() {
+                    return map_name(project, &key);
+                }
+            }
+            eostudio_git::PathKind::Quest | eostudio_git::PathKind::QuestMeta => {
+                if let Some(key) = mapping.record_key() {
+                    return quest_name(project, &key);
+                }
+            }
+            eostudio_git::PathKind::Client => {
+                if let Some(relative) = mapping.key.as_deref() {
+                    return client_file_title(relative);
+                }
+            }
+            eostudio_git::PathKind::Schema => {
+                if let Some(table) = mapping.table.as_deref() {
+                    return format!("{} schema", table_title(table));
+                }
+            }
+            eostudio_git::PathKind::Manifest => {
+                return project.manifest.name.clone();
+            }
+            eostudio_git::PathKind::Graphics | eostudio_git::PathKind::Passthrough => {
+                if let Some(key) = mapping.key.as_deref() {
+                    return key.to_owned();
+                }
+            }
+            eostudio_git::PathKind::Lock
+            | eostudio_git::PathKind::Formulas
+            | eostudio_git::PathKind::Other => {}
+        }
+    }
+    match mapping.kind {
+        eostudio_git::PathKind::Record => {
+            if let (Some(table), Some(key)) = (mapping.table.as_deref(), mapping.record_key()) {
+                return eostudio_core::keys::plain_record_name(table, &key);
+            }
+        }
+        eostudio_git::PathKind::Map => {
+            if let Some(key) = mapping.record_key() {
+                return eostudio_core::keys::plain_map_name(&key);
+            }
+        }
+        eostudio_git::PathKind::Quest | eostudio_git::PathKind::QuestMeta => {
+            if let Some(key) = mapping.record_key() {
+                return eostudio_core::keys::plain_record_name("quests", &key);
+            }
+        }
+        eostudio_git::PathKind::Client => {
+            if let Some(relative) = mapping.key.as_deref() {
+                return client_file_title(relative);
+            }
+        }
+        eostudio_git::PathKind::Schema => {
+            if let Some(table) = mapping.table.as_deref() {
+                return format!("{} schema", table_title(table));
+            }
+        }
+        _ => {}
+    }
+    mapping.key.unwrap_or(mapping.path)
+}
+
+/// Title-case a label (`normal` -> `Normal`, `If diff, once` -> `If Diff, Once`),
+/// preserving all-uppercase acronyms such as `HP` and `NPC`, and turning
+/// `Size2x3` into `2 × 3`.
+pub fn title_case_label(text: &str) -> String {
+    if let Some(size) = size_label(text) {
+        return size;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0usize;
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0usize;
+    while index <= chars.len() {
+        let boundary = index == chars.len()
+            || !chars[index].is_alphanumeric()
+            || !chars[start..index].is_empty()
+                && !chars[start..index].iter().all(|c| c.is_alphanumeric());
+        if boundary {
+            if start < index {
+                let word: String = chars[start..index].iter().collect();
+                let is_acronym = word.chars().count() > 1
+                    && word.chars().all(|c| !c.is_alphabetic() || c.is_uppercase());
+                if is_acronym {
+                    out.push_str(&word);
+                } else {
+                    let mut word_chars = word.chars();
+                    if let Some(first) = word_chars.next() {
+                        out.extend(first.to_uppercase());
+                        for ch in word_chars {
+                            out.extend(ch.to_lowercase());
+                        }
+                    }
+                }
+            }
+            if index < chars.len() {
+                out.push(chars[index]);
+            }
+            start = index + 1;
+        }
+        index += 1;
+    }
+    // Collapse an accidental duplicate of the same separator when a run of
+    // non-alphanumeric characters crossed several boundary positions.
+    out
+}
+
+fn size_label(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("Size")?;
+    let (cols, rows) = rest.split_once('x')?;
+    if !cols.is_empty()
+        && !rows.is_empty()
+        && cols.chars().all(|ch| ch.is_ascii_digit())
+        && rows.chars().all(|ch| ch.is_ascii_digit())
+    {
+        Some(format!("{cols} \u{00d7} {rows}"))
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tables, fields, enums and layers
+// ---------------------------------------------------------------------------
+
+/// Title-case display title of a record table (`skill_masters` -> `Skill Masters`).
+pub fn table_title(table: &str) -> String {
+    match table {
+        "items" => "Items".to_owned(),
+        "npcs" => "NPCs".to_owned(),
+        "spells" => "Spells".to_owned(),
+        "classes" => "Classes".to_owned(),
+        "shops" => "Shops".to_owned(),
+        "inns" => "Inns".to_owned(),
+        "skill_masters" => "Skill Masters".to_owned(),
+        "drops" => "Drops".to_owned(),
+        "talk" => "Talk".to_owned(),
+        "maps" => "Maps".to_owned(),
+        "quests" => "Quests".to_owned(),
+        "client_strings" | "strings" => "Client Strings".to_owned(),
+        "help" | "help_pages" => "Help Pages".to_owned(),
+        "schemas" | "schema" => "Schemas".to_owned(),
+        "graphics" | "gfx" => "Graphics".to_owned(),
+        other => title_case_label(&other.replace('_', " ")),
+    }
+}
+
+/// Singular noun for a table used in a sentence (`quests` -> `quest`).
+pub fn table_singular_noun(table: &str) -> &'static str {
+    match table {
+        "items" => "item",
+        "npcs" => "NPC",
+        "spells" => "spell",
+        "classes" => "class",
+        "shops" => "shop",
+        "inns" => "inn",
+        "skill_masters" => "skill master",
+        "drops" => "drop",
+        "talk" => "talk line",
+        "maps" => "map",
+        "quests" => "quest",
+        "client_strings" | "strings" => "string table",
+        "help" | "help_pages" => "help page",
+        "schemas" => "schema",
+        other => {
+            let _ = other;
+            "record"
+        }
+    }
+}
+
+fn with_article(noun: &str) -> String {
+    let lower = noun.to_lowercase();
+    let vowel = matches!(lower.chars().next(), Some('a' | 'e' | 'i' | 'o' | 'u'))
+        || lower.starts_with("npc")
+        || lower.starts_with("mp");
+    if vowel {
+        format!("an {noun}")
+    } else {
+        format!("a {noun}")
+    }
+}
+
+/// Label of a schema field (`hints.label`, else humanised field name).
+pub fn field_label(field: &Field) -> String {
+    field
+        .hints
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| humanize_slug(&field.name))
+}
+
+/// Plain label for a field path (`name` -> `Name`,
+/// `drops[0].item_id` -> `Drop Item`).
+pub fn field_path_label(schema: Option<&Schema>, path: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut fields: Option<&[Field]> = schema.map(|schema| schema.fields.as_slice());
+    for token in path.split('.') {
+        if token.is_empty() {
+            continue;
+        }
+        let (name, indexed) = match token.split_once('[') {
+            Some((name, _)) => (name, true),
+            None => (token, false),
+        };
+        let field = fields.and_then(|fields| fields.iter().find(|field| field.name == name));
+        let mut label = match field {
+            Some(field) => field_label(field),
+            None => humanize_slug(name),
+        };
+        if indexed {
+            if let Some(last) = parts.last_mut() {
+                *last = singularize_label(last);
+            }
+            label = singularize_label(&label);
+        }
+        fields = match field.map(|field| &field.ty) {
+            Some(FieldType::Struct(subfields)) => Some(subfields.as_slice()),
+            Some(FieldType::List { item, .. }) => match item.as_ref() {
+                FieldType::Struct(subfields) => Some(subfields.as_slice()),
+                _ => None,
+            },
+            _ => None,
+        };
+        parts.push(label);
+    }
+    parts.join(" ")
+}
+
+fn singularize_label(label: &str) -> String {
+    if let Some(stem) = label.strip_suffix("ies") {
+        return format!("{stem}y");
+    }
+    if label.ends_with("ches") || label.ends_with("shes") || label.ends_with("sses") {
+        return label[..label.len() - 2].to_owned();
+    }
+    if let Some(stem) = label.strip_suffix('s')
+        && !stem.is_empty()
+        && !stem.ends_with('s')
+    {
+        return stem.to_owned();
+    }
+    label.to_owned()
+}
+
+/// All variants of a schema enum in definition order.
+pub fn enum_variants(schema: &Schema, enum_name: &str) -> Vec<String> {
+    schema
+        .enum_def(enum_name)
+        .map(|definition| definition.values.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// User-facing label of one enum variant: the schema `label` attribute when
+/// set (title-cased), else a humanised/title-cased variant name. `Size2x3`
+/// renders as `2 × 3`.
+pub fn enum_label(schema: &Schema, enum_name: &str, variant: &str) -> String {
+    if let Some(label) = schema.enum_attr_str(enum_name, variant, "label") {
+        return title_case_label(label);
+    }
+    title_case_label(&variant.replace('_', " "))
+}
+
+/// User-facing labels for a list of enum variants.
+pub fn enum_display_labels(schema: &Schema, enum_name: &str, variants: &[String]) -> Vec<String> {
+    variants
+        .iter()
+        .map(|variant| enum_label(schema, enum_name, variant))
+        .collect()
+}
+
+/// Resolves a displayed enum label back to its stored variant name.
+pub fn enum_variant_from_label(schema: &Schema, enum_name: &str, text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let variants = enum_variants(schema, enum_name);
+    for variant in &variants {
+        if variant == trimmed
+            || enum_label(schema, enum_name, variant).eq_ignore_ascii_case(trimmed)
+        {
+            return Some(variant.clone());
+        }
+    }
+    None
+}
+
+/// Display label for an enum field's stored value.
+pub fn field_enum_label(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
+    let FieldType::Enum { name } = &field.ty else {
+        return None;
+    };
+    match value {
+        Value::Enum(variant) => Some(enum_label(schema, name, variant)),
+        Value::Int(number) => schema
+            .enum_def(name)
+            .and_then(|definition| definition.variant(*number))
+            .map(|variant| enum_label(schema, name, variant)),
+        _ => None,
+    }
+}
+
+/// User-facing label of a map entity layer. The legacy door-key layer is
+/// labelled plainly so it does not read like leaked internal wording.
+pub fn entity_layer_label(layer: &EntityLayerDef) -> String {
+    if layer.role.as_deref() == Some("door_key") {
+        "Door Keys (old format)".to_owned()
+    } else {
+        layer.label.clone()
+    }
+}
+
+/// Friendly label for one formula in the Formulas list (never a raw
+/// snake_case identifier).
+pub fn formula_label(field: &eostudio_core::formulas::FormulaField) -> String {
+    use eostudio_core::formulas::FormulaField;
+    match field {
+        FormulaField::Named(name) => match name.as_str() {
+            "hp" => "Maximum HP".to_owned(),
+            "tp" => "Maximum TP".to_owned(),
+            "sp" => "Maximum SP".to_owned(),
+            "max_weight" => "Maximum weight".to_owned(),
+            "weight_limit" => "Encumbrance limit".to_owned(),
+            "level_up_hp" => "Level-up HP".to_owned(),
+            "level_up_tp" => "Level-up TP".to_owned(),
+            "level_up_sp" => "Level-up SP".to_owned(),
+            "exp_to_level" => "Experience to level".to_owned(),
+            "hp_regen" => "HP regeneration".to_owned(),
+            "tp_regen" => "TP regeneration".to_owned(),
+            "npc_regen" => "NPC HP regeneration".to_owned(),
+            "hp_drain" => "Map HP drain".to_owned(),
+            "tp_drain" => "Map TP drain".to_owned(),
+            "spike_damage" => "Spike damage".to_owned(),
+            "equip_min_damage" => "Equipped minimum damage".to_owned(),
+            "hit_rate" => "Hit chance".to_owned(),
+            "armor_pen" => "Armor penetration".to_owned(),
+            "damage" => "Damage roll".to_owned(),
+            "back_bonus" => "Back attack bonus".to_owned(),
+            "element_score" => "Element score".to_owned(),
+            "element_mult" => "Element multiplier".to_owned(),
+            "element_target_index" => "Element table index".to_owned(),
+            "npc_attack_hit_rate" => "NPC hit chance".to_owned(),
+            "spell_heal" => "Heal amount".to_owned(),
+            "cast_timestamp" => "Cast timestamp".to_owned(),
+            "npc_exp_share" => "Party experience share".to_owned(),
+            other => title_case_label(&other.replace('_', " ")),
+        },
+        FormulaField::StatGroup { id, stat } => {
+            format!("Class group {id} · {}", stat.label())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Problems
+// ---------------------------------------------------------------------------
+
+/// Plain category name for a validation problem code. The stable code stays
+/// available in the row tooltip and docs.
+pub fn problem_category(code: &str) -> String {
+    let category = match code {
+        DANGLING_REF | MISSING_REF => "Missing reference",
+        VALUE_OUT_OF_BOUNDS => "Value out of bounds",
+        VALUE_OUT_OF_RANGE => "Value out of range",
+        UNKNOWN_ENUM_VALUE => "Unknown option",
+        LIST_SIZE => "Wrong number of entries",
+        WARP_OFF_MAP => "Warp starts off the map",
+        WARP_TARGET_OFF_MAP => "Warp leads off the map",
+        SPAWN_OFF_MAP => "NPC spawn off the map",
+        SIGN_OFF_MAP => "Sign off the map",
+        CHEST_OFF_MAP => "Item spawn off the map",
+        TILE_OFF_MAP => "Tile off the map",
+        BEHAVIOR_TARGET_MISSING => "Missing behaviour target",
+        UNREACHABLE_DROP => "Drop never drops",
+        ORPHAN_ATTACHED => "Orphaned entry",
+        LEVEL_ABOVE_CAP => "Level above the cap",
+        COORD_OFF_MAP => "Location off the map",
+        ENTITY_REQUIRES => "Missing tile below",
+        HELP_UNKNOWN_TAG => "Unknown help tag",
+        HELP_BROKEN_LINK => "Broken help link",
+        HELP_ENCODING => "Text not supported",
+        "schema-error" => "Schema error",
+        other => {
+            let text = other.replace(['_', '-'], " ");
+            return title_case_label(&text);
+        }
+    };
+    category.to_owned()
+}
+
+/// Display location for a problem row (record/map/help/quest display name,
+/// never a raw path or key).
+pub fn problem_location(project: Option<&Project>, problem: &Problem) -> String {
+    match &problem.location {
+        Location::Record { table, key, .. } => record_name_opt(project, table, key),
+        Location::Attached {
+            owner_table,
+            owner_key,
+            ..
+        } => record_name_opt(project, owner_table, owner_key),
+        Location::Map { key, x, y, .. } => {
+            let name = record_name_opt(project, "maps", key);
+            match (x, y) {
+                (Some(x), Some(y)) => format!("{name} ({x},{y})"),
+                _ => name,
+            }
+        }
+        Location::File { path } => file_location_label(project, path),
+    }
+}
+
+fn file_location_label(project: Option<&Project>, path: &str) -> String {
+    let (file, line) = match path.rsplit_once(':') {
+        Some((file, line)) if line.chars().all(|ch| ch.is_ascii_digit()) => {
+            (file, line.parse::<u32>().ok())
+        }
+        _ => (path, None),
+    };
+    let line_suffix = line.map(|line| format!(" \u{00b7} Line {line}"));
+    if let Some(relative) = file.strip_prefix("client/") {
+        let title = client_file_title(relative);
+        return format!("{title}{}", line_suffix.unwrap_or_default());
+    }
+    if let Some(relative) = file.strip_prefix("quests/") {
+        let stem = relative.rsplit_once('.').map_or(relative, |(stem, _)| stem);
+        let title = match Key::new(stem) {
+            Ok(key) => record_name_opt(project, "quests", &key),
+            Err(_) => humanize_slug(stem),
+        };
+        return format!("{title}{}", line_suffix.unwrap_or_default());
+    }
+    match (project, line) {
+        (Some(_), Some(_)) => format!("{file}{}", line_suffix.unwrap_or_default()),
+        _ => file.to_owned(),
+    }
+}
+
+/// Plain-language message for a validation problem.
+pub fn problem_message(project: Option<&Project>, problem: &Problem) -> String {
+    let raw = problem.message.trim();
+    match problem.code {
+        DANGLING_REF => {
+            if let Some((id, table)) = parse_dangling(raw) {
+                let subject = problem_subject(project, &problem.location);
+                let noun = table
+                    .as_deref()
+                    .map(table_singular_noun)
+                    .unwrap_or("record");
+                return format!(
+                    "{subject} refers to {} that no longer exists (id {id})",
+                    with_article(noun)
+                );
+            }
+        }
+        MISSING_REF => {
+            if let Some((table, key, state)) = parse_missing(raw) {
+                let subject = problem_subject(project, &problem.location);
+                let noun = table_singular_noun(&table);
+                let key_text = humanize_slug(&key);
+                let suffix = state
+                    .map(|state| format!(" in state {state}"))
+                    .unwrap_or_default();
+                return format!(
+                    "{subject} refers to {} that no longer exists (\"{key_text}\"){suffix}",
+                    with_article(noun)
+                );
+            }
+            if let Some(table) = parse_behavior_table(raw) {
+                let subject = problem_subject(project, &problem.location);
+                let noun = table_singular_noun(&table);
+                return format!("{subject} needs {} but none is chosen", with_article(noun));
+            }
+        }
+        BEHAVIOR_TARGET_MISSING => {
+            if let Some(table) = parse_behavior_table(raw) {
+                let subject = problem_subject(project, &problem.location);
+                let noun = table_singular_noun(&table);
+                return format!("{subject} needs {} but none is chosen", with_article(noun));
+            }
+        }
+        _ => {}
+    }
+    if let Some(clean) = clean_quest_number_message(raw) {
+        return clean;
+    }
+    clean_message(project, raw)
+}
+
+/// Quest diagnostics such as `raw number 56 in TalkedToNpc argument 'npc'
+/// (npc_behavior); use a symbolic reference like @npc:key` carry internal
+/// role names and reference syntax. Show the plain instruction instead.
+fn clean_quest_number_message(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    if !lower.starts_with("raw number ") {
+        return None;
+    }
+    let head = raw
+        .split_once("); use a symbolic reference")
+        .map(|(head, _)| head)
+        .unwrap_or(raw);
+    let plain = head
+        .rsplit_once(" (")
+        .filter(|(_, tail)| {
+            tail.chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch == '_' || ch == ' ')
+        })
+        .map(|(head, _)| head)
+        .unwrap_or(head);
+    let mut out = plain.trim().to_owned();
+    if let Some(ch) = out.chars().next() {
+        out.replace_range(0..ch.len_utf8(), &ch.to_uppercase().to_string());
+    }
+    Some(format!(
+        "{out}; choose a named reference from the completion list instead of a number."
+    ))
+}
+
+fn problem_subject(project: Option<&Project>, location: &Location) -> String {
+    match location {
+        Location::Record { table, key, .. } => record_name_opt(project, table, key),
+        Location::Attached {
+            owner_table,
+            owner_key,
+            ..
+        } => record_name_opt(project, owner_table, owner_key),
+        Location::Map { key, x, y, .. } => {
+            let name = record_name_opt(project, "maps", key);
+            match (x, y) {
+                (Some(x), Some(y)) => format!("{name} ({x},{y})"),
+                _ => name,
+            }
+        }
+        Location::File { path } => file_location_label(project, path),
+    }
+}
+
+fn parse_dangling(raw: &str) -> Option<(i64, Option<String>)> {
+    let rest = raw.strip_prefix("dangling reference id ")?;
+    let (id_text, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+    let id = id_text.parse::<i64>().ok()?;
+    let table = backtick_after(tail, "in ");
+    Some((id, table))
+}
+
+fn parse_missing(raw: &str) -> Option<(String, String, Option<String>)> {
+    let rest = raw.strip_prefix('`')?;
+    let (table, rest) = rest.split_once('`')?;
+    let rest = rest.strip_prefix(" record `")?;
+    let (key, rest) = rest.split_once('`')?;
+    let state = rest
+        .split_once("referenced in state '")
+        .and_then(|(_, tail)| tail.split_once('\''))
+        .map(|(state, _)| state.to_owned());
+    Some((table.to_owned(), key.to_owned(), state))
+}
+
+fn parse_behavior_table(raw: &str) -> Option<String> {
+    let (_, tail) = raw.split_once("requires a `")?;
+    let (table, _) = tail.split_once('`')?;
+    Some(table.to_owned())
+}
+
+fn backtick_after(text: &str, prefix: &str) -> Option<String> {
+    let index = text.find(prefix)?;
+    let rest = &text[index + prefix.len()..];
+    let rest = rest.strip_prefix('`')?;
+    let (token, _) = rest.split_once('`')?;
+    Some(token.to_owned())
+}
+
+fn clean_message(project: Option<&Project>, raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    let mut first = true;
+    while let Some(ch) = chars.next() {
+        if ch == '`' {
+            let mut token = String::new();
+            let mut closed = false;
+            for next in chars.by_ref() {
+                if next == '`' {
+                    closed = true;
+                    break;
+                }
+                token.push(next);
+            }
+            if closed {
+                let resolved = resolve_message_token(project, &token);
+                if first {
+                    push_capitalised(&mut out, &resolved);
+                    first = false;
+                } else {
+                    out.push_str(&resolved);
+                }
+                continue;
+            }
+            out.push('`');
+            out.push_str(&token);
+            continue;
+        }
+        if ch == '.' && chars.peek() == Some(&'.') {
+            let mut look = chars.clone();
+            look.next();
+            if look.peek() == Some(&'=') {
+                chars.next();
+                chars.next();
+                out.push('\u{2013}');
+                continue;
+            }
+        }
+        if first {
+            out.extend(ch.to_uppercase());
+            first = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn push_capitalised(out: &mut String, text: &str) {
+    let mut chars = text.chars();
+    if let Some(ch) = chars.next() {
+        out.extend(ch.to_uppercase());
+        out.push_str(chars.as_str());
+    }
+}
+
+fn resolve_message_token(project: Option<&Project>, token: &str) -> String {
+    let Some(project) = project else {
+        return token.replace(['_', '-'], " ");
+    };
+    if let Ok(key) = Key::new(token)
+        && project.map_documents.contains_key(&key)
+    {
+        return map_name(project, &key);
+    }
+    // A quest key.
+    if let Ok(key) = Key::new(token)
+        && project.quests.contains_key(&key)
+    {
+        return quest_name(project, &key);
+    }
+    // A record key in any table (display name when it resolves, plain fallback).
+    let mut found: Option<String> = None;
+    for table in project.tables.keys() {
+        if let Ok(key) = Key::new(token)
+            && project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(&key))
+        {
+            let name = record_name(project, table, &key);
+            if found.is_some() {
+                found = None;
+                break;
+            }
+            found = Some(name);
+        }
+    }
+    if let Some(name) = found {
+        return name;
+    }
+    if project.schema(token).is_some() {
+        return table_title(token);
+    }
+    match token {
+        "maps" | "items" | "npcs" | "spells" | "classes" | "shops" | "inns" | "drops" | "talk"
+        | "quests" | "strings" | "help" | "schemas" | "skill_masters" => table_title(token),
+        _ => humanize_slug(token),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Find results
+// ---------------------------------------------------------------------------
+
+/// Caption for a Find result row: display name plus plain field label.
+pub fn find_caption(project: &Project, found: &SearchMatch) -> String {
+    match &found.location {
+        SearchLocation::Record { table, key, path } => {
+            let name = record_name(project, table, key);
+            match path {
+                Some(path) if !path.as_str().is_empty() => format!(
+                    "{name} \u{00b7} {}",
+                    field_path_label(project.schema(table), path.as_str())
+                ),
+                _ => "Record key".to_owned(),
+            }
+        }
+        SearchLocation::Attached {
+            owner_table,
+            owner_key,
+            table,
+            path,
+            ..
+        } => {
+            let owner = record_name(project, owner_table, owner_key);
+            match path {
+                Some(path) if !path.as_str().is_empty() => format!(
+                    "{owner} \u{00b7} {}",
+                    field_path_label(project.schema(table), path.as_str())
+                ),
+                _ => format!("{owner} \u{00b7} {}", table_title(table)),
+            }
+        }
+        SearchLocation::Map { .. } => {
+            if let Some((_, rest)) = found.caption.split_once(" \u{2014} ") {
+                format!(
+                    "{} \u{00b7} {rest}",
+                    map_name_for_find(project, &found.location)
+                )
+            } else {
+                found.caption.replacen(" \u{2014} ", " \u{00b7} ", 1)
+            }
+        }
+        SearchLocation::ClientText { file, line } => {
+            format!("{} \u{00b7} Line {line}", client_file_title(file))
+        }
+        SearchLocation::HelpPage { file, line } => {
+            format!("{} \u{00b7} Line {line}", client_file_title(file))
+        }
+        SearchLocation::Quest { key, line } => {
+            format!("{} \u{00b7} Line {line}", quest_name(project, key))
+        }
+    }
+}
+
+fn map_name_for_find(project: &Project, location: &SearchLocation) -> String {
+    match location {
+        SearchLocation::Map { key, .. } => map_name(project, key),
+        _ => "Maps".to_owned(),
+    }
+}
+
+/// Text shown in the Find Match column. Record-key matches show a humanised
+/// key instead of raw snake_case.
+pub fn find_match_text(found: &SearchMatch) -> String {
+    if matches!(&found.location, SearchLocation::Record { path: None, .. }) {
+        humanize_slug(&found.text)
+    } else {
+        found.text.clone()
+    }
+}
+
+/// Tooltip for a Find result row (friendly target + location, no raw keys or
+/// file paths).
+pub fn find_tooltip(project: &Project, found: &SearchMatch, caption: &str, text: &str) -> String {
+    let location = match &found.location {
+        SearchLocation::Record { table, key, path } => {
+            let name = record_name(project, table, key);
+            match path {
+                Some(path) if !path.as_str().is_empty() => format!(
+                    "{} \u{00b7} {name} \u{00b7} {}",
+                    table_title(table),
+                    field_path_label(project.schema(table), path.as_str())
+                ),
+                _ => format!("{} \u{00b7} {name}", table_title(table)),
+            }
+        }
+        SearchLocation::Attached {
+            owner_table,
+            owner_key,
+            table,
+            ..
+        } => format!(
+            "{} \u{00b7} {} \u{00b7} {}",
+            table_title(table),
+            record_name(project, owner_table, owner_key),
+            table_title(table)
+        ),
+        SearchLocation::Map { key, .. } => format!("Maps \u{00b7} {}", map_name(project, key)),
+        SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {
+            format!("{} \u{00b7} Line {line}", client_file_title(file))
+        }
+        SearchLocation::Quest { key, line } => {
+            format!(
+                "Quests \u{00b7} {} \u{00b7} Line {line}",
+                quest_name(project, key)
+            )
+        }
+    };
+    format!("{caption}\n{text}\n{location}")
+}
+
+// ---------------------------------------------------------------------------
+// Recent projects and build targets
+// ---------------------------------------------------------------------------
+
+pub fn project_folder_exists(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    if path.is_file() {
+        return path
+            .file_name()
+            .is_some_and(|name| name == eostudio_core::project::MANIFEST_FILE);
+    }
+    path.join(eostudio_core::project::MANIFEST_FILE).is_file()
+}
+
+pub fn recent_project_name(path: &str) -> String {
+    let path = std::path::Path::new(path);
+    let manifest_path = if path.is_file() {
+        path.to_path_buf()
+    } else {
+        path.join(eostudio_core::project::MANIFEST_FILE)
+    };
+    if let Ok(text) = std::fs::read_to_string(manifest_path)
+        && let Ok(value) = toml::from_str::<toml::Value>(&text)
+        && let Some(name) = value
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    {
+        return name.to_owned();
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+pub fn shortened_path(path: &str, max_chars: usize) -> String {
+    let count = path.chars().count();
+    if count <= max_chars {
+        return path.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let tail: String = path.chars().skip(count - keep).collect();
+    format!("\u{2026}{tail}")
+}
+
+pub fn recent_project_caption(path: &str) -> String {
+    recent_project_caption_with_limit(path, 64)
+}
+
+/// Compact form for narrow dialog lists such as Options and Open Project.
+pub fn recent_project_caption_short(path: &str) -> String {
+    recent_project_caption_with_limit(path, 48)
+}
+
+fn recent_project_caption_with_limit(path: &str, max_chars: usize) -> String {
+    let exists = project_folder_exists(path);
+    let name = recent_project_name(path);
+    let shown_path = shortened_path(path, max_chars);
+    if exists {
+        format!("{name}  \u{2014}  {shown_path}")
+    } else {
+        format!("{name}  \u{2014}  {shown_path}  (missing)")
+    }
+}
+
+/// Display label for a target's SQL server schema.
+pub fn server_schema_label(schema: ServerSchema) -> &'static str {
+    match schema {
+        ServerSchema::EoVerity => "EO Verity",
+        ServerSchema::Eoserv => "EOSERV / etheos",
+        ServerSchema::Reoserv => "REOSERV",
+    }
+}
+
+/// Compact detail line for the strings table header.
+pub fn strings_detail(encoding: &str, filtered: &str) -> String {
+    format!("String table \u{00b7} {encoding} \u{00b7} {filtered}")
+}
+
+/// Compact detail line for a help page header.
+pub fn help_detail(lines: usize) -> String {
+    format!(
+        "Help page \u{00b7} {lines} line{} \u{00b7} Edit the page source on the left; the preview matches the game window.",
+        if lines == 1 { "" } else { "s" }
+    )
+}

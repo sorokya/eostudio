@@ -103,7 +103,7 @@ fn build_entries(project: &Project) -> Vec<GotoEntry> {
         for key in keys {
             let record = &records[key];
             let id = lock.and_then(|lock| lock.id_of(key));
-            let text = eostudio_core::edit::record_display_name(project, table, key);
+            let text = crate::display::record_name(project, table, key);
             let detail = detail_text(title);
             let thumb = record_icon(project, table, record).filter(|thumb| {
                 project
@@ -141,9 +141,8 @@ fn build_entries(project: &Project) -> Vec<GotoEntry> {
     for key in map_keys {
         let map = &project.map_documents[key];
         let id = lock.and_then(|lock| lock.id_of(key));
-        let text = map_schema
-            .map(|schema| eostudio_core::map_model::map_display_name(key, map, schema))
-            .unwrap_or_else(|| key.to_string());
+        let _ = (map_schema, map);
+        let text = crate::display::map_name(project, key);
         entries.push(GotoEntry {
             doc: DocKey::Map(key.clone()),
             detail: detail_text("Maps"),
