@@ -1,5 +1,5 @@
 use super::harness::*;
-use crate::map_edit::{MapEditMsg, layers::LayerId, tools::Tool};
+use crate::map_edit::{MapEditMsg, layers::LayerId, palette, tools::Tool};
 
 fn open_fixture(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Key)> {
     let server = eostudio_testdata::server()?;
@@ -953,5 +953,102 @@ fn m7_b1_entity_stamp_fields_and_ref_picker() {
     assert_eq!(
         stamp.selected_record().and_then(|r| r.get("npc")),
         Some(&Value::Ref(RefValue::Key(expected_key)))
+    );
+}
+
+#[test]
+fn m7_int_palette_filter_grid_and_animated_thumbnails() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("m7-int-palette") else {
+        eprintln!("skipping map palette integration test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("schema").clone();
+    let layer_def = schema
+        .graphic_layer("ground")
+        .expect("ground layer")
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let (list, filter) = {
+        let palette = map_doc_at(&h, &doc).palette_ui.as_ref().expect("palette");
+        (
+            palette.list.expect("palette grid"),
+            palette.filter.expect("id filter"),
+        )
+    };
+    let total = h.ui()[list].len();
+    assert!(total > 9, "the palette lists every resource: {total}");
+    let rect = h.widget_rect(list).expect("palette grid laid out");
+    assert!(
+        rect.height >= 180,
+        "palette grid fills the dock height: {rect:?}"
+    );
+
+    h.focus_widget(filter);
+    h.type_text("1");
+    let _ = h.render();
+    let filtered = h.ui()[list].len();
+    assert!(
+        filtered > 0 && filtered < total,
+        "filter narrows rows: {filtered}/{total}"
+    );
+    for row in 0..filtered {
+        let caption = h.ui()[list].item(row).caption().to_owned();
+        assert!(
+            caption.contains('1'),
+            "row {row} matches id filter: {caption}"
+        );
+    }
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::FilterGraphicTiles {
+            layer: "ground".to_owned(),
+            text: String::new(),
+        },
+    );
+    assert_eq!(
+        h.ui()[list].len(),
+        total,
+        "clearing the filter restores all rows"
+    );
+
+    let graphics = palette::graphic_palette_graphics(&project, &layer_def);
+    let gfx = layer_def
+        .gfx
+        .strip_prefix("gfx")
+        .and_then(|digits| digits.parse::<u16>().ok())
+        .expect("gfx number");
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let animated_row = graphics
+        .iter()
+        .enumerate()
+        .find_map(|(row, graphic)| {
+            let resource =
+                u32::try_from(i64::from(*graphic) + i64::from(layer_def.resource_offset)).ok()?;
+            let bitmap = BitmapRef::new(gfx, resource);
+            source
+                .size(bitmap)
+                .is_some_and(|(width, height)| {
+                    width > layer_def.animation_threshold && height == 32
+                })
+                .then_some(row)
+        })
+        .expect("an animated ground tile");
+    h.ui()[list].select(Some(animated_row));
+    let _ = h.render();
+    let before_images = h.ui()[list].image_list().map_or(0, |images| images.len());
+    h.send(Msg::Map(MapMsg::Frame {
+        doc: doc.clone(),
+        since: Duration::from_millis(700),
+    }));
+    let _ = h.render();
+    let after_images = h.ui()[list].image_list().map_or(0, |images| images.len());
+    assert!(
+        after_images > before_images,
+        "visible animated tiles get frame thumbnails: {before_images} -> {after_images}"
     );
 }

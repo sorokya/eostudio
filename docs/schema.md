@@ -616,7 +616,8 @@ including inside struct fields such as a warp destination), enums, defaults,
 applies/cases and editor hints like record fields. Adding a field here and a
 matching layout item stores it in map TOML and EMF at that position; nothing
 is dropped on export. Validation evaluates `requires` generically and reports
-`entity-requires` at the entity's location; the vanilla preset flags the Chest
+one `entity-requires` warning per offending tile (skipping off-map tiles);
+the vanilla preset flags the Chest
 spec with `[enum_flags.TileSpec] chest = ["chest"]` and puts
 `requires = { grid = "specs", flag = "chest" }` on the item-spawn layer. Doors
 and chests do not require keys; their key fields default to 0.

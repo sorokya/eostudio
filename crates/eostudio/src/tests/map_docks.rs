@@ -645,9 +645,9 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
         })
         .cloned()
         .expect("live validation reports the chest item without a Chest spec");
-    assert_eq!(problem.severity, Severity::Error);
+    assert_eq!(problem.severity, Severity::Warning);
     assert!(
-        problem.message.contains("Chest") && problem.message.contains("Specs"),
+        problem.message.contains("Chest") && problem.message.contains("spec"),
         "message names the expected tile: {}",
         problem.message
     );
@@ -719,4 +719,114 @@ fn m7_c_chest_without_spec_live_validation_and_screenshot() {
             }),
         "undo clears the live entity-requires problem"
     );
+}
+
+#[test]
+fn m7_int_editor_and_chest_warning_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 integration screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 integration screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m7-int-shots");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&imported).expect("a town map");
+    let refs = RefIndex::build(&imported);
+    let problems = validate::validate(&imported, &refs);
+    let warning = problems
+        .iter()
+        .find(|problem| {
+            problem.code == validate::ENTITY_REQUIRES
+                && problem.severity == Severity::Warning
+                && problem.message.starts_with("4 ")
+        })
+        .or_else(|| {
+            problems.iter().find(|problem| {
+                problem.code == validate::ENTITY_REQUIRES && problem.severity == Severity::Warning
+            })
+        })
+        .cloned()
+        .expect("a grouped entity-requires warning");
+    let (warning_map, warning_tile) = match &warning.location {
+        Location::Map {
+            key,
+            x: Some(x),
+            y: Some(y),
+            ..
+        } => (key.clone(), (*x, *y)),
+        other => panic!("warning has a map location: {other:?}"),
+    };
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let _doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let (props_panel, entity_panel) = {
+        let app = h.app();
+        (
+            app.properties_dock
+                .as_ref()
+                .expect("Map Properties dock")
+                .panel,
+            app.entity_list_dock
+                .as_ref()
+                .expect("Entity List dock")
+                .panel,
+        )
+    };
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    assert!(
+        h.app()
+            .entity_list_dock
+            .as_ref()
+            .is_some_and(|dock| !dock.rows.is_empty()),
+        "Entity List has rows in the editor screenshot"
+    );
+    save_app_screenshot(&mut h, "m7-int-editor.png");
+
+    // Chest warning screenshot: centre the offending tile and show the
+    // Problems panel filtered to warnings with the grouped row selected.
+    let warning_doc = m47_v1_open_map(&mut h, &warning_map);
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: warning_doc.clone(),
+        zoom: 200,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: warning_doc.clone(),
+        tile: Some(warning_tile),
+    }));
+    let problems_panel = h.app().problems_panel;
+    let project_panel = h.app().project_panel;
+    h.ui().activate_panel(project_panel);
+    h.ui().activate_panel(problems_panel);
+    h.send(Msg::Problems(ProblemsMsg::SetSeverity(
+        Severity::Error,
+        false,
+    )));
+    h.send(Msg::Problems(ProblemsMsg::SetSeverity(
+        Severity::Info,
+        false,
+    )));
+    let _ = h.render();
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| entry.problem == warning)
+        .expect("grouped warning row is visible when errors and info are hidden");
+    let list = h.app().problem_state.list;
+    h.ui()[list].select(Some(row));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m7-int-chest-warning.png");
 }

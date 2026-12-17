@@ -101,6 +101,7 @@ impl MapViewState {
 /// A toolbar layer toggle: a schema graphic layer by key, or an entity layer
 /// by semantic role.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
 pub enum LayerToggle {
     Graphic(String),
     Entity(String),
@@ -153,8 +154,6 @@ pub struct MapDocument {
     pub key: Key,
     pub viewport: Handle<Viewport<Msg, SceneViewport>>,
     pub status: Handle<StatusBar>,
-    pub layer_buttons: Vec<Handle<Button<Msg>>>,
-    pub entity_buttons: Vec<(String, Handle<Button<Msg>>)>,
     pub overlay_button: Handle<Button<Msg>>,
     pub animate_button: Handle<Button<Msg>>,
     pub grid_button: Handle<Button<Msg>>,
@@ -1331,22 +1330,6 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
     layers::sync(ui, doc);
     palette::sync_shape(ui, doc);
-    for (index, &button) in doc.layer_buttons.iter().enumerate() {
-        let visible = doc.layer_visible(index);
-        if ui[button].is_checked() != visible {
-            ui[button].set_checked(visible);
-        }
-    }
-    for (role, button) in &doc.entity_buttons {
-        let visible = match role.as_str() {
-            "npc_spawn" => doc.show_npcs,
-            "item_spawn" => doc.show_items,
-            _ => true,
-        };
-        if ui[*button].is_checked() != visible {
-            ui[*button].set_checked(visible);
-        }
-    }
     if ui[doc.overlay_button].is_checked() != doc.show_editor_overlays {
         ui[doc.overlay_button].set_checked(doc.show_editor_overlays);
     }
@@ -1486,6 +1469,7 @@ impl MapMessageTarget {
         }
     }
 
+    #[allow(dead_code)]
     fn toggle_layer(&self, layer: LayerToggle, visible: bool) -> Msg {
         match self {
             Self::Document(doc) => Msg::Map(MapMsg::ToggleLayer {
@@ -1689,64 +1673,8 @@ pub(crate) fn build_map_view_inner(
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Top)
-            .bounds(0, 0, 0, 74),
+            .bounds(0, 0, 0, 52),
     );
-
-    let mut layer_buttons = Vec::with_capacity(definitions.len());
-    let mut x = 6;
-    for (index, def) in definitions.iter().enumerate() {
-        let width = ((def.label.chars().count() as i32) * 7 + 16).clamp(32, 110);
-        let checked = view.layer_visible(index);
-        let button = ui.add(
-            toolbar,
-            Button::new(def.label.as_str())
-                .toggle(true)
-                .checked(checked)
-                .hint(format!("Show or hide {}", def.label))
-                .bounds(x, 3, width, 21)
-                .on_toggle({
-                    let target = target.clone();
-                    let layer_key = def.key.clone();
-                    move |visible| {
-                        target.toggle_layer(LayerToggle::Graphic(layer_key.clone()), visible)
-                    }
-                }),
-        );
-        layer_buttons.push(button);
-        x += width + 4;
-    }
-
-    let mut entity_buttons = Vec::new();
-    let mut x2 = 6;
-    if let Some(schema) = schema {
-        for (role, visible) in [
-            ("npc_spawn", view.show_npcs),
-            ("item_spawn", view.show_items),
-        ] {
-            let Some(def) = entity_layer_by_role(schema, role) else {
-                continue;
-            };
-            let width = ((def.label.chars().count() as i32) * 7 + 16).clamp(48, 110);
-            let role_owned = role.to_owned();
-            let button = ui.add(
-                toolbar,
-                Button::new(def.label.as_str())
-                    .toggle(true)
-                    .checked(visible)
-                    .hint(format!("Show or hide {}", def.label))
-                    .bounds(x2, 26, width, 21)
-                    .on_toggle({
-                        let target = target.clone();
-                        let role = role_owned.clone();
-                        move |visible| {
-                            target.toggle_layer(LayerToggle::Entity(role.clone()), visible)
-                        }
-                    }),
-            );
-            entity_buttons.push((role_owned, button));
-            x2 += width + 4;
-        }
-    }
 
     let overlay_button = ui.add(
         toolbar,
@@ -1754,20 +1682,19 @@ pub(crate) fn build_map_view_inner(
             .toggle(true)
             .checked(true)
             .hint("Show warp, sign, item and NPC spawn markers")
-            .bounds(x2, 26, 92, 21)
+            .bounds(6, 3, 92, 21)
             .on_toggle({
                 let target = target.clone();
                 move |visible| target.toggle_overlays(visible)
             }),
     );
-    let x = x2 + 96;
     let animate_button = ui.add(
         toolbar,
         Button::new("Animate")
             .toggle(true)
             .checked(true)
             .hint("Animate tiles and standing NPCs")
-            .bounds(x, 26, 62, 21)
+            .bounds(102, 3, 62, 21)
             .on_toggle({
                 let target = target.clone();
                 move |animate| target.toggle_animate(animate)
@@ -1779,7 +1706,7 @@ pub(crate) fn build_map_view_inner(
             .toggle(true)
             .checked(false)
             .hint("Show or hide the iso grid overlay")
-            .bounds(x + 66, 26, 56, 21)
+            .bounds(168, 3, 56, 21)
             .on_toggle({
                 let target = target.clone();
                 move |visible| target.toggle_grid(visible)
@@ -1791,7 +1718,7 @@ pub(crate) fn build_map_view_inner(
             .toggle(true)
             .checked(false)
             .hint("Show or hide the tile-specs layer")
-            .bounds(x + 126, 26, 54, 21)
+            .bounds(228, 3, 54, 21)
             .on_toggle({
                 let target = target.clone();
                 move |visible| target.toggle_specs(visible)
@@ -1801,7 +1728,7 @@ pub(crate) fn build_map_view_inner(
         toolbar,
         Button::new("-")
             .hint("Zoom out (Ctrl+-)")
-            .bounds(x + 186, 26, 24, 21)
+            .bounds(290, 3, 24, 21)
             .on_click({
                 let target = target.clone();
                 target.zoom_out()
@@ -1812,13 +1739,13 @@ pub(crate) fn build_map_view_inner(
         Label::new("100%")
             .show_accel_char(false)
             .hint("Current zoom level")
-            .bounds(x + 214, 30, 44, 14),
+            .bounds(318, 7, 44, 14),
     );
     let zoom_in_button = ui.add(
         toolbar,
         Button::new("+")
             .hint("Zoom in (Ctrl+=)")
-            .bounds(x + 262, 26, 24, 21)
+            .bounds(366, 3, 24, 21)
             .on_click({
                 let target = target.clone();
                 target.zoom_in()
@@ -1828,7 +1755,7 @@ pub(crate) fn build_map_view_inner(
         toolbar,
         Button::new("1:1")
             .hint("Actual size, 100% (Ctrl+0)")
-            .bounds(x + 290, 26, 48, 21)
+            .bounds(394, 3, 48, 21)
             .on_click({
                 let target = target.clone();
                 target.zoom_actual()
@@ -1854,7 +1781,7 @@ pub(crate) fn build_map_view_inner(
                     .toggle(true)
                     .checked(edit_state.tool == tool)
                     .hint(tool.hint())
-                    .bounds(tool_x, 51, width, 21)
+                    .bounds(tool_x, 28, width, 21)
                     .on_toggle({
                         let doc_key = editing_doc_key.clone();
                         move |_| match &doc_key {
@@ -2023,8 +1950,6 @@ pub(crate) fn build_map_view_inner(
         key: key.clone(),
         viewport,
         status,
-        layer_buttons,
-        entity_buttons,
         overlay_button,
         animate_button,
         grid_button,

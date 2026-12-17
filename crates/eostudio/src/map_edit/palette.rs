@@ -5,6 +5,7 @@
 //! layers get a stamp list with "+ Add").
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use bevel::{
     Align, Bevel, Button, CheckBox, ColorRole, ComboBox, ComboStyle, Edit, Handle, Image,
@@ -35,7 +36,10 @@ use crate::msg::{MapMsg, Msg};
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
 
 pub const PALETTE_WIDTH: i32 = 280;
-const SHAPE_PANEL_HEIGHT: i32 = 128;
+const SHAPE_PANEL_HEIGHT: i32 = 90;
+const PREVIEW_PANEL_HEIGHT: i32 = 52;
+const PREVIEW_WIDTH: i32 = 132;
+const PREVIEW_HEIGHT: i32 = 48;
 
 /// A build key deciding when the dynamic palette content must be rebuilt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,16 +50,52 @@ struct BuildKey {
 }
 
 #[derive(Debug)]
+struct GraphicGridState {
+    /// Filtered `(stored graphic, resource id)` rows in the virtual list.
+    rows: Vec<(i32, u32)>,
+    /// Static 32×32 thumbnails by stored graphic id.
+    thumbs: HashMap<i32, usize>,
+    /// Generated animation frame thumbnails by `(stored graphic, frame)`.
+    frames: HashMap<(i32, u8), usize>,
+    frame: u8,
+    animation_frames: u8,
+    animated: bool,
+}
+
+impl GraphicGridState {
+    fn image_index(&self, graphic: i32) -> Option<usize> {
+        if self.animated && self.animation_frames > 1 {
+            let frame = self.frame % self.animation_frames;
+            if let Some(index) = self.frames.get(&(graphic, frame)) {
+                return Some(*index);
+            }
+        }
+        self.thumbs.get(&graphic).copied()
+    }
+}
+
+#[derive(Debug)]
+struct StampRow {
+    caption: String,
+    icon_key: Option<ThumbKey>,
+    fallback_image: usize,
+}
+
+#[derive(Debug)]
 pub struct PaletteUi {
     pub panel: Handle<Panel>,
     pub content: Option<Handle<Panel>>,
     pub shape_buttons: Vec<Handle<Button<Msg>>>,
     shape_hint: Handle<Label>,
     pub list: Option<Handle<ListView<Msg>>>,
+    pub filter: Option<Handle<Edit<Msg>>>,
     pub preview: Option<Handle<Viewport<Msg, SceneViewport>>>,
     pub info_label: Option<Handle<Label>>,
     pub ref_links: HashMap<String, Handle<LinkLabel<Msg>>>,
     build_key: Option<BuildKey>,
+    filter_text: String,
+    grid: Option<Arc<Mutex<GraphicGridState>>>,
+    stamp_rows: Vec<StampRow>,
     images: ImageList,
     thumb_indices: HashMap<ThumbKey, usize>,
     gfx_file: Option<String>,
@@ -108,14 +148,14 @@ pub fn build(
         shape_panel,
         Label::new("Brush shape (5x5)")
             .show_accel_char(false)
-            .bounds(8, 4, 140, 14),
+            .bounds(8, 4, 104, 14),
     );
     let shape_hint = ui.add(
         shape_panel,
         Label::new("Shared by Brush and Eraser")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(8, 20, 250, 14),
+            .bounds(114, 4, 158, 14),
     );
     let mut shape_buttons = Vec::with_capacity(25);
     for dy in -2..=2 {
@@ -127,7 +167,7 @@ pub fn build(
                     .toggle(true)
                     .checked(checked)
                     .hint(format!("Brush cell ({dx}, {dy})"))
-                    .bounds(76 + (dx + 2) * 26, 36 + (dy + 2) * 18, 24, 16)
+                    .bounds(81 + (dx + 2) * 24, 24 + (dy + 2) * 13, 22, 12)
                     .on_toggle({
                         let doc = doc_key.clone();
                         move |_| {
@@ -147,10 +187,14 @@ pub fn build(
         shape_buttons,
         shape_hint,
         list: None,
+        filter: None,
         preview: None,
         info_label: None,
         ref_links: HashMap::new(),
         build_key: None,
+        filter_text: String::new(),
+        grid: None,
+        stamp_rows: Vec::new(),
         images: ImageList::new(32, 32),
         thumb_indices: HashMap::new(),
         gfx_file: None,
@@ -256,9 +300,13 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
         ui.remove(old);
     }
     palette.list = None;
+    palette.filter = None;
     palette.preview = None;
     palette.info_label = None;
     palette.ref_links.clear();
+    palette.filter_text.clear();
+    palette.grid = None;
+    palette.stamp_rows.clear();
     palette.images = ImageList::new(32, 32);
     palette.thumb_indices.clear();
     palette.gfx_file = None;
@@ -313,7 +361,6 @@ fn rebuild_content(
                 content_heading(ui, content, "Graphic layer");
                 return;
             };
-            content_heading(ui, content, &format!("{} tiles", def.label));
             build_graphic_palette(
                 ui, palette, content, doc_key, &def, edit, clock, project, source, thumbs,
             );
@@ -341,8 +388,84 @@ fn rebuild_content(
                 format!("{} stamp", def.label)
             };
             content_heading(ui, content, &heading);
-            build_entity_palette(ui, palette, content, doc_key, &def, edit, schema, project);
+            build_entity_palette(
+                ui, palette, content, doc_key, &def, edit, schema, project, thumbs,
+            );
         }
+    }
+}
+
+fn filtered_graphic_rows(entries: &[(i32, u32)], filter: &str) -> Vec<(i32, u32)> {
+    let query = filter.trim().trim_start_matches('#');
+    if query.is_empty() {
+        return entries.to_vec();
+    }
+    entries
+        .iter()
+        .copied()
+        .filter(|(graphic, _resource)| graphic.to_string().contains(query))
+        .collect()
+}
+
+fn graphic_frame(def: &GraphicLayerDef, clock: &eostudio_render::Clock) -> u8 {
+    if def.animation == eostudio_core::schema::AnimationRule::Wall {
+        clock.map_wall_frame()
+    } else {
+        clock.map_tile_frame()
+    }
+}
+
+fn preview_camera() -> Camera {
+    // The preview scene is always built on the 220x200 iso stage whose centre
+    // tile is centred at world (110, 100); show that tile in the smaller pane.
+    Camera::at(
+        f64::from(110 - PREVIEW_WIDTH / 2),
+        f64::from(100 - PREVIEW_HEIGHT / 2),
+        100,
+    )
+}
+
+fn graphic_frame_thumbnail(
+    source: &AppBitmapSource,
+    def: &GraphicLayerDef,
+    resource: u32,
+    frame: u8,
+) -> Option<Image> {
+    let gfx = def.gfx.strip_prefix("gfx")?.parse::<u16>().ok()?;
+    let bitmap = BitmapRef::new(gfx, resource);
+    let (width, height) = source.size(bitmap)?;
+    if def.animation == eostudio_core::schema::AnimationRule::None
+        || width <= def.animation_threshold
+        || def.animation_frames <= 1
+    {
+        return None;
+    }
+    let frames = u32::from(def.animation_frames);
+    let frame_width = width / frames;
+    if frame_width == 0 {
+        return None;
+    }
+    let frame = u32::from(frame % def.animation_frames);
+    gfx_preview::bitmap_thumbnail(
+        source,
+        bitmap,
+        Some((frame_width * frame, 0, frame_width, height)),
+        Some(32),
+    )
+}
+
+fn apply_graphic_filter(ui: &mut Ui<Msg>, palette: &mut PaletteUi, filter: &str, selected: i32) {
+    palette.filter_text = filter.to_owned();
+    let rows = filtered_graphic_rows(&palette.graphic_entries, filter);
+    if let Some(grid) = &palette.grid
+        && let Ok(mut state) = grid.lock()
+    {
+        state.rows = rows.clone();
+    }
+    if let Some(list) = palette.list {
+        ui[list].set_count(rows.len());
+        let row = rows.iter().position(|(graphic, _)| *graphic == selected);
+        ui[list].select(row);
     }
 }
 
@@ -359,17 +482,54 @@ fn build_graphic_palette(
     source: &AppBitmapSource,
     thumbs: Option<&ThumbService>,
 ) {
+    let filter_text = edit.graphic_filter(&def.key).to_owned();
+    palette.filter_text = filter_text.clone();
+    let header = ui.add(
+        content,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 22),
+    );
+    ui.add(
+        header,
+        Label::new(format!("{} tiles", def.label))
+            .show_accel_char(false)
+            .bold(true)
+            .bounds(8, 4, 144, 14),
+    );
+    let filter = ui.add(
+        header,
+        Edit::new(filter_text.clone())
+            .hint("Filter by id")
+            .bounds(PALETTE_WIDTH - 126, 1, 118, 20)
+            .on_change({
+                let doc = doc_key.clone();
+                let layer = def.key.clone();
+                move |text| {
+                    Msg::Map(MapMsg::Edit {
+                        doc: doc.clone(),
+                        edit: MapEditMsg::FilterGraphicTiles {
+                            layer: layer.clone(),
+                            text,
+                        },
+                    })
+                }
+            }),
+    );
+    palette.filter = Some(filter);
+
     let preview_panel = ui.add(
         content,
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 138),
+            .bounds(0, 0, 0, PREVIEW_PANEL_HEIGHT),
     );
     let preview = ui.add(
         preview_panel,
         Viewport::new(SceneViewport::new(source.clone()))
-            .bounds(8, 4, 220, 116)
+            .bounds(8, 2, PREVIEW_WIDTH, PREVIEW_HEIGHT)
             .animate(false)
             .hint("Selected tile preview"),
     );
@@ -378,7 +538,7 @@ fn build_graphic_palette(
         Label::new("")
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
-            .bounds(8, 122, 260, 14),
+            .bounds(148, 19, 124, 14),
     );
     palette.preview = Some(preview);
     palette.info_label = Some(info);
@@ -395,11 +555,20 @@ fn build_graphic_palette(
         })
         .collect();
     let selected = edit.graphic_selected(&def.key);
-    let rows_graphics: Vec<i32> = palette
-        .graphic_entries
-        .iter()
-        .map(|(graphic, _)| *graphic)
-        .collect();
+    let rows = filtered_graphic_rows(&palette.graphic_entries, &filter_text);
+    let animation_frames = if def.animation == eostudio_core::schema::AnimationRule::None {
+        0
+    } else {
+        def.animation_frames
+    };
+    let grid = Arc::new(Mutex::new(GraphicGridState {
+        rows: rows.clone(),
+        thumbs: HashMap::new(),
+        frames: HashMap::new(),
+        frame: graphic_frame(def, clock),
+        animation_frames,
+        animated: animation_frames > 1,
+    }));
     let list = ui.add(
         content,
         ListView::new()
@@ -408,14 +577,29 @@ fn build_graphic_palette(
             .images(palette.images.clone())
             .align(Align::Client)
             .bounds(0, 0, 0, 0)
+            .virtual_rows(rows.len(), {
+                let grid = grid.clone();
+                move |row| {
+                    let state = grid.lock().unwrap_or_else(|error| error.into_inner());
+                    let Some(&(graphic, _resource)) = state.rows.get(row) else {
+                        return ListItem::new("");
+                    };
+                    let item = ListItem::new(format!("Tile {graphic}"));
+                    match state.image_index(graphic) {
+                        Some(index) => item.image(index),
+                        None => item,
+                    }
+                }
+            })
             .on_change({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
-                let rows = rows_graphics.clone();
+                let grid = grid.clone();
                 move |row| {
+                    let state = grid.lock().unwrap_or_else(|error| error.into_inner());
                     let graphic = row
-                        .and_then(|row| rows.get(row).copied())
-                        .or_else(|| rows.first().copied())
+                        .and_then(|row| state.rows.get(row).map(|(graphic, _)| *graphic))
+                        .or_else(|| state.rows.first().map(|(graphic, _)| *graphic))
                         .unwrap_or(0);
                     Msg::Map(MapMsg::Edit {
                         doc: doc.clone(),
@@ -427,40 +611,28 @@ fn build_graphic_palette(
                 }
             }),
     );
+    palette.grid = Some(grid.clone());
     palette.list = Some(list);
 
-    // Seed images from the thumbnail cache and request missing ones.
+    // Seed images from the thumbnail cache and request missing ones. The list
+    // asks for captions only for visible rows (virtual_rows).
+    palette.images = ImageList::new(32, 32);
     if let Some(thumbs) = thumbs {
-        let mut images = ImageList::new(32, 32);
-        for (_graphic, resource) in &palette.graphic_entries {
-            let key = ThumbKey::new(def.gfx.clone(), *resource, ThumbSize::Large32);
+        for index in 0..palette.graphic_entries.len() {
+            let (graphic, resource) = palette.graphic_entries[index];
+            let key = ThumbKey::new(def.gfx.clone(), resource, ThumbSize::Large32);
             let image = thumbs.get(&key).or_else(|| thumbs.request(key.clone()));
             if let Some(image) = image {
-                let index = images.push(image);
-                palette.thumb_indices.insert(key, index);
+                let image_index = palette.images.push(image);
+                palette.thumb_indices.insert(key, image_index);
+                if let Ok(mut state) = grid.lock() {
+                    state.thumbs.insert(graphic, image_index);
+                }
             }
         }
-        palette.images = images;
     }
-    let items: Vec<ListItem> = palette
-        .graphic_entries
-        .iter()
-        .map(|(graphic, resource)| {
-            let key = ThumbKey::new(def.gfx.clone(), *resource, ThumbSize::Large32);
-            let item = ListItem::new(format!("Tile {graphic}"));
-            match palette.thumb_indices.get(&key) {
-                Some(index) => item.image(*index),
-                None => item,
-            }
-        })
-        .collect();
     ui[list].set_images(palette.images.clone());
-    ui[list].set_items(items);
-    if let Some(row) = palette
-        .graphic_entries
-        .iter()
-        .position(|(graphic, _)| *graphic == selected)
-    {
+    if let Some(row) = rows.iter().position(|(graphic, _)| *graphic == selected) {
         ui[list].select(Some(row));
     }
     update_graphic_preview(ui, palette, edit, &def.key, clock, source);
@@ -484,11 +656,7 @@ fn update_graphic_preview(
     let resource = i64::from(graphic) + i64::from(def.resource_offset);
     let resource = u32::try_from(resource).unwrap_or(0);
     palette.preview_resource = Some(resource);
-    let frame = if def.animation == eostudio_core::schema::AnimationRule::Wall {
-        clock.map_wall_frame()
-    } else {
-        clock.map_tile_frame()
-    };
+    let frame = graphic_frame(&def, clock);
     let entry = GfxEntry {
         id: resource,
         resources: vec![resource],
@@ -509,7 +677,7 @@ fn update_graphic_preview(
     .unwrap_or_default();
     ui[preview]
         .renderer_mut()
-        .set_scene(scene, Camera::identity());
+        .set_scene(scene, preview_camera());
     if let Some(info) = palette.info_label {
         let caption = format!("Tile {graphic} - {}", def.label);
         if ui[info].caption() != caption {
@@ -621,6 +789,7 @@ fn build_entity_palette(
     edit: &EditState,
     schema: &Schema,
     project: &Project,
+    thumbs: Option<&ThumbService>,
 ) {
     let Some(stamp) = edit.stamp(&def.key) else {
         return;
@@ -635,11 +804,36 @@ fn build_entity_palette(
                 .bounds(0, 0, 0, 78),
         );
         let rows_records = stamp.records.clone();
+        let mut images = ImageList::new(16, 16);
+        let mut table_fallbacks: HashMap<String, usize> = HashMap::new();
+        let mut stamp_rows = Vec::with_capacity(rows_records.len());
+        for (index, record) in rows_records.iter().enumerate() {
+            let (caption, icon_key, table) = stamp_entry(def, record, project, index);
+            let fallback_image = *table_fallbacks
+                .entry(table.clone())
+                .or_insert_with(|| images.push(eostudio::table_icons::table_icon(&table)));
+            if let Some(key) = &icon_key
+                && !palette.thumb_indices.contains_key(key)
+                && let Some(thumbs) = thumbs
+                && let Some(image) = thumbs.get(key).or_else(|| thumbs.request(key.clone()))
+            {
+                let image_index = images.push(image);
+                palette.thumb_indices.insert(key.clone(), image_index);
+            }
+            stamp_rows.push(StampRow {
+                caption,
+                icon_key,
+                fallback_image,
+            });
+        }
+        palette.images = images;
+        palette.stamp_rows = stamp_rows;
         let list = ui.add(
             list_panel,
             ListView::new()
                 .style(ListViewStyle::List)
                 .show_header(false)
+                .images(palette.images.clone())
                 .bounds(8, 2, PALETTE_WIDTH - 16, 48)
                 .on_change({
                     let doc = doc_key.clone();
@@ -655,14 +849,8 @@ fn build_entity_palette(
                     }
                 }),
         );
-        let items: Vec<ListItem> = rows_records
-            .iter()
-            .enumerate()
-            .map(|(index, record)| {
-                ListItem::new(stamp_summary(def, record, schema, project, index))
-            })
-            .collect();
-        ui[list].set_items(items);
+        ui[list].set_items(stamp_list_items(palette));
+        ui[list].set_images(palette.images.clone());
         ui[list].select(Some(selected_index));
         palette.list = Some(list);
         let add_caption = add_caption(def);
@@ -759,36 +947,68 @@ fn add_caption(def: &EntityLayerDef) -> String {
     }
 }
 
-fn stamp_summary(
+fn stamp_list_items(palette: &PaletteUi) -> Vec<ListItem> {
+    palette
+        .stamp_rows
+        .iter()
+        .map(|row| {
+            let image = row
+                .icon_key
+                .as_ref()
+                .and_then(|key| palette.thumb_indices.get(key).copied())
+                .unwrap_or(row.fallback_image);
+            ListItem::new(row.caption.clone()).image(image)
+        })
+        .collect()
+}
+
+/// Returns the stamp entry's caption (the referenced record's name, or
+/// `(no NPC)`-style placeholder), its icon thumbnail key and the table whose
+/// generic icon is the fallback.
+fn stamp_entry(
     def: &EntityLayerDef,
     record: &Record,
-    _schema: &Schema,
     project: &Project,
     index: usize,
-) -> String {
-    let mut detail = String::new();
+) -> (String, Option<ThumbKey>, String) {
     for field in &def.fields {
-        if let Some(FieldRef::Table(table)) = &field.reference
-            && let Some(value) = record.get(&field.name)
-        {
-            let name = match value {
-                Value::Ref(RefValue::Key(key)) => {
-                    crate::map_doc::record_display_name(project, table, key)
-                }
-                Value::Ref(RefValue::Dangling(id)) => format!("#{id}"),
-                _ => String::new(),
-            };
-            if !name.is_empty() {
-                detail = name;
-                break;
+        let Some(FieldRef::Table(table)) = &field.reference else {
+            continue;
+        };
+        let label = field
+            .hints
+            .label
+            .clone()
+            .unwrap_or_else(|| humanize(&field.name));
+        let key = match record.get(&field.name) {
+            Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+            Some(Value::Ref(RefValue::Dangling(id))) => {
+                return (format!("(missing #{id})"), None, table.clone());
             }
-        }
+            Some(Value::Int(number)) if *number > 0 => project
+                .lock
+                .table(table)
+                .and_then(|lock| lock.key_of(*number as u32))
+                .cloned(),
+            _ => None,
+        };
+        let Some(key) = key else {
+            return (format!("(no {label})"), None, table.clone());
+        };
+        let name = crate::map_doc::record_display_name(project, table, &key);
+        let caption = if name.is_empty() {
+            format!("(no {label})")
+        } else {
+            name
+        };
+        let icon_key = project
+            .tables
+            .get(table)
+            .and_then(|records| records.get(&key))
+            .and_then(|record| eostudio::thumbs::record_icon(project, table, record));
+        return (caption, icon_key, table.clone());
     }
-    if detail.is_empty() {
-        format!("Record {}", index + 1)
-    } else {
-        format!("{} {}", index + 1, detail)
-    }
+    (format!("{} {}", def.label, index + 1), None, String::new())
 }
 
 struct StampField {
@@ -1167,14 +1387,26 @@ fn refresh_dynamic(
     match active {
         LayerId::Graphic(key) => {
             let selected = edit.graphic_selected(key);
-            if let Some(list) = palette.list
-                && let Some(row) = palette
-                    .graphic_entries
-                    .iter()
-                    .position(|(graphic, _)| *graphic == selected)
-                && ui[list].selected_rows().first().copied() != Some(row)
-            {
-                ui[list].select(Some(row));
+            let filter = edit.graphic_filter(key);
+            if palette.filter_text != filter {
+                apply_graphic_filter(ui, palette, filter, selected);
+            }
+            if let Some(list) = palette.list {
+                let rows: Vec<(i32, u32)> = palette
+                    .grid
+                    .as_ref()
+                    .map(|grid| {
+                        grid.lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .rows
+                            .clone()
+                    })
+                    .unwrap_or_default();
+                if let Some(row) = rows.iter().position(|(graphic, _)| *graphic == selected)
+                    && ui[list].selected_rows().first().copied() != Some(row)
+                {
+                    ui[list].select(Some(row));
+                }
             }
             update_graphic_preview(ui, palette, edit, key, clock, source);
         }
@@ -1196,83 +1428,149 @@ fn refresh_dynamic(
     }
 }
 
-/// Updates the animated selected-tile preview when the map animation clock
-/// advances.
+/// Updates the animated selected-tile preview and visible grid thumbnails when
+/// the map animation clock advances.
 pub fn update_animation(ui: &mut Ui<Msg>, doc: &mut MapDocument, source: &AppBitmapSource) {
-    let Some(palette) = doc.palette_ui.as_mut() else {
-        return;
-    };
-    let Some(_def) = palette.preview_layer.clone() else {
-        return;
-    };
     let LayerId::Graphic(key) = doc.edit.active_layer.clone() else {
         return;
     };
-    let Some(preview) = palette.preview else {
-        return;
-    };
-    let Some(resource) = palette.preview_resource else {
-        return;
-    };
-    let def = palette
-        .preview_layer
-        .clone()
-        .unwrap_or_else(|| GraphicLayerDef {
-            key,
-            label: String::new(),
-            gfx: String::new(),
-            resource_offset: 0,
-            pass: eostudio_core::schema::DrawPass::Ground,
-            order: 0,
-            anchor: eostudio_core::schema::Anchor::TopLeft,
-            offset_x: 0,
-            offset_y: 0,
-            cell_offset_y: 0,
-            animation: eostudio_core::schema::AnimationRule::None,
-            animation_threshold: 0,
-            animation_frames: 0,
-            blend_alpha: 0,
-            fill_field: None,
-            icon: None,
-            spec_hidden: false,
-            span: None,
-        });
-    let frame = if def.animation == eostudio_core::schema::AnimationRule::Wall {
+    let frame = if doc
+        .palette_ui
+        .as_ref()
+        .and_then(|palette| palette.preview_layer.as_ref())
+        .is_some_and(|def| def.animation == eostudio_core::schema::AnimationRule::Wall)
+    {
         doc.clock.map_wall_frame()
     } else {
         doc.clock.map_tile_frame()
     };
-    let entry = GfxEntry {
-        id: resource,
-        resources: vec![resource],
+    let Some(palette) = doc.palette_ui.as_mut() else {
+        return;
     };
-    let scene = gfx_preview::entry_preview_scene(
-        source,
-        &def.gfx,
-        &entry,
-        Direction::Down,
-        NpcAction::Stand,
-        eostudio_render::CharacterAction::Stand,
-        frame,
-        0,
-        None,
-        false,
-        false,
-    )
-    .unwrap_or_default();
-    ui[preview]
-        .renderer_mut()
-        .set_scene(scene, Camera::identity());
+    let Some(def) = palette.preview_layer.clone() else {
+        return;
+    };
+    if let (Some(preview), Some(resource)) = (palette.preview, palette.preview_resource) {
+        let entry = GfxEntry {
+            id: resource,
+            resources: vec![resource],
+        };
+        let scene = gfx_preview::entry_preview_scene(
+            source,
+            &def.gfx,
+            &entry,
+            Direction::Down,
+            NpcAction::Stand,
+            eostudio_render::CharacterAction::Stand,
+            frame,
+            0,
+            None,
+            false,
+            false,
+        )
+        .unwrap_or_default();
+        ui[preview]
+            .renderer_mut()
+            .set_scene(scene, preview_camera());
+    }
+    let _ = key;
+
+    // Animate the visible grid thumbnails only: off-screen cells are generated
+    // on demand when they scroll into view.
+    let Some(list) = palette.list else {
+        return;
+    };
+    let Some(grid) = palette.grid.clone() else {
+        return;
+    };
+    if def.animation == eostudio_core::schema::AnimationRule::None || def.animation_frames <= 1 {
+        return;
+    }
+    let frame_index = frame % def.animation_frames;
+    let rect = ui.widget_rect(list);
+    let columns = rect
+        .map(|rect| (rect.width / 75).max(1) as usize)
+        .unwrap_or(3);
+    let bands = rect
+        .map(|rect| ((rect.height + 74) / 75).max(1) as usize)
+        .unwrap_or(3);
+    // LargeIcon scroll positions are icon bands; the first visible item is
+    // band * columns.
+    let top = ui[list].top_row().saturating_mul(columns);
+    let (visible, frame_changed): (Vec<(i32, u32)>, bool) = {
+        let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+        let changed = state.frame != frame_index;
+        state.frame = frame_index;
+        (
+            state
+                .rows
+                .iter()
+                .skip(top)
+                .take(columns.saturating_mul(bands))
+                .copied()
+                .collect(),
+            changed,
+        )
+    };
+    let mut pushed = false;
+    for (graphic, resource) in visible {
+        let already = {
+            let state = grid.lock().unwrap_or_else(|error| error.into_inner());
+            state.frames.contains_key(&(graphic, frame_index))
+        };
+        if already {
+            continue;
+        }
+        if let Some(image) = graphic_frame_thumbnail(source, &def, resource, frame_index) {
+            let image_index = palette.images.push(image);
+            let mut state = grid.lock().unwrap_or_else(|error| error.into_inner());
+            state.frames.insert((graphic, frame_index), image_index);
+            pushed = true;
+        }
+    }
+    if pushed || frame_changed {
+        ui[list].set_images(palette.images.clone());
+    }
 }
 
-/// Applies an arrived 32×32 tile thumbnail to every map document palette
-/// waiting for it.
+/// Applies an arrived thumbnail to every map document palette waiting for it.
 pub fn apply_thumb_ready(
     ui: &mut Ui<Msg>,
     documents: &mut [crate::documents::Document],
     key: &ThumbKey,
     image: &Image,
 ) {
+    if key.size == ThumbSize::Small16 {
+        for document in documents.iter_mut() {
+            let Some(map_doc) = document.map.as_mut() else {
+                continue;
+            };
+            let Some(palette) = map_doc.palette_ui.as_mut() else {
+                continue;
+            };
+            if palette.stamp_rows.is_empty()
+                || palette.thumb_indices.contains_key(key)
+                || !palette
+                    .stamp_rows
+                    .iter()
+                    .any(|row| row.icon_key.as_ref() == Some(key))
+            {
+                continue;
+            }
+            let image_index = palette.images.push(image.clone());
+            palette.thumb_indices.insert(key.clone(), image_index);
+            let items = stamp_list_items(palette);
+            if let Some(list) = palette.list {
+                let selected = ui[list].selection();
+                ui[list].set_images(palette.images.clone());
+                ui[list].set_items(items);
+                if let Some(row) = selected {
+                    ui[list].select(Some(row));
+                }
+            }
+        }
+        return;
+    }
     if key.size != ThumbSize::Large32 {
         return;
     }
@@ -1280,54 +1578,29 @@ pub fn apply_thumb_ready(
         let Some(map_doc) = document.map.as_mut() else {
             continue;
         };
-        let active = map_doc.edit.active_layer.clone();
-        let selected_graphic = match &active {
-            LayerId::Graphic(layer) => map_doc.edit.graphic_selected(layer),
-            _ => 0,
-        };
         let Some(palette) = map_doc.palette_ui.as_mut() else {
             continue;
         };
         if palette.gfx_file.as_deref() != Some(key.gfx_file.as_str()) {
             continue;
         }
-        let Some((row, _)) = palette
+        let Some((graphic, _resource)) = palette
             .graphic_entries
             .iter()
-            .enumerate()
-            .find(|(_, (_, resource))| *resource == key.resource_id)
+            .copied()
+            .find(|(_, resource)| *resource == key.resource_id)
         else {
             continue;
         };
-        let _ = row;
         let image_index = palette.images.push(image.clone());
         palette.thumb_indices.insert(key.clone(), image_index);
-        let items: Vec<ListItem> = palette
-            .graphic_entries
-            .iter()
-            .map(|(graphic, resource)| {
-                let key = ThumbKey::new(
-                    palette.gfx_file.clone().unwrap_or_default(),
-                    *resource,
-                    ThumbSize::Large32,
-                );
-                let item = ListItem::new(format!("Tile {graphic}"));
-                match palette.thumb_indices.get(&key) {
-                    Some(index) => item.image(*index),
-                    None => item,
-                }
-            })
-            .collect();
+        if let Some(grid) = &palette.grid
+            && let Ok(mut state) = grid.lock()
+        {
+            state.thumbs.insert(graphic, image_index);
+        }
         if let Some(list) = palette.list {
             ui[list].set_images(palette.images.clone());
-            ui[list].set_items(items);
-            if let Some(row) = palette
-                .graphic_entries
-                .iter()
-                .position(|(graphic, _)| *graphic == selected_graphic)
-            {
-                ui[list].select(Some(row));
-            }
         }
     }
 }
