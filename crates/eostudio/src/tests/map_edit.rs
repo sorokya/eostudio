@@ -2375,7 +2375,7 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     reveal_palette_widget(&mut h, scroll, links["chests|item"], "chest Item");
     reveal_palette_label(&mut h, scroll, "Refill time:");
     reveal_palette_widget(&mut h, scroll, ints["time"], "chest Refill time");
-    reveal_palette_label(&mut h, scroll, "× 50 s");
+    reveal_palette_label(&mut h, scroll, "periods");
     reveal_palette_label(&mut h, scroll, "Amount:");
     reveal_palette_widget(&mut h, scroll, ints["amount"], "chest Amount");
 
