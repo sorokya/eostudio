@@ -75,9 +75,9 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     let camera_before = before.camera;
     let point_before = before.tile_screen_point(initial_center);
     h.pointer_move(start);
-    h.mouse_button(MouseButton::Left, true);
+    h.mouse_button(MouseButton::Right, true);
     h.pointer_move(Point::new(start.x + 64, start.y));
-    h.mouse_button(MouseButton::Left, false);
+    h.mouse_button(MouseButton::Right, false);
     let after = h.app().documents[index].map.as_ref().unwrap();
     assert_eq!(
         (
@@ -97,51 +97,42 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         "content follows the pointer 1:1"
     );
 
-    // Arrow keys scroll by pixels; Shift scrolls faster.
+    // Arrow keys do nothing (M7 D29).
     h.focus_widget(viewport);
     let camera_before = h.app().documents[index].map.as_ref().unwrap().camera;
     h.press_key(BevelKey::Right, Modifiers::NONE);
-    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
-    assert_eq!(
-        (
-            camera_after.0 - camera_before.0,
-            camera_after.1 - camera_before.1
-        ),
-        (f64::from(map_doc::ARROW_PAN_PX), 0.0)
-    );
     h.press_key(BevelKey::Down, Modifiers::SHIFT);
+    h.press_key(BevelKey::Left, Modifiers::NONE);
+    h.press_key(BevelKey::Up, Modifiers::NONE);
     let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
-    assert_eq!(
-        (
-            camera_after.0 - camera_before.0,
-            camera_after.1 - camera_before.1
-        ),
-        (
-            f64::from(map_doc::ARROW_PAN_PX),
-            f64::from(map_doc::ARROW_PAN_PX * map_doc::FAST_PAN_MULTIPLIER)
-        )
-    );
+    assert_eq!(camera_after, camera_before, "arrow keys do nothing");
 
-    // Wheel scrolls vertically by pixels; Shift+wheel scrolls horizontally.
+    // Wheel zooms around the pointer, keeping the tile under it fixed.
     let wheel = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    let camera_before = h.app().documents[index].map.as_ref().unwrap().camera;
-    h.wheel(wheel, 1);
-    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
-    // bevel reports the default three wheel lines for one physical notch.
-    let notch = f64::from(map_doc::WHEEL_PAN_PX * 3);
-    assert_eq!(camera_after, (camera_before.0, camera_before.1 - notch));
-    h.hold_shift(true);
-    h.wheel(wheel, 1);
-    h.hold_shift(false);
-    let camera_after = h.app().documents[index].map.as_ref().unwrap().camera;
-    assert_eq!(camera_after.0, camera_before.0 - notch);
-
-    // Ctrl+wheel zooms around the pointer, keeping the tile under it fixed.
     let tile_before = h.app().documents[index]
         .map
         .as_ref()
         .unwrap()
         .tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y)));
+    h.wheel(wheel, 1);
+    let zoomed = h.app().documents[index].map.as_ref().unwrap();
+    assert_eq!(zoomed.zoom, 200);
+    assert_eq!(
+        zoomed.tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y))),
+        tile_before,
+        "wheel keeps the world tile under the pointer"
+    );
+    h.wheel(wheel, -1);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
+    assert_eq!(
+        h.app().documents[index]
+            .map
+            .as_ref()
+            .unwrap()
+            .tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y))),
+        tile_before,
+        "wheel out keeps the world tile under the pointer"
+    );
     h.hold(Modifiers::CTRL);
     h.wheel(wheel, 1);
     h.hold(Modifiers::NONE);
@@ -229,9 +220,9 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         (map.camera, map.tile_screen_point(initial_center))
     };
     h.pointer_move(start);
-    h.mouse_button(MouseButton::Left, true);
+    h.mouse_button(MouseButton::Right, true);
     h.pointer_move(Point::new(start.x + 40, start.y + 20));
-    h.mouse_button(MouseButton::Left, false);
+    h.mouse_button(MouseButton::Right, false);
     let dragged_200 = {
         let map = h.app().documents[index].map.as_ref().unwrap();
         (map.camera, map.tile_screen_point(initial_center))
@@ -299,6 +290,10 @@ fn warp_double_click_opens_destination_centred_and_highlights() {
         find_visible_warp(&project).expect("a warp with an existing destination");
     let source_doc = DocKey::Map(source_key.clone());
     h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: source_doc.clone(),
+        tile: Some(warp_tile),
+    }));
     h.render();
     let index = h
         .app()
@@ -1050,6 +1045,11 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
     save_app_screenshot(&mut h, "m46-t1-map-toggles.png");
 
     // Following a warp opens the destination map with both toggles still on.
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: source_doc.clone(),
+        tile: Some(warp_tile),
+    }));
+    h.render();
     let (viewport, screen_point) = {
         let map = h.app().documents[source_index]
             .map

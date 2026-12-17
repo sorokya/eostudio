@@ -12,6 +12,7 @@ mod gfx_preview;
 mod help_doc;
 mod iso_stage;
 mod map_doc;
+mod map_edit;
 mod msg;
 mod quest_doc;
 mod schema_doc;

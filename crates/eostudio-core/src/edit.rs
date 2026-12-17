@@ -15,7 +15,10 @@ use crate::formulas::FormulaField;
 pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
-use crate::map_model::{MapDocument, map_height, map_name, map_width, set_map_name, set_map_size};
+use crate::map_model::{
+    MapDocument, map_height, map_name, map_width, set_entity_cell_records, set_graphic_cell,
+    set_grid_cell, set_map_name, set_map_size,
+};
 use crate::project::Project;
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
@@ -149,6 +152,35 @@ pub enum Command {
     },
     /// Rename a map key and rewrite every reference to it.
     RenameMapKey { old: Key, new: Key },
+    /// Replace or clear one graphic-layer tile cell.
+    SetMapGraphicTile {
+        key: Key,
+        layer: String,
+        x: i32,
+        y: i32,
+        old: Option<i32>,
+        new: Option<i32>,
+    },
+    /// Replace or clear one grid-layer tile cell.
+    SetMapGridTile {
+        key: Key,
+        layer: String,
+        x: i32,
+        y: i32,
+        old: Option<Value>,
+        new: Option<Value>,
+    },
+    /// Replace all entity records at one tile (an entity paint overwrites the
+    /// tile's records; `old`/`new` keep the exact records and list positions
+    /// for undo).
+    SetMapEntities {
+        key: Key,
+        layer: String,
+        x: i32,
+        y: i32,
+        old: Vec<(usize, Record)>,
+        new: Vec<(usize, Record)>,
+    },
     /// A schema edit (M5 C1); applies/reverts through `SchemaCommand`.
     Schema(Box<SchemaCommand>),
     /// A group of commands applied in order and reverted in reverse.
@@ -174,6 +206,9 @@ impl Command {
             | Self::DuplicateMap { .. }
             | Self::DeleteMap { .. }
             | Self::RenameMapKey { .. }
+            | Self::SetMapGraphicTile { .. }
+            | Self::SetMapGridTile { .. }
+            | Self::SetMapEntities { .. }
             | Self::Schema(_) => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
@@ -221,6 +256,15 @@ impl Command {
             Self::DuplicateMap { key, .. } => format!("Duplicate map {key}"),
             Self::DeleteMap { key, .. } => format!("Delete map {key}"),
             Self::RenameMapKey { old, .. } => format!("Rename key {old}"),
+            Self::SetMapGraphicTile { layer, x, y, .. } => {
+                format!("Edit map {layer} ({x},{y})")
+            }
+            Self::SetMapGridTile { layer, x, y, .. } => {
+                format!("Edit map {layer} ({x},{y})")
+            }
+            Self::SetMapEntities { layer, x, y, .. } => {
+                format!("Edit map {layer} ({x},{y})")
+            }
             Self::Schema(command) => command.label(),
             Self::Composite(commands) => commands
                 .first()
@@ -403,6 +447,15 @@ impl Command {
                 }
             }
             Self::RenameMapKey { old, new } => validate_rename_map(project, old, new),
+            Self::SetMapGraphicTile { key, layer, .. } => {
+                validate_map_layer(project, key, MapLayerKind::Graphic, layer)
+            }
+            Self::SetMapGridTile { key, layer, .. } => {
+                validate_map_layer(project, key, MapLayerKind::Grid, layer)
+            }
+            Self::SetMapEntities { key, layer, .. } => {
+                validate_map_layer(project, key, MapLayerKind::Entity, layer)
+            }
             Self::Schema(_) => Ok(()),
             Self::Composite(commands) => {
                 for command in commands {
@@ -502,6 +555,40 @@ impl Command {
             }
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
+            Self::SetMapGraphicTile {
+                key,
+                layer,
+                x,
+                y,
+                new,
+                ..
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    set_graphic_cell(map, layer, *x, *y, *new);
+                }
+                Ok(())
+            }
+            Self::SetMapGridTile {
+                key,
+                layer,
+                x,
+                y,
+                new,
+                ..
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    set_grid_cell(map, layer, *x, *y, new.clone());
+                }
+                Ok(())
+            }
+            Self::SetMapEntities {
+                key,
+                layer,
+                x,
+                y,
+                new,
+                ..
+            } => apply_map_entities(project, refs, key, layer, *x, *y, new.clone()),
             Self::Schema(command) => command
                 .apply(project, refs)
                 .map(|_| ())
@@ -623,6 +710,40 @@ impl Command {
                 lock_id,
             } => revert_delete_map(project, refs, key, map, *index, *lock_id),
             Self::RenameMapKey { old, new } => revert_rename_map_key(project, refs, old, new),
+            Self::SetMapGraphicTile {
+                key,
+                layer,
+                x,
+                y,
+                old,
+                ..
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    set_graphic_cell(map, layer, *x, *y, *old);
+                }
+                Ok(())
+            }
+            Self::SetMapGridTile {
+                key,
+                layer,
+                x,
+                y,
+                old,
+                ..
+            } => {
+                if let Some(map) = project.map_document_mut(key) {
+                    set_grid_cell(map, layer, *x, *y, old.clone());
+                }
+                Ok(())
+            }
+            Self::SetMapEntities {
+                key,
+                layer,
+                x,
+                y,
+                old,
+                ..
+            } => apply_map_entities(project, refs, key, layer, *x, *y, old.clone()),
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
@@ -641,6 +762,75 @@ impl Command {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MapLayerKind {
+    Graphic,
+    Grid,
+    Entity,
+}
+
+fn validate_map_layer(
+    project: &Project,
+    key: &Key,
+    kind: MapLayerKind,
+    layer: &str,
+) -> Result<(), EditError> {
+    if !project.map_documents.contains_key(key) {
+        return Err(EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: key.clone(),
+        });
+    }
+    let Some(schema) = project.map_schema() else {
+        return Err(EditError::UnknownTable("maps".to_owned()));
+    };
+    let exists = match kind {
+        MapLayerKind::Graphic => schema.graphic_layer(layer).is_some(),
+        MapLayerKind::Grid => schema.grid_layer(layer).is_some(),
+        MapLayerKind::Entity => schema.entity_layer(layer).is_some(),
+    };
+    if exists {
+        Ok(())
+    } else {
+        Err(EditError::InvalidValue {
+            path: format!("maps/{key}"),
+            reason: format!("unknown map layer `{layer}`"),
+        })
+    }
+}
+
+fn apply_map_entities(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    layer: &str,
+    x: i32,
+    y: i32,
+    records: Vec<(usize, Record)>,
+) -> Result<(), EditError> {
+    let Some(def) = project
+        .map_schema()
+        .and_then(|schema| schema.entity_layer(layer))
+        .cloned()
+    else {
+        return Err(EditError::InvalidValue {
+            path: format!("maps/{key}"),
+            reason: format!("unknown entity layer `{layer}`"),
+        });
+    };
+    let Some(map) = project.map_document_mut(key) else {
+        return Err(EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: key.clone(),
+        });
+    };
+    set_entity_cell_records(map, &def, x, y, records);
+    if let Some(map) = project.map_documents.get(key) {
+        refs.update_map(key, None, Some(map));
+    }
+    Ok(())
 }
 
 fn set_gfx_snapshot(project: &mut Project, file: &str, id: u32, snapshot: Option<&GfxSnapshot>) {

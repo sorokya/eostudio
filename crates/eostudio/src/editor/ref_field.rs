@@ -1203,6 +1203,19 @@ impl App {
                         None => Value::Int(0),
                     },
                 };
+                if matches!(session.doc, DocKey::Map(_)) {
+                    crate::map_edit::apply_stamp_pick(
+                        self,
+                        ui,
+                        &session.doc,
+                        &session.path,
+                        match value {
+                            Value::Ref(reference) => reference,
+                            _ => RefValue::None,
+                        },
+                    );
+                    return;
+                }
                 let grid_path = self.grid_path_for_cell(&session.doc, &session.path);
                 self.apply_new_value(ui, &session.doc, session.path.clone(), value, false);
                 if let Some(grid_path) = grid_path {
@@ -1227,6 +1240,10 @@ impl App {
                 }
             }
             RefMsg::Clear { doc, path } => {
+                if matches!(doc, DocKey::Map(_)) {
+                    crate::map_edit::clear_stamp_pick(self, ui, &doc, &path);
+                    return;
+                }
                 let value = self
                     .documents
                     .iter()
@@ -1253,6 +1270,12 @@ impl App {
                         &mut self.ref_ui.picker,
                     );
                     crate::gfx_doc::apply_thumb_ready(ui, &mut self.documents, &key, &image);
+                    crate::map_edit::palette::apply_thumb_ready(
+                        ui,
+                        &mut self.documents,
+                        &key,
+                        &image,
+                    );
                     if let Some(picker) = self.gfx_picker.as_mut() {
                         crate::editor::gfx_picker::apply_thumb_ready(ui, picker, &key, &image);
                     }

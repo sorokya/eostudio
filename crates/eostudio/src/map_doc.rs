@@ -21,8 +21,7 @@ use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_coord_triples,
     entity_first_ref, entity_layer_by_role, entity_layer_records, entity_records_at,
-    enum_value_i32, layer_fill_tile, map_display_name, record_i32, spec_attr_str, spec_i32_at,
-    spec_variant,
+    enum_value_i32, layer_fill_tile, map_display_name, spec_attr_str, spec_i32_at, spec_variant,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -40,18 +39,23 @@ use eostudio_render::{
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
 use crate::documents::DocKey;
+use crate::map_edit::{self, layers, palette, tools};
 use crate::msg::{CoordPickerMsg, MapMsg, Msg};
+use eostudio::thumbs::ThumbService;
 
 /// Zoom levels offered by the map view (percent).
 pub const ZOOM_LEVELS: [u16; 6] = [25, 50, 100, 200, 300, 400];
 /// Default zoom level in percent.
 pub const ZOOM_DEFAULT: u16 = 100;
-/// Arrow-key scroll step in screen pixels; Shift multiplies it.
+/// Arrow-key scroll step in screen pixels (kept for compatibility; arrow keys do nothing).
+#[allow(dead_code)]
 pub const ARROW_PAN_PX: i32 = 16;
 /// Shift+arrow multiplier.
+#[allow(dead_code)]
 pub const FAST_PAN_MULTIPLIER: i32 = 4;
 /// Wheel scroll step in screen pixels per wheel line (bevel reports three
 /// lines for one physical notch, so one notch scrolls 48 px).
+#[allow(dead_code)]
 pub const WHEEL_PAN_PX: i32 = 16;
 
 /// App-wide map view toggles. These are shared by every open map document
@@ -197,6 +201,16 @@ pub struct MapDocument {
     pub build_count: u64,
     /// Duration of the last scene build in milliseconds.
     pub last_build_ms: f64,
+    /// Layer list entries in schema order (graphic, grid, entity).
+    pub layer_entries: Vec<layers::LayerEntry>,
+    /// Editing state: active layer, tool, shape, palette selections and stamps.
+    pub edit: map_edit::EditState,
+    /// Layer-list widget handles (map documents only).
+    pub layers_ui: Option<layers::LayerListUi>,
+    /// Right-hand Palette/Properties dock widgets (map documents only).
+    pub palette_ui: Option<palette::PaletteUi>,
+    /// Toolbar tool buttons paired with their tools.
+    pub tool_buttons: Vec<(tools::Tool, Handle<Button<Msg>>)>,
 }
 
 pub const PANEL_TILE: usize = 0;
@@ -267,6 +281,7 @@ pub fn pan_camera_for_drag(camera: (f64, f64), zoom_percent: u16, dx: i32, dy: i
 
 /// Move the camera by a scroll of `(dx, dy)` screen pixels (positive = the
 /// viewport moves right/down, content moves left/up).
+#[allow(dead_code)]
 pub fn scroll_camera(camera: (f64, f64), zoom_percent: u16, dx: i32, dy: i32) -> (f64, f64) {
     let zoom = f64::from(zoom_percent.max(1));
     (
@@ -409,20 +424,24 @@ fn record_ref_key(reference: &RefValue) -> Option<&Key> {
     }
 }
 
-fn npc_graphic_from_ref(project: &Project, reference: &RefValue) -> Option<i64> {
+fn npc_graphic_from_ref(project: &Project, table: &str, reference: &RefValue) -> Option<i64> {
     let key = record_ref_key(reference)?;
-    let field = graphic_field(project, "npcs", "gfx021")?;
-    let record = project.tables.get("npcs")?.get(key)?;
+    let field = graphic_field(project, table, "gfx021")?;
+    let record = project.tables.get(table)?.get(key)?;
     match record.get(field)? {
         Value::Int(graphic) if (1..=240).contains(graphic) => Some(*graphic),
         _ => None,
     }
 }
 
-fn item_graphic_from_ref(project: &Project, reference: &RefValue) -> Option<(i64, bool)> {
+fn item_graphic_from_ref(
+    project: &Project,
+    table: &str,
+    reference: &RefValue,
+) -> Option<(i64, bool)> {
     let key = record_ref_key(reference)?;
-    let field = graphic_field(project, "items", "gfx023")?;
-    let record = project.tables.get("items")?.get(key)?;
+    let field = graphic_field(project, table, "gfx023")?;
+    let record = project.tables.get(table)?.get(key)?;
     let Value::Int(graphic) = record.get(field)? else {
         return None;
     };
@@ -430,7 +449,7 @@ fn item_graphic_from_ref(project: &Project, reference: &RefValue) -> Option<(i64
         return None;
     }
     let is_gold =
-        project.lock.table("items").and_then(|lock| lock.id_of(key)) == Some(GOLD_ITEM_ID as u32);
+        project.lock.table(table).and_then(|lock| lock.id_of(key)) == Some(GOLD_ITEM_ID as u32);
     Some((*graphic, is_gold))
 }
 
@@ -558,15 +577,13 @@ fn warp_destination(
     project: &Project,
     map: &CoreMapDocument,
     record: &Record,
-) -> Option<(RefValue, i32, i32)> {
+) -> Option<(String, RefValue, i32, i32)> {
     let schema = project.map_schema()?;
     let layer = entity_layer_by_role(schema, "warp")?;
     let _ = map;
-    let triple = entity_coord_triples(layer, record)
-        .into_iter()
-        .find(|triple| triple.table.as_deref() == Some("maps"))
-        .or_else(|| entity_coord_triples(layer, record).into_iter().next())?;
-    Some((triple.map, triple.x, triple.y))
+    let triple = entity_coord_triples(layer, record).into_iter().next()?;
+    let table = triple.table.unwrap_or_default();
+    Some((table, triple.map, triple.x, triple.y))
 }
 
 fn entity_ref_target(layer: &EntityLayerDef, record: &Record) -> Option<(String, Key)> {
@@ -582,6 +599,58 @@ fn spec_label(schema: &Schema, value: i32) -> String {
         .unwrap_or_else(|| format!("spec {value}"))
 }
 
+fn entity_ref_label(layer: &EntityLayerDef) -> String {
+    let field = layer
+        .fields
+        .iter()
+        .find(|field| field.reference.is_some())
+        .or_else(|| layer.fields.iter().find(|field| field.role(&Role::Ref)));
+    field
+        .and_then(|field| field.hints.label.clone())
+        .or_else(|| field.map(|field| field.name.replace('_', " ")))
+        .unwrap_or_else(|| "Record".to_owned())
+}
+
+fn append_entity_field_details(
+    schema: &Schema,
+    layer: &EntityLayerDef,
+    record: &Record,
+    line: &mut String,
+) {
+    let amount_field =
+        eostudio_core::map_model::entity_amount_field(layer).map(|f| f.name.as_str());
+    for field in &layer.fields {
+        if field
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::CoordX(_) | Role::CoordY(_)))
+        {
+            continue;
+        }
+        if field.reference.is_some() || amount_field == Some(field.name.as_str()) {
+            continue;
+        }
+        let label = field
+            .hints
+            .label
+            .clone()
+            .unwrap_or_else(|| field.name.replace('_', " "));
+        match record.get(&field.name) {
+            Some(Value::Int(number)) if *number != 0 => {
+                line.push_str(&format!(" ({label} {number})"));
+            }
+            Some(Value::Enum(variant)) if variant != "0" => {
+                line.push_str(&format!(" ({label} {variant})"));
+            }
+            Some(Value::Bool(true)) => line.push_str(&format!(" ({label})")),
+            Some(Value::Int(_)) => {
+                let _ = schema;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// One-line description of a tile's specials for the document status bar.
 pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32)) -> String {
     let Some(schema) = project.map_schema() else {
@@ -589,10 +658,10 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
     };
     let mut parts = Vec::new();
     if let Some(warp) = warp_at(map, schema, tile)
-        && let Some((destination, x, y)) = warp_destination(project, map, warp)
+        && let Some((table, destination, x, y)) = warp_destination(project, map, warp)
     {
         let target = record_ref_key(&destination)
-            .map(|key| record_display_name(project, "maps", key))
+            .map(|key| record_display_name(project, &table, key))
             .unwrap_or_else(|| "(none)".to_owned());
         parts.push(format!("Warp -> {target} ({x}, {y})"));
     }
@@ -606,10 +675,11 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
     if let Some(layer) = entity_layer_by_role(schema, "item_spawn") {
         for item in &items {
             let item_name = entity_ref_target(layer, item)
-                .map(|(_, key)| record_display_name(project, "items", &key))
+                .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
             parts.push(format!(
-                "Chest: {item_name} x{}",
+                "{}: {item_name} x{}",
+                layer.label,
                 entity_amount(layer, item)
             ));
         }
@@ -620,11 +690,12 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
         parts.push(spec_label(schema, value));
     }
     if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
+        let label = entity_ref_label(layer);
         for spawn in spawns_at(map, schema, tile) {
             let npc_name = entity_ref_target(layer, spawn)
                 .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
-            parts.push(format!("NPC spawn: {npc_name}"));
+            parts.push(format!("{label} spawn: {npc_name}"));
         }
     }
     if parts.is_empty() {
@@ -642,10 +713,10 @@ pub fn hover_text(project: &Project, map: &CoreMapDocument, tile: (i32, i32)) ->
     };
     let mut lines = Vec::new();
     if let Some(warp) = warp_at(map, schema, tile)
-        && let Some((destination, x, y)) = warp_destination(project, map, warp)
+        && let Some((table, destination, x, y)) = warp_destination(project, map, warp)
     {
         let target = record_ref_key(&destination)
-            .map(|key| record_display_name(project, "maps", key))
+            .map(|key| record_display_name(project, &table, key))
             .unwrap_or_else(|| "(none)".to_owned());
         lines.push(format!("Warp to {target} ({x}, {y})"));
     }
@@ -664,17 +735,14 @@ pub fn hover_text(project: &Project, map: &CoreMapDocument, tile: (i32, i32)) ->
     if let Some(layer) = entity_layer_by_role(schema, "item_spawn") {
         for item in &items {
             let item_name = entity_ref_target(layer, item)
-                .map(|(_, key)| record_display_name(project, "items", &key))
+                .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
-            let mut line = format!("Chest item: {item_name} x{}", entity_amount(layer, item));
-            let key = record_i32(item, "key").unwrap_or(0);
-            if key > 0 {
-                line.push_str(&format!(" (key {key})"));
-            }
-            let spawn_time = record_i32(item, "time").unwrap_or(0);
-            if spawn_time > 0 {
-                line.push_str(&format!(" (spawn {spawn_time}s)"));
-            }
+            let mut line = format!(
+                "{}: {item_name} x{}",
+                layer.label,
+                entity_amount(layer, item)
+            );
+            append_entity_field_details(schema, layer, item, &mut line);
             lines.push(line);
         }
     }
@@ -684,11 +752,12 @@ pub fn hover_text(project: &Project, map: &CoreMapDocument, tile: (i32, i32)) ->
         lines.push(spec_label(schema, value));
     }
     if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
+        let label = entity_ref_label(layer);
         for (index, spawn) in spawns_at(map, schema, tile).into_iter().enumerate() {
             let npc_name = entity_ref_target(layer, spawn)
                 .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
-            lines.push(format!("NPC {}: {npc_name}", index + 1));
+            lines.push(format!("{label} {}: {npc_name}", index + 1));
         }
     }
     lines.join("\n")
@@ -706,11 +775,11 @@ pub fn activation_entries(
     };
     let mut out = Vec::new();
     if let Some(warp) = warp_at(map, schema, tile)
-        && let Some((destination, x, y)) = warp_destination(project, map, warp)
+        && let Some((table, destination, x, y)) = warp_destination(project, map, warp)
         && let Some(key) = record_ref_key(&destination)
         && project.map_documents.contains_key(key)
     {
-        let target = record_display_name(project, "maps", key);
+        let target = record_display_name(project, &table, key);
         out.push(ActivationEntry {
             target: TileTarget::Map {
                 key: key.clone(),
@@ -855,7 +924,8 @@ fn leaf_stack_tile_at(
                 let Some(reference) = entity_first_ref(layer, record) else {
                     continue;
                 };
-                let Some((graphic, is_gold)) = item_graphic_from_ref(project, reference.value)
+                let Some((graphic, is_gold)) =
+                    item_graphic_from_ref(project, &reference.table, reference.value)
                 else {
                     continue;
                 };
@@ -879,7 +949,9 @@ fn leaf_stack_tile_at(
                 let Some(reference) = entity_first_ref(layer, record) else {
                     continue;
                 };
-                let Some(graphic) = npc_graphic_from_ref(project, reference.value) else {
+                let Some(graphic) =
+                    npc_graphic_from_ref(project, &reference.table, reference.value)
+                else {
                     continue;
                 };
                 npc_sprites(
@@ -1018,7 +1090,8 @@ impl MapHooks for MapSceneHooks<'_> {
             let Some(reference) = entity_first_ref(layer, record) else {
                 continue;
             };
-            let Some((graphic, is_gold)) = item_graphic_from_ref(self.project, reference.value)
+            let Some((graphic, is_gold)) =
+                item_graphic_from_ref(self.project, &reference.table, reference.value)
             else {
                 continue;
             };
@@ -1056,7 +1129,9 @@ impl MapHooks for MapSceneHooks<'_> {
             let Some(reference) = entity_first_ref(layer, record) else {
                 continue;
             };
-            let Some(graphic) = npc_graphic_from_ref(self.project, reference.value) else {
+            let Some(graphic) =
+                npc_graphic_from_ref(self.project, &reference.table, reference.value)
+            else {
                 continue;
             };
             let frame = if self.animate {
@@ -1189,8 +1264,45 @@ fn rebuild_scene(
     }
     let options = doc.render_options();
     let start = std::time::Instant::now();
+    let mut filtered_map;
+    let render_map = if let Some(schema) = project.map_schema() {
+        let hidden: Vec<String> = schema
+            .map
+            .as_ref()
+            .map(|map_schema| {
+                map_schema
+                    .entity_layers
+                    .iter()
+                    .filter(|layer| {
+                        !doc.edit
+                            .entity_visible
+                            .get(&layer.key)
+                            .copied()
+                            .unwrap_or(true)
+                    })
+                    .map(|layer| layer.key.clone())
+                    .filter(|key| {
+                        map.entity_layers
+                            .get(key)
+                            .is_some_and(|records| !records.is_empty())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if hidden.is_empty() {
+            map
+        } else {
+            filtered_map = map.clone();
+            for key in hidden {
+                filtered_map.entity_layers.insert(key, Vec::new());
+            }
+            &filtered_map
+        }
+    } else {
+        map
+    };
     let (scene, camera) = build_scene_for_camera(
-        map,
+        render_map,
         project,
         source,
         &options,
@@ -1211,6 +1323,14 @@ fn rebuild_scene(
 }
 
 fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
+    for (tool, button) in &doc.tool_buttons {
+        let active = doc.edit.tool == *tool;
+        if ui[*button].is_checked() != active {
+            ui[*button].set_checked(active);
+        }
+    }
+    layers::sync(ui, doc);
+    palette::sync_shape(ui, doc);
     for (index, &button) in doc.layer_buttons.iter().enumerate() {
         let visible = doc.layer_visible(index);
         if ui[button].is_checked() != visible {
@@ -1451,6 +1571,7 @@ impl MapMessageTarget {
 
 /// Builds the map document widgets inside `dock`.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn build_map_document(
     ui: &mut Ui<Msg>,
     dock: Handle<DockHost<Msg>>,
@@ -1460,6 +1581,31 @@ pub fn build_map_document(
     initial_center: Option<(i32, i32)>,
     highlight: Option<(i32, i32)>,
     view: &MapViewState,
+) -> (Handle<DockPanel>, MapDocument) {
+    build_map_document_with_thumbs(
+        ui,
+        dock,
+        key,
+        project,
+        source,
+        initial_center,
+        highlight,
+        view,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_map_document_with_thumbs(
+    ui: &mut Ui<Msg>,
+    dock: Handle<DockHost<Msg>>,
+    key: &Key,
+    project: &Project,
+    source: &AppBitmapSource,
+    initial_center: Option<(i32, i32)>,
+    highlight: Option<(i32, i32)>,
+    view: &MapViewState,
+    thumbs: Option<&ThumbService>,
 ) -> (Handle<DockPanel>, MapDocument) {
     let name = project
         .map_documents
@@ -1472,7 +1618,7 @@ pub fn build_map_document(
     let content = Panel::new().bevel_outer(Bevel::None);
     let (panel, content) =
         ui.dock_document(dock, DockPanel::new(name.as_str()).id(panel_id), content);
-    let document = build_map_view_into(
+    let document = build_map_view_inner(
         ui,
         content,
         key,
@@ -1482,6 +1628,8 @@ pub fn build_map_document(
         highlight,
         view,
         MapMessageTarget::Document(doc_key),
+        true,
+        thumbs,
     );
     (panel, document)
 }
@@ -1501,6 +1649,35 @@ pub(crate) fn build_map_view_into(
     view: &MapViewState,
     target: MapMessageTarget,
 ) -> MapDocument {
+    build_map_view_inner(
+        ui,
+        content,
+        key,
+        project,
+        source,
+        initial_center,
+        highlight,
+        view,
+        target,
+        false,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_map_view_inner(
+    ui: &mut Ui<Msg>,
+    content: Handle<Panel>,
+    key: &Key,
+    project: &Project,
+    source: &AppBitmapSource,
+    initial_center: Option<(i32, i32)>,
+    highlight: Option<(i32, i32)>,
+    view: &MapViewState,
+    target: MapMessageTarget,
+    editable: bool,
+    thumbs: Option<&ThumbService>,
+) -> MapDocument {
     let map = project.map_documents.get(key);
     let schema = project.map_schema();
     let definitions: Vec<&eostudio_core::schema::GraphicLayerDef> = schema
@@ -1512,7 +1689,7 @@ pub(crate) fn build_map_view_into(
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Top)
-            .bounds(0, 0, 0, 50),
+            .bounds(0, 0, 0, 74),
     );
 
     let mut layer_buttons = Vec::with_capacity(definitions.len());
@@ -1658,6 +1835,41 @@ pub(crate) fn build_map_view_into(
             }),
     );
 
+    let editing_doc_key = match &target {
+        MapMessageTarget::Document(doc) => Some(doc.clone()),
+        MapMessageTarget::Picker => None,
+    };
+    let mut edit_state = map_edit::EditState::new(schema);
+    if let Some(project_map_schema) = schema {
+        edit_state.ensure_defaults(project, project_map_schema);
+    }
+    let mut tool_buttons = Vec::new();
+    if editable {
+        let mut tool_x = 6;
+        for tool in tools::Tool::ALL {
+            let width = ((tool.caption().chars().count() as i32) * 7 + 22).clamp(60, 132);
+            let button = ui.add(
+                toolbar,
+                Button::new(tool.caption())
+                    .toggle(true)
+                    .checked(edit_state.tool == tool)
+                    .hint(tool.hint())
+                    .bounds(tool_x, 51, width, 21)
+                    .on_toggle({
+                        let doc_key = editing_doc_key.clone();
+                        move |_| match &doc_key {
+                            Some(doc) => Msg::Map(MapMsg::Edit {
+                                doc: doc.clone(),
+                                edit: map_edit::MapEditMsg::SetTool(tool),
+                            }),
+                            None => Msg::Help(crate::msg::HelpMsg::MessageBoxClosed),
+                        }
+                    }),
+            );
+            tool_buttons.push((tool, button));
+            tool_x += width + 4;
+        }
+    }
     let status = ui.add(
         content,
         StatusBar::new()
@@ -1667,6 +1879,29 @@ pub(crate) fn build_map_view_into(
             .panel(StatusPanel::new("Tile: —").width(160))
             .panel(StatusPanel::new("—").spring()),
     );
+
+    let palette_ui = if editable {
+        editing_doc_key
+            .as_ref()
+            .map(|doc_key| palette::build(ui, content, doc_key, &edit_state))
+    } else {
+        None
+    };
+    let layer_entries = schema.map(layers::layer_entries).unwrap_or_default();
+    let layers_ui = if editable {
+        editing_doc_key.as_ref().map(|doc_key| {
+            layers::build(
+                ui,
+                content,
+                doc_key,
+                &layer_entries,
+                &edit_state.active_layer,
+                view,
+            )
+        })
+    } else {
+        None
+    };
 
     // Specs legend: shown while the Specs layer is on, listing every spec
     // present in the map with its colour/glyph and count.
@@ -1748,7 +1983,19 @@ pub(crate) fn build_map_view_into(
                             | BevelKey::Down
                             | BevelKey::Enter
                             | BevelKey::F(12)
-                            | BevelKey::Char('+' | '=' | '-' | '0')
+                            | BevelKey::Char(
+                                '+' | '='
+                                    | '-'
+                                    | '0'
+                                    | 'b'
+                                    | 'B'
+                                    | 'e'
+                                    | 'E'
+                                    | 'g'
+                                    | 'G'
+                                    | 'i'
+                                    | 'I',
+                            )
                     );
                     handled.then(|| target.key(event.clone()))
                 }
@@ -1815,15 +2062,28 @@ pub(crate) fn build_map_view_into(
         last_build: None,
         build_count: 0,
         last_build_ms: 0.0,
+        layer_entries,
+        edit: edit_state,
+        layers_ui,
+        palette_ui,
+        tool_buttons,
     };
     if highlight_present && let Some(message) = target.highlight_expired(document.highlight_token) {
         document.highlight_timer = Some(ui.set_timer(Duration::from_millis(1200), message));
     }
     if let (Some(map), Some(schema)) = (map, schema) {
+        if editable {
+            layers::ensure_state(&mut document, schema, view);
+        }
         prefetch_map_bitmaps(source, map, schema);
         rebuild_scene(ui, &mut document, map, project, source);
         update_status(ui, &mut document, project, map);
     }
+    if editable && let Some(open_schema) = schema {
+        palette::refresh(ui, &mut document, project, source, thumbs, true);
+        let _ = open_schema;
+    }
+    layers::sync(ui, &document);
     sync_controls(ui, &document);
     document
 }
@@ -1861,6 +2121,9 @@ pub fn apply_view_state(
     doc.show_npcs = view.show_npcs;
     doc.show_items = view.show_items;
     doc.animate = view.animate;
+    if let Some(schema) = project.map_schema() {
+        layers::sync_from_flags(doc, schema);
+    }
     sync_controls(ui, doc);
     rebuild_scene(ui, doc, map, project, source);
 }
@@ -1908,6 +2171,38 @@ pub fn expire_highlight(
     rebuild_scene(ui, doc, map, project, source);
 }
 
+/// Rebuilds the map scene and hover after a map edit command changed the
+/// project map document.
+pub fn refresh_after_edit(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    doc.last_build = None;
+    rebuild_scene(ui, doc, map, project, source);
+    sync_controls(ui, doc);
+    update_hover(ui, doc, map, project, source);
+}
+
+/// Refreshes the map editor after an editing-state or palette change.
+pub fn refresh_edit_state(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    force_palette: bool,
+) {
+    doc.last_build = None;
+    palette::refresh(ui, doc, project, source, thumbs, force_palette);
+    sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
+    update_hover(ui, doc, map, project, source);
+}
+
 pub fn handle_resize(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -1950,6 +2245,7 @@ pub fn handle_frame(
     }
     doc.clock.advance_elapsed(since);
     rebuild_scene(ui, doc, map, project, source);
+    palette::update_animation(ui, doc, source);
 }
 
 pub fn set_layer_visible(
@@ -1979,6 +2275,9 @@ pub fn set_layer_visible(
             let _ = (map, source);
         }
         LayerToggle::Entity(_) => {}
+    }
+    if let Some(schema) = project.map_schema() {
+        layers::sync_from_flags(doc, schema);
     }
     sync_controls(ui, doc);
     rebuild_scene(ui, doc, map, project, source);
@@ -2022,6 +2321,9 @@ pub fn set_specs(
 ) {
     if doc.show_specs != visible {
         doc.show_specs = visible;
+        if let Some(schema) = project.map_schema() {
+            layers::sync_from_flags(doc, schema);
+        }
         sync_controls(ui, doc);
         rebuild_scene(ui, doc, map, project, source);
     }
@@ -2109,6 +2411,7 @@ pub fn zoom_actual(
     zoom_to_at(ui, doc, map, project, source, ZOOM_DEFAULT, None);
 }
 
+#[allow(dead_code)]
 fn scroll_by_screen(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -2147,18 +2450,19 @@ pub fn handle_mouse(
             update_hover(ui, doc, map, project, source);
             return Some(doc.stack_hit_tile(map, project, source, point));
         }
-        MouseKind::Down(MouseButton::Left)
-        | MouseKind::Down(MouseButton::Middle)
-        | MouseKind::Down(MouseButton::Right) => {
+        MouseKind::Down(MouseButton::Left) => {
+            doc.drag = None;
+            doc.last_pointer = Some(point);
+            doc.selected_tile = Some(doc.stack_hit_tile(map, project, source, point));
+            update_hover(ui, doc, map, project, source);
+        }
+        MouseKind::Down(MouseButton::Middle) | MouseKind::Down(MouseButton::Right) => {
             doc.drag = Some(DragState {
                 start_pos: point,
                 start_camera: doc.camera,
                 zoom_percent: doc.zoom,
             });
             doc.last_pointer = Some(point);
-            if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
-                doc.selected_tile = Some(doc.stack_hit_tile(map, project, source, point));
-            }
             update_hover(ui, doc, map, project, source);
         }
         MouseKind::Up(_) => {
@@ -2167,7 +2471,7 @@ pub fn handle_mouse(
         MouseKind::Move => {
             doc.last_pointer = Some(point);
             if let Some(drag) = doc.drag
-                && (event.buttons.left || event.buttons.middle || event.buttons.right)
+                && (event.buttons.middle || event.buttons.right)
             {
                 let dx = point.0.saturating_sub(drag.start_pos.0);
                 let dy = point.1.saturating_sub(drag.start_pos.1);
@@ -2190,38 +2494,51 @@ pub fn handle_mouse(
                 update_hover(ui, doc, map, project, source);
             }
         }
-        MouseKind::Wheel(delta) => {
-            if delta == 0 {
-                return None;
-            }
-            if event.modifiers.ctrl {
-                let direction = if delta > 0 { 1 } else { -1 };
-                let target = if direction > 0 {
-                    next_zoom_in(doc.zoom)
-                } else {
-                    next_zoom_out(doc.zoom)
-                };
-                zoom_to_at(
-                    ui,
-                    doc,
-                    map,
-                    project,
-                    source,
-                    target,
-                    Some((f64::from(point.0), f64::from(point.1))),
-                );
-            } else if event.modifiers.shift {
-                scroll_by_screen(ui, doc, map, project, source, -delta * WHEEL_PAN_PX, 0);
-            } else {
-                scroll_by_screen(ui, doc, map, project, source, 0, -delta * WHEEL_PAN_PX);
-            }
+        MouseKind::Wheel(delta) if delta != 0 => {
+            zoom_step_at(ui, doc, map, project, source, delta, point);
         }
-        MouseKind::HorizontalWheel(delta) if delta != 0 && !event.modifiers.ctrl => {
-            scroll_by_screen(ui, doc, map, project, source, delta * WHEEL_PAN_PX, 0);
+        MouseKind::WheelPixels { y, .. } if y != 0.0 => {
+            let direction = if y < 0.0 { 1 } else { -1 };
+            zoom_step_at(ui, doc, map, project, source, direction, point);
+        }
+        MouseKind::HorizontalWheel(delta) if delta != 0 => {
+            zoom_step_at(ui, doc, map, project, source, delta, point);
+        }
+        MouseKind::Zoom { delta, .. } if delta != 0.0 => {
+            let direction = if delta > 0.0 { 1 } else { -1 };
+            zoom_step_at(ui, doc, map, project, source, direction, point);
         }
         _ => {}
     }
     None
+}
+
+fn zoom_step_at(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    direction: i32,
+    point: (i32, i32),
+) {
+    if direction == 0 {
+        return;
+    }
+    let target = if direction > 0 {
+        next_zoom_in(doc.zoom)
+    } else {
+        next_zoom_out(doc.zoom)
+    };
+    zoom_to_at(
+        ui,
+        doc,
+        map,
+        project,
+        source,
+        target,
+        Some((f64::from(point.0), f64::from(point.1))),
+    );
 }
 
 /// Handles a viewport key event; returns a tile to activate on Enter/F12.
@@ -2250,21 +2567,19 @@ pub fn handle_key(
     if !plain {
         return None;
     }
-    let step = if event.modifiers.shift {
-        ARROW_PAN_PX * FAST_PAN_MULTIPLIER
-    } else {
-        ARROW_PAN_PX
-    };
     match event.key {
-        BevelKey::Left => scroll_by_screen(ui, doc, map, project, source, -step, 0),
-        BevelKey::Right => scroll_by_screen(ui, doc, map, project, source, step, 0),
-        BevelKey::Up => scroll_by_screen(ui, doc, map, project, source, 0, -step),
-        BevelKey::Down => scroll_by_screen(ui, doc, map, project, source, 0, step),
         BevelKey::Enter | BevelKey::F(12) => {
             return doc.hover_tile.or(doc.selected_tile);
         }
         BevelKey::Char('+') | BevelKey::Char('=') => zoom_in(ui, doc, map, project, source),
         BevelKey::Char('-') => zoom_out(ui, doc, map, project, source),
+        BevelKey::Char(ch) => {
+            if let Some(tool) = tools::Tool::from_shortcut(ch) {
+                doc.edit.tool = tool;
+                sync_controls(ui, doc);
+            }
+        }
+        // Arrow keys deliberately do nothing (M7 D29).
         _ => {}
     }
     None

@@ -728,9 +728,21 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     let _ = h.render();
     assert!(h.ui().has_tooltip(), "item stack tooltip shows");
     let tooltip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    let item_label = entity_layer_by_role(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .map_schema()
+            .expect("schema"),
+        "item_spawn",
+    )
+    .map(|layer| layer.label.as_str())
+    .unwrap_or("Item");
     assert!(
-        tooltip.contains("Chest item"),
-        "item stack tooltip lists the items: {tooltip:?}"
+        tooltip.contains(&format!("{item_label}:")),
+        "item stack tooltip lists the items with the schema layer label: {tooltip:?}"
     );
     let scene = {
         let viewport = m47_v1_map_doc(&h, &map_doc)

@@ -1110,6 +1110,192 @@ pub fn entity_records_at<'a>(
         .collect()
 }
 
+/// Stored graphic value at `(x, y)` on a graphic layer, or `None` when no
+/// explicit tile entry exists.
+pub fn graphic_cell(document: &MapDocument, layer: &str, x: i32, y: i32) -> Option<i32> {
+    let layer = document.graphic_layers.get(layer)?;
+    let row = layer.rows.iter().find(|row| row.y == y)?;
+    row.tiles
+        .iter()
+        .find(|tile| tile.x == x)
+        .map(|tile| tile.graphic)
+}
+
+/// Sets or removes one graphic cell, keeping rows and tiles in canonical
+/// row/x order for deterministic TOML.
+pub fn set_graphic_cell(
+    document: &mut MapDocument,
+    layer: &str,
+    x: i32,
+    y: i32,
+    value: Option<i32>,
+) {
+    let Some(layer) = document.graphic_layers.get_mut(layer) else {
+        return;
+    };
+    match value {
+        Some(graphic) => {
+            let row_index = match layer.rows.iter().position(|row| row.y == y) {
+                Some(index) => index,
+                None => {
+                    let index = layer.rows.partition_point(|row| row.y < y);
+                    layer.rows.insert(
+                        index,
+                        GraphicRow {
+                            y,
+                            tiles: Vec::new(),
+                        },
+                    );
+                    index
+                }
+            };
+            let row = &mut layer.rows[row_index];
+            match row.tiles.iter_mut().find(|tile| tile.x == x) {
+                Some(tile) => tile.graphic = graphic,
+                None => {
+                    let index = row.tiles.partition_point(|tile| tile.x < x);
+                    row.tiles.insert(index, GraphicTile { x, graphic });
+                }
+            }
+        }
+        None => {
+            if let Some(row_index) = layer.rows.iter().position(|row| row.y == y) {
+                let row = &mut layer.rows[row_index];
+                row.tiles.retain(|tile| tile.x != x);
+                if row.tiles.is_empty() {
+                    layer.rows.remove(row_index);
+                }
+            }
+        }
+    }
+}
+
+/// Stored enum value at `(x, y)` on a grid layer, or `None` when there is no
+/// tile entry.
+pub fn grid_cell(document: &MapDocument, layer: &str, x: i32, y: i32) -> Option<Value> {
+    let layer = document.grid_layers.get(layer)?;
+    let row = layer.rows.iter().find(|row| row.y == y)?;
+    row.tiles
+        .iter()
+        .find(|tile| tile.x == x)
+        .map(|tile| tile.value.clone())
+}
+
+/// Sets or removes one grid cell, keeping rows and tiles in canonical order.
+pub fn set_grid_cell(
+    document: &mut MapDocument,
+    layer: &str,
+    x: i32,
+    y: i32,
+    value: Option<Value>,
+) {
+    let Some(layer) = document.grid_layers.get_mut(layer) else {
+        return;
+    };
+    match value {
+        Some(value) => {
+            let row_index = match layer.rows.iter().position(|row| row.y == y) {
+                Some(index) => index,
+                None => {
+                    let index = layer.rows.partition_point(|row| row.y < y);
+                    layer.rows.insert(
+                        index,
+                        GridRow {
+                            y,
+                            tiles: Vec::new(),
+                        },
+                    );
+                    index
+                }
+            };
+            let row = &mut layer.rows[row_index];
+            match row.tiles.iter_mut().find(|tile| tile.x == x) {
+                Some(tile) => tile.value = value,
+                None => {
+                    let index = row.tiles.partition_point(|tile| tile.x < x);
+                    row.tiles.insert(index, GridTile { x, value });
+                }
+            }
+        }
+        None => {
+            if let Some(row_index) = layer.rows.iter().position(|row| row.y == y) {
+                let row = &mut layer.rows[row_index];
+                row.tiles.retain(|tile| tile.x != x);
+                if row.tiles.is_empty() {
+                    layer.rows.remove(row_index);
+                }
+            }
+        }
+    }
+}
+
+/// Entity records at `(x, y)` of one entity layer, in record order.
+pub fn entity_cell_records(
+    document: &MapDocument,
+    layer: &EntityLayerDef,
+    x: i32,
+    y: i32,
+) -> Vec<Record> {
+    document
+        .entity_layers
+        .get(&layer.key)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|record| entity_coord(&layer.fields, record) == Some((x, y)))
+        .cloned()
+        .collect()
+}
+
+/// Replaces all entity records at `(x, y)` with `records`, inserted at
+/// `index` after the existing tile records are removed.
+pub fn set_entity_cell_records(
+    document: &mut MapDocument,
+    layer: &EntityLayerDef,
+    x: i32,
+    y: i32,
+    records: Vec<(usize, Record)>,
+) {
+    let Some(list) = document.entity_layers.get_mut(&layer.key) else {
+        return;
+    };
+    list.retain(|record| entity_coord(&layer.fields, record) != Some((x, y)));
+    let mut indexed = records;
+    indexed.sort_by_key(|(index, _)| *index);
+    for (index, record) in indexed {
+        let at = index.min(list.len());
+        list.insert(at, record);
+    }
+}
+
+/// Writes the top-level `coord_x` / `coord_y` fields of an entity record.
+pub fn set_entity_coord(layer: &EntityLayerDef, record: &mut Record, x: i32, y: i32) {
+    for field in &layer.fields {
+        if field
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::CoordX(_)))
+        {
+            record.insert(field.name.clone(), Value::Int(i64::from(x)));
+        } else if field
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::CoordY(_)))
+        {
+            record.insert(field.name.clone(), Value::Int(i64::from(y)));
+        }
+    }
+}
+
+/// The field carrying the amount/quantity of one entity layer, if any.
+pub fn entity_amount_field(layer: &EntityLayerDef) -> Option<&Field> {
+    layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Amount))
+        .or_else(|| layer.fields.iter().find(|field| field.name == "amount"))
+}
+
 /// Position of an entity record at `(layer key, index)`.
 pub fn entity_record_coord(
     document: &MapDocument,
