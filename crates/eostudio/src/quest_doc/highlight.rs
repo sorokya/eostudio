@@ -269,7 +269,9 @@ pub fn chips(analysis: &Analysis, snapshot: &QuestEnvView<'_>) -> Vec<Chip> {
         if end <= start {
             continue;
         }
-        let label = snapshot.display(reference.kind, &reference.key);
+        let Some(label) = snapshot.resolved_display(reference.kind, &reference.key) else {
+            continue;
+        };
         let icon: Image = snapshot.icon(reference.kind, &reference.key);
         out.push(
             Chip::new((line_index, start, end), CHIP_BACKGROUND)

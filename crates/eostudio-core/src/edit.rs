@@ -1722,13 +1722,10 @@ fn map_display_name(project: &Project, key: &Key) -> String {
     project
         .map_documents
         .get(key)
-        .map(|map| {
-            project
-                .map_schema()
-                .map(|schema| map_name(map, schema).trim().to_owned())
-                .unwrap_or_default()
+        .and_then(|map| {
+            let schema = project.map_schema()?;
+            Some(crate::map_model::map_display_name(key, map, schema))
         })
-        .filter(|name| !name.is_empty())
         .unwrap_or_else(|| key.to_string())
 }
 

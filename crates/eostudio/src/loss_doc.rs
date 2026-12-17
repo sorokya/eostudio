@@ -36,18 +36,20 @@ pub struct LossDoc {
     pub migration_links: Vec<Handle<LinkLabel<Msg>>>,
     pub content: LossContent,
     pub rows: Vec<LossRowData>,
+    /// Display labels for each report issue's Record column.
+    pub record_labels: Vec<String>,
     pub sort_column: usize,
     pub sort_ascending: bool,
     pub exported_json: Option<String>,
 }
 
 const LOSS_COLUMNS: [(&str, i32); 6] = [
-    ("Severity", 150),
-    ("Action", 70),
-    ("Code", 120),
-    ("Record", 110),
-    ("Field", 85),
-    ("Detail", 275),
+    ("Severity", 90),
+    ("Action", 96),
+    ("Code", 130),
+    ("Record", 200),
+    ("Field", 90),
+    ("Detail", 225),
 ];
 
 fn group_key(entry: &LossEntry) -> String {
@@ -146,12 +148,17 @@ impl LossDoc {
                 let Some(issue) = self.content.report.issues.get(*entry) else {
                     return ListItem::new("");
                 };
+                let record_label = self
+                    .record_labels
+                    .get(*entry)
+                    .cloned()
+                    .unwrap_or_else(|| issue.record.clone());
                 let record = match issue.line {
                     Some(line) if !issue.record.is_empty() => {
-                        format!("{} (line {line})", issue.record)
+                        format!("{record_label} (line {line})")
                     }
                     Some(line) => format!("line {line}"),
-                    None => issue.record.clone(),
+                    None => record_label,
                 };
                 ListItem::new(severity_label(issue.severity))
                     .subitem(issue.action.as_str())
@@ -191,12 +198,65 @@ impl LossDoc {
     }
 }
 
+/// Formats a loss entry's Record column as the project record's display name with its key
+/// (for attached tables such as drops, the owner record's name and key).
+fn loss_record_label(project: Option<&Project>, issue: &LossEntry) -> String {
+    let raw = issue.record.trim();
+    if raw.is_empty() {
+        return issue.record.clone();
+    }
+    let Some(project) = project else {
+        return issue.record.clone();
+    };
+    let mut key = Key::new(raw).ok();
+    let mut table = issue.table.clone();
+    if let Some(schema) = project.schema(&issue.table)
+        && let Some(attachment) = &schema.attach_to
+    {
+        table = attachment.table.clone();
+        if key.is_none()
+            && let Ok(id) = raw.parse::<u32>()
+        {
+            key = project
+                .lock
+                .table(&table)
+                .and_then(|lock| lock.key_of(id))
+                .cloned();
+        }
+    }
+    let Some(key) = key else {
+        return issue.record.clone();
+    };
+    if table.is_empty() {
+        return issue.record.clone();
+    }
+    let exists = if table == "maps" || table == "quests" {
+        table == "maps" && project.map_documents.contains_key(&key)
+            || table == "quests" && project.quests.contains_key(&key)
+    } else {
+        project
+            .tables
+            .get(&table)
+            .is_some_and(|records| records.contains_key(&key))
+    };
+    if !exists {
+        return issue.record.clone();
+    }
+    let name = crate::tooltips::display_name(project, &table, &key);
+    if name == key.as_str() {
+        key.to_string()
+    } else {
+        format!("{name} ({key})")
+    }
+}
+
 /// Builds the Loss report document body into `root`.
 pub fn build_loss_document(
     ui: &mut Ui<Msg>,
     root: Handle<Panel>,
     content: LossContent,
     key: &DocKey,
+    project: Option<&Project>,
 ) -> LossDoc {
     let report = content.report.clone();
     let notes = content.notes.clone();
@@ -310,6 +370,12 @@ pub fn build_loss_document(
         list_view = list_view.column(Column::new(caption).width(width));
     }
     let list = ui.add(root, list_view);
+    let record_labels = content
+        .report
+        .issues
+        .iter()
+        .map(|issue| loss_record_label(project, issue))
+        .collect();
     let mut doc = LossDoc {
         list,
         summary,
@@ -317,6 +383,7 @@ pub fn build_loss_document(
         migration_links,
         content,
         rows: Vec::new(),
+        record_labels,
         sort_column: 0,
         sort_ascending: true,
         exported_json: None,
@@ -343,9 +410,13 @@ pub(crate) fn open_loss_report(app: &mut App, ui: &mut Ui<Msg>, content: LossCon
         bevel::DockPanel::new(title).id(id),
         Panel::new().bevel_outer(Bevel::None),
     );
+    let project = app
+        .open
+        .as_ref()
+        .map(|open| std::sync::Arc::clone(&open.project));
     let loss = {
         let content_for_build = content.clone();
-        build_loss_document(ui, root, content_for_build, &key)
+        build_loss_document(ui, root, content_for_build, &key, project.as_deref())
     };
     let mut document = Document::new(key.clone(), panel, None, None, None);
     document.loss = Some(loss);

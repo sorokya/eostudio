@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Bevel, Canvas, Color, DockHost, DockPanel, DockSide, Handle, MouseButton, MouseEvent,
+    Align, Bevel, Canvas, Color, DockHost, DockPanel, DockSide, Handle, MouseButton, MouseEvent,
     MouseKind, Panel, Point, Rect, TimerId, Ui,
 };
 use eostudio_core::keys::Key;
@@ -136,7 +136,10 @@ pub struct MinimapSignature {
     pub viewport_size: (i32, i32),
 }
 
-/// Builds the Minimap dock on the right side of `dock`.
+/// Height of the compact minimap canvas in the left dock column.
+pub const MINIMAP_CANVAS_HEIGHT: i32 = 220;
+
+/// Builds the compact Minimap pane tabbed in the left column beside Map Properties.
 pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) -> MinimapDock {
     let body = Panel::new().bevel_outer(Bevel::None);
     let (panel, body) = ui.dock_tool(
@@ -144,12 +147,14 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
         DockPanel::new("Minimap")
             .id(MINIMAP_PANEL_ID)
             .closable(false),
-        DockSide::Right,
+        DockSide::Left,
         body,
     );
     let canvas = ui.add(
         body,
         Canvas::new()
+            .align(Align::Top)
+            .bounds(0, 0, 0, MINIMAP_CANVAS_HEIGHT)
             .color(Color::rgb(0x181c20))
             .on_mouse(|event| Some(Msg::Map(MapMsg::MinimapMouse { event })))
             .on_resize(|size| Msg::Map(MapMsg::MinimapResize { size })),
@@ -157,7 +162,7 @@ pub fn build_dock(ui: &mut Ui<Msg>, dock: Handle<DockHost<Msg>>, map_key: &Key) 
     MinimapDock {
         panel,
         canvas,
-        size: (180, 140),
+        size: (220, MINIMAP_CANVAS_HEIGHT),
         map_key: Some(map_key.clone()),
         last_draw: None,
         last_signature: None,
@@ -327,7 +332,9 @@ pub fn request_refresh(
     revision: u64,
 ) {
     let sig = signature(map_key, revision, map, schema, doc);
-    if dock.last_signature.as_ref() == Some(&sig) || dock.pending_signature.as_ref() == Some(&sig) {
+    if dock.last_signature.as_ref() == Some(&sig)
+        || (dock.pending_signature.as_ref() == Some(&sig) && dock.timer.is_some())
+    {
         return;
     }
     let now = Instant::now();

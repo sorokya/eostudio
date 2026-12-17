@@ -21,7 +21,7 @@ use crate::edit::FieldPath;
 use crate::keys::Key;
 use crate::map_model::{
     MapDocument, entity_coord, entity_coord_triples, entity_first_ref, entity_layer_by_role,
-    entity_layer_records, header_field, map_name, sign_text,
+    entity_layer_records, header_field, sign_text,
 };
 use crate::project::Project;
 use crate::record::{Record, RefValue, Value};
@@ -836,12 +836,7 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
 }
 
 fn map_display_name(key: &Key, map: &MapDocument, schema: &Schema) -> String {
-    let trimmed = map_name(map, schema).trim();
-    if trimmed.is_empty() {
-        key.as_str().to_owned()
-    } else {
-        trimmed.to_owned()
-    }
+    crate::map_model::map_display_name(key, map, schema)
 }
 
 fn search_map(

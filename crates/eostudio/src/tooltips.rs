@@ -37,14 +37,34 @@ pub fn display_name(project: &Project, table: &str, key: &Key) -> String {
     }
 }
 
-/// Display name of a quest from its source's `questname "..."` directive, falling back to
-/// the key when the source has no readable name.
+/// Display name of a quest: its metadata title when set, else the source's
+/// `questname "..."` directive, falling back to the key when neither is present.
 pub fn quest_display_name(project: &Project, key: &Key) -> String {
+    quest_name(project, key).unwrap_or_else(|| key.as_str().to_owned())
+}
+
+/// The quest's non-empty display name (metadata title first, then source `questname`).
+pub fn quest_name(project: &Project, key: &Key) -> Option<String> {
+    if let Some(meta) = project.quest_meta.get(key) {
+        let title = meta.title.trim();
+        if !title.is_empty() {
+            return Some(title.to_owned());
+        }
+    }
     project
         .quests
         .get(key)
         .and_then(|source| quest_name_from_source(&source.text))
-        .unwrap_or_else(|| key.as_str().to_owned())
+}
+
+/// Header form of a quest name: `Name (key)`, or just the key when no name is set.
+pub fn quest_header_name(project: &Project, key: &Key) -> String {
+    let name = quest_display_name(project, key);
+    if name == key.as_str() {
+        name
+    } else {
+        format!("{name} ({key})")
+    }
 }
 
 fn quest_name_from_source(text: &str) -> Option<String> {

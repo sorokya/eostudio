@@ -92,6 +92,7 @@ pub struct QuestDoc {
     pub graph_drag: Option<GraphDrag>,
     pub selected_state: Option<usize>,
     pub hover_state: Option<usize>,
+    pub hover_edge: Option<usize>,
 }
 
 impl std::fmt::Debug for QuestDoc {
@@ -241,6 +242,15 @@ fn rebuild_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
     {
         doc.selected_state = None;
     }
+    if let Some(edge) = doc.hover_edge
+        && edge >= doc.graph.edges.len()
+    {
+        doc.hover_edge = None;
+    }
+    if doc.graph_size.0 > 0 && doc.graph_size.1 > 0 {
+        doc.graph
+            .layout_for_canvas(doc.graph_size.0, doc.graph_size.1);
+    }
     if (!doc.graph_fitted || !doc.graph_user_interacted)
         && doc.graph_size.0 > 0
         && doc.graph_size.1 > 0
@@ -260,13 +270,18 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
     let zoom = doc.graph_zoom;
     let selected = doc.selected_state;
     let hover = doc.hover_state;
-    ui[canvas].draw(|drawing| {
-        graph::draw(drawing, graph, pan, zoom, selected, hover);
+    let canvas_size = doc.graph_size;
+    ui[canvas].draw(move |drawing| {
+        graph::draw(drawing, graph, pan, zoom, selected, hover, canvas_size);
     });
 }
 
 fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
-    let key_text = format!("Quest {} \u{00b7} {}", doc.key, dialect_label(doc.dialect));
+    let key_text = format!(
+        "{} · {}",
+        crate::tooltips::quest_header_name(project, &doc.key),
+        dialect_label(doc.dialect)
+    );
     if ui[doc.dialect_label].caption() != key_text {
         ui[doc.dialect_label].set_caption(key_text);
     }
@@ -492,9 +507,15 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     }
 
     let content = Panel::new().bevel_outer(Bevel::None);
-    let (panel, root) = ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), content);
+    let (panel, root) = ui.dock_document(
+        app.dock,
+        DockPanel::new(title.as_str())
+            .id(id)
+            .hint(format!("Key: {}", quest_key.as_str())),
+        content,
+    );
 
-    // Editor header: key/dialect, optional metadata (title, notes) and translation command.
+    // Editor header: display name/key and dialect, optional metadata (title, notes) and translation command.
     let header = ui.add(
         root,
         Panel::new()
@@ -505,8 +526,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let dialect_label_handle = ui.add(
         header,
         Label::new(format!(
-            "Quest {} \u{00b7} {}",
-            quest_key,
+            "{} · {}",
+            crate::tooltips::quest_header_name(&project, quest_key),
             dialect_label(dialect)
         ))
         .bold(true)
@@ -649,6 +670,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         graph_drag: None,
         selected_state: None,
         hover_state: None,
+        hover_edge: None,
     };
     refresh_presentation(ui, &mut doc);
     sync_header(ui, &mut doc, &project);
@@ -756,9 +778,14 @@ fn after_source_changed(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
         let panel = document.panel;
         let dirty = document.dirty;
         ui.set_panel_dirty(panel, dirty);
+        if let Some(project) = project.as_deref() {
+            let title = crate::tooltips::quest_display_name(project, &quest.key);
+            ui.set_panel_title(panel, title);
+        }
     }
     app.schedule_validation(ui, Some(RecordRef::new("quests".to_owned(), key)), false);
     app.refresh_commands(ui);
+    app.refresh_window_menu(ui);
     app.sync_caption(ui);
 }
 
@@ -1714,6 +1741,16 @@ fn update_quest_meta_field(
         Ok(command) => {
             if let Err(error) = app.execute_project_command_coalesced(ui, command, true) {
                 status::set_message(ui, app.status, format!("Metadata edit failed: {error}"));
+            } else if let Some(project) = app.open.as_ref().map(|open| open.project.clone()) {
+                let title = crate::tooltips::quest_display_name(&project, &quest_key);
+                if let Some(index) = doc_index(app, key) {
+                    let panel = app.documents[index].panel;
+                    ui.set_panel_title(panel, title);
+                    if let Some(quest) = app.documents[index].quest.as_mut() {
+                        sync_header(ui, quest, &project);
+                    }
+                }
+                app.refresh_window_menu(ui);
             }
         }
         Err(error) => {
@@ -1730,11 +1767,14 @@ fn handle_graph_resize(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, width: i32
         return;
     };
     quest.graph_size = (width.max(1), height.max(1));
-    if !quest.graph_user_interacted && width > 0 && height > 0 {
-        let (pan, zoom) = graph::fit_view(&quest.graph, width, height);
-        quest.graph_pan = pan;
-        quest.graph_zoom = zoom;
-        quest.graph_fitted = true;
+    if width > 0 && height > 0 {
+        quest.graph.layout_for_canvas(width, height);
+        if !quest.graph_user_interacted {
+            let (pan, zoom) = graph::fit_view(&quest.graph, width, height);
+            quest.graph_pan = pan;
+            quest.graph_zoom = zoom;
+            quest.graph_fitted = true;
+        }
     }
     redraw_graph(ui, quest);
 }
@@ -1783,8 +1823,31 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                     quest.hover_state = hover;
                     redraw = true;
                 }
+                let edge = quest
+                    .graph
+                    .edge_at(quest.graph_pan, quest.graph_zoom, event.position);
+                if quest.hover_edge != edge {
+                    quest.hover_edge = edge;
+                    let canvas = quest.graph_canvas;
+                    let hint = edge
+                        .and_then(|index| quest.graph.edges.get(index))
+                        .map(|edge| edge.label.clone())
+                        .unwrap_or_default();
+                    ui[canvas].set_hint(hint);
+                }
             }
             if redraw {
+                redraw_graph(ui, quest);
+            }
+        }
+        MouseKind::Leave => {
+            if let Some(quest) = app.documents[index].quest.as_mut()
+                && (quest.hover_state.is_some() || quest.hover_edge.is_some())
+            {
+                quest.hover_state = None;
+                quest.hover_edge = None;
+                let canvas = quest.graph_canvas;
+                ui[canvas].set_hint("");
                 redraw_graph(ui, quest);
             }
         }
@@ -1929,7 +1992,12 @@ impl App {
         ui.focus(memo);
         self.quest_focused
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        status::set_message(ui, self.status, format!("Opened Quest {key}"));
+        let display = self
+            .open
+            .as_ref()
+            .map(|open| crate::tooltips::quest_display_name(&open.project, key))
+            .unwrap_or_else(|| key.as_str().to_owned());
+        status::set_message(ui, self.status, format!("Opened {display}"));
     }
 
     /// Handles messages from quest editor documents (M8 C).
@@ -2021,7 +2089,12 @@ impl App {
                     .and_then(|dialog| dialog.loss_lines.get(row).copied().flatten());
                 if let (Some(line), DocKey::Quest(key)) = (line, doc) {
                     self.open_quest_at(ui, &key, Some(line), None);
-                    status::set_message(ui, self.status, format!("Quest {} line {line}", key));
+                    let display = self
+                        .open
+                        .as_ref()
+                        .map(|open| crate::tooltips::quest_display_name(&open.project, &key))
+                        .unwrap_or_else(|| key.as_str().to_owned());
+                    status::set_message(ui, self.status, format!("{display} line {line}"));
                 }
             }
             QuestMsg::TranslateResult { result } => {

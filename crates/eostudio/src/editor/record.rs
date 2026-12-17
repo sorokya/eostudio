@@ -2483,6 +2483,7 @@ fn build_list_grid(
     let mut grid_builder = Grid::new()
         .header(true)
         .row_select(true)
+        .hide_selection(false)
         .row_resize(false)
         .indicator(false)
         .on_edit({

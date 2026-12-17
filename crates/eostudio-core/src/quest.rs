@@ -141,12 +141,7 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> Option<Stri
     if table == "maps" {
         let map = project.map_documents.get(key)?;
         let schema = project.map_schema()?;
-        let name = crate::map_model::map_name(map, schema).trim();
-        return Some(if name.is_empty() {
-            key.as_str().to_owned()
-        } else {
-            name.to_owned()
-        });
+        return Some(crate::map_model::map_display_name(key, map, schema));
     }
     let record = project.tables.get(table)?.get(key)?;
     let schema = project.schema(table)?;

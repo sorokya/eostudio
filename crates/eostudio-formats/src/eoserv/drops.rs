@@ -425,6 +425,8 @@ fn export_int(
 struct DropInput<'a> {
     npc: i64,
     row: &'a Record,
+    /// Project key of the owning record, used in loss report entries.
+    record_key: String,
 }
 
 fn drop_owner_id(
@@ -511,7 +513,11 @@ fn desired_entries(
                 .map(i64::from)
                 .unwrap_or(0);
             for record in records {
-                records_inputs.push(DropInput { npc, row: record });
+                records_inputs.push(DropInput {
+                    npc,
+                    row: record,
+                    record_key: owner_key.as_str().to_owned(),
+                });
             }
         }
     }
@@ -524,13 +530,22 @@ fn desired_entries(
                 key.as_str(),
                 losses,
             );
-            records_inputs.push(DropInput { npc, row: record });
+            records_inputs.push(DropInput {
+                npc,
+                row: record,
+                record_key: key.as_str().to_owned(),
+            });
         }
     }
     records_inputs.sort_by_key(|input| input.npc);
 
     for input in records_inputs {
         let label = input.npc.to_string();
+        let record_label = if input.record_key.is_empty() {
+            label.clone()
+        } else {
+            input.record_key
+        };
         let Some(field) = list_field else {
             continue;
         };
@@ -539,7 +554,7 @@ fn desired_entries(
                 losses,
                 FILE,
                 TABLE,
-                &label,
+                &record_label,
                 "drop_rate",
                 "drop list field is not a list of structs",
             );
@@ -558,7 +573,7 @@ fn desired_entries(
                 losses,
                 FILE,
                 TABLE,
-                &label,
+                &record_label,
                 "drop row has no reference field to `items`; drop row omitted",
             );
             let min = require_role(
@@ -567,7 +582,7 @@ fn desired_entries(
                 losses,
                 FILE,
                 TABLE,
-                &label,
+                &record_label,
                 "drop row has no `min_amount` role; drop row omitted",
             );
             let max = require_role(
@@ -576,7 +591,7 @@ fn desired_entries(
                 losses,
                 FILE,
                 TABLE,
-                &label,
+                &record_label,
                 "drop row has no `max_amount` role; drop row omitted",
             );
             let rate = require_role(
@@ -585,16 +600,16 @@ fn desired_entries(
                 losses,
                 FILE,
                 TABLE,
-                &label,
+                &record_label,
                 "drop row has no `drop_rate` role; drop row omitted",
             );
             let (Some(item), Some(min), Some(max), Some(rate)) = (item, min, max, rate) else {
                 continue;
             };
-            let item_id = export_int(item, row, Some("items"), ids, &label, losses);
-            let min_id = export_int(min, row, None, ids, &label, losses);
-            let max_id = export_int(max, row, None, ids, &label, losses);
-            let rate_id = export_int(rate, row, None, ids, &label, losses);
+            let item_id = export_int(item, row, Some("items"), ids, &record_label, losses);
+            let min_id = export_int(min, row, None, ids, &record_label, losses);
+            let max_id = export_int(max, row, None, ids, &record_label, losses);
+            let rate_id = export_int(rate, row, None, ids, &record_label, losses);
             raw_rates.push(rate_id.clamp(0, MAX_DROP_RATE));
             row_data.push((item_id, min_id, max_id));
         }
@@ -618,7 +633,7 @@ fn desired_entries(
                         LossAction::Normalised,
                         FILE,
                         TABLE,
-                        &label,
+                        &record_label,
                         "rate",
                         "drop rate changed to its effective rate so the odds after the 64,000 roll are kept as EOSERV percentages",
                     )

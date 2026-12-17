@@ -1868,16 +1868,68 @@ impl App {
         }
     }
 
+    /// Hides the map-only docks (Map Properties, Entity List and Minimap) while
+    /// no map document is active. They stay alive and reappear when a map is active.
+    fn hide_map_docks(&mut self, ui: &mut Ui<Msg>) {
+        let host = self.dock;
+        let panels = [
+            self.minimap_dock
+                .as_ref()
+                .map(|dock| (dock.panel, crate::map_edit::minimap::MINIMAP_PANEL_ID)),
+            self.properties_dock
+                .as_ref()
+                .map(|dock| (dock.panel, crate::map_edit::properties::PROPERTIES_PANEL_ID)),
+            self.entity_list_dock.as_ref().map(|dock| {
+                (
+                    dock.panel,
+                    crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
+                )
+            }),
+        ];
+        for (panel, id) in panels.into_iter().flatten() {
+            if !ui[host].is_panel_closed(id).unwrap_or(false) {
+                ui.close_panel(panel);
+            }
+        }
+    }
+
     /// Keeps the Entity List and Map Properties docks in sync with the active
     /// map and the project revision (live after edits, undo/redo and renames).
     fn refresh_map_docks(&mut self, ui: &mut Ui<Msg>) {
         if self.open.is_none() {
             return;
         }
-        self.ensure_map_docks(ui);
-        let Some(map_key) = self.current_map_key(ui) else {
+        let active_map_key = match self.active_document_key(ui) {
+            Some(DocKey::Map(key))
+                if self
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| open.project.map_documents.contains_key(&key)) =>
+            {
+                Some(key)
+            }
+            _ => None,
+        };
+        let Some(map_key) = active_map_key else {
+            self.hide_map_docks(ui);
             return;
         };
+        self.ensure_map_docks(ui);
+        let host = self.dock;
+        if let Some(panel) = self.properties_dock.as_ref().map(|dock| dock.panel)
+            && ui[host]
+                .is_panel_closed(crate::map_edit::properties::PROPERTIES_PANEL_ID)
+                .unwrap_or(false)
+        {
+            ui.show_panel(panel);
+        }
+        if let Some(panel) = self.entity_list_dock.as_ref().map(|dock| dock.panel)
+            && ui[host]
+                .is_panel_closed(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID)
+                .unwrap_or(false)
+        {
+            ui.show_panel(panel);
+        }
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -1932,12 +1984,24 @@ impl App {
             .unwrap_or(false);
         if show && closed {
             ui.show_panel(dock.panel);
+            ui.activate_panel(dock.panel);
             dock.last_draw = None;
             dock.last_signature = None;
             dock.pending_signature = None;
         }
         if !show && !closed {
+            let was_active = ui[self.dock]
+                .is_panel_active(crate::map_edit::minimap::MINIMAP_PANEL_ID)
+                .unwrap_or(false);
             ui.close_panel(dock.panel);
+            if was_active
+                && let Some(panel) = self.properties_dock.as_ref().map(|dock| dock.panel)
+                && !ui[self.dock]
+                    .is_panel_closed(crate::map_edit::properties::PROPERTIES_PANEL_ID)
+                    .unwrap_or(false)
+            {
+                ui.activate_panel(panel);
+            }
         }
         if !show {
             return;
