@@ -1,0 +1,521 @@
+//! EOSERV/etheos server data import and export (DESIGN.md §5, §11 M9;
+//! `docs/milestones/M9.md` task A).
+//!
+//! The source formats are the EOSERV/etheos data folder:
+//! - single-file client pubs `pub/dat001.eif`, `pub/dtn001.enf`,
+//!   `pub/dsl001.esf`, `pub/dat001.ecf` (`../etheos/src/eodata.cpp`,
+//!   `../etheos/config/files.ini:9-12`);
+//! - `shops.ini`, `skills.ini`, `drops.ini`, `home.ini`, `speech.ini` and
+//!   `formulas.ini` (`../etheos/src/world.cpp:397-403`,
+//!   `../etheos/src/npc_data.cpp`, `../etheos/src/config.cpp`).
+//!
+//! Exact mappings are cited in each module (eo-verity
+//! `docs/server/EOSERV_IMPORT.md` §4-5, etheos sources/data, and the M4.5
+//! `eostudio_core::eoserv_formulas` converter). Source INI bytes are kept in
+//! the project's passthrough tree under `eoserv/` as templates so comments,
+//! key order and formatting survive an EOSERV → project → EOSERV round trip;
+//! unknown source files are kept there verbatim too. Nothing is written to
+//! the source folder.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use eostudio_core::keys::Key;
+use eostudio_core::project::Project;
+use eostudio_core::record::{Record, RefValue, Value, default_record, ids_to_refs, refs_to_ids};
+use eostudio_core::schema::{Field, ScalarEncoding, Schema};
+use thiserror::Error;
+
+use crate::codec::{self, CodecError, Header};
+use crate::loss::LossReport;
+
+pub mod drops;
+pub mod formulas;
+pub mod home;
+pub mod ini;
+pub mod pubs;
+pub mod roles;
+pub mod shops;
+pub mod skills;
+pub mod speech;
+
+/// One in-memory EOSERV file with a forward-slash relative path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EoservFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What an EOSERV import read and wrote.
+#[derive(Debug, Clone, Default)]
+pub struct EoservImportReport {
+    /// Record counts per schema table and per INI source file.
+    pub counts: BTreeMap<String, usize>,
+    pub warnings: Vec<String>,
+    /// Original paths kept under `passthrough/eoserv/` (unknown files).
+    pub passthrough: Vec<String>,
+    pub losses: LossReport,
+}
+
+/// Files and loss report produced by an EOSERV export.
+#[derive(Debug, Clone)]
+pub struct EoservExport {
+    pub files: Vec<EoservFile>,
+    pub losses: LossReport,
+}
+
+#[derive(Debug, Error)]
+pub enum EoservError {
+    #[error("{0}")]
+    Ini(#[from] ini::IniError),
+    #[error("{path}: {source}")]
+    Codec {
+        path: String,
+        #[source]
+        source: CodecError,
+    },
+    #[error("{path}: {source}")]
+    Ref {
+        path: String,
+        #[source]
+        source: eostudio_core::record::RefError,
+    },
+    #[error("{file}:{line}: {message}")]
+    Line {
+        file: String,
+        line: usize,
+        message: String,
+    },
+    #[error("{path}: {message}")]
+    Invalid { path: String, message: String },
+    #[error("schema table `{table}` is missing from the project")]
+    MissingSchema { table: String },
+    #[error("id lock: {0}")]
+    Lock(String),
+    #[error("text: {0}")]
+    Text(String),
+}
+
+impl EoservError {
+    pub fn line(file: impl Into<String>, line: usize, message: impl Into<String>) -> Self {
+        Self::Line {
+            file: file.into(),
+            line,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::Invalid {
+            path: path.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// The six EOSERV/etheos INI files, in canonical output order.
+pub const EOSERV_INI_FILES: &[&str] = &[
+    "shops.ini",
+    "skills.ini",
+    "drops.ini",
+    "home.ini",
+    "speech.ini",
+    "formulas.ini",
+];
+
+/// The template path under the project's `passthrough/` tree.
+pub fn template_path(name: &str) -> String {
+    format!("eoserv/{name}")
+}
+
+/// Parse a signed integer from an INI field, with a `file:line` error.
+pub fn parse_int(text: &str, file: &str, line: usize, what: &str) -> Result<i64, EoservError> {
+    let trimmed = text.trim();
+    trimmed.parse::<i64>().map_err(|_| {
+        EoservError::line(
+            file,
+            line,
+            format!("invalid {what} `{trimmed}` (expected an integer)"),
+        )
+    })
+}
+
+/// Parse a decimal number from an INI field, with a `file:line` error.
+pub fn parse_number(text: &str, file: &str, line: usize, what: &str) -> Result<f64, EoservError> {
+    let trimmed = text.trim().trim_end_matches('%').trim();
+    let value = trimmed.parse::<f64>().map_err(|_| {
+        EoservError::line(
+            file,
+            line,
+            format!("invalid {what} `{}` (expected a number)", text.trim()),
+        )
+    })?;
+    if !value.is_finite() {
+        return Err(EoservError::line(
+            file,
+            line,
+            format!("invalid {what} `{}` (not finite)", text.trim()),
+        ));
+    }
+    Ok(value)
+}
+
+/// Splits a comma list, trimming surrounding whitespace on each piece.
+pub fn split_list(value: &str) -> Vec<&str> {
+    if value.trim().is_empty() {
+        return Vec::new();
+    }
+    value.split(',').map(str::trim).collect()
+}
+
+fn table_singular(table: &str) -> &'static str {
+    match table {
+        "items" => "item",
+        "npcs" => "npc",
+        "spells" => "spell",
+        "classes" => "class",
+        "shops" => "shop",
+        "skill_masters" => "skill_master",
+        "drops" => "drop",
+        "inns" => "inn",
+        "talk" => "talk",
+        _ => "record",
+    }
+}
+
+/// Positional id assigned to a record in a pub table (1-based).
+fn positional_id(index: usize) -> u32 {
+    (index as u32) + 1
+}
+
+/// Imports an EOSERV/etheos data folder (in-memory file list) into `project`.
+///
+/// Client pubs are imported first so the INIs can resolve item, NPC, spell
+/// and class references through the id lock. Source INI bytes are stored as
+/// templates under `passthrough/eoserv/`; unrecognised files are stored there
+/// too so the round trip keeps them.
+pub fn import(
+    files: &[EoservFile],
+    project: &mut Project,
+) -> Result<EoservImportReport, EoservError> {
+    let mut report = EoservImportReport {
+        losses: LossReport::new("import", "eoserv", "project"),
+        ..EoservImportReport::default()
+    };
+    for schema in project.schemas.values() {
+        report.counts.insert(schema.table.clone(), 0);
+    }
+
+    let mut normalized: Vec<EoservFile> = files
+        .iter()
+        .map(|file| EoservFile {
+            path: file.path.replace('\\', "/"),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+    normalized.sort_by(|left, right| left.path.cmp(&right.path));
+
+    let mut pub_files: Vec<EoservFile> = Vec::new();
+    let mut ini_files: BTreeMap<&'static str, EoservFile> = BTreeMap::new();
+    let mut passthrough: Vec<EoservFile> = Vec::new();
+
+    for file in normalized {
+        if pubs::table_for_path(&file.path).is_some() {
+            pub_files.push(file);
+        } else if let Some(name) = EOSERV_INI_FILES
+            .iter()
+            .copied()
+            .find(|name| file.path == *name)
+        {
+            ini_files.insert(name, file);
+        } else {
+            passthrough.push(file);
+        }
+    }
+
+    pubs::import(&pub_files, project, &mut report)?;
+
+    for name in EOSERV_INI_FILES {
+        let Some(file) = ini_files.remove(name) else {
+            continue;
+        };
+        project.insert_passthrough(template_path(name), file.bytes.clone());
+        let doc = ini::IniDocument::parse_bytes(name, &file.bytes)?;
+        match *name {
+            "shops.ini" => shops::import(&doc, project, &mut report)?,
+            "skills.ini" => skills::import(&doc, project, &mut report)?,
+            "drops.ini" => drops::import(&doc, project, &mut report)?,
+            "home.ini" => home::import(&doc, project, &mut report)?,
+            "speech.ini" => speech::import(&doc, project, &mut report)?,
+            "formulas.ini" => formulas::import(&doc, project, &mut report)?,
+            _ => {}
+        }
+    }
+
+    for file in passthrough {
+        report.passthrough.push(file.path.clone());
+        project.insert_passthrough(format!("eoserv/{}", file.path), file.bytes);
+    }
+
+    project.mark_manifest_dirty();
+    project.mark_lock_dirty();
+    Ok(report)
+}
+
+/// IDs used by cross-format reference conversion on export.
+pub(crate) struct ExportIds {
+    /// `(table, key) -> id` for every locked key.
+    pub by_key: BTreeMap<(String, Key), u32>,
+}
+
+impl ExportIds {
+    pub fn id_of(&self, table: &str, key: &Key) -> Option<u32> {
+        self.by_key.get(&(table.to_owned(), key.clone())).copied()
+    }
+}
+
+fn collect_export_ids(project: &Project) -> ExportIds {
+    let mut by_key = BTreeMap::new();
+    for (table, lock) in project.lock.tables() {
+        for (key, id) in lock.iter() {
+            by_key.insert((table.to_owned(), key.clone()), id);
+        }
+    }
+    ExportIds { by_key }
+}
+
+fn locked_order_keys(project: &Project, table: &str) -> Vec<Key> {
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    let table_lock = project.lock.table(table);
+    let mut keys: Vec<Key> = records.keys().cloned().collect();
+    keys.sort_by_key(|key| {
+        (
+            table_lock
+                .and_then(|lock| lock.id_of(key))
+                .unwrap_or(u32::MAX),
+            key.clone(),
+        )
+    });
+    keys
+}
+
+/// Assigns a stable id to every project record (and map) before export, like
+/// the vanilla exporter does (DESIGN.md §4.3).
+pub(crate) fn assign_export_ids(project: &mut Project) {
+    let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
+    for schema in &schemas {
+        if schema.attach_to.is_some() {
+            continue;
+        }
+        let keys = locked_order_keys(project, &schema.table);
+        project.lock.assign(&schema.table, &keys);
+    }
+    let mut map_keys: Vec<Key> = project.maps.keys().cloned().collect();
+    let map_lock = project.lock.table("maps");
+    map_keys.sort_by_key(|key| {
+        (
+            map_lock
+                .and_then(|lock| lock.id_of(key))
+                .unwrap_or(u32::MAX),
+            key.clone(),
+        )
+    });
+    project.lock.assign("maps", &map_keys);
+    project.mark_lock_dirty();
+}
+
+/// Numeric id of a project reference field value for export.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn export_ref_id(
+    value: Option<&Value>,
+    target_table: &str,
+    ids: &ExportIds,
+    field: &Field,
+    file: &str,
+    table: &str,
+    record: &str,
+    report: &mut LossReport,
+) -> i64 {
+    let Some(value) = value else {
+        return 0;
+    };
+    match value {
+        Value::Int(id) => *id,
+        Value::Enum(label) => label.parse().unwrap_or(0),
+        Value::Ref(RefValue::None) => 0,
+        Value::Ref(RefValue::Dangling(id)) => i64::from(*id),
+        Value::Ref(RefValue::Key(key)) => {
+            if field.reference.is_none() {
+                return key.as_str().parse().unwrap_or(0);
+            }
+            match ids.id_of(target_table, key) {
+                Some(id) => i64::from(id),
+                None => {
+                    report.push(crate::loss::LossEntry::new(
+                        "unknown-reference",
+                        crate::loss::LossAction::Dropped,
+                        file,
+                        table,
+                        record,
+                        field.name.clone(),
+                        format!(
+                            "reference `{key}` has no locked id in table `{target_table}`; exported as 0"
+                        ),
+                    ));
+                    0
+                }
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Exports a project as the recognised EOSERV files plus passthrough files.
+pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
+    assign_export_ids(project);
+    let ids = collect_export_ids(project);
+    let mut losses = LossReport::new("export", "project", "eoserv");
+    let mut out: Vec<EoservFile> = Vec::new();
+
+    out.extend(pubs::export(project, &ids, &mut losses)?);
+
+    let template =
+        |project: &Project, name: &str| -> Result<Option<ini::IniDocument>, EoservError> {
+            match project.passthrough.get(&template_path(name)) {
+                Some(bytes) => Ok(Some(ini::IniDocument::parse_bytes(name, bytes)?)),
+                None => Ok(None),
+            }
+        };
+
+    for name in EOSERV_INI_FILES {
+        let doc = template(project, name)?;
+        let bytes = match *name {
+            "shops.ini" => shops::export(project, doc.as_ref(), &ids, &mut losses)?,
+            "skills.ini" => skills::export(project, doc.as_ref(), &ids, &mut losses)?,
+            "drops.ini" => drops::export(project, doc.as_ref(), &ids, &mut losses)?,
+            "home.ini" => home::export(project, doc.as_ref(), &ids, &mut losses)?,
+            "speech.ini" => speech::export(project, doc.as_ref(), &ids, &mut losses)?,
+            "formulas.ini" => formulas::export(project, doc.as_ref(), &mut losses)?,
+            _ => continue,
+        };
+        out.push(EoservFile {
+            path: (*name).to_owned(),
+            bytes,
+        });
+    }
+
+    // Unknown files kept verbatim under passthrough/eoserv/. Recognised INI
+    // templates are regenerated above, not copied.
+    for (relative, bytes) in &project.passthrough {
+        let Some(rest) = relative.strip_prefix("eoserv/") else {
+            continue;
+        };
+        if EOSERV_INI_FILES.contains(&rest) {
+            continue;
+        }
+        out.push(EoservFile {
+            path: rest.to_owned(),
+            bytes: bytes.clone(),
+        });
+    }
+
+    out.sort_by(|left, right| left.path.cmp(&right.path));
+    // Deduplicate paths defensively (passthrough might hold an old copy of a
+    // recognised output path).
+    let mut seen = BTreeSet::new();
+    out.retain(|file| seen.insert(file.path.clone()));
+    Ok(EoservExport { files: out, losses })
+}
+
+/// Builds the header and encodes one pub file using the manifest's stored
+/// signatures when the record content hash is unchanged, otherwise deriving
+/// deterministic signatures (DESIGN.md §4.6; same rule as `vanilla.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_pub(
+    project: &Project,
+    schema: &Schema,
+    path: &str,
+    records: &[Record],
+) -> Result<Vec<u8>, EoservError> {
+    let mut bodies = Vec::with_capacity(records.len());
+    for record in records {
+        bodies.push(
+            codec::encode_record(schema, "vanilla", record).map_err(|source| {
+                EoservError::Codec {
+                    path: path.to_owned(),
+                    source,
+                }
+            })?,
+        );
+    }
+    let chunks: Vec<&[u8]> = bodies.iter().map(Vec::as_slice).collect();
+    let hash = eostudio_core::project::content_hash(&chunks);
+    let layout = schema
+        .layout("vanilla")
+        .ok_or_else(|| EoservError::invalid(path, "schema has no vanilla layout"))?;
+    let checksum_encodings: Vec<ScalarEncoding> = layout
+        .header
+        .items
+        .iter()
+        .filter(|item| item.role == eostudio_core::schema::HeaderRole::Checksum)
+        .map(|item| item.encoding)
+        .collect();
+    let meta = project.manifest.files.get(path);
+    let checksums = match meta {
+        Some(meta)
+            if meta.content_hash == hash && meta.checksums.len() == checksum_encodings.len() =>
+        {
+            meta.checksums.clone()
+        }
+        _ => checksum_encodings
+            .iter()
+            .enumerate()
+            .map(|(index, encoding)| {
+                eostudio_core::project::derive_checksum(&hash, index, *encoding)
+            })
+            .collect(),
+    };
+    let version = meta.and_then(|meta| meta.version);
+    let header = Header {
+        magic: layout.header.magic.clone(),
+        checksums,
+        record_count: None,
+        version,
+    };
+    codec::encode(schema, "vanilla", &header, records).map_err(|source| EoservError::Codec {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+/// Builds a record with every field's default value (and recursion into
+/// structs), used for placeholder pub slots.
+pub(crate) fn blank_record(schema: &Schema) -> Record {
+    let blank = default_record(schema);
+    let lookup = |_: &str, _: &Key| None;
+    refs_to_ids(&blank, schema, &lookup).unwrap_or(blank)
+}
+
+/// Converts a numeric record to project refs using the project's lock.
+pub(crate) fn to_project_refs(record: &Record, schema: &Schema, project: &Project) -> Record {
+    let lookup = roles::lock_lookup(&project.lock);
+    ids_to_refs(record, schema, &lookup)
+}
+
+/// Converts project refs to numeric ids for a pub/codec export.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn to_numeric_record(
+    record: &Record,
+    schema: &Schema,
+    project: &Project,
+    path: &str,
+) -> Result<Record, EoservError> {
+    let lookup = |table: &str, key: &Key| -> Option<u32> {
+        project.lock.table(table).and_then(|lock| lock.id_of(key))
+    };
+    refs_to_ids(record, schema, &lookup).map_err(|source| EoservError::Ref {
+        path: path.to_owned(),
+        source,
+    })
+}

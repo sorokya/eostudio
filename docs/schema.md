@@ -273,6 +273,13 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
   percentage hint.
 - `amount` — the quantity column of a list-of-structs row, used by nested-list
   summary cells.
+- `min_level`, `max_level`, `trade_list`, `buy_price`, `sell_price`,
+  `max_amount`, `craft_list`, `ingredient_list`, `price`, `skill_list`,
+  `level_requirement`, `skill_requirements`, `min_amount` — shop, skill-master
+  and drop field roles used by the EOSERV/Deep mappings (D37).
+- `sleep_cost`, `alternate_spawn_level`, `question_list`, `question`,
+  `answer` — inn fields used by the EOSERV/Deep mappings.
+- `talk_messages`, `talk_message` — NPC ambient talk lines.
 - `stat_group` — a class's combat stat group selector.
 - `id` — the field holds the record's own numeric id (shop, skill master and inn
   behaviour ids). At most one per table, must be an `int`, and is not allowed in

@@ -54,6 +54,7 @@ order = 3
 
 [[fields]]
 name = "messages"
+roles = ["talk_messages"]
 type = "list"
 min_items = 0
 max_items = 252
@@ -64,7 +65,7 @@ label = "Messages"
 group = "Talk"
 tab = "Talk"
 of = { type = "struct", fields = [
-  { name = "message", type = "string", max_length = 252, default = "", label = "Message", help = "One talk line shown as the NPC's chat message and overhead balloon.", order = 1 },
+  { name = "message", roles = ["talk_message"], type = "string", max_length = 252, default = "", label = "Message", help = "One talk line shown as the NPC's chat message and overhead balloon.", order = 1 },
 ] }
 [layouts.vanilla.header]
 magic = "ETF"

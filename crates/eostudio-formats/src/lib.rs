@@ -8,5 +8,7 @@ pub mod codec;
 pub mod edf;
 pub mod ehf;
 pub mod emf;
+pub mod eoserv;
+pub mod loss;
 pub mod survey;
 pub mod vanilla;
