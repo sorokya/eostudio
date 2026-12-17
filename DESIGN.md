@@ -569,6 +569,10 @@ Scope:
   (keeping "Show on map" navigation). This lands in M5 because the M4 viewer already renders,
   pans, zooms, hovers and selects tiles; painting is not needed, and it unblocks coordinate
   fields across record editors. M7 adds editing to the same component.
+- Per-case numeric bounds (M4.9 follow-up): `[[fields.cases]]` may set `min`/`max` (presentation
+  and validation only, never the encoding), so a field's game range can depend on the record's
+  type. First use: item `spec2`/`spec3` carry the 0–249 map-coordinate range only for Teleport
+  (today the base field carries it for every item type).
 
 Done when: record/map CRUD, delete warnings and key renames work with undo and single-diff
 serialisation; Show references links resolve; Find covers records, maps, quests and client text;
@@ -627,6 +631,8 @@ Scope (DESIGN §6.5, D24–D37):
 - Select tool with isometric-rectangle selection (map tile rectangle drawn as an iso
   diamond/parallelogram) and copy/cut/paste between maps, plus a toggleable minimap. Coordinate
   picker (M5) is the same viewer in modal mode.
+- Wayland touchpad (M4.9 follow-up): two-finger scroll/pinch zoom on Wayland has never been
+  confirmed on the user's machine; M7 ends with a hands-on check there and fixes what it finds.
 
 Done when: every layer, spec and entity can be painted with configurable Brush/Eraser shapes,
 filled, eye-dropped and edited with the palette/stamps and per-stroke undo; cursor previews
@@ -679,6 +685,7 @@ Scope:
 - Loss reports (JSON and readable text, modelled on eo-verity's `import-report.schema.json`) for
   cross-format imports/exports; `eostudio-cli import/export/roundtrip` for `eoserv` and `deep`;
   byte-identical same-format round trips where the format supports it, loss reports otherwise.
+  (M4.9 follow-up: the CLI has only `roundtrip vanilla` today; `eoserv` and `deep` are added here.)
 
 Done when: EOSERV and Deep import, export and round-trip through the CLI and core with cited
 mappings, byte-identical same-format tests, effective drop rates, formulas.ini and quest
