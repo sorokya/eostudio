@@ -1173,6 +1173,7 @@ fn current_row(
 /// The single `PickList` widget added to the main form.
 pub fn picker_widget() -> PickList<Msg> {
     PickList::new()
+        .placeholder("Filter items\u{2026}")
         .visible_rows(9)
         .width(380)
         .on_pick(|index| Msg::Ref(RefMsg::Picked(index)))

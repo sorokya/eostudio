@@ -236,6 +236,7 @@ pub fn build_gfx_document(
     let search = ui.add(
         toolbar,
         Edit::new("")
+            .placeholder("Filter")
             .hint("Filter by id or by a record using it")
             .bounds(6, 5, 190, 21)
             .on_change({

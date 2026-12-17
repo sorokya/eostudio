@@ -145,6 +145,11 @@ fn review_shots(h: &mut Harness<App>, suffix: &str) {
         h.ui()[filter].hint_text().contains("Filter"),
         "the filter box has hint text"
     );
+    assert_eq!(
+        h.ui()[filter].placeholder_text(),
+        "Filter",
+        "the empty filter box shows its cue banner"
+    );
 
     // Filter in use: rows across sections, no raw ids.
     m47_v1_tree_set_filter(h, "potion");
@@ -221,11 +226,16 @@ fn ux_tree_no_raw_ids_plain_captions_and_tooltips() {
     assert_eq!(
         h.ui()[filter].hint_text(),
         "Filter records, maps and files",
-        "the project tree filter has hint text"
+        "the project tree filter keeps its tooltip"
+    );
+    assert_eq!(
+        h.ui()[filter].placeholder_text(),
+        "Filter",
+        "the project tree filter shows a cue banner inside the empty box"
     );
     assert!(
-        h.find::<Label>("Filter records, maps and files").is_some(),
-        "the filter hint is visibly shown below the box"
+        h.find::<Label>("Filter records, maps and files").is_none(),
+        "the old caption workaround under the filter box is gone"
     );
 
     // Every record table expands and shows plain names without #id suffix;
@@ -1461,4 +1471,149 @@ fn ux_tree_goto_and_graphics_management() {
             .all(|id| *id != new_id),
         "undo removes the added entry"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Search and filter box placeholders (cue banners)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_placeholder_all_search_and_filter_boxes() {
+    let Some((mut h, _temp, _hooks)) = open_app("ux-placeholder-boxes", 1100, 720) else {
+        eprintln!("skipping ux_placeholder_all_search_and_filter_boxes: test data is missing");
+        return;
+    };
+    let tree_filter = h.app().tree.filter_edit();
+    assert_eq!(h.ui()[tree_filter].placeholder_text(), "Filter");
+    assert_eq!(
+        h.ui()[tree_filter].hint_text(),
+        "Filter records, maps and files"
+    );
+    assert_eq!(h.ui()[tree_filter].text(), "");
+
+    // The caption workaround is gone and the tree starts right under the filter.
+    assert!(
+        h.find::<Label>("Filter records, maps and files").is_none(),
+        "no caption label under the project tree filter"
+    );
+    let filter_rect = h.widget_rect(tree_filter).expect("tree filter laid out");
+    let tree = h.app().project_tree;
+    let tree_rect = h.widget_rect(tree).expect("project tree laid out");
+    assert!(
+        tree_rect.y <= filter_rect.bottom() + 1,
+        "the tree gets the caption's space back: filter bottom {}, tree top {}",
+        filter_rect.bottom(),
+        tree_rect.y
+    );
+
+    let find_query = h.app().find.widgets.query;
+    assert_eq!(h.ui()[find_query].placeholder_text(), "Search the project");
+    assert_eq!(h.ui()[find_query].text(), "");
+
+    let goto_pick = h.app().goto_state.pick;
+    assert_eq!(h.ui()[goto_pick].placeholder_text(), "Search the project");
+    let ref_pick = h.app().ref_ui.picker.pick_list();
+    assert_eq!(h.ui()[ref_pick].placeholder_text(), "Filter items\u{2026}");
+    let map_pick = h.app().map_pick;
+    assert_eq!(h.ui()[map_pick].placeholder_text(), "Filter items\u{2026}");
+
+    // Graphics browser filter.
+    let gfx_doc = m47_v1_open_gfx(&mut h, "gfx024");
+    let gfx_search = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == gfx_doc)
+        .and_then(|document| document.gfx.as_ref())
+        .map(|gfx| gfx.search)
+        .expect("graphics browser open");
+    assert_eq!(h.ui()[gfx_search].placeholder_text(), "Filter");
+    assert_eq!(
+        h.ui()[gfx_search].hint_text(),
+        "Filter by id or by a record using it"
+    );
+    assert_eq!(h.ui()[gfx_search].text(), "");
+
+    // Client strings filter.
+    let strings_file = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project open")
+        .project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("strings/") && path.ends_with(".toml"))
+        .cloned()
+        .expect("a string table");
+    let strings_doc = DocKey::Text(strings_file);
+    open_doc(&mut h, strings_doc.clone());
+    let strings_search = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.search)
+        .expect("strings editor open");
+    assert_eq!(
+        h.ui()[strings_search].placeholder_text(),
+        "Filter items\u{2026}"
+    );
+    assert_eq!(
+        h.ui()[strings_search].hint_text(),
+        "Filter by text or line number"
+    );
+    assert_eq!(h.ui()[strings_search].text(), "");
+
+    // Entity List filter on an open map.
+    let map_key = find_map_with_ground(&h.app().open.as_ref().expect("open").project)
+        .expect("a map with ground tiles");
+    m47_v1_open_map(&mut h, &map_key);
+    let entity_filter = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .map(|dock| dock.filter)
+        .expect("Entity List dock created with the map");
+    assert_eq!(
+        h.ui()[entity_filter].placeholder_text(),
+        "Filter items\u{2026}"
+    );
+    assert_eq!(h.ui()[entity_filter].hint_text(), "Filter entities");
+    assert_eq!(h.ui()[entity_filter].text(), "");
+}
+
+#[test]
+fn ux_placeholder_screenshots() {
+    if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
+        eprintln!("skipping ux_placeholder_screenshots: test data is missing");
+        return;
+    }
+    for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks)) =
+            open_app(&format!("ux-placeholder-shots-{suffix}"), width, height)
+        else {
+            eprintln!("skipping ux_placeholder_screenshots {suffix}: test data is missing");
+            return;
+        };
+        m47_v1_tree_clear_filter(&mut h);
+        tree_expand(&mut h, "items");
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        assert_eq!(h.app().tree.filter_text(), "");
+        save_app_screenshot(&mut h, &format!("ux-placeholder-tree-{suffix}.png"));
+
+        m47_v1_close_all_docs(&mut h);
+        let _ = m47_v1_open_gfx(&mut h, "gfx024");
+        w2_settle_thumbs(&mut h);
+        settle(&mut h);
+        save_app_screenshot(&mut h, &format!("ux-placeholder-graphics-{suffix}.png"));
+
+        h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+        settle(&mut h);
+        let find_query = h.app().find.widgets.query;
+        assert!(h.ui()[find_query].text().is_empty());
+        save_app_screenshot(&mut h, &format!("ux-placeholder-find-{suffix}.png"));
+    }
 }

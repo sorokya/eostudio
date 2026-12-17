@@ -143,6 +143,7 @@ pub fn build_dock(
     let filter = ui.add(
         body,
         Edit::new("")
+            .placeholder("Filter items\u{2026}")
             .hint("Filter entities")
             .align(Align::Top)
             .bounds(0, 0, 0, 21)

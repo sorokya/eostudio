@@ -60,6 +60,7 @@ impl GotoState {
 /// Builds the PickList controller widget added once to the main form.
 pub fn build_pick_list() -> PickList<Msg> {
     PickList::new()
+        .placeholder("Search the project")
         .width(PICK_WIDTH)
         .visible_rows(PICK_ROWS)
         .image_size(16)

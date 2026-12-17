@@ -451,6 +451,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     let query = ui.add(
         row,
         Edit::new("")
+            .placeholder("Search the project")
             .bounds(36, 4, 180, 22)
             .on_change(|text| Msg::Find(FindMsg::QueryChanged(text))),
     );

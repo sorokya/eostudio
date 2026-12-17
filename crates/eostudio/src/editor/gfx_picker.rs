@@ -620,6 +620,7 @@ fn build_picker_dialog(
     let filter_width = (client_width - 68 - PICKER_MARGIN).clamp(120, 360);
     let filter_edit = form.add(
         Edit::new("")
+            .placeholder("Filter items\u{2026}")
             .hint("Filter by id or by a record using it")
             .bounds(68, 8, filter_width, 21)
             .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
