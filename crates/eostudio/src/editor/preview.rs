@@ -30,6 +30,7 @@ use eostudio_render::{
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
 use crate::editor::record::GROUP_X;
+use crate::editor::stat_curve::{self, StatCurve};
 use crate::iso_stage;
 use crate::msg::{Msg, PreviewMsg, PreviewPart};
 
@@ -197,6 +198,9 @@ pub enum RecordPreview {
     Npc(NpcPreview),
     Item(ItemPreview),
     Spell(SpellPreview),
+    /// Read-only derived-stat curve for a schema with a `stat_group` role and
+    /// `stats.*` roles (a class record in the vanilla schema).
+    Class(StatCurve),
 }
 
 fn graphic_value(project: &Project, table: &str, record: &Record, gfx_file: &str) -> i64 {
@@ -320,6 +324,16 @@ pub(crate) fn build_preview(
     source: Option<&AppBitmapSource>,
     y: i32,
 ) -> (Option<RecordPreview>, i32) {
+    if let Some(schema) = project.schema(table)
+        && stat_curve::is_class_curve_schema(schema)
+    {
+        let _ = record;
+        let curve = stat_curve::build_curve(ui, scroll, doc_key, table, key, project);
+        return (
+            Some(RecordPreview::Class(curve)),
+            y + stat_curve::CURVE_GROUP_HEIGHT + 4,
+        );
+    }
     let Some(source) = source else {
         return (None, y);
     };
@@ -1079,6 +1093,7 @@ impl RecordPreview {
             Self::Npc(preview) => preview.group,
             Self::Item(preview) => preview.group,
             Self::Spell(preview) => preview.group,
+            Self::Class(curve) => curve.group,
         }
     }
 
@@ -1088,6 +1103,7 @@ impl RecordPreview {
             Self::Npc(_) => NPC_PREVIEW_GROUP_WIDTH,
             Self::Item(_) => ITEM_PREVIEW_GROUP_WIDTH,
             Self::Spell(_) => SPELL_PREVIEW_GROUP_WIDTH,
+            Self::Class(_) => stat_curve::CURVE_GROUP_WIDTH,
         }
     }
 
@@ -1250,6 +1266,24 @@ impl RecordPreview {
                     violations,
                 );
             }
+            Self::Class(curve) => {
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "class curve canvas",
+                    curve.canvas,
+                    violations,
+                );
+                check_preview_control(
+                    ui,
+                    group,
+                    margin,
+                    "class curve allocation combo",
+                    curve.allocation_combo,
+                    violations,
+                );
+            }
         }
     }
 
@@ -1277,7 +1311,7 @@ impl RecordPreview {
                 check("item equipment", preview.character_label, violations);
                 check("item direction", preview.direction_label, violations);
             }
-            Self::Spell(_) => {}
+            Self::Spell(_) | Self::Class(_) => {}
         }
     }
 }
@@ -1322,6 +1356,9 @@ pub fn refresh_preview(
         RecordPreview::Npc(preview) => refresh_npc(ui, preview, table, key, project),
         RecordPreview::Item(preview) => refresh_item(ui, preview, table, key, project),
         RecordPreview::Spell(preview) => refresh_spell(ui, preview, table, key, project),
+        RecordPreview::Class(preview) => {
+            stat_curve::refresh_curve(ui, preview, table, key, project)
+        }
     }
 }
 
@@ -1388,6 +1425,16 @@ pub fn handle_preview_message(
                 spell.state.borrow_mut().looping = *looping;
                 ui[spell.loop_button].set_checked(*looping);
                 refresh_preview(ui, table, key, preview, project);
+            }
+        }
+        PreviewMsg::CurveAllocation { row, .. } => {
+            if let RecordPreview::Class(curve) = preview {
+                stat_curve::set_allocation(ui, curve, table, key, project, *row);
+            }
+        }
+        PreviewMsg::CurveHover { x, .. } => {
+            if let RecordPreview::Class(curve) = preview {
+                stat_curve::set_hover_x(ui, curve, *x);
             }
         }
         PreviewMsg::Frame { part, since, .. } => match (part, preview) {

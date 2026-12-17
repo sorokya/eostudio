@@ -355,6 +355,16 @@ pub enum PreviewMsg {
         doc: DocKey,
         looping: bool,
     },
+    /// The class derived-stat curve switched its stat-point allocation.
+    CurveAllocation {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The pointer moved over the class curve's canvas (canvas-local x).
+    CurveHover {
+        doc: DocKey,
+        x: Option<i32>,
+    },
     Frame {
         doc: DocKey,
         part: PreviewPart,
@@ -371,6 +381,8 @@ impl PreviewMsg {
             | Self::ItemDirection { doc, .. }
             | Self::SpellPlay { doc, .. }
             | Self::SpellLoop { doc, .. }
+            | Self::CurveAllocation { doc, .. }
+            | Self::CurveHover { doc, .. }
             | Self::Frame { doc, .. } => doc,
         }
     }

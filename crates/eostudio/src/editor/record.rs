@@ -41,6 +41,7 @@ use eostudio_render::{BitmapSource, effect_timing};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
+use crate::editor::associations::{self, AssociationsWidget};
 use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField, RefPath};
 use crate::msg::{EditorMsg, Msg, RefMsg};
@@ -506,6 +507,8 @@ pub struct RecordEditor {
     pub help_height: Cell<i32>,
     /// The header Record panel's "Referenced by (N)" list.
     pub references: ReferencesWidget,
+    /// Semantic association groups shown under the header strip, if any.
+    pub(crate) associations: Option<AssociationsWidget>,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
     /// Field paths in the order their widgets were created (schema order, header first).
     pub field_order: Vec<FieldPath>,
@@ -746,6 +749,66 @@ impl RecordEditor {
                     self.references.empty,
                     &mut violations,
                 );
+            }
+        }
+        if let (Some(header_rect), Some(associations)) =
+            (ui.widget_rect(self.header), self.associations.as_ref())
+        {
+            audit_control(
+                ui,
+                header_rect,
+                0,
+                "header",
+                "associations group",
+                associations.group,
+                &mut violations,
+            );
+            if let Some(group_rect) = ui.widget_rect(associations.group) {
+                if let Some(scroll) = associations.scroll {
+                    audit_control(
+                        ui,
+                        group_rect,
+                        1,
+                        "Associations",
+                        "scroll",
+                        scroll,
+                        &mut violations,
+                    );
+                } else {
+                    if let Some(heading) = associations.inline_heading {
+                        audit_control(
+                            ui,
+                            group_rect,
+                            2,
+                            "Associations",
+                            "title",
+                            heading,
+                            &mut violations,
+                        );
+                    }
+                    for group in &associations.groups {
+                        audit_control(
+                            ui,
+                            group_rect,
+                            2,
+                            "Associations",
+                            "group heading",
+                            group.heading,
+                            &mut violations,
+                        );
+                        for row in &group.links {
+                            audit_control(
+                                ui,
+                                group_rect,
+                                2,
+                                "Associations",
+                                "link",
+                                row.link,
+                                &mut violations,
+                            );
+                        }
+                    }
+                }
             }
         }
         for tab in &self.tab_layouts {
@@ -3385,6 +3448,7 @@ pub fn build_record_editor(
         help_expanded: Cell::new(true),
         help_height: Cell::new(HELP_STRIP_HEIGHT),
         references,
+        associations: None,
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
@@ -3410,8 +3474,17 @@ pub fn build_record_editor(
         master_details: BTreeMap::new(),
         ref_list_modal: None,
     };
+    editor.associations = associations::build_associations(
+        ui,
+        header,
+        project,
+        refs,
+        &target.table,
+        &target.key,
+        thumbs,
+    );
 
-    if let (Some(schema), Some(record)) = (schema_opt, record_opt) {
+    if let (Some(schema), Some(record)) = (schema_opt.clone(), record_opt) {
         {
             let ordered = ordered_fields(&schema);
             let header_fields: Vec<Field> = ordered
@@ -3420,8 +3493,12 @@ pub fn build_record_editor(
                 .cloned()
                 .collect();
 
-            let has_preview =
-                matches!(target.table.as_str(), "npcs" | "items" | "spells") && bitmaps.is_some();
+            let has_class_curve = schema_opt
+                .as_ref()
+                .is_some_and(crate::editor::stat_curve::is_class_curve_schema);
+            let has_preview = has_class_curve
+                || (matches!(target.table.as_str(), "npcs" | "items" | "spells")
+                    && bitmaps.is_some());
             let preview_host = if has_preview {
                 let host = ui.add(
                     header,
@@ -4078,12 +4155,19 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         let refs_required = refs_top + REFERENCES_MIN_HEIGHT + REFERENCES_HEADER_PAD_BOTTOM;
         (fields_required_height.max(refs_required), refs_top)
     };
-    let (header_height, group_y, group_height) = if stacked {
+    let (base_header_height, group_y, group_height) = if stacked {
         (preview_h + identity_height, preview_h, identity_height)
     } else {
         let height = preview_h.max(identity_height);
         (height, 0, height)
     };
+    let assoc_height = editor
+        .associations
+        .as_ref()
+        .map(|associations| associations.height)
+        .unwrap_or(0);
+    let assoc_gap = if assoc_height > 0 { 2 } else { 0 };
+    let header_height = base_header_height + assoc_gap + assoc_height;
     let header = editor.header;
     let header_group = editor.header_layout.group;
     let key_label = editor.header_layout.key_label;
@@ -4091,8 +4175,21 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     ui[header_group].set_bounds(identity_x, group_y, identity_w, group_height);
     ui[key_label].set_bounds(FIELD_X, 19, (identity_w - 2 * FIELD_X).max(20), 14);
     if let Some(preview_host) = editor.preview_host {
-        let host_height = if stacked { preview_h } else { header_height };
+        let host_height = if stacked {
+            preview_h
+        } else {
+            base_header_height
+        };
         ui[preview_host].set_bounds(0, 0, preview_w, host_height);
+    }
+    if let Some(associations) = editor.associations.as_ref() {
+        associations::layout_associations(
+            ui,
+            associations,
+            0,
+            base_header_height + assoc_gap,
+            (width - HEADER_RIGHT_MARGIN).max(120),
+        );
     }
     let refs_available_height = group_height - refs_y_abs - REFERENCES_HEADER_PAD_BOTTOM;
     let refs_panel_height = fit_references_height(refs_available_height);
@@ -5556,6 +5653,9 @@ pub fn apply_references_thumb_ready(
         if icon_key == key {
             ui[*link].set_image(Some(image.clone()));
         }
+    }
+    if let Some(associations) = editor.associations.as_ref() {
+        associations::apply_thumb_ready(ui, associations, key, image);
     }
 }
 

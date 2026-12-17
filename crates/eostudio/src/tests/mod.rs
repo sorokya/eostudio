@@ -1,3 +1,4 @@
+mod associations;
 mod formulas_sim;
 mod gfx;
 mod harness;
