@@ -5,8 +5,6 @@ use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, record_icon};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::record::Value;
-use eostudio_core::schema::Role;
 
 use crate::app::App;
 use crate::documents::DocKey;
@@ -85,27 +83,8 @@ fn table_title(table: &str) -> &str {
     }
 }
 
-fn detail_text(title: &str, id: Option<u32>, key: &Key) -> String {
-    match id {
-        Some(id) => format!("{title} \u{00b7} #{id} \u{00b7} {key}"),
-        None => format!("{title} \u{00b7} {key}"),
-    }
-}
-
-fn record_name(
-    project: &Project,
-    table: &str,
-    key: &Key,
-    record: &eostudio_core::record::Record,
-) -> String {
-    if let Some(schema) = project.schema(table)
-        && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-        && let Some(Value::Str(name)) = record.get(&field.name)
-        && !name.trim().is_empty()
-    {
-        return name.clone();
-    }
-    key.to_string()
+fn detail_text(title: &str) -> String {
+    title.to_owned()
 }
 
 fn build_entries(project: &Project) -> Vec<GotoEntry> {
@@ -123,8 +102,8 @@ fn build_entries(project: &Project) -> Vec<GotoEntry> {
         for key in keys {
             let record = &records[key];
             let id = lock.and_then(|lock| lock.id_of(key));
-            let text = record_name(project, table, key, record);
-            let detail = detail_text(title, id, key);
+            let text = eostudio_core::edit::record_display_name(project, table, key);
+            let detail = detail_text(title);
             let thumb = record_icon(project, table, record).filter(|thumb| {
                 project
                     .graphics
@@ -166,7 +145,7 @@ fn build_entries(project: &Project) -> Vec<GotoEntry> {
             .unwrap_or_else(|| key.to_string());
         entries.push(GotoEntry {
             doc: DocKey::Map(key.clone()),
-            detail: detail_text("Maps", id, key),
+            detail: detail_text("Maps"),
             lower_name: text.to_lowercase(),
             lower_key: key.as_str().to_lowercase(),
             id_digits: id.map(|id| id.to_string()).unwrap_or_default(),
@@ -370,7 +349,7 @@ mod tests {
                 key: Key::new(key).unwrap(),
             },
             text: name.to_owned(),
-            detail: format!("Items \u{00b7} #{id} \u{00b7} {key}"),
+            detail: "Items".to_owned(),
             thumb: None,
             fallback: table_icon("items"),
             lower_name: name.to_lowercase(),

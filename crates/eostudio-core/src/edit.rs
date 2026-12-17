@@ -1354,7 +1354,8 @@ pub fn duplicate_record_command(
             key: source.clone(),
         })?;
     let mut record = source_record;
-    let original = record_name(schema, &record).unwrap_or_else(|| source.to_string());
+    let original = record_name(schema, &record)
+        .unwrap_or_else(|| crate::keys::plain_record_name(table, source));
     let copy_name = fit_name_with_copy(&original, schema);
     if let Some(field) = name_field(schema) {
         record.insert(field.name.clone(), Value::Str(copy_name.clone()));
@@ -1482,7 +1483,7 @@ pub fn duplicate_map_command(project: &Project, source: &Key) -> Result<Command,
         .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
     let current = map_name(&map, &schema).trim();
     let original = if current.is_empty() {
-        source.to_string()
+        crate::map_model::map_display_name(source, &map, &schema)
     } else {
         current.to_owned()
     };
@@ -1566,14 +1567,15 @@ pub fn create_quest_command(
 
 /// Builds a command that duplicates an existing quest and its metadata.
 pub fn duplicate_quest_command(project: &Project, source: &Key) -> Result<Command, EditError> {
-    let quest = project
-        .quests
-        .get(source)
-        .cloned()
-        .ok_or_else(|| EditError::MissingRecord {
-            table: "quests".to_owned(),
-            key: source.clone(),
-        })?;
+    let mut quest =
+        project
+            .quests
+            .get(source)
+            .cloned()
+            .ok_or_else(|| EditError::MissingRecord {
+                table: "quests".to_owned(),
+                key: source.clone(),
+            })?;
     let key = unique_quest_key(project, &format!("{} copy", source.as_str()));
     let meta = project.quest_meta.get(source).cloned().map(|mut meta| {
         if !meta.title.is_empty() {
@@ -1581,11 +1583,56 @@ pub fn duplicate_quest_command(project: &Project, source: &Key) -> Result<Comman
         }
         meta
     });
+    // Source-only quest names (no metadata title) still get a distinct
+    // "copy" label so the two tree rows can be told apart.
+    if meta
+        .as_ref()
+        .is_none_or(|meta| meta.title.trim().is_empty())
+    {
+        quest.text = append_copy_to_quest_name(&quest.text);
+    }
     Ok(Command::DuplicateQuest {
         key,
         source: quest,
         meta,
     })
+}
+
+/// Adds ` copy` to the first `questname "..."` directive in a quest source.
+fn append_copy_to_quest_name(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 5);
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        if !changed {
+            let keyword_pos = line.len() - line.trim_start().len();
+            let rest = &line[keyword_pos..];
+            let is_questname = rest
+                .get(..9)
+                .is_some_and(|word| word.eq_ignore_ascii_case("questname"))
+                && rest.as_bytes().get(9).is_none_or(u8::is_ascii_whitespace);
+            if is_questname {
+                let after_keyword = &rest[9..];
+                if let Some(quote_pos) = after_keyword.find(['"', '\'']) {
+                    let quote = after_keyword.as_bytes()[quote_pos];
+                    let after_quote = &after_keyword[quote_pos + 1..];
+                    if let Some(end) = after_quote
+                        .as_bytes()
+                        .iter()
+                        .position(|byte| *byte == quote)
+                    {
+                        let end = keyword_pos + 9 + quote_pos + 1 + end;
+                        out.push_str(&line[..end]);
+                        out.push_str(" copy");
+                        out.push_str(&line[end..]);
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 /// Builds a command that deletes a quest source, metadata and locked id.
@@ -1705,7 +1752,10 @@ fn key_rule_message(error: KeyError) -> String {
     }
 }
 
-fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
+/// A record's display name: its schema name field when set, otherwise a plain
+/// fallback derived from the key (never the raw auto key when it can be
+/// described in words).
+pub fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
     project
         .schema(table)
         .and_then(|schema| {
@@ -1715,7 +1765,7 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
                 .and_then(|records| records.get(key))
                 .and_then(|record| record_name(schema, record))
         })
-        .unwrap_or_else(|| key.to_string())
+        .unwrap_or_else(|| crate::keys::plain_record_name(table, key))
 }
 
 fn map_display_name(project: &Project, key: &Key) -> String {

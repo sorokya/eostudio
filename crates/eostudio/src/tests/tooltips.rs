@@ -105,8 +105,8 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
         class_tip
             .lines()
             .iter()
-            .any(|line| line.contains("classes/")),
-        "class tooltip has details: {:?}",
+            .any(|line| line.starts_with("ID: ") && line.contains("Key: ")),
+        "class tooltip carries the hidden id/key: {:?}",
         class_tip.lines()
     );
     h.pointer_move(class_point);

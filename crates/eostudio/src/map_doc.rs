@@ -602,15 +602,7 @@ pub fn record_display_name(project: &Project, table: &str, key: &Key) -> String 
             })
             .unwrap_or_else(|| key.as_str().to_owned());
     }
-    if let Some(schema) = project.schema(table)
-        && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-        && let Some(record) = project.tables.get(table).and_then(|t| t.get(key))
-        && let Some(Value::Str(name)) = record.get(&field.name)
-        && !name.trim().is_empty()
-    {
-        return name.clone();
-    }
-    key.as_str().to_owned()
+    eostudio_core::edit::record_display_name(project, table, key)
 }
 
 fn prefetch_map_bitmaps(source: &AppBitmapSource, map: &CoreMapDocument, schema: &Schema) {

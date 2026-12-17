@@ -1,0 +1,1464 @@
+//! UI/UX review regression tests for the Project tree, record lifecycle,
+//! "Go to" and graphics library management.
+
+use super::harness::*;
+
+use bevel::{DroppedFile, ModalResult};
+use eostudio_egf::bitmap::Rgba8Image;
+use eostudio_egf::png::encode_png;
+
+use crate::msg::{StringsMsg, TreeAction, TreeMsg};
+
+fn settle(h: &mut Harness<App>) {
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn open_app(label: &str, width: i32, height: i32) -> Option<(Harness<App>, TempDir, TestHooks)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let form = h.app().form;
+    h.ui().set_form_size(form, width, height);
+    settle(&mut h);
+    Some((h, temp, hooks))
+}
+
+fn shot(h: &mut Harness<App>, name: &str) {
+    settle(h);
+    save_app_screenshot(h, &format!("ux-tree-{name}.png"));
+}
+
+fn close_menus(h: &mut Harness<App>) {
+    m47_v1_close_menus(h);
+}
+
+fn menu_captions(h: &Harness<App>) -> Vec<String> {
+    h.menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption.replace('&', ""))
+        .collect()
+}
+
+fn tree_node_key(h: &mut Harness<App>, key: &str) -> Option<bevel::NodeId> {
+    let tree = h.app().project_tree;
+    h.ui()[tree].find(key)
+}
+
+fn tree_caption(h: &mut Harness<App>, key: &str) -> Option<String> {
+    let tree = h.app().project_tree;
+    tree_node_key(h, key).and_then(|node| h.ui()[tree].caption(node).map(str::to_owned))
+}
+
+fn tree_detail(h: &mut Harness<App>, key: &str) -> Option<String> {
+    let tree = h.app().project_tree;
+    tree_node_key(h, key).and_then(|node| h.ui()[tree].detail(node).map(str::to_owned))
+}
+
+fn tree_tooltip(h: &mut Harness<App>, key: &str) -> Option<String> {
+    let node = tree_node_key(h, key)?;
+    h.app()
+        .tree
+        .tooltip_for_node(node)
+        .map(|tooltip| tooltip.lines().join("\n"))
+}
+
+fn status_text(h: &mut Harness<App>) -> String {
+    let status = h.app().status;
+    h.ui()[status].text(0).unwrap_or("").to_owned()
+}
+
+fn make_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+    let image = Rgba8Image::new(width, height, color.repeat((width * height) as usize))
+        .expect("test image");
+    encode_png(&image).expect("encode test PNG")
+}
+
+fn first_table_key(project: &Project, table: &str) -> Key {
+    let mut keys: Vec<&Key> = project.tables[table].keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    keys.first().copied().expect("at least one record").clone()
+}
+
+fn first_named_record(project: &Project, table: &str) -> (Key, String) {
+    let schema = project.schema(table).expect("schema");
+    let name_field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .expect("name field");
+    for (key, record) in &project.tables[table] {
+        if let Some(Value::Str(name)) = record.get(&name_field.name)
+            && !name.trim().is_empty()
+        {
+            return (key.clone(), name.clone());
+        }
+    }
+    let key = first_table_key(project, table);
+    (
+        key.clone(),
+        eostudio_core::edit::record_display_name(project, table, &key),
+    )
+}
+
+fn open_doc(h: &mut Harness<App>, doc: DocKey) {
+    h.send(Msg::Document(DocumentMsg::Open(doc)));
+    settle(h);
+}
+
+fn tree_expand(h: &mut Harness<App>, table: &str) {
+    let node = tree_node_key(h, &format!("table:{table}")).expect("table node");
+    h.send(Msg::Tree(TreeMsg::Expand(node)));
+    settle(h);
+}
+
+fn find_dialog_button(h: &mut Harness<App>, caption: &str) -> Option<Handle<bevel::Button<Msg>>> {
+    let buttons = h.widgets::<bevel::Button<Msg>>();
+    let ui = h.ui();
+    buttons.into_iter().find(|button| {
+        ui[*button].caption().replace('&', "") == caption && ui.widget_rect(*button).is_some()
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Screenshots at 1024x768 and 1920x1080
+// ---------------------------------------------------------------------------
+
+fn review_shots(h: &mut Harness<App>, suffix: &str) {
+    // Expanded tree with the filter hint and plain row names (no #id suffix).
+    tree_expand(h, "items");
+    w2_settle_thumbs(h);
+    shot(h, &format!("{suffix}-tree"));
+    let filter = h.app().tree.filter_edit();
+    assert!(
+        h.ui()[filter].hint_text().contains("Filter"),
+        "the filter box has hint text"
+    );
+
+    // Filter in use: rows across sections, no raw ids.
+    m47_v1_tree_set_filter(h, "potion");
+    shot(h, &format!("{suffix}-filter"));
+    m47_v1_tree_clear_filter(h);
+
+    // Record context menu with title case, ellipses and shortcuts.
+    m47_v1_tree_set_filter(h, "gold");
+    let tree = h.app().project_tree;
+    if let Some(node) = h.ui()[tree].find("record:items:gold")
+        && let Some(point) = m47_v1_tree_point(h, node)
+    {
+        h.right_click(point);
+        settle(h);
+        shot(h, &format!("{suffix}-item-menu"));
+        close_menus(h);
+    }
+    m47_v1_tree_clear_filter(h);
+
+    // Table node context menu.
+    let tree = h.app().project_tree;
+    if let Some(node) = h.ui()[tree].find("table:items")
+        && let Some(point) = m47_v1_tree_point(h, node)
+    {
+        h.right_click(point);
+        settle(h);
+        shot(h, &format!("{suffix}-table-menu"));
+        close_menus(h);
+    }
+
+    // Go to popup over records and maps.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    h.type_text("potion");
+    settle(h);
+    shot(h, &format!("{suffix}-goto"));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(h);
+
+    // Graphics browser with resource actions.
+    m47_v1_close_all_docs(h);
+    let _ = m47_v1_open_gfx(h, "gfx024");
+    w2_settle_thumbs(h);
+    shot(h, &format!("{suffix}-graphics"));
+}
+
+#[test]
+fn ux_tree_review_screenshots() {
+    if eostudio_testdata::server().is_none() || eostudio_testdata::client().is_none() {
+        eprintln!("skipping ux_tree_review_screenshots: test data is missing");
+        return;
+    }
+    for (width, height, suffix) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let Some((mut h, _temp, _hooks)) =
+            open_app(&format!("ux-tree-shots-{suffix}"), width, height)
+        else {
+            eprintln!("skipping ux_tree_review_screenshots {suffix}: test data is missing");
+            return;
+        };
+        review_shots(&mut h, suffix);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Filter hint, tooltips and no raw ids / keys
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_tree_no_raw_ids_plain_captions_and_tooltips() {
+    let Some((mut h, _temp, _hooks)) = open_app("ux-tree-ids", 1100, 720) else {
+        eprintln!("skipping ux_tree_no_raw_ids_plain_captions_and_tooltips: test data is missing");
+        return;
+    };
+    let filter = h.app().tree.filter_edit();
+    assert_eq!(
+        h.ui()[filter].hint_text(),
+        "Filter records, maps and files",
+        "the project tree filter has hint text"
+    );
+    assert!(
+        h.find::<Label>("Filter records, maps and files").is_some(),
+        "the filter hint is visibly shown below the box"
+    );
+
+    // Every record table expands and shows plain names without #id suffix;
+    // the locked id stays in the tooltip.
+    for table in [
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "inns",
+        "skill_masters",
+    ] {
+        tree_expand(&mut h, table);
+        let tree = h.app().project_tree;
+        let root = h.ui()[tree]
+            .find(&format!("table:{table}"))
+            .expect("table root");
+        let children = h.ui()[tree]
+            .children(root)
+            .expect("expanded table children")
+            .to_vec();
+        assert!(!children.is_empty(), "{table} has rows");
+        let first_key = h.ui()[tree].key(children[0]).expect("row key").to_owned();
+        for child in &children {
+            let (caption, row_key, detail) = {
+                let ui = h.ui();
+                let tree_view = &ui[tree];
+                (
+                    tree_view.caption(*child).unwrap_or("").to_owned(),
+                    tree_view.key(*child).unwrap_or("").to_owned(),
+                    tree_view.detail(*child).unwrap_or("").to_owned(),
+                )
+            };
+            assert!(
+                !caption.ends_with(&format!(" #{}", row_key.rsplit(':').next().unwrap_or(""))),
+                "{table} caption has no appended #id: {caption:?}"
+            );
+            assert_eq!(detail, "", "{table} rows have no grey #id detail");
+        }
+        let tooltip = h
+            .app()
+            .tree
+            .tooltip_for_node(children[0])
+            .expect("record tooltip");
+        let text = tooltip.lines().join("\n");
+        assert!(
+            text.contains("ID: "),
+            "{table} tooltip keeps the locked id ({first_key}): {text:?}"
+        );
+    }
+}
+
+#[test]
+fn ux_tree_unnamed_maps_and_records_use_plain_names() {
+    let Some((mut h, _temp, _hooks)) = open_app("ux-tree-unnamed", 1100, 720) else {
+        eprintln!(
+            "skipping ux_tree_unnamed_maps_and_records_use_plain_names: test data is missing"
+        );
+        return;
+    };
+
+    // New map -> clear its name -> plain caption (no raw key), duplicate ->
+    // "Unnamed map copy", rename key to map_0002 -> "Unnamed map 2".
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:maps".to_owned(),
+    }));
+    settle(&mut h);
+    assert!(h.app().new_map_dialog.is_some(), "New Map dialog opens");
+    h.send(Msg::Tree(TreeMsg::NewMapResult(ModalResult::Ok)));
+    settle(&mut h);
+    let map_key = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_documents
+        .iter()
+        .find(|(key, map)| {
+            let schema = h.app().open.as_ref().unwrap().project.map_schema().unwrap();
+            key.as_str() == "new_map" && map_name(map, schema) == "New Map"
+        })
+        .map(|(key, _)| key.clone())
+        .expect("new map created");
+    let map_doc = DocKey::Map(map_key.clone());
+    assert_eq!(
+        tree_caption(&mut h, &format!("map:{}", map_key.as_str())).as_deref(),
+        Some("New Map")
+    );
+
+    h.send(Msg::Map(MapMsg::HeaderEdit {
+        doc: map_doc.clone(),
+        path: FieldPath::new("name"),
+        value: Value::Str(String::new()),
+        coalesce: false,
+    }));
+    settle(&mut h);
+    let map_node_key = format!("map:{}", map_key.as_str());
+    assert_eq!(
+        tree_caption(&mut h, &map_node_key).as_deref(),
+        Some("Unnamed map"),
+        "empty map name shows plain text, not the raw key"
+    );
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == map_doc)
+        .map(|document| document.panel)
+        .expect("map document open");
+    assert_eq!(h.ui()[panel].title(), "Unnamed map");
+
+    // Duplicate the unnamed map: the copy is plain text, not "new_map copy".
+    let before_duplicate: BTreeSet<String> = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_documents
+        .keys()
+        .map(|key| key.to_string())
+        .collect();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Duplicate,
+        node_key: map_node_key.clone(),
+    }));
+    settle(&mut h);
+    let copy = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_documents
+        .keys()
+        .find(|key| !before_duplicate.contains(key.as_str()))
+        .cloned()
+        .expect("duplicated map");
+    assert_eq!(
+        tree_caption(&mut h, &format!("map:{}", copy.as_str())).as_deref(),
+        Some("Unnamed map copy"),
+        "duplicated unnamed map has a plain copy name"
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .map_documents
+            .contains_key(&copy)
+    );
+
+    // Existing unnamed map fallback in the test project already reads plainly.
+    if h.app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_documents
+        .get(&Key::new("map_0002").unwrap())
+        .is_some()
+    {
+        assert_eq!(
+            tree_caption(&mut h, "map:map_0002").as_deref(),
+            Some("Unnamed map 2"),
+            "existing unnamed map falls back to plain text"
+        );
+    }
+
+    // Rename the key to map_9001: unnamed map 9001, never the raw key.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: map_node_key.clone(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::RenameKeyText("map_9001".to_owned())));
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(ModalResult::Ok)));
+    settle(&mut h);
+    let renamed_key = Key::new("map_9001").unwrap();
+    assert_eq!(
+        tree_caption(&mut h, "map:map_9001").as_deref(),
+        Some("Unnamed map 9001")
+    );
+    let tooltip = tree_tooltip(&mut h, "map:map_9001").expect("map tooltip");
+    assert!(tooltip.starts_with("Unnamed map 9001\n"), "{tooltip:?}");
+    assert!(!tooltip.contains("Unnamed map (map_"), "{tooltip:?}");
+    let map_doc = DocKey::Map(renamed_key);
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == map_doc)
+        .map(|document| document.panel)
+        .expect("renamed map document open");
+    assert_eq!(h.ui()[panel].title(), "Unnamed map 9001");
+
+    // New unnamed record: caption is plain, not the generated item_0491 key,
+    // and the status bar reports the created name rather than a raw path.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    settle(&mut h);
+    let new_item = h.app().open.as_ref().unwrap().project.tables["items"]
+        .keys()
+        .find(|key| key.as_str().starts_with("item_"))
+        .cloned()
+        .expect("new item key");
+    let new_node = format!("record:items:{}", new_item.as_str());
+    let new_caption = tree_caption(&mut h, &new_node).expect("new item row");
+    assert!(
+        new_caption.starts_with("Unnamed item "),
+        "new record caption is plain: {new_caption:?}"
+    );
+    assert!(!new_caption.contains(new_item.as_str()));
+    assert_eq!(tree_detail(&mut h, &new_node).as_deref(), Some(""));
+    let status = status_text(&mut h);
+    assert!(
+        status.starts_with("Created Unnamed item "),
+        "created feedback uses the display name: {status:?}"
+    );
+    assert!(
+        !status.contains("items/"),
+        "no raw path in status: {status:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard, scroll preservation, filter speed and context menus
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_tree_keyboard_scroll_filter_and_context_menus() {
+    let Some((mut h, _temp, _hooks)) = open_app("ux-tree-keys", 1100, 720) else {
+        eprintln!(
+            "skipping ux_tree_keyboard_scroll_filter_and_context_menus: test data is missing"
+        );
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let item_count = project.tables["items"].len();
+    let tree = h.app().project_tree;
+
+    // Right expands Items quickly, Down moves into the rows, Enter opens.
+    let items = h.ui()[tree].find("table:items").expect("Items root");
+    h.ui()[tree].select(Some(items));
+    h.focus_widget(tree);
+    let started = Instant::now();
+    h.press_key(InputKey::Right, Modifiers::NONE);
+    settle(&mut h);
+    let expand_ms = started.elapsed().as_secs_f64() * 1000.0;
+    eprintln!("project tree expand Items ({item_count} rows): {expand_ms:.1} ms");
+    assert!(
+        expand_ms < 1500.0,
+        "expanding Items stays responsive: {expand_ms:.1} ms"
+    );
+    let tree = h.app().project_tree;
+    let children = h.ui()[tree]
+        .children(items)
+        .expect("Items children materialised")
+        .to_vec();
+    assert_eq!(children.len(), item_count);
+    h.press_key(InputKey::Down, Modifiers::NONE);
+    let _ = h.render();
+    let selected = h.ui()[tree]
+        .selection()
+        .and_then(|node| h.ui()[tree].key(node).map(str::to_owned))
+        .expect("Down selects the first item row");
+    assert_eq!(selected, "record:items:gold");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    settle(&mut h);
+    assert!(
+        h.app().documents.iter().any(|document| document.key
+            == DocKey::Record {
+                table: "items".to_owned(),
+                key: Key::new("gold").unwrap(),
+            }),
+        "Enter opens the selected record"
+    );
+    m47_v1_close_all_docs(&mut h);
+    settle(&mut h);
+
+    // Scroll down and edit a visible record's display name: caption and tab
+    // title update live and the tree keeps its scroll position.
+    let tree = h.app().project_tree;
+    let rect = h.widget_rect(tree).expect("tree visible");
+    h.wheel(
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        -6,
+    );
+    settle(&mut h);
+    let top = h.ui()[tree].top_row();
+    assert!(top > 0, "wheel scrolls the tree");
+    let visible = h.ui()[tree].visible_nodes();
+    let target = visible
+        .get((top + 2).min(visible.len() - 1))
+        .copied()
+        .expect("visible row after scroll");
+    let target_key = h.ui()[tree].key(target).expect("row key").to_owned();
+    let (table, key) = target_key
+        .strip_prefix("record:")
+        .and_then(|rest| rest.split_once(':'))
+        .expect("record row");
+    let table = table.to_owned();
+    let key = Key::new(key).unwrap();
+    h.ui()[tree].select(Some(target));
+    let doc = DocKey::Record {
+        table: table.clone(),
+        key: key.clone(),
+    };
+    open_doc(&mut h, doc.clone());
+    let tree_handle = h.app().project_tree;
+    let top_before_edit = h.ui()[tree_handle].top_row();
+    let old_name = eostudio_core::edit::record_display_name(
+        &h.app().open.as_ref().unwrap().project,
+        &table,
+        &key,
+    );
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Scrolled Item".to_owned(),
+        coalesce: false,
+    }));
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[tree_handle].top_row(),
+        top_before_edit,
+        "renaming a display name keeps the tree scroll position"
+    );
+    assert_eq!(
+        tree_caption(&mut h, &target_key).as_deref(),
+        Some("Scrolled Item"),
+        "tree caption follows the display name edit"
+    );
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .map(|document| document.panel)
+        .expect("record panel");
+    assert_eq!(
+        h.ui()[panel].title(),
+        "Scrolled Item",
+        "tab title follows the display name edit"
+    );
+
+    // Undo from the editor field reverts both the tree caption and tab title.
+    let name_edit = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => Some(*widget),
+            _ => None,
+        })
+        .expect("name field binding");
+    h.focus_widget(name_edit);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        tree_caption(&mut h, &target_key).as_deref(),
+        Some(old_name.as_str())
+    );
+    assert_eq!(h.ui()[panel].title(), old_name);
+    assert_eq!(
+        h.ui()[tree_handle].top_row(),
+        top_before_edit,
+        "undo keeps the tree scroll position"
+    );
+    m47_v1_close_all_docs(&mut h);
+    settle(&mut h);
+
+    // Expanding another big section via context action keeps scroll position.
+    let tree = h.app().project_tree;
+    let top_before_expand = h.ui()[tree].top_row();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::ExpandAll,
+        node_key: "table:npcs".to_owned(),
+    }));
+    settle(&mut h);
+    assert_eq!(
+        h.ui()[tree_handle].top_row(),
+        top_before_expand,
+        "expanding another section keeps the scroll position"
+    );
+
+    // Filter performance and clearing restores scroll/top safely.
+    h.send(Msg::Tree(TreeMsg::FilterChanged("wooden".to_owned())));
+    settle(&mut h);
+    let filter_us = h.app().tree.last_filter_us();
+    eprintln!("project tree filter 'wooden': {filter_us} us");
+    assert!(filter_us < 250_000, "filter stays fast: {filter_us} us");
+    let tree = h.app().project_tree;
+    let visible_keys: Vec<String> = h.ui()[tree]
+        .visible_nodes()
+        .iter()
+        .filter_map(|node| h.ui()[tree].key(*node).map(str::to_owned))
+        .collect();
+    assert!(visible_keys.contains(&"record:items:wooden_protector".to_owned()));
+    assert!(
+        h.ui()[tree]
+            .visible_nodes()
+            .iter()
+            .all(|node| h.ui()[tree].detail(*node).unwrap_or("").is_empty())
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(h.app().tree.filter_text(), "");
+
+    // Context menus on every node type: right actions, ellipses, shortcuts
+    // are covered by the screenshot; captions are checked here.
+    h.send(Msg::Tree(TreeMsg::FilterChanged("gold".to_owned())));
+    settle(&mut h);
+    let tree = h.app().project_tree;
+    let rect = h.widget_rect(tree).expect("tree visible");
+    h.wheel(
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        100,
+    );
+    settle(&mut h);
+    let tree = h.app().project_tree;
+    let gold = h.ui()[tree]
+        .find("record:items:gold")
+        .expect("gold node visible");
+    let point = m47_v1_tree_point(&mut h, gold).expect("gold point");
+    h.right_click(point);
+    settle(&mut h);
+    let captions = menu_captions(&h);
+    for expected in [
+        "Open",
+        "Git History",
+        "Simulate Combat…",
+        "New Item",
+        "Duplicate",
+        "Rename Key…",
+        "Delete…",
+        "Copy Key",
+    ] {
+        assert!(
+            captions.iter().any(|caption| caption == expected),
+            "item menu has {expected:?}: {captions:?}"
+        );
+    }
+    assert!(
+        captions.iter().position(|c| c == "Rename Key…")
+            < captions.iter().position(|c| c == "Delete…"),
+        "Rename precedes Delete: {captions:?}"
+    );
+    close_menus(&mut h);
+    h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
+    settle(&mut h);
+
+    // Table node menu.
+    let tree = h.app().project_tree;
+    let table_node = h.ui()[tree].find("table:items").expect("items node");
+    let point = m47_v1_tree_point(&mut h, table_node).expect("items point");
+    h.right_click(point);
+    settle(&mut h);
+    let captions = menu_captions(&h);
+    assert_eq!(
+        captions,
+        ["New Item", "Expand All", "Collapse All"],
+        "table menu"
+    );
+    close_menus(&mut h);
+
+    // Graphics library menu: Rename Library… (no Duplicate/Delete).
+    h.send(Msg::Tree(TreeMsg::FilterChanged("gfx021".to_owned())));
+    settle(&mut h);
+    let tree = h.app().project_tree;
+    let gfx_node = h.ui()[tree].find("gfx:gfx021").expect("gfx node");
+    h.ui()[tree].select(Some(gfx_node));
+    settle(&mut h);
+    let point = m47_v1_tree_point(&mut h, gfx_node).expect("gfx point");
+    h.right_click(point);
+    settle(&mut h);
+    let captions = menu_captions(&h);
+    assert!(
+        captions.contains(&"Rename Library…".to_owned()),
+        "{captions:?}"
+    );
+    assert!(!captions.contains(&"Duplicate".to_owned()), "{captions:?}");
+    close_menus(&mut h);
+    // F2 on a graphics library opens the rename dialog.
+    h.focus_widget(tree);
+    h.ui()[tree].select(Some(gfx_node));
+    h.press_key(InputKey::F(2), Modifiers::NONE);
+    settle(&mut h);
+    assert!(h.app().rename_gfx_number.is_some(), "F2 renames a library");
+    let cancel = find_dialog_button(&mut h, "Cancel").expect("Cancel button");
+    h.click_widget(cancel);
+    settle(&mut h);
+    assert!(h.app().rename_gfx_number.is_none());
+
+    // Help page menu.
+    let help_file = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("help/") && path.ends_with(".txt"))
+        .cloned()
+        .expect("a help page");
+    let help_filter = help_file
+        .strip_prefix("help/")
+        .and_then(|rest| rest.strip_suffix(".txt"))
+        .unwrap_or("help")
+        .to_owned();
+    h.send(Msg::Tree(TreeMsg::FilterChanged(help_filter)));
+    settle(&mut h);
+    let tree = h.app().project_tree;
+    let help_node = h.ui()[tree]
+        .find(&format!("help:{help_file}"))
+        .expect("help node");
+    let rect = h.widget_rect(tree).expect("tree visible");
+    h.wheel(
+        Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        100,
+    );
+    settle(&mut h);
+    let point = m47_v1_tree_point(&mut h, help_node).expect("help point");
+    h.right_click(point);
+    settle(&mut h);
+    let captions = menu_captions(&h);
+    for expected in [
+        "Open",
+        "Git History",
+        "New Help Page…",
+        "Rename Help Page…",
+        "Delete…",
+        "Copy Key",
+    ] {
+        assert!(
+            captions.iter().any(|caption| caption == expected),
+            "help menu has {expected:?}: {captions:?}"
+        );
+    }
+    close_menus(&mut h);
+    h.send(Msg::Tree(TreeMsg::FilterChanged(String::new())));
+    settle(&mut h);
+
+    // Formulas root: Open + Git History, no dead Copy Key item.
+    h.send(Msg::Tree(TreeMsg::FilterChanged("formulas".to_owned())));
+    settle(&mut h);
+    let tree = h.app().project_tree;
+    let formulas = h.ui()[tree].find("formulas").expect("formulas node");
+    let point = m47_v1_tree_point(&mut h, formulas).expect("formulas point");
+    h.right_click(point);
+    settle(&mut h);
+    let captions = menu_captions(&h);
+    assert_eq!(captions, ["Open", "Git History"], "formulas menu");
+    close_menus(&mut h);
+}
+
+// ---------------------------------------------------------------------------
+// Record / map / quest / help / strings lifecycle and undo
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_tree_lifecycle_new_duplicate_rename_delete_undo() {
+    let Some((mut h, _temp, _hooks)) = open_app("ux-tree-lifecycle", 1100, 720) else {
+        eprintln!(
+            "skipping ux_tree_lifecycle_new_duplicate_rename_delete_undo: test data is missing"
+        );
+        return;
+    };
+
+    // New record in every record category: appears selected, opens, plain
+    // caption, undo removes it, redo restores it.
+    for table in [
+        "items",
+        "npcs",
+        "spells",
+        "classes",
+        "shops",
+        "inns",
+        "skill_masters",
+    ] {
+        let before: BTreeSet<String> = h.app().open.as_ref().unwrap().project.tables[table]
+            .keys()
+            .map(|key| key.to_string())
+            .collect();
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::New,
+            node_key: format!("table:{table}"),
+        }));
+        settle(&mut h);
+        let added: Vec<String> = h.app().open.as_ref().unwrap().project.tables[table]
+            .keys()
+            .map(|key| key.to_string())
+            .filter(|key| !before.contains(key))
+            .collect();
+        assert_eq!(added.len(), 1, "{table}: one new record");
+        let new_key = added[0].clone();
+        let node_key = format!("record:{table}:{new_key}");
+        let tree_handle = h.app().project_tree;
+        let selected = {
+            let ui = h.ui();
+            let tree = &ui[tree_handle];
+            tree.selection()
+                .and_then(|node| tree.key(node).map(str::to_owned))
+        };
+        assert_eq!(
+            selected,
+            Some(node_key.clone()),
+            "{table}: new record is selected in the tree"
+        );
+        let doc_key = DocKey::Record {
+            table: table.to_owned(),
+            key: Key::new(&new_key).unwrap(),
+        };
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == doc_key),
+            "{table}: new record opens"
+        );
+        let caption = tree_caption(&mut h, &node_key).expect("new row caption");
+        assert!(
+            !caption.contains('#') && !caption.contains('_') && !caption.contains(&new_key),
+            "{table}: new caption is plain: {caption:?}"
+        );
+        assert_eq!(tree_detail(&mut h, &node_key).as_deref(), Some(""));
+        let status = status_text(&mut h);
+        assert!(
+            status.starts_with("Created "),
+            "{table}: created feedback: {status:?}"
+        );
+        assert!(!status.contains('/'), "{table}: no raw path: {status:?}");
+
+        // The new record editor has no edits of its own, so Undo removes the
+        // creation even though the editor field has focus.
+        h.send(Msg::Menu(MenuMsg::Undo));
+        settle(&mut h);
+        assert!(
+            !h.app().open.as_ref().unwrap().project.tables[table]
+                .keys()
+                .any(|key| key.as_str() == new_key),
+            "{table}: undo removes the new record"
+        );
+        assert!(
+            !h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == doc_key),
+            "{table}: undo closes the new record's document"
+        );
+        h.send(Msg::Menu(MenuMsg::Redo));
+        settle(&mut h);
+        assert!(
+            h.app().open.as_ref().unwrap().project.tables[table]
+                .keys()
+                .any(|key| key.as_str() == new_key),
+            "{table}: redo restores the new record"
+        );
+        h.send(Msg::Menu(MenuMsg::Undo));
+        settle(&mut h);
+    }
+
+    // Duplicate an unnamed record: copy label is plain, not the raw key.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    settle(&mut h);
+    let new_item = h.app().open.as_ref().unwrap().project.tables["items"]
+        .keys()
+        .find(|key| key.as_str().starts_with("item_"))
+        .cloned()
+        .expect("new item");
+    let before_copy: BTreeSet<String> = h.app().open.as_ref().unwrap().project.tables["items"]
+        .keys()
+        .map(|key| key.to_string())
+        .collect();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Duplicate,
+        node_key: format!("record:items:{}", new_item.as_str()),
+    }));
+    settle(&mut h);
+    let copy_key = h.app().open.as_ref().unwrap().project.tables["items"]
+        .keys()
+        .find(|key| !before_copy.contains(key.as_str()))
+        .cloned()
+        .expect("duplicated item");
+    let copy_caption =
+        tree_caption(&mut h, &format!("record:items:{}", copy_key.as_str())).unwrap();
+    assert!(
+        copy_caption.ends_with(" copy"),
+        "copy label: {copy_caption:?}"
+    );
+    assert!(
+        !copy_caption.contains("item_"),
+        "copy label has no raw key: {copy_caption:?}"
+    );
+    let status = status_text(&mut h);
+    assert!(status.starts_with("Duplicated as "), "{status:?}");
+    assert!(!status.contains('/'), "{status:?}");
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    for _ in 0..2 {
+        h.send(Msg::Menu(MenuMsg::Undo));
+        settle(&mut h);
+    }
+    assert!(!h.app().open.as_ref().unwrap().project.tables["items"].contains_key(&new_item));
+
+    // New quest: plain caption, duplicate copies the quest name, undo.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:quests".to_owned(),
+    }));
+    settle(&mut h);
+    assert!(h.app().new_quest_dialog.is_some());
+    h.send(Msg::Tree(TreeMsg::NewQuestResult(ModalResult::Ok)));
+    settle(&mut h);
+    let quest_key = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .quests
+        .keys()
+        .find(|key| key.as_str() == "new_quest")
+        .cloned()
+        .expect("new quest");
+    assert_eq!(
+        tree_caption(&mut h, &format!("quest:{}", quest_key.as_str())).as_deref(),
+        Some("New Quest")
+    );
+    let before_quest_copy: BTreeSet<String> = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .quests
+        .keys()
+        .map(|key| key.to_string())
+        .collect();
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Duplicate,
+        node_key: format!("quest:{}", quest_key.as_str()),
+    }));
+    settle(&mut h);
+    let quest_copy = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .quests
+        .keys()
+        .find(|key| !before_quest_copy.contains(key.as_str()))
+        .cloned()
+        .expect("duplicated quest");
+    assert_eq!(
+        tree_caption(&mut h, &format!("quest:{}", quest_copy.as_str())).as_deref(),
+        Some("New Quest copy"),
+        "duplicated quest gets a distinct plain name"
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&quest_copy)
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .quests
+            .contains_key(&quest_key)
+    );
+
+    // New help page: plain humanised caption, rename/undo, delete/undo.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:help".to_owned(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::NewHelpText(
+        "getting_started".to_owned(),
+    )));
+    h.send(Msg::Tree(TreeMsg::NewHelpResult(ModalResult::Ok)));
+    settle(&mut h);
+    let help_node = "help:help/getting_started.txt";
+    assert_eq!(
+        tree_caption(&mut h, help_node).as_deref(),
+        Some("Getting started")
+    );
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: help_node.to_owned(),
+    }));
+    settle(&mut h);
+    h.send(Msg::Tree(TreeMsg::RenameKeyText("welcome".to_owned())));
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(ModalResult::Ok)));
+    settle(&mut h);
+    assert_eq!(
+        tree_caption(&mut h, "help:help/welcome.txt").as_deref(),
+        Some("Welcome")
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        tree_caption(&mut h, help_node).as_deref(),
+        Some("Getting started")
+    );
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Delete,
+        node_key: help_node.to_owned(),
+    }));
+    settle(&mut h);
+    assert!(h.app().delete_dialog.is_some());
+    let delete_button = find_dialog_button(&mut h, "Delete").expect("Delete button");
+    h.click_widget(delete_button);
+    settle(&mut h);
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_files
+            .contains_key("help/getting_started.txt")
+    );
+    assert!(
+        tree_node_key(&mut h, help_node).is_none(),
+        "deleted help page disappears from the tree"
+    );
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .client_files
+            .contains_key("help/getting_started.txt")
+    );
+
+    // Record display name edit updates the tree and tab title, and undo
+    // restores both.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let (item_key, old_name) = first_named_record(&project, "items");
+    let item_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: item_key.clone(),
+    };
+    open_doc(&mut h, item_doc.clone());
+    m47_v1_tree_set_filter(&mut h, item_key.as_str());
+    let node_key = format!("record:items:{}", item_key.as_str());
+    let name_edit = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == item_doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| match editor.fields.get(&FieldPath::new("name")) {
+            Some(FieldBinding::Str { widget }) => Some(*widget),
+            _ => None,
+        })
+        .expect("name field");
+    let new_name = format!("{old_name} Renamed");
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: item_doc.clone(),
+        path: FieldPath::new("name"),
+        value: new_name.clone(),
+        coalesce: false,
+    }));
+    settle(&mut h);
+    assert_eq!(
+        tree_caption(&mut h, &node_key).as_deref(),
+        Some(new_name.as_str())
+    );
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == item_doc)
+        .map(|document| document.panel)
+        .unwrap();
+    assert_eq!(h.ui()[panel].title(), new_name);
+    h.focus_widget(name_edit);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert_eq!(
+        tree_caption(&mut h, &node_key).as_deref(),
+        Some(old_name.as_str())
+    );
+    assert_eq!(h.ui()[panel].title(), old_name);
+    m47_v1_tree_clear_filter(&mut h);
+
+    // Client strings: add/remove line with undo feedback (line-level lifecycle).
+    let strings_file = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("strings/") && path.ends_with(".toml"))
+        .cloned()
+        .expect("strings file");
+    let strings_doc = DocKey::Text(strings_file.clone());
+    open_doc(&mut h, strings_doc.clone());
+    let before_len = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.edf.lines.len())
+        .expect("strings doc");
+    h.send(Msg::Strings(StringsMsg::AddLine {
+        doc: strings_doc.clone(),
+    }));
+    settle(&mut h);
+    let after_add = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.edf.lines.len())
+        .unwrap();
+    assert_eq!(after_add, before_len + 1);
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .unwrap();
+    h.focus_widget(grid);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    let after_undo = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.edf.lines.len())
+        .unwrap();
+    assert_eq!(after_undo, before_len);
+}
+
+// ---------------------------------------------------------------------------
+// Go to picker and graphics management feedback
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_tree_goto_and_graphics_management() {
+    let Some((mut h, temp, _hooks)) = open_app("ux-tree-goto-gfx", 1100, 720) else {
+        eprintln!("skipping ux_tree_goto_and_graphics_management: test data is missing");
+        return;
+    };
+
+    // Go to: entries show plain category details, never raw ids or keys.
+    h.press_key(InputKey::Char(','), Modifiers::CTRL);
+    settle(&mut h);
+    assert!(h.app().goto_state.open, "Ctrl+, opens Go to");
+    assert!(!h.app().goto_state.entries.is_empty());
+    for entry in &h.app().goto_state.entries {
+        assert!(
+            !entry.detail.contains('#') && !entry.detail.contains('\u{00b7}'),
+            "Go to detail has no raw id or key: {:?}",
+            entry.detail
+        );
+        assert!(
+            !entry.detail.contains(entry.lower_key.as_str()),
+            "Go to detail does not repeat the key: {:?}",
+            entry.detail
+        );
+        assert!(
+            entry
+                .detail
+                .chars()
+                .all(|ch| ch.is_alphabetic() || ch == ' '),
+            "Go to detail is a plain category name: {:?}",
+            entry.detail
+        );
+    }
+    h.type_text("potion");
+    settle(&mut h);
+    assert!(!h.app().goto_state.shown.is_empty());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    settle(&mut h);
+    assert!(!h.app().goto_state.open);
+
+    // Graphics browser: Replace keeps filter/selection; Remove keeps the
+    // document open and asks first; Add selects the new entry.
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let entry_id = gfx_lib::group_entries("gfx003", &project.gfx_ids("gfx003"))
+        .first()
+        .map(|entry| entry.id)
+        .expect("gfx003 entry");
+    let gfx_doc = DocKey::Gfx("gfx003".to_owned());
+    let _ = m47_v1_open_gfx(&mut h, "gfx003");
+    w2_settle_thumbs(&mut h);
+    let list = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == gfx_doc)
+        .and_then(|document| document.gfx.as_ref())
+        .map(|gfx| gfx.list)
+        .unwrap();
+    let entry_index = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == gfx_doc)
+        .and_then(|document| document.gfx.as_ref())
+        .and_then(|gfx| gfx.entries.iter().position(|entry| entry.id == entry_id))
+        .unwrap();
+    h.send(Msg::Gfx(GfxMsg::DocSelect {
+        doc: gfx_doc.clone(),
+        row: entry_index,
+    }));
+    settle(&mut h);
+    h.send(Msg::Gfx(GfxMsg::DocFilter {
+        doc: gfx_doc.clone(),
+        text: entry_id.to_string(),
+    }));
+    settle(&mut h);
+    let png = temp.path.join("replace.png");
+    fs::write(&png, make_png(9, 7, [40, 160, 220, 255])).expect("write PNG");
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: gfx_doc.clone(),
+        action: crate::msg::GfxResourceAction::Replace,
+    }));
+    settle(&mut h);
+    assert!(h.app().gfx_file_dialog.is_some(), "Replace asks for a file");
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Open {
+            path: png.to_string_lossy().into_owned(),
+            filter: 0,
+            read_only: false,
+        },
+    )));
+    settle(&mut h);
+    assert!(
+        matches!(
+            h.app().gfx_dialog,
+            Some(crate::dialogs::GfxDialog::Replace(_))
+        ),
+        "Replace asks for confirmation"
+    );
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    settle(&mut h);
+    {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == gfx_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document stays open");
+        assert_eq!(gfx.filter, entry_id.to_string(), "filter preserved");
+        assert_eq!(
+            gfx.selected.map(|index| gfx.entries[index].id),
+            Some(entry_id),
+            "selected entry preserved"
+        );
+    }
+    let status = status_text(&mut h);
+    assert!(status.starts_with("Replaced "), "{status:?}");
+    assert!(
+        !status.contains("resource "),
+        "plain replacement feedback: {status:?}"
+    );
+
+    // Remove asks, keeps the document and filter, and undo restores it.
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: gfx_doc.clone(),
+        action: crate::msg::GfxResourceAction::Remove,
+    }));
+    settle(&mut h);
+    assert!(
+        matches!(
+            h.app().gfx_dialog,
+            Some(crate::dialogs::GfxDialog::Remove(_))
+        ),
+        "Remove asks first"
+    );
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Cancel)));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == gfx_doc),
+        "Cancel keeps the graphics document"
+    );
+    h.send(Msg::Gfx(GfxMsg::DocResourceAction {
+        doc: gfx_doc.clone(),
+        action: crate::msg::GfxResourceAction::Remove,
+    }));
+    settle(&mut h);
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    settle(&mut h);
+    {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == gfx_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document stays open after remove");
+        assert_eq!(gfx.filter, entry_id.to_string(), "filter preserved");
+        assert!(
+            gfx.entries.iter().all(|entry| entry.id != entry_id),
+            "removed entry gone from the grid"
+        );
+    }
+    let status = status_text(&mut h);
+    assert!(status.starts_with("Removed "), "{status:?}");
+    assert!(
+        !status.contains("bitmap(s)"),
+        "pluralised feedback: {status:?}"
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == gfx_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics document stays open after undo");
+        assert!(
+            gfx.entries.iter().any(|entry| entry.id == entry_id),
+            "undo restores the removed entry"
+        );
+    }
+
+    // Drop a file on empty grid space with a no-match filter: Add dialog,
+    // confirmation, new entry selected automatically, undo restores state.
+    h.send(Msg::Gfx(GfxMsg::DocFilter {
+        doc: gfx_doc.clone(),
+        text: "no-such-entry-zzz".to_owned(),
+    }));
+    settle(&mut h);
+    let drop_png = temp.path.join("added.png");
+    fs::write(&drop_png, make_png(6, 4, [220, 90, 30, 255])).expect("write PNG");
+    let rect = h.widget_rect(list).expect("grid visible");
+    let empty = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    assert!(
+        h.files_dropped(empty, vec![DroppedFile::from_path(drop_png)]),
+        "drop on empty grid space is accepted"
+    );
+    settle(&mut h);
+    let new_id = match h.app().gfx_dialog.as_ref() {
+        Some(crate::dialogs::GfxDialog::Add(dialog)) => dialog.entry_id,
+        _ => panic!("drop opens the Add dialog"),
+    };
+    h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
+    settle(&mut h);
+    {
+        let gfx = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == gfx_doc)
+            .and_then(|document| document.gfx.as_ref())
+            .expect("graphics doc open");
+        assert_eq!(
+            gfx.filter, "",
+            "Add reveals the new entry by clearing the filter"
+        );
+        assert_eq!(
+            gfx.selected.map(|index| gfx.entries[index].id),
+            Some(new_id),
+            "the newly added entry is selected"
+        );
+    }
+    let status = status_text(&mut h);
+    assert!(status.starts_with("Added 1 bitmap to "), "{status:?}");
+    assert!(
+        !status.contains("bitmap(s)"),
+        "singular feedback: {status:?}"
+    );
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    settle(&mut h);
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .unwrap()
+            .project
+            .gfx_ids("gfx003")
+            .iter()
+            .all(|id| *id != new_id),
+        "undo removes the added entry"
+    );
+}

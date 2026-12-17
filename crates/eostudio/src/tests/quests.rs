@@ -1442,28 +1442,36 @@ fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
     let titled_node = h.ui()[tree]
         .find(&format!("quest:{}", titled.as_str()))
         .expect("titled quest node");
-    assert_eq!(
-        h.ui()[tree].caption(titled_node),
-        Some("Harbor Mystery (polish1_titled)")
-    );
+    assert_eq!(h.ui()[tree].caption(titled_node), Some("Harbor Mystery"));
     let plain_node = h.ui()[tree]
         .find(&format!("quest:{}", plain.as_str()))
         .expect("plain quest node");
-    assert_eq!(
-        h.ui()[tree].caption(plain_node),
-        Some("Source Title (polish1_plain)")
-    );
+    assert_eq!(h.ui()[tree].caption(plain_node), Some("Source Title"));
 
     let tip = h
         .app()
         .tree
         .tooltip_for_node(titled_node)
         .expect("quest metadata notes tooltip");
-    assert_eq!(tip.lines(), &["Talk to the captain first.".to_owned()]);
+    assert_eq!(tip.lines()[0], "Harbor Mystery");
     assert!(
-        h.app().tree.tooltip_for_node(plain_node).is_none(),
-        "a quest without notes has no tooltip"
+        tip.lines()
+            .iter()
+            .any(|line| line == "Talk to the captain first.")
     );
+    assert!(
+        tip.lines()
+            .iter()
+            .any(|line| line.starts_with("ID: ") || line.starts_with("Key: ")),
+        "quest tooltip carries its hidden identity: {:?}",
+        tip.lines()
+    );
+    let plain_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(plain_node)
+        .expect("a quest without notes still has identity tooltip");
+    assert_eq!(plain_tip.lines()[0], "Source Title");
 }
 
 #[test]

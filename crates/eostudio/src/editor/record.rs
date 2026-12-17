@@ -8567,7 +8567,7 @@ mod tests {
             },
             path: FieldPath::new(""),
         };
-        assert_eq!(format_source_site(&project, &empty), "Quest tutorial");
+        assert_eq!(format_source_site(&project, &empty), "Quest Tutorial");
         let path = RefSite {
             source: Source::Quest {
                 key: key("tutorial"),
@@ -8576,7 +8576,7 @@ mod tests {
         };
         assert_eq!(
             format_source_site(&project, &path),
-            "Quest tutorial (state Begin)"
+            "Quest Tutorial (state Begin)"
         );
     }
 

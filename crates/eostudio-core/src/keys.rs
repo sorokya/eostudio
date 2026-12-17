@@ -145,6 +145,60 @@ pub fn table_singular(table: &str) -> &str {
         .unwrap_or(table)
 }
 
+/// Plain-language label for one record in a table, used when a record has no
+/// display name. Auto keys such as `item_0491` or `quest_0001` become
+/// `Unnamed item 491` / `Unnamed quest 1`; readable slug keys such as
+/// `wooden_sword` become `Wooden sword` instead of exposing the raw key.
+pub fn plain_record_name(table: &str, key: &Key) -> String {
+    let singular = match table {
+        "npcs" => "NPC",
+        "skill_masters" => "skill master",
+        other => table_singular(other),
+    };
+    let raw = key.as_str();
+    if let Some((prefix, digits)) = raw.rsplit_once('_')
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (prefix == table_singular(table) || prefix == "record")
+    {
+        let number = digits.trim_start_matches('0');
+        let number = if number.is_empty() { "0" } else { number };
+        return format!("Unnamed {singular} {number}");
+    }
+    let words = raw.replace(['_', '-'], " ");
+    let trimmed = words.trim();
+    if trimmed.is_empty() {
+        return format!("Unnamed {singular}");
+    }
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().collect::<String>();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => format!("Unnamed {singular}"),
+    }
+}
+
+/// Plain-language fallback for a map key with an empty header name:
+/// `map_0002` becomes `Unnamed map 2`; other keys become `Unnamed map`.
+pub fn plain_map_name(key: &Key) -> String {
+    let raw = key.as_str();
+    let number = raw
+        .rsplit_once('_')
+        .map(|(_, digits)| digits)
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(|digits| {
+            let trimmed = digits.trim_start_matches('0');
+            if trimmed.is_empty() { "0" } else { trimmed }
+        });
+    match number {
+        Some(number) => format!("Unnamed map {number}"),
+        None => "Unnamed map".to_owned(),
+    }
+}
+
 /// Fold a lowercase Latin-1 / Windows-1252 letter to its ASCII spelling.
 ///
 /// The game text is Windows-1252 (é, ü, ß, æ, ø, ...). Characters not listed here are treated

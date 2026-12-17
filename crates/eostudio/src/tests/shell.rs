@@ -236,6 +236,7 @@ fn project_tree_expands_filters_and_opens_record() {
         .expect("Items children loaded")
         .to_vec();
     let expected = first_item_rows(&h.app().open.as_ref().unwrap().project, 5);
+    let expected_captions: Vec<&str> = expected.iter().map(|(name, _)| name.as_str()).collect();
     let got: Vec<(String, String)> = children
         .iter()
         .take(5)
@@ -246,10 +247,28 @@ fn project_tree_expands_filters_and_opens_record() {
             )
         })
         .collect();
-    assert_eq!(got, expected);
-    assert_eq!(got[0], ("Gold".to_owned(), "#1".to_owned()));
-    assert_eq!(got[1], ("small Health Potion".to_owned(), "#2".to_owned()));
-    assert_eq!(got[2], ("small Mana Potion".to_owned(), "#3".to_owned()));
+    let got_captions: Vec<&str> = got.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(got_captions, expected_captions);
+    assert_eq!(got[0].0, "Gold");
+    assert_eq!(got[1].0, "small Health Potion");
+    assert_eq!(got[2].0, "small Mana Potion");
+    assert!(
+        got.iter().all(|(_, detail)| detail.is_empty()),
+        "tree rows never show raw #id details: {got:?}"
+    );
+    // The id stays available in the tooltip.
+    let gold_tip = h
+        .app()
+        .tree
+        .tooltip_for_node(children[0])
+        .expect("item tooltip");
+    assert!(
+        gold_tip
+            .lines()
+            .iter()
+            .any(|line| line.starts_with("ID: 1")),
+        "tooltip keeps the locked id: {gold_tip:?}"
+    );
 
     // Select a row that still has its generic icon when one exists, so we can prove the
     // later swap keeps the expansion and selection without rebuilding the tree. Fast
@@ -304,7 +323,7 @@ fn project_tree_expands_filters_and_opens_record() {
         .children(items_node)
         .and_then(|children| children.first().copied())
         .and_then(|node| h.ui()[tree].detail(node).map(str::to_owned));
-    assert_eq!(first_row_detail.as_deref(), Some("#1"));
+    assert_eq!(first_row_detail.as_deref(), Some(""));
 
     let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a8-tree.png");
     if let Some(parent) = snapshot.parent() {
@@ -365,7 +384,10 @@ fn project_tree_expands_filters_and_opens_record() {
         .skip(1)
         .map(|node| h.ui()[tree].detail(*node).unwrap_or("").to_owned())
         .collect();
-    assert_eq!(visible_details, ["#56", "#432"]);
+    assert!(
+        visible_details.iter().all(String::is_empty),
+        "no raw #id details in filtered rows: {visible_details:?}"
+    );
 
     // A broad one-letter query is the worst case; time it too, then Esc clears.
     h.press_key(BevelKey::Escape, Modifiers::NONE);
@@ -1383,13 +1405,13 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     assert!(
         menu_items
             .iter()
-            .any(|(caption, _)| caption.replace('&', "").contains("Expand all")),
+            .any(|(caption, _)| caption.replace('&', "").contains("Expand All")),
         "table context menu has Expand all: {menu_items:?}"
     );
     assert!(
         menu_items
             .iter()
-            .any(|(caption, _)| caption.replace('&', "").contains("Collapse all")),
+            .any(|(caption, _)| caption.replace('&', "").contains("Collapse All")),
         "table context menu has Collapse all: {menu_items:?}"
     );
     save_app_screenshot(&mut h, "m47-w1-table-context-menu.png");

@@ -41,7 +41,8 @@ pub fn display_name(project: &Project, table: &str, key: &Key) -> String {
 /// Display name of a quest: its metadata title when set, else the source's
 /// `questname "..."` directive, falling back to the key when neither is present.
 pub fn quest_display_name(project: &Project, key: &Key) -> String {
-    quest_name(project, key).unwrap_or_else(|| key.as_str().to_owned())
+    quest_name(project, key)
+        .unwrap_or_else(|| eostudio_core::keys::plain_record_name("quests", key))
 }
 
 /// The quest's non-empty display name (metadata title first, then source `questname`).
@@ -103,7 +104,7 @@ pub fn map_tooltip(project: &Project, key: &Key) -> String {
     let warps = eostudio_core::map_model::entity_records(map, schema, "warp").len();
     let npcs = eostudio_core::map_model::entity_records(map, schema, "npc_spawn").len();
     let items = eostudio_core::map_model::entity_records(map, schema, "item_spawn").len();
-    [
+    let mut lines = vec![
         name,
         format!(
             "Size: {} x {} tiles",
@@ -114,12 +115,21 @@ pub fn map_tooltip(project: &Project, key: &Key) -> String {
             "Warps: {} \u{00b7} NPC spawns: {} \u{00b7} Items: {}",
             warps, npcs, items
         ),
-        format!("maps/{key}"),
-    ]
-    .join("\n")
+    ];
+    lines.push(identity_line(project, "maps", key));
+    lines.join("\n")
 }
 
 /// Key details for a record, used by a project tree tooltip.
+/// Technical identity line kept at the bottom of tree tooltips: numeric id
+/// (when the key is locked) and the stable key, never shown in tree captions.
+pub(crate) fn identity_line(project: &Project, table: &str, key: &Key) -> String {
+    match project.lock.table(table).and_then(|lock| lock.id_of(key)) {
+        Some(id) => format!("ID: {id} \u{00b7} Key: {key}"),
+        None => format!("Key: {key}"),
+    }
+}
+
 pub fn record_tooltip(
     project: &Project,
     refs: Option<&RefIndex>,
@@ -127,17 +137,21 @@ pub fn record_tooltip(
     key: &Key,
 ) -> String {
     if table == "quests" {
-        return [quest_display_name(project, key), format!("quests/{key}")].join("\n");
+        return [
+            quest_display_name(project, key),
+            identity_line(project, "quests", key),
+        ]
+        .join("\n");
     }
     let Some(schema) = project.schema(table) else {
-        return key.as_str().to_owned();
+        return eostudio_core::edit::record_display_name(project, table, key);
     };
     let Some(record) = project
         .tables
         .get(table)
         .and_then(|records| records.get(key))
     else {
-        return key.as_str().to_owned();
+        return eostudio_core::edit::record_display_name(project, table, key);
     };
     let name = schema
         .fields
@@ -148,7 +162,7 @@ pub fn record_tooltip(
             Value::Str(text) if !text.trim().is_empty() => Some(text.clone()),
             _ => None,
         })
-        .unwrap_or_else(|| key.as_str().to_owned());
+        .unwrap_or_else(|| eostudio_core::keys::plain_record_name(table, key));
     let mut lines = vec![name];
     push_schema_field_lines(project, schema, record, &mut lines);
     let has_npc_type = schema.fields.iter().any(|field| field.role(&Role::NpcType));
@@ -168,7 +182,7 @@ pub fn record_tooltip(
         }
     }
     // The record's own identity stays as a trailing line; field values never show raw keys.
-    lines.push(format!("{table}/{key}"));
+    lines.push(identity_line(project, table, key));
     lines.join("\n")
 }
 
