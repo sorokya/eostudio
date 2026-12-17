@@ -1724,7 +1724,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         "the Title tooltip explains that it overrides the source name"
     );
     assert!(
-        h.ui()[notes_edit].hint_text().contains("not exported"),
+        h.ui()[notes_edit].hint_text().contains("never exported"),
         "the Notes tooltip explains that notes stay project metadata"
     );
 
