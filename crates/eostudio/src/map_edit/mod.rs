@@ -1,0 +1,615 @@
+//! Map editing core (M7 B1): the schema layer list, the Palette/Properties
+//! dock, the painting tools with their shared 5×5 shape, and per-stroke undo
+//! commands.
+
+pub mod layers;
+pub mod palette;
+pub mod stroke;
+pub mod tools;
+
+use std::collections::HashMap;
+
+use eostudio_core::map_model::entity_record;
+use eostudio_core::project::Project;
+use eostudio_core::record::{Record, RefValue, Value};
+use eostudio_core::schema::{Field, FieldType, Schema};
+
+use layers::LayerId;
+use tools::{BrushShape, Tool};
+
+/// One stamp record list for an entity layer. Non-stack layers always keep a
+/// single record; stack layers keep one or more records (D25/D31).
+#[derive(Debug, Clone)]
+pub struct StampState {
+    pub records: Vec<Record>,
+    pub selected: usize,
+}
+
+impl StampState {
+    pub fn selected_record(&self) -> Option<&Record> {
+        self.records
+            .get(self.selected)
+            .or_else(|| self.records.first())
+    }
+
+    pub fn selected_record_mut(&mut self) -> Option<&mut Record> {
+        let index = if self.selected < self.records.len() {
+            self.selected
+        } else {
+            0
+        };
+        self.records.get_mut(index)
+    }
+}
+
+/// Live drag state for one brush/eraser/fill stroke.
+#[derive(Debug)]
+pub struct ActiveStroke {
+    pub tool: Tool,
+    pub last_tile: Option<(i32, i32)>,
+    pub commands: Vec<eostudio_core::edit::Command>,
+}
+
+/// Editing state owned by one open map document.
+#[derive(Debug)]
+pub struct EditState {
+    pub active_layer: LayerId,
+    pub tool: Tool,
+    pub shape: BrushShape,
+    /// Per-graphic-layer hidden flag (mirrors `doc.layers`).
+    pub graphic_hidden: HashMap<String, bool>,
+    /// Per-grid-layer visibility eye.
+    pub grid_visible: HashMap<String, bool>,
+    /// Per-entity-layer visibility eye.
+    pub entity_visible: HashMap<String, bool>,
+    /// Selected stored graphic number per graphic layer.
+    pub graphic_selection: HashMap<String, i32>,
+    /// Selected stored enum value per grid layer.
+    pub grid_selection: HashMap<String, i32>,
+    /// Current stamp records per entity layer.
+    pub stamps: HashMap<String, StampState>,
+    pub active_stroke: Option<ActiveStroke>,
+}
+
+impl EditState {
+    pub fn new(schema: Option<&Schema>) -> Self {
+        let mut state = Self {
+            active_layer: LayerId::Graphic(String::new()),
+            tool: Tool::Brush,
+            shape: BrushShape::default(),
+            graphic_hidden: HashMap::new(),
+            grid_visible: HashMap::new(),
+            entity_visible: HashMap::new(),
+            graphic_selection: HashMap::new(),
+            grid_selection: HashMap::new(),
+            stamps: HashMap::new(),
+            active_stroke: None,
+        };
+        if let Some(schema) = schema {
+            state.init_from_schema(schema);
+        }
+        state
+    }
+
+    fn init_from_schema(&mut self, schema: &Schema) {
+        let Some(map) = &schema.map else {
+            return;
+        };
+        if let Some(first) = map.graphic_layers.first() {
+            self.active_layer = LayerId::Graphic(first.key.clone());
+        }
+        for layer in &map.graphic_layers {
+            self.graphic_selection.entry(layer.key.clone()).or_insert(1);
+        }
+        for layer in &map.grid_layers {
+            let value = schema
+                .enum_def(&layer.enum_name)
+                .and_then(|definition| definition.values.values().next().copied())
+                .and_then(|value| i32::try_from(value).ok())
+                .unwrap_or(0);
+            self.grid_selection.insert(layer.key.clone(), value);
+        }
+        for layer in &map.entity_layers {
+            let record = entity_record(schema, &layer.key, &[]);
+            self.stamps.insert(
+                layer.key.clone(),
+                StampState {
+                    records: vec![record],
+                    selected: 0,
+                },
+            );
+        }
+    }
+
+    /// Makes sure selections and stamps exist and point at existing palette
+    /// entries after loading a project/schema.
+    pub fn ensure_defaults(&mut self, project: &Project, schema: &Schema) {
+        let Some(map) = &schema.map else {
+            return;
+        };
+        let active_exists = match &self.active_layer {
+            LayerId::Graphic(key) => map.graphic_layers.iter().any(|layer| &layer.key == key),
+            LayerId::Grid(key) => map.grid_layers.iter().any(|layer| &layer.key == key),
+            LayerId::Entity(key) => map.entity_layers.iter().any(|layer| &layer.key == key),
+        };
+        if !active_exists && let Some(first) = map.graphic_layers.first() {
+            self.active_layer = LayerId::Graphic(first.key.clone());
+        }
+        for layer in &map.graphic_layers {
+            let entries = palette::graphic_palette_graphics(project, layer);
+            let current = self.graphic_selection.get(&layer.key).copied();
+            if !current.is_some_and(|value| entries.contains(&value)) {
+                let fallback = entries.first().copied().unwrap_or(0);
+                self.graphic_selection.insert(layer.key.clone(), fallback);
+            }
+        }
+        for layer in &map.grid_layers {
+            let values: Vec<i32> = schema
+                .enum_def(&layer.enum_name)
+                .map(|definition| {
+                    definition
+                        .values
+                        .values()
+                        .filter_map(|value| i32::try_from(*value).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let current = self.grid_selection.get(&layer.key).copied();
+            if !current.is_some_and(|value| values.contains(&value)) {
+                let fallback = values.first().copied().unwrap_or(0);
+                self.grid_selection.insert(layer.key.clone(), fallback);
+            }
+        }
+        for layer in &map.entity_layers {
+            let entry = self
+                .stamps
+                .entry(layer.key.clone())
+                .or_insert_with(|| StampState {
+                    records: vec![entity_record(schema, &layer.key, &[])],
+                    selected: 0,
+                });
+            if entry.records.is_empty() {
+                entry.records.push(entity_record(schema, &layer.key, &[]));
+                entry.selected = 0;
+            }
+            if !layer.stack && entry.records.len() > 1 {
+                entry.records.truncate(1);
+                entry.selected = 0;
+            }
+            if entry.selected >= entry.records.len() {
+                entry.selected = entry.records.len().saturating_sub(1);
+            }
+        }
+    }
+
+    pub fn stamp(&self, layer: &str) -> Option<&StampState> {
+        self.stamps.get(layer)
+    }
+
+    pub fn stamp_mut(&mut self, layer: &str) -> Option<&mut StampState> {
+        self.stamps.get_mut(layer)
+    }
+
+    pub fn graphic_selected(&self, layer: &str) -> i32 {
+        self.graphic_selection.get(layer).copied().unwrap_or(0)
+    }
+
+    pub fn grid_selected(&self, layer: &str) -> i32 {
+        self.grid_selection.get(layer).copied().unwrap_or(0)
+    }
+}
+
+/// Messages from the layer list, palette dock, shape editor and tool widgets.
+#[derive(Debug, Clone)]
+pub enum MapEditMsg {
+    SetTool(Tool),
+    SetActiveLayer(LayerId),
+    ToggleLayerVisibility {
+        layer: LayerId,
+        visible: bool,
+    },
+    SelectGraphicTile {
+        layer: String,
+        graphic: i32,
+    },
+    SelectGridValue {
+        layer: String,
+        value: i32,
+    },
+    SelectStamp {
+        layer: String,
+        index: usize,
+    },
+    AddStampRecord {
+        layer: String,
+    },
+    RemoveStampRecord {
+        layer: String,
+        index: usize,
+    },
+    StampInt {
+        layer: String,
+        path: String,
+        value: i64,
+    },
+    StampText {
+        layer: String,
+        path: String,
+        text: String,
+    },
+    StampBool {
+        layer: String,
+        path: String,
+        value: bool,
+    },
+    StampEnum {
+        layer: String,
+        path: String,
+        variant: String,
+    },
+    StampSignTitle {
+        layer: String,
+        text: String,
+    },
+    StampSignMessage {
+        layer: String,
+        text: String,
+    },
+    StampRefPick {
+        layer: String,
+        path: String,
+        table: String,
+        filter: Option<String>,
+    },
+    StampRefSet {
+        layer: String,
+        path: String,
+        value: RefValue,
+    },
+    ToggleShapeCell {
+        dx: i32,
+        dy: i32,
+    },
+}
+
+/// Reads a nested field path (`to.map`) from a record.
+pub fn record_value_path<'a>(record: &'a Record, path: &str) -> Option<&'a Value> {
+    let mut current = record;
+    let mut segments = path.split('.').peekable();
+    while let Some(segment) = segments.next() {
+        let value = current.get(segment)?;
+        if segments.peek().is_none() {
+            return Some(value);
+        }
+        let Value::Struct(inner) = value else {
+            return None;
+        };
+        current = inner;
+    }
+    None
+}
+
+/// Writes a nested field path (`to.map`) in a record using the schema fields.
+pub fn set_record_value_path(
+    record: &mut Record,
+    fields: &[Field],
+    path: &str,
+    value: Value,
+) -> bool {
+    let mut segments = path.split('.').peekable();
+    let Some(segment) = segments.next() else {
+        return false;
+    };
+    let Some(field) = fields.iter().find(|field| field.name == segment) else {
+        return false;
+    };
+    if segments.peek().is_none() {
+        record.insert(field.name.clone(), value);
+        return true;
+    }
+    let FieldType::Struct(subfields) = &field.ty else {
+        return false;
+    };
+    let rest: Vec<&str> = segments.collect();
+    let rest_path = rest.join(".");
+    let inner = record
+        .entry(field.name.clone())
+        .or_insert_with(|| Value::Struct(Record::new()));
+    let Value::Struct(inner_record) = inner else {
+        return false;
+    };
+    set_record_value_path(inner_record, subfields, &rest_path, value)
+}
+
+/// Updates a stamp record field for one entity layer/path.
+pub fn set_stamp_value(
+    edit: &mut EditState,
+    schema: &Schema,
+    layer_key: &str,
+    path: &str,
+    value: Value,
+) -> bool {
+    let Some(layer) = schema.entity_layer(layer_key) else {
+        return false;
+    };
+    let Some(stamp) = edit.stamps.get_mut(layer_key) else {
+        return false;
+    };
+    let Some(record) = stamp.selected_record_mut() else {
+        return false;
+    };
+    set_record_value_path(record, &layer.fields, path, value)
+}
+
+pub fn sign_update_title(record: &mut Record, title: &str) {
+    let text = eostudio_core::map_model::sign_text(record);
+    record.insert(
+        "string_data".to_owned(),
+        Value::Str(format!("{title}{}", text.message)),
+    );
+    record.insert(
+        "title_length".to_owned(),
+        Value::Int(i64::try_from(title.chars().count()).unwrap_or(0)),
+    );
+}
+
+pub fn sign_update_message(record: &mut Record, message: &str) {
+    let text = eostudio_core::map_model::sign_text(record);
+    record.insert(
+        "string_data".to_owned(),
+        Value::Str(format!("{}{message}", text.title)),
+    );
+    record.insert(
+        "title_length".to_owned(),
+        Value::Int(i64::try_from(text.title.chars().count()).unwrap_or(0)),
+    );
+}
+
+/// Handles one palette/layer/tool message.
+pub fn handle_edit(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    doc_key: &crate::documents::DocKey,
+    edit_msg: MapEditMsg,
+) {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return;
+    };
+    if app.documents[index].map.is_none() {
+        return;
+    }
+    let force = matches!(
+        edit_msg,
+        MapEditMsg::SetActiveLayer(_)
+            | MapEditMsg::SelectStamp { .. }
+            | MapEditMsg::AddStampRecord { .. }
+            | MapEditMsg::RemoveStampRecord { .. }
+            | MapEditMsg::StampRefSet { .. }
+            | MapEditMsg::ToggleLayerVisibility { .. }
+    );
+    match edit_msg {
+        MapEditMsg::SetTool(tool) => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.tool = tool;
+            }
+        }
+        MapEditMsg::SetActiveLayer(layer) => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.active_layer = layer;
+            }
+        }
+        MapEditMsg::ToggleLayerVisibility { layer, visible } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                layers::set_visible(doc, schema.as_ref(), &layer, visible);
+            }
+        }
+        MapEditMsg::SelectGraphicTile { layer, graphic } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.graphic_selection.insert(layer, graphic);
+            }
+        }
+        MapEditMsg::SelectGridValue { layer, value } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.grid_selection.insert(layer, value);
+            }
+        }
+        MapEditMsg::SelectStamp { layer, index } => {
+            if let Some(doc) = app.documents[index].map.as_mut()
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+                && index < stamp.records.len()
+            {
+                stamp.selected = index;
+            }
+        }
+        MapEditMsg::AddStampRecord { layer } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut())
+                && let Some(layer_def) = schema.entity_layer(&layer)
+                && layer_def.stack
+            {
+                let record = entity_record(&schema, &layer, &[]);
+                if let Some(stamp) = doc.edit.stamp_mut(&layer) {
+                    stamp.records.push(record);
+                    stamp.selected = stamp.records.len().saturating_sub(1);
+                }
+            }
+        }
+        MapEditMsg::RemoveStampRecord { layer, index } => {
+            if let Some(doc) = app.documents[index].map.as_mut()
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+                && stamp.records.len() > 1
+                && index < stamp.records.len()
+            {
+                stamp.records.remove(index);
+                stamp.selected = stamp.selected.min(stamp.records.len().saturating_sub(1));
+            }
+        }
+        MapEditMsg::StampInt { layer, path, value } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Int(value));
+            }
+        }
+        MapEditMsg::StampText { layer, path, text } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Str(text));
+            }
+        }
+        MapEditMsg::StampBool { layer, path, value } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Bool(value));
+            }
+        }
+        MapEditMsg::StampEnum {
+            layer,
+            path,
+            variant,
+        } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Enum(variant));
+            }
+        }
+        MapEditMsg::StampSignTitle { layer, text } => {
+            if let Some(doc) = app.documents[index].map.as_mut()
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+                && let Some(record) = stamp.selected_record_mut()
+            {
+                sign_update_title(record, &text);
+            }
+        }
+        MapEditMsg::StampSignMessage { layer, text } => {
+            if let Some(doc) = app.documents[index].map.as_mut()
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+                && let Some(record) = stamp.selected_record_mut()
+            {
+                sign_update_message(record, &text);
+            }
+        }
+        MapEditMsg::StampRefPick {
+            layer,
+            path,
+            table,
+            filter,
+        } => {
+            palette::open_stamp_picker(app, ui, doc_key, &layer, &path, &table, filter);
+            return;
+        }
+        MapEditMsg::StampRefSet { layer, path, value } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Ref(value));
+            }
+        }
+        MapEditMsg::ToggleShapeCell { dx, dy } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.shape.toggle(dx, dy);
+            }
+        }
+    }
+    refresh_document_editor(app, ui, index, force);
+}
+
+fn refresh_document_editor(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    index: usize,
+    force: bool,
+) {
+    let crate::app::App {
+        open,
+        bitmaps,
+        documents,
+        ref_ui,
+        ..
+    } = app;
+    let Some(open) = open.as_ref() else {
+        return;
+    };
+    let Some(source) = bitmaps.as_ref() else {
+        return;
+    };
+    let Some(doc) = documents.get_mut(index) else {
+        return;
+    };
+    let crate::documents::DocKey::Map(key) = &doc.key else {
+        return;
+    };
+    let Some(map) = open.project.map_documents.get(key) else {
+        return;
+    };
+    let Some(state) = doc.map.as_mut() else {
+        return;
+    };
+    let thumbs = ref_ui.service();
+    crate::map_doc::refresh_edit_state(ui, state, map, &open.project, source, thumbs, force);
+}
+
+/// Applies picked reference from the shared record picker to the map stamp.
+pub fn apply_stamp_pick(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    doc_key: &crate::documents::DocKey,
+    path: &eostudio_core::edit::FieldPath,
+    value: RefValue,
+) {
+    let source = path.as_str();
+    let Some((layer, field_path)) = source.split_once('.') else {
+        return;
+    };
+    let edit = MapEditMsg::StampRefSet {
+        layer: layer.to_owned(),
+        path: field_path.to_owned(),
+        value,
+    };
+    handle_edit(app, ui, doc_key, edit);
+}
+
+/// Clears a stamp reference field.
+pub fn clear_stamp_pick(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    doc_key: &crate::documents::DocKey,
+    path: &eostudio_core::edit::FieldPath,
+) {
+    apply_stamp_pick(app, ui, doc_key, path, RefValue::None);
+}
+
+/// Unused placeholder kept for modules that expect map display helpers.
+#[allow(dead_code)]
+pub fn default_layer(schema: &Schema) -> Option<LayerId> {
+    schema
+        .map
+        .as_ref()?
+        .graphic_layers
+        .first()
+        .map(|layer| LayerId::Graphic(layer.key.clone()))
+}

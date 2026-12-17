@@ -1,0 +1,629 @@
+//! Painting strokes: Brush, Eraser, Fill Bucket and Eye Dropper on the active
+//! layer, with one `Command::Composite` per stroke (M7 D26, D33).
+
+use std::collections::{HashSet, VecDeque};
+
+use bevel::{MouseButton, MouseEvent, MouseKind, Ui};
+
+use eostudio_core::edit::Command;
+use eostudio_core::map_model::{
+    MapDocument as CoreMapDocument, entity_amount_field, entity_cell_records, entity_coord,
+    enum_value_i32, graphic_cell, grid_cell, layer_fill_tile, map_height, map_width,
+    set_entity_coord,
+};
+use eostudio_core::record::{Record, Value};
+use eostudio_core::schema::{EntityLayerDef, Schema};
+
+use crate::app::App;
+use crate::documents::DocKey;
+use crate::map_edit::ActiveStroke;
+use crate::map_edit::layers::LayerId;
+use crate::map_edit::tools::Tool;
+use crate::msg::Msg;
+
+enum PaintTarget {
+    Graphic {
+        layer: String,
+        value: i32,
+    },
+    Grid {
+        layer: String,
+        enum_name: String,
+        value: Value,
+    },
+    Entity {
+        layer: EntityLayerDef,
+        records: Vec<Record>,
+    },
+}
+
+struct PaintSpec {
+    target: PaintTarget,
+    erasing: bool,
+}
+
+/// Handles left-button painting events for a map document. Returns whether an
+/// editing stroke handled the event (navigation still runs afterwards).
+pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: MouseEvent) {
+    let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+    else {
+        return;
+    };
+    let Some(doc) = app.documents[index].map.as_ref() else {
+        return;
+    };
+    let tile = doc.tile_at_point((event.position.x, event.position.y));
+    match event.kind {
+        MouseKind::Down(MouseButton::Left) if event.clicks < 2 => {
+            let tool = doc.edit.tool;
+            // Finish any live stroke before starting another action.
+            finalize_stroke(app, ui, index);
+            match tool {
+                Tool::Fill => {
+                    let Some(tile) =
+                        fill_bounds_contains(app, &app.documents[index].key, tile).then_some(tile)
+                    else {
+                        return;
+                    };
+                    fill_at(app, ui, index, tile);
+                }
+                Tool::EyeDropper => pick_at(app, ui, index, tile),
+                Tool::Brush | Tool::Eraser => {
+                    if let Some(doc) = app.documents[index].map.as_mut() {
+                        doc.edit.active_stroke = Some(ActiveStroke {
+                            tool,
+                            last_tile: Some(tile),
+                            commands: Vec::new(),
+                        });
+                    }
+                    paint_tiles(app, ui, index, &[tile], tool == Tool::Eraser, true);
+                }
+            }
+        }
+        MouseKind::Move if event.buttons.left => {
+            let active = app.documents[index]
+                .map
+                .as_ref()
+                .and_then(|doc| doc.edit.active_stroke.as_ref())
+                .map(|stroke| (stroke.tool, stroke.last_tile))
+                .filter(|(tool, _)| matches!(tool, Tool::Brush | Tool::Eraser));
+            if let Some((tool, Some(last))) = active
+                && last != tile
+            {
+                let line = line_tiles(last, tile);
+                paint_tiles(app, ui, index, &line, tool == Tool::Eraser, true);
+                if let Some(doc) = app.documents[index].map.as_mut()
+                    && let Some(stroke) = doc.edit.active_stroke.as_mut()
+                {
+                    stroke.last_tile = Some(tile);
+                }
+            }
+        }
+        MouseKind::Up(MouseButton::Left) => {
+            finalize_stroke(app, ui, index);
+        }
+        _ => {}
+    }
+}
+
+fn fill_bounds_contains(app: &App, doc_key: &DocKey, tile: (i32, i32)) -> bool {
+    let DocKey::Map(map_key) = doc_key else {
+        return false;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return false;
+    };
+    let Some(schema) = open.project.map_schema() else {
+        return false;
+    };
+    let Some(map) = open.project.map_documents.get(map_key) else {
+        return false;
+    };
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
+    in_bounds(tile, width, height)
+}
+
+fn in_bounds(tile: (i32, i32), width: i32, height: i32) -> bool {
+    tile.0 >= 0 && tile.1 >= 0 && tile.0 <= width && tile.1 <= height
+}
+
+fn line_tiles(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let steps = dx.abs().max(dy.abs());
+    if steps == 0 {
+        return vec![to];
+    }
+    let mut out = Vec::with_capacity(steps as usize);
+    for step in 1..=steps {
+        let x = from.0 + (dx * step) / steps;
+        let y = from.1 + (dy * step) / steps;
+        let tile = (x, y);
+        if out.last() != Some(&tile) {
+            out.push(tile);
+        }
+    }
+    out
+}
+
+fn build_paint_spec(app: &App, index: usize) -> Option<(eostudio_core::keys::Key, PaintSpec)> {
+    let DocKey::Map(map_key) = &app.documents.get(index)?.key else {
+        return None;
+    };
+    let doc = app.documents[index].map.as_ref()?;
+    let tool = doc.edit.tool;
+    let erasing = tool == Tool::Eraser;
+    let open = app.open.as_ref()?;
+    let schema = open.project.map_schema()?;
+    let target = match &doc.edit.active_layer {
+        LayerId::Graphic(layer) => {
+            let value = doc.edit.graphic_selected(layer);
+            PaintTarget::Graphic {
+                layer: layer.clone(),
+                value,
+            }
+        }
+        LayerId::Grid(layer) => {
+            let def = schema.grid_layer(layer)?;
+            let selected = doc.edit.grid_selected(layer);
+            let value = schema
+                .enum_def(&def.enum_name)
+                .and_then(|definition| definition.variant(i64::from(selected)))
+                .map(|variant| Value::Enum(variant.to_owned()))
+                .unwrap_or(Value::Int(i64::from(selected)));
+            PaintTarget::Grid {
+                layer: layer.clone(),
+                enum_name: def.enum_name.clone(),
+                value,
+            }
+        }
+        LayerId::Entity(layer) => {
+            let def = schema.entity_layer(layer)?.clone();
+            let mut records = doc
+                .edit
+                .stamp(layer)
+                .map(|stamp| stamp.records.clone())
+                .unwrap_or_default();
+            if !def.stack && records.len() > 1 {
+                records.truncate(1);
+            }
+            PaintTarget::Entity {
+                layer: def,
+                records,
+            }
+        }
+    };
+    Some((map_key.clone(), PaintSpec { target, erasing }))
+}
+
+fn paint_tiles(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    index: usize,
+    tiles: &[(i32, i32)],
+    erasing: bool,
+    record_in_stroke: bool,
+) {
+    let Some((map_key, mut spec)) = build_paint_spec(app, index) else {
+        return;
+    };
+    spec.erasing = erasing;
+    let (width, height, shape_offsets) = {
+        let Some(doc) = app.documents[index].map.as_ref() else {
+            return;
+        };
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return;
+        };
+        (
+            map_width(map, schema),
+            map_height(map, schema),
+            doc.edit.shape.offsets(),
+        )
+    };
+    let mut cells: Vec<(i32, i32)> = Vec::new();
+    let mut seen: HashSet<(i32, i32)> = HashSet::new();
+    for &(x, y) in tiles {
+        for (dx, dy) in &shape_offsets {
+            let cell = (x + dx, y + dy);
+            if in_bounds(cell, width, height) && seen.insert(cell) {
+                cells.push(cell);
+            }
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    let result = app.edit_project(|project, refs| {
+        let mut commands = Vec::new();
+        for tile in &cells {
+            let Some(command) = build_cell_command(project, &map_key, &spec, *tile) else {
+                continue;
+            };
+            command.validate(project)?;
+            command.apply(project, refs)?;
+            commands.push(command);
+        }
+        Ok::<Vec<Command>, eostudio_core::edit::EditError>(commands)
+    });
+    let commands = match result {
+        Some(Ok(commands)) => commands,
+        Some(Err(error)) => {
+            crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+            return;
+        }
+        None => return,
+    };
+    if commands.is_empty() {
+        return;
+    }
+    if record_in_stroke
+        && let Some(doc) = app.documents[index].map.as_mut()
+        && let Some(stroke) = doc.edit.active_stroke.as_mut()
+    {
+        stroke.commands.extend(commands.clone());
+    }
+    refresh_scene(app, ui, index, &map_key);
+}
+
+fn build_cell_command(
+    project: &eostudio_core::project::Project,
+    map_key: &eostudio_core::keys::Key,
+    spec: &PaintSpec,
+    tile: (i32, i32),
+) -> Option<Command> {
+    let map = project.map_documents.get(map_key)?;
+    let (x, y) = tile;
+    match &spec.target {
+        PaintTarget::Graphic { layer, value } => {
+            let old = graphic_cell(map, layer, x, y);
+            let new = if spec.erasing { None } else { Some(*value) };
+            (old != new).then(|| Command::SetMapGraphicTile {
+                key: map_key.clone(),
+                layer: layer.clone(),
+                x,
+                y,
+                old,
+                new,
+            })
+        }
+        PaintTarget::Grid {
+            layer,
+            enum_name,
+            value,
+        } => {
+            let _ = enum_name;
+            let old = grid_cell(map, layer, x, y);
+            let new = if spec.erasing {
+                None
+            } else {
+                Some(value.clone())
+            };
+            (old != new).then(|| Command::SetMapGridTile {
+                key: map_key.clone(),
+                layer: layer.clone(),
+                x,
+                y,
+                old,
+                new,
+            })
+        }
+        PaintTarget::Entity { layer, records } => {
+            let list = map.entity_layers.get(&layer.key).map(Vec::as_slice)?;
+            let old: Vec<(usize, Record)> = list
+                .iter()
+                .enumerate()
+                .filter(|(_, record)| entity_coord(&layer.fields, record) == Some((x, y)))
+                .map(|(index, record)| (index, record.clone()))
+                .collect();
+            let new_records: Vec<Record> = if spec.erasing {
+                Vec::new()
+            } else {
+                records
+                    .iter()
+                    .cloned()
+                    .map(|mut record| {
+                        set_entity_coord(layer, &mut record, x, y);
+                        record
+                    })
+                    .collect()
+            };
+            let old_values: Vec<&Record> = old.iter().map(|(_, record)| record).collect();
+            if old_values.len() == new_records.len()
+                && old_values
+                    .iter()
+                    .zip(new_records.iter())
+                    .all(|(left, right)| *left == right)
+            {
+                return None;
+            }
+            let start = old.first().map(|(index, _)| *index).unwrap_or(list.len());
+            let new: Vec<(usize, Record)> = new_records
+                .into_iter()
+                .enumerate()
+                .map(|(offset, record)| (start + offset, record))
+                .collect();
+            Some(Command::SetMapEntities {
+                key: map_key.clone(),
+                layer: layer.key.clone(),
+                x,
+                y,
+                old,
+                new,
+            })
+        }
+    }
+}
+
+fn finalize_stroke(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
+    let commands = app
+        .documents
+        .get_mut(index)
+        .and_then(|document| document.map.as_mut())
+        .and_then(|doc| doc.edit.active_stroke.take())
+        .map(|stroke| stroke.commands)
+        .unwrap_or_default();
+    if commands.is_empty() {
+        return;
+    }
+    let composite = Command::Composite(commands);
+    let Some(document) = app.documents.get_mut(index) else {
+        return;
+    };
+    document.undo.push(composite, false);
+    document.dirty = !document.undo.is_clean_at(document.save_point);
+    let panel = document.panel;
+    let dirty = document.dirty;
+    ui.set_panel_dirty(panel, dirty);
+    app.refresh_commands(ui);
+    app.sync_caption(ui);
+    app.schedule_validation(ui, None, false);
+}
+
+fn refresh_scene(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    index: usize,
+    map_key: &eostudio_core::keys::Key,
+) {
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(source) = app.bitmaps.as_ref() else {
+        return;
+    };
+    let Some(map) = open.project.map_documents.get(map_key) else {
+        return;
+    };
+    let Some(doc) = app.documents[index].map.as_mut() else {
+        return;
+    };
+    crate::map_doc::refresh_after_edit(ui, doc, map, &open.project, source);
+}
+
+fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
+    let Some((map_key, spec)) = build_paint_spec(app, index) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.map_schema() else {
+        return;
+    };
+    let Some(map) = open.project.map_documents.get(&map_key) else {
+        return;
+    };
+    let cells = flood_cells(map, schema, &spec, tile);
+    if cells.is_empty() {
+        return;
+    }
+    // Fill is one undo step: collect commands without a drag stroke.
+    let result = app.edit_project(|project, refs| {
+        let mut commands = Vec::new();
+        for cell in &cells {
+            let Some(command) = build_cell_command(project, &map_key, &spec, *cell) else {
+                continue;
+            };
+            command.validate(project)?;
+            command.apply(project, refs)?;
+            commands.push(command);
+        }
+        Ok::<Vec<Command>, eostudio_core::edit::EditError>(commands)
+    });
+    let commands = match result {
+        Some(Ok(commands)) => commands,
+        Some(Err(error)) => {
+            crate::shell::status::set_message(ui, app.status, format!("Edit failed: {error}"));
+            return;
+        }
+        None => return,
+    };
+    if commands.is_empty() {
+        return;
+    }
+    refresh_scene(app, ui, index, &map_key);
+    if let Some(doc) = app.documents[index].map.as_mut() {
+        doc.edit.active_stroke = Some(ActiveStroke {
+            tool: Tool::Fill,
+            last_tile: None,
+            commands,
+        });
+    }
+    finalize_stroke(app, ui, index);
+}
+
+fn flood_cells(
+    map: &CoreMapDocument,
+    schema: &Schema,
+    spec: &PaintSpec,
+    start: (i32, i32),
+) -> Vec<(i32, i32)> {
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
+    if !in_bounds(start, width, height) {
+        return Vec::new();
+    }
+    let signature = |tile: (i32, i32)| -> CellSignature {
+        match &spec.target {
+            PaintTarget::Graphic { layer, .. } => {
+                let fill = schema
+                    .graphic_layer(layer)
+                    .map(|def| layer_fill_tile(map, def))
+                    .unwrap_or(0);
+                CellSignature::Graphic(graphic_cell(map, layer, tile.0, tile.1).unwrap_or(fill))
+            }
+            PaintTarget::Grid {
+                layer, enum_name, ..
+            } => {
+                let value = grid_cell(map, layer, tile.0, tile.1)
+                    .map(|value| enum_value_i32(schema, enum_name, &value));
+                CellSignature::Grid(value)
+            }
+            PaintTarget::Entity { layer, .. } => {
+                let records = map
+                    .entity_layers
+                    .get(&layer.key)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter(|record| entity_coord(&layer.fields, record) == Some(tile))
+                    .cloned()
+                    .map(|mut record| {
+                        set_entity_coord(layer, &mut record, 0, 0);
+                        record
+                    })
+                    .collect();
+                CellSignature::Entity(records)
+            }
+        }
+    };
+    let target = signature(start);
+    let mut seen: HashSet<(i32, i32)> = HashSet::new();
+    let mut queue = VecDeque::new();
+    let mut out = Vec::new();
+    seen.insert(start);
+    queue.push_back(start);
+    while let Some(tile) = queue.pop_front() {
+        out.push(tile);
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let next = (tile.0 + dx, tile.1 + dy);
+            if !in_bounds(next, width, height) || !seen.insert(next) {
+                continue;
+            }
+            if signature(next) == target {
+                queue.push_back(next);
+            }
+        }
+    }
+    let _ = (entity_amount_field,);
+    out
+}
+
+#[derive(PartialEq)]
+enum CellSignature {
+    Graphic(i32),
+    Grid(Option<i32>),
+    Entity(Vec<Record>),
+}
+
+fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
+    let Some((map_key, layer)) = ({
+        let Some(doc) = app.documents[index].map.as_ref() else {
+            return;
+        };
+        let DocKey::Map(map_key) = &app.documents[index].key else {
+            return;
+        };
+        Some((map_key.clone(), doc.edit.active_layer.clone()))
+    }) else {
+        return;
+    };
+    {
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return;
+        };
+        let Some(doc) = app.documents[index].map.as_mut() else {
+            return;
+        };
+        match &layer {
+            LayerId::Graphic(key) => {
+                let value = graphic_cell(map, key, tile.0, tile.1).or_else(|| {
+                    schema
+                        .graphic_layer(key)
+                        .map(|def| layer_fill_tile(map, def))
+                        .filter(|value| *value >= 1)
+                });
+                if let Some(value) = value
+                    && value >= 1
+                {
+                    doc.edit.graphic_selection.insert(key.clone(), value);
+                }
+            }
+            LayerId::Grid(key) => {
+                if let Some(value) = grid_cell(map, key, tile.0, tile.1)
+                    && let Some(def) = schema.grid_layer(key)
+                {
+                    let number = enum_value_i32(schema, &def.enum_name, &value);
+                    doc.edit.grid_selection.insert(key.clone(), number);
+                }
+            }
+            LayerId::Entity(key) => {
+                let Some(def) = schema.entity_layer(key) else {
+                    return;
+                };
+                let mut records = entity_cell_records(map, def, tile.0, tile.1);
+                if !def.stack && records.len() > 1 {
+                    records.truncate(1);
+                }
+                if records.is_empty() {
+                    records.push(eostudio_core::map_model::entity_record(schema, key, &[]));
+                }
+                doc.edit.stamps.insert(
+                    key.clone(),
+                    crate::map_edit::StampState {
+                        records,
+                        selected: 0,
+                    },
+                );
+            }
+        }
+    }
+    let App {
+        open,
+        bitmaps,
+        documents,
+        ref_ui,
+        ..
+    } = app;
+    let Some(open) = open.as_ref() else {
+        return;
+    };
+    let Some(source) = bitmaps.as_ref() else {
+        return;
+    };
+    let Some(map) = open.project.map_documents.get(&map_key) else {
+        return;
+    };
+    let Some(doc) = documents[index].map.as_mut() else {
+        return;
+    };
+    let thumbs = ref_ui.service();
+    crate::map_doc::refresh_edit_state(ui, doc, map, &open.project, source, thumbs, true);
+}

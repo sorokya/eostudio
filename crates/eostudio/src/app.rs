@@ -1284,11 +1284,7 @@ impl App {
                 tree_focus
                     || matches!(
                         self.documents[index].key,
-                        DocKey::Gfx(_)
-                            | DocKey::Map(_)
-                            | DocKey::Quest(_)
-                            | DocKey::Simulator
-                            | DocKey::Schema(_)
+                        DocKey::Gfx(_) | DocKey::Quest(_) | DocKey::Simulator | DocKey::Schema(_)
                     )
             }
         };
@@ -1410,6 +1406,7 @@ impl App {
                         crate::help_doc::refresh_document(ui, document, &open.project);
                     }
                 }
+                self.refresh_map_after_change(ui, index, true);
                 self.schedule_sim_run(ui, &doc_key);
                 if matches!(doc_key, DocKey::Formulas) {
                     self.schedule_sim_run(ui, &DocKey::Simulator);
@@ -1512,6 +1509,43 @@ impl App {
             record_editor::refresh_references(ui, editor, &project, &refs, service);
             editor.references_revision = revision;
         }
+    }
+
+    /// Refreshes one open map document after an undo/redo or revert changed
+    /// its project map document.
+    pub(crate) fn refresh_map_after_change(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        index: usize,
+        force_palette: bool,
+    ) {
+        let App {
+            open,
+            bitmaps,
+            documents,
+            ref_ui,
+            ..
+        } = self;
+        let Some(open) = open.as_ref() else {
+            return;
+        };
+        let Some(source) = bitmaps.as_ref() else {
+            return;
+        };
+        let Some(doc) = documents.get_mut(index) else {
+            return;
+        };
+        let DocKey::Map(key) = &doc.key else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(key) else {
+            return;
+        };
+        let Some(state) = doc.map.as_mut() else {
+            return;
+        };
+        let thumbs = ref_ui.service();
+        map_doc::refresh_edit_state(ui, state, map, &open.project, source, thumbs, force_palette);
     }
 
     pub(crate) fn refresh_grid_for_doc(
@@ -1774,7 +1808,8 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     continue;
                 };
-                let (panel, map_doc) = map_doc::build_map_document(
+                let thumbs = self.ref_ui.service();
+                let (panel, map_doc) = map_doc::build_map_document_with_thumbs(
                     ui,
                     self.dock,
                     &map_key,
@@ -1783,6 +1818,7 @@ impl App {
                     None,
                     None,
                     &view,
+                    thumbs,
                 );
                 Document::new(DocKey::Map(map_key), panel, None, Some(map_doc), None)
             };
@@ -2940,7 +2976,8 @@ impl App {
         let doc_key = DocKey::Map(key.clone());
         let title = document_title(Some(&open.project), &doc_key);
         let initial_view = self.settings.map_view.clone();
-        let (panel, map_doc) = map_doc::build_map_document(
+        let thumbs = self.ref_ui.service();
+        let (panel, map_doc) = map_doc::build_map_document_with_thumbs(
             ui,
             self.dock,
             key,
@@ -2949,6 +2986,7 @@ impl App {
             tile,
             tile,
             &initial_view,
+            thumbs,
         );
         self.documents.push(Document::new(
             doc_key.clone(),
@@ -3011,6 +3049,24 @@ impl App {
     }
 
     fn handle_map_message(&mut self, ui: &mut Ui<Msg>, message: MapMsg) {
+        let message = match message {
+            MapMsg::Edit { doc, edit } => {
+                crate::map_edit::handle_edit(self, ui, &doc, edit);
+                self.refresh_commands(ui);
+                return;
+            }
+            other => other,
+        };
+        if let MapMsg::Mouse { doc, event } = &message
+            && matches!(
+                event.kind,
+                bevel::MouseKind::Down(bevel::MouseButton::Left)
+                    | bevel::MouseKind::Move
+                    | bevel::MouseKind::Up(bevel::MouseButton::Left)
+            )
+        {
+            crate::map_edit::stroke::handle_mouse(self, ui, doc, *event);
+        }
         match message {
             MapMsg::PickActivation(row) => {
                 let target = self.map_pick_targets.get(row).cloned();
@@ -3051,7 +3107,8 @@ impl App {
             | MapMsg::ZoomOut { doc, .. }
             | MapMsg::ZoomActual { doc, .. }
             | MapMsg::CenterOn { doc, .. }
-            | MapMsg::HighlightExpired { doc, .. } => doc.clone(),
+            | MapMsg::HighlightExpired { doc, .. }
+            | MapMsg::Edit { doc, .. } => doc.clone(),
             MapMsg::PickActivation(_) | MapMsg::PickCancel => return,
         };
         let Some(index) = self
@@ -3350,6 +3407,7 @@ impl App {
                 map_doc::expire_highlight(ui, state, map, &open.project, source, token);
                 None
             }
+            MapMsg::Edit { .. } => None,
         };
         if view_changed
             && let Some(view) = self
@@ -3533,11 +3591,7 @@ impl App {
                 tree_focus
                     || matches!(
                         document.key,
-                        DocKey::Gfx(_)
-                            | DocKey::Map(_)
-                            | DocKey::Quest(_)
-                            | DocKey::Simulator
-                            | DocKey::Schema(_)
+                        DocKey::Gfx(_) | DocKey::Quest(_) | DocKey::Simulator | DocKey::Schema(_)
                     )
             }
         };
@@ -3883,7 +3937,10 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         | Command::RemoveListItem { .. }
         | Command::MoveListItem { .. }
         | Command::SetFormula { .. }
-        | Command::SetGfxName { .. } => Vec::new(),
+        | Command::SetGfxName { .. }
+        | Command::SetMapGraphicTile { .. }
+        | Command::SetMapGridTile { .. }
+        | Command::SetMapEntities { .. } => Vec::new(),
     }
 }
 

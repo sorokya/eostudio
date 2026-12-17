@@ -18,6 +18,7 @@ use eostudio_render::{Direction, NpcAction};
 use crate::app::OpenProject;
 use crate::documents::DocKey;
 use crate::map_doc::LayerToggle;
+use crate::map_edit::MapEditMsg;
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)] // project commands keep full records/maps for revert
@@ -576,6 +577,11 @@ pub enum MapMsg {
     HighlightExpired {
         doc: DocKey,
         token: u64,
+    },
+    /// Editing state/palette/layer/tool messages from the map editor UI (M7 B1).
+    Edit {
+        doc: DocKey,
+        edit: MapEditMsg,
     },
 }
 
