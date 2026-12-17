@@ -609,13 +609,14 @@ help = "How long the player stays drunk: 10 ticks per unit plus a 100-tick base;
 
 # eo-verity server/src/game/Itemvalues.cpp:230-242, 269-279, 202-212;
 # client/game-0.3.29k/Ctrl_inventory.cpp:424-445, Ctrl_tooltip.cpp:166-171.
-# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# Map coordinates fit the client's 250x250 tile arrays (0..=249); the Teleport
+# case narrows X/Y to 0..=249 while the base field keeps the char capacity:
 # client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "spec2"
 type = "int"
 min = 0
-max = 249
+max = 252
 default = 0
 applies = { field = "type", values = ["Teleport", "Armor"] }
 label = "Special 2"
@@ -625,6 +626,8 @@ help = "Type-dependent secondary value; the selected item type decides what it m
 order = 38
 [[fields.cases]]
 when = { field = "type", values = ["Teleport"] }
+min = 0
+max = 249
 role = "coord_x"
 label = "X"
 help = "Destination X tile on the target map; with map 0 and Y 0 the scroll goes to the player's home inn instead."
@@ -637,13 +640,14 @@ help = "Which gender can wear this armour: 0 for female, 1 for male. A character
 
 # eo-verity server/src/game/Itemvalues.cpp:230-242;
 # client/game-0.3.29k/Itemvalues.cpp:183.
-# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# Map coordinates fit the client's 250x250 tile arrays (0..=249); the Teleport
+# case narrows X/Y to 0..=249 while the base field keeps the char capacity:
 # client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
 [[fields]]
 name = "spec3"
 type = "int"
 min = 0
-max = 249
+max = 252
 default = 0
 applies = { field = "type", values = ["Teleport"] }
 label = "Special 3"
@@ -653,6 +657,8 @@ help = "Type-dependent third value; only teleport scrolls use it."
 order = 39
 [[fields.cases]]
 when = { field = "type", values = ["Teleport"] }
+min = 0
+max = 249
 role = "coord_y"
 label = "Y"
 help = "Destination Y tile on the target map."

@@ -538,6 +538,7 @@ dependencies = [
 name = "eostudio-core"
 version = "0.1.0"
 dependencies = [
+ "eolib",
  "eostudio-egf",
  "indexmap",
  "serde",

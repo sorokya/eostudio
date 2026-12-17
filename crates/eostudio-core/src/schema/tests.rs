@@ -2169,8 +2169,6 @@ pub(super) const NARROWER_GAME_RANGES: &[(&str, &str, i64, i64)] = &[
     ("inns", "spawn_y", 0, 249),
     ("items", "element_damage", 0, 100),
     ("items", "level_requirement", 0, 253),
-    ("items", "spec2", 0, 249),
-    ("items", "spec3", 0, 249),
     ("npcs", "element_weakness_damage", 0, 100),
     ("shops", "trades[].max_amount", 0, 100),
     ("spells", "element_power", 0, 100),
@@ -2737,6 +2735,9 @@ fn schema_canonical_toml_round_trips_presets_and_docs_example() {
     fn clear_field_spans(fields: &mut [Field]) {
         for field in fields {
             field.span = None;
+            for case in &mut field.hints.cases {
+                case.span = None;
+            }
             match &mut field.ty {
                 FieldType::Struct(nested) => clear_field_spans(nested),
                 FieldType::List { item, .. } => {
@@ -3101,6 +3102,127 @@ fn legacy_m49j_snapshots_upgrade_to_current_presets() {
             }
         }
     }
+}
+
+#[test]
+fn legacy_m5_snapshots_upgrade_to_current_presets() {
+    macro_rules! legacy_snapshot {
+        ($version:literal, $table:literal) => {
+            include_str!(concat!(
+                "../../presets/legacy/",
+                $version,
+                "/m5/",
+                $table,
+                ".toml"
+            ))
+        };
+    }
+    for &preset in super::presets::preset_names() {
+        let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
+        for (table, source) in current {
+            let old = match (preset, table) {
+                ("0.3.x", "items") => legacy_snapshot!("0.3.x", "items"),
+                ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "npcs"),
+                ("0.3.x", "spells") => legacy_snapshot!("0.3.x", "spells"),
+                ("0.3.x", "classes") => legacy_snapshot!("0.3.x", "classes"),
+                ("0.3.x", "shops") => legacy_snapshot!("0.3.x", "shops"),
+                ("0.3.x", "skill_masters") => legacy_snapshot!("0.3.x", "skill_masters"),
+                ("0.3.x", "drops") => legacy_snapshot!("0.3.x", "drops"),
+                ("0.3.x", "inns") => legacy_snapshot!("0.3.x", "inns"),
+                ("0.3.x", "talk") => legacy_snapshot!("0.3.x", "talk"),
+                ("0.0.28", "items") => legacy_snapshot!("0.0.28", "items"),
+                ("0.0.28", "npcs") => legacy_snapshot!("0.0.28", "npcs"),
+                ("0.0.28", "spells") => legacy_snapshot!("0.0.28", "spells"),
+                ("0.0.28", "classes") => legacy_snapshot!("0.0.28", "classes"),
+                ("0.0.28", "shops") => legacy_snapshot!("0.0.28", "shops"),
+                ("0.0.28", "skill_masters") => legacy_snapshot!("0.0.28", "skill_masters"),
+                ("0.0.28", "drops") => legacy_snapshot!("0.0.28", "drops"),
+                ("0.0.28", "inns") => legacy_snapshot!("0.0.28", "inns"),
+                ("0.0.28", "talk") => legacy_snapshot!("0.0.28", "talk"),
+                other => panic!("missing m5 snapshot for {other:?}"),
+            };
+            let upgraded = super::presets::upgrade_unmodified_schema(preset, table, old);
+            if old == source {
+                assert_eq!(upgraded, None, "{preset} {table} m5 equals current");
+            } else {
+                assert_eq!(
+                    upgraded.as_deref(),
+                    Some(source),
+                    "{preset} {table} m5 snapshot upgrades to the current preset"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn case_bounds_are_presentation_and_validation_only() {
+    use crate::record::{Record, Value};
+    let source = r#"
+table = "items"
+
+[enums.Kind]
+Teleport = 0
+Armor = 1
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "Kind"
+label = "Type"
+
+[[fields]]
+name = "value"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Value"
+[[fields.cases]]
+when = { field = "type", values = ["Teleport"] }
+min = 0
+max = 249
+label = "X"
+[[fields.cases]]
+when = { field = "type", values = ["Armor"] }
+max = 10
+label = "Gender"
+
+[[layouts.vanilla.items]]
+field = "type"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "value"
+encoding = "char"
+"#;
+    let schema = parse(source, &["items"]).expect("case bounds parse");
+    let mut teleport = Record::new();
+    teleport.insert("type".to_owned(), Value::Enum("Teleport".to_owned()));
+    teleport.insert("value".to_owned(), Value::Int(200));
+    let field = schema.field("value").expect("value field");
+    let presentation = field.presentation_for(&teleport);
+    assert_eq!(presentation.int_bounds(), Some((0, 249)));
+    assert_eq!(presentation.label.as_deref(), Some("X"));
+    let mut armor = Record::new();
+    armor.insert("type".to_owned(), Value::Enum("Armor".to_owned()));
+    armor.insert("value".to_owned(), Value::Int(200));
+    let presentation = field.presentation_for(&armor);
+    assert_eq!(presentation.int_bounds(), Some((0, 10)));
+    let plain = Record::new();
+    assert_eq!(field.presentation_for(&plain).int_bounds(), Some((0, 252)));
+
+    // Bounds outside the encoding capacity are schema errors with a path.
+    let bad = source.replace("max = 249", "max = 253");
+    let errors = errors(&bad, &["items"]);
+    assert!(has_kind(&errors, "invalid_case_bounds"), "{errors:?}");
+    assert!(errors.iter().any(|error| error.path.contains("cases[0]")));
+
+    // Case bounds round-trip through canonical TOML.
+    let round_trip = schema.to_toml();
+    assert!(round_trip.contains("min = 0\nmax = 249"), "{round_trip}");
+    let again = parse(&round_trip, &["items"]).expect("round trip");
+    assert_eq!(again.to_toml(), schema.to_toml());
 }
 
 #[test]

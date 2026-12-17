@@ -264,6 +264,8 @@ pub enum SchemaErrorKind {
         attr: String,
         message: String,
     },
+    #[error("invalid case bounds for field `{field}`: {message}")]
+    InvalidCaseBounds { field: String, message: String },
 }
 
 impl SchemaErrorKind {
@@ -310,6 +312,7 @@ impl SchemaErrorKind {
             Self::EnumFlagUnknownValue { .. } => "enum_flag_unknown_value",
             Self::EnumAttrUnknownValue { .. } => "enum_attr_unknown_value",
             Self::EnumAttrInvalidValue { .. } => "enum_attr_invalid_value",
+            Self::InvalidCaseBounds { .. } => "invalid_case_bounds",
         }
     }
 }

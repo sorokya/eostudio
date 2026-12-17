@@ -808,3 +808,66 @@ fn detect_reports_clean_layouts() {
 
 #[allow(dead_code)]
 fn _assert_schema_header_type(_: SchemaHeader) {}
+
+#[test]
+fn sample_encoding_matches_codec_and_ranges_for_real_item_and_npc() {
+    for (relative, table) in [
+        ("server/pub/dat001.eif", "items"),
+        ("server/pub/dtn001.enf", "npcs"),
+    ] {
+        let Some(bytes) = read_file(relative) else {
+            eprintln!("skipping {relative}: test data is missing");
+            continue;
+        };
+        let schema = load_schema("0.3.x", table);
+        let (_header, records) = decode(&schema, "vanilla", &bytes)
+            .unwrap_or_else(|error| panic!("{relative}: {error}"));
+        let record = records.first().expect("at least one record");
+        let expected = super::encode_record(&schema, "vanilla", record).expect("codec encode");
+        let sample = eostudio_core::schema_edit::encode_sample(&schema, "vanilla", record)
+            .expect("sample encode");
+        assert_eq!(
+            sample.bytes, expected,
+            "{relative} sample bytes match codec"
+        );
+
+        let top_items: Vec<_> = sample
+            .items
+            .iter()
+            .filter(|item| item.path.len() == 1)
+            .collect();
+        assert_eq!(
+            top_items.len(),
+            schema.layout("vanilla").expect("vanilla").items.len()
+        );
+        let mut cursor = 0usize;
+        for item in &top_items {
+            assert_eq!(item.range.start, cursor, "{relative} {item:?}");
+            assert!(item.range.end > item.range.start, "{relative} {item:?}");
+            cursor = item.range.end;
+        }
+        assert_eq!(
+            cursor,
+            sample.bytes.len(),
+            "{relative} ranges cover all bytes"
+        );
+
+        let name_range = sample
+            .fields
+            .iter()
+            .find(|range| range.path == "name")
+            .expect("name range");
+        let decoded_name =
+            eostudio_core::text::decode_cp1252(&sample.bytes[name_range.range.clone()]);
+        let Value::Str(name) = record.get("name").expect("name field") else {
+            panic!("name is a string");
+        };
+        assert_eq!(&decoded_name, name, "{relative} name range");
+        for range in &sample.fields {
+            assert!(
+                range.range.start < range.range.end && range.range.end <= sample.bytes.len(),
+                "{relative} field range {range:?}"
+            );
+        }
+    }
+}

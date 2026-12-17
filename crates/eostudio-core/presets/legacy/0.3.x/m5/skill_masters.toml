@@ -1,0 +1,234 @@
+# Skill master records, preset 0.3.x.
+# Vanilla layout: dsm001.emf, eolib eo-protocol/xml/pub/server/protocol.xml:81-138
+# and eo-verity server/src/game/Learnvalues.cpp:23-81.
+# Deep layout: serv_trainers.epf branch of reoserv
+# src/utils/load_skill_master_file.rs:75-139 (magic "ETF" as in reoserv).
+table = "skill_masters"
+description = "Skill masters: the spells an NPC trainer teaches and their requirements."
+
+[groups.Requirements]
+help = "Requirements stored on the trainer itself. The standard game stores them but does not enforce them; 0 means no requirement."
+
+[groups.Skills]
+help = "Spells this trainer teaches; each row sets its own price and requirements."
+detail_label = "Skill requirements"
+detail_help = "What a character needs before this master will teach the selected skill."
+
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["behavior_id", "id"]
+label = "Behaviour id"
+group = "General"
+help = "Trainer number that must match the Trainer NPC's behaviour value; the game also looks it up by its 1-based position among trainers, so keep trainer numbers starting at 1."
+order = 1
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "Trainer name shown in the skill master window title."
+order = 2
+
+[[fields]]
+name = "min_level"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Min level"
+group = "Requirements"
+tab = "Header"
+help = "Minimum character level the trainer is meant for. The standard game stores it but does not enforce it; leave 0 unless a custom ruleset enforces it."
+order = 3
+tooltip = true
+
+[[fields]]
+name = "max_level"
+type = "int"
+min = 0
+max = 252
+default = 252
+label = "Max level"
+group = "Requirements"
+tab = "Header"
+help = "Maximum character level the trainer is meant for. The standard game stores it but does not enforce it; leave 252 unless a custom ruleset enforces it."
+order = 4
+tooltip = true
+
+[[fields]]
+name = "class_requirement"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["ref"]
+ref = "classes"
+label = "Class"
+group = "Requirements"
+tab = "Header"
+help = "Class the trainer is meant for. The standard game stores it but does not enforce it; 0 means no class restriction."
+order = 5
+tooltip = true
+
+# eo-verity server/src/game/Learnvalues.cpp:166-186; Packets.cpp:5555-5595;
+# client/game-0.3.29k/Ctrl_learn.cpp:102-133, Packetproces.cpp:4350-4377.
+[[fields]]
+name = "skills"
+type = "list"
+min_items = 0
+max_items = 64008
+default = []
+help = "Spells this trainer teaches; each row sets its own price and requirements."
+order = 6
+tooltip = true
+label = "Skills"
+widget = "master_detail"
+columns = ["skill_id", "level_requirement", "class_requirement", "price"]
+group = "Skills"
+tab = "General"
+of = { type = "struct", fields = [
+  { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", help = "Spell taught by this row; it must be an existing spell.", order = 1 },
+  { name = "level_requirement", type = "int", min = 0, max = 252, default = 0, label = "Level requirement", short_label = "Lvl", unit = "level", help = "Minimum character level needed to learn this spell; 0 means no requirement. Typical 1-100.", order = 2 },
+  { name = "class_requirement", type = "int", min = 0, max = 252, default = 0, roles = ["ref"], ref = "classes", label = "Class requirement", short_label = "Class", help = "Class needed to learn this spell; 0 means any class, and descendant classes also qualify.", order = 3 },
+  { name = "price", type = "int", min = 0, max = 16194276, default = 0, label = "Price", unit = "gold", help = "Gold paid to the trainer to learn the spell; 0 is free. Typical 100-10000.", order = 4 },
+  { name = "skill_requirements", type = "list", min_items = 4, max_items = 4, default = [0, 0, 0, 0], label = "Required spells", help = "Four spell numbers that must already be known before learning this spell; each 0 slot is ignored. List prerequisite spells or all 0.", order = 5, of = { type = "int", min = 0, max = 64008, ref = "spells" } },
+  { name = "str_requirement", type = "int", min = 0, max = 64008, default = 0, roles = ["stats.str"], label = "STR requirement", help = "Minimum strength after bonuses needed to learn this spell; 0 means no requirement. Typical 0-50.", order = 6 },
+  { name = "int_requirement", type = "int", min = 0, max = 64008, default = 0, roles = ["stats.intl"], label = "INT requirement", help = "Minimum intelligence after bonuses needed to learn this spell; 0 means no requirement. Typical 0-50.", order = 7 },
+  { name = "wis_requirement", type = "int", min = 0, max = 64008, default = 0, roles = ["stats.wis"], label = "WIS requirement", help = "Minimum wisdom after bonuses needed to learn this spell; 0 means no requirement. Typical 0-50.", order = 8 },
+  { name = "agi_requirement", type = "int", min = 0, max = 64008, default = 0, roles = ["stats.agi"], label = "AGI requirement", help = "Minimum agility after bonuses needed to learn this spell; 0 means no requirement. Typical 0-50.", order = 9 },
+  { name = "con_requirement", type = "int", min = 0, max = 64008, default = 0, roles = ["stats.con"], label = "CON requirement", help = "Minimum constitution after bonuses needed to learn this spell; 0 means no requirement. Typical 0-50.", order = 10 },
+  { name = "cha_requirement", type = "int", min = 0, max = 64008, default = 0, roles = ["stats.cha"], label = "CHA requirement", help = "Minimum charisma after bonuses needed to learn this spell; 0 means no requirement. Typical 0-50.", order = 11 },
+] }
+[layouts.vanilla.header]
+magic = "EMF"
+
+[[layouts.vanilla.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "min_level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "max_level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "class_requirement"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+length = "skills_count"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "skills"
+encoding = "array"
+count = "skills_count"
+items = [
+  { field = "skill_id", encoding = "short" },
+  { field = "level_requirement", encoding = "char" },
+  { field = "class_requirement", encoding = "char" },
+  { field = "price", encoding = "int" },
+  { field = "skill_requirements", encoding = "array", count = 4, items = [
+    { encoding = "short" },
+  ] },
+  { field = "str_requirement", encoding = "short" },
+  { field = "wis_requirement", encoding = "short" },
+  { field = "int_requirement", encoding = "short" },
+  { field = "agi_requirement", encoding = "short" },
+  { field = "con_requirement", encoding = "short" },
+  { field = "cha_requirement", encoding = "short" },
+]
+
+[layouts.deep.header]
+# reoserv's load_skill_master_file.rs:78 checks "ETF" for serv_trainers.epf.
+magic = "ETF"
+
+[[layouts.deep.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.deep.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.deep.items]]
+field = "min_level"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "max_level"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "class_requirement"
+encoding = "char"
+
+[[layouts.deep.items]]
+length = "skills_count"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "skills"
+encoding = "array"
+count = "skills_count"
+items = [
+  { field = "skill_id", encoding = "short" },
+  { field = "level_requirement", encoding = "short" },
+  { field = "class_requirement", encoding = "char" },
+  { field = "price", encoding = "three" },
+  { field = "skill_requirements", encoding = "array", count = 4, items = [
+    { encoding = "short" },
+  ] },
+  { field = "str_requirement", encoding = "short" },
+  { field = "int_requirement", encoding = "short" },
+  { field = "wis_requirement", encoding = "short" },
+  { field = "agi_requirement", encoding = "short" },
+  { field = "con_requirement", encoding = "short" },
+  { field = "cha_requirement", encoding = "short" },
+]

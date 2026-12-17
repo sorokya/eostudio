@@ -347,6 +347,12 @@ fn field_inline(field: &Field) -> String {
 
 fn case_pairs(case: &FieldCase) -> Vec<(String, String)> {
     let mut pairs = vec![("when".to_owned(), condition_inline(&case.when))];
+    if let Some(min) = case.min {
+        pairs.push(("min".to_owned(), min.to_string()));
+    }
+    if let Some(max) = case.max {
+        pairs.push(("max".to_owned(), max.to_string()));
+    }
     if let Some(label) = &case.label {
         pairs.push(("label".to_owned(), string(label)));
     }
