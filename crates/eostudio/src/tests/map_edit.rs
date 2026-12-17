@@ -2296,14 +2296,12 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "fb-props-npc.png");
 
-    // Shrink Palette / Properties by dragging the group splitter up; the
-    // warp and chest forms no longer fit, so every field must be reachable by
+    // Shrink the window so the Palette / Properties tab is short enough that
+    // the warp and chest forms no longer fit; every field must be reachable by
     // scrolling.
-    let palette_rect = h
-        .widget_rect(h.app().palette_dock.as_ref().expect("palette").panel)
-        .expect("palette panel visible");
-    let from = Point::new(palette_rect.x + 10, palette_rect.bottom() + 1);
-    h.drag(from, Point::new(from.x, from.y - 170));
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1100, 300);
+    let _ = h.render();
     let _ = h.render();
 
     // Warp form: all fields reachable after scrolling.

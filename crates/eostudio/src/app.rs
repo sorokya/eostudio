@@ -198,6 +198,11 @@ pub struct App {
     /// Last map document shown, used to keep the map docks bound to a map when
     /// a tool panel has focus.
     last_map_key: Option<Key>,
+    /// Canonical project path key for per-project layout and UI state.
+    pub(crate) current_project_key: Option<String>,
+    /// Set when a layer selection (layer list, Copy `<layer>`, eyedropper)
+    /// should bring the Palette / Properties tab to the front.
+    activate_palette_tab: bool,
 }
 
 impl Application for App {
@@ -321,6 +326,8 @@ impl Application for App {
             properties_dock: None,
             music_names: properties::MusicNames::default(),
             last_map_key: None,
+            current_project_key: None,
+            activate_palette_tab: false,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -542,6 +549,7 @@ impl App {
                     self.focus_document(ui, &key);
                 }
                 self.refresh_commands(ui);
+                self.persist_layout(ui);
             }
             DockMsg::StateChanged(id, state) => {
                 let _ = (id, state);
@@ -1020,6 +1028,7 @@ impl App {
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
+        let project_key = Settings::project_key(&open.path);
         let music_result = properties::MusicNames::load(&open.path);
         self.retire_map_docks(ui);
         self.music_names = match music_result {
@@ -1033,7 +1042,23 @@ impl App {
         self.nav_history.clear();
         self.sim_session = SimState::formula_defaults(&open.project);
         self.gfx_usage_cache = MapUsageCache::new();
+        self.save_panel_columns(ui);
         self.open = Some(open);
+        self.current_project_key = Some(project_key.clone());
+        self.remembered_tabs = self.settings.tabs_for(&project_key);
+        self.activate_palette_tab = false;
+        self.restore_project_layout(ui, &project_key);
+        if let Some(widths) = self
+            .settings
+            .project_columns
+            .get(&project_key)
+            .and_then(|columns| columns.get("git"))
+        {
+            let list = self.git.widgets.list;
+            for (index, width) in widths.iter().enumerate() {
+                ui[list].set_column_width(index, *width);
+            }
+        }
         let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), path.clone());
         if let Some(schema) = self
             .open
@@ -1142,6 +1167,12 @@ impl App {
     }
 
     fn close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.save_panel_columns(ui);
+        if let Some(key) = self.current_project_key.clone() {
+            let tabs = self.remembered_tabs.clone();
+            self.settings.set_tabs(&key, tabs);
+        }
+        self.save_settings(ui);
         self.watch.detach();
         if let Some(picker) = self.coord_picker.take() {
             ui.close(picker.form);
@@ -1160,6 +1191,8 @@ impl App {
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
+        self.current_project_key = None;
+        self.activate_palette_tab = false;
         self.bitmaps = None;
         self.tree_project_closed(ui);
         self.clear_goto_project(ui);
@@ -1828,6 +1861,8 @@ impl App {
                 thumbs,
                 force_palette,
             );
+            let title = map_layer_title(schema, &state.edit.active_layer);
+            ui.set_panel_title(palette.panel, title);
         }
     }
 
@@ -1857,6 +1892,24 @@ impl App {
             })
     }
 
+    /// Makes sure `project` has its own layout: its saved layout when present,
+    /// otherwise the user's default layout (or the shell's initial layout).
+    fn restore_project_layout(&mut self, ui: &mut Ui<Msg>, project_key: &str) {
+        if let Some(text) = self.settings.project_layouts.get(project_key)
+            && let Ok(layout) = DockLayout::load(text)
+        {
+            ui.apply_dock_layout(self.dock, &layout);
+            return;
+        }
+        if let Some(text) = self.settings.dock_layout.as_deref()
+            && let Ok(layout) = DockLayout::load(text)
+        {
+            ui.apply_dock_layout(self.dock, &layout);
+        } else if let Some(layout) = self.default_layout.clone() {
+            ui.apply_dock_layout(self.dock, &layout);
+        }
+    }
+
     fn retire_map_docks(&mut self, ui: &mut Ui<Msg>) {
         if let Some(dock) = self.palette_dock.take() {
             ui.remove_panel(dock.panel);
@@ -1869,8 +1922,8 @@ impl App {
         }
     }
 
-    /// The base shell layout plus the map editor's right-hand column (Palette /
-    /// Properties, Entity List and Map Properties stacked top to bottom).
+    /// The map editor's default arrangement: one right-hand tab group with the
+    /// dynamic layer palette/properties, Entity List and Map Properties tabs.
     fn map_docks_layout(&self, mut layout: DockLayout) -> DockLayout {
         const MAP_PANELS: [&str; 3] = [
             crate::map_edit::palette::PALETTE_PANEL_ID,
@@ -1880,37 +1933,56 @@ impl App {
         layout
             .panels
             .retain(|panel| !MAP_PANELS.contains(&panel.id.as_str()));
-        layout.groups.retain(|group| group.side != DockSide::Right);
-        layout.sizes.left = 180;
-        layout.sizes.right = 280;
+        // Drop right-side groups that only held map panels; keep right groups
+        // the user gave other panels.
+        let groups = std::mem::take(&mut layout.groups);
+        layout.groups = groups
+            .into_iter()
+            .filter(|group| {
+                group.side != DockSide::Right
+                    || layout
+                        .panels
+                        .iter()
+                        .any(|panel| panel.side == DockSide::Right && panel.group == group.group)
+            })
+            .collect();
         if self.palette_dock.is_some()
             || self.entity_list_dock.is_some()
             || self.properties_dock.is_some()
         {
-            let entries: [(&str, u32, i32); 3] = [
-                (crate::map_edit::palette::PALETTE_PANEL_ID, 0, 6),
-                (crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID, 1, 3),
-                (crate::map_edit::properties::PROPERTIES_PANEL_ID, 2, 3),
+            let group = layout
+                .groups
+                .iter()
+                .filter(|group| group.side == DockSide::Right)
+                .map(|group| group.group.saturating_add(1))
+                .max()
+                .unwrap_or(0);
+            layout.groups.push(DockGroupLayout {
+                side: DockSide::Right,
+                group,
+                weight: 1,
+                active: true,
+            });
+            let entries: [(&str, u32, bool); 3] = [
+                (crate::map_edit::palette::PALETTE_PANEL_ID, 0, true),
+                (crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID, 1, false),
+                (crate::map_edit::properties::PROPERTIES_PANEL_ID, 2, false),
             ];
-            for (id, group, weight) in entries {
-                layout.groups.push(DockGroupLayout {
-                    side: DockSide::Right,
-                    group,
-                    weight,
-                    active: false,
-                });
+            for (id, order, active) in entries {
                 layout.panels.push(DockPanelLayout {
                     id: id.to_owned(),
                     side: DockSide::Right,
                     document: false,
                     closed: false,
-                    active: true,
-                    order: 0,
+                    active,
+                    order,
                     group,
                     floating: None,
                     auto_hidden: false,
                 });
             }
+            layout.sizes.left = 180;
+            layout.sizes.right = crate::map_edit::palette::PALETTE_WIDTH;
         }
         layout
     }
@@ -1923,11 +1995,17 @@ impl App {
     /// Applies a layout while keeping the currently open document tabs.
     fn apply_layout_keep_documents(&self, ui: &mut Ui<Msg>, mut layout: DockLayout) {
         if let Some(current) = ui.dock_layout(self.dock) {
-            for panel in current.panels {
-                if panel.document {
-                    layout.panels.push(panel);
-                }
-            }
+            let documents: Vec<_> = current
+                .panels
+                .into_iter()
+                .filter(|panel| panel.document)
+                .collect();
+            let ids: std::collections::BTreeSet<String> =
+                documents.iter().map(|panel| panel.id.clone()).collect();
+            layout
+                .panels
+                .retain(|panel| !panel.document || !ids.contains(&panel.id));
+            layout.panels.extend(documents);
         }
         ui.apply_dock_layout(self.dock, &layout);
     }
@@ -1996,8 +2074,7 @@ impl App {
             ];
             let saved = self
                 .settings
-                .dock_layout
-                .as_deref()
+                .layout_for(self.current_project_key.as_deref())
                 .and_then(|text| DockLayout::load(text).ok())
                 .filter(|layout| {
                     layout
@@ -2067,6 +2144,21 @@ impl App {
         };
         self.ensure_map_docks(ui);
         let host = self.dock;
+        // The Palette / Properties tab is titled after the active layer.
+        let layer_title = self
+            .open
+            .as_ref()
+            .and_then(|open| open.project.map_schema())
+            .zip(
+                self.documents
+                    .iter()
+                    .find(|document| document.key == DocKey::Map(map_key.clone()))
+                    .and_then(|document| document.map.as_ref()),
+            )
+            .map(|(schema, state)| map_layer_title(schema, &state.edit.active_layer));
+        if let (Some(title), Some(palette)) = (layer_title, self.palette_dock.as_ref()) {
+            ui.set_panel_title(palette.panel, title);
+        }
         for (panel, id) in [
             (
                 self.palette_dock.as_ref().map(|dock| dock.panel),
@@ -2140,6 +2232,8 @@ impl App {
                     thumbs,
                     switched,
                 );
+                let title = map_layer_title(schema, &state.edit.active_layer);
+                ui.set_panel_title(palette.panel, title);
             }
             if let Some(dock) = entity_list_dock.as_mut() {
                 let switched = dock.map_key != map_key;
@@ -2158,7 +2252,6 @@ impl App {
                 let switched = dock.map_key != map_key;
                 if switched {
                     dock.map_key = map_key.clone();
-                    dock.selected_door_row = None;
                 }
                 if switched || dock.revision != revision {
                     properties::refresh(ui, dock, map, schema, music_names);
@@ -2166,6 +2259,19 @@ impl App {
                 }
             }
         }
+        if self.activate_palette_tab {
+            self.activate_palette_tab = false;
+            if let Some(palette) = self.palette_dock.as_ref() {
+                ui.activate_panel(palette.panel);
+                self.persist_layout(ui);
+            }
+        }
+    }
+
+    /// The user selected a layer (or eye-dropped content): bring the
+    /// Palette / Properties tab to the front in the map dock group.
+    pub(crate) fn request_palette_tab(&mut self) {
+        self.activate_palette_tab = true;
     }
 
     /// Rebuilds one open map document's scene and status after a map edit.
@@ -3343,6 +3449,11 @@ impl App {
                 if let Some(table) = table {
                     self.remembered_tabs
                         .insert(table, editor.active_tab_caption());
+                    if let Some(key) = self.current_project_key.clone() {
+                        let tabs = self.remembered_tabs.clone();
+                        self.settings.set_tabs(&key, tabs);
+                        self.save_settings(ui);
+                    }
                 }
             }
             EditorMsg::Resize { doc, width } => {
@@ -3851,7 +3962,15 @@ impl App {
     fn handle_map_message(&mut self, ui: &mut Ui<Msg>, message: MapMsg) {
         let message = match message {
             MapMsg::Edit { doc, edit } => {
+                let activates_palette = matches!(
+                    &edit,
+                    crate::map_edit::MapEditMsg::SetActiveLayer(_)
+                        | crate::map_edit::MapEditMsg::CopyLayer { .. }
+                );
                 crate::map_edit::handle_edit(self, ui, &doc, edit);
+                if activates_palette {
+                    self.request_palette_tab();
+                }
                 self.refresh_commands(ui);
                 return;
             }
@@ -3873,7 +3992,20 @@ impl App {
                     | bevel::MouseKind::Up(bevel::MouseButton::Left)
             )
         {
+            let eyedropper_pick =
+                matches!(event.kind, bevel::MouseKind::Down(bevel::MouseButton::Left))
+                    && self
+                        .documents
+                        .iter()
+                        .find(|document| &document.key == doc)
+                        .and_then(|document| document.map.as_ref())
+                        .is_some_and(|map| {
+                            map.edit.tool == crate::map_edit::tools::Tool::EyeDropper
+                        });
             crate::map_edit::handle_mouse(self, ui, doc, *event);
+            if eyedropper_pick {
+                self.request_palette_tab();
+            }
         }
         match message {
             MapMsg::PickActivation(row) => {
@@ -3919,32 +4051,6 @@ impl App {
             }
             MapMsg::ResizeRequest { doc } => {
                 self.map_resize_request(ui, &doc);
-                return;
-            }
-            MapMsg::DoorKeySelect { doc, row } => {
-                if let DocKey::Map(map_key) = &doc
-                    && let Some(dock) = self.properties_dock.as_mut()
-                    && dock.map_key == *map_key
-                {
-                    dock.selected_door_row = Some(row);
-                }
-                return;
-            }
-            MapMsg::DoorKeyCell {
-                doc,
-                row,
-                col,
-                text,
-            } => {
-                self.map_door_cell(ui, &doc, row, col, text);
-                return;
-            }
-            MapMsg::DoorKeyAdd { doc } => {
-                self.map_door_add(ui, &doc);
-                return;
-            }
-            MapMsg::DoorKeyRemove { doc } => {
-                self.map_door_remove(ui, &doc);
                 return;
             }
             _ => {}
@@ -4586,159 +4692,6 @@ impl App {
         status::set_message(ui, self.status, message);
     }
 
-    fn map_door_cell(
-        &mut self,
-        ui: &mut Ui<Msg>,
-        doc: &DocKey,
-        row: usize,
-        col: usize,
-        text: String,
-    ) {
-        let DocKey::Map(map_key) = doc else {
-            return;
-        };
-        let Some((layer_key, field, old)) = ({
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            let Some(dock) = self.properties_dock.as_ref() else {
-                return;
-            };
-            let Some(doors) = dock.doors.as_ref() else {
-                return;
-            };
-            let Some(field) = doors.fields.get(col).cloned() else {
-                return;
-            };
-            let path = FieldPath::new(&field.name);
-            match edit::map_entity_value_at(&open.project, map_key, &doors.layer_key, row, &path) {
-                Ok(old) => Some((doors.layer_key.clone(), field, old)),
-                Err(error) => {
-                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
-                    None
-                }
-            }
-        }) else {
-            self.refresh_properties_dock(ui);
-            return;
-        };
-        let value = match properties::parse_cell_value(&field, &text) {
-            Ok(value) => value,
-            Err(reason) => {
-                status::set_message(ui, self.status, format!("Invalid value: {reason}"));
-                self.refresh_properties_dock(ui);
-                return;
-            }
-        };
-        let command = Command::SetMapEntity {
-            map: map_key.clone(),
-            layer: layer_key,
-            index: row,
-            path: FieldPath::new(&field.name),
-            old,
-            new: value,
-        };
-        if let Err(message) = self.execute_command(ui, doc, command, false) {
-            status::set_message(ui, self.status, message);
-            self.refresh_properties_dock(ui);
-        }
-    }
-
-    fn map_door_add(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
-        let DocKey::Map(map_key) = doc else {
-            return;
-        };
-        let Some((layer_key, index, value)) = ({
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            let Some(schema) = open.project.map_schema() else {
-                return;
-            };
-            let Some(layer) = properties::door_layer(schema) else {
-                return;
-            };
-            let records = open
-                .project
-                .map_documents
-                .get(map_key)
-                .and_then(|map| map.entity_layers.get(&layer.key))
-                .map(Vec::len)
-                .unwrap_or(0);
-            let record = eostudio_core::map_model::entity_record(schema, &layer.key, &[]);
-            Some((layer.key.clone(), records, Value::Struct(record)))
-        }) else {
-            return;
-        };
-        let command = Command::InsertMapEntity {
-            map: map_key.clone(),
-            layer: layer_key,
-            index,
-            value,
-        };
-        if let Err(message) = self.execute_command(ui, doc, command, false) {
-            status::set_message(ui, self.status, message);
-            self.refresh_properties_dock(ui);
-        }
-    }
-
-    fn map_door_remove(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
-        let DocKey::Map(map_key) = doc else {
-            return;
-        };
-        let row = self.properties_dock.as_ref().and_then(|dock| {
-            if dock.map_key != *map_key {
-                return None;
-            }
-            let doors = dock.doors.as_ref()?;
-            ui[doors.grid]
-                .caret()
-                .map(|(row, _)| row)
-                .or(dock.selected_door_row)
-        });
-        let Some(row) = row else {
-            return;
-        };
-        let Some((layer_key, value)) = ({
-            let Some(open) = self.open.as_ref() else {
-                return;
-            };
-            let Some(schema) = open.project.map_schema() else {
-                return;
-            };
-            let Some(layer) = properties::door_layer(schema) else {
-                return;
-            };
-            let Some(record) = open
-                .project
-                .map_documents
-                .get(map_key)
-                .and_then(|map| map.entity_layers.get(&layer.key))
-                .and_then(|records| records.get(row))
-                .cloned()
-            else {
-                return;
-            };
-            Some((layer.key.clone(), Value::Struct(record)))
-        }) else {
-            return;
-        };
-        let command = Command::RemoveMapEntity {
-            map: map_key.clone(),
-            layer: layer_key,
-            index: row,
-            value,
-        };
-        if let Err(message) = self.execute_command(ui, doc, command, false) {
-            status::set_message(ui, self.status, message);
-            self.refresh_properties_dock(ui);
-            return;
-        }
-        if let Some(dock) = self.properties_dock.as_mut() {
-            dock.selected_door_row = None;
-        }
-    }
-
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
         let doc = message.doc().clone();
         let Some(index) = self
@@ -4796,6 +4749,10 @@ impl App {
             if self.git.repo_root.is_none() {
                 ui.close_panel(self.git_panel);
             }
+            let key = self.current_project_key.clone();
+            self.settings.set_layout(key.as_deref(), None);
+            self.settings.problems_dock_height = None;
+            self.save_settings(ui);
             self.refresh_view_checks(ui);
             return;
         };
@@ -4803,7 +4760,8 @@ impl App {
         if self.git.repo_root.is_none() {
             ui.close_panel(self.git_panel);
         }
-        self.settings.dock_layout = None;
+        let key = self.current_project_key.clone();
+        self.settings.set_layout(key.as_deref(), None);
         self.settings.problems_dock_height = None;
         self.save_settings(ui);
         self.refresh_view_checks(ui);
@@ -4812,12 +4770,89 @@ impl App {
 
     pub(crate) fn persist_layout(&mut self, ui: &mut Ui<Msg>) {
         if !self.problem_state.collapsed
-            && let Some(layout) = ui.dock_layout(self.dock)
+            && let Some(layout) = self.current_layout_with_deferred(ui)
         {
             self.settings.problems_dock_height = Some(layout.sizes.bottom);
-            self.settings.dock_layout = Some(layout.save());
+            let key = self.current_project_key.clone();
+            self.settings
+                .set_layout(key.as_deref(), Some(layout.save()));
         }
+        self.save_panel_columns(ui);
         self.save_settings(ui);
+    }
+
+    /// Remembers user-resized list column widths for this project (Git panel;
+    /// Problems and Find columns are width-derived and restored with the dock).
+    fn save_panel_columns(&mut self, ui: &mut Ui<Msg>) {
+        let Some(key) = self.current_project_key.clone() else {
+            return;
+        };
+        let list = self.git.widgets.list;
+        let widths: Vec<i32> = ui[list]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        if widths.is_empty() {
+            return;
+        }
+        let mut columns = self
+            .settings
+            .project_columns
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        if columns.get("git") == Some(&widths) {
+            return;
+        }
+        columns.insert("git".to_owned(), widths);
+        self.settings.set_columns(&key, columns);
+    }
+
+    /// The live dock layout plus saved entries for lazily created panels (the
+    /// map editor's docks) that are not currently registered on the host.
+    fn current_layout_with_deferred(&self, ui: &Ui<Msg>) -> Option<DockLayout> {
+        let mut layout = ui.dock_layout(self.dock)?;
+        const DEFERRED: [&str; 3] = [
+            crate::map_edit::palette::PALETTE_PANEL_ID,
+            crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
+            crate::map_edit::properties::PROPERTIES_PANEL_ID,
+        ];
+        let Some(key) = self.current_project_key.as_deref() else {
+            return Some(layout);
+        };
+        let Some(previous) = self
+            .settings
+            .project_layouts
+            .get(key)
+            .and_then(|text| DockLayout::load(text).ok())
+        else {
+            return Some(layout);
+        };
+        let present: std::collections::BTreeSet<String> =
+            layout.panels.iter().map(|panel| panel.id.clone()).collect();
+        let mut added = false;
+        for panel in &previous.panels {
+            if DEFERRED.contains(&panel.id.as_str()) && !present.contains(&panel.id) {
+                layout.panels.push(panel.clone());
+                added = true;
+            }
+        }
+        if added {
+            for group in &previous.groups {
+                if group.side != DockSide::Right {
+                    continue;
+                }
+                if !layout
+                    .groups
+                    .iter()
+                    .any(|current| current.side == group.side && current.group == group.group)
+                {
+                    layout.groups.push(group.clone());
+                }
+            }
+        }
+        Some(layout)
     }
 
     /// Applies changed map view toggles to every open map document and saves
@@ -4856,11 +4891,18 @@ impl App {
 
     fn exit(&mut self, ui: &mut Ui<Msg>) {
         if !self.problem_state.collapsed
-            && let Some(layout) = ui.dock_layout(self.dock)
+            && let Some(layout) = self.current_layout_with_deferred(ui)
         {
             self.settings.problems_dock_height = Some(layout.sizes.bottom);
-            self.settings.dock_layout = Some(layout.save());
+            let key = self.current_project_key.clone();
+            self.settings
+                .set_layout(key.as_deref(), Some(layout.save()));
         }
+        if let Some(key) = self.current_project_key.clone() {
+            let tabs = self.remembered_tabs.clone();
+            self.settings.set_tabs(&key, tabs);
+        }
+        self.save_panel_columns(ui);
         let result = self.settings.save();
         if let Err(error) = result {
             self.log_output(ui, format!("Could not save settings: {error}"));
@@ -4994,6 +5036,25 @@ impl App {
         }
         ui.set_caption(self.form, caption);
     }
+}
+
+/// The tab title of the Palette / Properties dock for the active layer: the
+/// layer's schema label (for example "Ground", "Specs" or "NPC Spawns").
+fn map_layer_title(
+    schema: &eostudio_core::schema::Schema,
+    layer: &crate::map_edit::layers::LayerId,
+) -> String {
+    use crate::map_edit::layers::LayerId;
+    let label = match layer {
+        LayerId::Graphic(key) => schema.graphic_layer(key).map(|def| def.label.as_str()),
+        LayerId::Grid(key) => schema.grid_layer(key).map(|def| def.label.as_str()),
+        LayerId::Entity(key) => schema.entity_layer(key).map(|def| def.label.as_str()),
+    };
+    label
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| layer.key().to_owned())
 }
 
 fn set_edit_menu_captions(

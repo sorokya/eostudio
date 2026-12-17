@@ -575,10 +575,25 @@ pub(crate) fn project_opened(app: &mut App, ui: &mut Ui<Msg>, path: &Path) {
         Ok(repo) => {
             app.git.repo_root = Some(repo.root().to_path_buf());
             app.git.not_repo = false;
-            ui.show_panel(app.git_panel);
+            // Restore the project's saved Git layout: docked, pinned, floating,
+            // auto-hidden or closed. Only show it for layouts that never named it
+            // (for example an older settings file) or when there is no layout yet.
+            let layout = app
+                .settings
+                .layout_for(app.current_project_key.as_deref())
+                .and_then(|text| bevel::DockLayout::load(text).ok());
+            let names_git = layout.as_ref().is_some_and(|layout| {
+                layout
+                    .panels
+                    .iter()
+                    .any(|panel| panel.id == crate::shell::dock::GIT_ID)
+            });
+            if !names_git {
+                ui.show_panel(app.git_panel);
+            }
             // Give the Git panel room for the grouped list when the user has no
             // saved layout yet.
-            if app.settings.dock_layout.is_none()
+            if layout.is_none()
                 && let Some(mut layout) = ui.dock_layout(app.dock)
                 && layout.sizes.bottom < 220
             {
