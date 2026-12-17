@@ -683,7 +683,7 @@ max = 64008
 default = 0
 label = "Respawn"
 unit = "s"
-help = "Respawn time in seconds. EOSERV scales it by its spawn rate; REOSERV uses seconds as stored."
+help = "Respawn time in seconds. The original server and REOSERV count seconds, EOSERV scales it by its spawn rate, and the game client ignores it."
 [[map.entity_layers.fields.cases]]
 when = { field = "spawn_type", values = ["static"] }
 role = "direction"
@@ -820,7 +820,7 @@ max = 64008
 default = 0
 label = "Refill time"
 unit = "periods"
-help = "Time until a slot refills. One period is about 78 seconds; EOSERV and REOSERV read it as minutes."
+help = "Time until a slot refills. The original server counts periods (about 78 seconds each), EOSERV and REOSERV count minutes, and the game client ignores it."
 
 [[map.entity_layers.fields]]
 name = "amount"
