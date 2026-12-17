@@ -2,7 +2,7 @@
 //! tool, follow a warp, and one `Copy <layer>` entry per layer with content at
 //! the tile that activates the layer and loads its palette/spec/stamp.
 
-use bevel::{Menu, MenuItem, Point, Ui};
+use bevel::{Key as BevelKey, Menu, MenuItem, Modifiers, Point, Shortcut, Ui};
 
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_cell_records, enum_value_i32, graphic_cell, grid_cell,
@@ -106,13 +106,21 @@ pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &Lay
     }
 }
 
+struct ContextTarget {
+    doc_key: DocKey,
+    point: Point,
+    tile: (i32, i32),
+    current_tool: Tool,
+    selection: Option<crate::map_edit::select::Selection>,
+}
+
 /// Opens the tile context menu when `point` (form client coordinates) lies
 /// inside an open map document's viewport. Returns whether a menu was shown.
 pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
     let Some(origin) = ui.form_client_origin(app.form) else {
         return false;
     };
-    let mut target: Option<(DocKey, Point, (i32, i32), Tool)> = None;
+    let mut target: Option<ContextTarget> = None;
     for document in &app.documents {
         let DocKey::Map(map_key) = &document.key else {
             continue;
@@ -131,12 +139,26 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         let tile = state
             .hovered_tile()
             .unwrap_or_else(|| state.tile_at_point((local.x, local.y)));
-        target = Some((DocKey::Map(map_key.clone()), point, tile, state.edit.tool));
+        target = Some(ContextTarget {
+            doc_key: DocKey::Map(map_key.clone()),
+            point,
+            tile,
+            current_tool: state.edit.tool,
+            selection: state.edit.selection,
+        });
         break;
     }
-    let Some((doc_key, point, tile, current_tool)) = target else {
+    let Some(ContextTarget {
+        doc_key,
+        point,
+        tile,
+        current_tool,
+        selection,
+    }) = target
+    else {
         return false;
     };
+    let has_clipboard = app.clipboard.is_some();
     let Some(open) = app.open.as_ref() else {
         return false;
     };
@@ -151,6 +173,37 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
     };
 
     let mut menu = Menu::new();
+    if selection.is_some_and(|selection| selection.contains(tile)) {
+        let edit = |edit| {
+            Msg::Map(MapMsg::Edit {
+                doc: doc_key.clone(),
+                edit,
+            })
+        };
+        menu = menu
+            .item(
+                MenuItem::new("Copy")
+                    .shortcut(Shortcut::command('c'))
+                    .on_click(edit(MapEditMsg::CopySelection)),
+            )
+            .item(
+                MenuItem::new("Cut")
+                    .shortcut(Shortcut::command('x'))
+                    .on_click(edit(MapEditMsg::CutSelection)),
+            )
+            .item(
+                MenuItem::new("Paste")
+                    .shortcut(Shortcut::command('v'))
+                    .enabled(has_clipboard)
+                    .on_click(edit(MapEditMsg::PasteClipboard)),
+            )
+            .item(
+                MenuItem::new("Delete")
+                    .shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
+                    .on_click(edit(MapEditMsg::DeleteSelection)),
+            )
+            .separator();
+    }
     for tool in Tool::ALL {
         menu = menu.item(
             MenuItem::new(tool.label())

@@ -2,7 +2,6 @@ use super::harness::*;
 use crate::map_edit::{
     MapEditMsg, clipboard,
     layers::LayerId,
-    minimap,
     select::{self, Selection},
     tools::Tool,
 };
@@ -551,104 +550,6 @@ fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
 }
 
 #[test]
-fn m7_d_minimap_toggle_centres_and_updates_throttled() {
-    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-minimap") else {
-        eprintln!("skipping minimap test: test data missing");
-        return;
-    };
-    let doc = DocKey::Map(base_map.clone());
-    let map_doc = map_doc_at(&h, &doc);
-    assert!(!map_doc.show_minimap, "minimap starts hidden");
-    let button = map_doc.minimap_button;
-    h.click_widget(button);
-    h.render();
-    assert!(map_doc_at(&h, &doc).show_minimap, "toolbar toggles minimap");
-    let dock = h.app().minimap_dock.as_ref().expect("minimap dock");
-    let panel = dock.panel;
-    let canvas = dock.canvas;
-    let _ = panel;
-    h.run_timers_after(Duration::from_millis(100));
-    h.render();
-    assert!(
-        h.app().minimap_dock.as_ref().unwrap().draw_count > 0,
-        "minimap drew its overview"
-    );
-    // Click in the middle of the minimap: the map view centres on that tile.
-    let rect = h.widget_rect(canvas).expect("minimap canvas visible");
-    let size = h.app().minimap_dock.as_ref().unwrap().size;
-    let project = h.app().open.as_ref().unwrap().project.clone();
-    let schema = project.map_schema().unwrap();
-    let map = project.map_documents.get(&base_map).unwrap();
-    let width = map_width(map, schema);
-    let height = map_height(map, schema);
-    let geometry = minimap::geometry(size, width, height).expect("geometry");
-    let target = (
-        (width / 2 + 1).clamp(0, width),
-        (height / 3).clamp(0, height),
-    );
-    let origin = geometry.tile_origin(target);
-    let click = Point::new(rect.x + origin.0 + 1, rect.y + origin.1 + 1);
-    h.click(click);
-    h.render();
-    let expected =
-        minimap::tile_at_canvas_point(size, map, schema, Point::new(origin.0 + 1, origin.1 + 1))
-            .expect("tile at point");
-    assert_eq!(
-        map_doc_at(&h, &doc).center,
-        expected,
-        "minimap click centres the view on the clicked tile"
-    );
-    let _ = target;
-    let _ = panel;
-
-    // Drag on the minimap centres continuously.
-    let target2 = ((width / 4).clamp(0, width), (height / 4).clamp(0, height));
-    let origin2 = geometry.tile_origin(target2);
-    let p2 = Point::new(rect.x + origin2.0 + 1, rect.y + origin2.1 + 1);
-    h.pointer_move(Point::new(rect.x + 4, rect.y + 4));
-    h.mouse_button(MouseButton::Left, true);
-    h.pointer_move(p2);
-    h.mouse_button(MouseButton::Left, false);
-    h.render();
-    let expected2 =
-        minimap::tile_at_canvas_point(size, map, schema, Point::new(origin2.0 + 1, origin2.1 + 1))
-            .expect("tile at drag point");
-    assert_eq!(map_doc_at(&h, &doc).center, expected2);
-
-    // Edits trigger a throttled minimap redraw.
-    let draws_before = h.app().minimap_dock.as_ref().unwrap().draw_count;
-    let project = h.app().open.as_ref().unwrap().project.clone();
-    let schema = project.map_schema().unwrap();
-    let ground_key = schema.map.as_ref().unwrap().graphic_layers[0].key.clone();
-    let map = project.map_documents.get(&base_map).unwrap();
-    let old = map_model::graphic_cell(map, &ground_key, 0, 0);
-    let new = if old == Some(5) { Some(6) } else { Some(5) };
-    send_command(
-        &mut h,
-        &doc,
-        Command::SetMapGraphicTile {
-            key: base_map.clone(),
-            layer: ground_key,
-            x: 0,
-            y: 0,
-            old,
-            new,
-        },
-    );
-    h.run_timers_after(Duration::from_millis(120));
-    h.render();
-    assert!(
-        h.app().minimap_dock.as_ref().unwrap().draw_count > draws_before,
-        "minimap redraws after an edit"
-    );
-
-    // View menu toggles the minimap off again.
-    h.send(Msg::View(ViewMsg::ToggleMapMinimap));
-    h.render();
-    assert!(!map_doc_at(&h, &doc).show_minimap);
-}
-
-#[test]
 fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
     let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-history") else {
         eprintln!("skipping warp history test: test data missing");
@@ -798,12 +699,109 @@ fn m7_d_screenshots() {
     save_app_screenshot(&mut h, "m7-d-paste-preview.png");
     h.press_key(BevelKey::Escape, Modifiers::NONE);
     h.render();
+}
 
-    // 3. Minimap dock with viewport rectangle.
-    let button = map_doc_at(&h, &doc).minimap_button;
-    h.click_widget(button);
+#[test]
+fn m7_d_select_tool_hint_deselect_context_menu_and_edit_menu() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-select-ui") else {
+        eprintln!("skipping map select UI test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(key.clone());
+    let (ground_key, _grid_key, _npc_layer, _grid_value, _npc_ref) =
+        setup_map_content(&mut h, &doc, &key, 6, 6);
+    center_on(&mut h, &doc, (3, 3));
+    send_tool(&mut h, &doc, Tool::Select);
+    let status = map_doc_at(&h, &doc).status;
+    assert_eq!(
+        h.ui()[status].text(crate::map_doc::PANEL_SPECIALS),
+        Some(crate::map_doc::SELECT_HINT),
+        "Select tool shows its status bar hint"
+    );
+
+    // Plain click outside the selection clears it.
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    assert!(map_doc_at(&h, &doc).edit.selection.is_some());
+    let (outside, _) = tile_point(&h, &doc, (5, 5));
+    h.click(outside);
     h.render();
-    h.run_timers_after(Duration::from_millis(100));
+    assert!(
+        map_doc_at(&h, &doc).edit.selection.is_none(),
+        "a plain click outside the selection deselects"
+    );
+
+    // Esc deselects too.
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    assert!(map_doc_at(&h, &doc).edit.selection.is_some());
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
     h.render();
-    save_app_screenshot(&mut h, "m7-d-minimap.png");
+    assert!(
+        map_doc_at(&h, &doc).edit.selection.is_none(),
+        "Esc deselects"
+    );
+
+    // Right-click inside the selection offers Copy / Cut / Paste / Delete plus
+    // the normal tile entries.
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    let (inside, _) = tile_point(&h, &doc, (1, 1));
+    h.right_click(inside);
+    h.render();
+    let items: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption)
+        .collect();
+    for expected in ["Copy", "Cut", "Paste", "Delete", "Brush", "Copy Ground"] {
+        assert!(
+            items.iter().any(|caption| caption.starts_with(expected)),
+            "selection context menu contains {expected}: {items:?}"
+        );
+    }
+    m47_v1_close_menus(&mut h);
+
+    // Edit menu commands work on the map selection.
+    h.send(Msg::Menu(MenuMsg::Copy));
+    h.render();
+    assert!(
+        h.app().clipboard.is_some(),
+        "Edit > Copy copies the selection"
+    );
+    h.send(Msg::Menu(MenuMsg::Paste));
+    h.render();
+    assert!(
+        map_doc_at(&h, &doc).edit.paste_preview.is_some(),
+        "Edit > Paste starts the paste preview"
+    );
+    h.send(Msg::Menu(MenuMsg::SelectNone));
+    h.render();
+    assert!(
+        map_doc_at(&h, &doc).edit.selection.is_none(),
+        "Edit > Select None clears the selection"
+    );
+    drag_tiles(&mut h, &doc, (1, 1), (2, 2));
+    let before_cut = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&before_cut, &ground_key, 1, 1),
+        Some(5)
+    );
+    h.send(Msg::Menu(MenuMsg::Cut));
+    h.render();
+    let after_cut = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&after_cut, &ground_key, 1, 1),
+        None,
+        "Edit > Cut clears the selected cells"
+    );
+    drag_tiles(&mut h, &doc, (2, 1), (2, 2));
+    h.send(Msg::Menu(MenuMsg::Delete));
+    h.render();
+    let after_delete = project_map(&h, &key);
+    assert_eq!(
+        map_model::graphic_cell(&after_delete, &ground_key, 2, 1),
+        None,
+        "Edit > Delete clears the selected cells"
+    );
 }

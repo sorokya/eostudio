@@ -43,10 +43,15 @@ pub mod file {
 pub mod edit {
     pub const UNDO: usize = 0;
     pub const REDO: usize = 1;
-    pub const FIND: usize = 7;
-    pub const FIND_NEXT: usize = 8;
-    pub const FIND_PREVIOUS: usize = 9;
-    pub const GOTO: usize = 11;
+    pub const CUT: usize = 3;
+    pub const COPY: usize = 4;
+    pub const PASTE: usize = 5;
+    pub const DELETE: usize = 6;
+    pub const SELECT_NONE: usize = 7;
+    pub const FIND: usize = 9;
+    pub const FIND_NEXT: usize = 10;
+    pub const FIND_PREVIOUS: usize = 11;
+    pub const GOTO: usize = 13;
 }
 
 /// View submenu item indices.
@@ -59,7 +64,6 @@ pub mod view {
     pub const ACTUAL_SIZE: usize = 8;
     pub const ISO_GRID: usize = 10;
     pub const SPECS_LAYER: usize = 11;
-    pub const MINIMAP: usize = 12;
 }
 
 /// Project submenu item indices.
@@ -174,6 +178,11 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(disabled_item("Cu&t", MenuMsg::Cut).shortcut(Shortcut::command('x')))
                 .item(disabled_item("&Copy", MenuMsg::Copy).shortcut(Shortcut::command('c')))
                 .item(disabled_item("&Paste", MenuMsg::Paste).shortcut(Shortcut::command('v')))
+                .item(
+                    disabled_item("&Delete", MenuMsg::Delete)
+                        .shortcut(Shortcut::new(bevel::Key::Delete, Modifiers::NONE)),
+                )
+                .item(disabled_item("Select &None", MenuMsg::SelectNone))
                 .separator()
                 .item(
                     MenuItem::new("&Find...")
@@ -252,12 +261,6 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .checked(false)
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::ToggleMapSpecs)),
-                )
-                .item(
-                    MenuItem::new("&Minimap")
-                        .checked(false)
-                        .enabled(false)
-                        .on_click(Msg::View(ViewMsg::ToggleMapMinimap)),
                 ),
         )
         .submenu(
@@ -566,7 +569,6 @@ pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
             view::ACTUAL_SIZE,
             view::ISO_GRID,
             view::SPECS_LAYER,
-            view::MINIMAP,
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);
@@ -576,13 +578,7 @@ pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
 }
 
 /// Updates the active map's Iso Grid and Specs Layer check marks.
-pub fn set_map_view_checks(
-    ui: &mut Ui<Msg>,
-    form: FormId,
-    iso_grid: bool,
-    specs: bool,
-    minimap: bool,
-) {
+pub fn set_map_view_checks(ui: &mut Ui<Msg>, form: FormId, iso_grid: bool, specs: bool) {
     if let Some(items) = ui
         .menu_mut(form)
         .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
@@ -594,8 +590,31 @@ pub fn set_map_view_checks(
         if let Some(item) = items.items_mut().get_mut(view::SPECS_LAYER) {
             item.set_checked(specs);
         }
-        if let Some(item) = items.items_mut().get_mut(view::MINIMAP) {
-            item.set_checked(minimap);
+    }
+}
+
+/// Enables or disables the Edit menu's map selection commands.
+pub fn set_map_selection_commands(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    has_selection: bool,
+    has_clipboard: bool,
+) {
+    if let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
+        .and_then(MenuItem::submenu_mut)
+    {
+        for (index, enabled) in [
+            (edit::CUT, has_selection),
+            (edit::COPY, has_selection),
+            (edit::PASTE, has_clipboard),
+            (edit::DELETE, has_selection),
+            (edit::SELECT_NONE, has_selection),
+        ] {
+            if let Some(item) = items.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
         }
     }
 }

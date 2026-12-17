@@ -1297,22 +1297,31 @@ fn m47_v1_screenshot_tour() {
             })
             .unwrap_or_default();
         for (index, label) in layers.iter().enumerate() {
-            let Some(button) = m47_v1_map_doc(&h, &doc)
+            let Some(canvas) = m47_v1_map_doc(&h, &doc)
                 .and_then(|map| map.layers_ui.as_ref())
-                .and_then(|layers| layers.rows.get(index))
-                .map(|row| row.eye)
+                .map(|layers| layers.canvas)
             else {
                 break;
             };
-            h.click_widget(button);
+            let Some(rect) = h.widget_rect(canvas) else {
+                break;
+            };
+            let toggle = Point::new(
+                rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+                rect.y
+                    + crate::map_edit::layers::HEADER_HEIGHT
+                    + index as i32 * crate::map_edit::layers::ROW_HEIGHT
+                    + crate::map_edit::layers::ROW_HEIGHT / 2,
+            );
+            h.click(toggle);
             let _ = h.render();
             tour.shot(
                 &mut h,
                 "maps",
                 &format!("layer-{}-off", m47_v1_slug(label)),
-                &format!("{base} — layer-list eye for '{label}' switched off."),
+                &format!("{base} — layer-list visibility checkbox for '{label}' switched off."),
             );
-            h.click_widget(button);
+            h.click(toggle);
             let _ = h.render();
         }
         h.send(Msg::Map(MapMsg::ToggleGrid {
@@ -3139,7 +3148,7 @@ fn m11_final_tour() {
     }
 
     // ------------------------------------------------------------------
-    // Map editor, selection/paste preview, context menu and minimap
+    // Map editor, selection/paste preview, context menu and brush shape drop-down
     // ------------------------------------------------------------------
     m47_v1_close_all_docs(&mut h);
     let map_key = find_town_map(&project)
@@ -3175,7 +3184,7 @@ fn m11_final_tour() {
             &mut h,
             "map-editor-town",
             &format!(
-                "Town map editor for `{}` with the layer list, tile palette, Entity List and Map Properties docks.",
+                "Town map editor for `{}` with the compact single-row toolbar, compact Layers list, dense tile palette and the stacked Palette/Properties, Entity List and Map Properties right column.",
                 map_key.as_str()
             ),
         );
@@ -3270,29 +3279,26 @@ fn m11_final_tour() {
             );
         }
 
-        // Minimap.
-        let minimap_button = m47_v1_map_doc(&h, &doc).map(|map| map.minimap_button);
-        if let Some(button) = minimap_button {
-            if !h.ui()[button].is_checked() {
-                h.click_widget(button);
-            }
+        // Brush shape drop-down on the compact toolbar (replaces the removed minimap shot).
+        let shape_button = m47_v1_map_doc(&h, &doc).and_then(|map| map.shape_button);
+        if let Some(button) = shape_button {
+            h.click_widget(button);
             let _ = h.render();
-            h.run_timers_after(Duration::from_millis(120));
+            tour.shot(
+                &mut h,
+                "map-brush-shape",
+                &format!(
+                    "Map `{}` toolbar with the Brush shape drop-down open: quick 1x1/2x2/3x3/5x5 presets and the 5x5 toggle grid.",
+                    map_key.as_str()
+                ),
+            );
+            h.press_key(InputKey::Escape, Modifiers::NONE);
             let _ = h.render();
-            if m47_v1_map_doc(&h, &doc).is_some_and(|map| map.show_minimap) {
-                tour.shot(
-                    &mut h,
-                    "minimap",
-                    &format!(
-                        "Map `{}` with the minimap overview dock visible showing the map and viewport rectangle.",
-                        map_key.as_str()
-                    ),
-                );
-            } else {
-                tour.skip("Minimap", "minimap dock did not become visible");
-            }
         } else {
-            tour.skip("Minimap", "map document had no minimap toggle");
+            tour.skip(
+                "Brush shape drop-down",
+                "map document had no brush shape button",
+            );
         }
     } else {
         tour.skip("Map editor", "no maps in the test project");

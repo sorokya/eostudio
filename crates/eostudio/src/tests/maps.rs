@@ -1,4 +1,5 @@
 use super::harness::*;
+use crate::map_edit::layers::LayerId;
 
 #[test]
 fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
@@ -53,18 +54,26 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     };
     assert!(initial_sprites > 0, "the map scene has sprites");
 
-    // A layer-list eye hides ground tiles and reduces the scene sprite count.
-    let ground_eye = h.app().documents[index]
+    // A layer-list visibility checkbox hides ground tiles and reduces the scene sprite count.
+    let ground_canvas = h.app().documents[index]
         .map
         .as_ref()
         .unwrap()
         .layers_ui
         .as_ref()
         .unwrap()
-        .rows[0]
-        .eye;
-    h.click_widget(ground_eye);
-    assert!(!h.ui()[ground_eye].is_checked());
+        .canvas;
+    let ground_rect = h.widget_rect(ground_canvas).expect("layer canvas visible");
+    let toggle = |index: usize| {
+        Point::new(
+            ground_rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+            ground_rect.y
+                + crate::map_edit::layers::HEADER_HEIGHT
+                + index as i32 * crate::map_edit::layers::ROW_HEIGHT
+                + crate::map_edit::layers::ROW_HEIGHT / 2,
+        )
+    };
+    h.click(toggle(0));
     let after_toggle = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -73,8 +82,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         after_toggle < initial_sprites,
         "hiding ground reduces sprites: {initial_sprites} -> {after_toggle}"
     );
-    h.click_widget(ground_eye);
-    assert!(h.ui()[ground_eye].is_checked());
+    h.click(toggle(0));
 
     // Panning by dragging moves the pixel camera 1:1 with the pointer.
     let rect = h.widget_rect(viewport).expect("map viewport visible");
@@ -451,14 +459,22 @@ fn map_document_town_snapshot_with_overlays() {
         .iter()
         .position(|entry| entry.role.as_deref() == Some("npc_spawn"))
         .expect("NPC spawn layer");
-    let npc_button = mapdoc.layers_ui.as_ref().expect("layer list").rows[npc_index].eye;
+    let layers_canvas = mapdoc.layers_ui.as_ref().expect("layer list").canvas;
+    let layers_rect = h.widget_rect(layers_canvas).expect("layer canvas visible");
+    let npc_toggle = Point::new(
+        layers_rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+        layers_rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + npc_index as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    );
     h.focus_widget(viewport);
     h.render();
     let with_spawns = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
     };
-    h.click_widget(npc_button);
+    h.click(npc_toggle);
     let without_spawns = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -467,7 +483,7 @@ fn map_document_town_snapshot_with_overlays() {
         without_spawns < with_spawns,
         "NPC spawn toggle does not hide spawn sprites: {with_spawns} -> {without_spawns}"
     );
-    h.click_widget(npc_button);
+    h.click(npc_toggle);
     h.render();
     let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(scratch).expect("create scratch directory");
@@ -1506,20 +1522,28 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
 
     let doc = m47_v1_open_map(&mut h, &map_key);
     h.render();
-    let (viewport, extra_button, name_button) = {
+    let (viewport, extra_canvas, extra_rect) = {
         let mapdoc = m47_v1_map_doc(&h, &doc).expect("map document open");
-        let rows = &mapdoc.layers_ui.as_ref().expect("layer list").rows;
+        let layers = mapdoc.layers_ui.as_ref().expect("layer list");
         assert!(
-            rows.len() >= definitions.len(),
-            "every schema graphic layer has a layer-list eye"
+            layers.rows.len() >= definitions.len(),
+            "every schema graphic layer has a layer-list row"
         );
-        (
-            mapdoc.viewport,
-            rows[extra_index].eye,
-            rows[extra_index].name,
-        )
+        assert_eq!(
+            layers.rows[extra_index].id,
+            LayerId::Graphic("extra".to_owned())
+        );
+        let rect = h.widget_rect(layers.canvas).expect("layer canvas visible");
+        (mapdoc.viewport, layers.canvas, rect)
     };
-    assert_eq!(h.ui()[name_button].caption(), "Extra");
+    let _ = extra_canvas;
+    let extra_toggle = Point::new(
+        extra_rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+        extra_rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + extra_index as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    );
     let extra_bitmap = BitmapRef::new(901, 101);
     let scene_sprites = |h: &mut Harness<App>| -> usize {
         h.ui()[viewport]
@@ -1548,14 +1572,14 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
             "custom layer is cropped into two animated frames"
         );
     }
-    h.click_widget(extra_button);
+    h.click(extra_toggle);
     h.render();
     assert_eq!(
         scene_sprites(&mut h),
         0,
         "custom layer toggle hides the layer"
     );
-    h.click_widget(extra_button);
+    h.click(extra_toggle);
     h.render();
     assert_eq!(scene_sprites(&mut h), 1, "custom layer toggle restores it");
     save_app_screenshot(&mut h, "m7-a2-custom-layer.png");

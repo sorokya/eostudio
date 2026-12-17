@@ -832,7 +832,7 @@ fn m7_int_editor_and_chest_warning_screenshots() {
 }
 
 #[test]
-fn m11_final_map_docks_hide_without_active_map_and_minimap_is_compact_left() {
+fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping m11_final_map_docks_hide_without_active_map: server data missing");
         return;
@@ -860,46 +860,67 @@ fn m11_final_map_docks_hide_without_active_map_and_minimap_is_compact_left() {
     wait_project_open(&mut h);
     let doc_a = m47_v1_open_map(&mut h, &map_a);
     let _ = h.render();
-    let minimap_button = m47_v1_map_doc(&h, &doc_a)
-        .expect("map A document")
-        .minimap_button;
-    if !h.ui()[minimap_button].is_checked() {
-        h.click_widget(minimap_button);
-    }
-    let _ = h.render();
-    h.run_timers_after(Duration::from_millis(120));
-    let _ = h.render();
     let host = h.app().dock;
-    let panel_ids = [
-        crate::map_edit::properties::PROPERTIES_PANEL_ID,
-        crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
-        crate::map_edit::minimap::MINIMAP_PANEL_ID,
-    ];
+    let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
+    let entity_id = crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID;
+    let properties_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
+    let panel_ids = [palette_id, entity_id, properties_id];
     for id in panel_ids {
         assert_eq!(
             h.ui()[host].is_panel_closed(id),
             Some(false),
             "{id} is visible with an active map"
         );
+        assert_eq!(
+            h.ui()[host].panel_side(id),
+            Some(bevel::DockSide::Right),
+            "{id} docks in the right column"
+        );
     }
-    assert_eq!(
-        h.ui()[host].panel_side(crate::map_edit::minimap::MINIMAP_PANEL_ID),
-        Some(bevel::DockSide::Left),
-        "minimap docks in the left column, not as a right-hand column"
-    );
-    let minimap_canvas = h
-        .app()
-        .minimap_dock
-        .as_ref()
-        .map(|dock| dock.canvas)
-        .expect("minimap dock");
-    let canvas_rect = h
-        .widget_rect(minimap_canvas)
-        .expect("minimap canvas visible");
+    // Palette / Properties is on top, then Entity List, then Map Properties.
+    let palette_rect = h
+        .widget_rect(h.app().palette_dock.as_ref().expect("palette dock").panel)
+        .expect("palette panel visible");
+    let entity_rect = h
+        .widget_rect(
+            h.app()
+                .entity_list_dock
+                .as_ref()
+                .expect("entity dock")
+                .panel,
+        )
+        .expect("entity panel visible");
+    let properties_rect = h
+        .widget_rect(
+            h.app()
+                .properties_dock
+                .as_ref()
+                .expect("properties dock")
+                .panel,
+        )
+        .expect("properties panel visible");
     assert!(
-        canvas_rect.width <= 260 && canvas_rect.height <= 240,
-        "minimap defaults to a compact ~220x220 panel: {canvas_rect:?}"
+        palette_rect.y < entity_rect.y && entity_rect.y < properties_rect.y,
+        "right column stacks Palette/Properties, Entity List and Map Properties: {palette_rect:?}, {entity_rect:?}, {properties_rect:?}"
     );
+    let viewport_rect = h
+        .widget_rect(m47_v1_map_doc(&h, &doc_a).expect("map A").viewport)
+        .expect("viewport visible");
+    assert!(
+        viewport_rect.width >= 420 && viewport_rect.height >= 400,
+        "map viewport takes most of the document area: {viewport_rect:?}"
+    );
+
+    // Reset Layout applies the compact right column arrangement.
+    h.send(Msg::View(ViewMsg::ResetLayout));
+    let _ = h.render();
+    for id in panel_ids {
+        assert_eq!(
+            h.ui()[host].panel_side(id),
+            Some(bevel::DockSide::Right),
+            "{id} returns to the right column on Reset Layout"
+        );
+    }
 
     // Close All hides every map dock and leaves no stale map bound behind.
     h.send(Msg::Document(DocumentMsg::CloseAll));
@@ -933,11 +954,11 @@ fn m11_final_map_docks_hide_without_active_map_and_minimap_is_compact_left() {
     );
     assert_eq!(
         h.app()
-            .minimap_dock
+            .palette_dock
             .as_ref()
             .and_then(|dock| dock.map_key.clone()),
         Some(map_b.clone()),
-        "Minimap rebinds to the newly active map"
+        "Palette / Properties rebinds to the newly active map"
     );
 
     // Switching to a non-map document hides them again while the map stays open.

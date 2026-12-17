@@ -1,7 +1,9 @@
 //! Schema layer list (graphic, grid and entity layers) with active layer and
 //! independent visibility eyes (M7 D24).
 
-use bevel::{Align, Bevel, Button, Handle, Image, Panel, Ui};
+use std::sync::{Arc, Mutex};
+
+use bevel::{Align, Bevel, Canvas, Handle, Panel, Ui};
 
 use eostudio_core::map_model::entity_layer_by_role;
 use eostudio_core::schema::Schema;
@@ -83,88 +85,65 @@ pub fn layer_entries(schema: &Schema) -> Vec<LayerEntry> {
     out
 }
 
-/// A 12×12 eye glyph drawn from original pixels (open or closed).
-fn eye_icon(open: bool) -> Image {
-    let w = 14u32;
-    let h = 12u32;
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    let put = |rgba: &mut Vec<u8>, x: i32, y: i32, color: [u8; 4]| {
-        if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
-            return;
-        }
-        let at = ((y as u32 * w + x as u32) * 4) as usize;
-        rgba[at..at + 4].copy_from_slice(&color);
-    };
-    let ink = [40, 40, 40, 255];
-    let white = [255, 255, 255, 255];
-    let pupil = if open {
-        [30, 70, 140, 255]
-    } else {
-        [90, 90, 90, 255]
-    };
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            let dx = (x * 2 + 1 - w as i32).abs();
-            let dy = (y - 5).abs();
-            if open {
-                // Almond outline: |x|/7 + |y|/4 <= 1.
-                let inside = dx * 4 + dy * 7 <= 56;
-                let border = dx * 4 + dy * 7 > 42;
-                if inside {
-                    put(&mut rgba, x, y, if border { ink } else { white });
-                }
-                if (x - 6).abs() <= 1 && (y - 5).abs() <= 1 && (x - 6).abs() + (y - 5).abs() <= 2 {
-                    put(&mut rgba, x, y, pupil);
-                }
-            } else {
-                // Closed lid: a shallow arc.
-                let arc = (y - (5 + (dx / 3))).abs();
-                if dx <= 12 && arc <= 1 && y >= 4 {
-                    put(&mut rgba, x, y, ink);
-                }
-                if (x - 3).abs() <= 1 && y == 9 {
-                    put(&mut rgba, x, y, ink);
-                }
-            }
-        }
-    }
-    Image::from_rgba(w, h, rgba).unwrap_or_else(|_| Image::from_rgba(1, 1, vec![0; 4]).unwrap())
-}
+/// Width of the compact layer column.
+pub const LAYERS_WIDTH: i32 = 120;
+/// Height of the header line above the rows.
+pub const HEADER_HEIGHT: i32 = 20;
+/// Height of one layer row.
+pub const ROW_HEIGHT: i32 = 18;
+/// Left column of the visibility checkbox.
+pub const TOGGLE_X: i32 = 3;
+/// Clicking left of this x toggles visibility instead of activating the layer.
+pub const TOGGLE_ZONE: i32 = 21;
+/// Right edge of the name text area.
+const NAME_X: i32 = 22;
 
-/// A small blue arrow shown on the active layer row so the selection is obvious
-/// in every theme next to the pressed toggle-button edge.
-fn active_icon() -> Image {
-    let w = 8u32;
-    let h = 8u32;
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    let color = [0x0a, 0x24, 0x6a, 255];
-    for y in 0..h as i32 {
-        let span = if y <= 3 { y + 1 } else { 8 - y };
-        for x in 0..span {
-            let at = ((y as u32 * w + x as u32 + 1) * 4) as usize;
-            if at + 4 <= rgba.len() {
-                rgba[at..at + 4].copy_from_slice(&color);
-            }
-        }
-    }
-    Image::from_rgba(w, h, rgba).unwrap_or_else(|_| Image::from_rgba(1, 1, vec![0; 4]).unwrap())
-}
-
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerRow {
     pub id: LayerId,
-    pub eye: Handle<Button<Msg>>,
-    pub name: Handle<Button<Msg>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CanvasState {
+    rows: Vec<(LayerId, String)>,
+    visible: Vec<bool>,
+    active: Option<LayerId>,
 }
 
 #[derive(Debug)]
 pub struct LayerListUi {
     #[allow(dead_code)]
     pub panel: Handle<Panel>,
+    pub canvas: Handle<Canvas<Msg>>,
     pub rows: Vec<LayerRow>,
+    state: Arc<Mutex<CanvasState>>,
 }
 
-/// Builds the left layer list panel inside the map view.
+impl LayerListUi {
+    /// The layer currently highlighted as active.
+    #[cfg(test)]
+    pub fn active_layer(&self) -> Option<LayerId> {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .active
+            .clone()
+    }
+
+    /// Whether row `index`'s visibility checkbox is currently on.
+    #[cfg(test)]
+    pub fn row_visible(&self, index: usize) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .visible
+            .get(index)
+            .copied()
+            .unwrap_or(true)
+    }
+}
+
+/// Builds the compact left layer column inside the map view.
 pub fn build(
     ui: &mut Ui<Msg>,
     parent: Handle<Panel>,
@@ -176,69 +155,140 @@ pub fn build(
     let panel = ui.add(
         parent,
         Panel::new()
-            .bevel_outer(Bevel::Lowered)
+            .bevel_outer(Bevel::None)
             .align(Align::Left)
-            .bounds(0, 0, 168, 0),
+            .bounds(0, 0, LAYERS_WIDTH, 0),
     );
-    ui.add(
+    let state = Arc::new(Mutex::new(CanvasState {
+        rows: entries
+            .iter()
+            .map(|entry| (entry.id.clone(), entry.label.clone()))
+            .collect(),
+        visible: entries
+            .iter()
+            .map(|entry| entry_visible_from_view(entry, view))
+            .collect(),
+        active: Some(active.clone()),
+    }));
+    let click_state = state.clone();
+    let click_doc = doc_key.clone();
+    let canvas = ui.add(
         panel,
-        bevel::Label::new("Layers")
-            .show_accel_char(false)
-            .bounds(8, 5, 150, 14),
-    );
-    let mut rows = Vec::with_capacity(entries.len());
-    for (row, entry) in entries.iter().enumerate() {
-        let y = 22 + row as i32 * 22;
-        let visible = entry_visible_from_view(entry, view);
-        let eye = ui.add(
-            panel,
-            Button::new("")
-                .toggle(true)
-                .checked(visible)
-                .image(eye_icon(visible))
-                .hint(format!("Show or hide {}", entry.label))
-                .bounds(6, y, 24, 20)
-                .on_toggle({
-                    let doc = doc_key.clone();
-                    let layer = entry.id.clone();
-                    move |visible| {
-                        Msg::Map(MapMsg::Edit {
-                            doc: doc.clone(),
-                            edit: MapEditMsg::ToggleLayerVisibility {
-                                layer: layer.clone(),
-                                visible,
-                            },
-                        })
-                    }
-                }),
-        );
-        let active_row = &entry.id == active;
-        let mut name_button = Button::new(entry.label.as_str())
-            .toggle(true)
-            .checked(active_row)
-            .hint(format!("Edit {}", entry.label))
-            .bounds(32, y, 128, 20)
-            .on_toggle({
-                let doc = doc_key.clone();
-                let layer = entry.id.clone();
-                move |_| {
-                    Msg::Map(MapMsg::Edit {
-                        doc: doc.clone(),
-                        edit: MapEditMsg::SetActiveLayer(layer.clone()),
-                    })
+        Canvas::new()
+            .align(Align::Client)
+            .bounds(
+                0,
+                0,
+                LAYERS_WIDTH,
+                entries.len() as i32 * ROW_HEIGHT + HEADER_HEIGHT,
+            )
+            .on_mouse(move |event| {
+                if event.kind != bevel::MouseKind::Down(bevel::MouseButton::Left) {
+                    return None;
                 }
-            });
-        if active_row {
-            name_button = name_button.image(active_icon());
-        }
-        let name = ui.add(panel, name_button);
-        rows.push(LayerRow {
+                let index = (event.position.y - HEADER_HEIGHT) / ROW_HEIGHT;
+                if event.position.y < HEADER_HEIGHT || index < 0 {
+                    return None;
+                }
+                let state = click_state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                let index = index as usize;
+                let (layer, _) = state.rows.get(index)?.clone();
+                if event.position.x < TOGGLE_ZONE {
+                    let visible = !state.visible.get(index).copied().unwrap_or(true);
+                    Some(Msg::Map(MapMsg::Edit {
+                        doc: click_doc.clone(),
+                        edit: MapEditMsg::ToggleLayerVisibility { layer, visible },
+                    }))
+                } else {
+                    Some(Msg::Map(MapMsg::Edit {
+                        doc: click_doc.clone(),
+                        edit: MapEditMsg::SetActiveLayer(layer),
+                    }))
+                }
+            }),
+    );
+    let rows = entries
+        .iter()
+        .map(|entry| LayerRow {
             id: entry.id.clone(),
-            eye,
-            name,
-        });
-    }
-    LayerListUi { panel, rows }
+        })
+        .collect();
+    let list = LayerListUi {
+        panel,
+        canvas,
+        rows,
+        state,
+    };
+    draw_canvas(ui, &list);
+    list
+}
+
+fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
+    let state = list
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let face = bevel::Color::rgb(0xd4d0c8);
+    let highlight = bevel::Color::rgb(0x0a246a);
+    let text = bevel::Color::rgb(0x000000);
+    let white = bevel::Color::rgb(0xffffff);
+    let border = bevel::Color::rgb(0x606060);
+    let check = bevel::Color::rgb(0x103090);
+    ui[list.canvas].draw(|d| {
+        d.fill_rect(
+            bevel::Rect::new(
+                0,
+                0,
+                LAYERS_WIDTH,
+                HEADER_HEIGHT + state.rows.len() as i32 * ROW_HEIGHT,
+            ),
+            face,
+        );
+        d.bold_text(bevel::Point::new(6, 4), "Layers", text);
+        d.line(
+            bevel::Point::new(0, HEADER_HEIGHT - 1),
+            bevel::Point::new(LAYERS_WIDTH, HEADER_HEIGHT - 1),
+            bevel::Color::rgb(0xa0a0a0),
+        );
+        for (index, (id, label)) in state.rows.iter().enumerate() {
+            let y = HEADER_HEIGHT + index as i32 * ROW_HEIGHT;
+            let active = state.active.as_ref() == Some(id);
+            if active {
+                d.fill_rect(bevel::Rect::new(0, y, LAYERS_WIDTH, ROW_HEIGHT), highlight);
+            }
+            let visible = state.visible.get(index).copied().unwrap_or(true);
+            let box_rect = bevel::Rect::new(TOGGLE_X, y + 2, 14, 14);
+            d.rectangle(box_rect, border, white);
+            if visible {
+                const CHECK: [&str; 6] = [
+                    "......#", ".....##", "#...##.", "##.##..", ".###...", "..#....",
+                ];
+                for (row, line) in CHECK.iter().enumerate() {
+                    for (col, ch) in line.chars().enumerate() {
+                        if ch == '#' {
+                            d.fill_rect(
+                                bevel::Rect::new(
+                                    box_rect.x + 3 + col as i32,
+                                    box_rect.y + 4 + row as i32,
+                                    1,
+                                    1,
+                                ),
+                                check,
+                            );
+                        }
+                    }
+                }
+            }
+            d.text(
+                bevel::Point::new(NAME_X, y + 2),
+                label,
+                if active { white } else { text },
+            );
+        }
+    });
 }
 
 fn entry_visible_from_view(entry: &LayerEntry, view: &crate::map_doc::MapViewState) -> bool {
@@ -313,23 +363,27 @@ pub fn set_visible(doc: &mut MapDocument, schema: Option<&Schema>, layer: &Layer
     }
 }
 
-/// Synchronises the eye and active-row buttons with the document state.
+/// Synchronises the visibility checkboxes and active-row highlight with the document state.
 pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
     let Some(list) = &doc.layers_ui else {
         return;
     };
-    for row in &list.rows {
-        let visible = is_visible(doc, &row.id);
-        if ui[row.eye].is_checked() != visible {
-            ui[row.eye].set_checked(visible);
+    {
+        let mut state = list.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.rows.len() != list.rows.len() {
+            return;
         }
-        ui[row.eye].set_image(Some(eye_icon(visible)));
-        let active = row.id == doc.edit.active_layer;
-        if ui[row.name].is_checked() != active {
-            ui[row.name].set_checked(active);
-            ui[row.name].set_image(active.then(active_icon));
+        for (index, row) in list.rows.iter().enumerate() {
+            let visible = is_visible(doc, &row.id);
+            if let Some(slot) = state.visible.get_mut(index) {
+                *slot = visible;
+            }
+        }
+        if state.active.as_ref() != Some(&doc.edit.active_layer) {
+            state.active = Some(doc.edit.active_layer.clone());
         }
     }
+    draw_canvas(ui, list);
 }
 
 /// Syncs visibility keys after the entity-layer definitions are known.

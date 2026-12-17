@@ -12,9 +12,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use bevel::{
-    Align, Bevel, Button, Color, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
-    MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Size, StatusBar, StatusPanel,
-    TimerId, Ui, Viewport,
+    Align, Bevel, Button, Color, DockHost, DockPanel, Drawing, DropDownPanel, Handle,
+    Key as BevelKey, KeyEvent, Label, MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow,
+    Point, Rect, Size, StatusBar, StatusPanel, TimerId, Ui, Viewport,
 };
 use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
@@ -40,7 +40,7 @@ use eostudio_render::{
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
 use crate::documents::DocKey;
-use crate::map_edit::{self, layers, palette, tools};
+use crate::map_edit::{self, layers, tools};
 use crate::msg::{CoordPickerMsg, MapMsg, Msg};
 use eostudio::thumbs::ThumbService;
 
@@ -58,6 +58,9 @@ pub const FAST_PAN_MULTIPLIER: i32 = 4;
 /// lines for one physical notch, so one notch scrolls 48 px).
 #[allow(dead_code)]
 pub const WHEEL_PAN_PX: i32 = 16;
+/// Status-bar hint shown while the Select tool is active.
+pub const SELECT_HINT: &str =
+    "Drag to select an area; right-click for Copy / Cut / Paste / Delete; Esc to deselect";
 
 /// App-wide map view toggles. These are shared by every open map document
 /// (opening or navigating to a map keeps the current toggles) and persisted
@@ -76,8 +79,6 @@ pub struct MapViewState {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
-    /// Minimap overview dock toggle.
-    pub show_minimap: bool,
 }
 
 impl Default for MapViewState {
@@ -90,7 +91,6 @@ impl Default for MapViewState {
             show_npcs: true,
             show_items: true,
             animate: true,
-            show_minimap: false,
         }
     }
 }
@@ -189,11 +189,10 @@ pub struct MapDocument {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
-    /// Whether the minimap overview dock is shown.
-    pub show_minimap: bool,
     pub back_button: Handle<Button<Msg>>,
     pub forward_button: Handle<Button<Msg>>,
-    pub minimap_button: Handle<Button<Msg>>,
+    /// Toolbar brush shape drop-down (editable maps only).
+    pub shape_button: Option<Handle<DropDownPanel<Msg>>>,
     pub clipboard_scope_button: Option<Handle<Button<Msg>>>,
     pub clock: Clock,
     /// Tile highlighted after following a warp.
@@ -218,8 +217,6 @@ pub struct MapDocument {
     pub edit: map_edit::EditState,
     /// Layer-list widget handles (map documents only).
     pub layers_ui: Option<layers::LayerListUi>,
-    /// Right-hand Palette/Properties dock widgets (map documents only).
-    pub palette_ui: Option<palette::PaletteUi>,
     /// Toolbar tool buttons paired with their tools.
     pub tool_buttons: Vec<(tools::Tool, Handle<Button<Msg>>)>,
     /// Whether this view is an editable map document (not the modal picker).
@@ -372,6 +369,7 @@ impl MapDocument {
         self.center = center_tile_for_camera(self.camera, self.viewport_size, self.zoom);
     }
 
+    #[allow(dead_code)]
     fn reset_scene(&mut self) {
         self.last_build = None;
     }
@@ -1431,7 +1429,14 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
         }
     }
     layers::sync(ui, doc);
-    palette::sync_shape(ui, doc);
+    if let Some(shape_button) = doc.shape_button {
+        let caption = format!("Brush: {}", doc.edit.shape.summary());
+        if ui[shape_button].caption() != caption {
+            ui[shape_button].set_caption(caption);
+        }
+        let shape = doc.edit.shape.clone();
+        ui[shape_button].draw(|drawing| draw_shape_panel(drawing, &shape));
+    }
     if ui[doc.overlay_button].is_checked() != doc.show_editor_overlays {
         ui[doc.overlay_button].set_checked(doc.show_editor_overlays);
     }
@@ -1443,9 +1448,6 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
     if ui[doc.specs_button].is_checked() != doc.show_specs {
         ui[doc.specs_button].set_checked(doc.show_specs);
-    }
-    if ui[doc.minimap_button].is_checked() != doc.show_minimap {
-        ui[doc.minimap_button].set_checked(doc.show_minimap);
     }
     if let Some(button) = doc.clipboard_scope_button {
         let caption = doc.edit.clipboard_scope.label();
@@ -1496,9 +1498,13 @@ fn update_status(
         Some((x, y)) => format!("Tile ({x}, {y})"),
         None => "Tile: —".to_owned(),
     };
-    let specials = match doc.hover_tile {
-        Some(tile) => describe_tile(project, map, tile),
-        None => "—".to_owned(),
+    let specials = if doc.edit.tool == tools::Tool::Select {
+        SELECT_HINT.to_owned()
+    } else {
+        match doc.hover_tile {
+            Some(tile) => describe_tile(project, map, tile),
+            None => "—".to_owned(),
+        }
     };
     if doc.last_tile_status != tile_text {
         ui[doc.status].set_text(PANEL_TILE, tile_text.clone());
@@ -1746,6 +1752,81 @@ pub fn build_map_document_with_thumbs(
 /// Builds the shared map viewer (toolbar, status bar, viewport and specs
 /// legend) inside `content`. Shared by map documents and the modal coordinate
 /// picker; M7's map editor extends this same component.
+const SHAPE_PANEL_W: i32 = 168;
+const SHAPE_PANEL_H: i32 = 124;
+const SHAPE_PRESET_Y: i32 = 4;
+const SHAPE_PRESET_W: i32 = 36;
+const SHAPE_PRESET_H: i32 = 20;
+const SHAPE_PRESET_X: i32 = 6;
+const SHAPE_PRESET_STEP: i32 = 40;
+const SHAPE_GRID_X: i32 = 35;
+const SHAPE_GRID_Y: i32 = 30;
+const SHAPE_CELL_W: i32 = 18;
+const SHAPE_CELL_H: i32 = 16;
+const SHAPE_CELL_STEP_X: i32 = 20;
+const SHAPE_CELL_STEP_Y: i32 = 18;
+const SHAPE_PRESETS: [i32; 4] = [1, 2, 3, 5];
+
+fn draw_shape_panel(drawing: &mut Drawing, shape: &tools::BrushShape) {
+    let face = Color::rgb(0xf0f0f0);
+    let ink = Color::rgb(0x202020);
+    let border = Color::rgb(0x707070);
+    let blue = Color::rgb(0x2050a0);
+    let white = Color::rgb(0xffffff);
+    drawing.fill_rect(Rect::new(0, 0, SHAPE_PANEL_W, SHAPE_PANEL_H), face);
+    for (index, size) in SHAPE_PRESETS.into_iter().enumerate() {
+        let x = SHAPE_PRESET_X + index as i32 * SHAPE_PRESET_STEP;
+        let rect = Rect::new(x, SHAPE_PRESET_Y, SHAPE_PRESET_W, SHAPE_PRESET_H);
+        let selected = *shape == tools::BrushShape::preset(size);
+        drawing.rectangle(
+            rect,
+            if selected { blue } else { border },
+            if selected { blue } else { white },
+        );
+        let label = format!("{size}×{size}");
+        drawing.text(
+            Point::new(x + 8, SHAPE_PRESET_Y + 4),
+            label,
+            if selected { white } else { ink },
+        );
+    }
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let x = SHAPE_GRID_X + (dx + 2) * SHAPE_CELL_STEP_X;
+            let y = SHAPE_GRID_Y + (dy + 2) * SHAPE_CELL_STEP_Y;
+            let rect = Rect::new(x, y, SHAPE_CELL_W, SHAPE_CELL_H);
+            let on = shape.get(dx, dy);
+            drawing.rectangle(rect, border, if on { blue } else { white });
+        }
+    }
+}
+
+fn shape_edit_at(point: Point) -> Option<map_edit::MapEditMsg> {
+    if point.y >= SHAPE_PRESET_Y && point.y < SHAPE_PRESET_Y + SHAPE_PRESET_H {
+        for (index, size) in SHAPE_PRESETS.into_iter().enumerate() {
+            let x = SHAPE_PRESET_X + index as i32 * SHAPE_PRESET_STEP;
+            if point.x >= x && point.x < x + SHAPE_PRESET_W {
+                return Some(map_edit::MapEditMsg::SetShapePreset { size });
+            }
+        }
+    }
+    let gx = point.x - SHAPE_GRID_X;
+    let gy = point.y - SHAPE_GRID_Y;
+    if gx >= 0 && gy >= 0 {
+        let col = gx / SHAPE_CELL_STEP_X;
+        let row = gy / SHAPE_CELL_STEP_Y;
+        let in_cell =
+            gx % SHAPE_CELL_STEP_X < SHAPE_CELL_W && gy % SHAPE_CELL_STEP_Y < SHAPE_CELL_H;
+        if (0..5).contains(&col) && (0..5).contains(&row) && in_cell {
+            return Some(map_edit::MapEditMsg::ToggleShapeCell {
+                dx: col - 2,
+                dy: row - 2,
+            });
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_map_view_into(
     ui: &mut Ui<Msg>,
@@ -1785,7 +1866,7 @@ pub(crate) fn build_map_view_inner(
     view: &MapViewState,
     target: MapMessageTarget,
     editable: bool,
-    thumbs: Option<&ThumbService>,
+    _thumbs: Option<&ThumbService>,
 ) -> MapDocument {
     let map = project.map_documents.get(key);
     let schema = project.map_schema();
@@ -1798,154 +1879,45 @@ pub(crate) fn build_map_view_inner(
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Top)
-            .bounds(0, 0, 0, 52),
+            .bounds(0, 0, 0, 28),
     );
     let editing_doc_key = match &target {
         MapMessageTarget::Document(doc) => Some(doc.clone()),
         MapMessageTarget::Picker => None,
     };
 
-    let overlay_button = ui.add(
-        toolbar,
-        Button::new("Editor overlays")
-            .toggle(true)
-            .checked(true)
-            .hint("Show warp, sign, item and NPC spawn markers")
-            .bounds(6, 3, 92, 21)
-            .on_toggle({
-                let target = target.clone();
-                move |visible| target.toggle_overlays(visible)
-            }),
-    );
-    let animate_button = ui.add(
-        toolbar,
-        Button::new("Animate")
-            .toggle(true)
-            .checked(true)
-            .hint("Animate tiles and standing NPCs")
-            .bounds(102, 3, 62, 21)
-            .on_toggle({
-                let target = target.clone();
-                move |animate| target.toggle_animate(animate)
-            }),
-    );
-    let grid_button = ui.add(
-        toolbar,
-        Button::new("Grid")
-            .toggle(true)
-            .checked(false)
-            .hint("Show or hide the iso grid overlay")
-            .bounds(168, 3, 56, 21)
-            .on_toggle({
-                let target = target.clone();
-                move |visible| target.toggle_grid(visible)
-            }),
-    );
-    let specs_button = ui.add(
-        toolbar,
-        Button::new("Specs")
-            .toggle(true)
-            .checked(false)
-            .hint("Show or hide the tile-specs layer")
-            .bounds(228, 3, 54, 21)
-            .on_toggle({
-                let target = target.clone();
-                move |visible| target.toggle_specs(visible)
-            }),
-    );
-    let zoom_out_button = ui.add(
-        toolbar,
-        Button::new("-")
-            .hint("Zoom out (Ctrl+-)")
-            .bounds(290, 3, 24, 21)
-            .on_click({
-                let target = target.clone();
-                target.zoom_out()
-            }),
-    );
-    let zoom_label = ui.add(
-        toolbar,
-        Label::new("100%")
-            .show_accel_char(false)
-            .hint("Current zoom level")
-            .bounds(318, 7, 44, 14),
-    );
-    let zoom_in_button = ui.add(
-        toolbar,
-        Button::new("+")
-            .hint("Zoom in (Ctrl+=)")
-            .bounds(366, 3, 24, 21)
-            .on_click({
-                let target = target.clone();
-                target.zoom_in()
-            }),
-    );
-    let zoom_reset_button = ui.add(
-        toolbar,
-        Button::new("1:1")
-            .hint("Actual size, 100% (Ctrl+0)")
-            .bounds(394, 3, 48, 21)
-            .on_click({
-                let target = target.clone();
-                target.zoom_actual()
-            }),
-    );
-    let back_button = ui.add(
-        toolbar,
-        Button::new("Back")
-            .enabled(false)
-            .hint("Back in map history (Alt+Left)")
-            .bounds(448, 3, 48, 21)
-            .on_click(map_edit_button(
-                editing_doc_key.as_ref(),
-                map_edit::MapEditMsg::NavigateBack,
-            )),
-    );
-    let forward_button = ui.add(
-        toolbar,
-        Button::new("Fwd")
-            .enabled(false)
-            .hint("Forward in map history (Alt+Right)")
-            .bounds(500, 3, 44, 21)
-            .on_click(map_edit_button(
-                editing_doc_key.as_ref(),
-                map_edit::MapEditMsg::NavigateForward,
-            )),
-    );
-    let minimap_button = ui.add(
-        toolbar,
-        Button::new("Minimap")
-            .toggle(true)
-            .checked(view.show_minimap)
-            .hint("Show or hide the minimap overview")
-            .bounds(548, 3, 66, 21)
-            .on_toggle({
-                let doc_key = editing_doc_key.clone();
-                move |visible| {
-                    map_edit_button(
-                        doc_key.as_ref(),
-                        map_edit::MapEditMsg::SetShowMinimap { visible },
-                    )
-                }
-            }),
-    );
-
     let mut edit_state = map_edit::EditState::new(schema);
     if let Some(project_map_schema) = schema {
         edit_state.ensure_defaults(project, project_map_schema);
     }
+
+    let left_panel = ui.add(
+        toolbar,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Left)
+            .bounds(0, 0, 278, 28),
+    );
+    let right_panel = ui.add(
+        toolbar,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Right)
+            .bounds(0, 0, 318, 28),
+    );
+
     let mut tool_buttons = Vec::new();
-    let mut tool_x = 6;
     if editable {
+        let mut tool_x = 4;
         for tool in tools::Tool::ALL {
-            let width = ((tool.caption().chars().count() as i32) * 7 + 22).clamp(60, 132);
             let button = ui.add(
-                toolbar,
-                Button::new(tool.caption())
+                left_panel,
+                Button::new("")
+                    .image(tool.icon())
                     .toggle(true)
                     .checked(edit_state.tool == tool)
                     .hint(tool.hint())
-                    .bounds(tool_x, 28, width, 21)
+                    .bounds(tool_x, 3, 22, 22)
                     .on_toggle({
                         let doc_key = editing_doc_key.clone();
                         move |_| match &doc_key {
@@ -1958,19 +1930,45 @@ pub(crate) fn build_map_view_inner(
                     }),
             );
             tool_buttons.push((tool, button));
-            tool_x += width + 4;
+            tool_x += 24;
         }
     }
+
+    let shape_button = if editable {
+        editing_doc_key.as_ref().map(|doc_key| {
+            let doc = doc_key.clone();
+            let shape = edit_state.shape.clone();
+            let mut panel = DropDownPanel::new(format!("Brush: {}", shape.summary()))
+                .panel_size(SHAPE_PANEL_W + 8, SHAPE_PANEL_H + 8)
+                .hint("Brush shape and quick presets")
+                .bounds(126, 3, 82, 22)
+                .on_click(move |point| {
+                    let Some(edit) = shape_edit_at(point) else {
+                        return Msg::Help(crate::msg::HelpMsg::MessageBoxClosed);
+                    };
+                    Msg::Map(MapMsg::Edit {
+                        doc: doc.clone(),
+                        edit,
+                    })
+                });
+            let shape = shape.clone();
+            panel.draw(|drawing| draw_shape_panel(drawing, &shape));
+            ui.add(left_panel, panel)
+        })
+    } else {
+        None
+    };
+
     let clipboard_scope_button = if editable {
         editing_doc_key.as_ref().map(|doc_key| {
             let doc_key = doc_key.clone();
             ui.add(
-                toolbar,
+                left_panel,
                 Button::new(edit_state.clipboard_scope.label())
                     .toggle(true)
                     .checked(edit_state.clipboard_scope.all_visible())
                     .hint("Copy, cut and delete all visible layers or only the active layer")
-                    .bounds(tool_x, 28, 92, 21)
+                    .bounds(212, 3, 62, 22)
                     .on_toggle(move |all| {
                         let scope = if all {
                             map_edit::clipboard::ClipboardScope::AllVisible
@@ -1987,23 +1985,124 @@ pub(crate) fn build_map_view_inner(
     } else {
         None
     };
+
+    let back_button = ui.add(
+        right_panel,
+        Button::new("<")
+            .enabled(false)
+            .hint("Back in map history (Alt+Left)")
+            .bounds(4, 3, 18, 22)
+            .on_click(map_edit_button(
+                editing_doc_key.as_ref(),
+                map_edit::MapEditMsg::NavigateBack,
+            )),
+    );
+    let forward_button = ui.add(
+        right_panel,
+        Button::new(">")
+            .enabled(false)
+            .hint("Forward in map history (Alt+Right)")
+            .bounds(24, 3, 18, 22)
+            .on_click(map_edit_button(
+                editing_doc_key.as_ref(),
+                map_edit::MapEditMsg::NavigateForward,
+            )),
+    );
+    let grid_button = ui.add(
+        right_panel,
+        Button::new("Grid")
+            .toggle(true)
+            .checked(false)
+            .hint("Show or hide the iso grid overlay")
+            .bounds(46, 3, 32, 22)
+            .on_toggle({
+                let target = target.clone();
+                move |visible| target.toggle_grid(visible)
+            }),
+    );
+    let specs_button = ui.add(
+        right_panel,
+        Button::new("Specs")
+            .toggle(true)
+            .checked(false)
+            .hint("Show or hide the tile-specs layer")
+            .bounds(80, 3, 34, 22)
+            .on_toggle({
+                let target = target.clone();
+                move |visible| target.toggle_specs(visible)
+            }),
+    );
+    let animate_button = ui.add(
+        right_panel,
+        Button::new("Animate")
+            .toggle(true)
+            .checked(true)
+            .hint("Animate tiles and standing NPCs")
+            .bounds(116, 3, 46, 22)
+            .on_toggle({
+                let target = target.clone();
+                move |animate| target.toggle_animate(animate)
+            }),
+    );
+    let overlay_button = ui.add(
+        right_panel,
+        Button::new("Overlays")
+            .toggle(true)
+            .checked(true)
+            .hint("Editor overlays: show warp, sign, item and NPC spawn markers")
+            .bounds(164, 3, 48, 22)
+            .on_toggle({
+                let target = target.clone();
+                move |visible| target.toggle_overlays(visible)
+            }),
+    );
+    let zoom_out_button = ui.add(
+        right_panel,
+        Button::new("-")
+            .hint("Zoom out (Ctrl+-)")
+            .bounds(216, 3, 18, 22)
+            .on_click({
+                let target = target.clone();
+                target.zoom_out()
+            }),
+    );
+    let zoom_label = ui.add(
+        right_panel,
+        Label::new("100%")
+            .show_accel_char(false)
+            .hint("Current zoom level")
+            .bounds(236, 7, 30, 14),
+    );
+    let zoom_in_button = ui.add(
+        right_panel,
+        Button::new("+")
+            .hint("Zoom in (Ctrl+=)")
+            .bounds(268, 3, 18, 22)
+            .on_click({
+                let target = target.clone();
+                target.zoom_in()
+            }),
+    );
+    let zoom_reset_button = ui.add(
+        right_panel,
+        Button::new("1:1")
+            .hint("Actual size, 100% (Ctrl+0)")
+            .bounds(288, 3, 26, 22)
+            .on_click({
+                let target = target.clone();
+                target.zoom_actual()
+            }),
+    );
     let status = ui.add(
         content,
         StatusBar::new()
             .size_grip(false)
             .align(Align::Bottom)
             .bounds(0, 0, 0, 20)
-            .panel(StatusPanel::new("Tile: —").width(160))
+            .panel(StatusPanel::new("Tile: —").width(120))
             .panel(StatusPanel::new("—").spring()),
     );
 
-    let palette_ui = if editable {
-        editing_doc_key
-            .as_ref()
-            .map(|doc_key| palette::build(ui, content, doc_key, &edit_state))
-    } else {
-        None
-    };
     let layer_entries = schema.map(layers::layer_entries).unwrap_or_default();
     let layers_ui = if editable {
         editing_doc_key.as_ref().map(|doc_key| {
@@ -2171,10 +2270,9 @@ pub(crate) fn build_map_view_inner(
         show_npcs: view.show_npcs,
         show_items: view.show_items,
         animate: view.animate,
-        show_minimap: view.show_minimap,
         back_button,
         forward_button,
-        minimap_button,
+        shape_button,
         clipboard_scope_button,
         clock: Clock::default(),
         highlight,
@@ -2193,7 +2291,6 @@ pub(crate) fn build_map_view_inner(
         layer_entries,
         edit: edit_state,
         layers_ui,
-        palette_ui,
         tool_buttons,
         editable,
     };
@@ -2207,10 +2304,6 @@ pub(crate) fn build_map_view_inner(
         prefetch_map_bitmaps(source, map, schema);
         rebuild_scene(ui, &mut document, map, project, source);
         update_status(ui, &mut document, project, map);
-    }
-    if editable && let Some(open_schema) = schema {
-        palette::refresh(ui, &mut document, project, source, thumbs, true);
-        let _ = open_schema;
     }
     layers::sync(ui, &document);
     sync_controls(ui, &document);
@@ -2227,7 +2320,6 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         show_npcs: doc.show_npcs,
         show_items: doc.show_items,
         animate: doc.animate,
-        show_minimap: doc.show_minimap,
     }
 }
 
@@ -2251,7 +2343,6 @@ pub fn apply_view_state(
     doc.show_npcs = view.show_npcs;
     doc.show_items = view.show_items;
     doc.animate = view.animate;
-    doc.show_minimap = view.show_minimap;
     if let Some(schema) = project.map_schema() {
         layers::sync_from_flags(doc, schema);
     }
@@ -2329,22 +2420,6 @@ pub(crate) fn refresh_overlay(
     rebuild_scene(ui, doc, map, project, source);
 }
 
-/// Centres the view on `tile` without the warp highlight (minimap navigation).
-pub fn center_view(
-    ui: &mut Ui<Msg>,
-    doc: &mut MapDocument,
-    map: &CoreMapDocument,
-    project: &Project,
-    source: &AppBitmapSource,
-    tile: (i32, i32),
-) {
-    doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
-    doc.center = tile;
-    doc.reset_scene();
-    rebuild_scene(ui, doc, map, project, source);
-    update_hover(ui, doc, map, project, source);
-}
-
 /// Refreshes the map editor after an editing-state or palette change.
 pub fn refresh_edit_state(
     ui: &mut Ui<Msg>,
@@ -2352,11 +2427,10 @@ pub fn refresh_edit_state(
     map: &CoreMapDocument,
     project: &Project,
     source: &AppBitmapSource,
-    thumbs: Option<&ThumbService>,
-    force_palette: bool,
+    _thumbs: Option<&ThumbService>,
+    _force_palette: bool,
 ) {
     doc.last_build = None;
-    palette::refresh(ui, doc, project, source, thumbs, force_palette);
     sync_controls(ui, doc);
     rebuild_scene(ui, doc, map, project, source);
     update_hover(ui, doc, map, project, source);
@@ -2404,7 +2478,6 @@ pub fn handle_frame(
     }
     doc.clock.advance_elapsed(since);
     rebuild_scene(ui, doc, map, project, source);
-    palette::update_animation(ui, doc, source);
 }
 
 pub fn set_layer_visible(
@@ -2483,21 +2556,6 @@ pub fn set_specs(
         if let Some(schema) = project.map_schema() {
             layers::sync_from_flags(doc, schema);
         }
-        sync_controls(ui, doc);
-        rebuild_scene(ui, doc, map, project, source);
-    }
-}
-
-pub fn set_minimap(
-    ui: &mut Ui<Msg>,
-    doc: &mut MapDocument,
-    map: &CoreMapDocument,
-    project: &Project,
-    source: &AppBitmapSource,
-    visible: bool,
-) {
-    if doc.show_minimap != visible {
-        doc.show_minimap = visible;
         sync_controls(ui, doc);
         rebuild_scene(ui, doc, map, project, source);
     }
@@ -2755,6 +2813,7 @@ pub fn handle_key(
                 doc.last_build = None;
                 sync_controls(ui, doc);
                 rebuild_scene(ui, doc, map, project, source);
+                update_status(ui, doc, project, map);
             }
         }
         // Arrow keys deliberately do nothing (M7 D29).
