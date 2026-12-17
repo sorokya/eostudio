@@ -1793,3 +1793,330 @@ fn m49_j_preset_game_ranges_show_narrowed_label_and_problem_warning() {
     drop(h);
     set_startup_path_for_test(None);
 }
+
+// ---------------------------------------------------------------------------
+// M4.9 L: out-of-range values display as stored and stay editable
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
+    let temp = TempDir::new("m49-l-out-of-range");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::create_dir_all(&project_dir).expect("project dir");
+
+    let npc_key = Key::new("range_keeper").expect("key");
+    let item_key = Key::new("drop_item").expect("key");
+    {
+        let root = project_dir.to_string_lossy().into_owned();
+        let mut project = Project::from_preset("0.3.x", "M49 L Ranges", "0.3.x").expect("preset");
+        {
+            let schema = project.schema("items").expect("items").clone();
+            let mut item = eostudio_core::project::blank_record(&schema);
+            item.insert("name".into(), Value::Str("Drop Item".into()));
+            item.insert("graphic_id".into(), Value::Int(1));
+            item.insert("type".into(), Value::Enum("Weapon".into()));
+            project.insert_record("items", item_key.clone(), item);
+        }
+        {
+            let schema = project.schema("npcs").expect("npcs").clone();
+            let mut npc = eostudio_core::project::blank_record(&schema);
+            npc.insert("name".into(), Value::Str("Range Keeper".into()));
+            npc.insert("graphic_id".into(), Value::Int(1));
+            npc.insert("type".into(), Value::Enum("Aggressive".into()));
+            npc.insert("hp".into(), Value::Int(10));
+            npc.insert("level".into(), Value::Int(1));
+            project.insert_record("npcs", npc_key.clone(), npc);
+        }
+        {
+            let drops_schema = project.schema("drops").expect("drops").clone();
+            let mut drops_record = eostudio_core::project::blank_record(&drops_schema);
+            drops_record.insert("npc_id".into(), Value::Ref(RefValue::Key(npc_key.clone())));
+            let drop_field = drops_schema.field("drops").expect("drops field");
+            let FieldType::List {
+                item: drop_item, ..
+            } = &drop_field.ty
+            else {
+                panic!("drops is a list");
+            };
+            let mut row = match edit::default_value_for_type(&drops_schema, drop_item) {
+                Value::Struct(record) => record,
+                other => panic!("drop row struct: {other:?}"),
+            };
+            row.insert(
+                "item_id".into(),
+                Value::Ref(RefValue::Key(item_key.clone())),
+            );
+            row.insert("min_amount".into(), Value::Int(1));
+            row.insert("max_amount".into(), Value::Int(1));
+            // 64005 fits the short encoding (0..=64008) but is outside the
+            // game range 0..=64000.
+            row.insert("rate".into(), Value::Int(64005));
+            drops_record.insert("drops".into(), Value::List(vec![Value::Struct(row)]));
+            project.set_attached("drops", &npc_key, vec![drops_record]);
+        }
+        {
+            let talk_schema = project.schema("talk").expect("talk").clone();
+            let mut talk = eostudio_core::project::blank_record(&talk_schema);
+            talk.insert("npc_id".into(), Value::Ref(RefValue::Key(npc_key.clone())));
+            // 150 fits the char encoding (0..=252) but is outside the game
+            // range 0..=100.
+            talk.insert("rate".into(), Value::Int(150));
+            let mut message = Record::new();
+            message.insert("message".into(), Value::Str("Hello".into()));
+            talk.insert("messages".into(), Value::List(vec![Value::Struct(message)]));
+            project.set_attached("talk", &npc_key, vec![talk]);
+        }
+        project.save(&NativeFs, &root).expect("save project");
+    }
+    let npc_file = project_dir.join(format!("npcs/{npc_key}.toml"));
+    let untouched_toml = fs::read(&npc_file).expect("read NPC record TOML");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1600, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1600, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let target = RecordRef::new("npcs", npc_key.clone());
+    let value = |h: &Harness<App>, path: &str| {
+        edit::value_at(
+            &h.app().open.as_ref().expect("open project").project,
+            &target,
+            &FieldPath::new(path),
+        )
+        .unwrap_or_else(|error| panic!("value at {path}: {error}"))
+    };
+    let find_warning_row = |h: &Harness<App>, table: &str, index: usize, suffix: &str| {
+        h.app()
+            .problem_state
+            .view
+            .iter()
+            .position(|row| {
+                row.problem.code == "value-out-of-range"
+                    && matches!(
+                        &row.problem.location,
+                        Location::Attached {
+                            table: problem_table,
+                            index: problem_index,
+                            path,
+                            ..
+                        } if problem_table == table
+                            && *problem_index == index
+                            && path.as_str().ends_with(suffix)
+                    )
+            })
+            .unwrap_or_else(|| panic!("value-out-of-range warning for {table}[{index}].{suffix}"))
+    };
+    let _ = find_warning_row(&h, "talk", 0, "rate");
+
+    // Talk rate 150 displays as stored, unclamped, with the char encoding
+    // capacity as its spin range and the game range still in the label.
+    let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+    select_doc_tab(&mut h, &doc, "Talk");
+    let _ = h.render();
+    let rate_path = FieldPath::new("talk[0].rate");
+    let rate_spin = {
+        let editor = w2_editor(&h, &doc);
+        let FieldBinding::IntSpin { widget } = editor.fields.get(&rate_path).unwrap_or_else(|| {
+            panic!(
+                "talk rate binding: {:?}",
+                editor.fields.keys().collect::<Vec<_>>()
+            )
+        }) else {
+            panic!("talk rate is a spin edit");
+        };
+        let rate_range = editor
+            .range_label(&rate_path)
+            .expect("talk rate range label");
+        assert_eq!(h.ui()[rate_range].caption(), "0\u{2013}100");
+        assert_eq!(h.ui()[rate_range].hint_text(), "Range 0\u{2013}100");
+        *widget
+    };
+    assert_eq!(h.ui()[rate_spin].get_value(), 150);
+    assert_eq!((h.ui()[rate_spin].min(), h.ui()[rate_spin].max()), (0, 252));
+    let talk_tooltip = "150 is outside the usual range 0\u{2013}100. The game may not handle it.";
+    assert_eq!(h.ui()[rate_spin].hint_text(), talk_tooltip);
+
+    // Drop rate 64005 in the Drops grid displays as stored and is marked in
+    // the error colour like a broken reference cell, with the warning tooltip.
+    select_doc_tab(&mut h, &doc, "Drops");
+    let _ = h.render();
+    let (drops_grid, rate_col) = {
+        let editor = w2_editor(&h, &doc);
+        let drops = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid");
+        let rate_col = drops
+            .columns
+            .iter()
+            .position(|column| {
+                column
+                    .field
+                    .as_ref()
+                    .is_some_and(|field| field.name == "rate")
+            })
+            .expect("drops rate column");
+        (drops.grid, rate_col)
+    };
+    assert_eq!(h.ui()[drops_grid].cell(0, rate_col), "64005");
+    assert_eq!(
+        h.ui()[drops_grid].cell_color(0, rate_col),
+        Some(TextColor::Role(ColorRole::ErrorText)),
+        "out-of-range grid cell is marked"
+    );
+    assert_eq!(
+        h.ui()[drops_grid].hint_text(),
+        "64005 is outside the usual range 0\u{2013}64000. The game may not handle it."
+    );
+
+    // Screenshot of the marked talk rate field with its warning tooltip shown.
+    select_doc_tab(&mut h, &doc, "Talk");
+    w2_scroll_top(&mut h, &doc);
+    let _ = h.render();
+    let rect = h.widget_rect(rate_spin).expect("talk rate spin visible");
+    h.pointer_move(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    h.run_timers_after(Duration::from_millis(700));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "warning tooltip is shown");
+    assert_eq!(h.ui().tooltip_text(), Some(talk_tooltip));
+    save_app_screenshot(&mut h, "m49-l-out-of-range-tooltip.png");
+    h.pointer_leave();
+    let _ = h.render();
+
+    // Opening, rendering and tabbing through leaves the stored value intact
+    // and saving an untouched record keeps its TOML byte-identical.
+    h.focus_widget(rate_spin);
+    h.press_key(InputKey::Tab, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(value(&h, "talk[0].rate"), Value::Int(150));
+    assert_eq!(value(&h, "drops[0].drops[0].rate"), Value::Int(64005));
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let _ = h.render();
+    assert_eq!(
+        fs::read(&npc_file).expect("read saved NPC record TOML"),
+        untouched_toml,
+        "untouched out-of-range record TOML is unchanged"
+    );
+    assert_eq!(
+        value(&h, "talk[0].rate"),
+        Value::Int(150),
+        "opening and saving did not rewrite the talk rate"
+    );
+    assert_eq!(
+        value(&h, "drops[0].drops[0].rate"),
+        Value::Int(64005),
+        "opening and saving did not rewrite the drop rate"
+    );
+
+    // Clicking the Problems row opens the record, switches to the field's tab
+    // and focuses the out-of-range widget.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    let talk_row = find_warning_row(&h, "talk", 0, "rate");
+    h.send(Msg::Problems(ProblemsMsg::Activate(talk_row)));
+    let _ = h.render();
+    let _ = h.render();
+    let editor = w2_editor(&h, &doc);
+    assert_eq!(editor.active_tab_caption(), "Talk");
+    let FieldBinding::IntSpin {
+        widget: focused_spin,
+    } = editor
+        .fields
+        .get(&rate_path)
+        .expect("talk rate binding after Problems navigation")
+    else {
+        panic!("talk rate is a spin edit");
+    };
+    let focused_spin = *focused_spin;
+    assert!(
+        h.has_focus(focused_spin),
+        "Problems click focuses the out-of-range field"
+    );
+    assert_eq!(h.ui()[focused_spin].get_value(), 150);
+
+    // Spinning from the out-of-range value moves one step from the stored value.
+    h.press_key(InputKey::Up, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(value(&h, "talk[0].rate"), Value::Int(151));
+    assert_eq!(h.ui()[focused_spin].get_value(), 151);
+    assert_eq!(
+        h.ui()[focused_spin].hint_text(),
+        "151 is outside the usual range 0\u{2013}100. The game may not handle it."
+    );
+
+    // Typing an out-of-range value is accepted, marks the field and updates
+    // the warning in the Problems dock.
+    h.focus_widget(focused_spin);
+    h.press_key(InputKey::End, Modifiers::NONE);
+    for _ in 0..3 {
+        h.press_key(InputKey::Backspace, Modifiers::NONE);
+    }
+    h.type_text("180");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(value(&h, "talk[0].rate"), Value::Int(180));
+    assert_eq!(h.ui()[focused_spin].get_value(), 180);
+    assert_eq!(
+        h.ui()[focused_spin].hint_text(),
+        "180 is outside the usual range 0\u{2013}100. The game may not handle it."
+    );
+    h.run_timers_after(Duration::from_millis(320));
+    let edited_row = find_warning_row(&h, "talk", 0, "rate");
+    let message = &h.app().problem_state.view[edited_row].problem.message;
+    assert!(
+        message.contains("180") && message.contains("0..=100"),
+        "out-of-range warning updates after typing: {message}"
+    );
+
+    // Typing beyond the encoding capacity in a grid cell is rejected as before
+    // and the stored value is kept.
+    select_doc_tab(&mut h, &doc, "Drops");
+    let _ = h.render();
+    let (drops_grid, rate_col) = {
+        let editor = w2_editor(&h, &doc);
+        let drops = editor
+            .grids
+            .get(&FieldPath::new("drops[0].drops"))
+            .expect("drops grid");
+        let rate_col = drops
+            .columns
+            .iter()
+            .position(|column| {
+                column
+                    .field
+                    .as_ref()
+                    .is_some_and(|field| field.name == "rate")
+            })
+            .expect("drops rate column");
+        (drops.grid, rate_col)
+    };
+    h.ui()[drops_grid].select(Some((0, rate_col)));
+    h.focus_widget(drops_grid);
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    h.type_text("64009");
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        value(&h, "drops[0].drops[0].rate"),
+        Value::Int(64005),
+        "beyond-capacity value is rejected"
+    );
+    assert_eq!(h.ui()[drops_grid].cell(0, rate_col), "64005");
+
+    drop(h);
+    set_startup_path_for_test(None);
+}

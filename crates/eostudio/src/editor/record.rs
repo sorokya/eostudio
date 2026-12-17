@@ -1267,6 +1267,52 @@ fn field_range_label(field: &Field) -> Option<String> {
     }
 }
 
+/// The encoding capacity of an integer field in the schema's layouts, falling
+/// back to the field's declared range when no layout encodes it.
+fn field_storage_capacity(schema: Option<&Schema>, path: &FieldPath, field: &Field) -> (i64, i64) {
+    match &field.ty {
+        FieldType::Int { min, max } => schema
+            .and_then(|schema| schema.int_storage_capacity(path.as_str()))
+            .unwrap_or((*min, *max)),
+        _ => (0, 0),
+    }
+}
+
+/// Plain-word warning shown when an integer value fits the encoding but lies
+/// outside the game range declared by the schema.
+fn out_of_range_warning(field: &Field, value: Option<&Value>) -> Option<String> {
+    let Some(Value::Int(number)) = value else {
+        return None;
+    };
+    let FieldType::Int { min, max } = &field.ty else {
+        return None;
+    };
+    if *number >= *min && *number <= *max {
+        return None;
+    }
+    Some(format!(
+        "{number} is outside the usual range {min}\u{2013}{max}. The game may not handle it."
+    ))
+}
+
+/// Marks an out-of-range integer field's label (and its game-range label when
+/// shown) in the error colour, matching broken-reference text. The widget
+/// tooltip is set separately to the warning text.
+fn mark_scalar_range_warning(ui: &mut Ui<Msg>, cell: &ScalarCell, warning: Option<&str>) {
+    if !matches!(cell.field.ty, FieldType::Int { .. }) {
+        return;
+    }
+    let warn = warning.is_some();
+    ui[cell.label].set_text_color(warn.then_some(TextColor::Role(ColorRole::ErrorText)));
+    if let Some(range) = cell.range {
+        ui[range].set_text_color(Some(if warn {
+            TextColor::Role(ColorRole::ErrorText)
+        } else {
+            TextColor::Role(ColorRole::GrayText)
+        }));
+    }
+}
+
 fn field_has_checkbox_widget(field: &Field) -> bool {
     field.hints.widget.as_deref() == Some("checkbox")
 }
@@ -1932,16 +1978,20 @@ fn build_scalar_cell_with_path(
         ..ScalarVariants::default()
     };
 
-    // Numeric text/spin variant.
+    // Numeric text/spin variant. The spin range is the encoding capacity so a
+    // stored value outside the narrower game range stays visible and editable;
+    // the range label still shows the game range.
     if plain_int_possible {
-        let FieldType::Int { min, max } = &field.ty else {
-            unreachable!();
-        };
-        if *min >= i64::from(i32::MIN) && *max <= i64::from(i32::MAX) {
-            let (min_i32, max_i32) = (*min as i32, *max as i32);
+        let (capacity_min, capacity_max) = field_storage_capacity(schema, &path, field);
+        let fits_i32 = capacity_min >= i64::from(i32::MIN)
+            && capacity_max <= i64::from(i32::MAX)
+            && number >= i64::from(i32::MIN)
+            && number <= i64::from(i32::MAX);
+        if fits_i32 {
+            let (min_i32, max_i32) = (capacity_min as i32, capacity_max as i32);
             let widget = SpinEdit::new()
                 .range(min_i32, max_i32)
-                .value(number.clamp(*min, *max) as i32)
+                .value(number as i32)
                 .hint(help.clone())
                 .on_change({
                     let doc = doc_key.clone();
@@ -5826,7 +5876,10 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         let gfx_visible =
             cell.picker.is_some() && active_is_numeric && (!gfx_is_doll || has_paperdoll);
 
-        set_scalar_variants_hint(ui, &cell.variants, &help);
+        let value = edit::value_at(project, &editor.target, &cell.path).ok();
+        let warning = out_of_range_warning(field, value.as_ref());
+        set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
+        mark_scalar_range_warning(ui, cell, warning.as_deref());
         ui[cell.label].set_caption(format!("{label}:"));
         ui[cell.label].set_hint(help.clone());
         ui[cell.label].set_enabled(applies);
@@ -6057,7 +6110,10 @@ fn refresh_master_detail_presentation(
                 &active,
                 Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. })
             );
-            set_scalar_variants_hint(ui, &cell.variants, &help);
+            let value = edit::value_at(project, &target, &cell.path).ok();
+            let warning = out_of_range_warning(field, value.as_ref());
+            set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
+            mark_scalar_range_warning(ui, cell, warning.as_deref());
             ui[cell.label].set_caption(compact);
             ui[cell.label].set_hint(help.clone());
             ui[cell.label].set_enabled(applies);
@@ -6748,11 +6804,12 @@ fn refresh_binding(
 ) {
     match binding {
         FieldBinding::IntSpin { widget } => {
-            if let Ok(Value::Int(number)) = edit::value_at(project, target, path) {
-                let min = i64::from(ui[*widget].min());
-                let max = i64::from(ui[*widget].max());
-                let clamped = number.clamp(min, max) as i32;
-                ui[*widget].set_value(clamped);
+            if let Ok(Value::Int(number)) = edit::value_at(project, target, path)
+                && let Ok(number) = i32::try_from(number)
+            {
+                // The spin range is the encoding capacity, so a valid stored
+                // value is always shown exactly as stored.
+                ui[*widget].set_value(number);
             }
         }
         FieldBinding::IntEdit { widget } => {
@@ -6907,6 +6964,7 @@ pub(crate) fn refresh_grid(
         if row == usize::MAX {
             ui[parent.label].set_caption(format!("{} of (no row selected)", parent.list_label));
             ui[grid.grid].set_cells(Vec::<Vec<String>>::new());
+            ui[grid.grid].set_hint("");
             *grid.cell_icons.borrow_mut() = Vec::new();
             return;
         }
@@ -6927,11 +6985,13 @@ pub(crate) fn refresh_grid(
     let mut icons: Vec<Vec<Option<ThumbKey>>> = Vec::with_capacity(rows.len());
     let mut images: Vec<Vec<Option<bevel::Image>>> = Vec::with_capacity(rows.len());
     let mut errors: Vec<Vec<bool>> = Vec::with_capacity(rows.len());
+    let mut warnings: Vec<Vec<Option<String>>> = Vec::with_capacity(rows.len());
     for row in &rows {
         let mut row_text = Vec::with_capacity(grid.columns.len());
         let mut row_icons = Vec::with_capacity(grid.columns.len());
         let mut row_images = Vec::with_capacity(grid.columns.len());
         let mut row_errors = Vec::with_capacity(grid.columns.len());
+        let mut row_warnings = Vec::with_capacity(grid.columns.len());
         if grid.fixed_len.is_some() && row_is_empty(&grid.item_fields, row) {
             for index in 0..grid.columns.len() {
                 row_text.push(if index == 0 {
@@ -6942,11 +7002,13 @@ pub(crate) fn refresh_grid(
                 row_icons.push(None);
                 row_images.push(None);
                 row_errors.push(false);
+                row_warnings.push(None);
             }
             cells.push(row_text);
             icons.push(row_icons);
             images.push(row_images);
             errors.push(row_errors);
+            warnings.push(row_warnings);
             continue;
         }
         for column in &grid.columns {
@@ -6954,6 +7016,7 @@ pub(crate) fn refresh_grid(
             let mut icon_key = None;
             let mut image = None;
             let mut error = false;
+            let mut warning = None;
             if let Some(computed) = &column.computed {
                 match computed {
                     ComputedColumn::DropRatePercent { field } => {
@@ -7006,6 +7069,10 @@ pub(crate) fn refresh_grid(
                     error = cell.error;
                 } else {
                     text = format_grid_value(project, &column.ty, false, None, value, schema);
+                    if let Some(message) = out_of_range_warning(field, value) {
+                        warning = Some(message);
+                        error = true;
+                    }
                 }
             } else if column.reference {
                 let cell = grid_ref_cell(project, column.ref_table.as_deref(), Some(row), thumbs);
@@ -7022,11 +7089,13 @@ pub(crate) fn refresh_grid(
             row_icons.push(icon_key);
             row_images.push(image);
             row_errors.push(error);
+            row_warnings.push(warning);
         }
         cells.push(row_text);
         icons.push(row_icons);
         images.push(row_images);
         errors.push(row_errors);
+        warnings.push(row_warnings);
     }
     // Size columns to fit the header caption and the widest cell (with a
     // reasonable cap); narrower grids get a horizontal scroll bar instead of
@@ -7082,6 +7151,26 @@ pub(crate) fn refresh_grid(
         }
     }
     *grid.cell_icons.borrow_mut() = icons;
+    let selected = ui[grid.grid]
+        .caret()
+        .or_else(|| ui[grid.grid].selection().map(|((row, col), _)| (row, col)));
+    let hint = selected
+        .and_then(|(row, col)| {
+            warnings
+                .get(row)
+                .and_then(|row| row.get(col))
+                .and_then(|warning| warning.clone())
+        })
+        .or_else(|| {
+            warnings
+                .iter()
+                .flatten()
+                .find_map(|warning| warning.clone())
+        })
+        .unwrap_or_default();
+    if ui[grid.grid].hint_text() != hint {
+        ui[grid.grid].set_hint(hint);
+    }
 
     if let Some(summary) = grid.summary
         && let Some(rate_field) = drop_rate_field(&grid.item_fields)
