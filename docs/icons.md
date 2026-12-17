@@ -6,14 +6,16 @@ The application icon set lives in
 (`#1e1e2a`, not pure black), a top-left highlight, bottom-right shadow pixels and a few fixed
 accent colours (folder yellow, floppy blue, error red, warning yellow, map green, etc.).
 There is no copied or third-party art. The disabled variant is generated from the same art the
-Windows 2000 way (`icons::disabled_image` and bevel's widget disabled drawing): every opaque
-non-white pixel is embossed in the grey shadow colour with a highlight copy one pixel down and
-right. `Icon::ALL` is both the image-list order and the source for the contact sheet.
+Windows 2000 way (`icons::disabled_image` and bevel's widget disabled drawing): the art is
+reduced to three grey tones that keep outlines and inner lines, with a white highlight copy one
+pixel down and right; pure white drops out so the detail stays recognisable. `Icon::ALL` is both the image-list order and the source for the contact sheet.
 
-Refinement pass: each icon is drawn inside a ~14×14 box with a 1 px transparent margin,
+Refinement passes: each icon is drawn inside a ~14×14 box with a 1 px transparent margin,
 the same navy outline, a top-left highlight and bottom-right shadow. Delete is a bold red X,
 Error/Info/Warning/Help are classic status discs/triangle, Options is a grey gear, Undo/Redo are
-curved blue arrows, Fill is a tipped bucket pouring paint, and Layers/Git/table icons use the
+curved blue arrows, Build is a straight-handled hammer, Find is a plain magnifier, NPCs is a goat,
+Spells is a magic wand, Quests is a rolled scroll, Shops is a striped-awning stall with a gold
+coin, Inns is a bed, Skill Masters is a mortarboard cap, and Layers/Git/table icons use the
 metaphors listed below.
 
 ## Shared image list and indexes
@@ -35,7 +37,7 @@ metaphors listed below.
 | Undo / Redo | Main toolbar, Edit menu, dynamic captions | Primitive arrows | Undo, Redo |
 | Cut / Copy / Paste / Delete | Edit menu, tile context menu; `Icon::Delete` is a red X | Missing (text only) | Cut, Copy, Paste, Delete |
 | Select None | Edit menu | Missing | Select marquee |
-| Find / Find Next / Find Previous | Edit menu | Missing (find panel itself used table icons) | Binoculars |
+| Find / Find Next / Find Previous | Edit menu | Missing (find panel itself used table icons) | Plain magnifier (empty lens) |
 | Build | Build menu items | Missing | Hammer |
 | Import / Export | Project menu submenus | Missing | Folder + arrow in/out |
 | Git actions | Git menu (Commit, Pull, Push, Fetch, Switch Branch, New Branch, History, Initialize) | Missing | GitCommit (page + green check), GitPull (down arrow into box), GitPush (up arrow over box), GitFetch (down arrow + dashed box), GitSwitch (two curved arrows), GitBranch (branching line with nodes), GitHistory (clock), GitInit (folder + star) |
@@ -57,7 +59,7 @@ metaphors listed below.
 | Specs | Main toolbar toggle, modal picker toggle, View menu | Text `Specs` button | Tile diamond with gold centre |
 | Animate | Main toolbar toggle, modal picker toggle | Text `Animate` button | Film frame with play triangle |
 | Overlays | Main toolbar toggle, modal picker toggle | Text `Overlays` button | Stacked translucent diamond tiles |
-| Zoom In / Zoom Out / 1:1 | Main toolbar, modal picker, View menu | Text `-`, `+`, `1:1` | Magnifier +, magnifier −, magnifier with `1` |
+| Zoom In / Zoom Out / 1:1 | Main toolbar, modal picker, View menu | Text `-`, `+`, `1:1` | Magnifier with bold `+`, bold `−`, bold `1` |
 | Back / Forward | Main toolbar; modal picker history buttons | Text `<` and `>` | Green arrows |
 | Clipboard scope | Removed: copy/cut/delete/paste always act on visible layers | Text `All layers` / `Active layer` toggle on the map row | Removed |
 
@@ -73,16 +75,16 @@ All generic table/tree icons are mapped by `table_icons::table_icon`:
 | Section/table | Before (`table_icons.rs`) | After |
 |---|---|---|
 | Items | Sword | Items |
-| NPCs | Person | NPCs |
-| Spells | Star/sparkle | Spells |
+| NPCs | Person | NPCs (side-view goat) |
+| Spells | Star/sparkle | Spells (magic wand, white tip, star) |
 | Classes | Card/list | Shield with sword |
-| Shops | Shop front | Shops |
-| Inns | House | Inns |
-| Skill Masters | Medal/document | SkillMasters |
+| Shops | Shop front | Shops (market stall, striped awning, gold coin) |
+| Inns | House | Inns (bed: headboard, pillow, blanket) |
+| Skill Masters | Medal/document | SkillMasters (mortarboard cap with tassel) |
 | Drops | Drop record glyph | Drops (sack) |
 | Talk | Speech bubble | Talk |
 | Maps | Green map | Maps (folded map with path) |
-| Quests | Quest page | Quests (scroll + !) |
+| Quests | Quest page | Quests (rolled parchment scroll, text lines, red seal) |
 | Graphics (`graphics`/`gfx`) | Picture frame | Graphics |
 | Client Strings (`strings`) | **Missing** (used generic default) | Page with `Aa` and lines |
 | Help Pages (`help`) | **Missing** (used generic default) | Book with `?` |
@@ -119,6 +121,6 @@ Entity List, palette stamp lists, reference fields, record editors, pickers and 
 `crates/eostudio/src/icons.rs` unit tests check every grid is 16×16, uses only the shared
 palette, is distinct and has a distinct non-empty disabled variant. The app test
 `fb2_icons_contact_sheet` renders every icon at 1× and 4×, normal and disabled, with names to
-`/tmp/claude-1000/s/063824200243/scratchpad/fb2-icons-sheet.png`. Toolbar review shots are
+`/tmp/claude-1000/s/063824200243/scratchpad/fb3-icons-sheet.png`. Toolbar review shots are
 `fb2-icons-toolbar-map.png` and `fb2-icons2-toolbar.png` (map tab active), and
 `fb2-icons-toolbar-record.png` (record tab active).

@@ -5,8 +5,8 @@
 //! palette ([`palette`]): dark navy outlines (not pure black), a top-left
 //! highlight and bottom-right shadow pixels, and a few fixed accent colours.
 //! Nothing is copied from another product. Disabled images are generated from
-//! the same art the Win2000 way: the opaque non-white mask is embossed in the
-//! button shadow colour with a highlight copy one pixel down and right.
+//! the same art the Win2000 way: the art is reduced to three greys that keep
+//! outlines and inner lines, with a white highlight copy one pixel down and right.
 
 use std::sync::OnceLock;
 
@@ -522,30 +522,30 @@ const ICON_DELETE: [&str; 16] = [
 
 const ICON_FIND: [&str; 16] = [
     "................",
-    "................",
-    "...##......##...",
-    "..#cc#....#cc#..",
-    ".#cBBc#..#cBBc#.",
-    ".#cBBc####cBBc#.",
-    ".#BccB#BB#BccB#.",
-    ".#B##B#bb#B##B#.",
-    ".#B##B####B##B#.",
-    ".#BccB#..#BccB#.",
-    ".#bBBb#..#bBBb#.",
-    ".#bBBb#..#bBBb#.",
-    "..#bb#....#bb#..",
-    "...##......##...",
-    "................",
+    "....#####.......",
+    "...#CCCCC#......",
+    "..#CWWCCCC#.....",
+    ".#CCWCCCCCC#....",
+    ".#CCCCCCCCC#....",
+    ".#CCCCCCCCc#....",
+    ".#CCCCCCCcc#....",
+    ".#CCCCCCccc#....",
+    "..#CCCCccBB#....",
+    "...#CCcccBBB#...",
+    "....######BBb#..",
+    "..........#bbb#.",
+    "...........#bb#.",
+    "............##..",
     "................",
 ];
 
 const ICON_BUILD: [&str; 16] = [
     "................",
-    ".......######...",
-    "......#llllll#..",
-    ".....#lggggggd#.",
-    ".....#lddddddd#.",
-    "......###Nn###..",
+    ".....#########..",
+    "....#lllllllll#.",
+    "....#lgggggggd#.",
+    "....#ddddddddd#.",
+    ".....####Nn###..",
     ".......#Tn#.....",
     "......#Tn#......",
     ".....#Tn#.......",
@@ -1000,11 +1000,11 @@ const ICON_ZOOM_IN: [&str; 16] = [
     "....#####.......",
     "...#CCCCC#......",
     "..#CWWCCCC#.....",
-    ".#CCWCBCCCC#....",
-    ".#CCCCBCCCC#....",
+    ".#CCWCBBCCC#....",
+    ".#CCCCBBCCC#....",
     ".#CCBBBBBCc#....",
-    ".#CCCCBCCcc#....",
-    ".#CCCCBCccc#....",
+    ".#CCBBBBBcc#....",
+    ".#CCCCBBccc#....",
     "..#CCCCccBB#....",
     "...#CCcccBBB#...",
     "....######BBb#..",
@@ -1021,8 +1021,8 @@ const ICON_ZOOM_OUT: [&str; 16] = [
     "..#CWWCCCC#.....",
     ".#CCWCCCCCC#....",
     ".#CCCCCCCCC#....",
-    ".#CCBBBBBCc#....",
-    ".#CCCCCCCcc#....",
+    ".#CBBBBBBBc#....",
+    ".#CBBBBBBBc#....",
     ".#CCCCCCccc#....",
     "..#CCCCccBB#....",
     "...#CCcccBBB#...",
@@ -1038,11 +1038,11 @@ const ICON_ZOOM_ACTUAL: [&str; 16] = [
     "....#####.......",
     "...#CCCCC#......",
     "..#CWWCCCC#.....",
-    ".#CCWCBCCCC#....",
-    ".#CCCBBCCCC#....",
-    ".#CCCCBCCCc#....",
-    ".#CCCCBCCcc#....",
-    ".#CCCBBBccc#....",
+    ".#CCWCBBCCC#....",
+    ".#CCCBBBCCC#....",
+    ".#CCCCBBCCc#....",
+    ".#CCCCBBCcc#....",
+    ".#CCCBBBBcc#....",
     "..#CCCCccBB#....",
     "...#CCcccBBB#...",
     "....######BBb#..",
@@ -1206,39 +1206,39 @@ const ICON_ITEMS: [&str; 16] = [
 
 const ICON_NPCS: [&str; 16] = [
     "................",
-    ".....######.....",
-    "....#FFFFFF#....",
-    "...#FFwwwwFF#...",
-    "...#FFw##wFF#...",
-    "...#FFw##wFF#...",
-    "...#FFFFFFFF#...",
-    "....#FFffFF#....",
-    ".....##ff##.....",
-    "....##BBBB##....",
-    "...#BBccccBB#...",
-    "..#BBcBBBBcBB#..",
-    "..#BB#BBBB#BB#..",
-    "...#B#....#B#...",
-    "....#......#....",
+    "....###.........",
+    "...#ATT##.......",
+    "...#TWWNN#......",
+    "...#WWW#N#..##..",
+    "..#WkWWF####WW#.",
+    ".#pWWWWFWWWWWl#.",
+    ".#lWWWWWWWWWWl#.",
+    ".#ll#WWWWWWWWl#.",
+    ".#g##WWWWWWWWl#.",
+    "..#ll#llllllll#.",
+    "..#WW#WW#WW#Wl#.",
+    "..#WW#WW#WW#Wl#.",
+    "..#dd#dd#dd#dd#.",
+    "...##.##.##.##..",
     "................",
 ];
 
 const ICON_SPELLS: [&str; 16] = [
     "................",
-    ".......##.......",
-    "......#LL#......",
-    ".....#LYYL#.....",
-    "..##..#YY#..##..",
-    ".#LL#.#YY#.#LL#.",
-    "..#LL#YYYY#LL#..",
-    "...#LYYYYYYL#...",
-    "...#LYYYYYYL#...",
-    "..#LL#YYYY#LL#..",
-    ".#LL#.#YY#.#LL#.",
-    "..##..#YY#..##..",
-    ".....#LYYL#.....",
-    "......#LL#......",
-    ".......##.......",
+    "...........#....",
+    "..........#L#...",
+    ".........#LLY#..",
+    "........#LLWyy#.",
+    ".........#Yyy#..",
+    ".......##.#L#...",
+    "......#WW#.#....",
+    ".....#Tn#.......",
+    "....#Tn#........",
+    "...#Tn#.........",
+    "..#Tn#..........",
+    ".#Tn#...........",
+    "..##............",
+    "................",
     "................",
 ];
 
@@ -1263,58 +1263,58 @@ const ICON_CLASSES: [&str; 16] = [
 
 const ICON_SHOPS: [&str; 16] = [
     "................",
-    "....#######.....",
-    "...#RRRRRRR#....",
-    "..#RRWWRRWWRR#..",
-    ".#RRRWWRRWWRRR#.",
-    ".#RRRRRRRRRRRR#.",
-    ".#RRRRRRRRRRRR#.",
-    ".#TTTTTTTTTTTT#.",
-    ".#TWWWWWWWWWWT#.",
-    ".#TWllllllllWT#.",
-    ".#TWlgggggglWT#.",
-    ".#TWllllllllWT#.",
-    ".#TWlgggggglWT#.",
-    "..#TWWWWWWWWT#..",
-    "...##########...",
+    "..############..",
+    ".#ppWWppWWppWW#.",
+    ".#RRWWRRWWRRWW#.",
+    ".#rrwwrrwwrrww#.",
+    "..############..",
+    ".#Tf##LLY#A#Tf#.",
+    ".#Tf#LLYYy##Tf#.",
+    ".#Tf#LYyYy##Tf#.",
+    ".#Tf#YYYyy##Tf#.",
+    ".#Tf##Yyy#T#Tf#.",
+    "..############..",
+    ".#AAAAAAAATTTT#.",
+    ".#TTTTTTTTffff#.",
+    "..############..",
     "................",
 ];
 
 const ICON_INNS: [&str; 16] = [
     "................",
-    ".......##.......",
-    "......#RR#......",
-    ".....#RRRR#.....",
-    "....#RRppRR#....",
-    "...#RRRRRRRR#...",
-    "..#RRRRRRRRRR#..",
-    ".#RRRRRRRRRRRR#.",
-    ".#WWWWWWWWWWWW#.",
-    ".#WllllllllllW#.",
-    ".#Wl##llll##lW#.",
-    ".#Wl##llll##lW#.",
-    ".#Wl##llll##lW#.",
-    ".#WllllllllllW#.",
-    "..############..",
+    "................",
+    "..##............",
+    ".#Af#...........",
+    ".#Af#...........",
+    ".#Af###.........",
+    ".#A#WWW#....##..",
+    ".#A#WWW#####TT#.",
+    ".#A#ww#ppppp#T#.",
+    ".#A####RRRrr#T#.",
+    ".#A#ww#RRRrr#T#.",
+    ".#Af###RRRrr#T#.",
+    ".#Tf#..#####TT#.",
+    ".#Tf#......#TT#.",
+    "..##........##..",
     "................",
 ];
 
 const ICON_SKILL_MASTERS: [&str; 16] = [
     "................",
-    "....########....",
-    "...#YYYYYYYY#...",
-    "..#YYLLLLLLYY#..",
-    "..#YYL####LYY#..",
-    "..#YYL#BB#LYY#..",
-    "..#YYL####LYY#..",
-    "..#YYLLLLLLYY#..",
-    "..#YYYYYYYYYY#..",
-    "...#YYYYYYYY#...",
-    "....##YYYY##....",
-    ".....#RRRR#.....",
-    "....#RRRRRR#....",
-    ".....##RR##.....",
-    ".......##.......",
+    "......####......",
+    "....##cccB##....",
+    "..##ccBBBBBB##..",
+    ".#ccBBBLYyBBBB#.",
+    "..##bbBYBByb##..",
+    "....##bbbb#y....",
+    "...#BB####BBy...",
+    "....#BBBBBB#y...",
+    "....#bbbbbb###..",
+    ".....######LYY#.",
+    "..........#YyY#.",
+    "..........#YYy#.",
+    "...........###..",
+    "................",
     "................",
 ];
 
@@ -1377,20 +1377,20 @@ const ICON_MAPS: [&str; 16] = [
 
 const ICON_QUESTS: [&str; 16] = [
     "................",
-    "....########....",
-    "...#AAAAAAAA#...",
-    "..#TTTTTTTTTT#..",
-    "...#WWWWWWWW#...",
-    "...#WWWRRWWW#...",
-    "...#WWWRRWWW#...",
-    "...#WWWRRWWW#...",
-    "...#WWWRRWWW#...",
-    "...#WWWWWWWW#...",
-    "...#WWWRRWWW#...",
-    "...#wwwRRwww#...",
-    "..#TTTTTTTTTT#..",
-    "...#ffffffff#...",
-    "....########....",
+    "..############..",
+    ".#LfAAAAAAAAAA#.",
+    ".#NATTTTTTTfNf#.",
+    "..############..",
+    "...#AWWWWWWA#...",
+    "...#ANNNNNWA#...",
+    "...#AWWWWWWA#...",
+    "...#ANNNNNNA#...",
+    "...#AWWWWRRA#...",
+    "...#AffffRpA#...",
+    "..############..",
+    ".#fATTTTTTTTAN#.",
+    ".#fNfffffffNfN#.",
+    "..############..",
     "................",
 ];
 
@@ -1609,30 +1609,41 @@ fn render(icon: Icon) -> Image {
 fn render_disabled(icon: Icon) -> Image {
     let rows = ART[icon.index()];
     let mut mask = [[false; 16]; 16];
+    let mut pixels = vec![[0u8; 4]; 16 * 16];
+    let dark = [112, 112, 120, 255];
+    let mid = [158, 158, 164, 255];
+    let light = [196, 196, 192, 255];
     for (y, row) in rows.iter().enumerate() {
         for (x, ch) in row.bytes().enumerate() {
             let pixel = palette(ch);
-            // The Win2000 disabled mask keeps every opaque pixel that is not pure white.
-            if pixel[3] >= 0x80 && pixel[..3] != [0xff, 0xff, 0xff] {
-                mask[y][x] = true;
+            if pixel[3] < 0x80 {
+                continue;
             }
+            let luma =
+                (299 * u32::from(pixel[0]) + 587 * u32::from(pixel[1]) + 114 * u32::from(pixel[2]))
+                    / 1000;
+            // Pure white drops out like the Win2000 button background; every
+            // other pixel keeps its tone in three greys so outlines and inner
+            // lines stay readable in the embossed disabled icon.
+            if luma > 252 {
+                continue;
+            }
+            mask[y][x] = true;
+            pixels[y * 16 + x] = if luma < 70 {
+                dark
+            } else if luma < 135 {
+                mid
+            } else {
+                light
+            };
         }
     }
-    let mut pixels = vec![[0u8; 4]; 16 * 16];
     let highlight = [0xff, 0xff, 0xff, 0xff];
-    let shadow = [0x80, 0x80, 0x80, 0xff];
-    // bevel paints the highlight copy first, then the shadow on top.
+    // bevel paints the highlight copy first, then the grey pixels on top.
     for y in 0..16 {
         for x in 0..16 {
-            if mask[y][x] && y + 1 < 16 && x + 1 < 16 {
+            if mask[y][x] && y + 1 < 16 && x + 1 < 16 && !mask[y + 1][x + 1] {
                 pixels[(y + 1) * 16 + (x + 1)] = highlight;
-            }
-        }
-    }
-    for y in 0..16 {
-        for x in 0..16 {
-            if mask[y][x] {
-                pixels[y * 16 + x] = shadow;
             }
         }
     }

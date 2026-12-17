@@ -78,7 +78,7 @@ fn fb2_icons_contact_sheet() {
     let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(dir).expect("create scratchpad directory");
     image
-        .save_png(&dir.join("fb2-icons-sheet.png"))
+        .save_png(&dir.join("fb3-icons-sheet.png"))
         .expect("write the icon contact sheet");
 }
 
