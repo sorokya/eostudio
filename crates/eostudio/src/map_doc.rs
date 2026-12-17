@@ -37,7 +37,7 @@ use eostudio_render::{
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
 use crate::documents::DocKey;
-use crate::msg::{MapMsg, Msg};
+use crate::msg::{CoordPickerMsg, MapMsg, Msg};
 
 /// Zoom levels offered by the map view (percent).
 pub const ZOOM_LEVELS: [u16; 6] = [25, 50, 100, 200, 300, 400];
@@ -1242,6 +1242,138 @@ fn update_hover(
     update_status(ui, doc, project, map);
 }
 
+/// Where a map viewer's widget messages are routed: to an open map
+/// document, or to the modal coordinate picker.
+#[derive(Debug, Clone)]
+pub(crate) enum MapMessageTarget {
+    Document(DocKey),
+    Picker,
+}
+
+impl MapMessageTarget {
+    fn mouse(&self, event: MouseEvent) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::Mouse {
+                doc: doc.clone(),
+                event,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::Mouse { event }),
+        }
+    }
+
+    fn key(&self, event: KeyEvent) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::Key {
+                doc: doc.clone(),
+                event,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::Key { event }),
+        }
+    }
+
+    fn resize(&self, size: Size) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::Resize {
+                doc: doc.clone(),
+                size,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::Resize { size }),
+        }
+    }
+
+    fn frame(&self, since: Duration) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::Frame {
+                doc: doc.clone(),
+                since,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::Frame { since }),
+        }
+    }
+
+    fn toggle_layer(&self, group: LayerGroup, visible: bool) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ToggleLayer {
+                doc: doc.clone(),
+                group,
+                visible,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ToggleLayer { group, visible }),
+        }
+    }
+
+    fn toggle_overlays(&self, visible: bool) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ToggleOverlays {
+                doc: doc.clone(),
+                visible,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ToggleOverlays { visible }),
+        }
+    }
+
+    fn toggle_animate(&self, animate: bool) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ToggleAnimate {
+                doc: doc.clone(),
+                animate,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ToggleAnimate { animate }),
+        }
+    }
+
+    fn toggle_grid(&self, visible: bool) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ToggleGrid {
+                doc: doc.clone(),
+                visible,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ToggleGrid { visible }),
+        }
+    }
+
+    fn toggle_specs(&self, visible: bool) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ToggleSpecs {
+                doc: doc.clone(),
+                visible,
+            }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ToggleSpecs { visible }),
+        }
+    }
+
+    fn zoom_out(&self) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ZoomOut { doc: doc.clone() }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ZoomOut),
+        }
+    }
+
+    fn zoom_in(&self) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ZoomIn { doc: doc.clone() }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ZoomIn),
+        }
+    }
+
+    fn zoom_actual(&self) -> Msg {
+        match self {
+            Self::Document(doc) => Msg::Map(MapMsg::ZoomActual { doc: doc.clone() }),
+            Self::Picker => Msg::CoordPicker(CoordPickerMsg::ZoomActual),
+        }
+    }
+
+    fn highlight_expired(&self, token: u64) -> Option<Msg> {
+        match self {
+            Self::Document(doc) => Some(Msg::Map(MapMsg::HighlightExpired {
+                doc: doc.clone(),
+                token,
+            })),
+            Self::Picker => None,
+        }
+    }
+}
+
 /// Builds the map document widgets inside `dock`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_map_document(
@@ -1264,6 +1396,36 @@ pub fn build_map_document(
     let content = Panel::new().bevel_outer(Bevel::None);
     let (panel, content) =
         ui.dock_document(dock, DockPanel::new(name.as_str()).id(panel_id), content);
+    let document = build_map_view_into(
+        ui,
+        content,
+        key,
+        project,
+        source,
+        initial_center,
+        highlight,
+        view,
+        MapMessageTarget::Document(doc_key),
+    );
+    (panel, document)
+}
+
+/// Builds the shared map viewer (toolbar, status bar, viewport and specs
+/// legend) inside `content`. Shared by map documents and the modal coordinate
+/// picker; M7's map editor extends this same component.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_map_view_into(
+    ui: &mut Ui<Msg>,
+    content: Handle<Panel>,
+    key: &Key,
+    project: &Project,
+    source: &AppBitmapSource,
+    initial_center: Option<(i32, i32)>,
+    highlight: Option<(i32, i32)>,
+    view: &MapViewState,
+    target: MapMessageTarget,
+) -> MapDocument {
+    let map = project.maps.get(key);
     let toolbar = ui.add(
         content,
         Panel::new()
@@ -1284,14 +1446,8 @@ pub fn build_map_document(
                 .hint(format!("Show or hide {}", group.caption()))
                 .bounds(x, 3, width, 21)
                 .on_toggle({
-                    let doc = doc_key.clone();
-                    move |visible| {
-                        Msg::Map(MapMsg::ToggleLayer {
-                            doc: doc.clone(),
-                            group,
-                            visible,
-                        })
-                    }
+                    let target = target.clone();
+                    move |visible| target.toggle_layer(group, visible)
                 }),
         );
         layer_buttons_vec.push(button);
@@ -1309,13 +1465,8 @@ pub fn build_map_document(
             .hint("Show warp, sign, chest and NPC spawn markers")
             .bounds(6, 26, 92, 21)
             .on_toggle({
-                let doc = doc_key.clone();
-                move |visible| {
-                    Msg::Map(MapMsg::ToggleOverlays {
-                        doc: doc.clone(),
-                        visible,
-                    })
-                }
+                let target = target.clone();
+                move |visible| target.toggle_overlays(visible)
             }),
     );
     let animate_button = ui.add(
@@ -1326,13 +1477,8 @@ pub fn build_map_document(
             .hint("Animate tiles and standing NPCs")
             .bounds(102, 26, 62, 21)
             .on_toggle({
-                let doc = doc_key.clone();
-                move |animate| {
-                    Msg::Map(MapMsg::ToggleAnimate {
-                        doc: doc.clone(),
-                        animate,
-                    })
-                }
+                let target = target.clone();
+                move |animate| target.toggle_animate(animate)
             }),
     );
     let grid_button = ui.add(
@@ -1343,13 +1489,8 @@ pub fn build_map_document(
             .hint("Show or hide the iso grid overlay")
             .bounds(168, 26, 56, 21)
             .on_toggle({
-                let doc = doc_key.clone();
-                move |visible| {
-                    Msg::Map(MapMsg::ToggleGrid {
-                        doc: doc.clone(),
-                        visible,
-                    })
-                }
+                let target = target.clone();
+                move |visible| target.toggle_grid(visible)
             }),
     );
     let specs_button = ui.add(
@@ -1360,13 +1501,8 @@ pub fn build_map_document(
             .hint("Show or hide the tile-specs layer")
             .bounds(228, 26, 54, 21)
             .on_toggle({
-                let doc = doc_key.clone();
-                move |visible| {
-                    Msg::Map(MapMsg::ToggleSpecs {
-                        doc: doc.clone(),
-                        visible,
-                    })
-                }
+                let target = target.clone();
+                move |visible| target.toggle_specs(visible)
             }),
     );
     let zoom_out_button = ui.add(
@@ -1374,9 +1510,10 @@ pub fn build_map_document(
         Button::new("-")
             .hint("Zoom out (Ctrl+-)")
             .bounds(288, 26, 24, 21)
-            .on_click(Msg::Map(MapMsg::ZoomOut {
-                doc: doc_key.clone(),
-            })),
+            .on_click({
+                let target = target.clone();
+                target.zoom_out()
+            }),
     );
     let zoom_label = ui.add(
         toolbar,
@@ -1390,18 +1527,20 @@ pub fn build_map_document(
         Button::new("+")
             .hint("Zoom in (Ctrl+=)")
             .bounds(364, 26, 24, 21)
-            .on_click(Msg::Map(MapMsg::ZoomIn {
-                doc: doc_key.clone(),
-            })),
+            .on_click({
+                let target = target.clone();
+                target.zoom_in()
+            }),
     );
     let zoom_reset_button = ui.add(
         toolbar,
         Button::new("1:1")
             .hint("Actual size, 100% (Ctrl+0)")
             .bounds(392, 26, 48, 21)
-            .on_click(Msg::Map(MapMsg::ZoomActual {
-                doc: doc_key.clone(),
-            })),
+            .on_click({
+                let target = target.clone();
+                target.zoom_actual()
+            }),
     );
 
     let status = ui.add(
@@ -1474,16 +1613,11 @@ pub fn build_map_document(
             .animate(true)
             .hint("Map view")
             .on_mouse({
-                let doc = doc_key.clone();
-                move |event| {
-                    Some(Msg::Map(MapMsg::Mouse {
-                        doc: doc.clone(),
-                        event,
-                    }))
-                }
+                let target = target.clone();
+                move |event| Some(target.mouse(event))
             })
             .on_key({
-                let doc = doc_key.clone();
+                let target = target.clone();
                 move |event| {
                     let handled = matches!(
                         event.key,
@@ -1495,31 +1629,16 @@ pub fn build_map_document(
                             | BevelKey::F(12)
                             | BevelKey::Char('+' | '=' | '-' | '0')
                     );
-                    handled.then(|| {
-                        Msg::Map(MapMsg::Key {
-                            doc: doc.clone(),
-                            event: event.clone(),
-                        })
-                    })
+                    handled.then(|| target.key(event.clone()))
                 }
             })
             .on_resize({
-                let doc = doc_key.clone();
-                move |size| {
-                    Msg::Map(MapMsg::Resize {
-                        doc: doc.clone(),
-                        size,
-                    })
-                }
+                let target = target.clone();
+                move |size| target.resize(size)
             })
             .on_frame({
-                let doc = doc_key.clone();
-                move |since| {
-                    Msg::Map(MapMsg::Frame {
-                        doc: doc.clone(),
-                        since,
-                    })
-                }
+                let target = target.clone();
+                move |since| target.frame(since)
             }),
     );
 
@@ -1572,14 +1691,8 @@ pub fn build_map_document(
         build_count: 0,
         last_build_ms: 0.0,
     };
-    if highlight_present {
-        document.highlight_timer = Some(ui.set_timer(
-            Duration::from_millis(1200),
-            Msg::Map(MapMsg::HighlightExpired {
-                doc: doc_key.clone(),
-                token: document.highlight_token,
-            }),
-        ));
+    if highlight_present && let Some(message) = target.highlight_expired(document.highlight_token) {
+        document.highlight_timer = Some(ui.set_timer(Duration::from_millis(1200), message));
     }
     if let Some(map) = map {
         prefetch_map_bitmaps(source, map);
@@ -1587,7 +1700,7 @@ pub fn build_map_document(
         update_status(ui, &mut document, project, map);
     }
     sync_controls(ui, &document);
-    (panel, document)
+    document
 }
 
 /// Captures a document's current view toggles.
@@ -1899,7 +2012,9 @@ pub fn handle_mouse(
             update_hover(ui, doc, map, project, source);
             return Some(doc.stack_hit_tile(map, project, source, point));
         }
-        MouseKind::Down(MouseButton::Left) | MouseKind::Down(MouseButton::Middle) => {
+        MouseKind::Down(MouseButton::Left)
+        | MouseKind::Down(MouseButton::Middle)
+        | MouseKind::Down(MouseButton::Right) => {
             doc.drag = Some(DragState {
                 start_pos: point,
                 start_camera: doc.camera,
@@ -1917,7 +2032,7 @@ pub fn handle_mouse(
         MouseKind::Move => {
             doc.last_pointer = Some(point);
             if let Some(drag) = doc.drag
-                && (event.buttons.left || event.buttons.middle)
+                && (event.buttons.left || event.buttons.middle || event.buttons.right)
             {
                 let dx = point.0.saturating_sub(drag.start_pos.0);
                 let dy = point.1.saturating_sub(drag.start_pos.1);
@@ -2036,6 +2151,28 @@ pub fn center_on(
         doc.last_pointer = None;
         set_highlight(ui, doc, Some(tile));
     }
+    rebuild_scene(ui, doc, map, project, source);
+    update_hover(ui, doc, map, project, source);
+}
+
+/// Centers the modal picker view on `tile` and sets its persistent
+/// highlight (no one-shot expiry timer).
+pub(crate) fn picker_center_on(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    tile: Option<(i32, i32)>,
+    highlight: Option<(i32, i32)>,
+) {
+    if let Some(tile) = tile {
+        doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
+        doc.center = tile;
+        doc.selected_tile = Some(tile);
+        doc.last_pointer = None;
+    }
+    doc.highlight = highlight;
     rebuild_scene(ui, doc, map, project, source);
     update_hover(ui, doc, map, project, source);
 }

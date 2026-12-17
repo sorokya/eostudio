@@ -1,6 +1,7 @@
 //! Schema-driven record editors.
 
 pub mod associations;
+pub mod coord_picker;
 pub mod gfx_picker;
 pub mod preview;
 pub mod record;

@@ -37,6 +37,7 @@ pub enum Msg {
     Command(CommandMsg),
     Ref(RefMsg),
     Map(MapMsg),
+    CoordPicker(CoordPickerMsg),
     Preview(PreviewMsg),
     Formula(FormulaMsg),
     Sim(SimMsg),
@@ -321,6 +322,57 @@ pub enum MapMsg {
         doc: DocKey,
         token: u64,
     },
+}
+
+/// Events from the modal map coordinate picker (D19).
+///
+/// The picker reuses the read-only map viewer in a modal form; its messages are
+/// doc-less because only one picker exists at a time.
+#[derive(Debug, Clone)]
+pub enum CoordPickerMsg {
+    Mouse {
+        event: MouseEvent,
+    },
+    Key {
+        event: KeyEvent,
+    },
+    Resize {
+        size: Size,
+    },
+    Frame {
+        since: Duration,
+    },
+    ToggleLayer {
+        group: LayerGroup,
+        visible: bool,
+    },
+    ToggleOverlays {
+        visible: bool,
+    },
+    ToggleAnimate {
+        animate: bool,
+    },
+    ToggleGrid {
+        visible: bool,
+    },
+    ToggleSpecs {
+        visible: bool,
+    },
+    ZoomIn,
+    ZoomOut,
+    ZoomActual,
+    #[allow(dead_code)] // available for scripted tests and callers
+    CenterOn {
+        tile: Option<(i32, i32)>,
+    },
+    /// The map selector link or drop button was clicked.
+    OpenMapList,
+    /// A row in the map selector list was picked.
+    MapPicked(usize),
+    /// The map selector list was dismissed.
+    MapListCancelled,
+    /// The modal form closed with OK or Cancel (Esc is Cancel).
+    Result(ModalResult),
 }
 
 /// Which animated record preview a frame message belongs to.
@@ -617,6 +669,27 @@ pub enum EditorMsg {
         map_path: FieldPath,
         x_path: FieldPath,
         y_path: FieldPath,
+        master_list: Option<FieldPath>,
+    },
+    /// Open the modal map coordinate picker for a coordinate triple.
+    PickOnMap {
+        doc: DocKey,
+        map_path: FieldPath,
+        x_path: FieldPath,
+        y_path: FieldPath,
+        master_list: Option<FieldPath>,
+        x_bounds: (i64, i64),
+        y_bounds: (i64, i64),
+        refresh_path: Option<FieldPath>,
+    },
+    /// A list grid cell was right-clicked; the app offers coordinate actions
+    /// when the row's struct carries a coordinate triple.
+    GridContext {
+        doc: DocKey,
+        path: FieldPath,
+        row: usize,
+        col: usize,
+        point: Point,
     },
     /// Open the generic fixed-reference-list modal for a master-detail row.
     OpenRefList {

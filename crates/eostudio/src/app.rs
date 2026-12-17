@@ -24,6 +24,7 @@ use crate::art;
 use crate::bitmap_source::AppBitmapSource;
 use crate::dialogs;
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
+use crate::editor::coord_picker::CoordPicker;
 use crate::editor::gfx_picker::{GfxDialog, GfxPicker};
 use crate::editor::preview;
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
@@ -134,6 +135,8 @@ pub struct App {
     pub(crate) new_map_dialog: Option<dialogs::NewMapDialog>,
     pub(crate) gfx_picker: Option<GfxPicker>,
     pub(crate) gfx_dialog: Option<GfxDialog>,
+    /// Open modal map coordinate picker (D19).
+    pub(crate) coord_picker: Option<CoordPicker>,
     pub(crate) rename_gfx_number: Option<u32>,
     pub(crate) rename_gfx_text: String,
     /// Last selected tab caption per record table for this session.
@@ -227,6 +230,7 @@ impl Application for App {
             new_map_dialog: None,
             gfx_picker: None,
             gfx_dialog: None,
+            coord_picker: None,
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
             remembered_tabs: BTreeMap::new(),
@@ -292,6 +296,7 @@ impl App {
             Msg::Find(message) => self.handle_find(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
+            Msg::CoordPicker(message) => self.handle_coord_picker_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
             Msg::Formula(message) => self.handle_formula_message(ui, message),
             Msg::Sim(message) => self.handle_sim_message(ui, message),
@@ -899,6 +904,9 @@ impl App {
     }
 
     fn close_project(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(picker) = self.coord_picker.take() {
+            ui.close(picker.form);
+        }
         if let Some(task) = self.load_task.take() {
             task.abort();
         }
@@ -1364,7 +1372,7 @@ impl App {
         }
     }
 
-    fn refresh_fields_for_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+    pub(crate) fn refresh_fields_for_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -2340,6 +2348,7 @@ impl App {
                 map_path,
                 x_path,
                 y_path,
+                master_list,
             } => {
                 let resolved = {
                     let Some(open) = self.open.as_ref() else {
@@ -2353,6 +2362,14 @@ impl App {
                     else {
                         return;
                     };
+                    let (map_path, x_path, y_path) =
+                        crate::editor::coord_picker::resolve_master_paths(
+                            editor,
+                            master_list.as_ref(),
+                            map_path,
+                            x_path,
+                            y_path,
+                        );
                     let map_value = edit::value_at(&open.project, &editor.target, &map_path).ok();
                     let key = match map_value {
                         Some(Value::Ref(RefValue::Key(key))) => Some(key),
@@ -2383,6 +2400,60 @@ impl App {
                     Some((key, x, y)) => self.open_map_at(ui, &key, Some((x, y))),
                     None => status::set_message(ui, self.status, "No map is set"),
                 }
+            }
+            EditorMsg::PickOnMap {
+                doc,
+                map_path,
+                x_path,
+                y_path,
+                master_list,
+                x_bounds,
+                y_bounds,
+                refresh_path,
+            } => {
+                self.open_coord_picker_for(
+                    ui,
+                    EditorMsg::PickOnMap {
+                        doc,
+                        map_path,
+                        x_path,
+                        y_path,
+                        master_list,
+                        x_bounds,
+                        y_bounds,
+                        refresh_path,
+                    },
+                );
+            }
+            EditorMsg::GridContext {
+                doc,
+                path,
+                row,
+                col,
+                point,
+            } => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(editor) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.editor.as_ref())
+                else {
+                    return;
+                };
+                crate::editor::coord_picker::show_grid_context_menu(
+                    ui,
+                    self.form,
+                    &open.project,
+                    editor,
+                    &doc,
+                    &path,
+                    row,
+                    col,
+                    point,
+                );
             }
             EditorMsg::OpenRefList {
                 doc,

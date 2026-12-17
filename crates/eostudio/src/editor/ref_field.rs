@@ -893,6 +893,20 @@ impl RecordPicker {
     }
 }
 
+/// Rows for a pure map picker (coordinate picker selector): maps only, no
+/// leading "(none)" row, icon + name, no raw ids.
+pub(crate) fn map_picker_rows(
+    project: &Project,
+    service: Option<&ThumbService>,
+) -> (Vec<PickerEntry>, Vec<PickRow>) {
+    let (mut entries, mut rows) = build_picker_rows(project, "maps", service, None, None, false);
+    if entries.first().is_some_and(|entry| entry.key.is_none()) {
+        entries.remove(0);
+        rows.remove(0);
+    }
+    (entries, rows)
+}
+
 fn build_picker_rows(
     project: &Project,
     table: &str,

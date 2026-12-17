@@ -1,0 +1,1076 @@
+//! Coordinate picker (DESIGN D19): the existing read-only map viewer in a
+//! modal form, plus schema-driven coordinate widgets for record editors.
+//!
+//! A coordinate triple is resolved from schema roles (`coord_map`, `coord_x`,
+//! `coord_y`, optional group), never from field names. The map field gets a
+//! "Pick on map…" button and the unified "Show on map" link. Picking opens the
+//! shared map viewer (`map_doc::build_map_view_into`) in a modal dialog; a
+//! tile click fills map + X + Y as one composite undoable edit.
+
+use bevel::{
+    Align, Anchors, Bevel, BorderStyle, Button, FormId, GroupBox, Handle, Label, LinkLabel, Menu,
+    MenuItem, ModalResult, Panel, PickList, Point, Ui,
+};
+use eostudio::thumbs::{ThumbService, table_icon};
+use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
+use eostudio_core::keys::Key;
+use eostudio_core::map::ProjectMap;
+use eostudio_core::project::Project;
+use eostudio_core::record::{Record, RefValue, Value};
+use eostudio_core::schema::{Field, FieldType, Role};
+
+use crate::app::App;
+use crate::bitmap_source::AppBitmapSource;
+use crate::documents::DocKey;
+use crate::editor::record::RecordEditor;
+use crate::editor::ref_field::{self, PickerEntry};
+use crate::map_doc::{self, MapDocument, MapMessageTarget, MapViewState};
+use crate::msg::{CoordPickerMsg, EditorMsg, Msg};
+use crate::shell::status;
+
+/// Width of the "Pick on map…" button in the record editor's trailing column.
+pub(crate) const COORD_BUTTON_WIDTH: i32 = 98;
+/// Row height for a coordinate field (button + link stacked beside the input).
+pub(crate) const COORD_ROW_HEIGHT: i32 = 44;
+
+/// A coordinate triple resolved for a schema field list and record.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FieldTriple<'a> {
+    pub group: Option<&'a str>,
+    pub map: &'a Field,
+    pub x: &'a Field,
+    pub y: &'a Field,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoordKind {
+    Map,
+    X,
+    Y,
+}
+
+fn role_matches(role: &Role, kind: CoordKind, group: Option<&str>) -> bool {
+    match (kind, role) {
+        (CoordKind::Map, Role::CoordMap(role_group)) => role_group.as_deref() == group,
+        (CoordKind::X, Role::CoordX(role_group)) => role_group.as_deref() == group,
+        (CoordKind::Y, Role::CoordY(role_group)) => role_group.as_deref() == group,
+        _ => false,
+    }
+}
+
+/// Mirrors `Schema::coord_triples` for any field list (top-level schema fields
+/// or the fields of a struct list row). Roles come from the matching case when
+/// it sets them, otherwise from the field's base roles.
+pub(crate) fn triples_for_fields<'a>(fields: &'a [Field], record: &Record) -> Vec<FieldTriple<'a>> {
+    let mut entries: Vec<(CoordKind, Option<&'a str>, &'a Field)> = Vec::new();
+    for field in fields {
+        for role in field.roles_for(record) {
+            match role {
+                Role::CoordMap(group) => entries.push((CoordKind::Map, group.as_deref(), field)),
+                Role::CoordX(group) => entries.push((CoordKind::X, group.as_deref(), field)),
+                Role::CoordY(group) => entries.push((CoordKind::Y, group.as_deref(), field)),
+                _ => {}
+            }
+        }
+    }
+    let mut triples = Vec::new();
+    for (kind, group, field) in &entries {
+        if *kind != CoordKind::Map {
+            continue;
+        }
+        let x = entries
+            .iter()
+            .find(|(candidate_kind, candidate_group, _)| {
+                *candidate_kind == CoordKind::X && *candidate_group == *group
+            })
+            .map(|(_, _, candidate)| *candidate);
+        let y = entries
+            .iter()
+            .find(|(candidate_kind, candidate_group, _)| {
+                *candidate_kind == CoordKind::Y && *candidate_group == *group
+            })
+            .map(|(_, _, candidate)| *candidate);
+        if let (Some(x), Some(y)) = (x, y) {
+            triples.push(FieldTriple {
+                group: *group,
+                map: field,
+                x,
+                y,
+            });
+        }
+    }
+    triples
+}
+
+/// Triples that some case or base role could activate for the field list. Used
+/// to build the coordinate widgets once so a case change (item type Teleport)
+/// can show or hide them dynamically.
+fn potential_triples_for_fields<'a>(fields: &'a [Field]) -> Vec<FieldTriple<'a>> {
+    let all_roles = |field: &'a Field| -> Vec<&'a Role> {
+        field
+            .roles
+            .iter()
+            .chain(
+                field
+                    .hints
+                    .cases
+                    .iter()
+                    .flat_map(|case| case.roles.iter().flatten()),
+            )
+            .collect()
+    };
+    let mut entries: Vec<(CoordKind, Option<&'a str>, &'a Field)> = Vec::new();
+    for field in fields {
+        for role in all_roles(field) {
+            match role {
+                Role::CoordMap(group) => entries.push((CoordKind::Map, group.as_deref(), field)),
+                Role::CoordX(group) => entries.push((CoordKind::X, group.as_deref(), field)),
+                Role::CoordY(group) => entries.push((CoordKind::Y, group.as_deref(), field)),
+                _ => {}
+            }
+        }
+    }
+    let mut triples = Vec::new();
+    for (kind, group, field) in &entries {
+        if *kind != CoordKind::Map {
+            continue;
+        }
+        let x = entries
+            .iter()
+            .find(|(candidate_kind, candidate_group, _)| {
+                *candidate_kind == CoordKind::X && *candidate_group == *group
+            })
+            .map(|(_, _, candidate)| *candidate);
+        let y = entries
+            .iter()
+            .find(|(candidate_kind, candidate_group, _)| {
+                *candidate_kind == CoordKind::Y && *candidate_group == *group
+            })
+            .map(|(_, _, candidate)| *candidate);
+        if let (Some(x), Some(y)) = (x, y) {
+            triples.push(FieldTriple {
+                group: *group,
+                map: field,
+                x,
+                y,
+            });
+        }
+    }
+    triples
+}
+
+/// Extracts the base schema integer bounds of a coordinate axis field.
+pub(crate) fn field_bounds(field: &Field) -> (i64, i64) {
+    match &field.ty {
+        FieldType::Int { min, max } => (*min, *max),
+        _ => (i64::MIN, i64::MAX),
+    }
+}
+
+/// Binding stored on a scalar cell whose field is the map of a potential
+/// coordinate triple.
+#[derive(Debug, Clone)]
+pub(crate) struct CoordBinding {
+    group: Option<String>,
+    pub x_field: Field,
+    pub y_field: Field,
+}
+
+impl CoordBinding {
+    /// Whether this field is currently the map of an active triple for `record`.
+    pub(crate) fn is_active(&self, map_field: &Field, record: &Record) -> bool {
+        let group = self.group.as_deref();
+        map_field
+            .roles_for(record)
+            .iter()
+            .any(|role| role_matches(role, CoordKind::Map, group))
+            && self
+                .x_field
+                .roles_for(record)
+                .iter()
+                .any(|role| role_matches(role, CoordKind::X, group))
+            && self
+                .y_field
+                .roles_for(record)
+                .iter()
+                .any(|role| role_matches(role, CoordKind::Y, group))
+    }
+}
+
+/// Finds the coordinate map binding for `field` in `fields`, preferring the
+/// triple active for `record` and otherwise the first possible case triple.
+pub(crate) fn binding_for_field(
+    fields: &[Field],
+    record: &Record,
+    field: &Field,
+) -> Option<CoordBinding> {
+    triples_for_fields(fields, record)
+        .into_iter()
+        .find(|triple| triple.map.name == field.name)
+        .or_else(|| {
+            potential_triples_for_fields(fields)
+                .into_iter()
+                .find(|triple| triple.map.name == field.name)
+        })
+        .map(|triple| CoordBinding {
+            group: triple.group.map(str::to_owned),
+            x_field: triple.x.clone(),
+            y_field: triple.y.clone(),
+        })
+}
+
+/// Whether a field is the active map of a coordinate triple for `fields` and
+/// `record`; returns the triple.
+pub(crate) fn active_triple_for_map<'a>(
+    fields: &'a [Field],
+    record: &Record,
+    field: &Field,
+) -> Option<FieldTriple<'a>> {
+    triples_for_fields(fields, record)
+        .into_iter()
+        .find(|triple| triple.map.name == field.name)
+}
+
+/// Builds the "Pick on map…" button and "Show on map" link for a map field.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_coord_controls(
+    ui: &mut Ui<Msg>,
+    group: Handle<GroupBox>,
+    doc_key: &DocKey,
+    map_path: FieldPath,
+    x_path: FieldPath,
+    y_path: FieldPath,
+    master_list: Option<FieldPath>,
+    x_bounds: (i64, i64),
+    y_bounds: (i64, i64),
+    active: bool,
+) -> (Handle<Button<Msg>>, Handle<LinkLabel<Msg>>) {
+    let pick = ui.add(
+        group,
+        Button::new("Pick on map\u{2026}")
+            .hint("Choose the map, X and Y on the map")
+            .bounds(0, 0, COORD_BUTTON_WIDTH, 21)
+            .visible(active)
+            .on_click(Msg::Editor(EditorMsg::PickOnMap {
+                doc: doc_key.clone(),
+                map_path: map_path.clone(),
+                x_path: x_path.clone(),
+                y_path: y_path.clone(),
+                master_list: master_list.clone(),
+                x_bounds,
+                y_bounds,
+                refresh_path: None,
+            })),
+    );
+    let link = ui.add(
+        group,
+        LinkLabel::new("Show on map")
+            .bounds(0, 0, 86, 15)
+            .visible(active)
+            .on_click(Msg::Editor(EditorMsg::ShowOnMap {
+                doc: doc_key.clone(),
+                map_path,
+                x_path,
+                y_path,
+                master_list,
+            })),
+    );
+    (pick, link)
+}
+
+fn dialog_chrome(ui: &Ui<Msg>) -> (i32, i32) {
+    let metrics = ui.theme_metrics();
+    let border = metrics.fixed_border_width.max(0);
+    let caption = if metrics.fixed_caption_height > 0 {
+        metrics.fixed_caption_height
+    } else {
+        metrics.caption_height
+    };
+    (2 * border, 2 * border + caption + 1)
+}
+
+/// State of the open modal map coordinate picker.
+pub struct CoordPicker {
+    pub form: FormId,
+    pub doc: DocKey,
+    pub target: RecordRef,
+    pub map_path: FieldPath,
+    pub x_path: FieldPath,
+    pub y_path: FieldPath,
+    pub refresh_path: Option<FieldPath>,
+    pub x_bounds: (i64, i64),
+    pub y_bounds: (i64, i64),
+    pub map_key: Key,
+    pub map_view: MapDocument,
+    #[allow(dead_code)] // retained for selector inspection/tests
+    pub selector_link: Handle<LinkLabel<Msg>>,
+    pub selector_drop: Handle<Button<Msg>>,
+    pub map_list: Handle<PickList<Msg>>,
+    pub map_entries: Vec<PickerEntry>,
+    press: Option<(i32, i32)>,
+    pub selected_tile: Option<(i32, i32)>,
+}
+
+impl std::fmt::Debug for CoordPicker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoordPicker")
+            .field("form", &self.form)
+            .field("doc", &self.doc)
+            .field("map_key", &self.map_key)
+            .field("map_path", &self.map_path)
+            .finish()
+    }
+}
+
+/// Resolves a stored map field value to a map key.
+pub(crate) fn resolve_map_key(project: &Project, value: &Value) -> Option<Key> {
+    match value {
+        Value::Ref(RefValue::Key(key)) => project.maps.contains_key(key).then(|| key.clone()),
+        Value::Ref(RefValue::Dangling(id)) => project
+            .lock
+            .table("maps")
+            .and_then(|lock| lock.key_of(*id))
+            .filter(|key| project.maps.contains_key(*key))
+            .cloned(),
+        Value::Int(id) if *id > 0 => u32::try_from(*id)
+            .ok()
+            .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
+            .filter(|key| project.maps.contains_key(*key))
+            .cloned(),
+        _ => None,
+    }
+}
+
+fn int_value(project: &Project, target: &RecordRef, path: &FieldPath) -> Option<i64> {
+    match edit::value_at(project, target, path) {
+        Ok(Value::Int(value)) => Some(value),
+        _ => None,
+    }
+}
+
+fn map_pick_value(project: &Project, old: Option<&Value>, key: &Key) -> Value {
+    match old {
+        Some(Value::Int(_)) => {
+            let id = project
+                .lock
+                .table("maps")
+                .and_then(|lock| lock.id_of(key))
+                .unwrap_or(0);
+            Value::Int(i64::from(id))
+        }
+        _ => Value::Ref(RefValue::Key(key.clone())),
+    }
+}
+
+impl CoordPicker {
+    /// Whether `tile` is inside both the map bounds and the field's X/Y bounds.
+    pub(crate) fn tile_allowed(&self, map: &ProjectMap, tile: (i32, i32)) -> bool {
+        let (x, y) = (i64::from(tile.0), i64::from(tile.1));
+        tile.0 >= 0
+            && tile.1 >= 0
+            && tile.0 <= map.header.width
+            && tile.1 <= map.header.height
+            && x >= self.x_bounds.0
+            && x <= self.x_bounds.1
+            && y >= self.y_bounds.0
+            && y <= self.y_bounds.1
+    }
+
+    /// Builds the one composite edit for `tile`, or `None` when nothing changes.
+    pub(crate) fn pick_command(&self, project: &Project, tile: (i32, i32)) -> Option<Command> {
+        let old_map = edit::value_at(project, &self.target, &self.map_path).ok();
+        let old_x = edit::value_at(project, &self.target, &self.x_path).ok();
+        let old_y = edit::value_at(project, &self.target, &self.y_path).ok();
+        let new_map = map_pick_value(project, old_map.as_ref(), &self.map_key);
+        let new_x = Value::Int(i64::from(tile.0));
+        let new_y = Value::Int(i64::from(tile.1));
+        let mut commands = Vec::new();
+        for (path, old, new) in [
+            (self.map_path.clone(), old_map, new_map),
+            (self.x_path.clone(), old_x, new_x),
+            (self.y_path.clone(), old_y, new_y),
+        ] {
+            let Some(old) = old else {
+                continue;
+            };
+            if old != new {
+                commands.push(Command::SetValue {
+                    target: self.target.clone(),
+                    path,
+                    old,
+                    new,
+                });
+            }
+        }
+        match commands.len() {
+            0 => None,
+            1 => commands.pop(),
+            _ => Some(Command::Composite(commands)),
+        }
+    }
+}
+
+/// Rebases concrete field paths onto the currently selected master-detail row
+/// when the coordinate fields live inside a struct list.
+pub(crate) fn resolve_master_paths(
+    editor: &RecordEditor,
+    master_list: Option<&FieldPath>,
+    map_path: FieldPath,
+    x_path: FieldPath,
+    y_path: FieldPath,
+) -> (FieldPath, FieldPath, FieldPath) {
+    let Some(list) = master_list else {
+        return (map_path, x_path, y_path);
+    };
+    let Some(row) = editor
+        .master_details
+        .get(list)
+        .map(|detail| detail.selected_row.get())
+        .filter(|row| *row != usize::MAX)
+    else {
+        return (map_path, x_path, y_path);
+    };
+    let field_name = |path: &FieldPath| -> String {
+        path.as_str()
+            .rsplit('.')
+            .next()
+            .unwrap_or(path.as_str())
+            .to_owned()
+    };
+    let rebase = |path: &FieldPath| list.index(row).field(&field_name(path));
+    (rebase(&map_path), rebase(&x_path), rebase(&y_path))
+}
+
+/// Opens the modal coordinate picker for a coordinate triple.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    doc: DocKey,
+    target: RecordRef,
+    map_path: FieldPath,
+    x_path: FieldPath,
+    y_path: FieldPath,
+    x_bounds: (i64, i64),
+    y_bounds: (i64, i64),
+    refresh_path: Option<FieldPath>,
+    forced_map: Option<Key>,
+) -> Option<CoordPicker> {
+    let (map_entries, map_rows) = ref_field::map_picker_rows(project, thumbs);
+    if map_entries.is_empty() {
+        return None;
+    }
+    let stored_map = edit::value_at(project, &target, &map_path)
+        .ok()
+        .as_ref()
+        .and_then(|value| resolve_map_key(project, value));
+    let had_forced_map = forced_map.is_some();
+    let map_key = forced_map
+        .filter(|key| project.maps.contains_key(key.as_str()))
+        .or(stored_map.clone())
+        .or_else(|| {
+            map_entries
+                .iter()
+                .find_map(|entry| entry.key.clone())
+                .filter(|key| project.maps.contains_key(key.as_str()))
+        })?;
+    let map = project.maps.get(&map_key)?;
+    let x = int_value(project, &target, &x_path).unwrap_or(0) as i32;
+    let y = int_value(project, &target, &y_path).unwrap_or(0) as i32;
+    let in_map = x >= 0 && y >= 0 && x <= map.header.width && y <= map.header.height;
+    let centre_current = (!had_forced_map && stored_map.is_some()) || (had_forced_map && in_map);
+    let (center, highlight) = if centre_current {
+        ((x, y), Some((x, y)))
+    } else {
+        (eostudio_render::map::default_view_center(map), None)
+    };
+    let map_name = {
+        let name = map.header.name.trim();
+        if name.is_empty() {
+            map_key.as_str().to_owned()
+        } else {
+            name.to_owned()
+        }
+    };
+    let (chrome_w, chrome_h) = dialog_chrome(ui);
+    let owner_rect = ui.form_rect(owner);
+    let dialog_width = owner_rect.map_or(1000, |rect| (rect.width - 16).clamp(560, 1000));
+    let dialog_height = owner_rect.map_or(660, |rect| (rect.height - 16).clamp(360, 660));
+    let client_width = dialog_width - chrome_w;
+    let client_height = dialog_height - chrome_h;
+    let top_height = 34;
+    let button_y = 6;
+    let cancel_x = client_width - 12 - 80;
+    let ok_x = cancel_x - 8 - 80;
+    let mut form = ui
+        .form()
+        .caption("Pick map coordinate")
+        .size(dialog_width, dialog_height)
+        .border(BorderStyle::Dialog)
+        .modal(owner);
+    form = match owner_rect {
+        Some(rect) => form.position(
+            (rect.x + (rect.width - dialog_width) / 2).max(0),
+            (rect.y + (rect.height - dialog_height) / 2).max(0),
+        ),
+        None => form.centered(),
+    };
+    let mut form = form.on_result(|result| Msg::CoordPicker(CoordPickerMsg::Result(result)));
+    let form_id = form.id();
+    let top = form.add(
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, client_width, top_height),
+    );
+    let label = form.add_to(
+        top,
+        Label::new("Map:")
+            .show_accel_char(false)
+            .bounds(10, 10, 36, 14),
+    );
+    let _ = label;
+    let selector_link = form.add_to(
+        top,
+        LinkLabel::new(map_name)
+            .image(table_icon("maps"))
+            .hint("Choose a map")
+            .bounds(48, 8, 320, 18)
+            .on_click(Msg::CoordPicker(CoordPickerMsg::OpenMapList)),
+    );
+    let selector_drop = form.add_to(
+        top,
+        Button::new("")
+            .image(crate::art::drop_arrow())
+            .hint("Choose a map")
+            .bounds(374, 6, 22, 21)
+            .on_click(Msg::CoordPicker(CoordPickerMsg::OpenMapList)),
+    );
+    let hint = form.add_to(
+        top,
+        Label::new("Click a tile to fill map, X and Y")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(408, 10, 260, 14),
+    );
+    let _ = hint;
+    let ok_button = form.add(
+        Button::new("&OK")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(ok_x, button_y, 80, 23)
+            .anchors(Anchors::RIGHT | Anchors::TOP),
+    );
+    let cancel_button = form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(cancel_x, button_y, 80, 23)
+            .anchors(Anchors::RIGHT | Anchors::TOP),
+    );
+    let _ = (ok_button, cancel_button);
+    let content = form.add(
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Client)
+            .bounds(
+                0,
+                top_height,
+                client_width,
+                (client_height - top_height).max(1),
+            ),
+    );
+    let map_list = form.add(
+        PickList::new()
+            .visible_rows(10)
+            .width(320)
+            .on_pick(|index| Msg::CoordPicker(CoordPickerMsg::MapPicked(index)))
+            .on_cancel(Msg::CoordPicker(CoordPickerMsg::MapListCancelled)),
+    );
+    let view = MapViewState::default();
+    let map_view = map_doc::build_map_view_into(
+        ui,
+        content,
+        &map_key,
+        project,
+        source,
+        Some(center),
+        highlight,
+        &view,
+        MapMessageTarget::Picker,
+    );
+    ui[map_list].set_rows(map_rows.clone());
+    if let Some(row) = map_entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&map_key))
+    {
+        ui[map_list].select(Some(row));
+    }
+    ui.focus(map_view.viewport);
+    Some(CoordPicker {
+        form: form_id,
+        doc,
+        target,
+        map_path,
+        x_path,
+        y_path,
+        refresh_path,
+        x_bounds,
+        y_bounds,
+        map_key,
+        map_view,
+        selector_link,
+        selector_drop,
+        map_list,
+        map_entries,
+        press: None,
+        selected_tile: highlight,
+    })
+}
+
+/// Opens the map selector popup anchored below the drop button.
+pub(crate) fn open_map_list(ui: &mut Ui<Msg>, picker: &CoordPicker) {
+    let pick = picker.map_list;
+    let drop = picker.selector_drop;
+    if let Some(row) = picker
+        .map_entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&picker.map_key))
+    {
+        ui[pick].select(Some(row));
+    }
+    ui.open_pick_list_below(pick, drop);
+}
+
+/// Handles one mouse event in the picker's map viewport. Returns a valid tile
+/// when the user clicked one to pick.
+pub(crate) fn handle_mouse(
+    ui: &mut Ui<Msg>,
+    picker: &mut CoordPicker,
+    map: &ProjectMap,
+    project: &Project,
+    source: &AppBitmapSource,
+    event: bevel::MouseEvent,
+) -> Option<(i32, i32)> {
+    let point = (event.position.x, event.position.y);
+    match event.kind {
+        bevel::MouseKind::Down(bevel::MouseButton::Left) => {
+            picker.press = Some(point);
+            let activation =
+                map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
+            if let Some(tile) = activation {
+                picker.selected_tile = Some(tile);
+                return picker.tile_allowed(map, tile).then_some(tile);
+            }
+            None
+        }
+        bevel::MouseKind::Up(bevel::MouseButton::Left) => {
+            let press = picker.press.take();
+            map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
+            let press = press?;
+            if (point.0 - press.0).abs() > 3 || (point.1 - press.1).abs() > 3 {
+                return None;
+            }
+            let tile = picker.map_view.tile_at_point(point);
+            picker.selected_tile = Some(tile);
+            picker.tile_allowed(map, tile).then_some(tile)
+        }
+        _ => {
+            map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
+            None
+        }
+    }
+}
+
+/// Shows the coordinate context menu for a list-grid row whose struct carries a
+/// coordinate triple. Returns whether a menu was shown.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn show_grid_context_menu(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    project: &Project,
+    editor: &RecordEditor,
+    doc: &DocKey,
+    path: &FieldPath,
+    row: usize,
+    _col: usize,
+    point: Point,
+) -> bool {
+    let Some(grid) = editor.grids.get(path) else {
+        return false;
+    };
+    let base = path.index(row);
+    let Ok(Value::Struct(row_record)) = edit::value_at(project, &editor.target, &base) else {
+        return false;
+    };
+    let triples = triples_for_fields(&grid.item_fields, &row_record);
+    if triples.is_empty() {
+        return false;
+    }
+    let grid_handle = grid.grid;
+    let Some(rect) = ui.widget_rect(grid_handle) else {
+        return false;
+    };
+    let Some(origin) = ui.form_client_origin(form) else {
+        return false;
+    };
+    let client_point = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
+    let mut menu = Menu::new();
+    for triple in &triples {
+        let map_path = base.field(&triple.map.name);
+        let x_path = base.field(&triple.x.name);
+        let y_path = base.field(&triple.y.name);
+        let label = triple
+            .map
+            .hints
+            .label
+            .clone()
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| crate::editor::record::humanize_name(&triple.map.name));
+        let suffix = if triples.len() > 1 {
+            format!(" ({label})")
+        } else {
+            String::new()
+        };
+        let (x_bounds, y_bounds) = (field_bounds(triple.x), field_bounds(triple.y));
+        menu = menu
+            .item(
+                MenuItem::new(format!("Pick on map\u{2026}{suffix}")).on_click(Msg::Editor(
+                    EditorMsg::PickOnMap {
+                        doc: doc.clone(),
+                        map_path: map_path.clone(),
+                        x_path: x_path.clone(),
+                        y_path: y_path.clone(),
+                        master_list: None,
+                        x_bounds,
+                        y_bounds,
+                        refresh_path: Some(path.clone()),
+                    },
+                )),
+            )
+            .item(
+                MenuItem::new(format!("Show on map{suffix}")).on_click(Msg::Editor(
+                    EditorMsg::ShowOnMap {
+                        doc: doc.clone(),
+                        map_path,
+                        x_path,
+                        y_path,
+                        master_list: None,
+                    },
+                )),
+            );
+    }
+    ui.popup_menu(form, menu, client_point);
+    true
+}
+
+impl App {
+    fn close_coord_picker_form(&mut self, ui: &mut Ui<Msg>) -> Option<CoordPicker> {
+        let picker = self.coord_picker.take()?;
+        ui.close(picker.form);
+        Some(picker)
+    }
+
+    fn open_coord_picker(&mut self, ui: &mut Ui<Msg>, request: EditorMsg) {
+        let EditorMsg::PickOnMap {
+            doc,
+            map_path,
+            x_path,
+            y_path,
+            master_list,
+            x_bounds,
+            y_bounds,
+            refresh_path,
+        } = request
+        else {
+            return;
+        };
+        if self.coord_picker.is_some() {
+            status::set_message(ui, self.status, "The coordinate picker is already open");
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(source) = self.bitmaps.as_ref() else {
+            return;
+        };
+        let Some((target, map_path, x_path, y_path)) = self
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .map(|editor| {
+                let (map_path, x_path, y_path) =
+                    resolve_master_paths(editor, master_list.as_ref(), map_path, x_path, y_path);
+                (editor.target.clone(), map_path, x_path, y_path)
+            })
+        else {
+            return;
+        };
+        let picker = self::open(
+            ui,
+            self.form,
+            &open.project,
+            source,
+            self.ref_ui.service(),
+            doc,
+            target,
+            map_path,
+            x_path,
+            y_path,
+            x_bounds,
+            y_bounds,
+            refresh_path,
+            None,
+        );
+        match picker {
+            Some(picker) => self.coord_picker = Some(picker),
+            None => status::set_message(ui, self.status, "No maps are available"),
+        }
+    }
+
+    fn finish_coord_picker(&mut self, ui: &mut Ui<Msg>, tile: Option<(i32, i32)>) {
+        let Some(picker) = self.close_coord_picker_form(ui) else {
+            return;
+        };
+        let Some(tile) = tile else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(map) = open.project.maps.get(&picker.map_key) else {
+            return;
+        };
+        if !picker.tile_allowed(map, tile) {
+            return;
+        }
+        let Some(command) = picker.pick_command(&open.project, tile) else {
+            return;
+        };
+        let doc = picker.doc.clone();
+        match self.execute_command(ui, &doc, command, false) {
+            Ok(()) => {
+                self.refresh_fields_for_doc(ui, &doc);
+                if let Some(grid_path) = &picker.refresh_path {
+                    self.refresh_grid_for_doc(ui, &doc, grid_path);
+                }
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                );
+            }
+            Err(message) => status::set_message(ui, self.status, message),
+        }
+    }
+
+    pub(crate) fn handle_coord_picker_message(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        message: CoordPickerMsg,
+    ) {
+        match message {
+            CoordPickerMsg::Result(result) => {
+                if result == ModalResult::Ok {
+                    let tile = self
+                        .coord_picker
+                        .as_ref()
+                        .and_then(|picker| picker.selected_tile);
+                    self.finish_coord_picker(ui, tile);
+                } else {
+                    self.close_coord_picker_form(ui);
+                }
+            }
+            CoordPickerMsg::OpenMapList => {
+                if let Some(picker) = self.coord_picker.as_ref() {
+                    open_map_list(ui, picker);
+                }
+            }
+            CoordPickerMsg::MapListCancelled => {
+                if let Some(picker) = self.coord_picker.as_ref() {
+                    ui.close_pick_list(picker.map_list);
+                }
+            }
+            CoordPickerMsg::MapPicked(index) => {
+                let Some(picker) = self.coord_picker.as_mut() else {
+                    return;
+                };
+                ui.close_pick_list(picker.map_list);
+                let Some(key) = picker
+                    .map_entries
+                    .get(index)
+                    .and_then(|entry| entry.key.clone())
+                else {
+                    return;
+                };
+                if key == picker.map_key {
+                    return;
+                }
+                let Some(old) = self.close_coord_picker_form(ui) else {
+                    return;
+                };
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let reopened = self::open(
+                    ui,
+                    self.form,
+                    &open.project,
+                    source,
+                    self.ref_ui.service(),
+                    old.doc,
+                    old.target,
+                    old.map_path,
+                    old.x_path,
+                    old.y_path,
+                    old.x_bounds,
+                    old.y_bounds,
+                    old.refresh_path,
+                    Some(key),
+                );
+                self.coord_picker = reopened;
+            }
+            other => {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(picker) = self.coord_picker.as_mut() else {
+                    return;
+                };
+                let Some(map) = open.project.maps.get(&picker.map_key) else {
+                    return;
+                };
+                let mut picked = None;
+                match other {
+                    CoordPickerMsg::Mouse { event } => {
+                        picked = handle_mouse(ui, picker, map, &open.project, source, event);
+                    }
+                    CoordPickerMsg::Key { event } => {
+                        let _ = map_doc::handle_key(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            &event,
+                        );
+                    }
+                    CoordPickerMsg::Resize { size } => {
+                        map_doc::handle_resize(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            size,
+                        );
+                    }
+                    CoordPickerMsg::Frame { since } => {
+                        map_doc::handle_frame(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            since,
+                        );
+                    }
+                    CoordPickerMsg::ToggleLayer { group, visible } => {
+                        map_doc::set_layer_group(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            group,
+                            visible,
+                        );
+                    }
+                    CoordPickerMsg::ToggleOverlays { visible } => {
+                        map_doc::set_editor_overlays(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            visible,
+                        );
+                    }
+                    CoordPickerMsg::ToggleAnimate { animate } => {
+                        map_doc::set_animate(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            animate,
+                        );
+                    }
+                    CoordPickerMsg::ToggleGrid { visible } => {
+                        map_doc::set_iso_grid(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            visible,
+                        );
+                    }
+                    CoordPickerMsg::ToggleSpecs { visible } => {
+                        map_doc::set_specs(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            visible,
+                        );
+                    }
+                    CoordPickerMsg::ZoomIn => {
+                        map_doc::zoom_in(ui, &mut picker.map_view, map, &open.project, source);
+                    }
+                    CoordPickerMsg::ZoomOut => {
+                        map_doc::zoom_out(ui, &mut picker.map_view, map, &open.project, source);
+                    }
+                    CoordPickerMsg::ZoomActual => {
+                        map_doc::zoom_actual(ui, &mut picker.map_view, map, &open.project, source);
+                    }
+                    CoordPickerMsg::CenterOn { tile } => {
+                        map_doc::picker_center_on(
+                            ui,
+                            &mut picker.map_view,
+                            map,
+                            &open.project,
+                            source,
+                            tile,
+                            tile,
+                        );
+                    }
+                    CoordPickerMsg::Result(_)
+                    | CoordPickerMsg::OpenMapList
+                    | CoordPickerMsg::MapPicked(_)
+                    | CoordPickerMsg::MapListCancelled => {}
+                }
+                if let Some(tile) = picked {
+                    self.finish_coord_picker(ui, Some(tile));
+                }
+            }
+        }
+    }
+
+    /// Handles an `EditorMsg::PickOnMap` request from the record editor.
+    pub(crate) fn open_coord_picker_for(&mut self, ui: &mut Ui<Msg>, request: EditorMsg) {
+        self.open_coord_picker(ui, request);
+    }
+}
