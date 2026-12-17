@@ -23,6 +23,7 @@ mod strings_doc;
 #[cfg(test)]
 mod tests;
 mod tooltips;
+mod watch;
 
 fn main() -> Result<(), bevel::Error> {
     bevel::run::<app::App>()

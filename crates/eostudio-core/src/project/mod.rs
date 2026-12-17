@@ -25,6 +25,9 @@ pub mod graphics;
 pub mod manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_fs;
+pub mod reload;
+
+pub use reload::{ReloadChange, ReloadError, ReloadReport};
 
 use std::collections::BTreeSet;
 
@@ -1002,10 +1005,22 @@ impl Project {
         }
 
         let lock_path = join(root, LOCK_FILE);
+        let mut lock_repair_notes = Vec::new();
+        let mut lock_repaired = false;
         let mut lock = if fs.exists(&lock_path)? {
             let bytes = fs.read(&lock_path)?;
             let text = utf8(&lock_path, &bytes)?;
-            IdLock::from_toml(&text)?
+            if idlock::has_conflict_markers(&text) {
+                let repair = idlock::repair_conflicted_lock(&text)?;
+                lock_repaired = true;
+                lock_repair_notes.push("Repaired conflicted ids.lock.toml".to_owned());
+                for note in repair.notes {
+                    lock_repair_notes.push(note.to_string());
+                }
+                repair.lock
+            } else {
+                IdLock::from_toml(&text)?
+            }
         } else {
             IdLock::new()
         };
@@ -1198,6 +1213,9 @@ impl Project {
         // and lock here, preserving it in the manifest pub metadata so export
         // still writes the original bytes back.
         let mut dirty = Dirty::default();
+        if lock_repaired {
+            dirty.lock = true;
+        }
         for table in upgraded_schemas.iter().chain(fallback_schemas.iter()) {
             dirty.schemas.insert(table.clone());
         }
@@ -1312,6 +1330,7 @@ impl Project {
             dirty.manifest = true;
         }
         let mut load_notes = Vec::new();
+        load_notes.extend(lock_repair_notes);
         for schema in schemas.values() {
             for warning in &schema.warnings {
                 load_notes.push(warning.to_string());

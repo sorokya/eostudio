@@ -24,6 +24,7 @@ eostudio-render = { path = "../eostudio-render", features = ["gpu"] }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+notify.workspace = true
 
 [dev-dependencies]
 eostudio-testdata = { path = "../eostudio-testdata" }

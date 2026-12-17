@@ -734,6 +734,89 @@ impl fmt::Display for MergeNote {
     }
 }
 
+/// The result of repairing a conflicted `ids.lock.toml` (DESIGN.md §4.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockRepair {
+    pub lock: IdLock,
+    /// Choices the merge had to make, for the Output pane.
+    pub notes: Vec<MergeNote>,
+}
+
+fn is_conflict_marker(line: &str, marker: char) -> bool {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let count = line.chars().take_while(|ch| *ch == marker).count();
+    if count < 7 {
+        return false;
+    }
+    let rest = &line[count..];
+    rest.is_empty() || rest.starts_with(' ')
+}
+
+/// Whether `text` still contains git conflict markers.
+pub fn has_conflict_markers(text: &str) -> bool {
+    let mut start = false;
+    let mut end = false;
+    for line in text.lines() {
+        if is_conflict_marker(line, '<') {
+            start = true;
+        } else if is_conflict_marker(line, '>') {
+            end = true;
+        }
+    }
+    start && end
+}
+
+/// Split a conflicted file into its ours, base and theirs sides. Context lines outside a
+/// conflict belong to every side. Two-way conflicts have no `|||||||` section, so their base
+/// consists only of the common context.
+fn split_conflict_sides(text: &str) -> (String, String, String) {
+    enum State {
+        Normal,
+        Ours,
+        Base,
+        Theirs,
+    }
+    let mut state = State::Normal;
+    let mut ours = String::new();
+    let mut base = String::new();
+    let mut theirs = String::new();
+    for line in text.split_inclusive('\n') {
+        if is_conflict_marker(line, '<') {
+            state = State::Ours;
+        } else if is_conflict_marker(line, '|') {
+            state = State::Base;
+        } else if is_conflict_marker(line, '=') {
+            state = State::Theirs;
+        } else if is_conflict_marker(line, '>') {
+            state = State::Normal;
+        } else {
+            match state {
+                State::Normal => {
+                    ours.push_str(line);
+                    base.push_str(line);
+                    theirs.push_str(line);
+                }
+                State::Ours => ours.push_str(line),
+                State::Base => base.push_str(line),
+                State::Theirs => theirs.push_str(line),
+            }
+        }
+    }
+    (ours, base, theirs)
+}
+
+/// Repair a conflicted `ids.lock.toml` using the same union merge as the git merge driver
+/// (DESIGN.md §4.3): both sides are merged, a base key keeps a contested id and the other
+/// claimant gets a fresh id. A file without conflict markers parses as an unchanged lock.
+pub fn repair_conflicted_lock(text: &str) -> Result<LockRepair, IdLockError> {
+    let (ours_text, base_text, theirs_text) = split_conflict_sides(text);
+    let ours = IdLock::from_toml(&ours_text)?;
+    let base = IdLock::from_toml(&base_text)?;
+    let theirs = IdLock::from_toml(&theirs_text)?;
+    let (lock, notes) = merge(&base, &ours, &theirs);
+    Ok(LockRepair { lock, notes })
+}
+
 /// Three-way merge of id locks for the git merge driver (DESIGN.md §4.3).
 ///
 /// The result takes the union of ours and theirs per table. Same key with the same id on both
