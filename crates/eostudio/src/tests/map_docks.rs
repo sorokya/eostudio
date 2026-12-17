@@ -513,59 +513,6 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         assert_eq!(map_width(map, schema), old_width);
         assert_eq!(map_height(map, schema), old_height);
     }
-
-    // Legacy door keys: add, edit a grid cell, remove; all undoable.
-    let door_layer = properties::door_layer(&schema).expect("door key layer");
-    let doors_before = old_map
-        .entity_layers
-        .get(&door_layer.key)
-        .map_or(0, Vec::len);
-    let doors_widget = {
-        let props = h.app().properties_dock.as_ref().expect("properties");
-        let doors = props.doors.as_ref().expect("doors widget");
-        (doors.grid, doors.add, doors.remove)
-    };
-    h.send(Msg::Map(crate::msg::MapMsg::DoorKeyAdd {
-        doc: doc.clone(),
-    }));
-    let _ = h.render();
-    {
-        let open = h.app().open.as_ref().expect("open project");
-        let map = &open.project.map_documents[&map_key];
-        assert_eq!(
-            map.entity_layers.get(&door_layer.key).map_or(0, Vec::len),
-            doors_before + 1,
-            "Add inserts a door key record"
-        );
-        assert_eq!(h.ui()[doors_widget.0].rows(), doors_before + 1);
-    }
-    h.send(Msg::Map(crate::msg::MapMsg::DoorKeyCell {
-        doc: doc.clone(),
-        row: doors_before,
-        col: 2,
-        text: "7".to_owned(),
-    }));
-    let _ = h.render();
-    {
-        let open = h.app().open.as_ref().expect("open project");
-        let map = &open.project.map_documents[&map_key];
-        let record = &map.entity_layers[&door_layer.key][doors_before];
-        assert_eq!(eostudio_core::map_model::record_i32(record, "key"), Some(7));
-        assert_eq!(h.ui()[doors_widget.0].cell(doors_before, 2), "7");
-    }
-    h.send(Msg::Map(crate::msg::MapMsg::DoorKeyRemove {
-        doc: doc.clone(),
-    }));
-    let _ = h.render();
-    {
-        let open = h.app().open.as_ref().expect("open project");
-        let map = &open.project.map_documents[&map_key];
-        assert_eq!(
-            map.entity_layers.get(&door_layer.key).map_or(0, Vec::len),
-            doors_before
-        );
-    }
-    let _ = doors_widget.2;
 }
 
 #[test]
@@ -902,31 +849,50 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
             "{id} docks in the right column"
         );
     }
-    // Palette / Properties is on top, then Entity List, then Map Properties.
-    let palette_rect = h
-        .widget_rect(h.app().palette_dock.as_ref().expect("palette dock").panel)
-        .expect("palette panel visible");
-    let entity_rect = h
-        .widget_rect(
+    // The three map docks share one right-hand tab group, in tab order:
+    // Palette / Properties, Entity List, Map Properties, with the palette active.
+    let layout = h.ui()[host].layout();
+    let entry = |id: &str| {
+        layout
+            .panels
+            .iter()
+            .find(|panel| panel.id == id)
+            .unwrap_or_else(|| panic!("{id} in layout"))
+    };
+    let palette_panel = entry(palette_id);
+    let entity_panel = entry(entity_id);
+    let properties_panel = entry(properties_id);
+    assert_eq!(palette_panel.group, entity_panel.group);
+    assert_eq!(entity_panel.group, properties_panel.group);
+    assert_eq!(
+        (
+            palette_panel.order,
+            entity_panel.order,
+            properties_panel.order
+        ),
+        (0, 1, 2),
+        "Palette / Properties, Entity List and Map Properties are one tab group in order"
+    );
+    assert!(palette_panel.active && !entity_panel.active && !properties_panel.active);
+    assert!(
+        h.ui()[host].is_panel_active(palette_id) == Some(true),
+        "Palette / Properties is the active tab"
+    );
+    assert!(
+        h.widget_rect(h.app().palette_dock.as_ref().expect("palette dock").panel)
+            .is_some(),
+        "the active Palette / Properties tab is visible"
+    );
+    assert_eq!(
+        h.widget_rect(
             h.app()
                 .entity_list_dock
                 .as_ref()
                 .expect("entity dock")
-                .panel,
-        )
-        .expect("entity panel visible");
-    let properties_rect = h
-        .widget_rect(
-            h.app()
-                .properties_dock
-                .as_ref()
-                .expect("properties dock")
-                .panel,
-        )
-        .expect("properties panel visible");
-    assert!(
-        palette_rect.y < entity_rect.y && entity_rect.y < properties_rect.y,
-        "right column stacks Palette/Properties, Entity List and Map Properties: {palette_rect:?}, {entity_rect:?}, {properties_rect:?}"
+                .panel
+        ),
+        None,
+        "inactive Entity List tab is hidden behind the active tab"
     );
     let viewport_rect = h
         .widget_rect(m47_v1_map_doc(&h, &doc_a).expect("map A").viewport)

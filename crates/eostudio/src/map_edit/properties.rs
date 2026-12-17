@@ -12,7 +12,7 @@ use std::path::Path;
 
 use bevel::{
     Anchors, Bevel, Button, CheckBox, ColorRole, ComboBox, ComboStyle, DockHost, DockPanel,
-    DockSide, Edit, Grid, GridColumn, Handle, Label, Panel, ScrollBox, SpinEdit, Ui,
+    DockSide, Edit, Handle, Label, Panel, ScrollBox, SpinEdit, Ui,
 };
 use eostudio_core::edit::FieldPath;
 use eostudio_core::keys::Key;
@@ -21,8 +21,8 @@ use eostudio_core::map_model::{
     map_width,
 };
 use eostudio_core::project::Project;
-use eostudio_core::record::{Record, Value};
-use eostudio_core::schema::{EntityLayerDef, Field, FieldLookup, FieldType, Role, Schema};
+use eostudio_core::record::Value;
+use eostudio_core::schema::{Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::documents::DocKey;
 use crate::msg::{MapMsg, Msg};
@@ -226,17 +226,6 @@ pub struct MusicWidgets {
     pub control_variants: Vec<String>,
 }
 
-/// Legacy door-key grid generated from the `door_key` entity layer.
-#[derive(Debug)]
-pub struct DoorsWidgets {
-    pub layer_key: String,
-    pub fields: Vec<Field>,
-    pub grid: Handle<Grid<Msg>>,
-    #[allow(dead_code)]
-    pub add: Handle<Button<Msg>>,
-    pub remove: Handle<Button<Msg>>,
-}
-
 /// State and widgets of the Map Properties dock.
 #[derive(Debug)]
 pub struct PropertiesDock {
@@ -245,8 +234,6 @@ pub struct PropertiesDock {
     pub widgets: Vec<HeaderWidget>,
     pub size: Option<SizeWidgets>,
     pub music: Option<MusicWidgets>,
-    pub doors: Option<DoorsWidgets>,
-    pub selected_door_row: Option<usize>,
     pub revision: u64,
 }
 
@@ -602,114 +589,12 @@ pub fn build_dock(
         }
     }
 
-    let mut doors = None;
-    if let Some(layer) = schema
-        .map
-        .as_ref()
-        .and_then(|map| {
-            map.entity_layers
-                .iter()
-                .find(|layer| layer.role.as_deref() == Some("door_key"))
-        })
-        .cloned()
-    {
-        y += 4;
-        ui.add(
-            body,
-            Label::new("Legacy Door Keys")
-                .bold(true)
-                .show_accel_char(false)
-                .bounds(MARGIN, y, DOCK_WIDTH - 2 * MARGIN, 14)
-                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
-        );
-        y += 17;
-        let fields: Vec<Field> = layer
-            .fields
-            .iter()
-            .filter(|field| {
-                matches!(
-                    field.ty,
-                    FieldType::Int { .. }
-                        | FieldType::String { .. }
-                        | FieldType::Bool
-                        | FieldType::Enum { .. }
-                )
-            })
-            .cloned()
-            .collect();
-        let mut grid_builder = Grid::new()
-            .row_select(true)
-            .bounds(MARGIN, y, DOCK_WIDTH - 2 * MARGIN, 86)
-            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
-            .on_select({
-                let doc = doc.clone();
-                move |row, _col| {
-                    Msg::Map(MapMsg::DoorKeySelect {
-                        doc: doc.clone(),
-                        row,
-                    })
-                }
-            })
-            .on_edit({
-                let doc = doc.clone();
-                move |row, col, text| {
-                    Msg::Map(MapMsg::DoorKeyCell {
-                        doc: doc.clone(),
-                        row,
-                        col,
-                        text,
-                    })
-                }
-            });
-        let grid_width = DOCK_WIDTH - 2 * MARGIN;
-        let weights: Vec<i32> = fields
-            .iter()
-            .map(|field| field_label(field).chars().count().max(2) as i32)
-            .collect();
-        let total_weight: i32 = weights.iter().sum::<i32>().max(1);
-        let mut used = 0;
-        for (index, field) in fields.iter().enumerate() {
-            let width = if index + 1 == fields.len() {
-                (grid_width - used).max(40)
-            } else {
-                ((grid_width * weights[index]) / total_weight).max(40)
-            };
-            used += width;
-            grid_builder = grid_builder.column(GridColumn::new(field_label(field)).width(width));
-        }
-        let grid = ui.add(body, grid_builder);
-        y += 89;
-        let add = ui.add(
-            body,
-            Button::new("+ Add")
-                .bounds(MARGIN, y, 76, 21)
-                .anchors(Anchors::LEFT | Anchors::TOP)
-                .on_click(Msg::Map(MapMsg::DoorKeyAdd { doc: doc.clone() })),
-        );
-        let remove = ui.add(
-            body,
-            Button::new("Remove")
-                .bounds(MARGIN + 82, y, 76, 21)
-                .anchors(Anchors::LEFT | Anchors::TOP)
-                .on_click(Msg::Map(MapMsg::DoorKeyRemove { doc: doc.clone() })),
-        );
-        doors = Some(DoorsWidgets {
-            layer_key: layer.key.clone(),
-            fields,
-            grid,
-            add,
-            remove,
-        });
-    }
-
     let mut dock = PropertiesDock {
         panel,
         map_key: map_key.clone(),
         widgets,
         size,
         music,
-        doors,
-        selected_door_row: None,
         revision: 0,
     };
     refresh(ui, &mut dock, map, schema, music_names);
@@ -826,22 +711,6 @@ pub fn refresh(
             }
         }
     }
-    if let Some(doors) = &dock.doors {
-        let records = entity_layer_records(map, &doors.layer_key);
-        let rows: Vec<Vec<String>> = records
-            .iter()
-            .map(|record| {
-                doors
-                    .fields
-                    .iter()
-                    .map(|field| cell_text(record, field))
-                    .collect()
-            })
-            .collect();
-        ui[doors.grid].set_cells(rows);
-        let has_rows = !records.is_empty();
-        ui[doors.remove].set_enabled(has_rows);
-    }
 }
 
 /// Counts every entity record outside the inclusive stored bounds
@@ -861,46 +730,6 @@ pub fn clipped_entities(map: &MapDocument, schema: &Schema, width: i32, height: 
         }
     }
     count
-}
-
-/// Formats a cell value for a grid column.
-pub fn cell_text(record: &Record, field: &Field) -> String {
-    match record.get(&field.name) {
-        Some(Value::Int(number)) => number.to_string(),
-        Some(Value::Str(text)) => text.clone(),
-        Some(Value::Bool(flag)) => if *flag { "true" } else { "false" }.to_owned(),
-        Some(Value::Enum(label)) => label.clone(),
-        Some(Value::List(_)) => "(list)".to_owned(),
-        Some(Value::Struct(_)) => "(record)".to_owned(),
-        Some(Value::Ref(_)) | None => String::new(),
-    }
-}
-
-/// Parses text from a map entity grid cell into a schema value.
-pub fn parse_cell_value(field: &Field, text: &str) -> Result<Value, String> {
-    match &field.ty {
-        FieldType::Int { .. } => text
-            .trim()
-            .parse::<i64>()
-            .map(Value::Int)
-            .map_err(|_| format!("`{}` is not a whole number", text.trim())),
-        FieldType::String { .. } => Ok(Value::Str(text.to_owned())),
-        FieldType::Bool => {
-            let lower = text.trim().to_ascii_lowercase();
-            if matches!(
-                lower.as_str(),
-                "true" | "yes" | "y" | "1" | "on" | "checked"
-            ) {
-                Ok(Value::Bool(true))
-            } else if matches!(lower.as_str(), "false" | "no" | "n" | "0" | "off") {
-                Ok(Value::Bool(false))
-            } else {
-                Err(format!("`{}` is not a boolean", text.trim()))
-            }
-        }
-        FieldType::Enum { .. } => Ok(Value::Enum(text.trim().to_owned())),
-        FieldType::List { .. } | FieldType::Struct(_) => Err("this cell is read-only".to_owned()),
-    }
 }
 
 fn add_label(
@@ -1079,16 +908,6 @@ fn size_fields(schema: &Schema) -> Option<(&Field, &Field)> {
         .iter()
         .find(|field| field.role(&Role::MapHeight))?;
     Some((width, height))
-}
-
-/// Finds the legacy door-key layer definition in a schema.
-pub fn door_layer(schema: &Schema) -> Option<&EntityLayerDef> {
-    schema
-        .map
-        .as_ref()?
-        .entity_layers
-        .iter()
-        .find(|layer| layer.role.as_deref() == Some("door_key"))
 }
 
 /// Reads the map's stored width/height through the schema roles.

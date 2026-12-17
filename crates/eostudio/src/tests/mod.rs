@@ -2,6 +2,7 @@ mod associations;
 mod build_ui;
 mod client_data;
 mod coord_picker;
+mod docks;
 mod find;
 mod formulas_sim;
 mod gfx;

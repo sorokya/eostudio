@@ -1,0 +1,378 @@
+//! Dock layouts and per-project dock state (fb2-docks).
+
+use super::harness::*;
+
+use std::process::Command;
+
+use bevel::{DockPanelState, DockSide};
+
+use crate::map_edit::layers::LayerId;
+use crate::map_edit::{MapEditMsg, tools::Tool};
+use crate::msg::DockMsg;
+use crate::shell::dock;
+
+fn git_ok(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Dock Test")
+        .env("GIT_AUTHOR_EMAIL", "dock@example.test")
+        .env("GIT_COMMITTER_NAME", "Dock Test")
+        .env("GIT_COMMITTER_EMAIL", "dock@example.test")
+        .output()
+        .expect("run system git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn init_repo(root: &Path) {
+    git_ok(root, &["init", "-b", "main"]);
+    git_ok(root, &["add", "-A"]);
+    git_ok(root, &["commit", "-m", "base project"]);
+}
+
+fn wait_project(h: &mut Harness<App>, path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(h.app().open.as_ref().is_some_and(|open| open.path == path)
+        && h.app().pending_load.is_none()
+        && h.app().git.status_task.is_none())
+    {
+        assert!(
+            Instant::now() < deadline,
+            "project {} did not finish loading",
+            path.display()
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+        let _ = h.render();
+    }
+    let _ = h.render();
+}
+
+fn click_host_point(h: &mut Harness<App>, local: Point) {
+    let host = h.app().dock;
+    let rect = h.widget_rect(host).expect("dock host laid out");
+    h.click(Point::new(rect.x + local.x, rect.y + local.y));
+}
+
+fn panel_layout_id(h: &mut Harness<App>, id: &str) -> bevel::DockPanelLayout {
+    let host = h.app().dock;
+    h.ui()[host]
+        .layout()
+        .panels
+        .into_iter()
+        .find(|panel| panel.id == id)
+        .unwrap_or_else(|| panic!("{id} missing from dock layout"))
+}
+
+#[test]
+fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping dock layout persistence test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping dock layout persistence test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb2-docks-layout");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    init_repo(&project_dir);
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a town map");
+    let _hooks = TestHooks::set(Some(config.clone()), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
+    wait_project(&mut h, &project_dir);
+
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let host = h.app().dock;
+    let palette_id = crate::map_edit::palette::PALETTE_PANEL_ID;
+    let entity_id = crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID;
+    let properties_id = crate::map_edit::properties::PROPERTIES_PANEL_ID;
+    let map_panel_ids = [palette_id, entity_id, properties_id];
+
+    // One right-hand tab group with the layer, Entity List and Map Properties tabs.
+    let layout = h.ui()[host].layout();
+    let group_of = |id: &str| {
+        layout
+            .panels
+            .iter()
+            .find(|panel| panel.id == id)
+            .unwrap_or_else(|| panic!("{id} in layout"))
+            .group
+    };
+    assert_eq!(group_of(palette_id), group_of(entity_id));
+    assert_eq!(group_of(entity_id), group_of(properties_id));
+    assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
+    assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
+    save_app_screenshot(&mut h, "fb2-docks-right-tabs.png");
+
+    // Selecting a layer from the layer list switches the right group back to the
+    // layer tab and retitles it after the layer.
+    let schema = project.map_schema().expect("maps schema").clone();
+    let entity_key = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.entity_layers.first())
+        .expect("an entity layer")
+        .key
+        .clone();
+    let entity_label = schema
+        .entity_layer(&entity_key)
+        .expect("entity layer def")
+        .label
+        .clone();
+    let entity_panel = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("entity dock")
+        .panel;
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: MapEditMsg::SetActiveLayer(LayerId::Entity(entity_key)),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_active(palette_id),
+        Some(true),
+        "selecting a layer activates the layer palette/properties tab"
+    );
+    assert_eq!(
+        h.ui()[host].panel_title(palette_id),
+        Some(entity_label.as_str()),
+        "the tab title follows the selected layer"
+    );
+
+    // Copy <layer> also activates the layer tab and retitles it.
+    let entity_panel = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("entity dock")
+        .panel;
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: MapEditMsg::CopyLayer {
+            tile: (0, 0),
+            layer: LayerId::Graphic("ground".to_owned()),
+        },
+    }));
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_active(palette_id), Some(true));
+    assert_eq!(h.ui()[host].panel_title(palette_id), Some("Ground"));
+
+    // Eye Dropper activates the layer tab too.
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit: MapEditMsg::SetTool(Tool::EyeDropper),
+    }));
+    let _ = h.render();
+    let entity_panel = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("entity dock")
+        .panel;
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    let center = m47_v1_map_doc(&h, &doc)
+        .map(|map| map.center)
+        .unwrap_or((0, 0));
+    if let Some((point, _)) = m47_v1_map_tile_point(&h, &doc, center) {
+        h.click(point);
+        let _ = h.render();
+        assert_eq!(
+            h.ui()[host].is_panel_active(palette_id),
+            Some(true),
+            "the eye dropper reveals the palette tab"
+        );
+    }
+
+    // Pinned panels have borders and visible splitters in the main workspace.
+    let palette_panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
+    h.ui().activate_panel(palette_panel);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb2-docks-pinned-panels.png");
+
+    // Change pin state (Git auto-hides), close Find, and resize zones.
+    let git_panel = h.app().git_panel;
+    h.ui().activate_panel(git_panel);
+    let _ = h.render();
+    let git_pin = h.ui()[host]
+        .pin_rect(dock::GIT_ID)
+        .expect("Git has a pin button");
+    click_host_point(
+        &mut h,
+        Point::new(
+            git_pin.x + git_pin.width / 2,
+            git_pin.y + git_pin.height / 2,
+        ),
+    );
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(dock::GIT_ID),
+        Some(DockPanelState::AutoHidden),
+        "clicking the Git pin collapses it to the auto-hide strip"
+    );
+    h.send(Msg::Dock(DockMsg::CloseRequested(dock::FIND_ID.to_owned())));
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_closed(dock::FIND_ID), Some(true));
+    let mut layout = h.ui()[host].layout();
+    layout.sizes.left = 260;
+    layout.sizes.right = 310;
+    layout.sizes.bottom = 190;
+    h.ui().apply_dock_layout(host, &layout);
+    let git_list = h.app().git.widgets.list;
+    h.ui()[git_list].set_column_width(0, 333);
+    h.send(Msg::Dock(DockMsg::LayoutChanged));
+    let _ = h.render();
+    let saved = h.ui()[host].layout();
+    let loaded = Settings::load();
+    let key = Settings::project_key(&project_dir);
+    let saved_text = loaded
+        .project_layouts
+        .get(&key)
+        .expect("layout saved per project in settings.toml");
+    assert!(saved_text.contains("auto_hidden: true"));
+    assert_eq!(loaded.layout_for(Some(&key)), Some(saved_text.as_str()));
+
+    // Close and reopen the same project in the harness.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none());
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    wait_project(&mut h, &project_dir);
+    let restored = h.ui()[host].layout();
+    assert_eq!(restored.sizes, saved.sizes, "panel sizes restored");
+    assert_eq!(restored.sizes.left, 260);
+    assert_eq!(restored.sizes.right, 310);
+    assert_eq!(restored.sizes.bottom, 190);
+    assert_eq!(
+        h.ui()[host].panel_state(dock::GIT_ID),
+        Some(DockPanelState::AutoHidden),
+        "Git stays unpinned (auto-hidden) after reopening the project"
+    );
+    assert_eq!(
+        h.ui()[host].is_panel_pinned(dock::GIT_ID),
+        Some(false),
+        "Git pin state restored"
+    );
+    assert_eq!(
+        h.ui()[host].is_panel_closed(dock::FIND_ID),
+        Some(true),
+        "closed panel state restored"
+    );
+    let git_list = h.app().git.widgets.list;
+    assert_eq!(
+        h.ui()[git_list].columns()[0].get_width(),
+        333,
+        "Git column widths restored per project"
+    );
+
+    // Opening a map after reopen gets the saved map-dock tab group back.
+    let _ = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    for id in map_panel_ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(false),
+            "{id} visible after reopening a map"
+        );
+        assert_eq!(
+            panel_layout_id(&mut h, id).group,
+            panel_layout_id(&mut h, palette_id).group,
+            "{id} restored in the layer tab group"
+        );
+    }
+    assert_eq!(
+        h.ui()[host].panel_title(palette_id),
+        Some("Ground"),
+        "layer tab title is restored dynamically"
+    );
+    let properties_panel = h
+        .app()
+        .properties_dock
+        .as_ref()
+        .expect("properties dock")
+        .panel;
+    h.ui().activate_panel(properties_panel);
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_active(properties_id), Some(true));
+    h.send(Msg::Dock(DockMsg::Activate(properties_id.to_owned())));
+    let _ = h.render();
+
+    // Pin Git back to the bottom group and reopen again: it stays docked/pinned.
+    let git_panel = h.app().git_panel;
+    let problems_panel = h.app().problems_panel;
+    h.ui()
+        .dock_to(git_panel, Some(problems_panel), DockSide::Tabbed);
+    h.ui().activate_panel(git_panel);
+    h.send(Msg::Dock(DockMsg::LayoutChanged));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].panel_state(dock::GIT_ID),
+        Some(DockPanelState::Docked)
+    );
+    assert_eq!(h.ui()[host].is_panel_pinned(dock::GIT_ID), Some(true));
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    wait_project(&mut h, &project_dir);
+    let git_panel = h.app().git_panel;
+    h.ui().activate_panel(git_panel);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_closed(dock::GIT_ID),
+        Some(false),
+        "Git panel stays open on reopen"
+    );
+    assert_eq!(
+        h.ui()[host].panel_state(dock::GIT_ID),
+        Some(DockPanelState::Docked),
+        "Git panel stays pinned on reopen"
+    );
+    assert_eq!(h.ui()[host].is_panel_pinned(dock::GIT_ID), Some(true));
+    save_app_screenshot(&mut h, "fb2-docks-reopened-git-pinned.png");
+    let _ = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_active(properties_id),
+        Some(true),
+        "the active Map Properties tab is restored after reopen"
+    );
+
+    // A different project with no saved layout inherits the default layout.
+    let other_dir = temp.path.join("other_project");
+    let mut other = Project::from_preset("0.3.x", "Other Project", "0.3.x").expect("preset");
+    other
+        .save(&NativeFs, &other_dir.to_string_lossy())
+        .expect("save other project");
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::OpenRecent(other_dir.clone())));
+    wait_project(&mut h, &other_dir);
+    assert_eq!(
+        h.ui()[host].layout().sizes,
+        saved.sizes,
+        "new projects inherit the default layout"
+    );
+}

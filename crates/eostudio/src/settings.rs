@@ -3,8 +3,9 @@
 
 #[cfg(test)]
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,9 +27,21 @@ pub struct Settings {
     /// Project directory paths, most recent first.
     #[serde(default)]
     pub recent_projects: Vec<String>,
-    /// The dock host's saved layout as RON text (`DockLayout::save`).
+    /// The default dock host layout as RON text (`DockLayout::save`), used for new
+    /// projects and as the fallback when a project has no saved layout. Also kept in
+    /// sync with the last saved project layout for compatibility with older settings.
     #[serde(default)]
     pub dock_layout: Option<String>,
+    /// Saved dock host layouts by canonical project path (RON text). Layouts are
+    /// per project but stored with the user's settings, never inside the project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_layouts: BTreeMap<String, String>,
+    /// Remembered record-editor tab captions per canonical project path and table.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_tabs: BTreeMap<String, BTreeMap<String, String>>,
+    /// Remembered list-column widths per canonical project path and panel id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_columns: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -79,6 +92,61 @@ impl Settings {
         self.recent_projects.retain(|entry| entry != path);
         self.recent_projects.insert(0, path.to_owned());
         self.recent_projects.truncate(RECENT_LIMIT);
+    }
+
+    /// The stable key used for per-project layout and UI state.
+    pub fn project_key(path: &Path) -> String {
+        std::fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The saved layout for `project`, falling back to the default layout.
+    pub fn layout_for(&self, project: Option<&str>) -> Option<&str> {
+        project
+            .and_then(|key| self.project_layouts.get(key).map(String::as_str))
+            .or(self.dock_layout.as_deref())
+    }
+
+    /// Saves (or clears) a layout for `project`. The default layout follows the most
+    /// recent project layout so new projects inherit the user's arrangement; clearing
+    /// a project layout also clears the default fallback.
+    pub fn set_layout(&mut self, project: Option<&str>, layout: Option<String>) {
+        if let Some(key) = project {
+            match &layout {
+                Some(text) => {
+                    self.project_layouts.insert(key.to_owned(), text.clone());
+                }
+                None => {
+                    self.project_layouts.remove(key);
+                }
+            }
+        }
+        self.dock_layout = layout;
+    }
+
+    /// Remembered editor tabs for `project`.
+    pub fn tabs_for(&self, project: &str) -> BTreeMap<String, String> {
+        self.project_tabs.get(project).cloned().unwrap_or_default()
+    }
+
+    /// Saves the remembered editor tabs for `project`.
+    pub fn set_tabs(&mut self, project: &str, tabs: BTreeMap<String, String>) {
+        if tabs.is_empty() {
+            self.project_tabs.remove(project);
+        } else {
+            self.project_tabs.insert(project.to_owned(), tabs);
+        }
+    }
+
+    /// Saves the remembered panel column widths for `project`.
+    pub fn set_columns(&mut self, project: &str, columns: BTreeMap<String, Vec<i32>>) {
+        if columns.is_empty() {
+            self.project_columns.remove(project);
+        } else {
+            self.project_columns.insert(project.to_owned(), columns);
+        }
     }
 }
 
