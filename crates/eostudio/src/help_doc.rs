@@ -383,16 +383,16 @@ pub struct PreviewLine {
     pub icon: bool,
 }
 
-fn wrap_help_text(text: &str, measure: &impl Fn(&str) -> i32) -> Vec<String> {
-    const MAX_WIDTH: i32 = 420;
-    if measure(text) < MAX_WIDTH {
+fn wrap_help_text(text: &str, max_width: i32, measure: &impl Fn(&str) -> i32) -> Vec<String> {
+    let max_width = max_width.max(80);
+    if measure(text) < max_width {
         return vec![text.to_owned()];
     }
     let mut pieces = Vec::new();
     let mut start = 0usize;
     while start < text.len() && pieces.len() < 13 {
         let remaining = &text[start..];
-        if measure(remaining) < MAX_WIDTH {
+        if measure(remaining) < max_width {
             pieces.push(remaining.to_owned());
             break;
         }
@@ -400,7 +400,7 @@ fn wrap_help_text(text: &str, measure: &impl Fn(&str) -> i32) -> Vec<String> {
         let mut last_space = None;
         for (offset, ch) in remaining.char_indices() {
             let next = start + offset + ch.len_utf8();
-            if measure(&text[start..next]) >= MAX_WIDTH {
+            if measure(&text[start..next]) >= max_width {
                 break;
             }
             end = next;
@@ -431,9 +431,21 @@ fn wrap_help_text(text: &str, measure: &impl Fn(&str) -> i32) -> Vec<String> {
 /// link lines are underlined, `<newline>` adds a blank row, plain lines get
 /// the small icon unless `<... noicon>` hides it, and lines without a tag or
 /// shorter than two characters are ignored (`Ctrl_help.cpp:120-164,236-248`).
+#[allow(dead_code)] // used by tests; the document uses the width-aware variant
 pub fn render_help_preview(
     source: &str,
     title: Option<&str>,
+    measure: impl Fn(&str) -> i32,
+) -> Vec<PreviewLine> {
+    render_help_preview_width(source, title, 420, measure)
+}
+
+/// Like [`render_help_preview`], wrapping text to `max_width` pixels so the
+/// preview follows its pane width.
+pub fn render_help_preview_width(
+    source: &str,
+    title: Option<&str>,
+    max_width: i32,
     measure: impl Fn(&str) -> i32,
 ) -> Vec<PreviewLine> {
     let (lines, _) = help_text_lines(source);
@@ -487,7 +499,10 @@ pub fn render_help_preview(
         }
         let underline = line_flag || !link_target.is_empty();
         let bold = line_flag;
-        for (index, piece) in wrap_help_text(&text, &measure).into_iter().enumerate() {
+        for (index, piece) in wrap_help_text(&text, max_width, &measure)
+            .into_iter()
+            .enumerate()
+        {
             out.push(PreviewLine {
                 text: piece,
                 underline,
@@ -515,6 +530,8 @@ pub struct HelpDoc {
     #[allow(dead_code)] // kept for scrolling the preview in tests/scripted use
     pub scroll: Handle<ScrollBox>,
     pub info: Handle<Label>,
+    pub preview_width: i32,
+    pub preview_height: i32,
     pub preview: Vec<PreviewLine>,
     /// Text of the link that opened this page, shown on `<title>` lines.
     pub title_text: Option<String>,
@@ -648,6 +665,21 @@ pub fn build_help_document(
             .align(Align::Client)
             .bounds(0, 0, 0, 0),
     );
+    let probe_doc = key.clone();
+    ui.add(
+        preview_group,
+        Canvas::new()
+            .visible(false)
+            .align(Align::Client)
+            .bounds(0, 0, 1, 1)
+            .on_resize(move |size| {
+                Msg::HelpDoc(HelpDocMsg::PreviewResize {
+                    doc: probe_doc.clone(),
+                    width: size.width,
+                    height: size.height,
+                })
+            }),
+    );
     let scroll = ui.add(
         preview_group,
         ScrollBox::new().align(Align::Client).bounds(0, 0, 0, 0),
@@ -678,6 +710,8 @@ pub fn build_help_document(
         canvas,
         scroll,
         info,
+        preview_width: HELP_PREVIEW_WIDTH,
+        preview_height: 200,
         preview: Vec::new(),
         title_text,
         icon: load_help_icon(source),
@@ -690,9 +724,11 @@ pub fn build_help_document(
 pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
     let source = ui[doc.memo].text().to_owned();
     let title = doc.title_text.clone().unwrap_or_else(|| doc.stem.clone());
+    let canvas_width = (doc.preview_width - 24).max(200);
+    let wrap_width = (canvas_width - 32).max(120);
     let lines = {
         let ui_ref = &*ui;
-        render_help_preview(&source, Some(&title), |text| {
+        render_help_preview_width(&source, Some(&title), wrap_width, |text| {
             ui_ref.text_size(text, false).width
         })
     };
@@ -707,7 +743,7 @@ pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
         })
         .collect();
     let height = ((lines.len() as i32) * HELP_LINE_HEIGHT + 8).max(80);
-    ui[doc.canvas].set_bounds(0, 0, HELP_PREVIEW_WIDTH, height);
+    ui[doc.canvas].set_bounds(0, 0, canvas_width, height);
     let scheme = ui.scheme().clone();
     let text_color = scheme.window_text;
     let link_color = scheme.link;
@@ -901,6 +937,17 @@ impl App {
                 }
                 self.log_output(ui, format!("Edited {file}"));
                 self.schedule_validation(ui, None, false);
+            }
+            HelpDocMsg::PreviewResize { doc, width, height } => {
+                if let Some(document) = self.documents.iter_mut().find(|d| d.key == doc)
+                    && let Some(help) = document.help.as_mut()
+                    && width > 0
+                    && (help.preview_width != width || help.preview_height != height)
+                {
+                    help.preview_width = width;
+                    help.preview_height = height;
+                    refresh_help_preview(ui, help);
+                }
             }
             HelpDocMsg::PreviewClick { doc, x, y } => {
                 if x < 20 || y < 4 {

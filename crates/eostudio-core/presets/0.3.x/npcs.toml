@@ -86,6 +86,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+reserved = true
 label = "Race"
 group = "General"
 tab = "General"
@@ -138,7 +139,7 @@ roles = ["npc_type"]
 label = "Type"
 group = "General"
 tab = "General"
-help = "NPC behaviour category: Friendly (0), Passive (1), Aggressive (2, attacks players on sight), Reserved3 (3), Reserved4 (4), Reserved5 (5), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). Which types can be fought is set by the schema's combat flag (by default types 1-5: Passive, Aggressive, Reserved3, Reserved4 and Reserved5); the game interface cannot click-target Reserved3. The type selects what clicking the NPC opens and which other settings are used."
+help = "NPC behaviour category: Friendly (0), Passive (1), Aggressive (2, attacks players on sight), Reserved3 (3), Reserved4 (4), Reserved5 (5), Shop (6), Inn (7), Reserved8 (8), Bank (9), Barber (10), Guild (11), Priest (12), Lawyer (13), Trainer (14) and Quest (15). Which types can be fought depends on the project's NPC type rules (by default Passive, Aggressive, Reserved3, Reserved4 and Reserved5); the game interface cannot click-target Reserved3. The type selects what clicking the NPC opens and which other settings are used."
 order = 3
 tooltip = true
 

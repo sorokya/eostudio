@@ -580,6 +580,7 @@ help = "Experience points granted when the item is used; level-ups and stat gain
 [[fields.cases]]
 when = { field = "type", values = ["EffectPotion"] }
 label = "Effect"
+role = "graphic:gfx024"
 help = "Effect number played on the character when the potion is used (0-239); larger values play nothing."
 [[fields.cases]]
 when = { field = "type", values = ["HairDye"] }
@@ -720,7 +721,7 @@ applies = { field = "type", flag = "equippable" }
 label = "Class requirement"
 group = "Requirements"
 tab = "General"
-help = "Class id required to equip this item; 0 means any class, and descendant classes also qualify. A character of another class cannot equip it."
+help = "Class required to equip this item; 0 means any class, and descendant classes also qualify. A character of another class cannot equip it."
 order = 30
 tooltip = true
 

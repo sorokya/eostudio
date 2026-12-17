@@ -174,6 +174,60 @@ pub(crate) fn field_bounds(field: &Field, record: &Record) -> (i64, i64) {
     }
 }
 
+/// Bounds of the chosen target map along one axis: `0..=width-1` for X and
+/// `0..=height-1` for Y, or `None` when the value names no existing map.
+pub(crate) fn map_bounds_for_value(
+    project: &Project,
+    value: Option<&Value>,
+    x_axis: bool,
+) -> Option<(i64, i64)> {
+    let key = resolve_map_key(project, value?)?;
+    let map = project.map_documents.get(&key)?;
+    let schema = project.map_schema()?;
+    let dimension = if x_axis {
+        map_width(map, schema)
+    } else {
+        map_height(map, schema)
+    };
+    (dimension > 0).then(|| (0, i64::from(dimension - 1)))
+}
+
+/// Bounds shown for a coordinate axis field: the chosen map's tile bounds
+/// intersected with the field's own game range, when the sibling map field of
+/// the same coordinate triple resolves to an existing map.
+pub(crate) fn coord_axis_bounds(
+    project: &Project,
+    fields: &[Field],
+    record: &Record,
+    field: &Field,
+) -> Option<(i64, i64)> {
+    let mut axis: Option<(bool, Option<String>)> = None;
+    for role in field.roles_for(record) {
+        match role {
+            Role::CoordX(group) => {
+                axis = Some((true, group.clone()));
+                break;
+            }
+            Role::CoordY(group) => {
+                axis = Some((false, group.clone()));
+                break;
+            }
+            _ => {}
+        }
+    }
+    let (x_axis, group) = axis?;
+    let map_field = fields.iter().find(|candidate| {
+        candidate.roles_for(record).iter().any(
+            |role| matches!(role, Role::CoordMap(candidate_group) if *candidate_group == group),
+        )
+    })?;
+    let map_bounds = map_bounds_for_value(project, record.get(&map_field.name), x_axis)?;
+    let (field_min, field_max) = field_bounds(field, record);
+    let low = field_min.max(map_bounds.0);
+    let high = field_max.min(map_bounds.1);
+    (low <= high).then_some((low, high))
+}
+
 /// Binding stored on a scalar cell whose field is the map of a potential
 /// coordinate triple.
 #[derive(Debug, Clone)]
@@ -406,8 +460,8 @@ impl CoordPicker {
         let (x, y) = (i64::from(tile.0), i64::from(tile.1));
         tile.0 >= 0
             && tile.1 >= 0
-            && tile.0 <= map_width(map, schema)
-            && tile.1 <= map_height(map, schema)
+            && tile.0 < map_width(map, schema)
+            && tile.1 < map_height(map, schema)
             && x >= self.x_bounds.0
             && x <= self.x_bounds.1
             && y >= self.y_bounds.0

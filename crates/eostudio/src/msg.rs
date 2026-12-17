@@ -488,6 +488,12 @@ pub enum FormulaMsg {
         doc: DocKey,
         row: usize,
     },
+    /// The Formulas document pane was resized; reflow its layout.
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
     ExpressionChanged {
         doc: DocKey,
         text: String,
@@ -565,6 +571,12 @@ pub enum GfxMsg {
     PickerResult(ModalResult),
     /// The graphics document filter changed.
     DocFilter { doc: DocKey, text: String },
+    /// The graphics document pane was resized; stretch the details pane.
+    DocResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
     /// A graphics entry row was selected.
     DocSelect { doc: DocKey, row: usize },
     /// The pointer moved over the graphics entry grid (or left it).
@@ -630,6 +642,7 @@ impl GfxMsg {
         match self {
             Self::OpenPicker { doc, .. }
             | Self::DocFilter { doc, .. }
+            | Self::DocResize { doc, .. }
             | Self::DocSelect { doc, .. }
             | Self::DocGridHover { doc, .. }
             | Self::DocPreviewHover { doc, .. }
@@ -1146,6 +1159,12 @@ pub enum HelpDocMsg {
     TextChanged { doc: DocKey, text: String },
     /// A link line in the rendered help preview was clicked.
     PreviewClick { doc: DocKey, x: i32, y: i32 },
+    /// The preview pane was resized; rewrap the rendered page to fit it.
+    PreviewResize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
 }
 
 /// Core edit commands dispatched through the app's normal per-document edit path.
@@ -1220,6 +1239,9 @@ pub enum EditorMsg {
     },
     /// Open the smart graphic picker for a graphic/doll graphic field.
     OpenGfxPicker { doc: DocKey, path: FieldPath },
+    /// Open the graphics browser document at the current value of a
+    /// graphic/doll graphic field.
+    BrowseGfx { doc: DocKey, path: FieldPath },
     /// A grid cell selection moved; nested grids under `path` follow `row`.
     GridSelected {
         doc: DocKey,

@@ -50,7 +50,6 @@ use crate::msg::{EditorMsg, Msg, RefMsg};
 
 pub(crate) const GROUP_X: i32 = 8;
 pub(crate) const GROUP_WIDTH: i32 = 624;
-pub const TWO_COLUMN_MIN_WIDTH: i32 = 900;
 
 pub const PREVIEW_HOST_WIDTH: i32 = preview::ITEM_PREVIEW_GROUP_WIDTH + 2 * GROUP_X;
 const MIN_RECORD_WIDTH: i32 = 280;
@@ -66,6 +65,10 @@ const FIELD_GAP: i32 = 6;
 const ROW_HEIGHT: i32 = 28;
 const LABEL_WIDTH: i32 = 140;
 const INPUT_MAX_WIDTH: i32 = 300;
+/// Text fields keep growing with the available column width (M4.7 finding 9);
+/// pickers and combos grow more modestly.
+const STRING_INPUT_MAX_WIDTH: i32 = 600;
+const CHOICE_INPUT_MAX_WIDTH: i32 = 420;
 const MIN_INPUT_WIDTH: i32 = 120;
 const UNIT_WIDTH: i32 = 42;
 const HINT_WIDTH: i32 = 128;
@@ -84,6 +87,7 @@ const GRAPHIC_BUTTON_MIN_WIDTH: i32 = 32;
 const GRAPHIC_BUTTON_MAX_WIDTH: i32 = 180;
 const GRAPHIC_BUTTON_PADDING: i32 = 12;
 const GRAPHIC_BUTTON_HEIGHT: i32 = 40;
+const GRAPHIC_BROWSE_WIDTH: i32 = 22;
 const GRAPHIC_ROW_HEIGHT: i32 = 44;
 const GRAPHIC_THUMBNAIL_MAX_HEIGHT: u32 = 36;
 const NESTED_GRID_HEIGHT: i32 = 140;
@@ -543,6 +547,9 @@ pub struct RecordEditor {
     /// The "..." or inline graphic button for each `graphic:<file>` or
     /// `doll_graphic` field.
     pub gfx_picker_buttons: BTreeMap<FieldPath, Handle<Button<Msg>>>,
+    /// The compact "..." button that opens the graphics browser at the
+    /// current graphic for each `graphic:<file>` or `doll_graphic` field.
+    pub gfx_browse_buttons: BTreeMap<FieldPath, Handle<Button<Msg>>>,
     /// Inline thumbnail/label button state for `graphic:<file>` fields.
     pub(crate) gfx_fields: BTreeMap<FieldPath, GfxFieldBinding>,
     /// NPC, item or spell preview panel when the table has one.
@@ -1313,7 +1320,11 @@ fn field_help_with_encoding(help: &str, field: &Field, bounds: Option<(i64, i64)
     let limit = match &field.ty {
         FieldType::Int { min, max } => {
             let (min, max) = bounds.unwrap_or((*min, *max));
-            Some(format!("Range {min}\u{2013}{max}"))
+            Some(format!(
+                "Range {}\u{2013}{}",
+                format_range_bound(min),
+                format_range_bound(max)
+            ))
         }
         FieldType::String { max_length } => Some(format!("Max length {max_length}")),
         _ => None,
@@ -1328,20 +1339,23 @@ fn field_help_with_encoding(help: &str, field: &Field, bounds: Option<(i64, i64)
     }
 }
 
-/// Abbreviates a very large bound for the dim inline range label
-/// (`4097152080` -> `4.1B`). Small bounds such as `64008` stay exact.
-pub(crate) fn compact_range_bound(value: i64) -> String {
-    let abs = value.unsigned_abs();
-    let (divisor, suffix) = if abs >= 1_000_000_000 {
-        (1_000_000_000.0, "B")
-    } else if abs >= 1_000_000 {
-        (1_000_000.0, "M")
+/// Formats one range bound with thousands separators (`64008` -> `64,008`).
+/// The same rule is used everywhere a range is shown so bounds read the same
+/// in editors, tooltips and map entity forms.
+pub(crate) fn format_range_bound(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut grouped = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    if value < 0 {
+        format!("-{grouped}")
     } else {
-        return value.to_string();
-    };
-    let scaled = format!("{:.1}", value as f64 / divisor);
-    let trimmed = scaled.strip_suffix(".0").unwrap_or(&scaled);
-    format!("{trimmed}{suffix}")
+        grouped
+    }
 }
 
 pub(crate) fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Option<String> {
@@ -1350,8 +1364,8 @@ pub(crate) fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Op
             let (min, max) = bounds.unwrap_or((*min, *max));
             Some(format!(
                 "{}\u{2013}{}",
-                compact_range_bound(min),
-                compact_range_bound(max)
+                format_range_bound(min),
+                format_range_bound(max)
             ))
         }
         FieldType::String { max_length } => Some(format!("max {max_length}")),
@@ -1363,7 +1377,11 @@ pub(crate) fn field_range_hint(field: &Field, bounds: Option<(i64, i64)>) -> Str
     match &field.ty {
         FieldType::Int { min, max } => {
             let (min, max) = bounds.unwrap_or((*min, *max));
-            format!("Range {min}\u{2013}{max}")
+            format!(
+                "Range {}\u{2013}{}",
+                format_range_bound(min),
+                format_range_bound(max)
+            )
         }
         FieldType::String { max_length } => format!("Max length {max_length}"),
         _ => String::new(),
@@ -1400,7 +1418,9 @@ fn out_of_range_warning(
         return None;
     }
     Some(format!(
-        "{number} is outside the usual range {min}\u{2013}{max}. The game may not handle it."
+        "{number} is outside the usual range {}\u{2013}{}. The game may not handle it.",
+        format_range_bound(min),
+        format_range_bound(max)
     ))
 }
 
@@ -1441,6 +1461,13 @@ fn field_has_gfx_picker(field: &Field) -> bool {
     field
         .roles
         .iter()
+        .chain(
+            field
+                .hints
+                .cases
+                .iter()
+                .flat_map(|case| case.roles.iter().flatten()),
+        )
         .any(|role| matches!(role, Role::Graphic(Some(_)) | Role::DollGraphic))
 }
 
@@ -2342,6 +2369,18 @@ fn build_scalar_cell_with_path(
                 .visible(false),
         );
         editor.gfx_picker_buttons.insert(path.clone(), button);
+        let browse = ui.add(
+            group,
+            Button::new("\u{2026}")
+                .hint("Open this graphic in the Graphics Browser")
+                .on_click(Msg::Editor(EditorMsg::BrowseGfx {
+                    doc: doc_key.clone(),
+                    path: path.clone(),
+                }))
+                .bounds(0, 0, GRAPHIC_BROWSE_WIDTH, 21)
+                .visible(false),
+        );
+        editor.gfx_browse_buttons.insert(path.clone(), browse);
         editor.gfx_fields.insert(
             path.clone(),
             GfxFieldBinding {
@@ -3341,7 +3380,7 @@ fn build_master_detail_page(
             let path_for_button = list_path.clone();
             let field_name = item_field.name.clone();
             let count = ref_list_count_at(&initial_row, &field_name);
-            let caption = format!("{}… ({count})", field_label(item_field));
+            let caption = format!("{} ({count})…", field_label(item_field));
             let hint = field_help(item_field);
             let button = ui.add(
                 detail_group,
@@ -3564,6 +3603,7 @@ pub fn build_record_editor(
         field_order: Vec::new(),
         grids: BTreeMap::new(),
         gfx_picker_buttons: BTreeMap::new(),
+        gfx_browse_buttons: BTreeMap::new(),
         gfx_fields: BTreeMap::new(),
         preview: None,
         bitmaps: bitmaps.cloned(),
@@ -4062,7 +4102,7 @@ fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -
             .get(&cell.path)
             .is_some_and(|gfx| gfx.visible.get())
     }) {
-        width += 4 + graphic_button_width(editor, cell);
+        width += 4 + graphic_button_width(editor, cell) + 4 + GRAPHIC_BROWSE_WIDTH;
     }
     if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
         width += 4 + coord_picker::COORD_BUTTON_WIDTH;
@@ -4225,9 +4265,14 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         (inner_identity_w, TAB_MARGIN, inner_identity_w)
     };
     let header_available = fields_width.max(1);
-    let max_header_cols = header_cells.len().max(1);
+    let is_wide_header = |cell: &ScalarCell| matches!(cell.field.ty, FieldType::String { .. });
+    let narrow_header_count = header_cells
+        .iter()
+        .filter(|cell| !is_wide_header(cell))
+        .count()
+        .max(1);
     let mut header_cols = 1;
-    for candidate in (1..=max_header_cols).rev() {
+    for candidate in (1..=narrow_header_count).rev() {
         let cell_w =
             (header_available - HEADER_COLUMN_GAP * (candidate as i32 - 1)) / candidate as i32;
         if cell_w >= header_required {
@@ -4238,29 +4283,75 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     let cell_w = ((header_available - HEADER_COLUMN_GAP * (header_cols as i32 - 1))
         / header_cols as i32)
         .max(1);
-    let header_metrics = cell_row_metrics(ui, editor, &header_cells, header_cols);
+    // A wide text field (the record name or chant) takes its own full row;
+    // the remaining header fields flow in equal columns below it.
+    let mut placements: Vec<(usize, i32, usize, i32)> = Vec::new();
+    let mut row = 0usize;
+    let mut col = 0i32;
+    let header_cols_i32 = header_cols as i32;
+    for (index, cell) in header_cells.iter().enumerate() {
+        if is_wide_header(cell) {
+            if col > 0 {
+                row += 1;
+                col = 0;
+            }
+            placements.push((index, 0, row, header_cols_i32));
+            row += 1;
+        } else {
+            placements.push((index, col, row, 1));
+            col += 1;
+            if col >= header_cols_i32 {
+                col = 0;
+                row += 1;
+            }
+        }
+    }
+    if col > 0 {
+        row += 1;
+    }
+    let header_row_count = row.max(1);
+    let mut header_metrics: Vec<(i32, i32)> = vec![(ROW_HEIGHT, 21); header_row_count];
+    for (index, _, cell_row, _) in &placements {
+        let cell = &header_cells[*index];
+        let height = cell_row_height(ui, editor, cell);
+        let metrics = &mut header_metrics[*cell_row];
+        if editor
+            .gfx_fields
+            .get(&cell.path)
+            .is_some_and(|gfx| gfx.visible.get())
+        {
+            let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
+            metrics.0 = height.max(GRAPHIC_ROW_HEIGHT).max(metrics.0);
+            metrics.1 = bottom.max(metrics.1);
+        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
+            metrics.0 = height.max(metrics.0);
+            metrics.1 = height.max(metrics.1);
+        } else {
+            metrics.0 = metrics.0.max(height);
+        }
+    }
     let mut header_tops = Vec::with_capacity(header_metrics.len());
     let mut cursor_y = fields_y;
     for &(height, _) in &header_metrics {
         header_tops.push(cursor_y);
         cursor_y += height;
     }
-    for (index, cell) in header_cells.iter().enumerate() {
-        let col = index % header_cols;
-        let row = index / header_cols;
-        let x = TAB_MARGIN + col as i32 * (cell_w + HEADER_COLUMN_GAP);
-        let y = header_tops.get(row).copied().unwrap_or(fields_y);
+    for (index, col, cell_row, span) in &placements {
+        let cell = &header_cells[*index];
+        let x = TAB_MARGIN + *col * (cell_w + HEADER_COLUMN_GAP);
+        let y = header_tops.get(*cell_row).copied().unwrap_or(fields_y);
         let row_height = header_metrics
-            .get(row)
+            .get(*cell_row)
             .map(|(height, _)| *height)
             .unwrap_or(ROW_HEIGHT);
+        let width = if *span > 1 { header_available } else { cell_w };
         layout_scalar_at(
             ui,
             editor,
             cell,
             x,
             y,
-            cell_w,
+            width,
             header_label_width,
             row_height,
         );
@@ -4318,7 +4409,9 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     editor.help_height.set(help_height);
     ui[editor.help_pane].set_bounds(0, 0, width, help_height);
     let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(120);
-    let cols = if width >= TWO_COLUMN_MIN_WIDTH { 3 } else { 1 };
+    // Let each section fit as many compact label/control pairs per row as its
+    // own width allows; the per-section loop falls back to fewer columns.
+    let cols = 3;
     // The visible tab page's scroll box sets the height budget for list tabs.
     // When this runs before the first layout, fall back to the root panel size.
     let tab_strip = if editor.pages.is_some() { 28 } else { 0 };
@@ -4944,6 +5037,14 @@ fn layout_scalar_at_impl(
         Some(FieldBinding::Bool { .. }) | Some(FieldBinding::Checkbox { .. }) => {
             input_width = CHECKBOX_INPUT_WIDTH.min(available.max(1));
         }
+        Some(FieldBinding::Str { .. }) => {
+            input_width = available.min(STRING_INPUT_MAX_WIDTH);
+        }
+        Some(FieldBinding::Enum { .. })
+        | Some(FieldBinding::Choice { .. })
+        | Some(FieldBinding::Ref { .. }) => {
+            input_width = available.min(CHOICE_INPUT_MAX_WIDTH);
+        }
         _ => {}
     }
     match editor.fields.get_mut(&cell.path) {
@@ -4977,6 +5078,21 @@ fn layout_scalar_at_impl(
         ui[picker].set_bounds(trailing_x + 4, y + picker_dy, picker_width, picker_height);
         if visible {
             trailing_x += 4 + picker_width;
+        }
+    }
+    if let Some(browse) = editor.gfx_browse_buttons.get(&cell.path).copied() {
+        let visible = editor
+            .gfx_fields
+            .get(&cell.path)
+            .is_some_and(|gfx| gfx.visible.get());
+        let browse_dy = if row_height > 21 {
+            (row_height - 21) / 2
+        } else {
+            0
+        };
+        ui[browse].set_bounds(trailing_x + 4, y + browse_dy, GRAPHIC_BROWSE_WIDTH, 21);
+        if visible {
+            trailing_x += 4 + GRAPHIC_BROWSE_WIDTH;
         }
     }
     let coord_visible = cell.coord_pick.is_some_and(|pick| ui[pick].is_visible());
@@ -5644,6 +5760,7 @@ pub(crate) fn build_references_list(
     thumbs: Option<&ThumbService>,
 ) -> ReferencesWidget {
     let specs = associations::reference_groups(project, refs, table, key);
+    let multiple_groups = specs.len() > 1;
     let count: usize = specs.iter().map(|group| group.rows.len()).sum();
     let panel = ui.add(
         parent,
@@ -5682,15 +5799,17 @@ pub(crate) fn build_references_list(
     let mut row_kinds = Vec::new();
     for spec in specs {
         let group_caption = format!("{} ({})", spec.caption, spec.rows.len());
-        let group_heading = ui.add(
-            scroll,
-            Label::new(group_caption.clone())
-                .bold(true)
-                .show_accel_char(false)
-                .bounds(4, 2, 232, 14),
-        );
-        row_kinds.push(ReferenceListRow::Heading(group_headings.len()));
-        group_headings.push(group_heading);
+        if multiple_groups {
+            let group_heading = ui.add(
+                scroll,
+                Label::new(group_caption.clone())
+                    .bold(true)
+                    .show_accel_char(false)
+                    .bounds(4, 2, 232, 14),
+            );
+            row_kinds.push(ReferenceListRow::Heading(group_headings.len()));
+            group_headings.push(group_heading);
+        }
         group_captions.push(group_caption);
         for row in spec.rows {
             let (image, icon_key) = associations::reference_row_icon(project, &row, thumbs);
@@ -5754,23 +5873,26 @@ pub fn refresh_references(
     widget.group_captions.clear();
     widget.row_kinds.clear();
     let specs = associations::reference_groups(project, refs, &table, &key);
+    let multiple_groups = specs.len() > 1;
     let count: usize = specs.iter().map(|group| group.rows.len()).sum();
     ui[widget.heading].set_caption(format!("Referenced by ({count})"));
     ui[widget.scroll].set_visible(count > 0);
     ui[widget.empty].set_visible(count == 0);
     for spec in specs {
         let group_caption = format!("{} ({})", spec.caption, spec.rows.len());
-        let group_heading = ui.add(
-            widget.scroll,
-            Label::new(group_caption.clone())
-                .bold(true)
-                .show_accel_char(false)
-                .bounds(4, 2, 232, 14),
-        );
-        widget
-            .row_kinds
-            .push(ReferenceListRow::Heading(widget.group_headings.len()));
-        widget.group_headings.push(group_heading);
+        if multiple_groups {
+            let group_heading = ui.add(
+                widget.scroll,
+                Label::new(group_caption.clone())
+                    .bold(true)
+                    .show_accel_char(false)
+                    .bounds(4, 2, 232, 14),
+            );
+            widget
+                .row_kinds
+                .push(ReferenceListRow::Heading(widget.group_headings.len()));
+            widget.group_headings.push(group_heading);
+        }
         widget.group_captions.push(group_caption);
         for row in spec.rows {
             let (image, icon_key) = associations::reference_row_icon(project, &row, thumbs);
@@ -6148,6 +6270,10 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         .cloned()
         .unwrap_or_default();
 
+    let schema_fields = project
+        .schema(&editor.target.table)
+        .map(|schema| schema.fields.clone())
+        .unwrap_or_default();
     let mut cells: Vec<ScalarCell> = editor.header_layout.cells.clone();
     for tab in &editor.tab_layouts {
         for section in &tab.sections {
@@ -6163,7 +6289,9 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         let applies = field.applies_to(&record);
         let presentation = field.presentation_for(&record);
         let raw_help = presentation_help(field, &presentation);
-        let help = field_help_with_encoding(&raw_help, field, presentation.int_bounds());
+        let range_bounds = coord_picker::coord_axis_bounds(project, &schema_fields, &record, field)
+            .or_else(|| presentation.int_bounds());
+        let help = field_help_with_encoding(&raw_help, field, range_bounds);
         let label = presentation_label(field, &presentation);
 
         let (ref_table, ref_int_id) = match &presentation.reference {
@@ -6189,21 +6317,27 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
             &active,
             Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. })
         );
-        let gfx_binding = editor.gfx_fields.get(&cell.path);
-        let gfx_is_doll = gfx_binding.is_some_and(|gfx| gfx.doll);
+        let gfx_role = presentation.roles.iter().find_map(|role| match role {
+            Role::Graphic(Some(file)) => Some((file.clone(), false)),
+            Role::DollGraphic => Some((String::new(), true)),
+            _ => None,
+        });
+        let gfx_is_doll = gfx_role.as_ref().is_some_and(|(_, doll)| *doll);
         let has_paperdoll =
             editor.target.table == "items" && project.item_paperdoll(&record).is_some();
-        let gfx_visible =
-            cell.picker.is_some() && active_is_numeric && (!gfx_is_doll || has_paperdoll);
+        let gfx_visible = cell.picker.is_some()
+            && active_is_numeric
+            && gfx_role.is_some()
+            && (!gfx_is_doll || has_paperdoll);
 
         let value = edit::value_at(project, &editor.target, &cell.path).ok();
-        let warning = out_of_range_warning(field, value.as_ref(), presentation.int_bounds());
+        let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
         set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
         if let Some(range) = cell.range
-            && let Some(text) = field_range_label(field, presentation.int_bounds())
+            && let Some(text) = field_range_label(field, range_bounds)
         {
             ui[range].set_caption(text);
-            ui[range].set_hint(field_range_hint(field, presentation.int_bounds()));
+            ui[range].set_hint(field_range_hint(field, range_bounds));
         }
         mark_scalar_range_warning(ui, cell, warning.as_deref());
         ui[cell.label].set_caption(format!("{label}:"));
@@ -6230,7 +6364,19 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
             ui[picker].set_visible(gfx_visible);
             ui[picker].set_enabled(applies);
         }
-        if let Some(gfx) = editor.gfx_fields.get(&cell.path) {
+        if let Some(browse) = editor.gfx_browse_buttons.get(&cell.path).copied() {
+            ui[browse].set_visible(gfx_visible);
+            ui[browse].set_enabled(applies);
+        }
+        if let Some(gfx) = editor.gfx_fields.get_mut(&cell.path) {
+            if let Some((file, doll)) = &gfx_role {
+                if gfx.gfx_file != *file {
+                    gfx.gfx_file = file.clone();
+                }
+                if gfx.doll != *doll {
+                    gfx.doll = *doll;
+                }
+            }
             gfx.visible.set(gfx_visible);
         }
         if let Some(coord) = &cell.coord {
@@ -6394,6 +6540,11 @@ fn refresh_master_detail_presentation(
     let keys: Vec<FieldPath> = editor.master_details.keys().cloned().collect();
     let target = editor.target.clone();
     for key in keys {
+        let scope_fields = editor
+            .grids
+            .get(&key)
+            .map(|grid| grid.item_fields.clone())
+            .unwrap_or_default();
         let Some(detail) = editor.master_details.get(&key).cloned() else {
             continue;
         };
@@ -6420,7 +6571,10 @@ fn refresh_master_detail_presentation(
             let applies = has_row && field.applies_to(&condition_record);
             let presentation = field.presentation_for(&condition_record);
             let raw_help = presentation_help(field, &presentation);
-            let help = field_help_with_encoding(&raw_help, field, presentation.int_bounds());
+            let range_bounds =
+                coord_picker::coord_axis_bounds(project, &scope_fields, &condition_record, field)
+                    .or_else(|| presentation.int_bounds());
+            let help = field_help_with_encoding(&raw_help, field, range_bounds);
             let full_label = presentation_label(field, &presentation);
             let compact = compact_label_caption(&full_label);
             let (ref_table, ref_int_id) = match &presentation.reference {
@@ -6447,13 +6601,13 @@ fn refresh_master_detail_presentation(
                 Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. })
             );
             let value = edit::value_at(project, &target, &cell.path).ok();
-            let warning = out_of_range_warning(field, value.as_ref(), presentation.int_bounds());
+            let warning = out_of_range_warning(field, value.as_ref(), range_bounds);
             set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
             if let Some(range) = cell.range
-                && let Some(text) = field_range_label(field, presentation.int_bounds())
+                && let Some(text) = field_range_label(field, range_bounds)
             {
                 ui[range].set_caption(text);
-                ui[range].set_hint(field_range_hint(field, presentation.int_bounds()));
+                ui[range].set_hint(field_range_hint(field, range_bounds));
             }
             mark_scalar_range_warning(ui, cell, warning.as_deref());
             ui[cell.label].set_caption(compact);
@@ -6491,6 +6645,10 @@ fn refresh_master_detail_presentation(
             if let Some(picker) = cell.picker {
                 ui[picker].set_visible(false);
                 ui[picker].set_enabled(applies);
+            }
+            if let Some(browse) = editor.gfx_browse_buttons.get(&cell.path).copied() {
+                ui[browse].set_visible(false);
+                ui[browse].set_enabled(applies);
             }
             if let Some(binding) = &active {
                 show_binding(ui, binding);
@@ -6531,7 +6689,7 @@ fn refresh_master_detail_presentation(
         for list_ui in &detail.detail_lists {
             let applies = has_row && list_ui.field.applies_to(&condition_record);
             let count = ref_list_count_at(&condition_record, &list_ui.field.name);
-            let caption = format!("{}… ({count})", field_label(&list_ui.field));
+            let caption = format!("{} ({count})…", field_label(&list_ui.field));
             if ui[list_ui.button].caption() != caption {
                 ui[list_ui.button].set_caption(caption);
             }
@@ -6774,6 +6932,9 @@ pub(crate) fn select_master_detail_row(
         editor.hints.remove(&old);
         if let Some(picker) = editor.gfx_picker_buttons.remove(&old) {
             editor.gfx_picker_buttons.insert(new.clone(), picker);
+        }
+        if let Some(browse) = editor.gfx_browse_buttons.remove(&old) {
+            editor.gfx_browse_buttons.insert(new.clone(), browse);
         }
         if let Some(gfx) = editor.gfx_fields.remove(&old) {
             editor.gfx_fields.insert(new.clone(), gfx);

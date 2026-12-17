@@ -3481,6 +3481,9 @@ impl App {
             EditorMsg::OpenGfxPicker { doc, path } => {
                 self.handle_gfx_message(ui, GfxMsg::OpenPicker { doc, path });
             }
+            EditorMsg::BrowseGfx { doc, path } => {
+                self.browse_gfx_field(ui, &doc, &path);
+            }
             EditorMsg::TabSelected { doc, index } => {
                 let table = match &doc {
                     DocKey::Record { table, .. } => Some(table.clone()),
