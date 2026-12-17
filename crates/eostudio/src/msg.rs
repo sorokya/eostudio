@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bevel::{
-    DockPanelState, FileDialogAction, FileDialogResult, KeyEvent, ModalResult, MouseEvent, NodeId,
-    Point, Rect, Size, WidgetId,
+    DockPanelState, FileDialogAction, FileDialogResult, FolderDialogAction, FolderDialogResult,
+    KeyEvent, ModalResult, MouseEvent, NodeId, Point, Rect, Size, WidgetId,
 };
 use eostudio::thumbs::ThumbReady;
 use eostudio_core::combat::EquipSlot;
@@ -441,10 +441,28 @@ pub enum GfxMsg {
         doc: DocKey,
         action: GfxResourceAction,
     },
-    /// A resource-action dialog's path field changed.
-    PathChanged(String),
-    /// A resource-action dialog closed.
-    PathResult(ModalResult),
+    /// The active graphics editing dialog closed with OK/Cancel.
+    DialogResult(ModalResult),
+    /// The Add Entry dialog's id text changed.
+    AddIdChanged(String),
+    /// The Add Entry dialog's Browse button for a frame slot was pressed.
+    AddBrowseSlot(usize),
+    /// The Replace dialog chose another frame slot.
+    ReplaceFrame(usize),
+    /// The graphics file dialog forwarded a user action.
+    GfxFileDialogAction(FileDialogAction),
+    /// The graphics file dialog closed.
+    GfxFileDialogResult(FileDialogResult),
+    /// The graphics folder dialog forwarded a user action.
+    GfxFolderDialogAction(FolderDialogAction),
+    /// The graphics folder dialog closed.
+    GfxFolderDialogResult(FolderDialogResult),
+    /// A reference link in the Remove dialog was clicked.
+    RemoveOpenReference {
+        table: String,
+        key: Key,
+        position: Option<(i32, i32)>,
+    },
     /// Open a map document centred on (and selecting) a map graphic tile.
     OpenMapTile { map: Key, tile: (i32, i32) },
 }
@@ -471,8 +489,15 @@ impl GfxMsg {
             | Self::PickerHover(_)
             | Self::PickerActivate(_)
             | Self::PickerResult(_)
-            | Self::PathChanged(_)
-            | Self::PathResult(_)
+            | Self::DialogResult(_)
+            | Self::AddIdChanged(_)
+            | Self::AddBrowseSlot(_)
+            | Self::ReplaceFrame(_)
+            | Self::GfxFileDialogAction(_)
+            | Self::GfxFileDialogResult(_)
+            | Self::GfxFolderDialogAction(_)
+            | Self::GfxFolderDialogResult(_)
+            | Self::RemoveOpenReference { .. }
             | Self::OpenMapTile { .. } => None,
         }
     }

@@ -403,6 +403,24 @@ impl ProjectTreeState {
             .and_then(|service| service.request(key))
     }
 
+    /// Updates the tree's thumbnail service after a graphics edit, dropping the
+    /// cached icons that the changed resource affects so rows refresh.
+    pub(crate) fn set_gfx_bitmap(&mut self, file: &str, resource_id: u32, png: Option<Vec<u8>>) {
+        if let Some(service) = self.service.as_ref() {
+            service.set_bitmap(file, resource_id, png);
+        }
+        let affected = |key: &ThumbKey| {
+            key.gfx_file == file
+                && (key.resource_id == resource_id
+                    || (file == "gfx021"
+                        && gfx_lib::entry_id_for_resource(file, resource_id).is_some()
+                        && gfx_lib::entry_id_for_resource(file, resource_id)
+                            == gfx_lib::entry_id_for_resource(file, key.resource_id)))
+        };
+        self.thumb_indices.retain(|key, _| !affected(key));
+        self.pending.retain(|key| !affected(key));
+    }
+
     /// Updates the shared lazy-tooltip context with the open project and
     /// graphics source after a project load or tree rebuild.
     pub(crate) fn set_tooltip_context(

@@ -182,17 +182,34 @@ fn f4_graphics_names_picker_documents_previews_and_screenshots() {
         .save_png(&scratch.join("f4-gfx-npcs.png"))
         .expect("save f4-gfx-npcs.png");
 
-    // Resource-level export writes the selected resource's PNG.
-    let export_path = temp.path.join("exported.png");
+    // Resource-level export of a multi-resource entry writes every bitmap to a folder.
+    let export_dir = temp.path.join("exported");
+    fs::create_dir_all(&export_dir).expect("create export folder");
+    let exported_resource = {
+        let index = doc_index(&h, &npc_doc);
+        let gfx = h.app().documents[index].gfx.as_ref().unwrap();
+        let entry = &gfx.entries[gfx.selected.unwrap()];
+        entry.primary_resource("gfx021").unwrap()
+    };
     h.send(Msg::Gfx(GfxMsg::DocResourceAction {
         doc: npc_doc.clone(),
         action: crate::msg::GfxResourceAction::Export,
     }));
-    h.send(Msg::Gfx(GfxMsg::PathChanged(
-        export_path.to_string_lossy().into_owned(),
+    assert!(
+        h.app().gfx_folder_dialog.is_some(),
+        "Export opens a folder picker"
+    );
+    h.send(Msg::Gfx(GfxMsg::GfxFolderDialogResult(
+        bevel::FolderDialogResult::Folder {
+            path: export_dir.to_string_lossy().into_owned(),
+        },
     )));
-    h.send(Msg::Gfx(GfxMsg::PathResult(bevel::ModalResult::Ok)));
-    assert!(export_path.exists(), "Export PNG writes the bitmap file");
+    assert!(
+        export_dir
+            .join(format!("gfx021-{exported_resource}.png"))
+            .exists(),
+        "Export PNG writes the bitmap files"
+    );
 
     // 4. Hat library document: paperdoll preview on the male character.
     let hat_doc = DocKey::Gfx("gfx015".to_owned());
@@ -1150,10 +1167,16 @@ fn m46_g1_character_bodies_and_screenshot() {
         doc: doc_key.clone(),
         action: crate::msg::GfxResourceAction::Export,
     }));
-    h.send(Msg::Gfx(GfxMsg::PathChanged(
-        export_path.to_string_lossy().into_owned(),
+    assert!(
+        h.app().gfx_file_dialog.is_some(),
+        "Export opens a save dialog"
+    );
+    h.send(Msg::Gfx(GfxMsg::GfxFileDialogResult(
+        bevel::FileDialogResult::Save {
+            path: export_path.to_string_lossy().into_owned(),
+            filter: 0,
+        },
     )));
-    h.send(Msg::Gfx(GfxMsg::PathResult(bevel::ModalResult::Ok)));
     assert!(export_path.exists(), "resource export works from raw view");
     h.send(Msg::Gfx(GfxMsg::DocResources {
         doc: doc_key.clone(),

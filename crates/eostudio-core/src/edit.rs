@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use eostudio_egf::bitmap::BitmapFormat;
 use thiserror::Error;
 
 use crate::formulas::FormulaField;
@@ -45,6 +46,15 @@ impl fmt::Display for RecordRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.table, self.key)
     }
+}
+
+/// The exact stored state of one graphics bitmap in a project: its encoded PNG
+/// bytes and DIB format. `None` in a [`Command::SetGfxBitmap`] means the bitmap
+/// is absent (for add and remove).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GfxSnapshot {
+    pub png: Vec<u8>,
+    pub format: BitmapFormat,
 }
 
 /// One undoable edit.
@@ -89,6 +99,15 @@ pub enum Command {
         number: u32,
         old: Option<String>,
         new: Option<String>,
+    },
+    /// Add, replace or remove one bitmap in a graphics library. `before` and
+    /// `after` hold the exact PNG bytes and DIB format; `None` means the bitmap
+    /// is absent. Multi-bitmap entries use [`Command::Composite`].
+    SetGfxBitmap {
+        file: String,
+        id: u32,
+        before: Option<GfxSnapshot>,
+        after: Option<GfxSnapshot>,
     },
     /// Create a record with its schema defaults and any attached records.
     CreateRecord {
@@ -138,6 +157,7 @@ impl Command {
             | Self::MoveListItem { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
             Self::SetGfxName { .. } => None,
+            Self::SetGfxBitmap { .. } => None,
             Self::CreateRecord { .. }
             | Self::DeleteRecord { .. }
             | Self::RenameKey { .. }
@@ -166,6 +186,16 @@ impl Command {
             }
             Self::SetFormula { field, .. } => format!("Edit formula {field}"),
             Self::SetGfxName { number, .. } => format!("Rename gfx{number:03}"),
+            Self::SetGfxBitmap {
+                file,
+                id,
+                before,
+                after,
+            } => match (before, after) {
+                (None, Some(_)) => format!("Add {file} bitmap {id}"),
+                (Some(_), None) => format!("Remove {file} bitmap {id}"),
+                _ => format!("Replace {file} bitmap {id}"),
+            },
             Self::CreateRecord { table, key, .. } => format!("Create {table}/{key}"),
             Self::DeleteRecord { table, key, .. } => format!("Delete {table}/{key}"),
             Self::RenameKey { old, .. } => format!("Rename key {old}"),
@@ -307,6 +337,7 @@ impl Command {
                 }
             }
             Self::SetGfxName { .. } => Ok(()),
+            Self::SetGfxBitmap { .. } => Ok(()),
             Self::CreateRecord {
                 table,
                 key,
@@ -416,6 +447,12 @@ impl Command {
                 project.set_gfx_name(*number, new.as_deref());
                 Ok(())
             }
+            Self::SetGfxBitmap {
+                file, id, after, ..
+            } => {
+                set_gfx_snapshot(project, file, *id, after.as_ref());
+                Ok(())
+            }
             Self::CreateRecord {
                 table,
                 key,
@@ -517,6 +554,12 @@ impl Command {
                 project.set_gfx_name(*number, old.as_deref());
                 Ok(())
             }
+            Self::SetGfxBitmap {
+                file, id, before, ..
+            } => {
+                set_gfx_snapshot(project, file, *id, before.as_ref());
+                Ok(())
+            }
             Self::CreateRecord {
                 table,
                 key,
@@ -562,6 +605,17 @@ impl Command {
                 }
                 Ok(())
             }
+        }
+    }
+}
+
+fn set_gfx_snapshot(project: &mut Project, file: &str, id: u32, snapshot: Option<&GfxSnapshot>) {
+    match snapshot {
+        Some(snapshot) => {
+            project.gfx_insert_png(file, id, snapshot.png.clone(), snapshot.format.clone())
+        }
+        None => {
+            project.gfx_remove_bitmap(file, id);
         }
     }
 }
