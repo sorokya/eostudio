@@ -29,8 +29,7 @@ use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{Project, QuestDialect};
-use eostudio_core::record::Value;
-use eostudio_core::schema::{EO_CHAR_MAX, Role};
+use eostudio_core::schema::EO_CHAR_MAX;
 use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
 use eostudio_egf::png::decode_png;
 
@@ -327,27 +326,7 @@ pub const DEFAULT_MAP_HEIGHT: i32 = 49;
 fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
     match target {
         DeleteTarget::Record { table, key } => {
-            let name = project
-                .schema(table)
-                .and_then(|schema| {
-                    schema
-                        .fields
-                        .iter()
-                        .find(|field| field.role(&Role::Name))
-                        .map(|field| field.name.clone())
-                })
-                .and_then(|field| {
-                    project
-                        .tables
-                        .get(table)
-                        .and_then(|records| records.get(key))
-                        .and_then(|record| record.get(&field))
-                        .and_then(|value| match value {
-                            Value::Str(name) if !name.trim().is_empty() => Some(name.clone()),
-                            _ => None,
-                        })
-                });
-            name.unwrap_or_else(|| key.to_string())
+            eostudio_core::edit::record_display_name(project, table, key)
         }
         DeleteTarget::Map { key } => project
             .map_documents
@@ -356,7 +335,7 @@ fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
                 let schema = project.map_schema()?;
                 Some(eostudio_core::map_model::map_display_name(key, map, schema))
             })
-            .unwrap_or_else(|| key.to_string()),
+            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key)),
         DeleteTarget::Quest { key } => project
             .quest_meta
             .get(key)

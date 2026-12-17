@@ -1757,6 +1757,28 @@ impl App {
         ui.has_focus(self.project_tree) || self.tree.filter_has_focus(ui)
     }
 
+    /// Whether Undo/Redo in `document` should fall back to the project stack
+    /// because the document has no history of its own and the project's next
+    /// command created that document (New/Duplicate record, map, quest, help).
+    fn project_fallback_for_doc(&self, undo: bool, document: &Document) -> bool {
+        let doc_can = if let Some(quest) = &document.quest {
+            crate::quest_doc::undo_label(quest, undo).is_some()
+        } else if undo {
+            document.undo.can_undo()
+        } else {
+            document.undo.can_redo()
+        };
+        if doc_can {
+            return false;
+        }
+        let command = if undo {
+            self.project_undo.undo_command()
+        } else {
+            self.project_undo.redo_command()
+        };
+        command.is_some_and(|command| project_command_creates_doc(command, &document.key))
+    }
+
     fn undo_redo(&mut self, ui: &mut Ui<Msg>, undo: bool) {
         let active_index = ui[self.dock]
             .active_document_id()
@@ -1767,9 +1789,12 @@ impl App {
                     .position(|document| document.open && document.key.panel_id() == active)
             });
         let tree_focus = self.tree_or_filter_focused(ui);
+        let doc_fallback = active_index.is_some_and(|index| {
+            !tree_focus && self.project_fallback_for_doc(undo, &self.documents[index])
+        });
         if let Some(index) = active_index {
             let key = self.documents[index].key.clone();
-            if self.documents[index].quest.is_some() && !tree_focus {
+            if self.documents[index].quest.is_some() && !tree_focus && !doc_fallback {
                 crate::quest_doc::undo_redo(self, ui, &key, undo);
                 return;
             }
@@ -1777,7 +1802,8 @@ impl App {
         let use_project = match active_index {
             None => true,
             Some(index) => {
-                tree_focus
+                doc_fallback
+                    || tree_focus
                     || matches!(
                         self.documents[index].key,
                         DocKey::Gfx(_) | DocKey::Simulator | DocKey::Schema(_)
@@ -1926,6 +1952,7 @@ impl App {
                     self.status,
                     if undo { "Undid edit" } else { "Redid edit" },
                 );
+                self.refresh_doc_name_and_tree(ui, &doc_key);
                 self.refresh_commands(ui);
                 self.sync_caption(ui);
                 if let Some(changed) = changed {
@@ -2689,7 +2716,37 @@ impl App {
             self.schedule_sim_run(ui, &DocKey::Simulator);
             self.refresh_open_record_editors(ui);
         }
+        self.refresh_doc_name_and_tree(ui, &doc_key);
         Ok(())
+    }
+
+    /// Refreshes the tree row caption/icon and document tab title after an
+    /// in-document edit named a record or map (for example the Name field).
+    fn refresh_doc_name_and_tree(&mut self, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        match doc_key {
+            DocKey::Record { table, key } => {
+                self.tree
+                    .refresh_record_row(ui, &mut self.project_tree, &project, table, key);
+            }
+            DocKey::Map(key) => {
+                self.tree
+                    .refresh_map_row(ui, &mut self.project_tree, &project, key);
+            }
+            _ => {}
+        }
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == doc_key)
+        {
+            let title = document_title(Some(&project), doc_key);
+            let panel = self.documents[index].panel;
+            ui.set_panel_title(panel, title);
+        }
+        self.refresh_window_menu(ui);
     }
 
     pub(crate) fn apply_new_value(
@@ -3260,7 +3317,8 @@ impl App {
         notice
     }
 
-    /// Rebuilds an open graphics document from the current project model.
+    /// Refreshes an open graphics document from the current project model in
+    /// place, preserving its filter, selection and scroll position.
     pub(crate) fn refresh_gfx_doc(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         let Some(index) = self
             .documents
@@ -3269,9 +3327,19 @@ impl App {
         else {
             return;
         };
-        let document = self.documents.remove(index);
-        ui.remove_panel(document.panel);
-        self.open_document(key.clone(), ui);
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let App {
+            documents, ref_ui, ..
+        } = self;
+        let thumbs = ref_ui.service();
+        if let Some(gfx) = documents[index].gfx.as_mut() {
+            gfx_doc::reload_document(ui, gfx, &project, &source, thumbs);
+        }
     }
 
     fn refresh_after_selection(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
@@ -5347,7 +5415,7 @@ impl App {
                     )
             }
         };
-        let (undo_label, redo_label) = if tree_focus {
+        let (mut undo_label, mut redo_label) = if tree_focus {
             (
                 self.project_undo.undo_command().map(Command::label),
                 self.project_undo.redo_command().map(Command::label),
@@ -5370,6 +5438,14 @@ impl App {
         } else {
             (None, None)
         };
+        if !tree_focus && let Some(document) = active_document {
+            if undo_label.is_none() && self.project_fallback_for_doc(true, document) {
+                undo_label = self.project_undo.undo_command().map(Command::label);
+            }
+            if redo_label.is_none() && self.project_fallback_for_doc(false, document) {
+                redo_label = self.project_undo.redo_command().map(Command::label);
+            }
+        }
         menus::set_edit_commands(ui, self.form, undo_label.is_some(), redo_label.is_some());
         set_edit_menu_captions(ui, self.form, undo_label.as_deref(), redo_label.as_deref());
         ui[self.toolbar].set_button_enabled(toolbar::UNDO, undo_label.is_some());
@@ -5583,6 +5659,39 @@ pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<Stri
     affected.sort();
     affected.dedup();
     affected
+}
+
+/// Whether `command` created the given document (so Undo in an otherwise
+/// empty new document can remove it).
+fn project_command_creates_doc(command: &Command, document: &DocKey) -> bool {
+    match (command, document) {
+        (
+            Command::CreateRecord { table, key, .. },
+            DocKey::Record {
+                table: doc_table,
+                key: doc_key,
+            },
+        ) => table == doc_table && key == doc_key,
+        (Command::CreateMap { key, .. } | Command::DuplicateMap { key, .. }, DocKey::Map(doc))
+        | (
+            Command::CreateQuest { key, .. } | Command::DuplicateQuest { key, .. },
+            DocKey::Quest(doc),
+        ) => key == doc,
+        (Command::Composite(commands), DocKey::Text(file)) => {
+            let path = format!("client/{file}");
+            commands.iter().any(|command| {
+                matches!(
+                    command,
+                    Command::SetClientFile {
+                        path: changed,
+                        before: None,
+                        after: Some(_),
+                    } if changed == &path
+                )
+            })
+        }
+        _ => false,
+    }
 }
 
 fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {

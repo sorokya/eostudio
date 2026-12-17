@@ -4,8 +4,6 @@ use bevel::{DockPanel, Handle, Memo};
 use eostudio_core::edit::{SavePoint, UndoStack};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::record::Value;
-use eostudio_core::schema::Role;
 
 use crate::editor::record::RecordEditor;
 use crate::formula_doc::FormulaDoc;
@@ -152,15 +150,15 @@ impl Document {
 pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
     match key {
         DocKey::Record { table, key } => project
-            .and_then(|project| record_name(project, table, key))
-            .unwrap_or_else(|| key.to_string()),
+            .map(|project| eostudio_core::edit::record_display_name(project, table, key))
+            .unwrap_or_else(|| eostudio_core::keys::plain_record_name(table, key)),
         DocKey::Map(key) => project
             .and_then(|project| {
                 let map = project.map_documents.get(key)?;
                 let schema = project.map_schema()?;
                 Some(eostudio_core::map_model::map_display_name(key, map, schema))
             })
-            .unwrap_or_else(|| key.to_string()),
+            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key)),
         DocKey::Quest(key) => project
             .map(|project| crate::tooltips::quest_display_name(project, key))
             .unwrap_or_else(|| key.to_string()),
@@ -259,14 +257,14 @@ pub fn client_document_title(file: &str) -> String {
         && let Some(stem) = rest.strip_suffix(".toml")
     {
         return match crate::strings_doc::edf_display_name(stem) {
-            Some(name) => format!("{name} ({stem})"),
-            None => stem.to_owned(),
+            Some(name) => name.to_owned(),
+            None => humanize_name(stem),
         };
     }
     if let Some(rest) = file.strip_prefix("help/")
         && let Some(stem) = rest.strip_suffix(".txt")
     {
-        return format!("Help: {stem}");
+        return format!("Help: {}", humanize_name(stem));
     }
     file.to_owned()
 }
@@ -281,13 +279,18 @@ pub fn client_document_key(path: &str) -> Option<String> {
     None
 }
 
-fn record_name(project: &Project, table: &str, key: &Key) -> Option<String> {
-    let schema = project.schema(table)?;
-    let record = project.tables.get(table)?.get(key)?;
-    let field = schema.fields.iter().find(|field| field.role(&Role::Name))?;
-    match record.get(&field.name) {
-        Some(Value::Str(name)) if !name.is_empty() => Some(name.clone()),
-        _ => None,
+/// Humanise a file stem for display (`getting_started` -> `Getting started`).
+fn humanize_name(text: &str) -> String {
+    let words = text.replace(['_', '-'], " ");
+    let trimmed = words.trim();
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().collect::<String>();
+            out.push_str(chars.as_str());
+            out
+        }
+        None => text.to_owned(),
     }
 }
 

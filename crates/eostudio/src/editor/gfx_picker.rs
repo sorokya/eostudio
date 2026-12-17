@@ -1220,12 +1220,14 @@ impl App {
             }
             count += 1;
         }
+        let display = project.gfx_display_name(&pick.file);
+        let bitmaps = if count == 1 { "bitmap" } else { "bitmaps" };
         status::set_message(
             ui,
             self.status,
             format!(
-                "Exported {count} bitmap(s) from {} #{} to {path}",
-                pick.file, pick.entry_id
+                "Exported {count} {bitmaps} from {display} #{} to {path}",
+                pick.entry_id
             ),
         );
     }
@@ -1256,11 +1258,15 @@ impl App {
             std::fs::write(path, bytes).map_err(|error| format!("Could not write {path}: {error}"))
         })();
         match result {
-            Ok(()) => status::set_message(
-                ui,
-                self.status,
-                format!("Exported {file} resource {resource} to {path}"),
-            ),
+            Ok(()) => {
+                let display = project.gfx_display_name(file);
+                let entry = gfx_lib::entry_id_for_resource(file, resource).unwrap_or(resource);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Exported {display} #{entry} to {path}"),
+                );
+            }
             Err(error) => self.show_gfx_error(ui, "Export failed", &error),
         }
     }
@@ -1481,6 +1487,30 @@ impl App {
         self.gfx_dialog = Some(GfxDialog::Add(dialog));
     }
 
+    fn select_gfx_entry_in_doc(&mut self, ui: &mut Ui<Msg>, file: &str, entry_id: u32) {
+        let doc = DocKey::Gfx(file.to_owned());
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        else {
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let App {
+            documents, ref_ui, ..
+        } = self;
+        let thumbs = ref_ui.service();
+        if let Some(gfx) = documents[index].gfx.as_mut() {
+            gfx_doc::select_entry(ui, gfx, &project, &source, thumbs, entry_id);
+        }
+    }
+
     fn apply_add_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxAddDialog) {
         let Some(open) = self.open.as_ref() else {
             return;
@@ -1528,18 +1558,21 @@ impl App {
         };
         match self.execute_project_command(ui, command) {
             Ok(_) => {
+                let display = project.gfx_display_name(&file);
                 let destination = if dialog.multi_entry
                     && let Some(&last) = dialog.entry_ids.last()
                 {
-                    format!("{file} #{entry_id}-#{last}")
+                    format!("{display} #{entry_id}\u{2013}#{last}")
                 } else {
-                    format!("{file} #{entry_id}")
+                    format!("{display} #{entry_id}")
                 };
+                let bitmaps = if added == 1 { "bitmap" } else { "bitmaps" };
                 status::set_message(
                     ui,
                     self.status,
-                    format!("Added {added} bitmap(s) to {destination}"),
+                    format!("Added {added} {bitmaps} to {destination}"),
                 );
+                self.select_gfx_entry_in_doc(ui, &file, entry_id);
             }
             Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
         }
@@ -1576,11 +1609,14 @@ impl App {
             after: Some(after),
         };
         match self.execute_project_command(ui, command) {
-            Ok(_) => status::set_message(
-                ui,
-                self.status,
-                format!("Replaced {file} resource {resource}"),
-            ),
+            Ok(_) => {
+                let display = project.gfx_display_name(&file);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Replaced bitmap in {display} #{}", dialog.entry_id),
+                );
+            }
             Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
         }
     }
@@ -1615,11 +1651,15 @@ impl App {
             return;
         };
         match self.execute_project_command(ui, command) {
-            Ok(_) => status::set_message(
-                ui,
-                self.status,
-                format!("Removed {file} #{entry_id} ({removed} bitmap(s))"),
-            ),
+            Ok(_) => {
+                let display = project.gfx_display_name(&file);
+                let bitmaps = if removed == 1 { "bitmap" } else { "bitmaps" };
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Removed {display} #{entry_id} ({removed} {bitmaps})"),
+                );
+            }
             Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
         }
     }

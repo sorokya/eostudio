@@ -1148,6 +1148,73 @@ fn rebuild_entries(
     }
 }
 
+/// Rebuilds a graphics document in place after a project edit or undo,
+/// keeping its filter, selection by entry id (or the nearest row when the
+/// selected entry was removed) and scroll position.
+pub fn reload_document(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+) {
+    let old_selected_id = document
+        .selected
+        .and_then(|index| document.entries.get(index))
+        .map(|entry| entry.id);
+    let old_visible_row = document.selected.and_then(|index| {
+        document
+            .visible
+            .iter()
+            .position(|visible| *visible == index)
+    });
+    let old_top = document.top_band;
+    rebuild_entries(ui, document, project, source);
+    if let Some(id) = old_selected_id {
+        document.selected = document
+            .entries
+            .iter()
+            .position(|entry| entry.id == id)
+            .or(Some(usize::MAX));
+        if document.selected == Some(usize::MAX) {
+            document.selected = None;
+        }
+    } else {
+        document.selected = None;
+    }
+    refresh_list(ui, document);
+    let selected_removed = old_selected_id.is_some()
+        && !document
+            .entries
+            .iter()
+            .any(|entry| Some(entry.id) == old_selected_id);
+    if selected_removed {
+        if let Some(row) = old_visible_row
+            && !document.visible.is_empty()
+        {
+            let target = row.min(document.visible.len() - 1);
+            document.selected = Some(document.visible[target]);
+            ui[document.list].select(Some(target));
+        }
+    } else if let Some(row) = document
+        .selected
+        .and_then(|selected| document.visible.iter().position(|index| *index == selected))
+        && let Some(rect) = ui.widget_rect(document.list)
+    {
+        let top = place_grid_selection(
+            ui,
+            document.list,
+            rect.width,
+            rect.height,
+            document.visible.len(),
+            row,
+            old_top,
+        );
+        document.top_band = top;
+    }
+    refresh_document(ui, document, project, source, thumbs);
+}
+
 /// Rebuilds the detail pane preview and labels from the current selection.
 pub fn refresh_document(
     ui: &mut Ui<Msg>,
