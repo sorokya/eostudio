@@ -1,3 +1,4 @@
+mod coord_picker;
 mod formulas_sim;
 mod gfx;
 mod harness;

@@ -41,6 +41,7 @@ use eostudio_render::{BitmapSource, effect_timing};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
+use crate::editor::coord_picker::{self, CoordBinding};
 use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField, RefPath};
 use crate::msg::{EditorMsg, Msg, RefMsg};
@@ -318,8 +319,12 @@ pub(crate) struct ScalarCell {
     /// The "..." smart graphic picker button for a `graphic:<file>` or
     /// `doll_graphic` field.
     pub(crate) picker: Option<Handle<Button<Msg>>>,
-    /// Optional action link beside the field (inn "Show on map").
+    /// Optional action link beside the field ("Show on map" for a coordinate map).
     pub(crate) action_link: Option<Handle<LinkLabel<Msg>>>,
+    /// The "Pick on map…" button for a coordinate map field.
+    pub(crate) coord_pick: Option<Handle<Button<Msg>>>,
+    /// Coordinate triple binding when this field can be a coordinate map.
+    pub(crate) coord: Option<CoordBinding>,
     /// Every widget variant this field can present for its cases.
     pub(crate) variants: ScalarVariants,
 }
@@ -1062,6 +1067,17 @@ fn audit_scalar_cell(
     }
     if let Some(picker) = cell.picker {
         audit_control(ui, group, margin, parent_name, "picker", picker, violations);
+    }
+    if let Some(pick) = cell.coord_pick {
+        audit_control(
+            ui,
+            group,
+            margin,
+            parent_name,
+            "coord picker",
+            pick,
+            violations,
+        );
     }
     if let Some(link) = cell.action_link {
         audit_control(
@@ -1885,6 +1901,18 @@ impl FieldPathSource {
             }
         }
     }
+
+    /// A path source for a sibling field in the same record/struct row.
+    fn sibling(&self, base_path: &FieldPath, field_name: &str) -> Self {
+        match self {
+            Self::Fixed(_) => Self::Fixed(base_path.field(field_name)),
+            Self::Dynamic { list_path, row, .. } => Self::Dynamic {
+                list_path: list_path.clone(),
+                field_name: field_name.to_owned(),
+                row: row.clone(),
+            },
+        }
+    }
 }
 
 fn row_now(selected: &Rc<Cell<usize>>) -> usize {
@@ -1917,6 +1945,7 @@ pub(crate) fn build_scalar_cell(
         schema_table,
         base_path,
         FieldPathSource::Fixed(path),
+        schema.map_or(&[], |schema| schema.fields.as_slice()),
         field,
         record,
         condition_record,
@@ -1933,8 +1962,9 @@ fn build_scalar_cell_with_path(
     project: &Project,
     schema: Option<&Schema>,
     schema_table: &str,
-    _base_path: &FieldPath,
+    base_path: &FieldPath,
     path_source: FieldPathSource,
+    scope_fields: &[Field],
     field: &Field,
     record: &Record,
     condition_record: &Record,
@@ -2251,27 +2281,41 @@ fn build_scalar_cell_with_path(
             )
         });
 
-    let action_link = if schema_table == "inns" && field.name.ends_with("_map") {
-        let prefix = field.name.trim_end_matches("_map");
-        let x_path = FieldPath::default().field(&format!("{prefix}_x"));
-        let y_path = FieldPath::default().field(&format!("{prefix}_y"));
-        let source = path_source.clone();
-        Some(
-            ui.add(
-                group,
-                LinkLabel::new("Show on map")
-                    .bounds(0, 0, LINK_WIDTH, 15)
-                    .on_click(Msg::Editor(EditorMsg::ShowOnMap {
-                        doc: doc_key.clone(),
-                        map_path: source.current(),
-                        x_path,
-                        y_path,
-                    })),
-            ),
-        )
-    } else {
-        None
-    };
+    let mut coord_binding = None;
+    let mut coord_pick = None;
+    let mut action_link = None;
+    if let Some(binding) = coord_picker::binding_for_field(scope_fields, condition_record, field) {
+        let active =
+            coord_picker::active_triple_for_map(scope_fields, condition_record, field).is_some();
+        let map_path = path_source.current();
+        let x_path = path_source
+            .sibling(base_path, &binding.x_field.name)
+            .current();
+        let y_path = path_source
+            .sibling(base_path, &binding.y_field.name)
+            .current();
+        let master_list = match &path_source {
+            FieldPathSource::Dynamic { list_path, .. } => Some(list_path.clone()),
+            FieldPathSource::Fixed(_) => None,
+        };
+        let x_bounds = coord_picker::field_bounds(&binding.x_field);
+        let y_bounds = coord_picker::field_bounds(&binding.y_field);
+        let (pick, link) = coord_picker::build_coord_controls(
+            ui,
+            group,
+            doc_key,
+            map_path,
+            x_path,
+            y_path,
+            master_list,
+            x_bounds,
+            y_bounds,
+            active,
+        );
+        coord_pick = Some(pick);
+        action_link = Some(link);
+        coord_binding = Some(binding);
+    }
 
     let mut hint_handle = None;
     let base_hint = hint_kind(schema_table, field);
@@ -2317,6 +2361,8 @@ fn build_scalar_cell_with_path(
         hint: hint_handle,
         picker,
         action_link,
+        coord_pick,
+        coord: coord_binding,
         variants,
     };
     if let Some(binding) = binding_for_presentation(
@@ -2387,6 +2433,19 @@ fn build_list_grid(
                     col,
                     anchor,
                     filter: Some(text),
+                })
+            }
+        })
+        .on_context_menu({
+            let doc = doc_key.clone();
+            let source = source.clone();
+            move |row, col, point| {
+                Msg::Editor(EditorMsg::GridContext {
+                    doc: doc.clone(),
+                    path: source.current(),
+                    row,
+                    col,
+                    point,
                 })
             }
         })
@@ -3216,6 +3275,7 @@ fn build_master_detail_page(
             &schema.table,
             &FieldPath::default(),
             path_source,
+            &item_fields,
             item_field,
             &initial_row,
             &initial_row,
@@ -3812,26 +3872,33 @@ fn graphic_button_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     }
 }
 
-fn cell_row_height(editor: &RecordEditor, cell: &ScalarCell) -> i32 {
+fn cell_row_height(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -> i32 {
     if editor
         .gfx_fields
         .get(&cell.path)
         .is_some_and(|gfx| gfx.visible.get())
     {
         GRAPHIC_ROW_HEIGHT
+    } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
+        coord_picker::COORD_ROW_HEIGHT
     } else {
         ROW_HEIGHT
     }
 }
 
 /// Row heights and the bottom offset of each row's tallest control.
-fn cell_row_metrics(editor: &RecordEditor, cells: &[ScalarCell], cols: usize) -> Vec<(i32, i32)> {
+fn cell_row_metrics(
+    ui: &Ui<Msg>,
+    editor: &RecordEditor,
+    cells: &[ScalarCell],
+    cols: usize,
+) -> Vec<(i32, i32)> {
     let cols = cols.max(1);
     let rows = cells.len().div_ceil(cols);
     let mut metrics: Vec<(i32, i32)> = (0..rows).map(|_| (ROW_HEIGHT, 21)).collect();
     for (index, cell) in cells.iter().enumerate() {
         let row = index / cols;
-        let height = cell_row_height(editor, cell);
+        let height = cell_row_height(ui, editor, cell);
         if editor
             .gfx_fields
             .get(&cell.path)
@@ -3839,6 +3906,8 @@ fn cell_row_metrics(editor: &RecordEditor, cells: &[ScalarCell], cols: usize) ->
         {
             let bottom = GRAPHIC_BUTTON_HEIGHT + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2;
             metrics[row] = (height.max(GRAPHIC_ROW_HEIGHT), bottom.max(metrics[row].1));
+        } else if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
+            metrics[row] = (height.max(metrics[row].0), height.max(metrics[row].1));
         } else {
             metrics[row].0 = metrics[row].0.max(height);
         }
@@ -3862,7 +3931,9 @@ fn cell_trailing_width(ui: &Ui<Msg>, editor: &RecordEditor, cell: &ScalarCell) -
     }) {
         width += 4 + graphic_button_width(editor, cell);
     }
-    if cell.action_link.is_some() {
+    if cell.coord_pick.is_some_and(|pick| ui[pick].is_visible()) {
+        width += 4 + coord_picker::COORD_BUTTON_WIDTH;
+    } else if cell.action_link.is_some_and(|link| ui[link].is_visible()) {
         width += 4 + LINK_WIDTH;
     }
     if cell.unit.is_some_and(|unit| ui[unit].is_visible()) {
@@ -4034,7 +4105,7 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     let cell_w = ((header_available - HEADER_COLUMN_GAP * (header_cols as i32 - 1))
         / header_cols as i32)
         .max(1);
-    let header_metrics = cell_row_metrics(editor, &header_cells, header_cols);
+    let header_metrics = cell_row_metrics(ui, editor, &header_cells, header_cols);
     let mut header_tops = Vec::with_capacity(header_metrics.len());
     let mut cursor_y = fields_y;
     for &(height, _) in &header_metrics {
@@ -4315,9 +4386,13 @@ fn layout_master_detail(
     };
     let top_width = ((inner_width - COLUMN_GAP * (top_cols - 1)) / top_cols).max(60);
     for row_cells in top_non_ref.chunks(top_cols as usize) {
+        let mut step = 26;
         for (col, cell) in row_cells.iter().enumerate() {
             let x = 8 + col as i32 * (top_width + COLUMN_GAP);
-            let row_height = cell_row_height(editor, cell);
+            let row_height = cell_row_height(ui, editor, cell);
+            if row_height > ROW_HEIGHT {
+                step = row_height;
+            }
             layout_scalar_at_impl(
                 ui,
                 editor,
@@ -4331,10 +4406,10 @@ fn layout_master_detail(
                 true,
             );
         }
-        y += 26;
+        y += step;
     }
     for cell in &top_refs {
-        let row_height = cell_row_height(editor, cell);
+        let row_height = cell_row_height(ui, editor, cell);
         layout_scalar_at(
             ui,
             editor,
@@ -4345,7 +4420,11 @@ fn layout_master_detail(
             top_label_width,
             row_height,
         );
-        y += 26;
+        y += if row_height > ROW_HEIGHT {
+            row_height
+        } else {
+            26
+        };
     }
     if !stats.is_empty() {
         let stat_gap = 8;
@@ -4410,7 +4489,7 @@ fn layout_tab(
             for item in &section.items {
                 match item {
                     TabItem::Scalar(cell) => {
-                        let row_height = cell_row_height(editor, cell);
+                        let row_height = cell_row_height(ui, editor, cell);
                         layout_scalar_at(
                             ui,
                             editor,
@@ -4593,7 +4672,7 @@ pub(crate) fn layout_section(
             cols -= 1;
         }
         let cell_w = ((inner_width - COLUMN_GAP * (cols - 1)) / cols).max(1);
-        let metrics = cell_row_metrics(editor, &scalars, cols as usize);
+        let metrics = cell_row_metrics(ui, editor, &scalars, cols as usize);
         let mut row_tops = Vec::with_capacity(metrics.len());
         let mut row_cursor = y;
         for &(height, _) in &metrics {
@@ -4759,7 +4838,21 @@ fn layout_scalar_at_impl(
             trailing_x += 4 + picker_width;
         }
     }
-    if let Some(link) = cell.action_link {
+    let coord_visible = cell.coord_pick.is_some_and(|pick| ui[pick].is_visible());
+    if coord_visible {
+        trailing_x += 4;
+        let stack_height = 21 + 2 + 15;
+        let stack_y = y + ((row_height - stack_height) / 2).max(0);
+        if let Some(pick) = cell.coord_pick {
+            ui[pick].set_bounds(trailing_x, stack_y, coord_picker::COORD_BUTTON_WIDTH, 21);
+        }
+        if let Some(link) = cell.action_link {
+            ui[link].set_bounds(trailing_x, stack_y + 23, LINK_WIDTH, 15);
+        }
+        trailing_x += coord_picker::COORD_BUTTON_WIDTH;
+    } else if let Some(link) = cell.action_link
+        && ui[link].is_visible()
+    {
         trailing_x += 4;
         ui[link].set_bounds(trailing_x, y + trailing_dy, LINK_WIDTH, 15);
         trailing_x += LINK_WIDTH;
@@ -5907,7 +6000,17 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         if let Some(gfx) = editor.gfx_fields.get(&cell.path) {
             gfx.visible.set(gfx_visible);
         }
-        if let Some(link) = cell.action_link {
+        if let Some(coord) = &cell.coord {
+            let coord_active = applies && coord.is_active(field, &record);
+            if let Some(pick) = cell.coord_pick {
+                ui[pick].set_visible(coord_active);
+                ui[pick].set_enabled(coord_active);
+            }
+            if let Some(link) = cell.action_link {
+                ui[link].set_visible(coord_active);
+                ui[link].set_enabled(coord_active);
+            }
+        } else if let Some(link) = cell.action_link {
             ui[link].set_enabled(applies);
         }
 
@@ -6133,7 +6236,17 @@ fn refresh_master_detail_presentation(
                 ui[range].set_enabled(applies);
                 editor.range_visible.insert(cell.path.clone(), visible);
             }
-            if let Some(link) = cell.action_link {
+            if let Some(coord) = &cell.coord {
+                let coord_active = applies && coord.is_active(field, &condition_record);
+                if let Some(pick) = cell.coord_pick {
+                    ui[pick].set_visible(coord_active);
+                    ui[pick].set_enabled(coord_active);
+                }
+                if let Some(link) = cell.action_link {
+                    ui[link].set_visible(coord_active);
+                    ui[link].set_enabled(coord_active);
+                }
+            } else if let Some(link) = cell.action_link {
                 ui[link].set_enabled(applies);
             }
             if let Some(picker) = cell.picker {
