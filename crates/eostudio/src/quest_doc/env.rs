@@ -82,6 +82,11 @@ impl QuestEnvData {
         }
     }
 
+    /// The project snapshot behind this lookup data.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
     /// The `QuestEnv` view over this project data, including icon helpers.
     pub fn env(&self) -> QuestEnvView<'_> {
         QuestEnvView {

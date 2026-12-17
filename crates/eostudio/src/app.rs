@@ -2357,6 +2357,7 @@ impl App {
                 map,
                 schema,
                 &self.music_names,
+                self.bitmaps.as_ref(),
             );
             self.properties_dock = Some(built);
             built_any = true;
@@ -2565,7 +2566,15 @@ impl App {
                     dock.map_key = map_key.clone();
                 }
                 if switched || dock.revision != revision {
-                    properties::refresh(ui, dock, map, schema, music_names);
+                    properties::refresh(
+                        ui,
+                        dock,
+                        map,
+                        schema,
+                        music_names,
+                        &open.project,
+                        self.bitmaps.as_ref(),
+                    );
                     dock.revision = revision;
                 }
             }
@@ -4922,15 +4931,17 @@ impl App {
         let Some(map) = open.project.map_documents.get(&map_key) else {
             return;
         };
+        let project = &open.project;
+        let source = self.bitmaps.as_ref();
         if let Some(dock) = self.properties_dock.as_mut()
             && dock.map_key == map_key
         {
-            properties::refresh(ui, dock, map, schema, &self.music_names);
-            dock.revision = open.project.revision();
+            properties::refresh(ui, dock, map, schema, &self.music_names, project, source);
+            dock.revision = project.revision();
         }
     }
 
-    fn map_header_edit(
+    pub(crate) fn map_header_edit(
         &mut self,
         ui: &mut Ui<Msg>,
         doc: &DocKey,

@@ -14,7 +14,10 @@ use bevel::{
     Anchors, Bevel, Button, CheckBox, ColorRole, ComboBox, ComboStyle, DockHost, DockPanel,
     DockSide, Edit, Handle, Label, Panel, ScrollBox, SpinEdit, Ui,
 };
+use eostudio::table_icons::table_icon;
+use eostudio::thumbs::fit_image_height;
 use eostudio_core::edit::FieldPath;
+use eostudio_core::gfx_lib;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     LookupEntry, MapDocument, entity_coord, entity_layer_records, lookup_entries, map_height,
@@ -24,8 +27,10 @@ use eostudio_core::project::Project;
 use eostudio_core::record::Value;
 use eostudio_core::schema::{Field, FieldLookup, FieldType, Role, Schema};
 
+use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
-use crate::msg::{MapMsg, Msg};
+use crate::gfx_preview;
+use crate::msg::{EditorMsg, MapMsg, Msg};
 
 /// Stable dock panel id for Map Properties.
 pub const PROPERTIES_PANEL_ID: &str = "map-properties";
@@ -190,6 +195,17 @@ pub enum HeaderWidget {
         field: String,
         spin: Handle<SpinEdit<Msg>>,
     },
+    /// An integer header field that names a graphic (a layer's fill tile, or
+    /// a future schema `graphic:<file>` header field). It uses the same
+    /// thumbnail button, browse button and picker as record graphic fields.
+    Graphic {
+        field: String,
+        spin: Handle<SpinEdit<Msg>>,
+        button: Handle<Button<Msg>>,
+        #[allow(dead_code)] // read by tests and future wide layouts
+        browse: Handle<Button<Msg>>,
+        info: GraphicHeaderField,
+    },
     Bool {
         field: String,
         check: Handle<CheckBox<Msg>>,
@@ -226,6 +242,48 @@ pub struct MusicWidgets {
     pub control_variants: Vec<String>,
 }
 
+/// A map header integer field that stores a graphic number rather than a raw
+/// id in the editor: a graphic layer's `fill_field` (stored as
+/// `resource = graphic + resource_offset`, docs/rendering/map.md §1.1) or a
+/// schema header field with a `graphic:<file>` role (resource id directly).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicHeaderField {
+    pub file: String,
+    pub resource_offset: i32,
+    pub layer_label: String,
+    pub layer_key: Option<String>,
+}
+
+/// Returns the graphic interpretation of a map header integer field, if any.
+pub fn graphic_header_field(schema: &Schema, field_name: &str) -> Option<GraphicHeaderField> {
+    let field = schema.field(field_name)?;
+    if !matches!(field.ty, FieldType::Int { .. }) {
+        return None;
+    }
+    if let Some(file) = field.roles.iter().find_map(|role| match role {
+        Role::Graphic(Some(file)) => Some(file.clone()),
+        _ => None,
+    }) {
+        return Some(GraphicHeaderField {
+            layer_label: gfx_lib::library_name_or_file(&file).to_owned(),
+            file,
+            resource_offset: 0,
+            layer_key: None,
+        });
+    }
+    let map_schema = schema.map.as_ref()?;
+    let layer = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.fill_field.as_deref() == Some(field_name))?;
+    Some(GraphicHeaderField {
+        file: layer.gfx.clone(),
+        resource_offset: layer.resource_offset,
+        layer_label: layer.label.clone(),
+        layer_key: Some(layer.key.clone()),
+    })
+}
+
 /// State and widgets of the Map Properties dock.
 #[derive(Debug)]
 pub struct PropertiesDock {
@@ -243,6 +301,15 @@ const LABEL_WIDTH: i32 = 82;
 const CONTROL_X: i32 = 88;
 const CONTROL_WIDTH: i32 = 144;
 const ROW_HEIGHT: i32 = 26;
+/// Row height for a graphic-number field: the thumbnail button matches the
+/// record editors' 40 px graphic button.
+const GRAPHIC_ROW_HEIGHT: i32 = 46;
+const GRAPHIC_SPIN_WIDTH: i32 = 66;
+const GRAPHIC_BUTTON_LEFT: i32 = CONTROL_X + GRAPHIC_SPIN_WIDTH + 4;
+const GRAPHIC_BUTTON_WIDTH: i32 = 44;
+const GRAPHIC_BUTTON_HEIGHT: i32 = 40;
+const GRAPHIC_BROWSE_LEFT: i32 = GRAPHIC_BUTTON_LEFT + GRAPHIC_BUTTON_WIDTH + 4;
+const GRAPHIC_BROWSE_WIDTH: i32 = 22;
 
 /// Builds the Map Properties dock on the right side of `dock` and fills it
 /// for `map`.
@@ -256,6 +323,7 @@ pub fn build_dock(
     map: &MapDocument,
     schema: &Schema,
     music_names: &MusicNames,
+    source: Option<&AppBitmapSource>,
 ) -> PropertiesDock {
     let content_height = 520;
     let (panel, scroll) = ui.dock_tool(
@@ -457,6 +525,87 @@ pub fn build_dock(
             });
             continue;
         }
+        if let Some(info) = graphic_header_field(schema, &field.name) {
+            let bounds = int_bounds(&field.ty);
+            let initial = map_header_i32(map, &field.name).unwrap_or(bounds.0);
+            let label_text = field_label(field);
+            add_label(
+                ui,
+                body,
+                label_text,
+                MARGIN,
+                y + (GRAPHIC_ROW_HEIGHT - 14) / 2,
+                LABEL_WIDTH,
+            );
+            let path = FieldPath::new(&field.name);
+            let spin = ui.add(
+                body,
+                SpinEdit::new()
+                    .range(bounds.0, bounds.1)
+                    .value(initial)
+                    .hint(field_help(field))
+                    .bounds(
+                        CONTROL_X,
+                        y + (GRAPHIC_ROW_HEIGHT - 21) / 2,
+                        GRAPHIC_SPIN_WIDTH,
+                        21,
+                    )
+                    .anchors(Anchors::LEFT | Anchors::TOP)
+                    .on_change({
+                        let doc = doc.clone();
+                        let path = path.clone();
+                        move |value| {
+                            Msg::Map(MapMsg::HeaderEdit {
+                                doc: doc.clone(),
+                                path: path.clone(),
+                                value: Value::Int(i64::from(value)),
+                                coalesce: false,
+                            })
+                        }
+                    }),
+            );
+            let button = ui.add(
+                body,
+                Button::new("")
+                    .hint("Choose a graphic")
+                    .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
+                        doc: doc.clone(),
+                        path: path.clone(),
+                    }))
+                    .bounds(
+                        GRAPHIC_BUTTON_LEFT,
+                        y + (GRAPHIC_ROW_HEIGHT - GRAPHIC_BUTTON_HEIGHT) / 2,
+                        GRAPHIC_BUTTON_WIDTH,
+                        GRAPHIC_BUTTON_HEIGHT,
+                    )
+                    .anchors(Anchors::LEFT | Anchors::TOP),
+            );
+            let browse = ui.add(
+                body,
+                Button::new("\u{2026}")
+                    .hint("Open this graphic in the Graphics Browser")
+                    .on_click(Msg::Editor(EditorMsg::BrowseGfx {
+                        doc: doc.clone(),
+                        path: path.clone(),
+                    }))
+                    .bounds(
+                        GRAPHIC_BROWSE_LEFT,
+                        y + (GRAPHIC_ROW_HEIGHT - 21) / 2,
+                        GRAPHIC_BROWSE_WIDTH,
+                        21,
+                    )
+                    .anchors(Anchors::LEFT | Anchors::TOP),
+            );
+            widgets.push(HeaderWidget::Graphic {
+                field: field.name.clone(),
+                spin,
+                button,
+                browse,
+                info,
+            });
+            y += GRAPHIC_ROW_HEIGHT;
+            continue;
+        }
         let label_text = field_label(field);
         let path = FieldPath::new(&field.name);
         match &field.ty {
@@ -597,7 +746,7 @@ pub fn build_dock(
         music,
         revision: 0,
     };
-    refresh(ui, &mut dock, map, schema, music_names);
+    refresh(ui, &mut dock, map, schema, music_names, project, source);
     dock.revision = project.revision();
     dock
 }
@@ -609,6 +758,8 @@ pub fn refresh(
     map: &MapDocument,
     schema: &Schema,
     music_names: &MusicNames,
+    project: &Project,
+    source: Option<&AppBitmapSource>,
 ) {
     for widget in &dock.widgets {
         match widget {
@@ -623,6 +774,35 @@ pub fn refresh(
                 if ui[*spin].get_value() != value {
                     ui[*spin].set_value(value);
                 }
+            }
+            HeaderWidget::Graphic {
+                field,
+                spin,
+                button,
+                info,
+                ..
+            } => {
+                let value = map_header_i32(map, field).unwrap_or(0);
+                if ui[*spin].get_value() != value {
+                    ui[*spin].set_value(value);
+                }
+                let hint = if value < 1 {
+                    "No graphic chosen \u{2014} click to choose a graphic".to_owned()
+                } else {
+                    format!(
+                        "{} graphic \u{2014} click to choose a graphic",
+                        project.gfx_display_name(&info.file)
+                    )
+                };
+                if ui[*button].hint_text() != hint {
+                    ui[*button].set_hint(hint);
+                }
+                if !ui[*button].caption().is_empty() {
+                    ui[*button].set_caption("");
+                }
+                let image = graphic_header_thumbnail(project, source, info, value)
+                    .unwrap_or_else(|| table_icon("maps"));
+                ui[*button].set_image(Some(image));
             }
             HeaderWidget::Bool { field, check } => {
                 let flag = header_bool(map, field).unwrap_or(false);
@@ -711,6 +891,31 @@ pub fn refresh(
             }
         }
     }
+}
+
+/// Inline thumbnail for a map header graphic number, keyed from the layer's
+/// graphics library with its `resource_offset` applied.
+fn graphic_header_thumbnail(
+    project: &Project,
+    source: Option<&AppBitmapSource>,
+    info: &GraphicHeaderField,
+    value: i32,
+) -> Option<bevel::Image> {
+    let source = source?;
+    if value < 1 {
+        return None;
+    }
+    let resource = i64::from(value)
+        .checked_add(i64::from(info.resource_offset))
+        .and_then(|resource| u32::try_from(resource).ok())?;
+    let entry = gfx_lib::group_entries(&info.file, &[resource])
+        .into_iter()
+        .find(|entry| {
+            entry.resources.contains(&resource)
+                || entry.primary_resource(&info.file) == Some(resource)
+        })?;
+    let image = gfx_preview::entry_thumbnail(project, source, &info.file, &entry)?;
+    Some(fit_image_height(image, GRAPHIC_BUTTON_HEIGHT as u32))
 }
 
 /// Counts every entity record outside the inclusive stored bounds
