@@ -242,6 +242,13 @@ pub fn refresh(
             ui, palette, doc_key, edit, clock, schema, project, source, thumbs,
         );
         palette.build_key = Some(key);
+        // A freshly shown entity form starts at its first field, never at a
+        // stale offset from a taller form that was scrolled down.
+        if matches!(active, LayerId::Entity(_))
+            && let Some(scroll) = palette.scroll
+        {
+            ui[scroll].scroll_to(Point::new(0, 0));
+        }
     } else {
         refresh_dynamic(ui, palette, edit, &active, clock, schema, source);
     }
@@ -809,6 +816,7 @@ fn build_entity_palette(
             .align(Align::Client)
             .bounds(0, 0, PALETTE_WIDTH, 0),
     );
+    palette.scroll = Some(scroll);
     let mut fields = Vec::new();
     collect_stamp_fields(&def.fields, "", "", record, &mut fields, true);
     let form_width = PALETTE_WIDTH - 24;
@@ -1068,7 +1076,7 @@ fn humanize(name: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 fn build_sign_form(
     ui: &mut Ui<Msg>,
-    _palette: &mut PaletteUi,
+    palette: &mut PaletteUi,
     content: Handle<Panel>,
     doc_key: &DocKey,
     def: &EntityLayerDef,
@@ -1076,15 +1084,29 @@ fn build_sign_form(
 ) {
     let text = sign_text(record);
     // Content sits under the 24-px section heading; keep the form controls in
-    // the body so the labels are visible.
-    ui.add(
+    // a scrollable body so taller sign forms (or a shorter pane) stay reachable.
+    let scroll = ui.add(
         content,
-        Label::new("Title:")
-            .show_accel_char(false)
-            .bounds(8, 30, 240, 14),
+        ScrollBox::new()
+            .align(Align::Client)
+            .bounds(0, 0, PALETTE_WIDTH, 0),
+    );
+    palette.scroll = Some(scroll);
+    let form_width = PALETTE_WIDTH - 24;
+    let form = ui.add(
+        scroll,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, form_width, 224),
     );
     ui.add(
-        content,
+        form,
+        Label::new("Title:")
+            .show_accel_char(false)
+            .bounds(6, 4, 240, 14),
+    );
+    ui.add(
+        form,
         Edit::new(text.title)
             .on_change({
                 let doc = doc_key.clone();
@@ -1099,16 +1121,16 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(8, 46, PALETTE_WIDTH - 24, 21),
+            .bounds(6, 20, form_width - 12, 21),
     );
     ui.add(
-        content,
+        form,
         Label::new("Message:")
             .show_accel_char(false)
-            .bounds(8, 74, 240, 14),
+            .bounds(6, 48, 240, 14),
     );
     ui.add(
-        content,
+        form,
         bevel::Memo::new(text.message)
             .word_wrap(true)
             .scroll_bars(bevel::ScrollBars::Vertical)
@@ -1125,7 +1147,7 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(8, 90, PALETTE_WIDTH - 24, 150),
+            .bounds(6, 64, form_width - 12, 152),
     );
 }
 
