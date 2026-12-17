@@ -1183,6 +1183,13 @@ fn m46_g1_character_bodies_and_screenshot() {
         doc: doc_key.clone(),
         male: true,
     }));
+    // Rendering fires the viewport's `on_frame` message with real elapsed
+    // time, which advances an animating preview's clock. Pause animation so
+    // the Attack frame is deterministically frame 0 regardless of load.
+    h.send(Msg::Gfx(GfxMsg::DocAnimate {
+        doc: doc_key.clone(),
+        animate: false,
+    }));
     h.render();
     let bodies_scene = h.ui()[preview].renderer().scene().clone();
     assert_iso_fills_view(&bodies_scene, &source, 220, 200, "Character Bodies");
@@ -1504,19 +1511,13 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     };
     let source = h.app().bitmaps.clone().expect("bitmap source");
 
-    // Full index build time on the real maps (target < 200 ms).
-    let start = Instant::now();
+    // Full index on the real maps: functional assertions stay here; the
+    // timing budget lives in `perf_map_usage_index_build_and_cache`.
     let index = MapUsageIndex::build(&project);
-    let build_time = start.elapsed();
     eprintln!(
-        "M4.6 G2 map usage index: {} resources from {} maps in {:.1} ms",
+        "M4.6 G2 map usage index: {} resources from {} maps",
         index.resource_count(),
-        project.maps.len(),
-        build_time.as_secs_f64() * 1000.0
-    );
-    assert!(
-        build_time < Duration::from_millis(200),
-        "map usage index build took {build_time:?}, target < 200 ms"
+        project.maps.len()
     );
 
     // Cached per project revision.
@@ -1525,13 +1526,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     let _ = cache.get(&project);
     assert!(cache.is_built());
     assert!(cache.is_cached_for(&project));
-    let cached_start = Instant::now();
     let _ = cache.get(&project);
-    let cached_time = cached_start.elapsed();
-    assert!(
-        cached_time < Duration::from_millis(1),
-        "cached lookup is immediate: {cached_time:?}"
-    );
     let mut changed = (*project).clone();
     let first_map_key = changed.maps.keys().next().cloned().expect("a map");
     let revision = changed.revision();
@@ -1760,7 +1755,6 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
         doc: tile_doc.clone(),
         since: Duration::from_millis(600),
     }));
-    h.render();
     let frame1 = h.ui()[preview].renderer().scene().clone();
     assert!(
         frame1
@@ -1952,5 +1946,41 @@ fn m47_w4_ancient_wraith_attack_preview_renders_and_thumbnail_falls_back() {
     assert!(
         crate::gfx_preview::image_has_visible_pixels(&thumbnail),
         "fallback thumbnail has visible opaque pixels"
+    );
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_usage_index_build_and_cache() {
+    let Some((_h, _temp, _hooks, project)) = g1_import_project("m46-g2-perf") else {
+        eprintln!("skipping perf_map_usage_index_build_and_cache: test data is missing");
+        return;
+    };
+    let start = Instant::now();
+    let index = MapUsageIndex::build(&project);
+    let build_time = start.elapsed();
+    eprintln!(
+        "perf map usage index: {} resources from {} maps",
+        index.resource_count(),
+        project.maps.len()
+    );
+    assert!(index.resource_count() > 0, "the real maps use graphics");
+    perf_budget(
+        "map usage index build",
+        build_time.as_secs_f64() * 1000.0,
+        200.0,
+        false,
+    );
+
+    let mut cache = MapUsageCache::new();
+    let _ = cache.get(&project);
+    let cached_start = Instant::now();
+    let _ = cache.get(&project);
+    let cached_time = cached_start.elapsed();
+    perf_budget(
+        "map usage cached lookup",
+        cached_time.as_secs_f64() * 1000.0,
+        1.0,
+        false,
     );
 }

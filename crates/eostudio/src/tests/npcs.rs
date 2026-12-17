@@ -267,35 +267,61 @@ fn record_editor_edits_npc_undo_redo_save_and_snapshot() {
     let actual_text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
         .expect("read NPC file");
     assert_eq!(actual_text, expected_text);
+}
 
-    // Opening an item editor is fast (release budget: under 100 ms).
-    let item_key = initial_project
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_open_item_editor() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_open_item_editor: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping perf_open_item_editor: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("perf-open-item");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let item_key = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project open")
+        .project
         .tables
         .get("items")
         .and_then(|items| items.keys().next())
         .expect("an item record")
         .clone();
-    let start = Instant::now();
-    h.send(Msg::Document(DocumentMsg::Open(DocKey::Record {
+    let item_doc = DocKey::Record {
         table: "items".to_owned(),
         key: item_key,
-    })));
+    };
+    let start = Instant::now();
+    h.send(Msg::Document(DocumentMsg::Open(item_doc.clone())));
     let elapsed = start.elapsed();
-    eprintln!(
-        "opening item editor took {} us ({} build)",
-        elapsed.as_micros(),
-        if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        }
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.open && document.key == item_doc),
+        "the item editor opens"
     );
-    if !cfg!(debug_assertions) {
-        assert!(
-            elapsed < Duration::from_millis(100),
-            "opening an item editor took {elapsed:?}, over the 100 ms release budget"
-        );
-    }
+    perf_budget(
+        "opening an item editor",
+        elapsed.as_secs_f64() * 1000.0,
+        100.0,
+        true,
+    );
 }
 
 #[test]

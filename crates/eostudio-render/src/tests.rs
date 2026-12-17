@@ -729,7 +729,8 @@ fn project_bitmap_source_rasterises_real_test_data() {
 }
 
 #[test]
-fn benchmark_2000_sprites_into_640x480() {
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_benchmark_2000_sprites_into_640x480() {
     let bmp = key(1, 1);
     let mut pixels = vec![0u8; 64 * 32 * 4];
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {

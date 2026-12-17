@@ -25,6 +25,37 @@ use eostudio_core::project::{Fs, Project};
 
 use crate::types::{BitmapRef, BitmapSource, Rgba8};
 
+/// Reports one performance measurement and checks its budget.
+///
+/// Budget overruns panic in `cargo xtask perf` and normal test runs, but only
+/// warn when `cargo xtask check` sets `EOSTUDIO_PERF_WARN_ONLY=1`.
+/// `release_only` budgets print in debug but are enforced in release builds.
+#[cfg(test)]
+pub(crate) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release_only: bool) {
+    let checked = !release_only || !cfg!(debug_assertions);
+    let status = if !checked {
+        "debug build; budget checked in release"
+    } else if measured_ms <= budget_ms {
+        "ok"
+    } else {
+        "OVER BUDGET"
+    };
+    eprintln!(
+        "perf {label}: {measured_ms:.3} ms (budget {budget_ms:.3} ms{}) [{status}]",
+        if release_only { ", release only" } else { "" }
+    );
+    if checked && measured_ms > budget_ms {
+        let message = format!(
+            "perf budget overrun: {label} took {measured_ms:.3} ms, budget {budget_ms:.3} ms"
+        );
+        if std::env::var_os("EOSTUDIO_PERF_WARN_ONLY").is_some() {
+            eprintln!("warning: {message}");
+        } else {
+            panic!("{message}");
+        }
+    }
+}
+
 /// An in-memory bitmap source for unit tests.
 #[derive(Debug, Default, Clone)]
 pub struct MemoryBitmapSource {

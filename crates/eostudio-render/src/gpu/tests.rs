@@ -716,7 +716,8 @@ fn gpu_matches_cpu_rasteriser_on_synthetic_scene() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn gpu_5000_sprite_frame_timing() {
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_gpu_5000_sprite_frame_timing() {
     let Some((device, queue)) = headless_gpu() else {
         eprintln!("skipping gpu_5000_sprite_frame_timing: no wgpu adapter is available");
         return;

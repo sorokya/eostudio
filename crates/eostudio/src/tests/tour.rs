@@ -1593,11 +1593,7 @@ fn m47_v1_screenshot_tour() {
                     doc: doc.clone(),
                     row,
                 }));
-                for _ in 0..8 {
-                    if !h.wait_for_message(Duration::from_millis(30)) {
-                        break;
-                    }
-                }
+                w2_settle_thumbs(&mut h);
                 let _ = h.render();
                 tour.shot(
                     &mut h,

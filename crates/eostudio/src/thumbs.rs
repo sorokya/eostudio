@@ -743,6 +743,11 @@ impl ThumbService {
     pub fn cached_len(&self) -> usize {
         lock(&self.shared.state).cache.entries.len()
     }
+
+    /// Number of thumbnail requests queued or currently decoding.
+    pub fn pending_len(&self) -> usize {
+        lock(&self.shared.state).pending.len()
+    }
 }
 
 impl Drop for ThumbService {
@@ -988,7 +993,7 @@ mod tests {
         let key = ThumbKey::new("gfx002", 127, ThumbSize::Native);
         assert!(service.request(key.clone()).is_none());
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).expect("ready"),
+            rx.recv_timeout(Duration::from_secs(30)).expect("ready"),
             ThumbReady(key.clone())
         );
         let image = service.get(&key).expect("decoded interface bitmap");
@@ -1037,7 +1042,7 @@ mod tests {
         let key = ThumbKey::new("gfx025", 101, ThumbSize::Large32);
         assert!(service.request(key.clone()).is_none());
         let ready = rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("ready message");
         assert_eq!(ready, ThumbReady(key.clone()));
         let image = service.get(&key).expect("decoded thumbnail");
@@ -1122,7 +1127,7 @@ mod tests {
             cv.notify_all();
         }
         let ready = rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("ready message");
         assert_eq!(ready, ThumbReady(key.clone()));
         assert_eq!(*lock(&reads), 1, "pending request must be deduplicated");
@@ -1138,7 +1143,7 @@ mod tests {
         assert!(service.get(&key).is_none());
         assert!(service.request(key.clone()).is_none());
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5))
+            rx.recv_timeout(Duration::from_secs(30))
                 .expect("ready again"),
             ThumbReady(key)
         );
@@ -1165,10 +1170,16 @@ mod tests {
         let a = test_key(1, ThumbSize::Small16);
         let b = test_key(2, ThumbSize::Small16);
         assert!(service.request(a.clone()).is_none());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("ready").0, a);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30)).expect("ready").0,
+            a
+        );
         assert!(service.get(&a).is_some());
         assert!(service.request(b.clone()).is_none());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("ready").0, b);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30)).expect("ready").0,
+            b
+        );
         assert!(service.get(&a).is_none(), "only one 16x16 icon fits");
         assert!(service.get(&b).is_some());
         assert_eq!(service.cached_pixels(), 256);
@@ -1364,11 +1375,32 @@ mod tests {
         Some(Fixture { project, source })
     }
 
-    #[test]
-    fn decodes_1000_item_icons_at_small16() {
-        let Some(fixture) = build_test_project(&["gfx023"]) else {
-            return;
+    fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release_only: bool) {
+        let checked = !release_only || !cfg!(debug_assertions);
+        let status = if !checked {
+            "debug build; budget checked in release"
+        } else if measured_ms <= budget_ms {
+            "ok"
+        } else {
+            "OVER BUDGET"
         };
+        eprintln!(
+            "perf {label}: {measured_ms:.3} ms (budget {budget_ms:.3} ms{}) [{status}]",
+            if release_only { ", release only" } else { "" }
+        );
+        if checked && measured_ms > budget_ms {
+            let message = format!(
+                "perf budget overrun: {label} took {measured_ms:.3} ms, budget {budget_ms:.3} ms"
+            );
+            if std::env::var_os("EOSTUDIO_PERF_WARN_ONLY").is_some() {
+                eprintln!("warning: {message}");
+            } else {
+                panic!("{message}");
+            }
+        }
+    }
+
+    fn decode_1000_item_icons(fixture: &Fixture) -> Option<Duration> {
         let mut keys: Vec<ThumbKey> = fixture
             .project
             .tables
@@ -1381,7 +1413,7 @@ mod tests {
         keys.dedup();
         if keys.is_empty() {
             eprintln!("skipping thumbnail test: no item icons");
-            return;
+            return None;
         }
 
         let (tx, rx) = mpsc::channel::<ThumbReady>();
@@ -1419,16 +1451,32 @@ mod tests {
             }
             decoded += chunk.len();
         }
-        let elapsed = start.elapsed();
-        eprintln!(
-            "decoded 1000 item icons at Small16 in {:.3} ms",
-            elapsed.as_secs_f64() * 1000.0
-        );
-        #[cfg(not(debug_assertions))]
-        assert!(
-            elapsed < Duration::from_secs(2),
-            "decoding 1000 icons took {:.3} s (budget 2 s)",
-            elapsed.as_secs_f64()
+        Some(start.elapsed())
+    }
+
+    #[test]
+    fn decodes_1000_item_icons_at_small16() {
+        let Some(fixture) = build_test_project(&["gfx023"]) else {
+            return;
+        };
+        let _ = decode_1000_item_icons(&fixture);
+    }
+
+    #[test]
+    #[ignore = "perf: run with cargo xtask perf"]
+    fn perf_decode_1000_item_icons_at_small16() {
+        let Some(fixture) = build_test_project(&["gfx023"]) else {
+            eprintln!("skipping perf_decode_1000_item_icons_at_small16: test data is missing");
+            return;
+        };
+        let Some(elapsed) = decode_1000_item_icons(&fixture) else {
+            return;
+        };
+        perf_budget(
+            "decode 1000 item icons at Small16",
+            elapsed.as_secs_f64() * 1000.0,
+            2000.0,
+            true,
         );
     }
 

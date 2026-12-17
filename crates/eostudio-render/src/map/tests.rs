@@ -20,7 +20,7 @@ use crate::map::{
     map_view_origin, spec_marker_ref, stack_offset, stack_offsets, tile_diamond_contains,
     tile_to_view, view_to_tile,
 };
-use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_local_golden};
+use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_local_golden, perf_budget};
 use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Rgba8, Scene, Sprite};
 use crate::{Clock, rasterise};
 
@@ -940,10 +940,11 @@ fn view_culling_skips_offscreen_tiles_but_keeps_tall_bitmap_margins() {
 }
 
 #[test]
-fn map_scene_rasterises_in_release_budget() {
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_map_scene_rasterises_in_release_budget() {
     // Synthetic busy map view: fill tile 64x32 plus objects/shadows on a
     // 25x25 tile area inside a 640x480 view. The release check is on elapsed
-    // time; debug builds still exercise the path and assert correctness.
+    // time; debug builds still exercise the path and print the measurement.
     let mut map = empty_map(60, 60, 1);
     let mut row_tiles = Vec::new();
     for x in 0..=60 {
@@ -989,14 +990,9 @@ fn map_scene_rasterises_in_release_budget() {
         let _image = rasterise(&scene, &source, 640, 480, Camera::identity());
         best_raster = best_raster.min(start.elapsed().as_secs_f64() * 1000.0);
     }
-    eprintln!("map scene: {sprites} sprites, build {best_build:.3} ms, raster {best_raster:.3} ms");
+    eprintln!("perf synthetic map scene: {sprites} sprites, build {best_build:.3} ms");
     assert!(sprites > 0);
-    if !cfg!(debug_assertions) {
-        assert!(
-            best_raster < 5.0,
-            "raster took {best_raster:.3} ms, over the 5 ms release budget"
-        );
-    }
+    perf_budget("synthetic map scene raster", best_raster, 5.0, true);
 }
 
 fn read_test_tree(root: &Path) -> Vec<(String, Vec<u8>)> {
@@ -1263,12 +1259,6 @@ fn real_maps_render_and_match_local_goldens() {
         );
         let _ = warm_image;
     }
-    if !cfg!(debug_assertions) {
-        assert!(
-            raster_ms < 5.0,
-            "aeven 620x300 view raster took {raster_ms:.3} ms, over 5 ms"
-        );
-    }
 
     // Whole-map render of the town: compute a view-space rect covering every
     // tile origin plus generous margins for tall walls/roofs and shadows.
@@ -1314,4 +1304,46 @@ fn real_maps_render_and_match_local_goldens() {
     );
     assert_local_golden("map_full_limbo_desert", &image);
     save_scratch_png("map-full-limbo_desert.png", &image);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_real_maps_render_budget() {
+    let Some(root) = eostudio_testdata::path() else {
+        eprintln!("skipping perf_real_maps_render_budget: test data is missing");
+        return;
+    };
+    let server = root.join("server");
+    let client = root.join("client");
+    if !server.is_dir() || !client.join("gfx/gfx003.egf").is_file() {
+        eprintln!("skipping perf_real_maps_render_budget: test data is incomplete");
+        return;
+    }
+    let temp = TempDir::new("real-perf");
+    let project_dir = temp.path.join("project");
+    std::fs::create_dir_all(&project_dir).expect("create temp project directory");
+    let project = import_map_project(&server, &client, &project_dir);
+    let root_text = project_dir.to_string_lossy().into_owned();
+    let source = ProjectBitmapSource::new(project, Arc::new(NativeFs), root_text);
+    let view = IRect::new(0, 0, 620, 300);
+    let map = source
+        .project()
+        .maps
+        .get(&eostudio_core::keys::Key::new("aeven").expect("key"))
+        .expect("aeven map");
+    let options = MapRenderOptions::default().with_center(65, 50);
+    let clock = Clock::from_ticks(0);
+    let mut hooks = RecordingHook::default();
+    let start = Instant::now();
+    let scene = map_scene(map, view, &clock, &source, &options, &mut hooks);
+    let build_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let _image = rasterise(&scene, &source, 620, 300, Camera::identity());
+    let raster_ms = start.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "perf real map aeven view: {} sprites, build {build_ms:.3} ms",
+        scene.sprites.len()
+    );
+    assert!(!scene.sprites.is_empty(), "aeven view draws sprites");
+    perf_budget("real map aeven 620x300 raster", raster_ms, 5.0, true);
 }

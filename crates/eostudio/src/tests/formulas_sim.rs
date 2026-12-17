@@ -726,11 +726,7 @@ fn m46_c1_combat_simulator_document_and_screenshots() {
         owner: sim_key.clone(),
         pick: FormulaPick::Slot(EquipSlot::Weapon),
     }));
-    for _ in 0..20 {
-        if !h.wait_for_message(Duration::from_millis(50)) {
-            break;
-        }
-    }
+    w2_settle_thumbs(&mut h);
     let _ = h.render();
     save_app_screenshot(&mut h, "m46-c1-slot-filter.png");
     h.press_key(InputKey::Escape, Modifiers::NONE);

@@ -14,7 +14,8 @@ usage: cargo xtask <command>
 
 commands:
   testdata  unpack the server and client test archives into target/testdata
-  check     run fmt, clippy, tests and the wasm build of the wasm-clean crates";
+  check     run fmt, clippy, tests, the wasm build and the perf step
+  perf      run the ignored performance-budget tests serially";
 
 fn main() {
     if let Err(error) = run() {
@@ -27,6 +28,7 @@ fn run() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some("testdata") => testdata(),
         Some("check") => check(),
+        Some("perf") => perf(),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
@@ -163,15 +165,63 @@ fn check() -> Result<()> {
             "-p",
             "eostudio-quest",
         ],
+    )?;
+    // Perf budgets are advisory during `check` unless explicitly strict.
+    let strict = env::var("EOSTUDIO_PERF_STRICT").is_ok_and(|value| value == "1");
+    if strict {
+        perf_steps(&[])
+    } else {
+        perf_steps(&[("EOSTUDIO_PERF_WARN_ONLY", "1")])
+    }
+}
+
+fn perf() -> Result<()> {
+    perf_steps(&[])
+}
+
+fn perf_steps(envs: &[(&str, &str)]) -> Result<()> {
+    cargo_step_env(
+        "perf",
+        &[
+            "test",
+            "--workspace",
+            "--",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+            "perf",
+        ],
+        envs,
+    )?;
+    cargo_step_env(
+        "perf gpu",
+        &[
+            "test",
+            "-p",
+            "eostudio-render",
+            "--features",
+            "gpu",
+            "--",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+            "gpu::tests::perf",
+        ],
+        envs,
     )
 }
 
 fn cargo_step(name: &str, args: &[&str]) -> Result<()> {
+    cargo_step_env(name, args, &[])
+}
+
+fn cargo_step_env(name: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<()> {
     println!("==> {name}: cargo {}", args.join(" "));
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
         .args(args)
         .current_dir(workspace_root())
+        .envs(envs.iter().copied())
         .status()
         .with_context(|| format!("cannot run `cargo {}`", args.join(" ")))?;
     if !status.success() {

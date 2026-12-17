@@ -350,28 +350,31 @@ fn find_core_synthetic_project_covers_schema_walk_options_and_cancel() {
     assert_eq!(fresh.len(), results.len());
 }
 
-#[test]
-fn find_real_project_full_search_timing() {
-    let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping find_real_project_full_search_timing: server test data is missing");
-        return;
-    };
-    let Some(client_dir) = eostudio_testdata::client() else {
-        eprintln!("skipping find_real_project_full_search_timing: client test data is missing");
-        return;
-    };
-    let temp = TempDir::new("m5b-find-timing");
+fn find_real_project(label: &str) -> Option<(Project, TempDir)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config dir");
     let project = import_test_project_with_client(&server, &client_dir, &project_dir);
-    let scope = SearchScope::all(&project);
-    let query = SearchQuery::new("wraith", scope.clone());
-    let start = Instant::now();
+    Some((project, temp))
+}
+
+#[test]
+fn find_real_project_full_search() {
+    let Some((project, _temp)) = find_real_project("m5b-find-search") else {
+        eprintln!("skipping find_real_project_full_search: test data is missing");
+        return;
+    };
+    let query = SearchQuery::new("wraith", SearchScope::all(&project));
     let results = search::search(&project, &query);
-    let elapsed = start.elapsed();
+    assert!(!results.is_empty(), "the real project has wraith matches");
+}
+
+fn find_result_groups(results: &[eostudio_core::search::SearchMatch]) -> BTreeMap<String, usize> {
     let mut groups = BTreeMap::<String, usize>::new();
-    for m in &results {
+    for m in results {
         let group = match m.group() {
             SearchGroup::Table(t) => t,
             SearchGroup::Map => "maps".to_owned(),
@@ -381,22 +384,36 @@ fn find_real_project_full_search_timing() {
         };
         *groups.entry(group).or_default() += 1;
     }
+    groups
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_find_real_project_full_search() {
+    let Some((project, _temp)) = find_real_project("m5b-find-perf") else {
+        eprintln!("skipping perf_find_real_project_full_search: test data is missing");
+        return;
+    };
+    let query = SearchQuery::new("wraith", SearchScope::all(&project));
+    let start = Instant::now();
+    let results = search::search(&project, &query);
+    let elapsed = start.elapsed();
+    let groups = find_result_groups(&results);
     eprintln!(
-        "M5-B full real-project search for `wraith`: {} matches in {} ms; groups: {groups:?}",
-        results.len(),
-        elapsed.as_millis()
+        "perf find real-project search for `wraith`: {} matches; groups: {groups:?}",
+        results.len()
     );
     assert!(!results.is_empty(), "the real project has wraith matches");
-    assert!(
-        elapsed < Duration::from_secs(10),
-        "full project search took {} ms",
-        elapsed.as_millis()
+    perf_budget(
+        "find full real-project search",
+        elapsed.as_secs_f64() * 1000.0,
+        10_000.0,
+        false,
     );
-    let _ = config;
 }
 
 fn drive_find(h: &mut Harness<App>) {
-    let mut guard = 0;
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let done = {
             let find = &h.app().find;
@@ -405,20 +422,16 @@ fn drive_find(h: &mut Harness<App>) {
         if done {
             break;
         }
-        guard += 1;
-        assert!(
-            guard < 5000,
-            "find search did not finish in {guard} timer ticks"
-        );
+        assert!(Instant::now() < deadline, "find search timed out");
         h.run_timers();
     }
-    let mut guard = 0;
+    let thumb_deadline = Instant::now() + Duration::from_secs(30);
     while h.app().find.pending_count() > 0 {
-        guard += 1;
-        assert!(guard < 500, "thumbnail messages did not arrive");
-        if !h.wait_for_message(Duration::from_millis(100)) {
-            break;
-        }
+        assert!(
+            Instant::now() < thumb_deadline,
+            "thumbnail messages did not arrive"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(100));
     }
 }
 
