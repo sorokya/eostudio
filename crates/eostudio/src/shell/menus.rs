@@ -14,8 +14,21 @@ pub mod bar {
     pub const EDIT: usize = 1;
     pub const VIEW: usize = 2;
     pub const PROJECT: usize = 3;
+    pub const GIT: usize = 5;
     pub const TOOLS: usize = 6;
     pub const WINDOW: usize = 7;
+}
+
+/// Git submenu item indices (separators count).
+pub mod git {
+    pub const COMMIT: usize = 0;
+    pub const PULL: usize = 1;
+    pub const PUSH: usize = 2;
+    pub const FETCH: usize = 3;
+    pub const SWITCH: usize = 4;
+    pub const NEW_BRANCH: usize = 5;
+    pub const HISTORY: usize = 6;
+    pub const INITIALIZE: usize = 8;
 }
 
 /// File submenu item indices (separators count).
@@ -288,12 +301,47 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         .submenu(
             "&Git",
             Menu::new()
-                .item(unavailable("&Status", MenuMsg::Unavailable("Git Status")))
-                .item(unavailable(
-                    "&Commit...",
-                    MenuMsg::Unavailable("Git Commit"),
-                ))
-                .item(unavailable("&History", MenuMsg::Unavailable("Git History"))),
+                .item(
+                    MenuItem::new("&Commit\u{2026}")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitCommit)),
+                )
+                .item(
+                    MenuItem::new("&Pull")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitPull)),
+                )
+                .item(
+                    MenuItem::new("Pus&h")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitPush)),
+                )
+                .item(
+                    MenuItem::new("&Fetch")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitFetch)),
+                )
+                .item(
+                    MenuItem::new("&Switch Branch\u{2026}")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitSwitchBranch)),
+                )
+                .item(
+                    MenuItem::new("&New Branch\u{2026}")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitNewBranch)),
+                )
+                .item(
+                    MenuItem::new("&History")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitHistory)),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("&Initialize Repository")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::GitInitialize)),
+                ),
         )
         .submenu(
             "&Tools",
@@ -375,6 +423,34 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         && let Some(item) = items.items_mut().get_mut(tools::COMBAT_SIMULATOR)
     {
         item.set_enabled(enabled);
+    }
+}
+
+/// Enables the Git commands for an open project in a repository, or the
+/// Initialize Repository offer when the project is not in one.
+pub fn set_git_commands(ui: &mut Ui<Msg>, form: FormId, has_project: bool, has_repo: bool) {
+    let Some(items) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::GIT))
+        .and_then(MenuItem::submenu_mut)
+    else {
+        return;
+    };
+    for index in [
+        git::COMMIT,
+        git::PULL,
+        git::PUSH,
+        git::FETCH,
+        git::SWITCH,
+        git::NEW_BRANCH,
+        git::HISTORY,
+    ] {
+        if let Some(item) = items.items_mut().get_mut(index) {
+            item.set_enabled(has_project && has_repo);
+        }
+    }
+    if let Some(item) = items.items_mut().get_mut(git::INITIALIZE) {
+        item.set_enabled(has_project && !has_repo);
     }
 }
 

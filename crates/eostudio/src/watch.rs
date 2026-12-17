@@ -222,7 +222,7 @@ fn document_owns_path(key: &DocKey, path: &str) -> bool {
         DocKey::Schema(table) => path == format!("schema/{table}.toml"),
         DocKey::Formulas => path == "formulas.toml",
         DocKey::Gfx(file) => path.starts_with(&format!("gfx/{file}/")),
-        DocKey::Simulator => false,
+        DocKey::Simulator | DocKey::GitDiff { .. } | DocKey::GitHistory { .. } => false,
     }
 }
 

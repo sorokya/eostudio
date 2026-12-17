@@ -1,0 +1,931 @@
+//! M10 B Git panel, menu, history and semantic diff tests on temporary repos.
+
+use super::harness::*;
+use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
+use eostudio_git::GitRepo;
+use std::process::Command;
+use std::sync::Once;
+
+use crate::git_diff_doc::GitDoc;
+use crate::msg::{DocumentMsg, EditorMsg, GitBranchDialogKind, GitMsg, MenuMsg, TreeMsg};
+use bevel::ModalResult;
+
+fn init_git_env() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: app tests only use temporary repositories; isolating git config
+        // and author env vars keeps the user's repositories/config untouched.
+        unsafe {
+            std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+            std::env::set_var("GIT_AUTHOR_NAME", "System Author");
+            std::env::set_var("GIT_AUTHOR_EMAIL", "system-author@example.test");
+            std::env::set_var("GIT_COMMITTER_NAME", "System Committer");
+            std::env::set_var("GIT_COMMITTER_EMAIL", "system-committer@example.test");
+            std::env::set_var("GIT_AUTHOR_DATE", "2026-01-02T03:04:05+0000");
+            std::env::set_var("GIT_COMMITTER_DATE", "2026-01-02T03:04:05+0000");
+        }
+    });
+}
+
+fn git_output(dir: Option<&Path>, args: &[&str]) -> std::process::Output {
+    init_git_env();
+    let mut command = Command::new("git");
+    if let Some(dir) = dir {
+        command.arg("-C").arg(dir);
+    }
+    command
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "System Author")
+        .env("GIT_AUTHOR_EMAIL", "system-author@example.test")
+        .env("GIT_COMMITTER_NAME", "System Committer")
+        .env("GIT_COMMITTER_EMAIL", "system-committer@example.test")
+        .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05+0000")
+        .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05+0000")
+        .output()
+        .expect("run system git")
+}
+
+fn git_ok(dir: Option<&Path>, args: &[&str]) -> String {
+    let output = git_output(dir, args);
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn init_repo(root: &Path) {
+    fs::create_dir_all(root).expect("create repo dir");
+    git_ok(Some(root), &["init", "-b", "main"]);
+    git_ok(Some(root), &["config", "user.name", "Config Author"]);
+    git_ok(
+        Some(root),
+        &["config", "user.email", "config-author@example.test"],
+    );
+}
+
+fn git_commit_all(root: &Path, message: &str) {
+    git_ok(Some(root), &["add", "-A"]);
+    git_ok(Some(root), &["commit", "-m", message]);
+}
+
+fn save_project(project: &mut Project, root: &Path) {
+    let root_text = root.to_str().expect("UTF-8 temp path");
+    project
+        .save(&NativeFs, root_text)
+        .expect("save project to temp repo");
+}
+
+fn base_project(name: &str) -> Project {
+    Project::from_preset("0.3.x", name, "0.3.x").expect("preset project")
+}
+
+fn add_item(project: &mut Project, key: &str, name: &str, graphic: i64) {
+    let schema = project.schema("items").expect("items schema").clone();
+    let mut record = blank_record(&schema);
+    record.insert("name".into(), Value::Str(name.to_owned()));
+    record.insert("graphic_id".into(), Value::Int(graphic));
+    project.insert_record("items", Key::new(key).expect("key"), record);
+}
+
+fn add_test_map(project: &mut Project, key: &str, name: &str) -> Key {
+    let schema = project.map_schema().expect("maps schema").clone();
+    let mut document = map_model::MapDocument::empty(&schema);
+    map_model::set_map_name(&mut document, &schema, name);
+    map_model::set_map_size(&mut document, &schema, 8, 8);
+    document
+        .graphic_layers
+        .get_mut("ground")
+        .expect("ground layer")
+        .rows
+        .push(map_model::GraphicRow {
+            y: 2,
+            tiles: vec![map_model::GraphicTile { x: 3, graphic: 101 }],
+        });
+    document.entity_layers.insert(
+        "spawns".into(),
+        vec![map_model::entity_record(
+            &schema,
+            "spawns",
+            &[
+                ("x", Value::Int(4)),
+                ("y", Value::Int(5)),
+                (
+                    "npc",
+                    Value::Ref(RefValue::Key(Key::new("guard").expect("key"))),
+                ),
+                ("spawn_type", Value::Int(1)),
+                ("time", Value::Int(60)),
+                ("amount", Value::Int(1)),
+            ],
+        )],
+    );
+    let key = Key::new(key).expect("map key");
+    project.insert_map_document(key.clone(), document);
+    key
+}
+
+fn add_quest_and_client(
+    project: &mut Project,
+    quest_key: &str,
+    quest_text: &str,
+    client_text: &[u8],
+) {
+    project.insert_quest(
+        Key::new(quest_key).expect("quest key"),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: quest_text.to_owned(),
+        },
+    );
+    project.insert_client_file("help/faq.txt".to_owned(), client_text.to_vec());
+}
+
+fn seed_project(root: &Path) -> Project {
+    let mut project = base_project("Git UI Test");
+    add_item(&mut project, "wooden_sword", "Wooden Sword", 100);
+    add_test_map(&mut project, "test_map", "Test Map");
+    add_quest_and_client(
+        &mut project,
+        "intro",
+        "state = 0\nsay hello\nfinish\n",
+        b"line one\nline two\n",
+    );
+    save_project(&mut project, root);
+    project
+}
+
+fn edit_working_tree(project: &mut Project) {
+    add_item(project, "wooden_sword", "Iron Sword", 101);
+    add_item(project, "iron_sword", "Iron Sword", 102);
+    let map_key = Key::new("test_map").expect("map key");
+    let map = project.map_document_mut(&map_key).expect("map exists");
+    map.graphic_layers
+        .get_mut("ground")
+        .expect("ground layer")
+        .rows[0]
+        .tiles[0]
+        .graphic = 202;
+    let spawn = &mut map.entity_layers.get_mut("spawns").expect("spawns")[0];
+    spawn.insert("spawn_type".into(), Value::Int(2));
+    project.insert_quest(
+        Key::new("intro").expect("quest key"),
+        QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state = 0\nsay goodbye\nfinish\n".to_owned(),
+        },
+    );
+    project.insert_client_file(
+        "help/faq.txt".to_owned(),
+        b"line one\nline two changed\n".to_vec(),
+    );
+}
+
+fn wait_until(h: &mut Harness<App>, label: &str, mut condition: impl FnMut(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        if condition(h.app()) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {label}; git notice: {:?}, output: {:?}",
+            h.app().git.notice,
+            h.app()
+                .output_lines
+                .iter()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+}
+
+fn wait_project(h: &mut Harness<App>, path: &Path) {
+    wait_until(h, "project load", |app| {
+        app.open
+            .as_ref()
+            .is_some_and(|open| open.path == path && app.git.status_task.is_none())
+    });
+}
+
+fn wait_git_idle(h: &mut Harness<App>) {
+    wait_until(h, "git status refresh", |app| {
+        app.git.status_task.is_none() && app.git.network_task.is_none()
+    });
+}
+
+fn start_app(project_dir: &Path, config: &Path) -> (TestHooks, Harness<App>) {
+    fs::create_dir_all(config).expect("create test config dir");
+    let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project(&mut h, project_dir);
+    (hooks, h)
+}
+
+fn row_for<'a>(app: &'a App, path: &str) -> &'a crate::shell::git_panel::GitRow {
+    app.git
+        .rows
+        .iter()
+        .find(|row| row.path == path)
+        .unwrap_or_else(|| panic!("missing git row for {path}; rows: {:?}", app.git.rows))
+}
+
+fn doc_key_for(h: &Harness<App>, predicate: impl Fn(&DocKey) -> bool) -> DocKey {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| predicate(&document.key))
+        .map(|document| document.key.clone())
+        .expect("expected document")
+}
+
+#[test]
+fn git_panel_groups_changes_stages_and_commits() {
+    let temp = TempDir::new("git-ui-status");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+
+    // Grouping: records by table, maps, quests and client text, with readable names.
+    let rows = h.app().git.rows.clone();
+    let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
+    assert!(names.contains(&"Iron Sword".to_owned()), "{names:?}");
+    assert!(names.contains(&"Test Map".to_owned()), "{names:?}");
+    assert!(names.contains(&"faq.txt".to_owned()), "{names:?}");
+    assert!(
+        rows.iter().all(|row| !row.name.contains('/')),
+        "no raw paths in readable names: {names:?}"
+    );
+    let groups: Vec<String> = rows.iter().map(|row| row.group_title.clone()).collect();
+    let items_index = groups
+        .iter()
+        .position(|g| g == "Items")
+        .expect("Items group");
+    let maps_index = groups.iter().position(|g| g == "Maps").expect("Maps group");
+    let quests_index = groups
+        .iter()
+        .position(|g| g == "Quests")
+        .expect("Quests group");
+    let client_index = groups
+        .iter()
+        .position(|g| g == "Client text")
+        .expect("Client text group");
+    assert!(items_index < maps_index && maps_index < quests_index && quests_index < client_index);
+    let list = h.app().git.widgets.list;
+    let list_groups = h.ui()[list].group_list().to_vec();
+    assert_eq!(list_groups.len(), 4, "{list_groups:?}");
+    assert_eq!(list_groups[0].title(), "Items (2)");
+    assert_eq!(
+        row_for(h.app(), "items/wooden_sword.toml").status_text,
+        "Modified (unstaged)"
+    );
+    assert_eq!(
+        row_for(h.app(), "items/iron_sword.toml").status_text,
+        "Untracked"
+    );
+
+    // Per-item stage and unstage.
+    h.send(Msg::Git(GitMsg::Stage {
+        path: "items/wooden_sword.toml".to_owned(),
+    }));
+    wait_until(&mut h, "stage selected row", |app| {
+        app.git.status_task.is_none()
+            && row_for(app, "items/wooden_sword.toml").status_text == "Modified (staged)"
+    });
+    h.send(Msg::Git(GitMsg::Unstage {
+        path: "items/wooden_sword.toml".to_owned(),
+    }));
+    wait_until(&mut h, "unstage selected row", |app| {
+        app.git.status_task.is_none()
+            && row_for(app, "items/wooden_sword.toml").status_text == "Modified (unstaged)"
+    });
+
+    // Stage all, commit with the message box, and verify the repository is clean.
+    h.send(Msg::Git(GitMsg::StageAll));
+    wait_git_idle(&mut h);
+    wait_until(&mut h, "all staged", |app| {
+        app.git.status_task.is_none()
+            && app
+                .git
+                .status
+                .iter()
+                .all(|entry| entry.staged.is_some() && !entry.untracked)
+    });
+    h.send(Msg::Git(GitMsg::CommitMessage("Update data".to_owned())));
+    h.send(Msg::Git(GitMsg::Commit));
+    wait_until(&mut h, "commit finishes", |app| {
+        app.git.status_task.is_none() && app.git.status.is_empty()
+    });
+    let repo_open = GitRepo::open(&repo).expect("open repo");
+    let history = repo_open.history(Some(5)).expect("history");
+    assert_eq!(history[0].summary, "Update data");
+    assert_eq!(history.len(), 2);
+    assert!(h.app().git.notice.starts_with("Committed "));
+    let message_edit = h.app().git.widgets.message_edit;
+    assert_eq!(h.ui()[message_edit].text(), "");
+
+    // Editing the repo externally and focusing the Git panel refreshes status.
+    fs::write(repo.join("untracked.txt"), "new\n").expect("write untracked");
+    let edit_id = h.app().git.widgets.message_edit.id();
+    h.send(Msg::Editor(EditorMsg::FocusChanged { new: Some(edit_id) }));
+    wait_until(&mut h, "focus refresh", |app| {
+        app.git.status_task.is_none() && app.git.rows.iter().any(|row| row.path == "untracked.txt")
+    });
+
+    // Saving also triggers a refresh task.
+    h.send(Msg::Menu(MenuMsg::Save));
+    wait_git_idle(&mut h);
+}
+
+#[test]
+fn git_branch_switch_refusal_and_dialogs() {
+    let temp = TempDir::new("git-ui-branch");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+
+    // Create branch through the New branch dialog.
+    h.send(Msg::Menu(MenuMsg::GitNewBranch));
+    assert!(h.app().git.dialog.is_some(), "new branch dialog open");
+    h.send(Msg::Git(GitMsg::BranchDialogText("topic".to_owned())));
+    h.send(Msg::Git(GitMsg::BranchDialogResult {
+        kind: GitBranchDialogKind::New,
+        result: ModalResult::Ok,
+    }));
+    wait_until(&mut h, "branch created", |app| {
+        app.git.status_task.is_none() && app.git.branch_names.iter().any(|name| name == "topic")
+    });
+    assert!(h.app().git.dialog.is_none());
+
+    // Dirty working tree refuses a switch and reports the reason.
+    add_item(&mut project, "wooden_sword", "Dirty Sword", 100);
+    save_project(&mut project, &repo);
+    h.send(Msg::Git(GitMsg::Refresh));
+    wait_git_idle(&mut h);
+    h.send(Msg::Git(GitMsg::SwitchBranch {
+        name: "topic".to_owned(),
+    }));
+    wait_until(&mut h, "dirty switch refusal", |app| {
+        app.git.notice.contains("Cannot switch branch")
+    });
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("uncommitted changes prevent switching branches")),
+        "{:?}",
+        h.app().output_lines
+    );
+    assert_eq!(h.app().git.branches.current.as_deref(), Some("main"));
+    let combo = h.app().git.widgets.branch_combo;
+    let selected = h.ui()[combo].selection();
+    let expected = h
+        .app()
+        .git
+        .branch_names
+        .iter()
+        .position(|name| name == "main");
+    assert_eq!(selected, expected);
+
+    // Undo the dirty file through git, then switch through the panel/message.
+    git_ok(Some(&repo), &["checkout", "--", "items/wooden_sword.toml"]);
+    h.send(Msg::Git(GitMsg::Refresh));
+    wait_git_idle(&mut h);
+    h.send(Msg::Git(GitMsg::SwitchBranch {
+        name: "topic".to_owned(),
+    }));
+    wait_until(&mut h, "branch switched", |app| {
+        app.git.status_task.is_none() && app.git.branches.current.as_deref() == Some("topic")
+    });
+    assert!(h.app().git.notice.contains("Switched to branch topic"));
+
+    // Switch branch dialog opens with the other branch listed.
+    h.send(Msg::Menu(MenuMsg::GitSwitchBranch));
+    let dialog = h.app().git.dialog.as_ref().expect("switch dialog");
+    assert!(dialog.branches.iter().any(|name| name == "main"));
+    let form = dialog.form;
+    h.ui().close(form);
+    h.send(Msg::Git(GitMsg::BranchDialogResult {
+        kind: GitBranchDialogKind::Switch,
+        result: ModalResult::Cancel,
+    }));
+}
+
+#[test]
+fn git_history_and_semantic_diff_documents() {
+    let temp = TempDir::new("git-ui-diff");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    git_commit_all(&repo, "Update data");
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+
+    // Tree context action opens per-record history.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::History,
+        node_key: "record:items:wooden_sword".to_owned(),
+    }));
+    let history_doc = doc_key_for(&h, |key| matches!(key, DocKey::GitHistory { .. }));
+    let history_len = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == history_doc)
+            .expect("history doc");
+        let Some(GitDoc::History(history)) = document.git.as_ref() else {
+            panic!("expected history document");
+        };
+        assert_eq!(history.path.as_deref(), Some("items/wooden_sword.toml"));
+        assert_eq!(history.commits.len(), 2);
+        assert_eq!(history.commits[0].summary, "Update data");
+        assert_eq!(history.commits[1].summary, "base project");
+        history.commits.len()
+    };
+    assert_eq!(history_len, 2);
+
+    // Double-clicking the newest commit opens the record field diff document.
+    h.send(Msg::Git(GitMsg::HistoryActivate {
+        doc: history_doc,
+        row: 0,
+    }));
+    let record_diff_key = doc_key_for(
+        &h,
+        |key| matches!(key, DocKey::GitDiff { path, .. } if path == "items/wooden_sword.toml"),
+    );
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == record_diff_key)
+            .expect("record diff doc");
+        let Some(GitDoc::Record(record)) = document.git.as_ref() else {
+            panic!("expected record diff doc");
+        };
+        assert_eq!(record.diff.name, "Iron Sword");
+        assert!(record.diff.fields.iter().any(|field| field.label == "Name"
+            && field.before.as_deref() == Some("Wooden Sword")
+            && field.after.as_deref() == Some("Iron Sword")));
+        assert!(
+            record
+                .diff
+                .fields
+                .iter()
+                .any(|field| field.field == "graphic_id")
+        );
+    }
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m10-b-record-diff.png");
+
+    // Map diff document with before/after toggle and highlighted changes.
+    let map_key = DocKey::GitDiff {
+        path: "maps/test_map.toml".to_owned(),
+        from: Some("HEAD~1".to_owned()),
+        to: Some("HEAD".to_owned()),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(map_key.clone())));
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == map_key)
+            .expect("map diff doc");
+        let Some(GitDoc::Map(map)) = document.git.as_ref() else {
+            panic!("expected map diff doc");
+        };
+        assert!(!map.diff.tiles.is_empty());
+        assert!(!map.diff.entities.is_empty());
+        assert!(!map.show_before);
+        assert!(map.scene_lines >= 8, "changed tile/entity outlines drawn");
+    }
+    h.render();
+    save_app_screenshot(&mut h, "m10-b-map-diff.png");
+    h.send(Msg::Git(GitMsg::DiffMapSide {
+        doc: map_key.clone(),
+        before: true,
+    }));
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == map_key)
+            .expect("map diff doc");
+        let Some(GitDoc::Map(map)) = document.git.as_ref() else {
+            panic!("expected map diff doc");
+        };
+        assert!(map.show_before);
+        assert!(map.scene_lines >= 8);
+    }
+    let _ = h.render();
+
+    // Quest and client text render as unified text diffs.
+    for (path, removed, added) in [
+        ("quests/intro.oqf", "-say hello", "+say goodbye"),
+        ("client/help/faq.txt", "-line two", "+line two changed"),
+    ] {
+        let key = DocKey::GitDiff {
+            path: path.to_owned(),
+            from: Some("HEAD~1".to_owned()),
+            to: Some("HEAD".to_owned()),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(key.clone())));
+        let (memo, unified) = {
+            let document = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == key)
+                .expect("text diff doc");
+            let Some(GitDoc::Text(text)) = document.git.as_ref() else {
+                panic!("expected text diff doc for {path}");
+            };
+            assert!(text.unified.contains(removed), "{}", text.unified);
+            assert!(text.unified.contains(added), "{}", text.unified);
+            (text.memo, text.unified.clone())
+        };
+        assert_eq!(h.ui()[memo].text(), unified);
+    }
+}
+
+#[test]
+fn git_panel_hidden_without_repo_and_initialize_repository() {
+    let temp = TempDir::new("git-ui-init");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    fs::create_dir_all(&repo).expect("project dir");
+    seed_project(&repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let git_id = crate::shell::dock::GIT_ID;
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock].is_panel_closed(git_id),
+        Some(true),
+        "Git panel is hidden outside a repository"
+    );
+    assert!(h.app().git.repo_root.is_none());
+
+    // Git menu offers Initialize Repository and disables repository commands.
+    h.press_key(BevelKey::Char('g'), Modifiers::ALT);
+    let items = h.menu_items();
+    assert!(
+        items
+            .iter()
+            .any(|(caption, enabled)| caption.contains("Initialize Repository") && *enabled),
+        "Initialize Repository should be enabled: {items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|(caption, enabled)| caption.contains("Commit") && !*enabled),
+        "Commit should be disabled without a repo: {items:?}"
+    );
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+
+    h.send(Msg::Menu(MenuMsg::GitInitialize));
+    wait_until(&mut h, "repository initialized", |app| {
+        app.git.repo_root.is_some() && app.git.status_task.is_none()
+    });
+    assert!(repo.join(".git").is_dir(), "system git init created .git");
+    assert_eq!(
+        h.ui()[dock].is_panel_closed(git_id),
+        Some(false),
+        "Git panel appears after initialization"
+    );
+}
+
+#[test]
+fn git_editor_context_menu_offers_record_history() {
+    let temp = TempDir::new("git-ui-ctx");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    seed_project(&repo);
+    git_commit_all(&repo, "base project");
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: Key::new("wooden_sword").expect("key"),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc)));
+    let _ = h.render();
+    let editor_root = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key.panel_id() == "record:items:wooden_sword")
+        .and_then(|document| document.editor.as_ref())
+        .map(|editor| editor.root)
+        .expect("record editor root");
+    let rect = h.widget_rect(editor_root).expect("editor visible");
+    let _ = h.render();
+    h.right_click(Point::new(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+    ));
+    let items = h.menu_items();
+    assert!(
+        items
+            .iter()
+            .any(|(caption, enabled)| caption.contains("History") && *enabled),
+        "editor context menu should offer Git History: {items:?}"
+    );
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+}
+
+#[test]
+fn git_push_fetch_and_pull_with_local_bare_remote() {
+    let temp = TempDir::new("git-ui-network");
+    init_git_env();
+    let config = temp.path.join("config");
+    let remote = temp.path.join("remote.git");
+    let repo_a = temp.path.join("repo-a");
+    let repo_b = temp.path.join("repo-b");
+    fs::create_dir_all(&remote).expect("bare dir");
+    git_ok(Some(&remote), &["init", "--bare", "-b", "main"]);
+    init_repo(&repo_a);
+    let mut project = seed_project(&repo_a);
+    git_commit_all(&repo_a, "base project");
+    let remote_url = remote.to_str().expect("remote path");
+    git_ok(Some(&repo_a), &["remote", "add", "origin", remote_url]);
+    git_ok(Some(&repo_a), &["push", "-u", "origin", "main"]);
+    git_ok(
+        Some(&temp.path),
+        &["clone", remote_url, repo_b.to_str().expect("repo b path")],
+    );
+    git_ok(Some(&repo_b), &["config", "user.name", "Config Author"]);
+    git_ok(
+        Some(&repo_b),
+        &["config", "user.email", "config-author@example.test"],
+    );
+
+    // Second commit in repo A, pushed from the app panel through system git.
+    add_item(&mut project, "wooden_sword", "Pushed Sword", 111);
+    save_project(&mut project, &repo_a);
+    git_commit_all(&repo_a, "pushed change");
+
+    let (_hooks, mut h) = start_app(&repo_a, &config);
+    h.send(Msg::Git(GitMsg::Push));
+    wait_until(&mut h, "push completes", |app| {
+        app.git.network_task.is_none()
+            && app.git.status_task.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("git push complete"))
+    });
+    let remote_head = git_ok(
+        None,
+        &["--git-dir", remote_url, "rev-parse", "refs/heads/main"],
+    );
+    let local_head = git_ok(Some(&repo_a), &["rev-parse", "HEAD"]);
+    assert_eq!(remote_head.trim(), local_head.trim());
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("git push complete"))
+    );
+
+    // Third commit in repo A pushed through system git, then fetched and pulled in repo B.
+    add_item(&mut project, "wooden_sword", "Pulled Sword", 112);
+    save_project(&mut project, &repo_a);
+    git_commit_all(&repo_a, "pulled change");
+    git_ok(Some(&repo_a), &["push"]);
+
+    h.send(Msg::Menu(MenuMsg::OpenRecent(repo_b.clone())));
+    wait_project(&mut h, &repo_b);
+    h.send(Msg::Git(GitMsg::Fetch));
+    wait_until(&mut h, "fetch completes", |app| {
+        app.git.network_task.is_none()
+            && app.git.status_task.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("git fetch complete"))
+    });
+    h.send(Msg::Menu(MenuMsg::GitPull));
+    wait_until(&mut h, "pull completes", |app| {
+        app.git.network_task.is_none()
+            && app.git.status_task.is_none()
+            && app
+                .output_lines
+                .iter()
+                .any(|line| line.contains("git pull complete"))
+    });
+    let pulled =
+        fs::read_to_string(repo_b.join("items/wooden_sword.toml")).expect("pulled record file");
+    assert!(pulled.contains("Pulled Sword"), "{pulled}");
+}
+
+fn mutate_real_project(project: &mut Project, suffix: &str) {
+    // One item record name and graphic so the record diff has two changed rows.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|table| table.keys().next().cloned())
+        .expect("an item");
+    let old = project
+        .tables
+        .get("items")
+        .and_then(|table| table.get(&item_key))
+        .cloned()
+        .expect("item record");
+    let base_name = match old.get("name") {
+        Some(Value::Str(name)) => name
+            .rsplit_once(" (")
+            .map_or(name.as_str(), |(base, _)| base)
+            .to_owned(),
+        _ => "Renamed Item".to_owned(),
+    };
+    let mut updated = old;
+    updated.insert("name".into(), Value::Str(format!("{base_name} ({suffix})")));
+    let graphic = match updated.get("graphic_id") {
+        Some(Value::Int(graphic)) => *graphic + 1,
+        _ => 101,
+    };
+    updated.insert("graphic_id".into(), Value::Int(graphic));
+    project.insert_record("items", item_key, updated);
+
+    // One map: change a ground tile and a spawn entity near the default centre so
+    // the visual diff screenshot shows the highlights.
+    let map_key = project.map_documents.keys().next().cloned().expect("a map");
+    let schema = project.map_schema().cloned().expect("map schema");
+    let map = project.map_document_mut(&map_key).expect("map document");
+    let center = (
+        map_model::map_width(map, &schema) / 2,
+        map_model::map_height(map, &schema) / 2,
+    );
+    let mut best_tile: Option<(i32, (i32, i32), i32)> = None;
+    if let Some(ground) = map.graphic_layers.get_mut("ground") {
+        for row in &mut ground.rows {
+            for tile in &mut row.tiles {
+                if tile.graphic == 0 {
+                    continue;
+                }
+                let distance = (tile.x - center.0).abs() + (row.y - center.1).abs();
+                let entry = (distance, (tile.x, row.y), tile.graphic);
+                if best_tile.is_none_or(|(best, _, _)| distance < best) {
+                    best_tile = Some(entry);
+                }
+            }
+        }
+    }
+    if let Some((_, (tx, ty), graphic)) = best_tile
+        && let Some(ground) = map.graphic_layers.get_mut("ground")
+        && let Some(row) = ground.rows.iter_mut().find(|row| row.y == ty)
+        && let Some(tile) = row.tiles.iter_mut().find(|tile| tile.x == tx)
+    {
+        tile.graphic = if graphic == 101 { 102 } else { 101 };
+    }
+    let spawn_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map_schema| {
+            map_schema
+                .entity_layers
+                .iter()
+                .find(|layer| layer.key == "spawns")
+        })
+        .map(|layer| layer.fields.clone());
+    if let Some(fields) = spawn_layer
+        && let Some(spawns) = map.entity_layers.get_mut("spawns")
+    {
+        let mut best_spawn: Option<(i32, usize)> = None;
+        for (index, spawn) in spawns.iter().enumerate() {
+            let Some((x, y)) = map_model::entity_coord(&fields, spawn) else {
+                continue;
+            };
+            let distance = (x - center.0).abs() + (y - center.1).abs();
+            if best_spawn.is_none_or(|(best, _)| distance < best) {
+                best_spawn = Some((distance, index));
+            }
+        }
+        if let Some((_, index)) = best_spawn
+            && let Some(spawn) = spawns.get_mut(index)
+        {
+            let amount = match spawn.get("amount") {
+                Some(Value::Int(amount)) => *amount + 1,
+                _ => 2,
+            };
+            spawn.insert("amount".into(), Value::Int(amount));
+        }
+    }
+    // One quest source line.
+    let quest_key = project.quests.keys().next().cloned().expect("a quest");
+    let mut source = project.quests.get(&quest_key).cloned().expect("quest");
+    source.text.push_str("say changed\n");
+    project.insert_quest(quest_key, source);
+
+    // One client help page.
+    let client_key = project
+        .client_files
+        .keys()
+        .find(|key| key.starts_with("help/"))
+        .cloned()
+        .or_else(|| project.client_files.keys().next().cloned());
+    if let Some(client_key) = client_key {
+        let mut bytes = project
+            .client_files
+            .get(&client_key)
+            .cloned()
+            .unwrap_or_default();
+        bytes.extend_from_slice(b"\nchanged line\n");
+        project.insert_client_file(client_key, bytes);
+    }
+}
+
+#[test]
+fn m10_b_screenshots_git_panel_record_and_map_diff() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m10_b_screenshots: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m10_b_screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m10-b-shots");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    import_tree_test_project(&server, &client_dir, &repo);
+    git_commit_all(&repo, "base project");
+
+    let repo_text = repo.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &repo_text).expect("load imported project");
+    mutate_real_project(&mut project, "committed");
+    save_project(&mut project, &repo);
+    git_commit_all(&repo, "update project data");
+
+    // Leave working-tree edits so the panel and working-tree diffs have content.
+    mutate_real_project(&mut project, "working");
+    save_project(&mut project, &repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let panel = h.app().git_panel;
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m10-b-git-panel.png");
+
+    let record_path = h
+        .app()
+        .git
+        .rows
+        .iter()
+        .find(|row| row.path.starts_with("items/"))
+        .map(|row| row.path.clone())
+        .expect("a changed item row");
+    let record_key = DocKey::GitDiff {
+        path: record_path,
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(record_key)));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m10-b-record-diff.png");
+
+    let map_path = h
+        .app()
+        .git
+        .rows
+        .iter()
+        .find(|row| row.path.starts_with("maps/"))
+        .map(|row| row.path.clone())
+        .expect("a changed map row");
+    let map_key = DocKey::GitDiff {
+        path: map_path,
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(map_key)));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m10-b-map-diff.png");
+}

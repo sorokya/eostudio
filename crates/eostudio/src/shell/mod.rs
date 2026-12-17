@@ -2,6 +2,7 @@
 
 pub mod dock;
 pub mod find;
+pub mod git_panel;
 pub mod goto;
 pub mod menus;
 pub mod problems;

@@ -11,6 +11,7 @@ use bevel::{
 use crate::msg::{DockMsg, Msg, TreeMsg};
 use crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT;
 use crate::shell::find::{self, FindWidgets};
+use crate::shell::git_panel::{self, GitWidgets};
 use crate::shell::problems::{self, ProblemsWidgets};
 use crate::shell::project_tree;
 
@@ -18,6 +19,7 @@ pub const PROJECT_ID: &str = "project";
 pub const PROBLEMS_ID: &str = "problems";
 pub const OUTPUT_ID: &str = "output";
 pub const FIND_ID: &str = "find";
+pub const GIT_ID: &str = "git";
 
 /// Handles to the shell's docked widgets plus the layout at startup.
 pub struct DockChrome {
@@ -26,7 +28,9 @@ pub struct DockChrome {
     pub problems_panel: Handle<DockPanel>,
     pub output_panel: Handle<DockPanel>,
     pub find_panel: Handle<DockPanel>,
+    pub git_panel: Handle<DockPanel>,
     pub find_widgets: FindWidgets,
+    pub git_widgets: GitWidgets,
     pub project_filter: Handle<Edit<Msg>>,
     pub project_tree: Handle<TreeView<Msg>>,
     pub tree_tooltip_context: Arc<Mutex<project_tree::TreeTooltipContext>>,
@@ -112,6 +116,15 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     );
     let find_widgets = find::build_panel(form.ui(), find_body);
 
+    let git_body = Panel::new().bevel_outer(bevel::Bevel::None);
+    let (git_panel, git_body) = form.ui().dock_tool(
+        host,
+        DockPanel::new("Git").id(GIT_ID),
+        DockSide::Bottom,
+        git_body,
+    );
+    let git_widgets = git_panel::build_panel(form.ui(), git_body);
+
     form.ui().activate_panel(project_panel);
     form.ui().activate_panel(problems_panel);
     let default_layout = form.ui().dock_layout(host);
@@ -122,7 +135,9 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         problems_panel,
         output_panel,
         find_panel,
+        git_panel,
         find_widgets,
+        git_widgets,
         project_filter,
         project_tree,
         tree_tooltip_context,

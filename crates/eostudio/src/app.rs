@@ -36,9 +36,10 @@ use crate::map_doc;
 use crate::map_edit::{entity_list, properties};
 use crate::msg::{
     CommandMsg, DockMsg, DocumentMsg, EditorMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
-    PreviewMsg, ProjectMsg, ViewMsg,
+    PreviewMsg, ProjectMsg, TreeMsg, ViewMsg,
 };
 use crate::settings::Settings;
+use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, find, goto, menus, problems, status, toolbar, welcome};
 use crate::sim_panel::SimState;
@@ -91,6 +92,8 @@ pub struct App {
     pub(crate) problems_panel: Handle<DockPanel>,
     pub(crate) output_panel: Handle<DockPanel>,
     pub(crate) find_panel: Handle<DockPanel>,
+    pub(crate) git_panel: Handle<DockPanel>,
+    pub(crate) git: GitPanelState,
     pub(crate) find: find::FindState,
     pub(crate) project_tree: Handle<TreeView<Msg>>,
     pub(crate) tree: ProjectTreeState,
@@ -208,6 +211,7 @@ impl Application for App {
         let problems_list = chrome.problems_list;
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
         let find_state = find::FindState::new(chrome.find_widgets);
+        let git_state = GitPanelState::new(chrome.git_widgets);
         let goto_pick = form.add(goto::build_pick_list());
         let goto_state = goto::GotoState::new(goto_pick);
         let map_pick = form.add(map_doc::activation_picker());
@@ -219,6 +223,8 @@ impl Application for App {
             problems_panel: chrome.problems_panel,
             output_panel: chrome.output_panel,
             find_panel: chrome.find_panel,
+            git_panel: chrome.git_panel,
+            git: git_state,
             find: find_state,
             project_tree: chrome.project_tree,
             tree,
@@ -285,6 +291,7 @@ impl Application for App {
         if let Some(height) = app.settings.problems_dock_height {
             dock::set_bottom_height(ui, app.dock, height);
         }
+        git_panel::project_closed(&mut app, ui);
 
         app.refresh_problems_ui(ui);
         app.refresh_view_checks(ui);
@@ -325,6 +332,11 @@ impl App {
             Msg::View(message) => self.handle_view(ui, message),
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
+            Msg::Tree(TreeMsg::ContextMenu(point)) => {
+                if !git_panel::editor_context_menu(self, ui, point) {
+                    self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
+                }
+            }
             Msg::Tree(message) => self.handle_tree_message(ui, message),
             Msg::Ref(message) => {
                 if let crate::msg::RefMsg::ThumbReady(ready) = &message {
@@ -348,6 +360,7 @@ impl App {
             Msg::HelpDoc(message) => self.handle_help_doc_message(ui, message),
             Msg::Quest(message) => self.handle_quest_message(ui, message),
             Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
+            Msg::Git(message) => git_panel::handle_message(self, ui, message),
         }
         self.refresh_live_references(ui);
         self.refresh_map_docks(ui);
@@ -376,6 +389,20 @@ impl App {
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
             MenuMsg::CombatSimulator => self.open_document(DocKey::Simulator, ui),
+            MenuMsg::GitCommit => git_panel::menu_commit(self, ui),
+            MenuMsg::GitPull => git_panel::menu_network(self, ui, crate::msg::GitOperation::Pull),
+            MenuMsg::GitPush => git_panel::menu_network(self, ui, crate::msg::GitOperation::Push),
+            MenuMsg::GitFetch => git_panel::menu_network(self, ui, crate::msg::GitOperation::Fetch),
+            MenuMsg::GitSwitchBranch => {
+                git_panel::show_branch_dialog(self, ui, crate::msg::GitBranchDialogKind::Switch)
+            }
+            MenuMsg::GitNewBranch => {
+                git_panel::show_branch_dialog(self, ui, crate::msg::GitBranchDialogKind::New)
+            }
+            MenuMsg::GitHistory => {
+                git_panel::open_history(self, ui, None);
+            }
+            MenuMsg::GitInitialize => git_panel::initialize_repository(self, ui),
             MenuMsg::Unavailable(label) => {
                 status::set_message(ui, self.status, format!("{label} is not available yet"));
             }
@@ -441,6 +468,7 @@ impl App {
             dock::PROBLEMS_ID => Some(self.problems_panel),
             dock::OUTPUT_ID => Some(self.output_panel),
             dock::FIND_ID => Some(self.find_panel),
+            dock::GIT_ID => Some(self.git_panel),
             _ => None,
         };
         if let Some(panel) = panel {
@@ -921,6 +949,7 @@ impl App {
         self.settings.add_recent(&path);
         self.save_settings(ui);
         self.refresh_recent_menu(ui);
+        git_panel::project_opened(self, ui, Path::new(&path));
         self.refresh_commands(ui);
         self.refresh_window_menu(ui);
         self.refresh_view_checks(ui);
@@ -967,6 +996,7 @@ impl App {
                 crate::quest_doc::mark_saved(self);
                 status::set_message(ui, self.status, "Project saved");
                 self.log_output(ui, "Saved project".to_owned());
+                git_panel::refresh_after_save(self, ui);
                 self.refresh_commands(ui);
                 self.sync_caption(ui);
                 self.schedule_validation(ui, None, true);
@@ -1011,6 +1041,7 @@ impl App {
         self.tree_project_closed(ui);
         self.clear_goto_project(ui);
         self.find_project_closed(ui);
+        git_panel::project_closed(self, ui);
         self.clear_problems(ui);
         status::set_project(ui, self.status, "No project");
         status::set_message(ui, self.status, "Closed project");
@@ -1041,6 +1072,11 @@ impl App {
         }
         if let DocKey::Quest(_) = &key {
             crate::quest_doc::open_quest_document(self, ui, &key);
+            return;
+        }
+
+        if matches!(key, DocKey::GitDiff { .. } | DocKey::GitHistory { .. }) {
+            crate::git_diff_doc::open_document(self, ui, &key);
             return;
         }
 
@@ -1283,6 +1319,8 @@ impl App {
             && !ui.has_focus(quest.graph_canvas)
         {
             ui.focus(quest.memo);
+        } else if let Some(git) = document.git.as_ref() {
+            crate::git_diff_doc::focus_document(ui, git);
         }
     }
 
@@ -2927,6 +2965,7 @@ impl App {
                 });
                 self.quest_focused.store(quest, Ordering::Relaxed);
                 self.refresh_help_after_focus(ui, new);
+                git_panel::focus_changed(self, ui, new);
                 self.refresh_commands(ui);
             }
             EditorMsg::ToggleHelp { doc } => {
@@ -4288,6 +4327,9 @@ impl App {
     fn reset_layout(&mut self, ui: &mut Ui<Msg>) {
         let Some(mut layout) = self.default_layout.clone() else {
             ui.reset_dock_layout(self.dock);
+            if self.git.repo_root.is_none() {
+                ui.close_panel(self.git_panel);
+            }
             self.refresh_view_checks(ui);
             return;
         };
@@ -4299,6 +4341,9 @@ impl App {
             }
         }
         ui.apply_dock_layout(self.dock, &layout);
+        if self.git.repo_root.is_none() {
+            ui.close_panel(self.git_panel);
+        }
         self.settings.dock_layout = None;
         self.settings.problems_dock_height = None;
         self.save_settings(ui);
@@ -4387,6 +4432,7 @@ impl App {
     pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
         let has_project = self.open.is_some();
         menus::set_project_commands(ui, self.form, has_project);
+        menus::set_git_commands(ui, self.form, has_project, self.git.repo_root.is_some());
         toolbar::set_enabled(ui, self.toolbar, has_project);
         let active = ui[self.dock].active_document_id().map(str::to_owned);
         let active_document = active.as_deref().and_then(|id| {
