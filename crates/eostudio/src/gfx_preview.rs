@@ -138,6 +138,86 @@ pub fn body_skins(source: &AppBitmapSource) -> u32 {
     gfx_lib::body_skin_count(height)
 }
 
+/// Resource ids of an NPC graphic's icon frames, in the NPC sprite's frame
+/// order (`docs/rendering/actors.md` §1.1; `K/Gfx_mapnpcs.cpp:68-155`):
+/// standing frame `R`, the four walk steps' front/back frames (`R+4..R+7`,
+/// `R+8..R+11`), then the attack frames (`R+12`/`R+14`, `R+13`/`R+15`) and
+/// the alternate attack frame (`R+16`/`R+17`).
+pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
+    eostudio_render::npc_graphic_info(graphic)?;
+    let base = gfx_ids::npc_standing_frame(graphic)?;
+    let mut ids = Vec::with_capacity(15);
+    ids.push(base);
+    for step in 0..4u32 {
+        ids.push(base.checked_add(4 + step)?);
+        ids.push(base.checked_add(8 + step)?);
+    }
+    for offset in [12, 14, 13, 15, 16, 17] {
+        ids.push(base.checked_add(offset)?);
+    }
+    Some(ids)
+}
+
+/// Resolves the representative icon frame of an NPC graphic: the standing
+/// frame if it has visible pixels, otherwise the first visible frame in the
+/// NPC sprite's frame order (walk, then attack). If no candidate has visible
+/// pixels, the first decodable frame (normally the blank standing frame) is
+/// returned so the icon stays faithfully blank.
+///
+/// `frame` loads a keyed frame for a resource id; `visible` reports whether
+/// it has any opaque pixel. The stand frame is tried first, so a normal NPC
+/// only ever decodes its standing frame. Callers cache decoded frames/images
+/// (the bitmap source LRU and [`ThumbService`] cache).
+pub fn npc_representative_frame<T>(
+    graphic: i64,
+    mut frame: impl FnMut(u32) -> Option<T>,
+    visible: impl Fn(&T) -> bool,
+) -> Option<(u32, T)> {
+    let mut first = None;
+    for resource_id in npc_icon_frame_candidates(graphic)? {
+        let Some(loaded) = frame(resource_id) else {
+            continue;
+        };
+        if visible(&loaded) {
+            return Some((resource_id, loaded));
+        }
+        if first.is_none() {
+            first = Some((resource_id, loaded));
+        }
+    }
+    first
+}
+
+/// The keyed representative frame of an NPC graphic for icons and thumbnails.
+///
+/// Ancient Wraith (graphic 171: `gfx021` stand/walk resources 6901–6912 are
+/// all black and keyed out; only attack frames 6913–6918 have visible art)
+/// uses its first visible frame for icons, while the NPC preview keeps the
+/// selected action and stays faithfully blank on Stand.
+pub fn npc_representative_frame_image(
+    source: &AppBitmapSource,
+    graphic: i64,
+) -> Option<(BitmapRef, Image)> {
+    eostudio::thumbs::npc_representative_frame(
+        graphic,
+        |resource_id| {
+            let raw = source.pixels(BitmapRef::new(21, resource_id))?;
+            let mut image = (*raw).clone();
+            key_black_in_place(&mut image);
+            Some(image)
+        },
+        |image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0)
+        },
+    )
+    .map(|(resource_id, keyed)| (BitmapRef::new(21, resource_id), image_from_rgba8(&keyed)))
+}
+
 /// The keyed representative image of a graphics library entry at source
 /// resolution.
 pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry) -> Option<Rgba8> {

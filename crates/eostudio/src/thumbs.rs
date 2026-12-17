@@ -205,21 +205,39 @@ impl ThumbSource for GfxFsSource {
 /// `source_rect` is the role's first-frame crop from
 /// [`gfx_ids::source_rect`] (for example the normal frame of a two-frame
 /// `gfx025` spell icon sheet); it is taken before the colour key and scaling.
+#[cfg(test)]
 fn decode_png_to_thumbnail(
     bytes: &[u8],
     size: ThumbSize,
     source_rect: Option<gfx_ids::SourceRect>,
     key_black: bool,
 ) -> Result<(u32, u32, Vec<u8>), String> {
+    let decoded = decode_keyed_native(bytes, source_rect, key_black)?;
+    scale_keyed_thumbnail(&decoded, size, key_black)
+}
+
+fn decode_keyed_native(
+    bytes: &[u8],
+    source_rect: Option<gfx_ids::SourceRect>,
+    key_black: bool,
+) -> Result<Rgba8Image, String> {
     let mut decoded = decode_png(bytes).map_err(|error| error.to_string())?;
     if let Some(rect) = source_rect {
         decoded = crop_source_rect(&decoded, rect)?;
     }
     apply_color_key_mode(&mut decoded, key_black);
+    Ok(decoded)
+}
+
+fn scale_keyed_thumbnail(
+    decoded: &Rgba8Image,
+    size: ThumbSize,
+    key_black: bool,
+) -> Result<(u32, u32, Vec<u8>), String> {
     match size {
-        ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels)),
+        ThumbSize::Native => Ok((decoded.width, decoded.height, decoded.pixels.clone())),
         ThumbSize::Small16 => Ok(scale_to_fit(
-            &decoded,
+            decoded,
             16,
             if key_black {
                 [0, 0, 0, 0]
@@ -228,7 +246,7 @@ fn decode_png_to_thumbnail(
             },
         )),
         ThumbSize::Large32 => Ok(scale_to_fit(
-            &decoded,
+            decoded,
             32,
             if key_black {
                 [0, 0, 0, 0]
@@ -237,6 +255,77 @@ fn decode_png_to_thumbnail(
             },
         )),
     }
+}
+
+fn npc_graphic_from_icon_resource(resource_id: u32) -> Option<i64> {
+    let offset = resource_id.checked_sub(61)?;
+    if !offset.is_multiple_of(40) {
+        return None;
+    }
+    let graphic = i64::from(offset / 40);
+    (1..=240)
+        .contains(&graphic)
+        .then_some(graphic)
+        .filter(|graphic| gfx_ids::npc_standing_frame(*graphic) == Some(resource_id))
+}
+
+fn rgba8_image_has_visible_pixels(image: &Rgba8Image) -> bool {
+    image
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] != 0)
+}
+
+/// Resource ids of an NPC graphic's icon frames, in the NPC sprite's frame
+/// order (`docs/rendering/actors.md` §1.1; `K/Gfx_mapnpcs.cpp:68-155`):
+/// standing frame `R`, the four walk steps' front/back frames (`R+4..R+7`,
+/// `R+8..R+11`), then the attack frames (`R+12`/`R+14`, `R+13`/`R+15`) and
+/// the alternate attack frame (`R+16`/`R+17`).
+pub fn npc_icon_frame_candidates(graphic: i64) -> Option<Vec<u32>> {
+    eostudio_render::npc_graphic_info(graphic)?;
+    let base = gfx_ids::npc_standing_frame(graphic)?;
+    let mut ids = Vec::with_capacity(15);
+    ids.push(base);
+    for step in 0..4u32 {
+        ids.push(base.checked_add(4 + step)?);
+        ids.push(base.checked_add(8 + step)?);
+    }
+    for offset in [12, 14, 13, 15, 16, 17] {
+        ids.push(base.checked_add(offset)?);
+    }
+    Some(ids)
+}
+
+/// Resolves the representative icon frame of an NPC graphic: the standing
+/// frame if it has visible pixels, otherwise the first visible frame in the
+/// NPC sprite's frame order (walk, then attack). If no candidate has visible
+/// pixels, the first decodable frame (normally the blank standing frame) is
+/// returned so the icon stays faithfully blank.
+///
+/// `frame` loads a keyed frame for a resource id; `visible` reports whether
+/// it has any opaque pixel. The stand frame is tried first, so a normal NPC
+/// only ever decodes its standing frame. Callers cache decoded frames/images
+/// (the bitmap source LRU and [`ThumbService`] cache).
+pub fn npc_representative_frame<T>(
+    graphic: i64,
+    mut frame: impl FnMut(u32) -> Option<T>,
+    visible: impl Fn(&T) -> bool,
+) -> Option<(u32, T)> {
+    let mut first = None;
+    for resource_id in npc_icon_frame_candidates(graphic)? {
+        let Some(loaded) = frame(resource_id) else {
+            continue;
+        };
+        if visible(&loaded) {
+            return Some((resource_id, loaded));
+        }
+        if first.is_none() {
+            first = Some((resource_id, loaded));
+        }
+    }
+    first
 }
 
 fn crop_source_rect(image: &Rgba8Image, rect: gfx_ids::SourceRect) -> Result<Rgba8Image, String> {
@@ -417,24 +506,63 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbError> {
-    let bytes = shared.source.png_bytes(&key.gfx_file, key.resource_id)?;
     let rect = record_icon_source_rect(&key.gfx_file).map(|rect| gfx_ids::SourceRect {
         x: rect.x as u32,
         y: rect.y as u32,
         width: rect.width as u32,
         height: rect.height as u32,
     });
-    let (width, height, pixels) = decode_png_to_thumbnail(
-        &bytes,
-        key.size,
-        rect,
-        gfx_lib::uses_black_color_key(&key.gfx_file),
-    )
-    .map_err(|message| ThumbError::Decode {
-        gfx_file: key.gfx_file.clone(),
-        resource_id: key.resource_id,
-        message,
-    })?;
+    let key_black = gfx_lib::uses_black_color_key(&key.gfx_file);
+    let decode_frame = |resource_id: u32| -> Result<Rgba8Image, ThumbError> {
+        let bytes = shared.source.png_bytes(&key.gfx_file, resource_id)?;
+        decode_keyed_native(&bytes, rect, key_black).map_err(|message| ThumbError::Decode {
+            gfx_file: key.gfx_file.clone(),
+            resource_id,
+            message,
+        })
+    };
+    let decoded = if key.gfx_file == gfx_ids::GFX_NPCS
+        && let Some(graphic) = npc_graphic_from_icon_resource(key.resource_id)
+    {
+        // Resolve the NPC's representative frame: stand frame when visible,
+        // else first visible walk/attack frame (`gfx_preview::npc_representative_frame`).
+        // Normal NPCs stop after decoding their standing frame; the finished
+        // thumbnail is cached under the original key by the LRU cache.
+        let mut first_error: Option<ThumbError> = None;
+        let resolved = npc_representative_frame(
+            graphic,
+            |resource_id| match decode_frame(resource_id) {
+                Ok(image) => Some(image),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                    None
+                }
+            },
+            rgba8_image_has_visible_pixels,
+        );
+        match resolved {
+            Some((_, image)) => image,
+            None => {
+                return Err(first_error.unwrap_or_else(|| ThumbError::Decode {
+                    gfx_file: key.gfx_file.clone(),
+                    resource_id: key.resource_id,
+                    message: "no decodable NPC frame".to_owned(),
+                }));
+            }
+        }
+    } else {
+        decode_frame(key.resource_id)?
+    };
+    let (width, height, pixels) =
+        scale_keyed_thumbnail(&decoded, key.size, key_black).map_err(|message| {
+            ThumbError::Decode {
+                gfx_file: key.gfx_file.clone(),
+                resource_id: key.resource_id,
+                message,
+            }
+        })?;
     let image = make_image(width, height, pixels).map_err(|message| ThumbError::Decode {
         gfx_file: key.gfx_file.clone(),
         resource_id: key.resource_id,
@@ -1335,9 +1463,8 @@ mod tests {
 
         let items = collect(project, "items", 64, ThumbSize::Large32);
         // NPC index 12 is ancient_wraith (graphic 171 -> gfx021 resources 6901-6904).
-        // Those resources exist in the test data as all-black bitmaps, which the EO
-        // colour key makes transparent, so its blank cell is faithful
-        // (`gfx_ids::npc_standing_frame`).
+        // Its stand/walk resources are all black and keyed out; the icon uses the
+        // first visible attack frame (`npc_representative_frame`).
         let npcs = collect(project, "npcs", 32, ThumbSize::Large32);
         let spells = collect(project, "spells", 16, ThumbSize::Large32);
         assert_eq!(items.len(), 64, "not enough item icons");
@@ -1432,5 +1559,62 @@ mod tests {
             "wrote contact sheet {} ({width}x{height}: 64 items, 32 NPCs, 16 spells)",
             path.display()
         );
+    }
+
+    #[test]
+    fn npc_representative_frame_stops_at_visible_stand_and_orders_walk_then_attack() {
+        // Normal NPC: the visible stand frame is the only frame touched.
+        let base = gfx_ids::npc_standing_frame(1).expect("graphic 1");
+        let mut requested = Vec::new();
+        let (resource, _) = npc_representative_frame(
+            1,
+            |id| {
+                requested.push(id);
+                Some(id)
+            },
+            |_| true,
+        )
+        .expect("stand frame");
+        assert_eq!(resource, base);
+        assert_eq!(requested, vec![base]);
+
+        // Blank stand: walk frames are tried before attack frames; the first
+        // visible frame wins.
+        requested.clear();
+        let attack = base + 13;
+        let (resource, _) = npc_representative_frame(
+            1,
+            |id| {
+                requested.push(id);
+                Some(id)
+            },
+            |id| *id == attack,
+        )
+        .expect("attack frame");
+        assert_eq!(resource, attack);
+        let walk = base + 4;
+        let attack_index = requested.iter().position(|id| *id == attack).unwrap();
+        let walk_index = requested.iter().position(|id| *id == walk).unwrap();
+        let attack_pass = requested.iter().position(|id| *id == base + 12).unwrap();
+        assert!(
+            walk_index < attack_pass,
+            "walk before attack: {requested:?}"
+        );
+        assert!(
+            attack_pass < attack_index,
+            "first attack frame precedes the later target: {requested:?}"
+        );
+        assert!(
+            requested[..attack_pass]
+                .iter()
+                .all(|id| *id == base || (base + 4..base + 12).contains(id)),
+            "only stand and walk frames precede the attack pass: {requested:?}"
+        );
+
+        // All blank: the stand frame is returned so the icon stays faithfully blank.
+        let (resource, _) = npc_representative_frame(1, Some, |_| false).expect("blank stand");
+        assert_eq!(resource, base);
+        assert!(npc_representative_frame(0, Some, |_| true).is_none());
+        assert!(npc_representative_frame(241, Some, |_| true).is_none());
     }
 }
