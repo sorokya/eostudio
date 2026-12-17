@@ -376,3 +376,145 @@ fn dock_layout_persists_per_project_pin_sizes_tabs_and_map_docks() {
         "new projects inherit the default layout"
     );
 }
+
+#[test]
+fn workspace_restores_tree_documents_active_and_panel_columns() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping workspace restore test: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping workspace restore test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb2-workspace");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
+    wait_project(&mut h, &project_dir);
+    let _ = h.render();
+    let host = h.app().dock;
+
+    // Expand sections in the project tree.
+    let tree = h.app().project_tree;
+    for key in ["table:classes", "table:items"] {
+        let node = h.ui()[tree].find(key).expect("tree section");
+        h.send(Msg::Tree(TreeMsg::Expand(node)));
+        let _ = h.render();
+    }
+    assert_eq!(
+        h.app().tree.expanded_sections(),
+        vec!["classes".to_owned(), "items".to_owned()]
+    );
+
+    // Open several kinds of documents and make the record active.
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let map_key = find_town_map(&project)
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let map_doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let strings_doc = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(strings_doc.clone())));
+    let _ = h.render();
+    h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].active_document_id(),
+        Some(item_doc.panel_id().as_str())
+    );
+
+    // Resize Problems and Find columns.
+    let problems_list = h.app().problems_list;
+    h.ui()[problems_list].set_column_width(3, 411);
+    let find_list = h.app().find.widgets.list;
+    h.ui()[find_list].set_column_width(0, 255);
+    let _ = h.render();
+    let panels_before: Vec<DocKey> = h
+        .app()
+        .documents
+        .iter()
+        .map(|document| document.key.clone())
+        .collect();
+
+    // Close and reopen the project: documents, active tab, tree expansion and
+    // both panel column widths come back.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none());
+    assert!(h.app().welcome_panel.is_some());
+    let saved = Settings::load();
+    let key = Settings::project_key(&project_dir);
+    let workspace = saved.workspace_for(&key);
+    assert_eq!(workspace.documents.len(), panels_before.len());
+    assert_eq!(
+        workspace.active,
+        Some(crate::documents::encode_document_key(&item_doc))
+    );
+    assert_eq!(
+        workspace.tree_expanded,
+        vec!["classes".to_owned(), "items".to_owned()]
+    );
+    assert_eq!(
+        saved
+            .project_columns
+            .get(&key)
+            .and_then(|c| c.get("problems"))
+            .map(|w| w[3]),
+        Some(411)
+    );
+    assert_eq!(
+        saved
+            .project_columns
+            .get(&key)
+            .and_then(|c| c.get("find"))
+            .map(|w| w[0]),
+        Some(255)
+    );
+
+    h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+    wait_project(&mut h, &project_dir);
+    let reopened: Vec<DocKey> = h
+        .app()
+        .documents
+        .iter()
+        .map(|document| document.key.clone())
+        .collect();
+    assert_eq!(reopened, panels_before, "documents reopen in tab order");
+    assert_eq!(
+        h.ui()[host].active_document_id(),
+        Some(item_doc.panel_id().as_str()),
+        "the active document is restored"
+    );
+    assert!(
+        h.app().empty_panel.is_none(),
+        "the placeholder is not shown when documents were restored"
+    );
+    assert_eq!(
+        h.app().tree.expanded_sections(),
+        vec!["classes".to_owned(), "items".to_owned()],
+        "project tree expansion is restored"
+    );
+    let problems_list = h.app().problems_list;
+    let find_list = h.app().find.widgets.list;
+    assert_eq!(
+        h.ui()[problems_list].columns()[3].get_width(),
+        411,
+        "Problems column widths restored"
+    );
+    assert_eq!(
+        h.ui()[find_list].columns()[0].get_width(),
+        255,
+        "Find column widths restored"
+    );
+    let _ = map_doc;
+    let _ = strings_doc;
+}

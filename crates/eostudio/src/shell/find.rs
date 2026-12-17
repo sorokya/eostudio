@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bevel::{
-    Align, Bevel, Canvas, CheckBox, Column, Edit, Handle, Image, ImageList, Label, ListGroup,
-    ListItem, ListView, ListViewStyle, Panel, TimerId, Ui,
+    Align, Anchors, Bevel, Canvas, CheckBox, Column, Edit, Handle, Image, ImageList, Label,
+    ListGroup, ListItem, ListView, ListViewStyle, Panel, TimerId, Ui,
 };
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbReady, ThumbService, record_icon};
 use eostudio_core::edit::FieldPath;
@@ -163,6 +163,8 @@ pub(crate) struct FindState {
     service: Option<ThumbService>,
     group_count: usize,
     panel_width: i32,
+    /// Whether results columns use saved user widths instead of derived defaults.
+    pub(crate) custom_widths: bool,
 }
 
 impl FindState {
@@ -194,6 +196,7 @@ impl FindState {
             service: None,
             group_count: 0,
             panel_width: 0,
+            custom_widths: false,
         }
     }
 
@@ -332,8 +335,10 @@ impl FindState {
         } else {
             ui.widget_rect(list).map_or(842, |rect| rect.width)
         };
-        for (index, width) in find_column_widths(width).into_iter().enumerate() {
-            ui[list].set_column_width(index, width);
+        if !self.custom_widths {
+            for (index, width) in find_column_widths(width).into_iter().enumerate() {
+                ui[list].set_column_width(index, width);
+            }
         }
         let Some(project) = project else {
             self.view_rows.clear();
@@ -435,64 +440,66 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 29),
+            .bounds(0, 0, 0, 54),
     );
     ui.add(
         row,
         Label::new("Find:")
-            .bounds(6, 7, 30, 16)
+            .bounds(6, 8, 30, 16)
             .show_accel_char(false),
     );
     let query = ui.add(
         row,
         Edit::new("")
-            .bounds(36, 3, 180, 22)
+            .bounds(36, 4, 180, 22)
             .on_change(|text| Msg::Find(FindMsg::QueryChanged(text))),
     );
     let match_case = ui.add(
         row,
         CheckBox::new("Match &case")
-            .bounds(222, 7, 86, 17)
+            .bounds(222, 8, 86, 17)
             .on_change(|on| Msg::Find(FindMsg::SetMatchCase(on))),
     );
     let whole_word = ui.add(
         row,
         CheckBox::new("&Whole word")
-            .bounds(310, 7, 92, 17)
+            .bounds(310, 8, 92, 17)
             .on_change(|on| Msg::Find(FindMsg::SetWholeWord(on))),
     );
     let tables = ui.add(
         row,
         CheckBox::new("&Tables")
-            .bounds(408, 7, 62, 17)
+            .bounds(36, 34, 62, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetTables(on))),
     );
     let maps = ui.add(
         row,
         CheckBox::new("&Maps")
-            .bounds(472, 7, 54, 17)
+            .bounds(100, 34, 54, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetMaps(on))),
     );
     let client_text = ui.add(
         row,
         CheckBox::new("&Strings")
-            .bounds(528, 7, 64, 17)
+            .bounds(156, 34, 64, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetClientText(on))),
     );
     let help = ui.add(
         row,
         CheckBox::new("&Help")
-            .bounds(594, 7, 48, 17)
+            .bounds(222, 34, 48, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetHelp(on))),
     );
     let status = ui.add(
         row,
         Label::new("Type to search records, maps, text")
-            .bounds(648, 7, 190, 16)
+            .auto_size(false)
+            .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
+            .bounds(410, 8, 300, 16)
             .show_accel_char(false),
     );
     ui.add(
@@ -607,7 +614,8 @@ fn location_detail(location: &SearchLocation) -> String {
     }
 }
 
-/// A short snippet around the first match with every match wrapped in `[` `]`.
+/// A short plain-text snippet around the first match (the match is shown as-is;
+/// report-style `ListView` rows have no per-substring styling).
 fn highlight_snippet(text: &str, ranges: &[Range<usize>]) -> String {
     let Some(first) = ranges.first() else {
         return text.replace('\n', " ");
@@ -629,9 +637,7 @@ fn highlight_snippet(text: &str, ranges: &[Range<usize>]) -> String {
         if start > cursor {
             out.push_str(&text[cursor..start]);
         }
-        out.push('[');
         out.push_str(&text[start..end]);
-        out.push(']');
         cursor = end;
     }
     if cursor < window_end {
@@ -825,9 +831,11 @@ impl App {
             FindMsg::FocusQuery => self.focus_find_query(ui),
             FindMsg::PanelResized(width) => {
                 self.find.panel_width = width;
-                let list = self.find.widgets.list;
-                for (index, width) in find_column_widths(width).into_iter().enumerate() {
-                    ui[list].set_column_width(index, width);
+                if !self.find.custom_widths {
+                    let list = self.find.widgets.list;
+                    for (index, width) in find_column_widths(width).into_iter().enumerate() {
+                        ui[list].set_column_width(index, width);
+                    }
                 }
             }
             FindMsg::Activate(row) => self.activate_find_row(ui, row),

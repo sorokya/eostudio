@@ -40,9 +40,45 @@ pub fn problem_summary(problems: &[Problem]) -> String {
             Severity::Info => infos += 1,
         }
     }
-    format!("{errors} errors, {warnings} warnings, {infos} info")
+    let error_label = if errors == 1 { "error" } else { "errors" };
+    let warning_label = if warnings == 1 { "warning" } else { "warnings" };
+    format!("{errors} {error_label}, {warnings} {warning_label}, {infos} info")
 }
 
 pub fn set_problems(ui: &mut Ui<Msg>, status: Handle<StatusBar>, problems: &[Problem]) {
     ui[status].set_text(PROBLEMS, problem_summary(problems));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::validate::{Location, Problem, Severity};
+
+    fn problem(severity: Severity) -> Problem {
+        Problem {
+            severity,
+            code: "test",
+            location: Location::File {
+                path: "test".to_owned(),
+            },
+            message: "test".to_owned(),
+        }
+    }
+
+    #[test]
+    fn problem_summary_uses_singular_and_plural_labels() {
+        assert_eq!(problem_summary(&[]), "No problems");
+        assert_eq!(
+            problem_summary(&[problem(Severity::Error)]),
+            "1 error, 0 warnings, 0 info"
+        );
+        assert_eq!(
+            problem_summary(&[problem(Severity::Warning), problem(Severity::Warning)]),
+            "0 errors, 2 warnings, 0 info"
+        );
+        assert_eq!(
+            problem_summary(&[problem(Severity::Error), problem(Severity::Info)]),
+            "1 error, 0 warnings, 1 info"
+        );
+    }
 }

@@ -14,12 +14,27 @@ use crate::map_doc::MapViewState;
 /// Maximum number of recent projects remembered.
 pub const RECENT_LIMIT: usize = 10;
 
-/// Default height of the Problems dock in logical pixels: title bar, filter row, three
-/// report rows and bevel's bottom tab strip.
+/// Default height of the Problems dock in logical pixels: title bar, filter row and
+/// three report rows plus bevel's bottom tab strip; editors keep the rest of the height.
 pub const PROBLEMS_DOCK_DEFAULT_HEIGHT: i32 = 140;
 
 const SETTINGS_FILE: &str = "settings.toml";
 const APP_DIR: &str = "eostudio";
+
+/// Reopenable per-project workspace: open document tabs, the active one and the
+/// expanded Project tree sections.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectWorkspace {
+    /// Document keys encoded with `documents::encode_document_key`, in tab order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<String>,
+    /// The active document key (encoded), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<String>,
+    /// Expanded Project tree section ids (`items`, `maps`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tree_expanded: Vec<String>,
+}
 
 /// The user's settings file contents.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +57,9 @@ pub struct Settings {
     /// Remembered list-column widths per canonical project path and panel id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_columns: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
+    /// Reopenable document tabs, active document and tree expansion per project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_workspace: BTreeMap<String, ProjectWorkspace>,
     /// Remembered Problems dock height in logical pixels (`None` uses the 120 px default).
     #[serde(default)]
     pub problems_dock_height: Option<i32>,
@@ -137,6 +155,23 @@ impl Settings {
             self.project_tabs.remove(project);
         } else {
             self.project_tabs.insert(project.to_owned(), tabs);
+        }
+    }
+
+    /// The reopenable workspace saved for `project`.
+    pub fn workspace_for(&self, project: &str) -> ProjectWorkspace {
+        self.project_workspace
+            .get(project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Saves (or clears) the reopenable workspace for `project`.
+    pub fn set_workspace(&mut self, project: &str, workspace: ProjectWorkspace) {
+        if workspace == ProjectWorkspace::default() {
+            self.project_workspace.remove(project);
+        } else {
+            self.project_workspace.insert(project.to_owned(), workspace);
         }
     }
 

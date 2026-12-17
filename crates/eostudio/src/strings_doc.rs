@@ -49,13 +49,15 @@ pub fn edf_display_name(stem: &str) -> Option<&'static str> {
     }
 }
 
-/// Human-readable encoding name matching the `encoding` key in the project
-/// TOML (`"plain"`, `"line_scramble_7"`, `"whole_file_scramble_26"`).
+/// Plain-language description of an EDF encoding (the project TOML keys are
+/// `"plain"`, `"line_scramble_7"` and `"whole_file_scramble_26"`).
 pub fn edf_encoding_name(encoding: EdfEncoding) -> String {
     match encoding {
-        EdfEncoding::Plain => "plain".to_owned(),
-        EdfEncoding::LineScramble(divisor) => format!("line_scramble_{divisor}"),
-        EdfEncoding::WholeFileScramble(divisor) => format!("whole_file_scramble_{divisor}"),
+        EdfEncoding::Plain => "Plain text".to_owned(),
+        EdfEncoding::LineScramble(divisor) => format!("Line-scrambled text (variant {divisor})"),
+        EdfEncoding::WholeFileScramble(divisor) => {
+            format!("File-scrambled text (variant {divisor})")
+        }
     }
 }
 
@@ -102,24 +104,31 @@ pub fn build_strings_document(
             lines: Vec::new(),
             trailing_newline: true,
         });
+    let display = edf_display_name(&stem).unwrap_or(&stem).to_owned();
+    let header = crate::shell::doc_header::build_default(
+        ui,
+        root,
+        format!("{display} ({stem})"),
+        format!("{stem} \u{00b7} string table"),
+    );
     let toolbar = ui.add(
         root,
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 54),
+            .bounds(0, 0, 0, 36),
     );
     ui.add(
         toolbar,
         Label::new("Filter:")
             .show_accel_char(false)
-            .bounds(8, 9, 40, 14),
+            .bounds(8, 10, 40, 14),
     );
     let doc_key = key.clone();
     let search = ui.add(
         toolbar,
         Edit::new("")
-            .bounds(46, 6, 150, 21)
+            .bounds(46, 7, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -139,7 +148,7 @@ pub fn build_strings_document(
     );
     let button = |caption: &str, x: i32, width: i32, msg: StringsMsg| {
         Button::new(caption)
-            .bounds(x, 5, width, 23)
+            .bounds(x, 6, width, 23)
             .on_click(Msg::Strings(msg))
     };
     ui.add(
@@ -199,13 +208,7 @@ pub fn build_strings_document(
             },
         ),
     );
-    let info = ui.add(
-        toolbar,
-        Label::new("")
-            .auto_size(false)
-            .show_accel_char(false)
-            .bounds(8, 33, 560, 15),
-    );
+    let info = header.detail;
     let body = ui.add(
         root,
         Panel::new()
@@ -337,21 +340,20 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         let text_width = text_column_width(ui, doc);
         ui[doc.grid].set_column_width(1, text_width);
     }
-    let display = edf_display_name(&doc.stem).unwrap_or(&doc.stem);
     let trailing = if doc.edf.trailing_newline {
-        "yes"
+        "final line break"
     } else {
-        "no"
+        "no final line break"
     };
     let filtered = if doc.visible.len() == doc.edf.lines.len() {
         format!("{} lines", doc.edf.lines.len())
     } else {
         format!("{} of {} lines", doc.visible.len(), doc.edf.lines.len())
     };
+    let encoding = edf_encoding_name(doc.edf.encoding);
     ui[doc.info].set_caption(format!(
-        "{display} ({}) \u{00b7} encoding {} \u{00b7} trailing newline {trailing} \u{00b7} {filtered}",
-        doc.stem,
-        edf_encoding_name(doc.edf.encoding)
+        "{} \u{00b7} {encoding} \u{00b7} {trailing} \u{00b7} {filtered}",
+        doc.stem
     ));
     doc.selected = old_selected.filter(|index| *index < doc.edf.lines.len());
     if let Some(selected) = doc.selected

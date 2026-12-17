@@ -165,6 +165,29 @@ fn edit_status_label(status: EditStatus) -> &'static str {
     }
 }
 
+/// Plain-language description of the two snapshots a diff compares.
+fn compare_detail(from: Option<&str>, to: Option<&str>) -> String {
+    let revision = |rev: &str| {
+        if rev == "HEAD" {
+            "the last commit".to_owned()
+        } else if rev.starts_with("HEAD~") {
+            "an earlier commit".to_owned()
+        } else if rev.chars().all(|ch| ch.is_ascii_hexdigit()) && rev.len() >= 7 {
+            format!("commit {}", rev.chars().take(7).collect::<String>())
+        } else {
+            rev.to_owned()
+        }
+    };
+    match (from, to) {
+        (Some(from), Some(to)) => {
+            format!("Changes between {} and {}", revision(from), revision(to))
+        }
+        (Some(from), None) => format!("Working tree changes since {}", revision(from)),
+        (None, Some(to)) => format!("Changes in {}", revision(to)),
+        (None, None) => "Working tree changes".to_owned(),
+    }
+}
+
 /// The state and widgets of one semantic diff or history document.
 #[derive(Debug)]
 pub enum GitDoc {
@@ -298,25 +321,19 @@ fn open_history_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let id = key.panel_id();
     let content = Panel::new().bevel_outer(Bevel::None);
     let (panel, root) = ui.dock_document(app.dock, DockPanel::new(title.as_str()).id(id), content);
-    let header_text = match (path, commits.len()) {
-        (Some(path), count) => format!(
-            "{} \u{2014} {count} commit{}",
+    let count = commits.len();
+    let commits_text = format!("{count} commit{}", if count == 1 { "" } else { "s" });
+    let (heading, detail) = match path {
+        Some(path) => (
             path_display_name(Some(&project), path),
-            if count == 1 { "" } else { "s" }
+            format!("File history \u{00b7} {commits_text} \u{00b7} newest first"),
         ),
-        (None, count) => format!(
-            "{} \u{2014} {count} commit{}",
-            project.manifest.name,
-            if count == 1 { "" } else { "s" }
+        None => (
+            project.manifest.name.clone(),
+            format!("Project history \u{00b7} {commits_text} \u{00b7} newest first"),
         ),
     };
-    ui.add(
-        root,
-        Label::new(header_text)
-            .show_accel_char(false)
-            .align(Align::Top)
-            .bounds(8, 5, 760, 16),
-    );
+    crate::shell::doc_header::build_default(ui, root, heading, detail);
     let doc_key = key.clone();
     let items: Vec<ListItem> = commits
         .iter()
@@ -504,7 +521,15 @@ fn open_diff_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             from.as_deref(),
             to.as_deref(),
         ),
-        FileChange::Text(text_diff) => build_text_diff(ui, root, &doc_key, &file, text_diff),
+        FileChange::Text(text_diff) => build_text_diff(
+            ui,
+            root,
+            &doc_key,
+            &file,
+            text_diff,
+            from.as_deref(),
+            to.as_deref(),
+        ),
     };
     let mut document = Document::new(key.clone(), panel, None, None, None);
     document.git = Some(state);
@@ -534,29 +559,17 @@ fn build_record_diff(
     to: Option<&str>,
 ) -> GitDoc {
     let table_label = table_title(&diff.table);
-    let side = match (from, to) {
-        (Some(from), Some(to)) => format!("{from} -> {to}"),
-        (Some(from), None) => format!("{from} -> working tree"),
-        (None, Some(to)) => format!("working tree -> {to}"),
-        (None, None) => "working tree".to_owned(),
-    };
-    let header_text = format!(
-        "{} \u{2014} {} / {} \u{b7} {} \u{b7} {} field{} changed \u{b7} {side}",
-        diff.name,
+    let detail = format!(
+        "{} \u{00b7} {} \u{00b7} {} \u{00b7} {} field{} changed \u{00b7} {}",
         table_label,
         diff.key,
         edit_status_label(diff.status),
         diff.fields.len(),
-        if diff.fields.len() == 1 { "" } else { "s" }
+        if diff.fields.len() == 1 { "" } else { "s" },
+        compare_detail(from, to)
     );
+    crate::shell::doc_header::build_default(ui, root, diff.name.clone(), detail);
     let window_color = ui.scheme().window;
-    ui.add(
-        root,
-        Label::new(header_text)
-            .show_accel_char(false)
-            .align(Align::Top)
-            .bounds(8, 5, 900, 16),
-    );
     let doc_for_mouse = doc_key.clone();
     let canvas = ui.add(
         root,
@@ -955,28 +968,26 @@ fn format_diff_value(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_text_diff(
     ui: &mut Ui<Msg>,
     root: Handle<Panel>,
     doc_key: &DocKey,
     file: &SemanticFileDiff,
     diff: &TextDiff,
+    from: Option<&str>,
+    to: Option<&str>,
 ) -> GitDoc {
-    let title = format!(
-        "{} \u{2014} {} \u{b7} {} hunk{} changed",
-        path_display_name(None, &file.path),
+    let heading = path_display_name(None, &file.path);
+    let detail = format!(
+        "{} \u{00b7} {} hunk{} changed \u{00b7} {}",
         edit_status_label(diff.status),
         diff.hunks.len(),
-        if diff.hunks.len() == 1 { "" } else { "s" }
+        if diff.hunks.len() == 1 { "" } else { "s" },
+        compare_detail(from, to)
     );
     let _ = doc_key;
-    ui.add(
-        root,
-        Label::new(title)
-            .show_accel_char(false)
-            .align(Align::Top)
-            .bounds(8, 5, 760, 16),
-    );
+    crate::shell::doc_header::build_default(ui, root, heading, detail);
     let unified = unified_text(diff);
     let memo = ui.add(
         root,
@@ -1045,6 +1056,17 @@ fn build_map_diff(
         .and_then(|schema| read_map_side(repo, repo_root, path, schema, to));
     let mapping = eostudio_git::map_path(path);
 
+    let summary = format!(
+        "{} \u{00b7} {} tile{} \u{00b7} {} entit{} changed \u{00b7} {}",
+        edit_status_label(diff.status),
+        diff.tiles.len(),
+        if diff.tiles.len() == 1 { "" } else { "s" },
+        diff.entities.len(),
+        if diff.entities.len() == 1 { "y" } else { "ies" },
+        compare_detail(from, to)
+    );
+    let header = crate::shell::doc_header::build_default(ui, root, diff.name.clone(), summary);
+    let summary_label = header.detail;
     let toolbar = ui.add(
         root,
         Panel::new()
@@ -1085,21 +1107,6 @@ fn build_map_diff(
                     })
                 }
             }),
-    );
-    let summary = format!(
-        "{} \u{b7} {} \u{b7} {} tile{} \u{b7} {} entit{} changed",
-        diff.name,
-        edit_status_label(diff.status),
-        diff.tiles.len(),
-        if diff.tiles.len() == 1 { "" } else { "s" },
-        diff.entities.len(),
-        if diff.entities.len() == 1 { "y" } else { "ies" }
-    );
-    let summary_label = ui.add(
-        toolbar,
-        Label::new(summary)
-            .show_accel_char(false)
-            .bounds(154, 9, 640, 14),
     );
 
     let viewport = ui.add(

@@ -79,6 +79,7 @@ pub struct QuestDoc {
     pub title_edit: Handle<Edit<Msg>>,
     pub notes_edit: Handle<Edit<Msg>>,
     pub dialect_label: Handle<Label>,
+    pub title_label: Handle<Label>,
     pub translate_button: Handle<Button<Msg>>,
     /// Read-only state-flow graph tab state (M8 D).
     pub active_tab: usize,
@@ -276,14 +277,21 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
     });
 }
 
+fn dialect_detail(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Original => "Original quest format (.oqf)",
+        Dialect::EoPlus => "EO+ quest format (.eqf)",
+    }
+}
+
 fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
-    let key_text = format!(
-        "{} · {}",
-        crate::tooltips::quest_header_name(project, &doc.key),
-        dialect_label(doc.dialect)
-    );
-    if ui[doc.dialect_label].caption() != key_text {
-        ui[doc.dialect_label].set_caption(key_text);
+    let title = crate::tooltips::quest_header_name(project, &doc.key);
+    if ui[doc.title_label].caption() != title {
+        ui[doc.title_label].set_caption(title);
+    }
+    let detail = dialect_detail(doc.dialect);
+    if ui[doc.dialect_label].caption() != detail {
+        ui[doc.dialect_label].set_caption(detail);
     }
     let button_text = match doc.dialect {
         Dialect::Original => "Translate to EO+\u{2026}",
@@ -515,36 +523,29 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         content,
     );
 
-    // Editor header: display name/key and dialect, optional metadata (title, notes) and translation command.
-    let header = ui.add(
+    // Editor header: shared padded strip with the quest title, plain format detail,
+    // optional metadata (title, notes) and the translation command.
+    let header = crate::shell::doc_header::build(
+        ui,
         root,
-        Panel::new()
-            .bevel_outer(Bevel::None)
-            .align(Align::Top)
-            .bounds(0, 0, 760, 56),
+        crate::tooltips::quest_header_name(&project, quest_key),
+        dialect_detail(dialect),
+        92,
     );
-    let dialect_label_handle = ui.add(
-        header,
-        Label::new(format!(
-            "{} · {}",
-            crate::tooltips::quest_header_name(&project, quest_key),
-            dialect_label(dialect)
-        ))
-        .bold(true)
-        .show_accel_char(false)
-        .bounds(8, 7, 232, 14),
-    );
+    let header_panel = header.panel;
+    let title_label_handle = header.title;
+    let dialect_label_handle = header.detail;
     ui.add(
-        header,
-        Label::new("Title:")
+        header_panel,
+        Label::new("&Title:")
             .show_accel_char(false)
-            .bounds(244, 9, 34, 14),
+            .bounds(12, 51, 38, 14),
     );
     let title_edit = ui.add(
-        header,
+        header_panel,
         Edit::new(meta.title)
             .max_length(120)
-            .bounds(280, 5, 200, 21)
+            .bounds(54, 47, 220, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -560,24 +561,24 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         Dialect::EoPlus => "Translate to Original\u{2026}",
     };
     let translate_button = ui.add(
-        header,
+        header_panel,
         Button::new(translate_caption)
-            .bounds(492, 4, 156, 22)
+            .bounds(284, 46, 156, 22)
             .on_click(Msg::Quest(QuestMsg::TranslateRequest {
                 doc: doc_key.clone(),
             })),
     );
     ui.add(
-        header,
-        Label::new("Notes:")
+        header_panel,
+        Label::new("N&otes:")
             .show_accel_char(false)
-            .bounds(8, 34, 38, 14),
+            .bounds(12, 77, 40, 14),
     );
     let notes_edit = ui.add(
-        header,
+        header_panel,
         Edit::new(meta.notes)
             .max_length(500)
-            .bounds(50, 30, 598, 21)
+            .bounds(54, 73, 500, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |text| {
@@ -658,6 +659,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         title_edit,
         notes_edit,
         dialect_label: dialect_label_handle,
+        title_label: title_label_handle,
         translate_button,
         active_tab: 0,
         graph_canvas,

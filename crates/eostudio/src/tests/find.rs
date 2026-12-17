@@ -500,16 +500,20 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
         results_len,
         "group row counts add up to the result count"
     );
-    // The matched substring is bracketed in the Match column.
-    let mut highlighted = false;
+    // The Match column shows the matching text plainly, without raw bracket markers.
+    let mut shown = false;
     for row in 0..results_len {
         let item = h.ui()[list].item(row);
-        if item.text(1).contains('[') && item.text(1).to_lowercase().contains("wraith") {
-            highlighted = true;
-            break;
+        let text = item.text(1);
+        assert!(
+            !text.contains('[') && !text.contains(']'),
+            "Match column has no bracket markers: {text:?}"
+        );
+        if text.to_lowercase().contains("wraith") {
+            shown = true;
         }
     }
-    assert!(highlighted, "result rows bracket the matched text");
+    assert!(shown, "result rows include the matched text plainly");
 
     // Scope checkbox: turning maps off reruns the search without map results.
     h.send(Msg::Find(FindMsg::SetMaps(false)));

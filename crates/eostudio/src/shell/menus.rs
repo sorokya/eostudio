@@ -34,9 +34,19 @@ pub mod git {
 
 /// File submenu item indices (separators count).
 pub mod file {
+    pub const NEW_PROJECT: usize = 0;
     pub const RECENT: usize = 2;
     pub const SAVE: usize = 4;
-    pub const CLOSE_PROJECT: usize = 5;
+    pub const SAVE_ALL: usize = 5;
+    pub const CLOSE_DOCUMENT: usize = 6;
+    pub const CLOSE_PROJECT: usize = 7;
+}
+
+/// Window submenu item indices.
+pub mod window {
+    pub const CLOSE_ALL: usize = 0;
+    pub const NEXT: usize = 2;
+    pub const PREVIOUS: usize = 3;
 }
 
 /// Edit submenu item indices.
@@ -111,11 +121,32 @@ pub fn recent_menu(entries: &[String]) -> Menu<Msg> {
 
 /// The Window submenu with the open document list.
 pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
-    let mut menu = Menu::new().item(item(
-        "&Close All Documents",
-        Msg::Document(DocumentMsg::CloseAll),
-    ));
-    menu = menu.separator();
+    let mut menu = Menu::new()
+        .item(
+            MenuItem::new("&Close All Documents")
+                .enabled(!documents.is_empty())
+                .on_click(Msg::Document(DocumentMsg::CloseAll)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("&Next Document")
+                .shortcut(Shortcut::new(bevel::Key::Tab, Modifiers::CTRL))
+                .enabled(documents.len() > 1)
+                .on_click(Msg::Menu(MenuMsg::NextDocument)),
+        )
+        .item(
+            MenuItem::new("&Previous Document")
+                .shortcut(Shortcut::new(
+                    bevel::Key::Tab,
+                    Modifiers {
+                        shift: true,
+                        ..Modifiers::CTRL
+                    },
+                ))
+                .enabled(documents.len() > 1)
+                .on_click(Msg::Menu(MenuMsg::PreviousDocument)),
+        )
+        .separator();
     if documents.is_empty() {
         return menu.item(MenuItem::new("(No open documents)").enabled(false));
     }
@@ -135,12 +166,13 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
             "&File",
             Menu::new()
                 .item(
-                    MenuItem::new("&New Project...")
+                    MenuItem::new("&New Project\u{2026}")
                         .image(icon::NEW)
+                        .shortcut(Shortcut::command('n'))
                         .on_click(Msg::Menu(MenuMsg::NewProject)),
                 )
                 .item(
-                    MenuItem::new("&Open Project...")
+                    MenuItem::new("&Open Project\u{2026}")
                         .image(icon::OPEN)
                         .shortcut(Shortcut::command('o'))
                         .on_click(Msg::Menu(MenuMsg::OpenProject)),
@@ -153,6 +185,25 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .shortcut(Shortcut::command('s'))
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::Save)),
+                )
+                .item(
+                    MenuItem::new("Save &All")
+                        .image(icon::SAVE_ALL)
+                        .shortcut(Shortcut::new(
+                            bevel::Key::Char('s'),
+                            Modifiers {
+                                shift: true,
+                                ..Modifiers::CTRL
+                            },
+                        ))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::SaveAll)),
+                )
+                .item(
+                    MenuItem::new("&Close Document")
+                        .shortcut(Shortcut::command('w'))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::CloseDocument)),
                 )
                 .item(
                     MenuItem::new("&Close Project")
@@ -203,7 +254,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(disabled_item("Select &None", MenuMsg::SelectNone).image(icon::SELECT))
                 .separator()
                 .item(
-                    MenuItem::new("&Find...")
+                    MenuItem::new("&Find\u{2026}")
                         .image(icon::FIND)
                         .shortcut(Shortcut::command('f'))
                         .enabled(false)
@@ -302,7 +353,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(export_submenu(false))
                 .separator()
                 .item(
-                    MenuItem::new("Update &schemas from preset\u{2026}")
+                    MenuItem::new("Update &Schemas from Preset\u{2026}")
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::UpdateSchemas)),
                 ),
@@ -312,7 +363,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
             "&Git",
             Menu::new()
                 .item(
-                    MenuItem::new("&Commit\u{2026}")
+                    MenuItem::new("&Commit")
                         .image(icon::GIT_COMMIT)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitCommit)),
@@ -379,11 +430,19 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         .submenu("&Window", window_menu(documents))
         .submenu(
             "&Help",
-            Menu::new().item(
-                MenuItem::new("&About EO Studio")
-                    .image(icon::ABOUT)
-                    .on_click(Msg::Help(HelpMsg::About)),
-            ),
+            Menu::new()
+                .item(
+                    MenuItem::new("&EO Studio Help")
+                        .image(icon::HELP)
+                        .shortcut(Shortcut::key(bevel::Key::F(1)))
+                        .on_click(Msg::Help(HelpMsg::Help)),
+                )
+                .separator()
+                .item(
+                    MenuItem::new("&About EO Studio")
+                        .image(icon::ABOUT)
+                        .on_click(Msg::Help(HelpMsg::About)),
+                ),
         )
 }
 
@@ -398,19 +457,19 @@ fn import_submenu() -> MenuItem<Msg> {
 fn import_menu() -> Menu<Msg> {
     Menu::new()
         .item(item(
-            "&Vanilla Server...",
+            "&Vanilla Server\u{2026}",
             Msg::Menu(MenuMsg::ImportProject(0)),
         ))
         .item(item(
-            "&Vanilla Client...",
+            "&Vanilla Client\u{2026}",
             Msg::Menu(MenuMsg::ImportProject(1)),
         ))
         .item(item(
-            "&EOSERV / etheos...",
+            "&EOSERV / etheos\u{2026}",
             Msg::Menu(MenuMsg::ImportProject(2)),
         ))
         .item(item(
-            "&Deep (EoPub serv_*.epf)...",
+            "&Deep (EoPub serv_*.epf)\u{2026}",
             Msg::Menu(MenuMsg::ImportProject(3)),
         ))
 }
@@ -419,19 +478,19 @@ fn import_menu() -> Menu<Msg> {
 fn export_submenu(enabled: bool) -> MenuItem<Msg> {
     let menu = Menu::new()
         .item(item(
-            "&Vanilla Server...",
+            "&Vanilla Server\u{2026}",
             Msg::Menu(MenuMsg::ExportProject(0)),
         ))
         .item(item(
-            "&Vanilla Client...",
+            "&Vanilla Client\u{2026}",
             Msg::Menu(MenuMsg::ExportProject(1)),
         ))
         .item(item(
-            "&EOSERV / etheos...",
+            "&EOSERV / etheos\u{2026}",
             Msg::Menu(MenuMsg::ExportProject(2)),
         ))
         .item(item(
-            "&Deep (EoPub serv_*.epf)...",
+            "&Deep (EoPub serv_*.epf)\u{2026}",
             Msg::Menu(MenuMsg::ExportProject(3)),
         ));
     let mut item = MenuItem::new("&Export")
@@ -472,7 +531,7 @@ pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
         )
         .separator()
         .item(
-            MenuItem::new("&Manage targets\u{2026}")
+            MenuItem::new("Manage &Targets\u{2026}")
                 .enabled(has_project)
                 .on_click(Msg::Menu(MenuMsg::ManageTargets)),
         )
@@ -510,6 +569,54 @@ pub fn update_window_menu(ui: &mut Ui<Msg>, form: FormId, documents: &[(DocKey, 
     }
 }
 
+/// Keeps File > New Project's Ctrl+N shortcut only while no project is open, so
+/// Ctrl+N means "new record" in the Project tree once a project is loaded.
+pub fn set_new_project_shortcut(ui: &mut Ui<Msg>, form: FormId, show_shortcut: bool) {
+    let Some(file) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::FILE))
+        .and_then(MenuItem::submenu_mut)
+        .and_then(|items| items.items_mut().get_mut(file::NEW_PROJECT))
+    else {
+        return;
+    };
+    let mut replacement = MenuItem::new("&New Project\u{2026}")
+        .image(icon::NEW)
+        .on_click(Msg::Menu(MenuMsg::NewProject));
+    if show_shortcut {
+        replacement = replacement.shortcut(Shortcut::command('n'));
+    }
+    *file = replacement;
+}
+
+/// Enables File > Close Document and Window > Close All / Next / Previous from
+/// the open document count.
+pub fn set_document_commands(ui: &mut Ui<Msg>, form: FormId, count: usize) {
+    if let Some(file) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::FILE))
+        .and_then(MenuItem::submenu_mut)
+        && let Some(item) = file.items_mut().get_mut(file::CLOSE_DOCUMENT)
+    {
+        item.set_enabled(count > 0);
+    }
+    if let Some(window) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::WINDOW))
+        .and_then(MenuItem::submenu_mut)
+    {
+        for (index, enabled) in [
+            (window::CLOSE_ALL, count > 0),
+            (window::NEXT, count > 1),
+            (window::PREVIOUS, count > 1),
+        ] {
+            if let Some(item) = window.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
+        }
+    }
+}
+
 /// Enables or disables the commands that need an open project.
 pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
     if let Some(file) = ui
@@ -517,11 +624,10 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         .and_then(|menu| menu.items_mut().get_mut(bar::FILE))
         .and_then(MenuItem::submenu_mut)
     {
-        if let Some(item) = file.items_mut().get_mut(file::SAVE) {
-            item.set_enabled(enabled);
-        }
-        if let Some(item) = file.items_mut().get_mut(file::CLOSE_PROJECT) {
-            item.set_enabled(enabled);
+        for index in [file::SAVE, file::SAVE_ALL, file::CLOSE_PROJECT] {
+            if let Some(item) = file.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
         }
     }
     if let Some(items) = ui
