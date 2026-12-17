@@ -1246,8 +1246,11 @@ fn m46_r1_npc_checkbox_preserves_nonzero_and_toggles() {
             .unwrap_or_else(|| panic!("{name} in field order"))
     };
     assert!(index_of("type") < index_of("behavior_id"));
-    assert!(index_of("behavior_id") < index_of("race"));
-    assert!(index_of("race") < index_of("boss"));
+    assert!(
+        !field_order.iter().any(|path| path.as_str() == "race"),
+        "the unused reserved Race field stays hidden in the editor"
+    );
+    assert!(index_of("behavior_id") < index_of("boss"));
     assert!(index_of("boss") < index_of("child"));
 
     let target = RecordRef::new("npcs", key.clone());

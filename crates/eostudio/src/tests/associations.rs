@@ -309,10 +309,8 @@ fn m5_d_reference_groups_and_links() {
     );
     let heading_labels = npc_editor.references.group_headings.clone();
     assert!(
-        heading_labels
-            .iter()
-            .any(|heading| h.ui()[*heading].caption() == expected_heading),
-        "group heading is drawn in the list"
+        heading_labels.is_empty(),
+        "a single reference group does not repeat the count as a nested heading"
     );
     let violations = npc_editor.layout_violations(h.ui(), 4);
     assert!(
@@ -1351,8 +1349,8 @@ fn m5_f_refreshed_references_layout_matches_fresh_editor_and_count_shrinks() {
     );
     assert_eq!(
         w2_editor(&h, &item_doc).references.row_kinds.len(),
-        before_count,
-        "one heading plus the remaining rows after removing one"
+        before_count - 1,
+        "single-group list rows shrink by one without a duplicate heading"
     );
 
     h.send(Msg::Document(DocumentMsg::Activate(item_doc.clone())));

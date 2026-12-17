@@ -967,7 +967,7 @@ fn m11_final_strings_editor_opens_at_first_line() {
             .find(|document| document.key == doc)
             .and_then(|document| document.strings.as_ref())
             .and_then(|strings| strings.selected),
-        None,
-        "opening selects nothing so there is no navigation scroll"
+        Some(0),
+        "opening selects the first line without scrolling away from it"
     );
 }

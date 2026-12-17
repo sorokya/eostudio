@@ -1689,7 +1689,7 @@ fn fb_mapdata_warp_and_chest_forms() {
             map_path: "to.map".to_owned(),
             x_path: "to.x".to_owned(),
             y_path: "to.y".to_owned(),
-            map: RefValue::Key(destination),
+            map: RefValue::Key(destination.clone()),
             x: 12,
             y: 8,
         },
@@ -2738,7 +2738,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "Amount:",
             "Refill time:",
             "periods",
-            "0\u{2013}64008",
+            "0\u{2013}64,008",
         ] {
             assert!(
                 labels.iter().any(|label| label == expected),
@@ -2873,7 +2873,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         "Behaviour:",
         "Respawn:",
         "Amount:",
-        "0\u{2013}64008",
+        "0\u{2013}64,008",
         "0\u{2013}252",
     ] {
         assert!(
@@ -3007,7 +3007,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             map_path: "to.map".to_owned(),
             x_path: "to.x".to_owned(),
             y_path: "to.y".to_owned(),
-            map: RefValue::Key(destination),
+            map: RefValue::Key(destination.clone()),
             x: 12,
             y: 8,
         },
@@ -3066,9 +3066,22 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "warp form shows {expected}: {labels:?}"
         );
     }
+    let dest_map = project
+        .map_documents
+        .get(&destination)
+        .expect("destination map");
+    let dest_w = map_model::map_width(dest_map, &schema);
+    let dest_h = map_model::map_height(dest_map, &schema);
+    let expected_x = format!("0\u{2013}{}", dest_w - 1);
+    let expected_y = format!("0\u{2013}{}", dest_h - 1);
+    assert!(
+        labels.iter().any(|label| label == &expected_x)
+            && labels.iter().any(|label| label == &expected_y),
+        "warp destination fields show the chosen map's bounds {expected_x}/{expected_y}: {labels:?}"
+    );
     assert!(
         labels.iter().any(|label| label == "0\u{2013}252"),
-        "warp numeric fields show their range: {labels:?}"
+        "non-coordinate warp fields keep their schema range: {labels:?}"
     );
     w2_settle_thumbs(&mut h);
     let _ = h.render();

@@ -387,11 +387,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             vec!["General", "Combat", "Drops", "Talk"],
         ),
         ("spells", spell_key.clone(), vec!["General", "Combat"]),
-        (
-            "shops",
-            shop_key.clone(),
-            vec!["General", "Trades", "Crafts"],
-        ),
+        ("shops", shop_key.clone(), vec!["Trades", "Crafts"]),
         ("classes", class_key.clone(), vec!["General", "Stat curve"]),
         ("inns", inn_key.clone(), vec![]),
         ("skill_masters", master_key.clone(), vec![]),
@@ -1120,7 +1116,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     assert!(modal_closed, "OK closes the modal");
     assert_eq!(
         button_caption,
-        format!("Required spells\u{2026} ({expected_count})"),
+        format!("Required spells ({expected_count})\u{2026}"),
         "Required spells button shows the updated count"
     );
     // One undo restores all slots.
@@ -1621,7 +1617,7 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
     let _ = h.render();
-    select_doc_tab(&mut h, &shop_doc, "General");
+    select_doc_tab(&mut h, &shop_doc, "Trades");
     w2_scroll_top(&mut h, &shop_doc);
     let shop_editor = w2_editor(&h, &shop_doc);
     let shop_violations = shop_editor.layout_violations(h.ui(), 4);

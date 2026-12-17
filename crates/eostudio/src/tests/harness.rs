@@ -1944,7 +1944,7 @@ pub(super) fn u1_assert_skill_master_layout(
     assert!(
         h.ui()[requires_button]
             .caption()
-            .starts_with("Required spells\u{2026} ("),
+            .starts_with("Required spells ("),
         "{label}: Required spells button shows a count: {}",
         h.ui()[requires_button].caption()
     );
