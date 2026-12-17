@@ -354,7 +354,9 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(TreeMsg::ContextMenu(point)) => {
-                if !git_panel::editor_context_menu(self, ui, point) {
+                if !crate::map_edit::context_menu::map_context_menu(self, ui, point)
+                    && !git_panel::editor_context_menu(self, ui, point)
+                {
                     self.handle_tree_message(ui, TreeMsg::ContextMenu(point));
                 }
             }
@@ -3427,6 +3429,25 @@ impl App {
         map_doc::open_activation_picker(ui, self.map_pick, viewport, &entries);
     }
 
+    fn follow_warp(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, tile: (i32, i32)) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let target = map_doc::activation_entries(&open.project, map, tile)
+            .into_iter()
+            .find(|entry| matches!(entry.target, map_doc::TileTarget::Map { .. }))
+            .map(|entry| entry.target);
+        if let Some(target) = target {
+            self.open_tile_target(ui, &target);
+        }
+    }
+
     fn open_tile_target(&mut self, ui: &mut Ui<Msg>, target: &map_doc::TileTarget) {
         match target {
             map_doc::TileTarget::Map { key, tile } => {
@@ -3445,6 +3466,11 @@ impl App {
         let message = match message {
             MapMsg::Edit { doc, edit } => {
                 crate::map_edit::handle_edit(self, ui, &doc, edit);
+                self.refresh_commands(ui);
+                return;
+            }
+            MapMsg::FollowWarp { doc, tile } => {
+                self.follow_warp(ui, &doc, tile);
                 self.refresh_commands(ui);
                 return;
             }
@@ -3556,7 +3582,8 @@ impl App {
             | MapMsg::ZoomActual { doc, .. }
             | MapMsg::CenterOn { doc, .. }
             | MapMsg::HighlightExpired { doc, .. }
-            | MapMsg::Edit { doc, .. } => doc.clone(),
+            | MapMsg::Edit { doc, .. }
+            | MapMsg::FollowWarp { doc, .. } => doc.clone(),
             MapMsg::PickActivation(_)
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
@@ -3593,7 +3620,8 @@ impl App {
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
-            | MapMsg::DoorKeyRemove { .. } => return,
+            | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::FollowWarp { .. } => return,
             MapMsg::Mouse { event, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;

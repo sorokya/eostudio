@@ -29,8 +29,9 @@ use eostudio_core::schema::{EntityLayerDef, Role, Schema};
 use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
-    EDITOR_MARKER_GFX, MapHooks, MapRenderOptions, STACK_BADGE_THRESHOLD, spec_name, spec_style,
-    stack_badge_ref, stack_offset, tile_to_view, view_to_tile,
+    EDITOR_MARKER_GFX, MapHooks, MapPreview, MapRenderOptions, PreviewEntityKind,
+    STACK_BADGE_THRESHOLD, preview_blend, spec_name, spec_style, stack_badge_ref, stack_offset,
+    tile_to_view, view_to_tile,
 };
 use eostudio_render::{
     BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite, map_scene,
@@ -210,6 +211,8 @@ pub struct MapDocument {
     pub palette_ui: Option<palette::PaletteUi>,
     /// Toolbar tool buttons paired with their tools.
     pub tool_buttons: Vec<(tools::Tool, Handle<Button<Msg>>)>,
+    /// Whether this view is an editable map document (not the modal picker).
+    pub editable: bool,
 }
 
 pub const PANEL_TILE: usize = 0;
@@ -394,6 +397,7 @@ impl MapDocument {
             cursor_tile: self.hover_tile,
             show_npcs: self.show_npcs,
             show_items: self.show_items,
+            preview: None,
         }
     }
 
@@ -423,7 +427,11 @@ fn record_ref_key(reference: &RefValue) -> Option<&Key> {
     }
 }
 
-fn npc_graphic_from_ref(project: &Project, table: &str, reference: &RefValue) -> Option<i64> {
+pub(crate) fn npc_graphic_from_ref(
+    project: &Project,
+    table: &str,
+    reference: &RefValue,
+) -> Option<i64> {
     let key = record_ref_key(reference)?;
     let field = graphic_field(project, table, "gfx021")?;
     let record = project.tables.get(table)?.get(key)?;
@@ -433,7 +441,7 @@ fn npc_graphic_from_ref(project: &Project, table: &str, reference: &RefValue) ->
     }
 }
 
-fn item_graphic_from_ref(
+pub(crate) fn item_graphic_from_ref(
     project: &Project,
     table: &str,
     reference: &RefValue,
@@ -988,6 +996,7 @@ struct MapSceneHooks<'a> {
     show_editor_overlays: bool,
     source: &'a dyn BitmapSource,
     badges_drawn: HashSet<(i32, i32)>,
+    preview: Option<MapPreview>,
 }
 
 impl<'a> MapSceneHooks<'a> {
@@ -1002,6 +1011,7 @@ impl<'a> MapSceneHooks<'a> {
         show_items: bool,
         show_editor_overlays: bool,
         source: &'a dyn BitmapSource,
+        preview: Option<MapPreview>,
     ) -> Self {
         let mut spawns_by_tile: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         if let Some(layer) = entity_layer_by_role(schema, "npc_spawn") {
@@ -1032,6 +1042,7 @@ impl<'a> MapSceneHooks<'a> {
             show_editor_overlays,
             source,
             badges_drawn: HashSet::new(),
+            preview,
         }
     }
 
@@ -1070,87 +1081,126 @@ impl<'a> MapSceneHooks<'a> {
 
 impl MapHooks for MapSceneHooks<'_> {
     fn ground_items(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if !self.show_items {
-            return;
+        if self.show_items
+            && let Some(indices) = self.items_by_tile.get(&tile)
+            && let Some(layer) = entity_layer_by_role(self.schema, "item_spawn")
+        {
+            let (spawn_count, item_count) = self.visible_counts(tile);
+            let total = spawn_count + item_count;
+            let records = entity_layer_records(self.map, &layer.key);
+            for (position, &index) in indices.iter().enumerate() {
+                let Some(record) = records.get(index) else {
+                    continue;
+                };
+                let Some(reference) = entity_first_ref(layer, record) else {
+                    continue;
+                };
+                let Some((graphic, is_gold)) =
+                    item_graphic_from_ref(self.project, &reference.table, reference.value)
+                else {
+                    continue;
+                };
+                let amount = i64::from(entity_amount(layer, record).max(1));
+                let offset = stack_offset(spawn_count + position, total);
+                let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
+                scene.sprites.extend(ground_item_sprites(
+                    self.source,
+                    graphic,
+                    amount,
+                    is_gold,
+                    shifted,
+                ));
+            }
+            self.push_badge(tile, anchor, total, scene);
         }
-        let Some(indices) = self.items_by_tile.get(&tile) else {
-            return;
-        };
-        let Some(layer) = entity_layer_by_role(self.schema, "item_spawn") else {
-            return;
-        };
-        let (spawn_count, item_count) = self.visible_counts(tile);
-        let total = spawn_count + item_count;
-        let records = entity_layer_records(self.map, &layer.key);
-        for (position, &index) in indices.iter().enumerate() {
-            let Some(record) = records.get(index) else {
-                continue;
-            };
-            let Some(reference) = entity_first_ref(layer, record) else {
-                continue;
-            };
-            let Some((graphic, is_gold)) =
-                item_graphic_from_ref(self.project, &reference.table, reference.value)
-            else {
-                continue;
-            };
-            let amount = i64::from(entity_amount(layer, record).max(1));
-            let offset = stack_offset(spawn_count + position, total);
-            let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
-            scene.sprites.extend(ground_item_sprites(
-                self.source,
-                graphic,
-                amount,
-                is_gold,
-                shifted,
-            ));
+        if let Some(preview) = &self.preview {
+            for entity in preview
+                .entities
+                .iter()
+                .filter(|entity| entity.kind == PreviewEntityKind::Item && entity.tile == tile)
+            {
+                let shifted = (anchor.0 + entity.offset.0, anchor.1 + entity.offset.1);
+                let mut sprites = ground_item_sprites(
+                    self.source,
+                    entity.graphic,
+                    entity.amount,
+                    entity.is_gold,
+                    shifted,
+                );
+                for sprite in &mut sprites {
+                    sprite.blend = preview_blend(sprite.blend, preview.alpha);
+                }
+                scene.sprites.extend(sprites);
+            }
         }
-        self.push_badge(tile, anchor, total, scene);
     }
 
     fn npcs(&mut self, tile: (i32, i32), anchor: (i32, i32), scene: &mut Scene) {
-        if !self.show_npcs {
-            return;
+        if self.show_npcs
+            && let Some(indices) = self.spawns_by_tile.get(&tile)
+            && let Some(layer) = entity_layer_by_role(self.schema, "npc_spawn")
+        {
+            let (spawn_count, item_count) = self.visible_counts(tile);
+            let total = spawn_count + item_count;
+            let records = entity_layer_records(self.map, &layer.key);
+            for (position, &index) in indices.iter().enumerate() {
+                let Some(record) = records.get(index) else {
+                    continue;
+                };
+                let Some(reference) = entity_first_ref(layer, record) else {
+                    continue;
+                };
+                let Some(graphic) =
+                    npc_graphic_from_ref(self.project, &reference.table, reference.value)
+                else {
+                    continue;
+                };
+                let frame = if self.animate {
+                    npc_frame_for(self.clock, graphic, NpcAction::Stand, 0).unwrap_or(0)
+                } else {
+                    0
+                };
+                let offset = stack_offset(position, total);
+                let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
+                scene.sprites.extend(npc_sprites(
+                    graphic,
+                    Direction::Down,
+                    NpcAction::Stand,
+                    frame,
+                    shifted,
+                    None,
+                    self.source,
+                ));
+            }
+            self.push_badge(tile, anchor, total, scene);
         }
-        let Some(indices) = self.spawns_by_tile.get(&tile) else {
-            return;
-        };
-        let Some(layer) = entity_layer_by_role(self.schema, "npc_spawn") else {
-            return;
-        };
-        let (spawn_count, item_count) = self.visible_counts(tile);
-        let total = spawn_count + item_count;
-        let records = entity_layer_records(self.map, &layer.key);
-        for (position, &index) in indices.iter().enumerate() {
-            let Some(record) = records.get(index) else {
-                continue;
-            };
-            let Some(reference) = entity_first_ref(layer, record) else {
-                continue;
-            };
-            let Some(graphic) =
-                npc_graphic_from_ref(self.project, &reference.table, reference.value)
-            else {
-                continue;
-            };
-            let frame = if self.animate {
-                npc_frame_for(self.clock, graphic, NpcAction::Stand, 0).unwrap_or(0)
-            } else {
-                0
-            };
-            let offset = stack_offset(position, total);
-            let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
-            scene.sprites.extend(npc_sprites(
-                graphic,
-                Direction::Down,
-                NpcAction::Stand,
-                frame,
-                shifted,
-                None,
-                self.source,
-            ));
+        if let Some(preview) = &self.preview {
+            for entity in preview
+                .entities
+                .iter()
+                .filter(|entity| entity.kind == PreviewEntityKind::Npc && entity.tile == tile)
+            {
+                let frame = if self.animate {
+                    npc_frame_for(self.clock, entity.graphic, NpcAction::Stand, 0).unwrap_or(0)
+                } else {
+                    0
+                };
+                let shifted = (anchor.0 + entity.offset.0, anchor.1 + entity.offset.1);
+                let mut sprites = npc_sprites(
+                    entity.graphic,
+                    Direction::Down,
+                    NpcAction::Stand,
+                    frame,
+                    shifted,
+                    None,
+                    self.source,
+                );
+                for sprite in &mut sprites {
+                    sprite.blend = preview_blend(sprite.blend, preview.alpha);
+                }
+                scene.sprites.extend(sprites);
+            }
         }
-        self.push_badge(tile, anchor, total, scene);
     }
 }
 
@@ -1193,6 +1243,7 @@ pub(crate) fn build_scene_for_camera(
         show_items,
         options.show_editor_overlays,
         source,
+        options.preview.clone(),
     );
     let mut scene = map_scene(map, schema, view, clock, source, options, &mut hooks);
     if let Some(tile) = highlight {
@@ -1261,7 +1312,23 @@ fn rebuild_scene(
     if doc.last_build.as_ref() == Some(&key) {
         return false;
     }
-    let options = doc.render_options();
+    let mut options = doc.render_options();
+    let schema_for_preview = project.map_schema();
+    options.preview = if doc.editable {
+        schema_for_preview.and_then(|schema| {
+            crate::map_edit::preview::build_preview(
+                project,
+                map,
+                schema,
+                &doc.edit,
+                doc.hover_tile,
+                doc.show_npcs,
+                doc.show_items,
+            )
+        })
+    } else {
+        None
+    };
     let start = std::time::Instant::now();
     let mut filtered_map;
     let render_map = if let Some(schema) = project.map_schema() {
@@ -1992,6 +2059,7 @@ pub(crate) fn build_map_view_inner(
         layers_ui,
         palette_ui,
         tool_buttons,
+        editable,
     };
     if highlight_present && let Some(message) = target.highlight_expired(document.highlight_token) {
         document.highlight_timer = Some(ui.set_timer(Duration::from_millis(1200), message));
@@ -2501,7 +2569,9 @@ pub fn handle_key(
         BevelKey::Char(ch) => {
             if let Some(tool) = tools::Tool::from_shortcut(ch) {
                 doc.edit.tool = tool;
+                doc.last_build = None;
                 sync_controls(ui, doc);
+                rebuild_scene(ui, doc, map, project, source);
             }
         }
         // Arrow keys deliberately do nothing (M7 D29).

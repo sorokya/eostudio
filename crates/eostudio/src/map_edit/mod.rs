@@ -2,9 +2,11 @@
 //! dock, the painting tools with their shared 5×5 shape, and per-stroke undo
 //! commands.
 
+pub mod context_menu;
 pub mod entity_list;
 pub mod layers;
 pub mod palette;
+pub mod preview;
 pub mod properties;
 pub mod stroke;
 pub mod tools;
@@ -287,6 +289,12 @@ pub enum MapEditMsg {
         dx: i32,
         dy: i32,
     },
+    /// Load the content of one layer at `tile` into the palette/spec/stamp and
+    /// make that layer active (D34).
+    CopyLayer {
+        tile: (i32, i32),
+        layer: LayerId,
+    },
 }
 
 /// Reads a nested field path (`to.map`) from a record.
@@ -407,6 +415,7 @@ pub fn handle_edit(
             | MapEditMsg::RemoveStampRecord { .. }
             | MapEditMsg::StampRefSet { .. }
             | MapEditMsg::ToggleLayerVisibility { .. }
+            | MapEditMsg::CopyLayer { .. }
     );
     match edit_msg {
         MapEditMsg::SetTool(tool) => {
@@ -556,11 +565,14 @@ pub fn handle_edit(
                 doc.edit.shape.toggle(dx, dy);
             }
         }
+        MapEditMsg::CopyLayer { tile, layer } => {
+            context_menu::copy_layer(app, doc_key, tile, &layer);
+        }
     }
     refresh_document_editor(app, ui, index, force);
 }
 
-fn refresh_document_editor(
+pub(crate) fn refresh_document_editor(
     app: &mut crate::app::App,
     ui: &mut bevel::Ui<crate::msg::Msg>,
     index: usize,

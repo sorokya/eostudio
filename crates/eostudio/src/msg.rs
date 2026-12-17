@@ -731,6 +731,11 @@ pub enum MapMsg {
         doc: DocKey,
         edit: MapEditMsg,
     },
+    /// Follow the warp at `tile` (tile context menu, D27).
+    FollowWarp {
+        doc: DocKey,
+        tile: (i32, i32),
+    },
     /// The Entity List filter box changed.
     EntityFilter {
         doc: DocKey,

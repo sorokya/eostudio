@@ -11,6 +11,7 @@ mod harness;
 mod items;
 mod map_docks;
 mod map_edit;
+mod map_preview;
 mod maps;
 mod npcs;
 mod quests;
