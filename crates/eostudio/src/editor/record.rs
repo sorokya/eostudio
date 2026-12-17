@@ -472,6 +472,10 @@ pub(crate) struct ReferencesWidget {
     pub(crate) group_captions: Vec<String>,
     /// Row order inside the scroll list: group headings and links.
     pub(crate) row_kinds: Vec<ReferenceListRow>,
+    /// Last laid-out panel bounds relative to the Record group, so a refresh
+    /// of a background document can re-layout the rebuilt rows without a
+    /// live widget rect.
+    pub(crate) layout_bounds: Cell<Option<(i32, i32, i32, i32)>>,
 }
 
 /// One row slot in the grouped references list.
@@ -5694,6 +5698,7 @@ pub(crate) fn build_references_list(
         group_headings,
         group_captions,
         row_kinds,
+        layout_bounds: Cell::new(None),
     }
 }
 
@@ -5761,22 +5766,25 @@ pub fn refresh_references(
             }
         }
     }
-    // Re-layout just the references panel in place. Re-running the whole
+    // Re-layout just the references panel in place, using the last known
+    // relative bounds so background documents work too (their live widget
+    // rects are absent while their dock tab is hidden). Re-running the whole
     // editor layout for a background document would use its hidden tab pages'
     // stale height budget and shrink the active tab's grids.
-    let panel_handle = editor.references.panel;
-    let group_handle = editor.header_layout.group;
-    if let (Some(panel_rect), Some(group_rect)) =
-        (ui.widget_rect(panel_handle), ui.widget_rect(group_handle))
-    {
-        layout_references_list(
-            ui,
-            &editor.references,
+    let bounds = editor.references.layout_bounds.get().or_else(|| {
+        let panel_handle = editor.references.panel;
+        let group_handle = editor.header_layout.group;
+        let panel_rect = ui.widget_rect(panel_handle)?;
+        let group_rect = ui.widget_rect(group_handle)?;
+        Some((
             panel_rect.x - group_rect.x,
             panel_rect.y - group_rect.y,
             panel_rect.width,
             panel_rect.height,
-        );
+        ))
+    });
+    if let Some((x, y, width, height)) = bounds {
+        layout_references_list(ui, &editor.references, x, y, width, height);
     }
 }
 
@@ -5792,6 +5800,7 @@ pub(crate) fn layout_references_list(
 ) {
     let width = width.max(80);
     let height = height.max(REFERENCES_MIN_HEIGHT);
+    widget.layout_bounds.set(Some((x, y, width, height)));
     ui[widget.panel].set_bounds(x, y, width, height);
     ui[widget.heading].set_bounds(0, 0, width, REFERENCES_HEADING_HEIGHT);
     let list_height = (height - REFERENCES_LIST_TOP).max(0);
