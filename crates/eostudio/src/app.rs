@@ -159,6 +159,8 @@ pub struct App {
     pub(crate) pending_sim_docs: Vec<DocKey>,
     /// Map graphic usage index, invalidated lazily by `Project::revision`.
     pub(crate) gfx_usage_cache: MapUsageCache,
+    /// Project folder watcher, pending external changes and notice bars (M10 C).
+    pub(crate) watch: crate::watch::WatchState,
 }
 
 impl Application for App {
@@ -257,6 +259,7 @@ impl Application for App {
             sim_timer: None,
             pending_sim_docs: Vec::new(),
             gfx_usage_cache: MapUsageCache::new(),
+            watch: crate::watch::WatchState::default(),
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -330,6 +333,7 @@ impl App {
             Msg::Strings(message) => self.handle_strings_message(ui, message),
             Msg::HelpDoc(message) => self.handle_help_doc_message(ui, message),
             Msg::Quest(message) => self.handle_quest_message(ui, message),
+            Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
         }
         self.refresh_live_references(ui);
     }
@@ -441,6 +445,7 @@ impl App {
             }
             ui.remove_panel(document.panel);
         }
+        self.watch.document_closed(key);
         self.refresh_window_menu(ui);
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -843,6 +848,7 @@ impl App {
 
     fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
         self.close_welcome(ui);
+        self.watch.detach();
         self.discard_documents(ui);
         let name = open.project.manifest.name.clone();
         let problems = open.problems.clone();
@@ -862,6 +868,7 @@ impl App {
             bitmaps.set_map_schema(schema);
         }
         self.bitmaps = Some(bitmaps);
+        self.watch.attach(ui, Path::new(&path));
         // The notes are taken after the new project is installed, and via the
         // shared edit helper so the tooltip context is reattached to the new
         // allocation before `tree_project_loaded` installs it for the tree.
@@ -920,6 +927,7 @@ impl App {
         let result = result.map_err(|error| error.to_string());
         match result {
             Ok(()) => {
+                self.watch.on_project_saved(ui);
                 for document in &mut self.documents {
                     document.save_point = document.undo.save_point();
                     document.save_cursor = document.undo.cursor();
@@ -953,6 +961,7 @@ impl App {
     }
 
     fn close_project(&mut self, ui: &mut Ui<Msg>) {
+        self.watch.detach();
         if let Some(picker) = self.coord_picker.take() {
             ui.close(picker.form);
         }

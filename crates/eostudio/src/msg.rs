@@ -47,6 +47,20 @@ pub enum Msg {
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
     Quest(QuestMsg),
+    Watch(WatchMsg),
+}
+
+/// Events from the project folder watcher and the external-change notice bar (M10 C).
+#[derive(Debug, Clone)]
+pub enum WatchMsg {
+    /// A debounced batch of project-relative changed paths arrived from the watcher thread.
+    Changed { paths: Vec<String> },
+    /// The watcher could not be started; the message is shown in Output.
+    Unavailable(String),
+    /// The user chose "Reload" on a changed-on-disk document.
+    Reload(DocKey),
+    /// The user chose "Keep mine" on a changed-on-disk document.
+    KeepMine(DocKey),
 }
 
 /// Detail-form text edits in the schema editor's Fields tab.

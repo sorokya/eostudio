@@ -22,3 +22,4 @@ mod shops_inns;
 mod skill_masters;
 mod tooltips;
 mod tour;
+mod watch;
