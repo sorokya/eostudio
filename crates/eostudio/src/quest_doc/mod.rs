@@ -277,6 +277,18 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
     });
 }
 
+/// The `questname "..."` string from the parsed source, used as the title when
+/// no metadata title override is set.
+fn source_quest_name(doc: &QuestDoc) -> Option<String> {
+    doc.analysis
+        .ast()
+        .main
+        .as_ref()
+        .and_then(|main| main.quest_name.as_ref())
+        .map(|name| name.value.trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
 fn dialect_detail(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::Original => "Original quest format (.oqf)",
@@ -305,8 +317,13 @@ fn sync_header(ui: &mut Ui<Msg>, doc: &mut QuestDoc, project: &Project) {
         .get(&doc.key)
         .cloned()
         .unwrap_or_default();
-    if ui[doc.title_edit].text() != meta.title {
-        ui[doc.title_edit].set_text(meta.title);
+    let title = if meta.title.trim().is_empty() {
+        source_quest_name(doc).unwrap_or_default()
+    } else {
+        meta.title
+    };
+    if ui[doc.title_edit].text() != title {
+        ui[doc.title_edit].set_text(title);
     }
     if ui[doc.notes_edit].text() != meta.notes {
         ui[doc.notes_edit].set_text(meta.notes);
@@ -539,11 +556,13 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         header_panel,
         Label::new("&Title:")
             .show_accel_char(false)
+            .hint("Display title used in the project tree and tab. Leave empty to use the questname in the source.")
             .bounds(12, 51, 38, 14),
     );
     let title_edit = ui.add(
         header_panel,
         Edit::new(meta.title)
+            .hint("Display title used in the project tree and tab. Defaults to the questname in the source; type here to override it.")
             .max_length(120)
             .bounds(54, 47, 220, 21)
             .on_change({
@@ -572,11 +591,13 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
         header_panel,
         Label::new("N&otes:")
             .show_accel_char(false)
+            .hint("Private notes stored in quests/<key>.toml; they are not exported to the game.")
             .bounds(12, 77, 40, 14),
     );
     let notes_edit = ui.add(
         header_panel,
         Edit::new(meta.notes)
+            .hint("Private notes stored in quests/<key>.toml; they are not exported to the game.")
             .max_length(500)
             .bounds(54, 73, 500, 21)
             .on_change({
@@ -1720,6 +1741,7 @@ fn update_quest_meta_field(
         return;
     };
     let quest_key = quest.key.clone();
+    let source_name = source_quest_name(quest);
     let built = {
         let Some(open) = app.open.as_ref() else {
             return;
@@ -1727,7 +1749,14 @@ fn update_quest_meta_field(
         let old = open.project.quest_meta.get(&quest_key).cloned();
         let mut meta = old.clone().unwrap_or_default();
         if let Some(title) = title {
-            meta.title = title;
+            // An empty title, or one equal to the source questname, means "no
+            // override": the header already shows the source name.
+            let trimmed = title.trim();
+            if trimmed.is_empty() || source_name.as_deref() == Some(trimmed) {
+                meta.title.clear();
+            } else {
+                meta.title = title;
+            }
         }
         if let Some(notes) = notes {
             meta.notes = notes;

@@ -843,7 +843,7 @@ pub fn update_new_map_dialog(
     match (width, height) {
         (Ok(width), Ok(height)) => {
             ui[dialog.validation].set_caption(format!(
-                "Map size: {} x {} tiles (stored header values).",
+                "Map size: {} × {} tiles.",
                 width + 1,
                 height + 1
             ));
@@ -930,10 +930,12 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::NewMapResult(result)));
     form.add(
-        Label::new("Create an empty map. Width and height are stored header values.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(12, 12, width - 24, 30),
+        Label::new(
+            "Create an empty map. Width and height are the highest tile coordinate on each axis.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(12, 12, width - 24, 30),
     );
     form.add(
         Label::new("Width:")
@@ -959,7 +961,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     );
     form.add(
         Label::new(format!(
-            "Both must be whole numbers from 0 to {EO_CHAR_MAX} (the stored EMF width/height)."
+            "Both must be whole numbers from 0 to {EO_CHAR_MAX}. The grid runs from 0 through the value, so 49 gives 50 tiles across."
         ))
         .show_accel_char(false)
         .word_wrap(true)
@@ -967,7 +969,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     );
     let validation = form.add(
         Label::new(format!(
-            "Map size: {} x {} tiles.",
+            "Map size: {} × {} tiles.",
             DEFAULT_MAP_WIDTH + 1,
             DEFAULT_MAP_HEIGHT + 1
         ))

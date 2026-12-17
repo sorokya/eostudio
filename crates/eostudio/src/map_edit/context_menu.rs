@@ -220,6 +220,10 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         menu = menu.item(
             MenuItem::new(tool.label())
                 .image(icon_index)
+                .shortcut(Shortcut::new(
+                    BevelKey::Char(tool.shortcut().to_ascii_uppercase()),
+                    Modifiers::NONE,
+                ))
                 .checked(tool == current_tool)
                 .radio(true)
                 .on_click(Msg::Map(MapMsg::Edit {

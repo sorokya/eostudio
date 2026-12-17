@@ -1668,3 +1668,141 @@ fn m11_final_quest_chips_only_render_resolved_references() {
         "a partial or unresolved reference is not rendered as a chip"
     );
 }
+
+#[test]
+fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right() {
+    let source = "Main\n{\n\tquestname \"Final Tour\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Start\"\n\trule InputNpc(1) goto Left\n\trule InputNpc(2) goto Right\n}\n\nstate Left\n{\n\tdesc \"Left path\"\n\trule KilledNpcs(20) goto Join\n}\n\nstate Right\n{\n\tdesc \"Right path\"\n\trule ActionDone(UseItem, 3) goto Join\n}\n\nstate Join\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
+    let Some((mut h, _temp, _hooks, _project, key)) = load_fixture("ux-maps-quest", |project| {
+        insert_quest(project, "ux_final_tour", source)
+    }) else {
+        eprintln!("skipping ux_maps_quest_title test: test data is missing");
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let (title_edit, notes_edit, dialect_label) = {
+        let quest = quest_doc_state(&h, &doc);
+        (quest.title_edit, quest.notes_edit, quest.dialect_label)
+    };
+    assert_eq!(
+        h.ui()[title_edit].text(),
+        "Final Tour",
+        "the Title box shows the source questname when no override is set"
+    );
+    assert_eq!(
+        h.ui()[dialect_label].caption(),
+        "Final Tour (ux_final_tour) · Original (.oqf)"
+    );
+    assert_eq!(h.ui()[notes_edit].text(), "");
+    assert!(
+        h.ui()[title_edit]
+            .hint_text()
+            .contains("questname in the source"),
+        "the Title tooltip explains that it overrides the source name"
+    );
+    assert!(
+        h.ui()[notes_edit].hint_text().contains("not exported"),
+        "the Notes tooltip explains that notes stay project metadata"
+    );
+
+    // Editing the title overrides it; clearing the box falls back to the source.
+    h.ui()[title_edit].set_text("Harbor Tour");
+    h.send(Msg::Quest(QuestMsg::MetaTitle {
+        doc: doc.clone(),
+        text: "Harbor Tour".to_owned(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dialect_label].caption(),
+        "Harbor Tour (ux_final_tour) · Original (.oqf)"
+    );
+    assert_eq!(
+        h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .quest_meta
+            .get(&key)
+            .map(|meta| meta.title.as_str()),
+        Some("Harbor Tour")
+    );
+    h.ui()[title_edit].set_text("");
+    h.send(Msg::Quest(QuestMsg::MetaTitle {
+        doc: doc.clone(),
+        text: String::new(),
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[title_edit].text(),
+        "Final Tour",
+        "an empty override falls back to the source questname"
+    );
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .expect("open")
+            .project
+            .quest_meta
+            .contains_key(&key),
+        "clearing the override removes the metadata record"
+    );
+
+    // State graph: layered left-to-right from Begin through Left/Right to Join.
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: doc.clone(),
+        index: 1,
+    }));
+    for _ in 0..40 {
+        let _ = h.render();
+        if quest_doc_state(&h, &doc).graph_fitted {
+            break;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(10));
+    }
+    let graph = &quest_doc_state(&h, &doc).graph;
+    let node = |name: &str| {
+        graph
+            .nodes
+            .iter()
+            .find(|node| node.state == name)
+            .unwrap_or_else(|| panic!("node {name}"))
+    };
+    let begin = node("Begin");
+    let left = node("Left");
+    let right = node("Right");
+    let join = node("Join");
+    assert_eq!(left.x, right.x, "same BFS layer shares one column");
+    assert!(
+        (left.y - right.y).abs() >= left.height,
+        "nodes in one column stack vertically without overlapping"
+    );
+    assert!(
+        left.x >= begin.x + begin.width + 100.0,
+        "columns leave room for wrapped edge labels: begin {:?}, left {:?}",
+        (begin.x, begin.width),
+        left.x
+    );
+    assert!(
+        join.x >= left.x + left.width + 100.0,
+        "Join sits in the next column with label room"
+    );
+    let nodes = &graph.nodes;
+    for (i, a) in nodes.iter().enumerate() {
+        for b in &nodes[i + 1..] {
+            let overlap = a.x < b.x + b.width
+                && b.x < a.x + a.width
+                && a.y < b.y + b.height
+                && b.y < a.y + a.height;
+            assert!(
+                !overlap,
+                "state boxes do not overlap: {} / {}",
+                a.state, b.state
+            );
+        }
+    }
+    assert!(
+        graph.edges.iter().all(|edge| !edge.label.is_empty()),
+        "edges keep their rule labels"
+    );
+}

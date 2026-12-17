@@ -341,23 +341,6 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
     content
 }
 
-fn content_heading(ui: &mut Ui<Msg>, content: Handle<Panel>, caption: &str) {
-    let heading = ui.add(
-        content,
-        Panel::new()
-            .bevel_outer(Bevel::None)
-            .align(Align::Top)
-            .bounds(0, 0, 0, 22),
-    );
-    ui.add(
-        heading,
-        Label::new(caption)
-            .show_accel_char(false)
-            .bold(true)
-            .bounds(6, 4, PALETTE_WIDTH - 12, 14),
-    );
-}
-
 #[allow(clippy::too_many_arguments)]
 fn rebuild_content(
     ui: &mut Ui<Msg>,
@@ -374,7 +357,6 @@ fn rebuild_content(
     match &edit.active_layer {
         LayerId::Graphic(key) => {
             let Some(def) = schema.graphic_layer(key).cloned() else {
-                content_heading(ui, content, "Graphic layer");
                 return;
             };
             build_graphic_palette(
@@ -383,18 +365,14 @@ fn rebuild_content(
         }
         LayerId::Grid(key) => {
             let Some(def) = schema.grid_layer(key).cloned() else {
-                content_heading(ui, content, "Grid layer");
                 return;
             };
-            content_heading(ui, content, &def.label);
             build_grid_palette(ui, palette, content, doc_key, &def, edit, schema, source);
         }
         LayerId::Entity(key) => {
             let Some(def) = schema.entity_layer(key).cloned() else {
-                content_heading(ui, content, "Entity layer");
                 return;
             };
-            content_heading(ui, content, &def.label);
             build_entity_palette(
                 ui, palette, content, doc_key, &def, edit, schema, project, thumbs,
             );
@@ -681,7 +659,6 @@ fn build_grid_palette(
     source: &AppBitmapSource,
 ) {
     let Some(definition) = schema.enum_def(&def.enum_name) else {
-        content_heading(ui, content, &def.label);
         return;
     };
     let mut entries: Vec<(i32, String)> = Vec::new();
@@ -807,7 +784,7 @@ const FORM_LABEL_X: i32 = 6;
 const FORM_LABEL_WIDTH: i32 = 94;
 const FORM_CONTROL_X: i32 = 102;
 const FORM_CONTROL_WIDTH: i32 = FORM_WIDTH - FORM_CONTROL_X - 4;
-const HELP_STRIP_HEIGHT: i32 = 64;
+const HELP_STRIP_HEIGHT: i32 = 76;
 
 #[derive(Debug)]
 struct ChestFields<'a> {
@@ -886,12 +863,12 @@ fn layer_help_default(def: &EntityLayerDef) -> (String, String) {
     match def.role.as_deref() {
         Some("npc_spawn") => (
             def.label.clone(),
-            "Spawns copies of the chosen NPC here. Behaviour controls movement; Static NPCs use Direction."
+            "Spawns copies of the chosen NPC here. Behaviour controls movement; static NPCs use Direction."
                 .to_owned(),
         ),
         Some("item_spawn") => (
             def.label.clone(),
-            "One key unlocks the whole chest; each slot refills with a random pick."
+            "One key unlocks the whole chest. Each slot refills with a random pick."
                 .to_owned(),
         ),
         Some("warp") => (
@@ -906,7 +883,7 @@ fn layer_help_default(def: &EntityLayerDef) -> (String, String) {
         ),
         Some("door_key") => (
             def.label.clone(),
-            "Key needed to open a legacy door on this tile; (none) means no key."
+            "Key item needed to open a legacy door on this tile; choose (none) if it needs no key."
                 .to_owned(),
         ),
         _ => (def.label.clone(), String::new()),
@@ -1438,7 +1415,7 @@ fn build_stack_list(
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 22, PALETTE_WIDTH, 78),
+            .bounds(0, 0, PALETTE_WIDTH, 78),
     );
     let rows_records = stamp.records.clone();
     let mut images = ImageList::new(16, 16);
@@ -1624,22 +1601,20 @@ fn build_chest_form(
     y += 18;
     let rng_label = ui.add(
         form,
-        Label::new(
-            "When a slot refills, the server picks one of its items at random (original: up to 4; EOSERV/REOSERV: any due item).",
-        )
+        Label::new("When a slot refills, the server picks one of its items at random.")
             .show_accel_char(false)
             .word_wrap(true)
             .auto_size(false)
             .text_color(ColorRole::GrayText)
-            .bounds(FORM_LABEL_X, y, FORM_WIDTH - 12, 42),
+            .bounds(FORM_LABEL_X, y, FORM_WIDTH - 12, 28),
     );
     add_help_entry(
         palette,
         format!("{slot_title}s"),
-        "When an empty slot's refill time is up, the server picks one of its items at random. Original server: up to 4 items per slot; EOSERV/REOSERV: any due item.",
+        "When an empty slot's refill time is up, the server picks one of its items at random. The original server rolls among up to 4 items per slot; EOSERV and REOSERV roll among every item in the slot.",
         &[rng_label.id()],
     );
-    y += 46;
+    y += 32;
 
     let mut slots: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
     for (index, record) in stamp.records.iter().enumerate() {
@@ -1697,6 +1672,12 @@ fn build_chest_form(
             };
             let (caption, item_key, broken) =
                 ref_target(project, &table, record.get(&spec.item.name));
+            let empty_item = item_key.is_none() && !broken;
+            let caption = if empty_item {
+                "Choose item\u{2026}".to_owned()
+            } else {
+                caption
+            };
             let (image, icon_key) = lookup_icon(project, thumbs, &table, item_key.as_ref());
             let pick_msg = MapEditMsg::StampRefPickAt {
                 layer: def.key.clone(),
@@ -1779,6 +1760,9 @@ fn build_chest_form(
                 &[item_label.id(), link.id(), drop.id(), remove.id()],
             );
             y += 22;
+            if empty_item {
+                continue;
+            }
 
             let amount_pres = spec.amount.presentation_for(record);
             let amount_help = presentation_help(&amount_pres);

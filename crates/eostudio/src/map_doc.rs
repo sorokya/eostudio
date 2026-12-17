@@ -12,16 +12,17 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use bevel::{
-    Align, Bevel, Button, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
+    Align, Bevel, Button, Cursor, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
     MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Size, StatusBar, StatusPanel,
     TimerId, Ui, Viewport,
 };
 use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_coord_triples,
-    entity_direction, entity_first_ref, entity_layer_by_role, entity_layer_records,
-    entity_records_at, layer_fill_tile, map_display_name, spec_attr_str, spec_i32_at, spec_variant,
+    MapDocument as CoreMapDocument, entity_amount, entity_cell_records, entity_coord,
+    entity_coord_triples, entity_direction, entity_first_ref, entity_layer_by_role,
+    entity_layer_records, entity_records_at, enum_value_i32, graphic_cell, grid_cell,
+    layer_fill_tile, map_display_name, spec_attr_str, spec_i32_at, spec_variant,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -61,8 +62,7 @@ pub const FAST_PAN_MULTIPLIER: i32 = 4;
 #[allow(dead_code)]
 pub const WHEEL_PAN_PX: i32 = 16;
 /// Status-bar hint shown while the Select tool is active.
-pub const SELECT_HINT: &str =
-    "Drag to select an area; right-click for Copy / Cut / Paste / Delete; Esc to deselect";
+pub const SELECT_HINT: &str = "Drag to select · Esc clears";
 
 /// App-wide map view toggles. These are shared by every open map document
 /// (opening or navigating to a map keeps the current toggles) and persisted
@@ -218,7 +218,10 @@ pub struct MapDocument {
     last_pointer: Option<(i32, i32)>,
     last_hint: String,
     last_tile_status: String,
+    last_layer_status: String,
     last_specials_status: String,
+    last_zoom_status: String,
+    last_cursor: Cursor,
     drag: Option<DragState>,
     last_build: Option<SceneKey>,
     /// Cached map extents and entity/spatial indexes, rebuilt once when the
@@ -241,7 +244,9 @@ pub struct MapDocument {
 }
 
 pub const PANEL_TILE: usize = 0;
-pub const PANEL_SPECIALS: usize = 1;
+pub const PANEL_LAYER: usize = 1;
+pub const PANEL_SPECIALS: usize = 2;
+pub const PANEL_ZOOM: usize = 3;
 
 /// View-space top-left camera that puts `tile`'s diamond centre at the
 /// logical viewport centre at `zoom_percent`.
@@ -1570,26 +1575,176 @@ fn update_status(
 ) {
     let tile_text = match doc.hover_tile {
         Some((x, y)) => format!("Tile ({x}, {y})"),
-        None => "Tile: —".to_owned(),
+        None => format!("Centre ({}, {})", doc.center.0, doc.center.1),
     };
-    let specials = if doc.edit.tool == tools::Tool::Select {
-        SELECT_HINT.to_owned()
-    } else {
-        match &doc.hover_detail {
-            Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
-            _ => match doc.hover_tile {
-                Some(tile) => describe_tile(project, map, tile),
-                None => "—".to_owned(),
-            },
-        }
-    };
+    let layer_text = active_layer_status(project, map, doc);
+    let context = context_status(project, map, doc);
+    let zoom_text = format!("Zoom {}%", doc.zoom);
     if doc.last_tile_status != tile_text {
         ui[doc.status].set_text(PANEL_TILE, tile_text.clone());
         doc.last_tile_status = tile_text;
     }
-    if doc.last_specials_status != specials {
-        ui[doc.status].set_text(PANEL_SPECIALS, specials.clone());
-        doc.last_specials_status = specials;
+    if doc.last_layer_status != layer_text {
+        ui[doc.status].set_text(PANEL_LAYER, layer_text.clone());
+        doc.last_layer_status = layer_text;
+    }
+    if doc.last_specials_status != context {
+        ui[doc.status].set_text(PANEL_SPECIALS, context.clone());
+        doc.last_specials_status = context;
+    }
+    if doc.last_zoom_status != zoom_text {
+        ui[doc.status].set_text(PANEL_ZOOM, zoom_text.clone());
+        doc.last_zoom_status = zoom_text;
+    }
+    sync_cursor(ui, doc);
+}
+
+fn ellipsize_status(text: &str, max_chars: usize) -> String {
+    let max_chars = max_chars.max(1);
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_none() || max_chars == 1 {
+        head
+    } else {
+        let mut out: String = head.chars().take(max_chars - 1).collect();
+        out.push('\u{2026}');
+        out
+    }
+}
+
+fn active_layer_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -> String {
+    let Some(schema) = project.map_schema() else {
+        return "Layer".to_owned();
+    };
+    let label = match &doc.edit.active_layer {
+        layers::LayerId::Graphic(key) => schema.graphic_layer(key).map(|def| def.label.clone()),
+        layers::LayerId::Grid(key) => schema.grid_layer(key).map(|def| def.label.clone()),
+        layers::LayerId::Entity(key) => schema.entity_layer(key).map(|def| def.label.clone()),
+    }
+    .filter(|label| !label.trim().is_empty())
+    .unwrap_or_else(|| doc.edit.active_layer.key().to_owned());
+    let Some(tile) = doc.hover_tile else {
+        return format!("Layer: {label}");
+    };
+    let value = match &doc.edit.active_layer {
+        layers::LayerId::Graphic(key) => schema.graphic_layer(key).map(|def| {
+            let value =
+                graphic_cell(map, key, tile.0, tile.1).unwrap_or_else(|| layer_fill_tile(map, def));
+            if value > 0 {
+                format!("{label}: {value}")
+            } else {
+                format!("{label}: empty")
+            }
+        }),
+        layers::LayerId::Grid(key) => {
+            schema
+                .grid_layer(key)
+                .map(|def| match grid_cell(map, key, tile.0, tile.1) {
+                    Some(value) => {
+                        let number = enum_value_i32(schema, &def.enum_name, &value);
+                        format!("{label}: {}", spec_label(schema, number))
+                    }
+                    None => format!("{label}: empty"),
+                })
+        }
+        layers::LayerId::Entity(key) => schema.entity_layer(key).map(|def| {
+            let records = entity_cell_records(map, def, tile.0, tile.1);
+            if records.is_empty() {
+                format!("{label}: none")
+            } else {
+                let mut summary = crate::map_edit::entity_list::describe_entity(
+                    project,
+                    schema,
+                    def,
+                    &records[0],
+                );
+                if records.len() > 1 {
+                    summary.push_str(&format!(" +{}", records.len() - 1));
+                }
+                format!("{label}: {}", ellipsize_status(&summary, 24))
+            }
+        }),
+    };
+    value.unwrap_or_else(|| format!("Layer: {label}"))
+}
+
+fn context_status(project: &Project, map: &CoreMapDocument, doc: &MapDocument) -> String {
+    if let Some(preview) = doc.edit.paste_preview {
+        return match preview.tile {
+            Some((x, y)) => format!(
+                "Paste {}×{} at ({x}, {y}) · Esc cancels",
+                preview.width, preview.height
+            ),
+            None => format!(
+                "Paste {}×{} · click to place · Esc cancels",
+                preview.width, preview.height
+            ),
+        };
+    }
+    if let Some(selection) = doc.edit.selection {
+        return format!(
+            "Selection {}×{} · Ctrl+C/X/V · Del",
+            selection.width(),
+            selection.height()
+        );
+    }
+    if doc.edit.tool == tools::Tool::Select {
+        return SELECT_HINT.to_owned();
+    }
+    let specials = match &doc.hover_detail {
+        Some(detail) if detail.tile == doc.hover_tile => detail.specials.clone(),
+        _ => match doc.hover_tile {
+            Some(tile) => describe_tile(project, map, tile),
+            None => String::new(),
+        },
+    };
+    if specials == "—" {
+        String::new()
+    } else {
+        specials
+    }
+}
+
+/// Applies the pointer shape for the active tool, selection handle and pan.
+fn sync_cursor(ui: &mut Ui<Msg>, doc: &mut MapDocument) {
+    let cursor = if doc.drag.is_some() {
+        Cursor::Grabbing
+    } else if doc.edit.paste_preview.is_some() {
+        Cursor::Crosshair
+    } else {
+        match doc.edit.tool {
+            tools::Tool::Brush
+            | tools::Tool::Eraser
+            | tools::Tool::Fill
+            | tools::Tool::EyeDropper => Cursor::Crosshair,
+            tools::Tool::Select => {
+                let mut shape = Cursor::Crosshair;
+                if let (Some(tile), Some(selection)) = (doc.hover_tile, doc.edit.selection)
+                    && selection.contains(tile)
+                {
+                    let left = tile.0 == selection.x0;
+                    let right = tile.0 == selection.x1;
+                    let top = tile.1 == selection.y0;
+                    let bottom = tile.1 == selection.y1;
+                    shape = match (left || right, top || bottom) {
+                        (true, true) => {
+                            if (left && top) || (right && bottom) {
+                                Cursor::ResizeNorthWestSouthEast
+                            } else {
+                                Cursor::ResizeNorthEastSouthWest
+                            }
+                        }
+                        (true, false) | (false, true) => Cursor::ResizeHorizontal,
+                        (false, false) => Cursor::Move,
+                    };
+                }
+                shape
+            }
+        }
+    };
+    if doc.last_cursor != cursor {
+        ui[doc.viewport].set_cursor(cursor);
+        doc.last_cursor = cursor;
     }
 }
 
@@ -2145,8 +2300,10 @@ pub(crate) fn build_map_view_inner(
             .size_grip(false)
             .align(Align::Bottom)
             .bounds(0, 0, 0, 20)
-            .panel(StatusPanel::new("Tile: —").width(120))
-            .panel(StatusPanel::new("—").spring()),
+            .panel(StatusPanel::new("Tile").width(112))
+            .panel(StatusPanel::new("Layer").width(170))
+            .panel(StatusPanel::new("").spring())
+            .panel(StatusPanel::new("100%").width(78)),
     );
 
     let layer_entries = schema.map(layers::layer_entries).unwrap_or_default();
@@ -2260,7 +2417,10 @@ pub(crate) fn build_map_view_inner(
         last_pointer: None,
         last_hint: String::new(),
         last_tile_status: String::new(),
+        last_layer_status: String::new(),
         last_specials_status: String::new(),
+        last_zoom_status: String::new(),
+        last_cursor: Cursor::Arrow,
         drag: None,
         last_build: None,
         scene_cache: MapSceneCache::new(),
@@ -2396,6 +2556,7 @@ pub(crate) fn refresh_overlay(
 ) {
     doc.last_build = None;
     rebuild_scene(ui, doc, map, project, source);
+    update_status(ui, doc, project, map);
 }
 
 /// Refreshes the map editor after an editing-state or palette change.
@@ -2686,6 +2847,7 @@ pub fn handle_mouse(
         }
         MouseKind::Up(_) => {
             doc.drag = None;
+            sync_cursor(ui, doc);
         }
         MouseKind::Move => {
             doc.last_pointer = Some(point);

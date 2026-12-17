@@ -659,7 +659,7 @@ type = "enum"
 enum = "NpcSpawnType"
 default = "very_fast"
 label = "Behaviour"
-help = "How often the NPC moves. Static NPCs stay on the spawn tile and use Direction below."
+help = "How often the NPC moves. Static NPCs stay on the spawn tile and use Direction."
 
 # Respawn time is real seconds for normal NPCs:
 # - Original server Npccontrol.cpp:52-78 compares spawn_time with whole real
@@ -683,7 +683,7 @@ max = 64008
 default = 0
 label = "Respawn"
 unit = "s"
-help = "Respawn. Original server, EOSERV (rate), REOSERV: seconds; game client ignores it."
+help = "Respawn time in seconds. The original server and REOSERV count seconds, EOSERV scales it by its spawn rate, and the game client ignores it."
 [[map.entity_layers.fields.cases]]
 when = { field = "spawn_type", values = ["static"] }
 role = "direction"
@@ -691,7 +691,7 @@ label = "Direction"
 unit = ""
 widget = "choice"
 labels = ["Down", "Left", "Up", "Right"]
-help = "Facing direction of a static NPC (the stored value is read modulo 4)."
+help = "Facing direction of a static NPC."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -739,7 +739,7 @@ max = 64008
 default = 0
 label = "Key"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Key item for this door; (none) means no key. EOSERV and REOSERV ignore legacy door keys."
+help = "Key item needed to open this legacy door; choose (none) if it needs no key."
 
 [[map.entity_layers]]
 key = "chests"
@@ -775,7 +775,7 @@ max = 64008
 default = 0
 label = "Key"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Key item that unlocks the chest; (none) opens it for anyone. Changing it updates every slot."
+help = "Key item that unlocks the chest. Choose (none) to open it for anyone. Changing it updates every slot."
 
 [[map.entity_layers.fields]]
 name = "chest_slot"
@@ -785,7 +785,7 @@ max = 252
 default = 0
 label = "Slot"
 widget = "slot:5"
-help = "Chest slot (0-4, shown as Slots 1-5); items in one slot are alternative refills."
+help = "Chest slot number, shown as 1 to 5. Items in the same slot are alternative refills."
 
 [[map.entity_layers.fields]]
 name = "item"
@@ -820,7 +820,7 @@ max = 64008
 default = 0
 label = "Refill time"
 unit = "periods"
-help = "Refill. Original server: periods; EOSERV, REOSERV: minutes; game client ignores it."
+help = "Time until a slot refills. The original server counts periods (about 78 seconds each), EOSERV and REOSERV count minutes, and the game client ignores it."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -830,7 +830,7 @@ max = 16194276
 default = 1
 roles = ["amount"]
 label = "Amount"
-help = "Amount of this item when the slot refills."
+help = "Number of this item given when the slot refills."
 
 [[map.entity_layers]]
 key = "warps"
@@ -889,7 +889,7 @@ default = 0
 label = "Door"
 widget = "door"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Off for an open warp tile; on for a door. With a key it needs that Key item; without one it is a keyless door."
+help = "Off for an open warp tile, on for a door. A door can require a Key item or open without one."
 
 [[map.entity_layers]]
 key = "signs"

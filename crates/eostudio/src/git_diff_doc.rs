@@ -1277,12 +1277,34 @@ fn rebuild_map_diff(
 
 fn push_tile_diamond(scene: &mut Scene, tile: (i32, i32), expand: i32, color: [u8; 3]) {
     let (ox, oy) = tile_to_view((0, 0), tile);
-    let top = (ox + 32, oy - expand);
-    let right = (ox + 64 + expand, oy + 16);
-    let bottom = (ox + 32, oy + 32 + expand);
-    let left = (ox - expand, oy + 16);
-    for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
-        scene.lines.push(Line::new(start, end, color, 255));
+    // Translucent fill so a changed tile stands out even on busy grass or
+    // cobblestone, then a thick three-line outline for a crisp border.
+    let tint = [
+        color[0].saturating_add(45),
+        color[1].saturating_add(55),
+        color[2].saturating_add(30),
+    ];
+    for y in (oy + 1)..(oy + 31) {
+        let dy = if y <= oy + 16 { y - oy } else { oy + 32 - y };
+        let half = (dy * 2).max(0);
+        if half > 0 {
+            scene.lines.push(Line::new(
+                (ox + 32 - half, y),
+                (ox + 32 + half, y),
+                tint,
+                145,
+            ));
+        }
+    }
+    for extra in 0..3 {
+        let e = expand + extra;
+        let top = (ox + 32, oy - e);
+        let right = (ox + 64 + e, oy + 16);
+        let bottom = (ox + 32, oy + 32 + e);
+        let left = (ox - e, oy + 16);
+        for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
+            scene.lines.push(Line::new(start, end, color, 255));
+        }
     }
 }
 

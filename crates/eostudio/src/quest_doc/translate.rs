@@ -41,6 +41,7 @@ pub fn request_translation(
         Dialect::Original => Dialect::EoPlus,
         Dialect::EoPlus => Dialect::Original,
     };
+    let name = crate::tooltips::quest_display_name(&open.project, key);
     let result = translate(&source.text, from, to, &open.project.quest_catalog);
     let index = LineIndex::new(&source.text);
     let loss_lines = result
@@ -51,7 +52,9 @@ pub fn request_translation(
                 .map(|span| index.line_col(&source.text, span.start).line)
         })
         .collect();
-    Some(show_dialog(ui, app.form, key, from, to, result, loss_lines))
+    Some(show_dialog(
+        ui, app.form, key, &name, from, to, result, loss_lines,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -59,6 +62,7 @@ fn show_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
     key: &Key,
+    name: &str,
     from: Dialect,
     to: Dialect,
     result: TranslationResult,
@@ -75,7 +79,7 @@ fn show_dialog(
     let height = buttons_y + 23 + 30;
     let title = format!(
         "Translate {} to {}",
-        key,
+        name,
         dialect_label(to).split(' ').next().unwrap_or("")
     );
     let mut form = ui
@@ -88,7 +92,7 @@ fn show_dialog(
         .on_result(|result| Msg::Quest(QuestMsg::TranslateResult { result }));
     form.add(
         Label::new(format!(
-            "Translate quest {key} from {} to {}.",
+            "Translate quest {name} from {} to {}.",
             dialect_label(from),
             dialect_label(to)
         ))

@@ -217,6 +217,9 @@ pub struct App {
     /// Set when a layer selection (layer list, Copy `<layer>`, eyedropper)
     /// should bring the Palette / Properties tab to the front.
     activate_palette_tab: bool,
+    /// Which map dock tab was active before the map docks were hidden while a
+    /// non-map document was shown. Restored when a map becomes active again.
+    map_dock_active: Option<String>,
 }
 
 impl Application for App {
@@ -344,6 +347,7 @@ impl Application for App {
             last_map_key: None,
             current_project_key: None,
             activate_palette_tab: false,
+            map_dock_active: None,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -2324,16 +2328,29 @@ impl App {
             self.palette_dock
                 .as_ref()
                 .map(|dock| (dock.panel, crate::map_edit::palette::PALETTE_PANEL_ID)),
-            self.properties_dock
-                .as_ref()
-                .map(|dock| (dock.panel, crate::map_edit::properties::PROPERTIES_PANEL_ID)),
             self.entity_list_dock.as_ref().map(|dock| {
                 (
                     dock.panel,
                     crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
                 )
             }),
+            self.properties_dock
+                .as_ref()
+                .map(|dock| (dock.panel, crate::map_edit::properties::PROPERTIES_PANEL_ID)),
         ];
+        let any_visible = panels
+            .iter()
+            .flatten()
+            .any(|(_, id)| ui[host].is_panel_closed(id) == Some(false));
+        if any_visible {
+            let active = panels
+                .iter()
+                .flatten()
+                .find(|(_, id)| ui[host].is_panel_active(id) == Some(true))
+                .map(|(_, id)| (*id).to_owned())
+                .unwrap_or_else(|| crate::map_edit::palette::PALETTE_PANEL_ID.to_owned());
+            self.map_dock_active = Some(active);
+        }
         for (panel, id) in panels.into_iter().flatten() {
             if !ui[host].is_panel_closed(id).unwrap_or(false) {
                 ui.close_panel(panel);
@@ -2380,24 +2397,26 @@ impl App {
         if let (Some(title), Some(palette)) = (layer_title, self.palette_dock.as_ref()) {
             ui.set_panel_title(palette.panel, title);
         }
+        let mut revealed = false;
         for (panel, id) in [
             (
                 self.palette_dock.as_ref().map(|dock| dock.panel),
                 crate::map_edit::palette::PALETTE_PANEL_ID,
             ),
             (
-                self.properties_dock.as_ref().map(|dock| dock.panel),
-                crate::map_edit::properties::PROPERTIES_PANEL_ID,
-            ),
-            (
                 self.entity_list_dock.as_ref().map(|dock| dock.panel),
                 crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
+            ),
+            (
+                self.properties_dock.as_ref().map(|dock| dock.panel),
+                crate::map_edit::properties::PROPERTIES_PANEL_ID,
             ),
         ] {
             if let Some(panel) = panel
                 && ui[host].is_panel_closed(id).unwrap_or(false)
             {
                 ui.show_panel(panel);
+                revealed = true;
             }
         }
         let revision = self
@@ -2485,7 +2504,26 @@ impl App {
             self.activate_palette_tab = false;
             if let Some(palette) = self.palette_dock.as_ref() {
                 ui.activate_panel(palette.panel);
+                self.map_dock_active = Some(crate::map_edit::palette::PALETTE_PANEL_ID.to_owned());
                 self.persist_layout(ui);
+            }
+        } else if revealed && let Some(active) = self.map_dock_active.clone() {
+            let panel = match active.as_str() {
+                crate::map_edit::palette::PALETTE_PANEL_ID => {
+                    self.palette_dock.as_ref().map(|dock| dock.panel)
+                }
+                crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID => {
+                    self.entity_list_dock.as_ref().map(|dock| dock.panel)
+                }
+                crate::map_edit::properties::PROPERTIES_PANEL_ID => {
+                    self.properties_dock.as_ref().map(|dock| dock.panel)
+                }
+                _ => None,
+            };
+            if let Some(panel) = panel
+                && ui[host].is_panel_active(&active) != Some(true)
+            {
+                ui.activate_panel(panel);
             }
         }
     }

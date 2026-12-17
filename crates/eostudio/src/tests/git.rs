@@ -521,7 +521,11 @@ fn git_history_and_semantic_diff_documents() {
         assert!(!map.diff.tiles.is_empty());
         assert!(!map.diff.entities.is_empty());
         assert!(!map.show_before);
-        assert!(map.scene_lines >= 8, "changed tile/entity outlines drawn");
+        assert!(
+            map.scene_lines >= 30,
+            "changed tile/entity fill and thick outlines are drawn: {} lines",
+            map.scene_lines
+        );
     }
     h.render();
     save_app_screenshot(&mut h, "m10-b-map-diff.png");
@@ -540,7 +544,7 @@ fn git_history_and_semantic_diff_documents() {
             panic!("expected map diff doc");
         };
         assert!(map.show_before);
-        assert!(map.scene_lines >= 8);
+        assert!(map.scene_lines >= 30);
     }
     let _ = h.render();
 
