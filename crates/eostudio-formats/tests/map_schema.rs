@@ -229,7 +229,9 @@ rows = []
 rows = []
 ";
     let document = MapDocument::from_toml(&schema, old).expect("old map TOML loads");
-    assert_eq!(document.to_toml(&schema), old);
+    // Old numeric spawn_type 0 reserialises as the canonical enum label.
+    let canonical = old.replace("spawn_type = 0", "spawn_type = \"very_fast\"");
+    assert_eq!(document.to_toml(&schema), canonical);
     let spawn = &document.entity_layers["spawns"][0];
     assert_eq!(spawn.get("time"), Some(&Value::Int(30)));
     let sign = &document.entity_layers["signs"][0];

@@ -31,6 +31,37 @@ interrupt_play_repeat = 4
 finish_play_repeat = 5
 interrupt_play_nothing = 6
 
+# NPC spawn movement type. eo-verity server/src/game/Npc.cpp:10-30 maps
+# spawn_type to act_ticks (0/1 -> 1, 2 -> 2, 3 -> 3, 4 -> 6, 5 -> 12, 6 -> 24,
+# 7+ -> 48); types with act_ticks >= 24 stand at their spawn point and use
+# the stored time value as their facing direction (Npccontrol.cpp:88-94).
+[enums.NpcSpawnType]
+very_fast = 0
+fast = 1
+quick = 2
+normal = 3
+slow = 4
+slower = 5
+very_slow = 6
+static = 7
+
+[enum_attrs.NpcSpawnType.very_fast]
+label = "Very fast"
+[enum_attrs.NpcSpawnType.fast]
+label = "Fast"
+[enum_attrs.NpcSpawnType.quick]
+label = "Quick"
+[enum_attrs.NpcSpawnType.normal]
+label = "Normal"
+[enum_attrs.NpcSpawnType.slow]
+label = "Slow"
+[enum_attrs.NpcSpawnType.slower]
+label = "Slower"
+[enum_attrs.NpcSpawnType.very_slow]
+label = "Very slow"
+[enum_attrs.NpcSpawnType.static]
+label = "Static"
+
 # Tile-spec enum. Stored values are eo-protocol/xml/map/protocol.xml:39-84;
 # the client's internal TileSpec is one lower for values 1-36
 # (client/game-0.3.29k/Mapobject.h:40-69, docs/rendering/map.md §7.3).
@@ -572,13 +603,17 @@ label = "Y"
 
 [[map.entity_layers.fields]]
 name = "spawn_type"
-type = "int"
-min = 0
-max = 252
-default = 0
+type = "enum"
+enum = "NpcSpawnType"
+default = "very_fast"
 label = "Spawn type"
-help = "NPC movement speed class: higher values make the NPC stand still longer."
+help = "NPC movement speed class: higher values act less often (Npc.cpp maps it to act_ticks). Static NPCs (type 7) stand at their spawn point and use the time field as their facing direction."
 
+# Spawn time is seconds for normal NPCs: the server compares it with whole
+# seconds since death and adds random(20) on respawn (eo-verity server/src/
+# game/Npccontrol.cpp:55-78). For a static NPC (spawn type 7) the same value
+# is the facing direction (direction = base_spawn_time % 4; Npccontrol.cpp:
+# 88-94), so the per-case presentation shows Direction instead of a time.
 [[map.entity_layers.fields]]
 name = "time"
 type = "int"
@@ -588,6 +623,14 @@ default = 0
 label = "Respawn time"
 unit = "seconds"
 help = "Seconds before the NPC respawns after dying."
+[[map.entity_layers.fields.cases]]
+when = { field = "spawn_type", values = ["static"] }
+role = "direction"
+label = "Direction"
+unit = ""
+widget = "choice"
+labels = ["Down", "Left", "Up", "Right"]
+help = "Facing direction of a static NPC: 0 Down, 1 Left, 2 Up, 3 Right (the server uses the time value modulo 4, Npccontrol.cpp:88-94)."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -623,14 +666,18 @@ default = 0
 roles = ["coord_y"]
 label = "Y"
 
+# Door/chest keys are matched against a Key item's spec1 (item type Key):
+# eo-verity server/src/game/Players.cpp:437-445 and Itemvalues.cpp:244-253;
+# Mapcontrol.cpp:949-956, 697-748.
 [[map.entity_layers.fields]]
 name = "key"
 type = "int"
 min = 0
 max = 64008
 default = 0
-label = "Key number"
-help = "Key number required to open the door; 0 means no key."
+label = "Key"
+lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
+help = "Key required to open the door; 0 means no key. Choose a Key item (matched by its key number, spec1)."
 
 [[map.entity_layers]]
 key = "chests"
@@ -664,8 +711,9 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-label = "Key number"
-help = "Key number required to open the chest; 0 opens for anyone."
+label = "Key"
+lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
+help = "Key required to open the chest; 0 opens for anyone. Choose a Key item (matched by its key number, spec1)."
 
 [[map.entity_layers.fields]]
 name = "chest_slot"
@@ -686,6 +734,9 @@ roles = ["ref"]
 ref = "items"
 label = "Item"
 
+# Chest spawn time is decremented once per ChestController::Tick, which runs
+# every 5000 game ticks (10 ms each) = 50 seconds (eo-verity server/src/game/
+# MainForm.cpp:215-238, Chestcontrol.cpp:33-53, Mapcontrol.cpp:697-748).
 [[map.entity_layers.fields]]
 name = "time"
 type = "int"
@@ -693,7 +744,8 @@ min = 0
 max = 64008
 default = 0
 label = "Refill time"
-help = "Chest refill delay in chest ticks."
+unit = "× 50 s"
+help = "Chest refill delay in server chest ticks of 50 seconds (a value of 10 refills after 500 s)."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -746,6 +798,10 @@ max = 252
 default = 0
 label = "Level required"
 
+# Warp door encoding: 0 is an open warp tile, 1 a door without a key, and
+# values >= 2 the key number (matched against a Key item's spec1).
+# eo-verity server/src/game/Mapcontrol.cpp:1032-1041; client/game-0.3.29k/
+# Mapprotection.cpp:286-304; Packets.cpp:8391-8399; Players.cpp:437-445.
 [[map.entity_layers.fields]]
 name = "door"
 type = "int"
@@ -753,7 +809,9 @@ min = 0
 max = 64008
 default = 0
 label = "Door"
-help = "0 is an open warp tile; 1 is a door without a key; higher values are the key number."
+widget = "door"
+lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
+help = "Door at the warp: off for an open warp tile, on for a door. With a key it needs that Key item (key number); without one it is a keyless door (encoded as 1)."
 
 [[map.entity_layers]]
 key = "signs"

@@ -14,8 +14,8 @@ use bevel::{
 };
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument, entity_amount, entity_coord, entity_coord_triples, entity_first_ref,
-    entity_layer_records, record_i32, sign_title,
+    MapDocument, entity_amount, entity_coord, entity_coord_triples, entity_direction,
+    entity_first_ref, entity_layer_records, lookup_entries, record_i32, sign_text,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -23,6 +23,7 @@ use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Role, Schema};
 
 use crate::documents::DocKey;
 use crate::map_doc::record_display_name;
+use crate::map_edit::properties::presentation_label;
 use eostudio::table_icons::table_icon;
 
 use crate::msg::{MapMsg, Msg};
@@ -431,8 +432,10 @@ pub fn describe_entity(
             {
                 details.push(label);
             }
-            if let Some(seconds) = spawn_time(layer, record) {
-                details.push(format!("{seconds} s"));
+            if let Some(direction) = direction_detail(layer, record) {
+                details.push(direction);
+            } else if let Some(time) = time_detail(layer, record) {
+                details.push(time);
             }
             if details.is_empty() {
                 format!("{name} ×{amount}")
@@ -444,13 +447,11 @@ pub fn describe_entity(
             let name = first_ref_name(project, layer, record);
             let amount = entity_amount(layer, record).max(1);
             let mut details = Vec::new();
-            if let Some(key) = key_value(layer, record)
-                && key > 0
-            {
-                details.push(format!("key {key}"));
+            if let Some(key) = key_detail(project, layer, record) {
+                details.push(key);
             }
-            if let Some(seconds) = spawn_time(layer, record) {
-                details.push(format!("{seconds} s"));
+            if let Some(time) = time_detail(layer, record) {
+                details.push(time);
             }
             if details.is_empty() {
                 format!("{name} ×{amount}")
@@ -473,11 +474,14 @@ pub fn describe_entity(
             }
         }
         Some("sign") => {
-            let title = sign_title(record);
-            if title.trim().is_empty() {
-                "Sign (untitled)".to_owned()
-            } else {
-                format!("Sign: {title}")
+            let text = sign_text(record);
+            let title = text.title.trim();
+            let message = text.message.trim();
+            match (title.is_empty(), message.is_empty()) {
+                (true, true) => "Sign (untitled)".to_owned(),
+                (true, false) => format!("Sign: {message}"),
+                (false, true) => format!("Sign: {title}"),
+                (false, false) => format!("Sign: {title} — {message}"),
             }
         }
         Some("door_key") => match key_value(layer, record) {
@@ -552,12 +556,86 @@ fn enum_label(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
     }
 }
 
-fn spawn_time(layer: &EntityLayerDef, record: &Record) -> Option<i32> {
-    let field = layer
-        .fields
-        .iter()
-        .find(|field| field.hints.unit.as_deref() == Some("seconds"))?;
-    record_i32(record, &field.name)
+/// Label for the `direction`-role field (static NPC spawns read direction
+/// from the time value; the case labels are Down/Left/Up/Right).
+fn direction_detail(layer: &EntityLayerDef, record: &Record) -> Option<String> {
+    let direction = usize::from(entity_direction(layer, record)?);
+    for field in &layer.fields {
+        if !field
+            .roles_for(record)
+            .iter()
+            .any(|role| matches!(role, Role::Direction))
+        {
+            continue;
+        }
+        let presentation = field.presentation_for(record);
+        if let Some(label) = presentation.labels.get(direction) {
+            return Some(format!("facing {label}"));
+        }
+    }
+    None
+}
+
+/// Formats a field carrying a schema unit, except a field presented as a
+/// direction. Seconds show as `N s`; other units (for example `× 50 s` chest
+/// ticks) keep the schema unit text.
+fn time_detail(layer: &EntityLayerDef, record: &Record) -> Option<String> {
+    for field in &layer.fields {
+        let presentation = field.presentation_for(record);
+        if presentation
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::Direction))
+        {
+            continue;
+        }
+        let Some(unit) = presentation
+            .unit
+            .as_deref()
+            .map(str::trim)
+            .filter(|unit| !unit.is_empty())
+        else {
+            continue;
+        };
+        let Some(value) = record_i32(record, &field.name) else {
+            continue;
+        };
+        return Some(if unit == "seconds" {
+            format!("{value} s")
+        } else {
+            format!("{value} {unit}")
+        });
+    }
+    None
+}
+
+/// Names a key field's item through its schema lookup (Key items filtered by
+/// the item type's `key` flag, valued by `spec1`).
+fn key_detail(project: &Project, layer: &EntityLayerDef, record: &Record) -> Option<String> {
+    for field in &layer.fields {
+        let presentation = field.presentation_for(record);
+        let Some(lookup) = &presentation.lookup else {
+            continue;
+        };
+        if presentation.widget.as_deref() == Some("door") {
+            continue;
+        }
+        let Some(value) = record_i32(record, &field.name) else {
+            continue;
+        };
+        if value <= 0 {
+            continue;
+        }
+        let label = presentation_label(field, &presentation);
+        let entries = lookup_entries(project, lookup);
+        return Some(
+            match entries.iter().find(|entry| entry.value == i64::from(value)) {
+                Some(entry) => format!("{label} {}", entry.label),
+                None => format!("{label} {value}"),
+            },
+        );
+    }
+    None
 }
 
 fn key_value(layer: &EntityLayerDef, record: &Record) -> Option<i32> {

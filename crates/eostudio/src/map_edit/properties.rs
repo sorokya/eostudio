@@ -17,11 +17,12 @@ use bevel::{
 use eostudio_core::edit::FieldPath;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
-    MapDocument, entity_coord, entity_layer_records, map_height, map_width,
+    LookupEntry, MapDocument, entity_coord, entity_layer_records, lookup_entries, map_height,
+    map_width,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
-use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Role, Schema};
+use eostudio_core::schema::{EntityLayerDef, Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::documents::DocKey;
 use crate::msg::{MapMsg, Msg};
@@ -1113,4 +1114,58 @@ pub fn music_field(schema: &Schema) -> Option<(&Field, &Field, Option<&Field>)> 
         .iter()
         .find(|sub| matches!(sub.ty, FieldType::Enum { .. }));
     Some((field, id, control))
+}
+
+/// Resolves a filtered table lookup to its labeled choices (schema-driven).
+/// Used by the generated entity forms for key/door fields.
+pub fn lookup_choices(project: &Project, lookup: &FieldLookup) -> Vec<LookupEntry> {
+    lookup_entries(project, lookup)
+}
+
+/// Decodes the stored warp `door` value into the checkbox state and key
+/// number. Verified against eo-verity:
+/// - `server/src/game/Mapcontrol.cpp:1032-1041`: `lock_key` 0 is no door,
+///   1 is a passable door with key 0, and >1 sets the door key to `lock_key`;
+/// - `client/game-0.3.29k/Mapprotection.cpp:286-304`: `warp_door` 1 calls
+///   `AddDoor(x, y, 0)`, otherwise `AddDoor(x, y, warp_door)`.
+///
+/// So 0 = open warp, 1 = door without key, >=2 = key number (a Key item's
+/// `spec1`; `server/src/game/Players.cpp:437-445`).
+pub fn door_state(value: i32) -> (bool, Option<i64>) {
+    match value {
+        0 => (false, None),
+        1 => (true, None),
+        key if key >= 2 => (true, Some(i64::from(key))),
+        _ => (false, None),
+    }
+}
+
+/// Encodes the door checkbox and key number back to the binary `door` value.
+/// A key number of 1 cannot be represented as a locked door (1 means keyless),
+/// matching the client's `warp_door == 1` branch (`Mapprotection.cpp:299-302`).
+pub fn door_value(door: bool, key: Option<i64>) -> i64 {
+    if !door {
+        return 0;
+    }
+    match key {
+        Some(key) if key >= 2 => key,
+        _ => 1,
+    }
+}
+
+/// Label for a field presentation, falling back to the schema field name.
+pub fn presentation_label(
+    field: &Field,
+    presentation: &eostudio_core::schema::FieldPresentation,
+) -> String {
+    presentation
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+}
+
+/// Help text for a field presentation (base + matching case).
+pub fn presentation_help(presentation: &eostudio_core::schema::FieldPresentation) -> String {
+    presentation.help.clone().unwrap_or_default()
 }

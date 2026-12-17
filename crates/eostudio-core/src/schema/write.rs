@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use super::model::{
     ArrayCount, Condition, ConditionValue, DefaultValue, Encoding, EnumDef, Field, FieldCase,
-    FieldRef, FieldType, GraphicLayerDef, GroupHints, Layout, LayoutItem, LayoutKind,
+    FieldLookup, FieldRef, FieldType, GraphicLayerDef, GroupHints, Layout, LayoutItem, LayoutKind,
     NamedEncoding, Schema, TextLength,
 };
 
@@ -425,6 +425,9 @@ fn field_pairs(field: &Field) -> Vec<(String, String)> {
         let labels: Vec<String> = hints.labels.iter().map(|label| string(label)).collect();
         pairs.push(("labels".to_owned(), format!("[{}]", labels.join(", "))));
     }
+    if let Some(lookup) = &hints.lookup {
+        pairs.push(("lookup".to_owned(), lookup_inline(lookup)));
+    }
     if hints.tooltip {
         pairs.push(("tooltip".to_owned(), "true".to_owned()));
     }
@@ -537,7 +540,21 @@ fn case_pairs(case: &FieldCase) -> Vec<(String, String)> {
         let labels: Vec<String> = case.labels.iter().map(|label| string(label)).collect();
         pairs.push(("labels".to_owned(), format!("[{}]", labels.join(", "))));
     }
+    if let Some(lookup) = &case.lookup {
+        pairs.push(("lookup".to_owned(), lookup_inline(lookup)));
+    }
     pairs
+}
+
+fn lookup_inline(lookup: &FieldLookup) -> String {
+    let mut parts = vec![format!("table = {}", string(&lookup.table))];
+    if let Some(value) = &lookup.value_field {
+        parts.push(format!("value = {}", string(value)));
+    }
+    if let Some(filter) = &lookup.filter {
+        parts.push(format!("filter = {}", condition_inline(filter)));
+    }
+    format!("{{ {} }}", parts.join(", "))
 }
 
 fn case_inline(case: &FieldCase) -> String {

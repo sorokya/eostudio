@@ -11,12 +11,13 @@
 use indexmap::IndexMap;
 
 use crate::keys::Key;
+use crate::project::Project;
 use crate::record::refs::{ids_to_refs_fields, refs_to_ids_fields};
 use crate::record::toml::{emit_key, emit_ref, emit_string, parse_record, type_default};
 use crate::record::{Record, RefError, RefValue, Value};
 use crate::schema::{
-    EntityLayerDef, EnumDef, Field, FieldRef, FieldType, GRID_LAYER_ROLE_SPEC, GridLayerDef, Role,
-    Schema,
+    EntityLayerDef, EnumDef, Field, FieldLookup, FieldRef, FieldType, GRID_LAYER_ROLE_SPEC,
+    GridLayerDef, Role, Schema,
 };
 
 /// An error parsing or writing canonical map TOML.
@@ -935,8 +936,122 @@ pub fn entity_first_ref<'a>(
     entity_refs(layer, record).into_iter().next()
 }
 
+/// One choice of a filtered table lookup (`FieldLookup`), resolved against
+/// the project's records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookupEntry {
+    pub key: Key,
+    /// Value written to the field: the target's `value_field` when given,
+    /// otherwise its locked record id.
+    pub value: i64,
+    /// Display name from the target schema's `name` role (falls back to key).
+    pub label: String,
+}
+
+/// Resolves all records of `lookup.table` that match its filter, sorted by
+/// record id then key. Schema-driven: the target field and filter come from
+/// the map schema and the target table's own schema (for example
+/// `enum_flags.ItemType.key = ["Key"]`).
+pub fn lookup_entries(project: &Project, lookup: &FieldLookup) -> Vec<LookupEntry> {
+    let Some(records) = project.tables.get(&lookup.table) else {
+        return Vec::new();
+    };
+    let target_schema = project.schema(&lookup.table);
+    let name_field =
+        target_schema.and_then(|schema| schema.fields.iter().find(|field| field.role(&Role::Name)));
+    let mut entries = Vec::new();
+    for (key, record) in records {
+        if let Some(filter) = &lookup.filter {
+            let Some(schema) = target_schema else {
+                continue;
+            };
+            if !filter.matches_in_schema(schema, record) {
+                continue;
+            }
+        }
+        let value = match &lookup.value_field {
+            Some(field_name) => {
+                let Some(schema) = target_schema else {
+                    continue;
+                };
+                let Some(field) = schema.fields.iter().find(|field| field.name == *field_name)
+                else {
+                    continue;
+                };
+                let Some(value) = record.get(field_name) else {
+                    continue;
+                };
+                let Some(value) = field_value_i32(schema, field, value) else {
+                    continue;
+                };
+                i64::from(value)
+            }
+            None => project
+                .lock
+                .table(&lookup.table)
+                .and_then(|lock| lock.id_of(key))
+                .map_or(-1, i64::from),
+        };
+        let label = name_field
+            .and_then(|field| record.get(&field.name))
+            .and_then(|value| match value {
+                Value::Str(text) if !text.trim().is_empty() => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| key.as_str().to_owned());
+        entries.push(LookupEntry {
+            key: key.clone(),
+            value,
+            label,
+        });
+    }
+    entries.sort_by(|left, right| {
+        let left_id = project
+            .lock
+            .table(&lookup.table)
+            .and_then(|lock| lock.id_of(&left.key));
+        let right_id = project
+            .lock
+            .table(&lookup.table)
+            .and_then(|lock| lock.id_of(&right.key));
+        left_id
+            .unwrap_or(u32::MAX)
+            .cmp(&right_id.unwrap_or(u32::MAX))
+            .then_with(|| left.key.as_str().cmp(right.key.as_str()))
+    });
+    entries
+}
+
+/// The facing direction (0 Down, 1 Left, 2 Up, 3 Right) of an entity record
+/// whose active schema field carries the `direction` role. Static NPC spawns
+/// carry that role on their per-case time field
+/// (`eo-verity server/src/game/Npccontrol.cpp:88-94`).
+pub fn entity_direction(layer: &EntityLayerDef, record: &Record) -> Option<u8> {
+    for field in &layer.fields {
+        if !field
+            .roles_for(record)
+            .iter()
+            .any(|role| matches!(role, Role::Direction))
+        {
+            continue;
+        }
+        let value = record.get(&field.name).and_then(value_i32)?;
+        return u8::try_from(value).ok().filter(|value| *value < 4);
+    }
+    None
+}
+
 /// A sign's decoded title and message, using the canonical `string_data` and
 /// `title_length` fields.
+///
+/// EMF signs store the text as one Windows-1252 string with the first decoded
+/// byte being the EO-encoded title length. The schema layout splits that byte
+/// into `title_length` (a `char`) and the remaining text into `string_data`;
+/// the client reads the same bytes as one `DeobfuscateString` and takes the
+/// first byte as the title length (`eo-verity client/game-0.3.29k/
+/// Mapprotection.cpp:435-450`, `Packetcontrols.cpp:638-685`,
+/// `Sys_mouse.cpp:3255-3273`). CP1252 is single-byte so character count equals
+/// byte count for encodable text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignText {
     pub title: String,

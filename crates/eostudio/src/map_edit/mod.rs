@@ -290,6 +290,43 @@ pub enum MapEditMsg {
         path: String,
         value: RefValue,
     },
+    /// A filtered lookup choice picked (`None` selects `(none)` = 0).
+    StampLookup {
+        layer: String,
+        path: String,
+        value: Option<i64>,
+    },
+    /// Door checkbox toggled on a warp's door field.
+    StampDoorState {
+        layer: String,
+        path: String,
+        checked: bool,
+    },
+    /// Key choice changed on a warp's door field.
+    StampDoorKey {
+        layer: String,
+        path: String,
+        key: Option<i64>,
+    },
+    /// Open the map coordinate picker for a stamp coordinate triple.
+    StampPickCoord {
+        layer: String,
+        map_path: String,
+        x_path: String,
+        y_path: String,
+        x_bounds: (i64, i64),
+        y_bounds: (i64, i64),
+    },
+    /// Apply a picked destination map/tile to a stamp coordinate triple.
+    StampCoordSet {
+        layer: String,
+        map_path: String,
+        x_path: String,
+        y_path: String,
+        map: RefValue,
+        x: i32,
+        y: i32,
+    },
     ToggleShapeCell {
         dx: i32,
         dy: i32,
@@ -498,6 +535,11 @@ pub fn handle_edit(
             | MapEditMsg::AddStampRecord { .. }
             | MapEditMsg::RemoveStampRecord { .. }
             | MapEditMsg::StampRefSet { .. }
+            | MapEditMsg::StampEnum { .. }
+            | MapEditMsg::StampLookup { .. }
+            | MapEditMsg::StampDoorState { .. }
+            | MapEditMsg::StampDoorKey { .. }
+            | MapEditMsg::StampCoordSet { .. }
             | MapEditMsg::ToggleLayerVisibility { .. }
             | MapEditMsg::CopyLayer { .. }
     );
@@ -643,6 +685,114 @@ pub fn handle_edit(
                 .and_then(|open| open.project.map_schema().cloned());
             if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
                 set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Ref(value));
+            }
+        }
+        MapEditMsg::StampLookup { layer, path, value } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(
+                    &mut doc.edit,
+                    &schema,
+                    &layer,
+                    &path,
+                    Value::Int(value.unwrap_or(0)),
+                );
+            }
+        }
+        MapEditMsg::StampDoorState {
+            layer,
+            path,
+            checked,
+        } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                let current = doc
+                    .edit
+                    .stamp(&layer)
+                    .and_then(|stamp| stamp.selected_record())
+                    .and_then(|record| record_value_path(record, &path))
+                    .and_then(|value| match value {
+                        Value::Int(number) => i32::try_from(*number).ok(),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let (_, key) = crate::map_edit::properties::door_state(current);
+                let encoded = crate::map_edit::properties::door_value(checked, key);
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Int(encoded));
+            }
+        }
+        MapEditMsg::StampDoorKey { layer, path, key } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                let current = doc
+                    .edit
+                    .stamp(&layer)
+                    .and_then(|stamp| stamp.selected_record())
+                    .and_then(|record| record_value_path(record, &path))
+                    .and_then(|value| match value {
+                        Value::Int(number) => i32::try_from(*number).ok(),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let encoded = match key {
+                    Some(key) => crate::map_edit::properties::door_value(true, Some(key)),
+                    None if current == 0 => 0,
+                    None => 1,
+                };
+                set_stamp_value(&mut doc.edit, &schema, &layer, &path, Value::Int(encoded));
+            }
+        }
+        MapEditMsg::StampPickCoord {
+            layer,
+            map_path,
+            x_path,
+            y_path,
+            x_bounds,
+            y_bounds,
+        } => {
+            app.open_map_stamp_picker(
+                ui, doc_key, &layer, &map_path, &x_path, &y_path, x_bounds, y_bounds,
+            );
+            return;
+        }
+        MapEditMsg::StampCoordSet {
+            layer,
+            map_path,
+            x_path,
+            y_path,
+            map,
+            x,
+            y,
+        } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut()) {
+                set_stamp_value(&mut doc.edit, &schema, &layer, &map_path, Value::Ref(map));
+                set_stamp_value(
+                    &mut doc.edit,
+                    &schema,
+                    &layer,
+                    &x_path,
+                    Value::Int(i64::from(x)),
+                );
+                set_stamp_value(
+                    &mut doc.edit,
+                    &schema,
+                    &layer,
+                    &y_path,
+                    Value::Int(i64::from(y)),
+                );
             }
         }
         MapEditMsg::ToggleShapeCell { dx, dy } => {

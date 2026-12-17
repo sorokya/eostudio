@@ -2368,6 +2368,7 @@ fn add_case(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
         reference: None,
         widget: None,
         labels: Vec::new(),
+        lookup: None,
         roles: None,
         min: None,
         max: None,

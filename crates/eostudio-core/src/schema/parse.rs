@@ -14,9 +14,9 @@ use super::error::{
 use super::model::{
     Anchor, AnimationRule, ArrayCount, Attachment, Condition, ConditionValue, DefaultValue,
     DrawPass, ENTITY_LAYER_ROLES, ENUM_ATTR_NAMES, EQUIP_SLOT_ATTR_VALUES, EditorHints, Encoding,
-    EntityLayerDef, EntityRequirement, EnumAttrValue, EnumDef, Field, FieldCase, FieldRef,
-    FieldType, GRID_LAYER_ROLE_SPEC, GraphicLayerDef, GridLayerDef, GroupHints, Header, HeaderItem,
-    HeaderRole, Layout, LayoutItem, LayoutKind, LengthPrefix, MapSchema, NamedEncoding,
+    EntityLayerDef, EntityRequirement, EnumAttrValue, EnumDef, Field, FieldCase, FieldLookup,
+    FieldRef, FieldType, GRID_LAYER_ROLE_SPEC, GraphicLayerDef, GridLayerDef, GroupHints, Header,
+    HeaderItem, HeaderRole, Layout, LayoutItem, LayoutKind, LengthPrefix, MapSchema, NamedEncoding,
     PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role, ScalarEncoding, Schema, StringLength,
     TextLength, TextTransform,
 };
@@ -231,6 +231,16 @@ impl<'de> Deserialize<'de> for RawConditionValue {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFieldLookup {
+    table: Spanned<String>,
+    #[serde(default)]
+    value: Option<Spanned<String>>,
+    #[serde(default)]
+    filter: Option<Spanned<RawCondition>>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFieldCase {
@@ -251,6 +261,8 @@ struct RawFieldCase {
     widget: Option<Spanned<String>>,
     #[serde(default)]
     labels: Vec<Spanned<String>>,
+    #[serde(default)]
+    lookup: Option<Spanned<RawFieldLookup>>,
     #[serde(default)]
     role: Option<Spanned<String>>,
     #[serde(default)]
@@ -303,6 +315,8 @@ struct RawField {
     widget: Option<Spanned<String>>,
     #[serde(default)]
     labels: Vec<Spanned<String>>,
+    #[serde(default)]
+    lookup: Option<Spanned<RawFieldLookup>>,
     #[serde(default)]
     short_label: Option<Spanned<String>>,
     #[serde(default)]
@@ -1572,6 +1586,14 @@ impl<'a> Validator<'a> {
                 }
             }
 
+            let lookup = raw.lookup.as_ref().and_then(|lookup| {
+                self.validate_lookup(
+                    lookup.get_ref(),
+                    lookup.span(),
+                    &format!("{field_path}.lookup"),
+                )
+            });
+
             let default = match (&ty, &raw.default) {
                 (Some(ty), Some(default)) => {
                     self.convert_default(ty, default.get_ref(), default.span(), &field_path, enums)
@@ -1612,6 +1634,7 @@ impl<'a> Validator<'a> {
                         .iter()
                         .map(|value| value.get_ref().clone())
                         .collect(),
+                    lookup,
                     short_label: raw
                         .short_label
                         .as_ref()
@@ -1705,6 +1728,13 @@ impl<'a> Validator<'a> {
                         ),
                     }
                 }
+                let case_lookup = raw_case.lookup.as_ref().and_then(|lookup| {
+                    self.validate_lookup(
+                        lookup.get_ref(),
+                        lookup.span(),
+                        &format!("{case_path}.lookup"),
+                    )
+                });
                 let case_span = raw_case.when.span();
                 let case_min = raw_case.min.as_ref().map(|value| *value.get_ref());
                 let case_max = raw_case.max.as_ref().map(|value| *value.get_ref());
@@ -1772,6 +1802,7 @@ impl<'a> Validator<'a> {
                         .iter()
                         .map(|value| value.get_ref().clone())
                         .collect(),
+                    lookup: case_lookup,
                     roles: has_case_roles.then_some(case_roles),
                     min: case_min,
                     max: case_max,
@@ -1786,6 +1817,86 @@ impl<'a> Validator<'a> {
         }
 
         fields
+    }
+
+    fn validate_lookup(
+        &mut self,
+        raw: &RawFieldLookup,
+        _span: Range<usize>,
+        path: &str,
+    ) -> Option<FieldLookup> {
+        let table = raw.table.get_ref().clone();
+        if !self.known_tables.contains(&table.as_str()) {
+            self.error(
+                raw.table.span(),
+                format!("{path}.table"),
+                SchemaErrorKind::UnknownTable {
+                    table: table.clone(),
+                },
+            );
+        }
+        let value_field = raw.value.as_ref().map(|value| value.get_ref().clone());
+        let filter = match &raw.filter {
+            None => None,
+            Some(filter) => {
+                let condition = filter.get_ref();
+                let field = condition.field.get_ref().clone();
+                if let Some(flag) = &condition.flag {
+                    if condition.values.is_some() {
+                        self.error(
+                            filter.span(),
+                            format!("{path}.filter"),
+                            SchemaErrorKind::ConditionInvalid {
+                                field,
+                                message: "filter takes either `values` or `flag`, not both"
+                                    .to_owned(),
+                            },
+                        );
+                        None
+                    } else {
+                        Some(Condition {
+                            field,
+                            values: Vec::new(),
+                            flag: Some(flag.get_ref().clone()),
+                        })
+                    }
+                } else {
+                    let Some(raw_values) = condition.values.as_ref() else {
+                        self.error(
+                            filter.span(),
+                            format!("{path}.filter"),
+                            SchemaErrorKind::ConditionEmpty { field },
+                        );
+                        return None;
+                    };
+                    if raw_values.is_empty() {
+                        self.error(
+                            filter.span(),
+                            format!("{path}.filter"),
+                            SchemaErrorKind::ConditionEmpty { field },
+                        );
+                        return None;
+                    }
+                    let values: Vec<ConditionValue> = raw_values
+                        .iter()
+                        .map(|value| match value.get_ref() {
+                            RawConditionValue::Label(label) => ConditionValue::Label(label.clone()),
+                            RawConditionValue::Int(number) => ConditionValue::Int(*number),
+                        })
+                        .collect();
+                    Some(Condition {
+                        field,
+                        values,
+                        flag: None,
+                    })
+                }
+            }
+        };
+        Some(FieldLookup {
+            table,
+            value_field,
+            filter,
+        })
     }
 
     fn validate_condition(

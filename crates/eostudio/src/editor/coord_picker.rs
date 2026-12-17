@@ -27,6 +27,7 @@ use crate::documents::DocKey;
 use crate::editor::record::RecordEditor;
 use crate::editor::ref_field::{self, PickerEntry};
 use crate::map_doc::{self, MapDocument, MapMessageTarget, MapViewState};
+use crate::map_edit::{MapEditMsg, record_value_path};
 use crate::msg::{CoordPickerMsg, EditorMsg, Msg};
 use crate::shell::status;
 
@@ -312,6 +313,16 @@ pub(crate) enum CoordPickPurpose {
         start_x: i32,
         start_y: i32,
     },
+    /// A map entity stamp's coordinate triple (for example a warp destination).
+    MapStamp {
+        layer: String,
+        map_path: String,
+        x_path: String,
+        y_path: String,
+        start_map: Option<Key>,
+        start_x: i32,
+        start_y: i32,
+    },
 }
 
 /// State of the open modal map coordinate picker.
@@ -578,6 +589,12 @@ fn open_purpose(
             start_map,
             start_x,
             start_y,
+        }
+        | CoordPickPurpose::MapStamp {
+            start_map,
+            start_x,
+            start_y,
+            ..
         } => (start_map.clone(), *start_x, *start_y),
     };
     let had_forced_map = forced_map.is_some();
@@ -958,13 +975,40 @@ impl App {
             return;
         }
         let doc = picker.doc.clone();
-        if matches!(picker.purpose, CoordPickPurpose::Quest { .. }) {
-            crate::quest_doc::finish_coord_picker(self, ui, &doc, &picker.map_key, tile);
-            return;
+        match &picker.purpose {
+            CoordPickPurpose::Quest { .. } => {
+                crate::quest_doc::finish_coord_picker(self, ui, &doc, &picker.map_key, tile);
+                return;
+            }
+            CoordPickPurpose::MapStamp {
+                layer,
+                map_path,
+                x_path,
+                y_path,
+                ..
+            } => {
+                let edit = MapEditMsg::StampCoordSet {
+                    layer: layer.clone(),
+                    map_path: map_path.clone(),
+                    x_path: x_path.clone(),
+                    y_path: y_path.clone(),
+                    map: RefValue::Key(picker.map_key.clone()),
+                    x: tile.0,
+                    y: tile.1,
+                };
+                crate::map_edit::handle_edit(self, ui, &doc, edit);
+                status::set_message(
+                    ui,
+                    self.status,
+                    format!("Picked tile ({}, {}) on {}", tile.0, tile.1, picker.map_key),
+                );
+                return;
+            }
+            CoordPickPurpose::Record { .. } => {}
         }
         let refresh_path = match &picker.purpose {
             CoordPickPurpose::Record { refresh_path, .. } => refresh_path.clone(),
-            CoordPickPurpose::Quest { .. } => None,
+            CoordPickPurpose::Quest { .. } | CoordPickPurpose::MapStamp { .. } => None,
         };
         let Some(command) = picker.pick_command(&open.project, tile) else {
             return;
@@ -1178,6 +1222,84 @@ impl App {
                     self.finish_coord_picker(ui, Some(tile));
                 }
             }
+        }
+    }
+
+    /// Opens the coordinate picker for a map entity stamp's coordinate triple
+    /// (for example the warp destination struct).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_map_stamp_picker(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        layer: &str,
+        map_path: &str,
+        x_path: &str,
+        y_path: &str,
+        x_bounds: (i64, i64),
+        y_bounds: (i64, i64),
+    ) {
+        if self.coord_picker.is_some() {
+            status::set_message(ui, self.status, "The coordinate picker is already open");
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(source) = self.bitmaps.as_ref() else {
+            return;
+        };
+        let record = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.map.as_ref())
+            .and_then(|map| map.edit.stamp(layer))
+            .and_then(|stamp| stamp.selected_record().cloned());
+        let start_map = record
+            .as_ref()
+            .and_then(|record| record_value_path(record, map_path))
+            .and_then(|value| resolve_map_key(&open.project, value));
+        let start_x = record
+            .as_ref()
+            .and_then(|record| record_value_path(record, x_path))
+            .and_then(|value| match value {
+                Value::Int(value) => i32::try_from(*value).ok(),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let start_y = record
+            .as_ref()
+            .and_then(|record| record_value_path(record, y_path))
+            .and_then(|value| match value {
+                Value::Int(value) => i32::try_from(*value).ok(),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let purpose = CoordPickPurpose::MapStamp {
+            layer: layer.to_owned(),
+            map_path: map_path.to_owned(),
+            x_path: x_path.to_owned(),
+            y_path: y_path.to_owned(),
+            start_map,
+            start_x,
+            start_y,
+        };
+        let picker = open_purpose(
+            ui,
+            self.form,
+            &open.project,
+            source,
+            self.ref_ui.service(),
+            doc.clone(),
+            purpose,
+            x_bounds,
+            y_bounds,
+            None,
+        );
+        match picker {
+            Some(picker) => self.coord_picker = Some(picker),
+            None => status::set_message(ui, self.status, "No maps are available"),
         }
     }
 

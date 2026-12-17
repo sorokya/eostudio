@@ -1409,3 +1409,658 @@ fn fb_mapui_screenshots() {
     }
     let _ = h.render();
 }
+
+// ---------------------------------------------------------------------------
+// Feedback: map entity data (warp door/key fields, coord picker, chest key,
+// static NPC direction, spawn time units, sign text/rendering)
+// ---------------------------------------------------------------------------
+
+fn open_town_fixture(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Key, Project)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&project).expect("a town map");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    m47_v1_open_map(&mut h, &map_key);
+    h.render();
+    Some((temp, hooks, h, map_key, project))
+}
+
+fn page_edit_texts(h: &mut Harness<App>) -> Vec<String> {
+    let mut out = Vec::new();
+    for handle in h.widgets::<bevel::Edit<Msg>>() {
+        if h.widget_rect(handle).is_some() {
+            out.push(h.ui()[handle].text().to_owned());
+        }
+    }
+    out
+}
+
+fn page_memo_texts(h: &mut Harness<App>) -> Vec<String> {
+    let mut out = Vec::new();
+    for handle in h.widgets::<bevel::Memo<Msg>>() {
+        if h.widget_rect(handle).is_some() {
+            out.push(h.ui()[handle].text().to_owned());
+        }
+    }
+    out
+}
+
+fn page_label_texts(h: &mut Harness<App>) -> Vec<String> {
+    let mut out = Vec::new();
+    for handle in h.widgets::<bevel::Label>() {
+        if h.widget_rect(handle).is_some() {
+            out.push(h.ui()[handle].caption().to_owned());
+        }
+    }
+    out
+}
+
+#[test]
+fn fb_mapdata_warp_and_chest_forms() {
+    let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("fb-mapdata-warp-chest")
+    else {
+        eprintln!("skipping fb map data warp/chest test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let schema = project.map_schema().expect("maps schema").clone();
+
+    // ---- Warp form: Door checkbox + Key dropdown (filtered items) ----
+    let warp_key = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .key
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Entity(warp_key.clone()));
+    let (check, combo, labels, values, pick_button) = {
+        let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette_ui
+                .stamp_checks
+                .get("door")
+                .copied()
+                .expect("door checkbox"),
+            palette_ui
+                .stamp_combos
+                .get("door")
+                .copied()
+                .expect("door key combo"),
+            palette_ui
+                .stamp_lookup_labels
+                .get("door")
+                .cloned()
+                .expect("door key labels"),
+            palette_ui
+                .stamp_lookup_values
+                .get("door")
+                .cloned()
+                .expect("door key values"),
+            palette_ui
+                .stamp_coord_pick
+                .expect("warp destination Pick on map button"),
+        )
+    };
+    assert_eq!(labels[0], "(none)", "key dropdown starts with (none)");
+    assert_eq!(values[0], None);
+    for name in ["Normal Key", "Silver Key", "Crystal Key", "Wraith Key"] {
+        assert!(
+            labels.iter().any(|label| label == name),
+            "key list has {name}: {labels:?}"
+        );
+    }
+    assert!(
+        !labels.iter().any(|label| label == "Gold"),
+        "key list filters out non-Key items: {labels:?}"
+    );
+    let wraith = labels
+        .iter()
+        .position(|label| label == "Wraith Key")
+        .expect("Wraith Key row");
+    assert_eq!(
+        values[wraith],
+        Some(4),
+        "Wraith Key stores its spec1 key number"
+    );
+    assert_eq!(h.ui()[check].caption(), "", "door checkbox caption");
+    assert!(!h.ui()[check].is_checked(), "new warp is not a door");
+    assert_eq!(h.ui()[combo].text(), "(none)");
+    assert_eq!(h.ui()[pick_button].caption(), "Pick on map\u{2026}");
+
+    // Toggling the checkbox encodes a keyless door (1); choosing a key
+    // encodes its key number (>= 2).
+    h.click_widget(check);
+    let _ = h.render();
+    {
+        let stamp = map_doc_at(&h, &doc).edit.stamp(&warp_key).expect("stamp");
+        assert_eq!(
+            stamp.selected_record().and_then(|r| r.get("door")),
+            Some(&Value::Int(1))
+        );
+    }
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampDoorKey {
+            layer: warp_key.clone(),
+            path: "door".to_owned(),
+            key: Some(4),
+        },
+    );
+    {
+        let (combo, check) = {
+            let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+            (
+                palette_ui
+                    .stamp_combos
+                    .get("door")
+                    .copied()
+                    .expect("door combo"),
+                palette_ui
+                    .stamp_checks
+                    .get("door")
+                    .copied()
+                    .expect("door check"),
+            )
+        };
+        assert_eq!(h.ui()[combo].text(), "Wraith Key");
+        assert!(h.ui()[check].is_checked());
+        let stamp = map_doc_at(&h, &doc).edit.stamp(&warp_key).expect("stamp");
+        assert_eq!(
+            stamp.selected_record().and_then(|r| r.get("door")),
+            Some(&Value::Int(4))
+        );
+    }
+
+    // Coordinate picker: opening it from the warp form, then clicking a tile
+    // fills the destination map, X and Y in one edit.
+    let pick_button = {
+        let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+        palette_ui.stamp_coord_pick.expect("coord button")
+    };
+    h.click_widget(pick_button);
+    let _ = h.render();
+    assert!(
+        h.app().coord_picker.is_some(),
+        "warp coordinate picker opens"
+    );
+    let (picked_map, picked_tile, click_point) = {
+        let picker = h.app().coord_picker.as_ref().expect("picker open");
+        let picked_map = picker.map_key.clone();
+        let tile = picker.map_view.center;
+        let rect = h
+            .widget_rect(picker.map_view.viewport)
+            .expect("picker viewport");
+        let (sx, sy) = picker.map_view.tile_screen_point(tile);
+        (picked_map, tile, Point::new(rect.x + sx, rect.y + sy))
+    };
+    h.click(click_point);
+    let _ = h.render();
+    assert!(h.app().coord_picker.is_none(), "click closes the picker");
+    {
+        let stamp = map_doc_at(&h, &doc).edit.stamp(&warp_key).expect("stamp");
+        let record = stamp.selected_record().expect("warp record");
+        assert_eq!(
+            crate::map_edit::record_value_path(record, "to.map"),
+            Some(&Value::Ref(RefValue::Key(picked_map.clone()))),
+            "picked destination map"
+        );
+        assert_eq!(
+            crate::map_edit::record_value_path(record, "to.x"),
+            Some(&Value::Int(i64::from(picked_tile.0)))
+        );
+        assert_eq!(
+            crate::map_edit::record_value_path(record, "to.y"),
+            Some(&Value::Int(i64::from(picked_tile.1)))
+        );
+    }
+    // Restore a readable destination and keyed door for the warp screenshot.
+    let destination = project
+        .map_documents
+        .iter()
+        .filter(|(key, _)| **key != map_key)
+        .map(|(key, map)| (key, map_model::map_display_name(key, map, &schema)))
+        .filter(|(_, name)| !name.trim().is_empty() && !name.starts_with("Unnamed"))
+        .min_by_key(|(_, name)| name.len())
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| map_key.clone());
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(destination),
+            x: 12,
+            y: 8,
+        },
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-mapdata-warp-form.png");
+
+    // ---- Chest form: Key dropdown + ×50 s unit ----
+    let item_layer = entity_layer_by_role(&schema, "item_spawn")
+        .expect("item spawn layer")
+        .key
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Entity(item_layer.clone()));
+    let key_labels = {
+        let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+        palette_ui
+            .stamp_lookup_labels
+            .get("key")
+            .cloned()
+            .expect("chest key labels")
+    };
+    assert_eq!(key_labels[0], "(none)");
+    for name in ["Normal Key", "Silver Key", "Crystal Key", "Wraith Key"] {
+        assert!(
+            key_labels.iter().any(|label| label == name),
+            "chest key list has {name}"
+        );
+    }
+    let item_schema = schema.entity_layer(&item_layer).expect("layer");
+    let key_field = item_schema
+        .fields
+        .iter()
+        .find(|field| field.name == "key")
+        .expect("chest key field");
+    assert_eq!(key_field.hints.label.as_deref(), Some("Key"));
+    let time_field = item_schema
+        .fields
+        .iter()
+        .find(|field| field.name == "time")
+        .expect("chest time field");
+    assert_eq!(time_field.hints.unit.as_deref(), Some("× 50 s"));
+    let gold_key = Key::new("gold").expect("gold key");
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: item_layer.clone(),
+            path: "item".to_owned(),
+            value: RefValue::Key(gold_key),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampLookup {
+            layer: item_layer.clone(),
+            path: "key".to_owned(),
+            value: Some(1),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: item_layer.clone(),
+            path: "time".to_owned(),
+            value: 10,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: item_layer.clone(),
+            path: "amount".to_owned(),
+            value: 1,
+        },
+    );
+    let _ = h.render();
+    {
+        let time_spin = {
+            let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+            palette_ui
+                .stamp_ints
+                .get("time")
+                .copied()
+                .expect("time spin")
+        };
+        assert_eq!(
+            h.ui()[time_spin].get_value(),
+            10,
+            "time spin shows edited value"
+        );
+    }
+    let labels = page_label_texts(&mut h);
+    assert!(
+        labels.iter().any(|label| label == "Key:"),
+        "chest form Key label: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label.contains("50 s")),
+        "chest form shows the 50-second tick unit: {labels:?}"
+    );
+    {
+        let combo = {
+            let palette_ui = h.app().palette_dock.as_ref().expect("palette");
+            palette_ui
+                .stamp_combos
+                .get("key")
+                .copied()
+                .expect("key combo")
+        };
+        assert_eq!(h.ui()[combo].text(), "Normal Key");
+    }
+    save_app_screenshot(&mut h, "fb-mapdata-chest-form.png");
+}
+
+#[test]
+fn fb_mapdata_static_npc_direction_render_and_screenshot() {
+    let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("fb-mapdata-static")
+    else {
+        eprintln!("skipping fb map data static NPC test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map = project.map_documents.get(&map_key).expect("map").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let item_layer = entity_layer_by_role(&schema, "item_spawn").cloned();
+    let records = entity_layer_records(&map, &npc_layer.key);
+    let item_records = item_layer
+        .as_ref()
+        .map(|layer| entity_layer_records(&map, &layer.key))
+        .unwrap_or(&[]);
+
+    // Find a real static spawn (spawn type 7, direction in the time field)
+    // with a non-Down direction so the sprite differs from the old default.
+    let mut chosen = None;
+    for (index, record) in records.iter().enumerate() {
+        let Some(direction) = map_model::entity_direction(&npc_layer, record) else {
+            continue;
+        };
+        let Some(tile) = entity_coord(&npc_layer.fields, record) else {
+            continue;
+        };
+        if direction == 0 {
+            continue;
+        }
+        let Some(reference) = entity_first_ref(&npc_layer, record) else {
+            continue;
+        };
+        let Some(graphic) =
+            map_doc::npc_graphic_from_ref(&project, &reference.table, reference.value)
+        else {
+            continue;
+        };
+        let position = records
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| entity_coord(&npc_layer.fields, other) == Some(tile))
+            .position(|(other_index, _)| other_index == index)
+            .unwrap_or(0);
+        let spawn_count = records
+            .iter()
+            .filter(|other| entity_coord(&npc_layer.fields, other) == Some(tile))
+            .count();
+        let item_count = item_records
+            .iter()
+            .filter(|other| entity_coord(&item_layer.as_ref().unwrap().fields, other) == Some(tile))
+            .count();
+        chosen = Some((
+            index,
+            record,
+            tile,
+            direction,
+            graphic,
+            position,
+            spawn_count + item_count,
+        ));
+        break;
+    }
+    let Some((index, record, tile, direction, graphic, position, total)) = chosen else {
+        eprintln!("skipping static NPC direction check: no non-Down static spawn in test data");
+        return;
+    };
+    let _ = index;
+    let expected_direction = Direction::from_u8(direction).expect("direction 0..3");
+    let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
+    let offset = eostudio_render::map::stack_offset(position, total);
+    let anchor = {
+        let (x, y) = eostudio_render::map::tile_to_view((0, 0), tile);
+        (x + offset.0, y + offset.1)
+    };
+    let expected = eostudio_render::npc_sprites(
+        graphic,
+        expected_direction,
+        eostudio_render::NpcAction::Stand,
+        0,
+        anchor,
+        None,
+        &source,
+    );
+    let down = eostudio_render::npc_sprites(
+        graphic,
+        Direction::Down,
+        eostudio_render::NpcAction::Stand,
+        0,
+        anchor,
+        None,
+        &source,
+    );
+    assert_ne!(
+        expected.first().map(|sprite| (sprite.src, sprite.flip_x)),
+        down.first().map(|sprite| (sprite.src, sprite.flip_x)),
+        "test picks a direction whose sprite differs from Down"
+    );
+
+    h.send(Msg::Map(MapMsg::ToggleAnimate {
+        doc: doc.clone(),
+        animate: false,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    let _ = h.render();
+    let viewport = map_doc_at(&h, &doc).viewport;
+    let scene = h.ui()[viewport].renderer().scene();
+    assert!(
+        expected
+            .iter()
+            .all(|want| scene.sprites.iter().any(|sprite| {
+                sprite.src == want.src
+                    && sprite.dst == want.dst
+                    && sprite.flip_x == want.flip_x
+                    && sprite.blend == want.blend
+            })),
+        "static NPC at {tile:?} faces {expected_direction:?}; expected sprite {expected:?}"
+    );
+    assert!(
+        !down.iter().any(|wrong| scene.sprites.iter().any(|sprite| {
+            sprite.src == wrong.src && sprite.dst == wrong.dst && sprite.flip_x == wrong.flip_x
+        })),
+        "static NPC is not drawn facing Down"
+    );
+
+    // Preview uses the same facing direction.
+    send_layer(&mut h, &doc, LayerId::Entity(npc_layer.key.clone()));
+    let reference = entity_first_ref(&npc_layer, record).expect("npc ref");
+    let npc_key = match reference.value {
+        RefValue::Key(key) => key.clone(),
+        _ => panic!("npc reference key"),
+    };
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: "npc".to_owned(),
+            value: RefValue::Key(npc_key),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampEnum {
+            layer: npc_layer.key.clone(),
+            path: "spawn_type".to_owned(),
+            variant: "static".to_owned(),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: npc_layer.key.clone(),
+            path: "time".to_owned(),
+            value: i64::from(direction),
+        },
+    );
+    let preview_tile = (3, 3);
+    let preview = {
+        let state = map_doc_at(&h, &doc);
+        crate::map_edit::preview::build_preview(
+            &project,
+            &map,
+            &schema,
+            &state.edit,
+            Some(preview_tile),
+            true,
+            false,
+        )
+        .expect("preview")
+    };
+    assert!(
+        preview.entities.iter().any(|entity| {
+            entity.kind == eostudio_render::map::PreviewEntityKind::Npc
+                && entity.tile == preview_tile
+                && entity.direction == expected_direction
+        }),
+        "preview NPC faces {expected_direction:?}: {:?}",
+        preview.entities
+    );
+
+    // Screenshot the real town map centred between two static border guards
+    // facing Left.
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc.clone(),
+        zoom: 100,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some((85, 47)),
+    }));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-mapdata-static-npc-directions.png");
+}
+
+#[test]
+fn fb_mapdata_sign_text_form_list_and_screenshot() {
+    let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("fb-mapdata-sign")
+    else {
+        eprintln!("skipping fb map data sign test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map = project.map_documents.get(&map_key).expect("map").clone();
+    let sign_layer = entity_layer_by_role(&schema, "sign")
+        .expect("sign layer")
+        .clone();
+    let records = entity_layer_records(&map, &sign_layer.key);
+    let (tile, record, expected_title, expected_message) = records
+        .iter()
+        .find_map(|record| {
+            let tile = entity_coord(&sign_layer.fields, record)?;
+            let text = map_model::sign_text(record);
+            if text.raw.is_some() || text.title.is_empty() || text.message.is_empty() {
+                return None;
+            }
+            Some((tile, record, text.title, text.message))
+        })
+        .expect("a readable real sign");
+    assert!(
+        !expected_title.contains('\u{fffd}') && !expected_message.contains('\u{fffd}'),
+        "decoded sign text is readable: {expected_title:?} / {expected_message:?}"
+    );
+
+    // Entity List shows both title and message from the decoded record.
+    let rows = crate::map_edit::entity_list::collect_entities(&project, &map, &schema);
+    let sign_row = rows
+        .iter()
+        .find(|row| {
+            row.layer_key == sign_layer.key
+                && row.coord == Some(tile)
+                && row.description.contains(&expected_title)
+                && row.description.contains(&expected_message)
+        })
+        .unwrap_or_else(|| panic!("Entity List has sign title and message at {tile:?}"));
+    assert!(
+        sign_row.description.starts_with("Sign: "),
+        "{}",
+        sign_row.description
+    );
+
+    // Copying the real sign into the form shows its title and message fields.
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::CopyLayer {
+            tile,
+            layer: LayerId::Entity(sign_layer.key.clone()),
+        },
+    );
+    let _ = h.render();
+    let edits = page_edit_texts(&mut h);
+    let memos = page_memo_texts(&mut h);
+    assert!(
+        edits.iter().any(|text| text == &expected_title),
+        "sign form Title edit: {edits:?}"
+    );
+    assert!(
+        memos.iter().any(|text| text == &expected_message),
+        "sign form Message memo: {memos:?}"
+    );
+    let labels = page_label_texts(&mut h);
+    assert!(labels.iter().any(|label| label == "Title:"));
+    assert!(labels.iter().any(|label| label == "Message:"));
+    save_app_screenshot(&mut h, "fb-mapdata-sign-form.png");
+
+    // Editing keeps the title/message split intact.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampSignTitle {
+            layer: sign_layer.key.clone(),
+            text: "Harbor".to_owned(),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampSignMessage {
+            layer: sign_layer.key.clone(),
+            text: "Welcome to the harbor".to_owned(),
+        },
+    );
+    {
+        let stamp = map_doc_at(&h, &doc)
+            .edit
+            .stamp(&sign_layer.key)
+            .expect("sign stamp");
+        let text = map_model::sign_text(stamp.selected_record().expect("sign record"));
+        assert_eq!(text.title, "Harbor");
+        assert_eq!(text.message, "Welcome to the harbor");
+    }
+    let _ = record;
+}

@@ -750,6 +750,7 @@ impl Field {
             reference: self.reference.clone(),
             widget: self.hints.widget.clone(),
             labels: self.hints.labels.clone(),
+            lookup: self.hints.lookup.clone(),
             roles: self.roles_for(record).to_vec(),
             min: base_min,
             max: base_max,
@@ -774,6 +775,9 @@ impl Field {
         }
         if !case.labels.is_empty() {
             presentation.labels = case.labels.clone();
+        }
+        if let Some(lookup) = &case.lookup {
+            presentation.lookup = Some(lookup.clone());
         }
         if let Some(min) = case.min {
             presentation.min = Some(min);
@@ -907,6 +911,9 @@ pub enum Role {
     MapHeight,
     /// Map header struct field holding the music track and control.
     MapMusic,
+    /// Facing direction value (0 Down, 1 Left, 2 Up, 3 Right). Used on the
+    /// per-case time field of static NPC spawns.
+    Direction,
 }
 
 /// The six Endless Online character stats.
@@ -993,6 +1000,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "map_width",
     "map_height",
     "map_music",
+    "direction",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -1045,6 +1053,7 @@ impl Role {
             "map_width" => Some(Self::MapWidth),
             "map_height" => Some(Self::MapHeight),
             "map_music" => Some(Self::MapMusic),
+            "direction" => Some(Self::Direction),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -1118,6 +1127,7 @@ impl fmt::Display for Role {
             Self::MapWidth => f.write_str("map_width"),
             Self::MapHeight => f.write_str("map_height"),
             Self::MapMusic => f.write_str("map_music"),
+            Self::Direction => f.write_str("direction"),
         }
     }
 }
@@ -1161,6 +1171,37 @@ pub struct Condition {
 }
 
 impl Condition {
+    /// Whether `record` matches this condition using `schema` (the target
+    /// table's schema). Used by lookup filters, where the condition's field
+    /// lives in another schema. Flag conditions test the field's enum flag;
+    /// value conditions behave like [`Self::matches`].
+    pub fn matches_in_schema(&self, schema: &Schema, record: &Record) -> bool {
+        let Some(value) = record.get(&self.field) else {
+            return false;
+        };
+        let Some(flag) = &self.flag else {
+            return self.matches(value);
+        };
+        let Some(field) = schema.fields.iter().find(|field| field.name == self.field) else {
+            return false;
+        };
+        let FieldType::Enum { name } = &field.ty else {
+            return false;
+        };
+        let Some(definition) = schema.enum_def(name) else {
+            return false;
+        };
+        let variant = match value {
+            Value::Enum(label) => label.clone(),
+            Value::Int(number) => match definition.variant(*number) {
+                Some(variant) => variant.to_owned(),
+                None => return false,
+            },
+            _ => return false,
+        };
+        definition.has_flag(&variant, flag)
+    }
+
     /// Whether `record_value` matches any of this condition's accepted values.
     ///
     /// Enum labels match [`Value::Enum`] (or strings); integers match
@@ -1175,6 +1216,20 @@ impl Condition {
                 _ => false,
             })
     }
+}
+
+/// A schema-driven choice list drawn from another table's records.
+///
+/// `table` names the source table; `value_field` optionally names the record
+/// field whose stored value is written to this field (for key items the key
+/// number is the item's `spec1`, not its id). `filter` restricts the records
+/// by a condition on the target table's fields, e.g. `type` has the enum flag
+/// `key`. Used by map key/door fields and other filtered pickers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldLookup {
+    pub table: String,
+    pub value_field: Option<String>,
+    pub filter: Option<Condition>,
 }
 
 /// A conditional override of a field's editor presentation.
@@ -1194,6 +1249,8 @@ pub struct FieldCase {
     pub widget: Option<String>,
     /// Choice labels override; empty means inherit the field's labels.
     pub labels: Vec<String>,
+    /// Filtered lookup override (`lookup = { ... }`).
+    pub lookup: Option<FieldLookup>,
     /// Role override; `None` inherits the field's base roles.
     pub roles: Option<Vec<Role>>,
     /// Optional lower bound override for validation and presentation of an
@@ -1238,6 +1295,8 @@ pub struct EditorHints {
     pub widget: Option<String>,
     /// Labels for an int field with `widget = "choice"`; label index equals value.
     pub labels: Vec<String>,
+    /// Optional table/value lookup for a filtered choice list.
+    pub lookup: Option<FieldLookup>,
     /// Optional shorter caption for a table column (falls back to `label`).
     pub short_label: Option<String>,
     /// Struct fields shown as the table columns of a `widget = "master_detail"`
@@ -1262,6 +1321,8 @@ pub struct FieldPresentation {
     pub reference: Option<FieldRef>,
     pub widget: Option<String>,
     pub labels: Vec<String>,
+    /// Table/attribute choice lookup (filtered record values) when set.
+    pub lookup: Option<FieldLookup>,
     /// Roles in effect for the record (case roles override base roles).
     pub roles: Vec<Role>,
     /// Resolved inclusive lower integer bound for this record, if the field is
