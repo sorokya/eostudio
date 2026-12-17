@@ -505,6 +505,10 @@ impl Field {
     /// hints, with the first matching `[[fields.cases]]` overriding label,
     /// help, unit, reference, widget, labels and roles.
     pub fn presentation_for(&self, record: &Record) -> FieldPresentation {
+        let (base_min, base_max) = match &self.ty {
+            FieldType::Int { min, max } => (Some(*min), Some(*max)),
+            _ => (None, None),
+        };
         let mut presentation = FieldPresentation {
             label: self.hints.label.clone(),
             help: self.hints.help.clone(),
@@ -513,6 +517,8 @@ impl Field {
             widget: self.hints.widget.clone(),
             labels: self.hints.labels.clone(),
             roles: self.roles_for(record).to_vec(),
+            min: base_min,
+            max: base_max,
         };
         let Some(case) = self.matching_case(record) else {
             return presentation;
@@ -534,6 +540,12 @@ impl Field {
         }
         if !case.labels.is_empty() {
             presentation.labels = case.labels.clone();
+        }
+        if let Some(min) = case.min {
+            presentation.min = Some(min);
+        }
+        if let Some(max) = case.max {
+            presentation.max = Some(max);
         }
         presentation
     }
@@ -835,6 +847,16 @@ pub struct FieldCase {
     pub labels: Vec<String>,
     /// Role override; `None` inherits the field's base roles.
     pub roles: Option<Vec<Role>>,
+    /// Optional lower bound override for validation and presentation of an
+    /// `int` field. Never changes the encoding; must lie inside the encoding
+    /// capacity (checked by [`Schema::parse`]).
+    pub min: Option<i64>,
+    /// Optional upper bound override for validation and presentation of an
+    /// `int` field. Never changes the encoding; must lie inside the encoding
+    /// capacity (checked by [`Schema::parse`]).
+    pub max: Option<i64>,
+    /// Byte range of this case table in the source document, when parsed.
+    pub span: Option<Range<usize>>,
 }
 
 /// A reference from a field to another table.
@@ -893,6 +915,19 @@ pub struct FieldPresentation {
     pub labels: Vec<String>,
     /// Roles in effect for the record (case roles override base roles).
     pub roles: Vec<Role>,
+    /// Resolved inclusive lower integer bound for this record, if the field is
+    /// an `int` field (a matching case's `min` overrides the field's).
+    pub min: Option<i64>,
+    /// Resolved inclusive upper integer bound for this record, if the field is
+    /// an `int` field (a matching case's `max` overrides the field's).
+    pub max: Option<i64>,
+}
+
+impl FieldPresentation {
+    /// The resolved inclusive integer bounds, when the field is an `int`.
+    pub fn int_bounds(&self) -> Option<(i64, i64)> {
+        self.min.zip(self.max)
+    }
 }
 
 /// Section-level hints for one `group` name, from `[groups.<Name>]`.

@@ -18,6 +18,14 @@ known_tables)`, which returns every error with the file name, TOML line and
 column (when available from a span) and a field/layout path. Parsed fields and
 layout items retain their source byte range in `span`.
 
+Schema change commands (`eostudio_core::schema_edit::SchemaCommand`) mutate a
+candidate schema, serialize it with the canonical writer, and re-parse it so
+validation errors carry the same file/line positions. The canonical writer is
+deterministic and drops TOML `#` comments; editing a project's schema file
+therefore rewrites it canonically without comments (the citation comments in
+the built-in presets and their `presets/legacy/` snapshots are the reference
+copy).
+
 ## File structure
 
 A schema file is TOML with these top-level keys:
@@ -196,11 +204,15 @@ applies = { field = "type", values = ["Passive", "Aggressive"] }
   keeps its value. A section whose fields are all disabled collapses to one
   line, `Not used by <type label> records`. A tab whose fields are all
   disabled is disabled, with that text in its tooltip.
-- Cases change only presentation: `label`, `help`, `unit`, `ref`, `widget`,
-  `labels` and `role`/`roles` set on the matching case replace the field's
-  values; anything not set is inherited. Cases never change the stored value
-  or its encoding. When a case sets `widget = "choice"`, the choice widget is
-  used instead of any reference picker.
+- Cases change only presentation and validation: `label`, `help`, `unit`,
+  `ref`, `widget`, `labels`, `role`/`roles`, and for an `int` field `min`/`max`
+  set on the matching case replace the field's values; anything not set is
+  inherited. Cases never change the stored value or its encoding. Case
+  `min`/`max` must lie within the field's encoding capacity and resolve to a
+  non-empty range (`invalid_case_bounds` otherwise); `FieldPresentation`
+  exposes the resolved `min`/`max` (`int_bounds()`) and validation uses them
+  for `value-out-of-range`. When a case sets `widget = "choice"`, the choice
+  widget is used instead of any reference picker.
 - `role = "coord_map"` sets one role (the `role` spelling) or
   `roles = ["coord_map", "ref"]` sets several (the `roles` spelling) as the
   resolved roles for a matching case. Both spellings are accepted; canonical
@@ -465,9 +477,10 @@ values as `level-above-cap`.
   (`length_undefined`), referenced before definition
   (`length_used_before_definition`), two consumers (`length_ref_used_twice`),
   and duplicate names (`duplicate_length`);
-- invalid defaults (`invalid_default`) and malformed layout constructs
-  (`invalid_layout`, `unknown_encoding`, `unknown_prefix`,
-  `unknown_header_role`);
+- invalid defaults (`invalid_default`), invalid per-case bounds
+  (`invalid_case_bounds`: not an int field, empty range, or outside the
+  encoding capacity) and malformed layout constructs (`invalid_layout`,
+  `unknown_encoding`, `unknown_prefix`, `unknown_header_role`);
 - TOML syntax/type errors (`toml`), located using `toml::de::Error::span`.
 
 ## Complete worked example: `shops`
@@ -738,12 +751,13 @@ Every preset help string explains in-game behaviour only; source citations
 live in TOML `#` comments above the field or section. `[groups.<Name>]`
 supplies section help (for example the class Stats bonus points, item
 Requirements, NPC combat, and spell Targeting sections). Unmodified schema
-copies from earlier milestones (`presets/legacy/<version>/m49j/`,
+copies from earlier milestones (`presets/legacy/<version>/m5/`,
+`presets/legacy/<version>/m49j/`,
 `presets/legacy/<version>/m49e/`, `presets/legacy/<version>/m48/`,
 `presets/legacy/<version>/m47/` and the older m46/pre-m46 snapshots) are
 upgraded to the current preset source on load by
-`presets::upgrade_unmodified_schema`; a core test checks every m47, m48, m49e
-and m49j snapshot. Both presets mark the tooltip fields with `tooltip = true`
+`presets::upgrade_unmodified_schema`; a core test checks every m47, m48, m49e,
+m49j and m5 snapshot. Both presets mark the tooltip fields with `tooltip = true`
 and carry the coordinate roles (`items` Teleport `spec1`/`spec2`/`spec3` via
 cases; `inns` spawn, sleep and alternate spawn triples on the base fields).
 `Schema::to_toml()` writes a schema back as canonical, deterministic TOML
@@ -764,7 +778,8 @@ presets and the worked example round-trip through it.
   and `previews = ["inventory", "ground", "equipment"]`, and Armor adds
   `gender_field = "spec2"`. `spec1`, `spec2` and `spec3` apply only to the
   types that use them, and their cases present the type-specific meaning:
-  Teleport (`spec1` Map ref maps, `spec2` X, `spec3` Y), wearables (`spec1`
+  Teleport (`spec1` Map ref maps, `spec2` X, `spec3` Y with case bounds
+  0..=249), wearables (`spec1`
   doll graphic), Armor (`spec2` Gender choice Female/Male in source order
   0/1), ExpReward (`spec1` Experience), EffectPotion (`spec1` Effect), HairDye
   (`spec1` Hair colour), Alcohol (`spec1` Drunk time), Key (`spec1` Key
@@ -792,10 +807,11 @@ presets and the worked example round-trip through it.
   validation. The attached `drops` section applies through the same
   `flag = "combat"` condition on the owning NPC's `type`; `talk` applies to all
   NPC types.
-- **Encoding bounds:** every integer field's `min`/`max` and every string's
-  `max_length` equals its smallest layout encoding capacity; the core test
-  `preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities`
-  enforces this for both presets.
+- **Encoding bounds:** every integer field's base `min`/`max` and every
+  string's `max_length` equals its smallest layout encoding capacity; the core
+  test `preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities`
+  enforces this for both presets. The items `spec2`/`spec3` fields keep the char capacity 0..=252 on the base field and narrow the Teleport
+  case to 0..=249 (the 250x250 tile range).
 
 ### Vanilla layouts: byte-identical between presets
 

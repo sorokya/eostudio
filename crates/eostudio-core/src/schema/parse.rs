@@ -150,6 +150,10 @@ impl<'de> Deserialize<'de> for RawConditionValue {
 struct RawFieldCase {
     when: Spanned<RawCondition>,
     #[serde(default)]
+    min: Option<Spanned<i64>>,
+    #[serde(default)]
+    max: Option<Spanned<i64>>,
+    #[serde(default)]
     label: Option<Spanned<String>>,
     #[serde(default)]
     help: Option<Spanned<String>>,
@@ -846,7 +850,7 @@ impl<'a> Validator<'a> {
             layouts.insert(format.clone(), layout);
         }
 
-        Schema {
+        let schema = Schema {
             table: raw.table.into_inner(),
             description: raw.description.map(|value| value.into_inner()),
             attach_to,
@@ -855,7 +859,82 @@ impl<'a> Validator<'a> {
             groups,
             layouts,
             warnings: std::mem::take(&mut self.warnings),
+        };
+        self.validate_case_bounds(&schema);
+        schema
+    }
+
+    /// Checks `[[fields.cases]]` numeric bounds against the field's encoding
+    /// capacity and each other (the case bounds never change the encoding).
+    fn validate_case_bounds(&mut self, schema: &Schema) {
+        fn check_fields(
+            validator: &mut Validator<'_>,
+            schema: &Schema,
+            fields: &[Field],
+            prefix: &str,
+        ) {
+            for field in fields {
+                let record_path = if prefix.is_empty() {
+                    field.name.clone()
+                } else {
+                    format!("{prefix}.{}", field.name)
+                };
+                for (index, case) in field.hints.cases.iter().enumerate() {
+                    if case.min.is_none() && case.max.is_none() {
+                        continue;
+                    }
+                    let FieldType::Int { min, max } = &field.ty else {
+                        // Non-int fields are reported where the type is known.
+                        continue;
+                    };
+                    let capacity = schema.int_storage_capacity(&record_path);
+                    let resolved_min = case.min.unwrap_or(*min);
+                    let resolved_max = case.max.unwrap_or(*max);
+                    let error_path = format!("fields.{}.cases[{index}]", field.name);
+                    let span = case.span.clone().unwrap_or(0..0);
+                    if resolved_min > resolved_max {
+                        validator.error(
+                            span,
+                            error_path,
+                            SchemaErrorKind::InvalidCaseBounds {
+                                field: field.name.clone(),
+                                message: format!(
+                                    "resolved bounds {resolved_min}..={resolved_max} are empty"
+                                ),
+                            },
+                        );
+                        continue;
+                    }
+                    if let Some((cap_min, cap_max)) = capacity
+                        && (resolved_min < cap_min || resolved_max > cap_max)
+                    {
+                        validator.error(
+                            span,
+                            error_path,
+                            SchemaErrorKind::InvalidCaseBounds {
+                                field: field.name.clone(),
+                                message: format!(
+                                    "bounds {resolved_min}..={resolved_max} lie outside the encoding capacity {cap_min}..={cap_max}"
+                                ),
+                            },
+                        );
+                    }
+                }
+                let child_prefix = record_path;
+                match &field.ty {
+                    FieldType::Struct(subfields) => {
+                        check_fields(validator, schema, subfields, &child_prefix);
+                    }
+                    FieldType::List { item, .. } => {
+                        if let FieldType::Struct(subfields) = item.as_ref() {
+                            check_fields(validator, schema, subfields, &child_prefix);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
+        check_fields(self, schema, &schema.fields, "");
     }
 
     fn convert_enum_attr(
@@ -1124,6 +1203,58 @@ impl<'a> Validator<'a> {
                         ),
                     }
                 }
+                let case_span = raw_case.when.span();
+                let case_min = raw_case.min.as_ref().map(|value| *value.get_ref());
+                let case_max = raw_case.max.as_ref().map(|value| *value.get_ref());
+                let is_int = matches!(
+                    fields.get(index).map(|field| &field.ty),
+                    Some(FieldType::Int { .. })
+                );
+                if !is_int {
+                    if raw_case.min.is_some() {
+                        self.error(
+                            raw_case
+                                .min
+                                .as_ref()
+                                .map(Spanned::span)
+                                .unwrap_or(case_span.clone()),
+                            format!("{case_path}.min"),
+                            SchemaErrorKind::InvalidCaseBounds {
+                                field: field_name.clone(),
+                                message: "min/max are only valid on an int field".to_owned(),
+                            },
+                        );
+                    }
+                    if raw_case.max.is_some() {
+                        self.error(
+                            raw_case
+                                .max
+                                .as_ref()
+                                .map(Spanned::span)
+                                .unwrap_or(case_span.clone()),
+                            format!("{case_path}.max"),
+                            SchemaErrorKind::InvalidCaseBounds {
+                                field: field_name.clone(),
+                                message: "min/max are only valid on an int field".to_owned(),
+                            },
+                        );
+                    }
+                } else if let (Some(min), Some(max)) = (case_min, case_max)
+                    && min > max
+                {
+                    self.error(
+                        raw_case
+                            .max
+                            .as_ref()
+                            .map(Spanned::span)
+                            .unwrap_or(case_span.clone()),
+                        format!("{case_path}.max"),
+                        SchemaErrorKind::InvalidCaseBounds {
+                            field: field_name.clone(),
+                            message: format!("min {min} is greater than max {max}"),
+                        },
+                    );
+                }
                 cases.push(FieldCase {
                     when,
                     label: raw_case.label.as_ref().map(|value| value.get_ref().clone()),
@@ -1140,6 +1271,9 @@ impl<'a> Validator<'a> {
                         .map(|value| value.get_ref().clone())
                         .collect(),
                     roles: has_case_roles.then_some(case_roles),
+                    min: case_min,
+                    max: case_max,
+                    span: Some(case_span),
                 });
             }
             if let Some(field) = fields.get_mut(index) {

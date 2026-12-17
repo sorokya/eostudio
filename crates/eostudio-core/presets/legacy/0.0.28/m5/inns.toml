@@ -1,0 +1,380 @@
+# Inn records, preset 0.0.28.
+# Vanilla layout: din001.eid, eolib eo-protocol/xml/pub/server/protocol.xml:26-79
+# and eo-verity server/src/game/Innvalues.cpp:22-86.
+# Deep layout: serv_inns.epf branch of reoserv src/utils/load_inn_file.rs:95-157.
+table = "inns"
+description = "Inns: respawn and sleep points, citizenship questions and answers."
+
+[groups.Spawn]
+help = "Where citizens of this inn respawn after death, on login rescue and when using a home teleport scroll."
+
+[groups.Sleep]
+help = "Where the player wakes after sleeping at the inn and the stored sleep cost."
+
+[groups."Alternate spawn"]
+help = "Spawn point used instead of the normal spawn once a character reaches the threshold level."
+
+[groups.Questions]
+help = "Questions the player must answer to become a citizen of this inn. All three answers must match."
+
+[[fields]]
+name = "behavior_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["behavior_id", "id"]
+label = "Behaviour id"
+group = "General"
+help = "Inn number matched by an Inn NPC's behaviour value; inns are looked up by their 1-based position, so keep inn numbers starting at 1. The first inn is the default home."
+order = 1
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 252
+default = ""
+roles = ["name"]
+label = "Name"
+group = "General"
+tab = "Header"
+help = "Inn name shown in the inn window and used as the character's home name."
+order = 2
+
+[[fields]]
+name = "sleep_cost"
+type = "int"
+min = 0
+max = 16194276
+default = 0
+label = "Sleep cost"
+unit = "gold"
+group = "Sleep"
+tab = "General"
+help = "Sleep cost stored by some game versions only; the standard game reads and ignores it and other versions do not have it. Leave 0; the value is lost when exporting for a version without it."
+order = 7
+tooltip = true
+
+[[fields]]
+name = "spawn_map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref", "coord_map:spawn"]
+ref = "maps"
+label = "Spawn map"
+group = "Spawn"
+tab = "General"
+help = "Map where citizens of this inn respawn after death, on login rescue and when using a home teleport scroll. If the inn is missing, the game falls back to its rescue settings."
+order = 4
+tooltip = true
+
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
+[[fields]]
+name = "spawn_x"
+type = "int"
+min = 0
+max = 249
+default = 0
+roles = ["coord_x:spawn"]
+label = "Spawn X"
+group = "Spawn"
+tab = "General"
+help = "X tile of the inn spawn point on the spawn map."
+order = 5
+
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
+[[fields]]
+name = "spawn_y"
+type = "int"
+min = 0
+max = 249
+default = 0
+roles = ["coord_y:spawn"]
+label = "Spawn Y"
+group = "Spawn"
+tab = "General"
+help = "Y tile of the inn spawn point on the spawn map."
+order = 6
+
+[[fields]]
+name = "sleep_map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref", "coord_map:sleep"]
+ref = "maps"
+label = "Sleep map"
+group = "Sleep"
+tab = "General"
+help = "Map the player is sent to after sleeping at the inn; 0 or a missing map prevents sleeping."
+order = 7
+tooltip = true
+
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
+[[fields]]
+name = "sleep_x"
+type = "int"
+min = 0
+max = 249
+default = 0
+roles = ["coord_x:sleep"]
+label = "Sleep X"
+group = "Sleep"
+tab = "General"
+help = "X tile where the player arrives after sleeping at the inn."
+order = 8
+
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
+[[fields]]
+name = "sleep_y"
+type = "int"
+min = 0
+max = 249
+default = 0
+roles = ["coord_y:sleep"]
+label = "Sleep Y"
+group = "Sleep"
+tab = "General"
+help = "Y tile where the player arrives after sleeping at the inn."
+order = 9
+
+[[fields]]
+name = "alternate_spawn_level"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Alternate spawn level"
+unit = "level"
+group = "Alternate spawn"
+tab = "General"
+help = "Character level from which the alternate spawn point replaces the normal spawn; 0 disables the alternate spawn. Typical 0 or 10-50."
+order = 10
+tooltip = true
+
+[[fields]]
+name = "alternate_spawn_map"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref", "coord_map:alternate_spawn"]
+ref = "maps"
+label = "Alternate spawn map"
+group = "Alternate spawn"
+tab = "General"
+help = "Map of the alternate spawn point used from the alternate spawn level onward."
+order = 11
+tooltip = true
+
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
+[[fields]]
+name = "alternate_spawn_x"
+type = "int"
+min = 0
+max = 249
+default = 0
+roles = ["coord_x:alternate_spawn"]
+label = "Alternate spawn X"
+group = "Alternate spawn"
+tab = "General"
+help = "X tile of the alternate spawn point on its map."
+order = 12
+
+# Map coordinates fit the client's 250x250 tile arrays (0..=249):
+# client/game-0.3.29k/Mapprotection.h:54-70, Mapprotection.cpp:184-188, 1298-1300.
+[[fields]]
+name = "alternate_spawn_y"
+type = "int"
+min = 0
+max = 249
+default = 0
+roles = ["coord_y:alternate_spawn"]
+label = "Alternate spawn Y"
+group = "Alternate spawn"
+tab = "General"
+help = "Y tile of the alternate spawn point on its map."
+order = 13
+
+# eo-verity server/src/game/Innvalues.cpp:142-163; Packets.cpp:3954-3984;
+# client/game-0.3.29k/Packetproces.cpp:2850-2858, Ctrl_inn.cpp:130-141.
+[[fields]]
+name = "questions"
+type = "list"
+min_items = 0
+max_items = 3
+order = 14
+label = "Questions"
+group = "Questions"
+tab = "General"
+help = "Up to three question and answer pairs for citizenship. The player must answer all three correctly to become a citizen of this inn; unused pairs are stored empty. Empty answers can match empty input, so fill them in."
+of = { type = "struct", fields = [
+  { name = "question", type = "string", max_length = 252, default = "", label = "Question", help = "Question shown one at a time in the inn dialog.", order = 1 },
+  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", help = "Answer compared with what the player types, ignoring upper and lower case.", order = 2 },
+] }
+[layouts.vanilla.header]
+magic = "EID"
+
+[[layouts.vanilla.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.vanilla.items]]
+field = "spawn_map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "spawn_x"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "spawn_y"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "sleep_map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "sleep_x"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "sleep_y"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_level"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_map"
+encoding = "short"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_x"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "alternate_spawn_y"
+encoding = "char"
+
+[[layouts.vanilla.items]]
+field = "questions"
+encoding = "array"
+count = 3
+pad_missing = true
+items = [
+  { field = "question", encoding = "string", prefix = "char" },
+  { field = "answer", encoding = "string", prefix = "char" },
+]
+
+[layouts.deep.header]
+magic = "EID"
+
+[[layouts.deep.header.items]]
+name = "checksum_1"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "checksum_2"
+role = "checksum"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "record_count"
+role = "record_count"
+encoding = "short"
+
+[[layouts.deep.header.items]]
+name = "version"
+role = "version"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "behavior_id"
+encoding = "short"
+
+[[layouts.deep.items]]
+length = "name_length"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "name"
+encoding = "string"
+length = "name_length"
+
+[[layouts.deep.items]]
+field = "sleep_cost"
+encoding = "three"
+
+[[layouts.deep.items]]
+field = "sleep_map"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "sleep_x"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "sleep_y"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "spawn_map"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "spawn_x"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "spawn_y"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_level"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_map"
+encoding = "short"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_x"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "alternate_spawn_y"
+encoding = "char"
+
+[[layouts.deep.items]]
+length = "questions_count"
+encoding = "char"
+
+[[layouts.deep.items]]
+field = "questions"
+encoding = "array"
+count = "questions_count"
+items = [
+  { field = "question", encoding = "string", prefix = "char" },
+  { field = "answer", encoding = "string", prefix = "char" },
+]

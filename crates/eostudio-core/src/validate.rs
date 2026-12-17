@@ -559,6 +559,13 @@ fn validate_fields(
         };
         let path = prefix.field(&field.name);
         if let (Value::Int(number), FieldType::Int { min, max }) = (value, &field.ty) {
+            // Per-case `min`/`max` override the field's base game range for
+            // presentation and validation only; the encoding capacity still
+            // comes from the layouts.
+            let presentation = field.presentation_for(record);
+            let resolved_min = presentation.min.unwrap_or(*min);
+            let resolved_max = presentation.max.unwrap_or(*max);
+            let (min, max) = (&resolved_min, &resolved_max);
             let (capacity_min, capacity_max) = schema
                 .int_storage_capacity(path.as_str())
                 .unwrap_or((*min, *max));

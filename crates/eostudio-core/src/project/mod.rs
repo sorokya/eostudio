@@ -61,6 +61,7 @@ pub const QUESTS_DIR: &str = "quests";
 pub const PASSTHROUGH_DIR: &str = "passthrough";
 pub const GFX_DIR: &str = "gfx";
 pub const CLIENT_DIR: &str = "client";
+pub const BACKUP_DIR: &str = ".eostudio/backup";
 pub const GITIGNORE_FILE: &str = ".gitignore";
 pub const GITATTRIBUTES_FILE: &str = ".gitattributes";
 
@@ -122,6 +123,7 @@ pub enum ProjectError {
 #[derive(Debug, Clone, Default)]
 struct Dirty {
     schemas: BTreeSet<String>,
+    backups: BTreeSet<String>,
     records: BTreeSet<(String, Key)>,
     deleted_records: BTreeSet<(String, Key)>,
     maps: BTreeSet<Key>,
@@ -144,6 +146,7 @@ struct Dirty {
 impl Dirty {
     fn is_empty(&self) -> bool {
         self.schemas.is_empty()
+            && self.backups.is_empty()
             && self.records.is_empty()
             && self.deleted_records.is_empty()
             && self.maps.is_empty()
@@ -190,6 +193,10 @@ pub struct Project {
     pub load_notes: Vec<String>,
     /// Raw schema source bytes, keyed by table name.
     pub schema_files: IndexMap<String, Vec<u8>>,
+    /// Staged backup files under `.eostudio/backup/`, keyed by their path
+    /// relative to that directory (`<name>/<table>.toml`). Written by the next
+    /// save and kept on disk until the user removes them after committing.
+    pub schema_backups: IndexMap<String, Vec<u8>>,
     /// Monotonic model revision, bumped on every project mutation so derived
     /// caches (for example the map usage index) can invalidate lazily.
     revision: u64,
@@ -255,6 +262,7 @@ impl Project {
             formulas: Formulas::defaults(),
             load_notes: Vec::new(),
             schema_files,
+            schema_backups: IndexMap::new(),
             revision: 0,
             dirty,
         })
@@ -449,6 +457,22 @@ impl Project {
     pub fn mark_schema_dirty(&mut self, table: &str) {
         self.touch();
         self.dirty.schemas.insert(table.to_owned());
+    }
+
+    /// Installs a validated schema and its canonical source bytes (M5 schema
+    /// edits) and marks `schema/<table>.toml` dirty.
+    pub fn set_schema(&mut self, table: &str, schema: Schema, source: Vec<u8>) {
+        self.schemas.insert(table.to_owned(), schema);
+        self.schema_files.insert(table.to_owned(), source);
+        self.mark_schema_dirty(table);
+    }
+
+    /// Stages a schema-edit backup under `.eostudio/backup/` for the next save.
+    /// `relative` is `<name>/<table>.toml`.
+    pub fn stage_schema_backup(&mut self, relative: String, bytes: Vec<u8>) {
+        self.touch();
+        self.schema_backups.insert(relative.clone(), bytes);
+        self.dirty.backups.insert(relative);
     }
 
     pub fn mark_record_dirty(&mut self, table: &str, key: &Key) {
@@ -1191,6 +1215,7 @@ impl Project {
             formulas,
             load_notes,
             schema_files,
+            schema_backups: IndexMap::new(),
             revision: 0,
             dirty,
         })
@@ -1207,6 +1232,12 @@ impl Project {
         for table in &dirty.schemas {
             if let Some(bytes) = self.schema_files.get(table) {
                 let path = join(root, &format!("{SCHEMA_DIR}/{table}.toml"));
+                write_if_changed(fs, &path, bytes)?;
+            }
+        }
+        for relative in &dirty.backups {
+            if let Some(bytes) = self.schema_backups.get(relative) {
+                let path = join(root, &format!("{BACKUP_DIR}/{relative}"));
                 write_if_changed(fs, &path, bytes)?;
             }
         }
