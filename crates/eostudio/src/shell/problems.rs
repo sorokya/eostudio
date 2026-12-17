@@ -816,7 +816,23 @@ impl App {
                 self.open_map_at(ui, &key, tile);
             }
             Location::File { path } => {
-                status::set_message(ui, self.status, path.clone());
+                let (file_part, line) = match path.rsplit_once(':') {
+                    Some((file, line)) if line.chars().all(|ch| ch.is_ascii_digit()) => {
+                        (file, line.parse::<u32>().unwrap_or(1))
+                    }
+                    _ => (path.as_str(), 1),
+                };
+                if let Some(relative) = file_part.strip_prefix("client/")
+                    && self
+                        .open
+                        .as_ref()
+                        .is_some_and(|open| open.project.client_files.contains_key(relative))
+                {
+                    let relative = relative.to_owned();
+                    self.open_text_at(ui, &relative, line);
+                } else {
+                    status::set_message(ui, self.status, path.clone());
+                }
             }
             Location::Record { table, key, path } => {
                 if table == "maps" {

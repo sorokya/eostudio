@@ -43,6 +43,8 @@ pub enum Msg {
     Sim(SimMsg),
     Gfx(GfxMsg),
     Schema(SchemaMsg),
+    Strings(StringsMsg),
+    HelpDoc(HelpDocMsg),
 }
 
 /// Detail-form text edits in the schema editor's Fields tab.
@@ -781,6 +783,51 @@ pub enum HelpMsg {
     MessageBoxClosed,
 }
 
+/// Events from an EDF string table document.
+#[derive(Debug, Clone)]
+pub enum StringsMsg {
+    Filter {
+        doc: DocKey,
+        text: String,
+    },
+    EditCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    SelectLine {
+        doc: DocKey,
+        row: usize,
+    },
+    AddLine {
+        doc: DocKey,
+    },
+    InsertLine {
+        doc: DocKey,
+    },
+    RemoveLine {
+        doc: DocKey,
+    },
+    MoveLine {
+        doc: DocKey,
+        delta: i32,
+    },
+    Resize {
+        doc: DocKey,
+        width: i32,
+    },
+}
+
+/// Events from an EHF help page or passthrough client text document.
+#[derive(Debug, Clone)]
+pub enum HelpDocMsg {
+    /// The source memo changed its text.
+    TextChanged { doc: DocKey, text: String },
+    /// A link line in the rendered help preview was clicked.
+    PreviewClick { doc: DocKey, x: i32, y: i32 },
+}
+
 /// Core edit commands dispatched through the app's normal per-document edit path.
 #[allow(dead_code)] // exercised by Harness tests and available for scripted edits
 #[derive(Debug, Clone)]
@@ -956,10 +1003,19 @@ pub enum TreeMsg {
         source: Source,
         tile: Option<(i32, i32)>,
     },
+    /// A help page link in the delete dialog was clicked.
+    DeleteOpenHelp {
+        file: String,
+        line: u32,
+    },
     /// The rename-key dialog's text edit changed.
     RenameKeyText(String),
     /// The rename-key dialog closed.
     RenameKeyResult(ModalResult),
+    /// The new-help-page dialog's text edit changed.
+    NewHelpText(String),
+    /// The new-help-page dialog closed.
+    NewHelpResult(ModalResult),
     /// The new-map size dialog's width/height edits changed.
     NewMapWidth(String),
     NewMapHeight(String),

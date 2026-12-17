@@ -22,6 +22,12 @@ use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Role, Schema};
 
 /// The stable code for a dangling numeric reference.
 pub const DANGLING_REF: &str = "dangling-ref";
+/// The stable code for an unknown EHF tag or tag argument.
+pub const HELP_UNKNOWN_TAG: &str = "help-unknown-tag";
+/// The stable code for an EHF link whose target page does not exist.
+pub const HELP_BROKEN_LINK: &str = "help-broken-link";
+/// The stable code for help text that cannot be encoded as Windows-1252.
+pub const HELP_ENCODING: &str = "help-encoding";
 /// The stable code for a missing referenced key.
 pub const MISSING_REF: &str = "missing-ref";
 /// The stable code for a value outside its schema bounds.
@@ -76,6 +82,9 @@ pub const CODE_NAMES: &[&str] = &[
     ORPHAN_ATTACHED,
     LEVEL_ABOVE_CAP,
     COORD_OFF_MAP,
+    HELP_UNKNOWN_TAG,
+    HELP_BROKEN_LINK,
+    HELP_ENCODING,
 ];
 
 /// The severity of a validation problem.
@@ -229,9 +238,112 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_maps(project, &mut problems);
     validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
+    validate_help_pages(project, &mut problems);
 
     sort_problems(&mut problems);
     problems
+}
+
+/// The EHF tags the 0.3.29K client understands.
+/// Source: eo-verity client/game-0.3.29k/Ctrl_help.cpp:112-173.
+const HELP_TAGS: [&str; 5] = ["title", "bold", "newline", "normal", "link"];
+
+/// Validates EHF help pages stored as `help/*.txt` under `client/`: unknown
+/// tags and tag arguments, links to missing pages and characters that cannot
+/// be exported as Windows-1252.
+fn validate_help_pages(project: &Project, problems: &mut Vec<Problem>) {
+    let mut pages: BTreeSet<String> = BTreeSet::new();
+    for relative in project.client_files.keys() {
+        if let Some(rest) = relative.strip_prefix("help/")
+            && let Some(stem) = rest.strip_suffix(".txt")
+        {
+            pages.insert(stem.to_owned());
+        }
+    }
+    for (relative, bytes) in &project.client_files {
+        let Some(rest) = relative.strip_prefix("help/") else {
+            continue;
+        };
+        if !rest.ends_with(".txt") {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            problems.push(Problem {
+                severity: Severity::Error,
+                code: HELP_UNKNOWN_TAG,
+                location: Location::File {
+                    path: format!("client/{relative}"),
+                },
+                message: "help page is not valid UTF-8".to_owned(),
+            });
+            continue;
+        };
+        for (index, raw_line) in text.split('\n').enumerate() {
+            let line_number = index + 1;
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let location = Location::File {
+                path: format!("client/{relative}:{line_number}"),
+            };
+            if let Err(error) = crate::text::encode_cp1252(line) {
+                problems.push(Problem {
+                    severity: Severity::Error,
+                    code: HELP_ENCODING,
+                    location: location.clone(),
+                    message: error.to_string(),
+                });
+            }
+            // Lines without a tag are ignored by the client; validate tags the
+            // client would actually read (Ctrl_help.cpp:120-164).
+            let Some(open) = line.find('<') else {
+                continue;
+            };
+            let Some(close_relative) = line[open..].find('>') else {
+                continue;
+            };
+            let close = open + close_relative;
+            let tag = &line[open + 1..close];
+            let (name, argument) = match tag.split_once(' ') {
+                Some((name, rest)) => (name, Some(rest)),
+                None => (tag, None),
+            };
+            if !HELP_TAGS.contains(&name) {
+                problems.push(Problem {
+                    severity: Severity::Warning,
+                    code: HELP_UNKNOWN_TAG,
+                    location,
+                    message: format!("unknown EHF tag `{name}` (the 0.3.29K client ignores it)"),
+                });
+                continue;
+            }
+            if name == "link" {
+                let target = argument.unwrap_or("").trim();
+                if target.is_empty() || !pages.contains(target) {
+                    problems.push(Problem {
+                        severity: Severity::Warning,
+                        code: HELP_BROKEN_LINK,
+                        location,
+                        message: if target.is_empty() {
+                            "link tag has no target page".to_owned()
+                        } else {
+                            format!("link target `{target}` has no help page")
+                        },
+                    });
+                }
+            } else if let Some(argument) = argument
+                && argument != "noicon"
+                && !(name == "newline" && argument.is_empty())
+            {
+                problems.push(Problem {
+                    severity: Severity::Warning,
+                    code: HELP_UNKNOWN_TAG,
+                    location,
+                    message: format!(
+                        "unknown EHF tag argument `{argument}` in <{tag}> (expected `noicon`)"
+                    ),
+                });
+            }
+        }
+    }
 }
 
 fn sort_problems(problems: &mut [Problem]) {
@@ -2651,5 +2763,41 @@ mod tests {
     fn all_codes_are_unique_and_documented() {
         let unique: std::collections::BTreeSet<&str> = CODE_NAMES.iter().copied().collect();
         assert_eq!(unique.len(), CODE_NAMES.len());
+    }
+
+    #[test]
+    fn help_pages_report_unknown_tags_and_broken_links() {
+        let mut project =
+            Project::from_preset("0.3.x", "Help validation", "0.3.x").expect("preset");
+        project.insert_client_file(
+            "help/index.txt".to_owned(),
+            b"<bold>Index\n<link missing>Missing\n<normal noicom>Odd\n".to_vec(),
+        );
+        let refs = RefIndex::build(&project);
+        let problems = validate(&project, &refs);
+        let help: Vec<&Problem> = problems
+            .iter()
+            .filter(|problem| {
+                matches!(&problem.location, Location::File { path } if path.starts_with("client/help/index.txt"))
+            })
+            .collect();
+        assert!(
+            help.iter().any(|problem| {
+                problem.code == HELP_BROKEN_LINK && problem.message.contains("missing")
+            }),
+            "{help:?}"
+        );
+        assert!(
+            help.iter().any(|problem| {
+                problem.code == HELP_UNKNOWN_TAG && problem.message.contains("noicom")
+            }),
+            "{help:?}"
+        );
+        assert_eq!(
+            help.iter()
+                .filter(|problem| problem.code == HELP_UNKNOWN_TAG)
+                .count(),
+            1
+        );
     }
 }

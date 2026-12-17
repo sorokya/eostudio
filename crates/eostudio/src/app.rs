@@ -134,6 +134,10 @@ pub struct App {
     pub(crate) delete_dialog: Option<dialogs::DeleteDialog>,
     pub(crate) rename_key_dialog: Option<dialogs::RenameKeyDialog>,
     pub(crate) new_map_dialog: Option<dialogs::NewMapDialog>,
+    pub(crate) new_help_dialog: Option<dialogs::NewHelpDialog>,
+    /// Text of the help preview link that opened the next help page (shown on
+    /// its `<title>` line, like the 0.3.29K help window).
+    pub(crate) pending_help_title: Option<String>,
     pub(crate) gfx_picker: Option<GfxPicker>,
     pub(crate) gfx_dialog: Option<GfxDialog>,
     /// Open modal map coordinate picker (D19).
@@ -229,6 +233,8 @@ impl Application for App {
             delete_dialog: None,
             rename_key_dialog: None,
             new_map_dialog: None,
+            new_help_dialog: None,
+            pending_help_title: None,
             gfx_picker: None,
             gfx_dialog: None,
             coord_picker: None,
@@ -308,6 +314,8 @@ impl App {
             Msg::Sim(message) => self.handle_sim_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
+            Msg::Strings(message) => self.handle_strings_message(ui, message),
+            Msg::HelpDoc(message) => self.handle_help_doc_message(ui, message),
         }
         self.refresh_live_references(ui);
     }
@@ -502,12 +510,17 @@ impl App {
             if is_formula && let Some(formula_doc) = document.formula.as_mut() {
                 crate::formula_doc::refresh_formula_doc(ui, formula_doc, &open.project);
             }
+            if matches!(document.key, DocKey::Text(_)) {
+                crate::help_doc::refresh_document(ui, document, &open.project);
+            }
         }
         if let Some(error) = error {
             status::set_message(ui, self.status, format!("Revert failed: {error}"));
         }
         if let Some(changed) = changed {
             self.schedule_validation(ui, Some(changed), false);
+        } else if matches!(key, DocKey::Text(_)) {
+            self.schedule_validation(ui, None, false);
         }
     }
 
@@ -1178,6 +1191,8 @@ impl App {
             ui.focus(sim_doc.sim.class_button);
         } else if let Some(gfx) = document.gfx.as_ref() {
             ui.focus(gfx.list);
+        } else if let Some(strings) = document.strings.as_ref() {
+            ui.focus(strings.grid);
         } else if let Some(memo) = document.text.as_ref() {
             ui.focus(*memo);
         } else if let Some(schema) = document.schema_doc.as_ref() {
@@ -1373,6 +1388,8 @@ impl App {
                         record_editor::refresh_record_editor(ui, editor, &open.project, service);
                     } else if let Some(formula) = document.formula.as_mut() {
                         crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
+                    } else if matches!(document.key, DocKey::Text(_)) {
+                        crate::help_doc::refresh_document(ui, document, &open.project);
                     }
                 }
                 self.schedule_sim_run(ui, &doc_key);
@@ -1389,6 +1406,8 @@ impl App {
                 self.sync_caption(ui);
                 if let Some(changed) = changed {
                     self.schedule_validation(ui, Some(changed), false);
+                } else if matches!(doc_key, DocKey::Text(_)) {
+                    self.schedule_validation(ui, None, false);
                 }
             }
             Ok(false) => {
@@ -1765,6 +1784,7 @@ impl App {
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;
+        let mut reopen_client_docs: Vec<DocKey> = Vec::new();
         for effect in effects {
             match effect {
                 ProjectEffect::RecordRenamed { table, old, new } => {
@@ -1952,7 +1972,52 @@ impl App {
                         crate::schema_doc::refresh_schema_doc(self, ui, &key);
                     }
                 }
+                ProjectEffect::ClientFilesChanged { deleted, renamed } => {
+                    for (old_path, new_path) in renamed {
+                        let Some(old_key) = crate::documents::client_document_key(old_path) else {
+                            continue;
+                        };
+                        let Some(index) = self
+                            .documents
+                            .iter()
+                            .position(|document| document.key == DocKey::Text(old_key.clone()))
+                        else {
+                            continue;
+                        };
+                        let document = self.documents.remove(index);
+                        ui.remove_panel(document.panel);
+                        if let Some(new_key) = crate::documents::client_document_key(new_path) {
+                            reopen_client_docs.push(DocKey::Text(new_key));
+                        }
+                    }
+                    for path in deleted {
+                        let Some(key) = crate::documents::client_document_key(path) else {
+                            continue;
+                        };
+                        if let Some(index) = self
+                            .documents
+                            .iter()
+                            .position(|document| document.key == DocKey::Text(key.clone()))
+                        {
+                            let document = self.documents.remove(index);
+                            ui.remove_panel(document.panel);
+                        }
+                        if matches!(active_key, Some(DocKey::Text(ref active)) if active == &key) {
+                            active_key = None;
+                        }
+                    }
+                }
             }
+        }
+        for key in reopen_client_docs {
+            if !self.documents.iter().any(|document| document.key == key) {
+                active_key = Some(key.clone());
+                self.open_document(key, ui);
+            }
+        }
+        if let Some(open) = self.open.as_ref() {
+            let project = open.project.clone();
+            crate::help_doc::refresh_all_client_documents(ui, &mut self.documents, &project);
         }
 
         self.rebuild_open_documents(ui);
@@ -3602,6 +3667,10 @@ pub(crate) enum ProjectEffect {
         table: String,
         fields: Vec<SchemaFieldPath>,
     },
+    ClientFilesChanged {
+        deleted: Vec<String>,
+        renamed: Vec<(String, String)>,
+    },
 }
 
 pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<String> {
@@ -3682,16 +3751,79 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         }],
         Command::Composite(commands) => {
             let mut effects = Vec::new();
-            if applying {
-                for command in commands {
-                    effects.extend(command_effects(command, true));
-                }
+            let ordered: Vec<&Command> = if applying {
+                commands.iter().collect()
             } else {
-                for command in commands.iter().rev() {
-                    effects.extend(command_effects(command, false));
+                commands.iter().rev().collect()
+            };
+            let mut deleted = Vec::new();
+            let mut created = Vec::new();
+            let mut changed = false;
+            for command in ordered {
+                if let Command::SetClientFile {
+                    path,
+                    before,
+                    after,
+                } = command
+                {
+                    let (before, after) = if applying {
+                        (before.as_ref(), after.as_ref())
+                    } else {
+                        (after.as_ref(), before.as_ref())
+                    };
+                    let is_help_doc = path.starts_with("client/help/") && path.ends_with(".txt");
+                    match (before, after) {
+                        (Some(_), None) => {
+                            if is_help_doc {
+                                deleted.push(path.clone());
+                            }
+                            changed = true;
+                        }
+                        (None, Some(_)) => {
+                            if is_help_doc {
+                                created.push(path.clone());
+                            }
+                            changed = true;
+                        }
+                        (Some(_), Some(_)) => changed = true,
+                        (None, None) => {}
+                    }
+                } else {
+                    effects.extend(command_effects(command, applying));
                 }
             }
+            let mut renamed = Vec::new();
+            if deleted.len() == 1 && created.len() == 1 {
+                renamed.push((deleted.remove(0), created.remove(0)));
+            }
+            if changed || !deleted.is_empty() || !renamed.is_empty() {
+                effects.push(ProjectEffect::ClientFilesChanged { deleted, renamed });
+            }
             effects
+        }
+        Command::SetClientFile {
+            path,
+            before,
+            after,
+        } => {
+            let (before, after) = if applying {
+                (before.as_ref(), after.as_ref())
+            } else {
+                (after.as_ref(), before.as_ref())
+            };
+            match (before, after) {
+                (Some(_), None) if path.starts_with("client/help/") && path.ends_with(".txt") => {
+                    vec![ProjectEffect::ClientFilesChanged {
+                        deleted: vec![path.clone()],
+                        renamed: Vec::new(),
+                    }]
+                }
+                (Some(_), Some(_)) => vec![ProjectEffect::ClientFilesChanged {
+                    deleted: Vec::new(),
+                    renamed: Vec::new(),
+                }],
+                _ => Vec::new(),
+            }
         }
         Command::SetValue { .. }
         | Command::InsertListItem { .. }

@@ -959,7 +959,18 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         if let Some(rest) = relative.strip_prefix("strings/")
             && let Some(stem) = rest.strip_suffix(".toml")
         {
-            let row = row_from(format!("string:{relative}"), stem, relative, None, None);
+            let caption = match crate::strings_doc::edf_display_name(stem) {
+                Some(name) => format!("{name} ({stem})"),
+                None => stem.to_owned(),
+            };
+            let row = Row {
+                node_key: format!("string:{relative}"),
+                caption: caption.clone(),
+                lower_name: format!("{caption} {stem}").to_lowercase(),
+                lower_key: relative.to_lowercase(),
+                id_text: None,
+                thumb: None,
+            };
             string_rows.push((relative.clone(), row));
         } else if let Some(rest) = relative.strip_prefix("help/")
             && let Some(stem) = rest.strip_suffix(".txt")
@@ -970,6 +981,26 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     }
     string_rows.sort_by(|left, right| left.0.cmp(&right.0));
     help_rows.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut client_rows: Vec<(String, Row)> = project
+        .passthrough
+        .keys()
+        .filter_map(|relative| {
+            let client_relative = relative.strip_prefix("client/")?;
+            Some((
+                relative.clone(),
+                Row {
+                    node_key: format!("clientfile:{relative}"),
+                    caption: client_relative.to_owned(),
+                    lower_name: format!("{client_relative} {relative}").to_lowercase(),
+                    lower_key: relative.to_lowercase(),
+                    id_text: None,
+                    thumb: None,
+                },
+            ))
+        })
+        .collect();
+    client_rows.sort_by(|left, right| left.0.cmp(&right.0));
 
     let mut schema_rows: Vec<(String, Row)> = project
         .schema_files
@@ -1029,6 +1060,12 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 rows: help_rows.into_iter().map(|(_, row)| row).collect(),
             },
             Section {
+                id: "clientfiles",
+                title: "Client Files",
+                icon_table: "",
+                rows: client_rows.into_iter().map(|(_, row)| row).collect(),
+            },
+            Section {
                 id: "schemas",
                 title: "Schemas",
                 icon_table: "",
@@ -1081,6 +1118,13 @@ fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
         Some(DocKey::Formulas)
     } else if let Some(table) = node_key.strip_prefix("schema:") {
         Some(DocKey::Schema(table.to_owned()))
+    } else if let Some(rest) = node_key
+        .strip_prefix("string:")
+        .or_else(|| node_key.strip_prefix("help:"))
+    {
+        Some(DocKey::Text(rest.to_owned()))
+    } else if let Some(rest) = node_key.strip_prefix("clientfile:") {
+        Some(DocKey::Text(format!("passthrough/{rest}")))
     } else {
         node_key
             .strip_prefix("gfx:")
@@ -1101,6 +1145,8 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
         Some(relative)
     } else if let Some(table) = node_key.strip_prefix("schema:") {
         Some(table)
+    } else if let Some(relative) = node_key.strip_prefix("clientfile:") {
+        Some(relative)
     } else {
         node_key.strip_prefix("help:")
     }
@@ -1110,6 +1156,7 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
 enum NodeTarget {
     Record { table: String, key: Key },
     Map { key: Key },
+    HelpPage { file: String },
 }
 
 impl NodeTarget {
@@ -1126,6 +1173,11 @@ impl NodeTarget {
                 key: Key::new(key).ok()?,
             });
         }
+        if let Some(file) = node_key.strip_prefix("help:") {
+            return Some(Self::HelpPage {
+                file: file.to_owned(),
+            });
+        }
         None
     }
 
@@ -1136,6 +1188,7 @@ impl NodeTarget {
                 key: key.clone(),
             },
             Self::Map { key } => DeleteTarget::Map { key: key.clone() },
+            Self::HelpPage { file } => DeleteTarget::HelpPage { file: file.clone() },
         }
     }
 
@@ -1146,6 +1199,7 @@ impl NodeTarget {
                 key: key.clone(),
             },
             Self::Map { key } => RenameTarget::Map { key: key.clone() },
+            Self::HelpPage { file } => RenameTarget::HelpPage { file: file.clone() },
         }
     }
 }
@@ -1223,15 +1277,6 @@ impl App {
                     self.tree.refresh_tree(ui, &mut self.project_tree);
                 } else if let Some(doc) = doc_key_for_node(&key) {
                     self.open_document(doc, ui);
-                } else if let Some(rest) = key
-                    .strip_prefix("string:")
-                    .or_else(|| key.strip_prefix("help:"))
-                {
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("{rest}: the client data editor arrives in a later milestone"),
-                    );
                 }
             }
             TreeMsg::ContextMenu(point) => self.tree_context_menu(ui, point),
@@ -1270,6 +1315,12 @@ impl App {
                 }
             }
             TreeMsg::DeleteResult(result) => self.finish_delete_dialog(ui, result),
+            TreeMsg::DeleteOpenHelp { file, line } => {
+                if let Some(dialog) = self.delete_dialog.take() {
+                    ui.close(dialog.form);
+                }
+                self.open_text_at(ui, &file, line);
+            }
             TreeMsg::DeleteOpenSource { source, tile } => {
                 if let Some(dialog) = self.delete_dialog.take() {
                     ui.close(dialog.form);
@@ -1295,6 +1346,8 @@ impl App {
             }
             TreeMsg::RenameKeyText(text) => self.rename_key_text(ui, text),
             TreeMsg::RenameKeyResult(result) => self.finish_rename_key_dialog(ui, result),
+            TreeMsg::NewHelpText(text) => self.new_help_text(ui, text),
+            TreeMsg::NewHelpResult(result) => self.finish_new_help_dialog(ui, result),
             TreeMsg::NewMapWidth(text) => self.new_map_size_text(ui, Some(text), None),
             TreeMsg::NewMapHeight(text) => self.new_map_size_text(ui, None, Some(text)),
             TreeMsg::NewMapResult(result) => self.finish_new_map_dialog(ui, result),
@@ -1351,6 +1404,7 @@ impl App {
         if let Some(section) = node_key.strip_prefix("table:") {
             let can_new = self.open.as_ref().is_some_and(|open| {
                 section == "maps"
+                    || section == "help"
                     || open
                         .project
                         .schema(section)
@@ -1371,6 +1425,7 @@ impl App {
 
         let is_record = node_key.starts_with("record:");
         let is_gfx = node_key.starts_with("gfx:");
+        let is_help = node_key.starts_with("help:");
         let is_entry = NodeTarget::parse(&node_key).is_some();
         let is_openable = doc_key_for_node(&node_key).is_some();
         if !is_record && !is_openable && !is_entry {
@@ -1389,16 +1444,24 @@ impl App {
             ));
         }
         if is_entry {
-            menu = menu
-                .separator()
-                .item(action_item("&New", TreeAction::New, true))
-                .item(action_item("&Duplicate", TreeAction::Duplicate, true))
-                .item(action_item("&Delete\u{2026}", TreeAction::Delete, true))
-                .item(action_item(
-                    "&Rename Key\u{2026}",
-                    TreeAction::RenameKey,
-                    true,
-                ));
+            if is_help {
+                menu = menu
+                    .separator()
+                    .item(action_item("&New Help Page\u{2026}", TreeAction::New, true))
+                    .item(action_item("&Delete\u{2026}", TreeAction::Delete, true))
+                    .item(action_item("&Rename\u{2026}", TreeAction::RenameKey, true));
+            } else {
+                menu = menu
+                    .separator()
+                    .item(action_item("&New", TreeAction::New, true))
+                    .item(action_item("&Duplicate", TreeAction::Duplicate, true))
+                    .item(action_item("&Delete\u{2026}", TreeAction::Delete, true))
+                    .item(action_item(
+                        "&Rename Key\u{2026}",
+                        TreeAction::RenameKey,
+                        true,
+                    ));
+            }
         }
         if is_gfx {
             menu = menu.item(action_item("&Rename\u{2026}", TreeAction::RenameGfx, true));
@@ -1472,6 +1535,8 @@ impl App {
         if let Some(section) = node_key.strip_prefix("table:") {
             if section == "maps" {
                 self.show_new_map_dialog(ui);
+            } else if section == "help" {
+                self.show_new_help_dialog(ui);
             } else {
                 self.tree_new_record(ui, section);
             }
@@ -1480,6 +1545,7 @@ impl App {
         match NodeTarget::parse(node_key) {
             Some(NodeTarget::Record { table, .. }) => self.tree_new_record(ui, &table),
             Some(NodeTarget::Map { .. }) => self.show_new_map_dialog(ui),
+            Some(NodeTarget::HelpPage { .. }) => self.show_new_help_dialog(ui),
             None => {}
         }
     }
@@ -1533,6 +1599,7 @@ impl App {
                     edit::duplicate_record_command(&open.project, table, key)
                 }
                 NodeTarget::Map { key } => edit::duplicate_map_command(&open.project, key),
+                NodeTarget::HelpPage { .. } => return,
             }
         };
         let command = match command {
@@ -1571,6 +1638,7 @@ impl App {
                     status::set_message(ui, self.status, message.clone());
                     self.log_output(ui, message);
                 }
+                NodeTarget::HelpPage { .. } => {}
             },
             Err(error) => status::set_message(ui, self.status, error),
         }
@@ -1613,6 +1681,14 @@ impl App {
                     edit::delete_record_command(&open.project, table, key)
                 }
                 DeleteTarget::Map { key } => edit::delete_map_command(&open.project, key),
+                DeleteTarget::HelpPage { file } => {
+                    crate::help_doc::delete_help_page_command(&open.project, file).map_err(
+                        |error| edit::EditError::InvalidValue {
+                            path: file.clone(),
+                            reason: error,
+                        },
+                    )
+                }
             }
         };
         let command = match command {
@@ -1625,6 +1701,10 @@ impl App {
         let label = match &dialog.target {
             DeleteTarget::Record { table, key } => format!("{table}/{key}"),
             DeleteTarget::Map { key } => format!("maps/{key}"),
+            DeleteTarget::HelpPage { file } => format!(
+                "help page {}",
+                crate::help_doc::help_stem(file).unwrap_or(file)
+            ),
         };
         match self.execute_project_command(ui, command) {
             Ok(notice) => {
@@ -1683,7 +1763,7 @@ impl App {
                             edit::rename_key_command(&open.project, table, key, &new_key)
                                 .map(|command| {
                                     let node = format!("record:{table}:{new_key}");
-                                    Some((command, new_key, node))
+                                    Some((command, new_key.to_string(), node))
                                 })
                                 .map_err(|error| error.to_string())
                         })
@@ -1698,10 +1778,28 @@ impl App {
                             edit::rename_map_key_command(&open.project, key, &new_key)
                                 .map(|command| {
                                     let node = format!("map:{new_key}");
-                                    Some((command, new_key, node))
+                                    Some((command, new_key.to_string(), node))
                                 })
                                 .map_err(|error| error.to_string())
                         })
+                }
+                RenameTarget::HelpPage { file } => {
+                    let old_stem = crate::help_doc::help_stem(file).unwrap_or(file).to_owned();
+                    crate::help_doc::validate_help_page_name(
+                        &open.project,
+                        Some(file),
+                        &dialog.text,
+                    )
+                    .and_then(|new_name| {
+                        if new_name == old_stem {
+                            return Ok(None);
+                        }
+                        crate::help_doc::rename_help_page_command(&open.project, file, &new_name)
+                            .map(|(command, new_file)| {
+                                let node = format!("help:{new_file}");
+                                Some((command, new_name, node))
+                            })
+                    })
                 }
             }
         };
@@ -1717,8 +1815,17 @@ impl App {
         match self.execute_project_command(ui, command) {
             Ok(notice) => {
                 self.tree.select_node(ui, &mut self.project_tree, &node_key);
-                let message = notice
-                    .unwrap_or_else(|| format!("Renamed key {} to {new_key}", dialog.target.key()));
+                let message = notice.unwrap_or_else(|| {
+                    format!(
+                        "Renamed {} {} to {new_key}",
+                        if matches!(&dialog.target, RenameTarget::HelpPage { .. }) {
+                            "help page"
+                        } else {
+                            "key"
+                        },
+                        dialog.target.old_label()
+                    )
+                });
                 status::set_message(ui, self.status, message.clone());
                 self.log_output(ui, message);
             }
@@ -1729,6 +1836,61 @@ impl App {
     fn show_new_map_dialog(&mut self, ui: &mut Ui<Msg>) {
         let dialog = dialogs::show_new_map_dialog(ui, self.form);
         self.new_map_dialog = Some(dialog);
+    }
+
+    fn show_new_help_dialog(&mut self, ui: &mut Ui<Msg>) {
+        let dialog = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            dialogs::show_new_help_dialog(ui, self.form, &open.project)
+        };
+        self.new_help_dialog = Some(dialog);
+    }
+
+    fn new_help_text(&mut self, ui: &mut Ui<Msg>, text: String) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(dialog) = self.new_help_dialog.as_mut() else {
+            return;
+        };
+        dialog.text = text.clone();
+        let _ = dialogs::update_new_help_dialog(ui, dialog, &open.project, &text);
+    }
+
+    fn finish_new_help_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.new_help_dialog.take() else {
+            return;
+        };
+        if result != ModalResult::Ok {
+            return;
+        }
+        let built = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            crate::help_doc::new_help_page_command(&open.project, &dialog.text)
+        };
+        let (command, file) = match built {
+            Ok(built) => built,
+            Err(error) => {
+                status::set_message(ui, self.status, format!("New help page failed: {error}"));
+                return;
+            }
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(notice) => {
+                let node_key = format!("help:{file}");
+                self.tree.select_node(ui, &mut self.project_tree, &node_key);
+                self.open_document(DocKey::Text(file.clone()), ui);
+                let stem = crate::help_doc::help_stem(&file).unwrap_or(&file);
+                let message = notice.unwrap_or_else(|| format!("Created help page {stem}"));
+                status::set_message(ui, self.status, message.clone());
+                self.log_output(ui, message);
+            }
+            Err(error) => status::set_message(ui, self.status, error),
+        }
     }
 
     fn new_map_size_text(
@@ -1915,7 +2077,20 @@ mod tests {
             Some(DocKey::Gfx("gfx023".to_owned()))
         );
         assert_eq!(doc_key_for_node("table:items"), None);
-        assert_eq!(doc_key_for_node("string:strings/dat001.toml"), None);
+        assert_eq!(
+            doc_key_for_node("string:strings/dat001.toml"),
+            Some(DocKey::Text("strings/dat001.toml".to_owned()))
+        );
+        assert_eq!(
+            doc_key_for_node("help:help/index.txt"),
+            Some(DocKey::Text("help/index.txt".to_owned()))
+        );
+        assert_eq!(
+            doc_key_for_node("clientfile:client/config/setup.ini"),
+            Some(DocKey::Text(
+                "passthrough/client/config/setup.ini".to_owned()
+            ))
+        );
         assert_eq!(doc_key_for_node("formulas"), Some(DocKey::Formulas));
     }
 

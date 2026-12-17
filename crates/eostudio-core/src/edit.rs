@@ -90,6 +90,13 @@ pub enum Command {
         old: Option<String>,
         new: Option<String>,
     },
+    /// Create, edit or delete one client text/data file under `client/` or
+    /// `passthrough/` (path relative to the project root; `None` = absent).
+    SetClientFile {
+        path: String,
+        before: Option<Vec<u8>>,
+        after: Option<Vec<u8>>,
+    },
     /// Create a record with its schema defaults and any attached records.
     CreateRecord {
         table: String,
@@ -138,6 +145,7 @@ impl Command {
             | Self::MoveListItem { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
             Self::SetGfxName { .. } => None,
+            Self::SetClientFile { .. } => None,
             Self::CreateRecord { .. }
             | Self::DeleteRecord { .. }
             | Self::RenameKey { .. }
@@ -166,6 +174,15 @@ impl Command {
             }
             Self::SetFormula { field, .. } => format!("Edit formula {field}"),
             Self::SetGfxName { number, .. } => format!("Rename gfx{number:03}"),
+            Self::SetClientFile {
+                path,
+                before,
+                after,
+            } => match (before, after) {
+                (None, Some(_)) => format!("Create {path}"),
+                (Some(_), None) => format!("Delete {path}"),
+                _ => format!("Edit {path}"),
+            },
             Self::CreateRecord { table, key, .. } => format!("Create {table}/{key}"),
             Self::DeleteRecord { table, key, .. } => format!("Delete {table}/{key}"),
             Self::RenameKey { old, .. } => format!("Rename key {old}"),
@@ -307,6 +324,17 @@ impl Command {
                 }
             }
             Self::SetGfxName { .. } => Ok(()),
+            Self::SetClientFile { path, .. } => {
+                if client_file_target(path).is_some() {
+                    Ok(())
+                } else {
+                    Err(EditError::InvalidValue {
+                        path: path.clone(),
+                        reason: "client file paths must be under `client/` or `passthrough/`"
+                            .to_owned(),
+                    })
+                }
+            }
             Self::CreateRecord {
                 table,
                 key,
@@ -416,6 +444,9 @@ impl Command {
                 project.set_gfx_name(*number, new.as_deref());
                 Ok(())
             }
+            Self::SetClientFile { path, after, .. } => {
+                set_client_file_bytes(project, path, after.as_deref())
+            }
             Self::CreateRecord {
                 table,
                 key,
@@ -517,6 +548,9 @@ impl Command {
                 project.set_gfx_name(*number, old.as_deref());
                 Ok(())
             }
+            Self::SetClientFile { path, before, .. } => {
+                set_client_file_bytes(project, path, before.as_deref())
+            }
             Self::CreateRecord {
                 table,
                 key,
@@ -564,6 +598,52 @@ impl Command {
             }
         }
     }
+}
+
+/// Splits a project-root-relative client file path into its project store kind
+/// and in-store key. `client/*` addresses canonical client files,
+/// `passthrough/*` extra client files kept verbatim.
+fn client_file_target(path: &str) -> Option<(bool, &str)> {
+    if let Some(relative) = path.strip_prefix("client/")
+        && !relative.is_empty()
+    {
+        return Some((true, relative));
+    }
+    if let Some(relative) = path.strip_prefix("passthrough/")
+        && !relative.is_empty()
+    {
+        return Some((false, relative));
+    }
+    None
+}
+
+fn set_client_file_bytes(
+    project: &mut Project,
+    path: &str,
+    bytes: Option<&[u8]>,
+) -> Result<(), EditError> {
+    let Some((canonical, relative)) = client_file_target(path) else {
+        return Err(EditError::InvalidValue {
+            path: path.to_owned(),
+            reason: "client file paths must be under `client/` or `passthrough/`".to_owned(),
+        });
+    };
+    if canonical {
+        match bytes {
+            Some(bytes) => project.insert_client_file(relative.to_owned(), bytes.to_vec()),
+            None => {
+                project.remove_client_file(relative);
+            }
+        }
+    } else {
+        match bytes {
+            Some(bytes) => project.insert_passthrough(relative.to_owned(), bytes.to_vec()),
+            None => {
+                project.remove_passthrough(relative);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The highest id never used before for a new record in `table` (DESIGN
@@ -2545,6 +2625,34 @@ impl UndoStack {
             self.cursor = self.entries.len();
             return true;
         }
+        if let (
+            Command::SetClientFile {
+                path: last_path,
+                before: last_before,
+                after: last_after,
+            },
+            Command::SetClientFile {
+                path,
+                before: next_before,
+                after: next_after,
+            },
+        ) = (&mut last.command, command)
+        {
+            if last_path != path || last_after.as_ref() != next_before.as_ref() {
+                return false;
+            }
+            if last_before.as_ref() == next_after.as_ref() {
+                self.entries.pop();
+                self.cursor = self.entries.len();
+                return true;
+            }
+            *last_after = next_after.clone();
+            let id = self.next_id;
+            self.next_id += 1;
+            last.id = id;
+            self.cursor = self.entries.len();
+            return true;
+        }
         let (
             Command::SetValue {
                 target: last_target,
@@ -4001,5 +4109,102 @@ mod tests {
         );
         wrapped.revert(&mut project, &mut refs).unwrap();
         assert_eq!(project.schema("items").unwrap().description, before);
+    }
+
+    #[test]
+    fn set_client_file_creates_edits_deletes_and_coalesces_with_undo_redo() {
+        let mut project = Project::from_preset("0.3.x", "Client", "0.3.x").unwrap();
+        let mut refs = RefIndex::build(&project);
+        let mut stack = UndoStack::new();
+        let saved = stack.save_point();
+
+        // Create a canonical client file and a passthrough text file.
+        let create = Command::SetClientFile {
+            path: "client/help/demo.txt".to_owned(),
+            before: None,
+            after: Some(b"<title>Demo\n".to_vec()),
+        };
+        assert_eq!(create.label(), "Create client/help/demo.txt");
+        create.validate(&project).unwrap();
+        create.apply(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.client_files.get("help/demo.txt").map(Vec::as_slice),
+            Some(&b"<title>Demo\n"[..])
+        );
+        stack.push(create.clone(), false);
+
+        let pass = Command::SetClientFile {
+            path: "passthrough/client/config/setup.ini".to_owned(),
+            before: None,
+            after: Some(b"Host=localhost\r\n".to_vec()),
+        };
+        pass.validate(&project).unwrap();
+        pass.apply(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project
+                .passthrough
+                .get("client/config/setup.ini")
+                .map(Vec::as_slice),
+            Some(&b"Host=localhost\r\n"[..])
+        );
+        stack.push(pass.clone(), false);
+
+        // Two edits to the same client file coalesce into one typing step.
+        let edit1 = Command::SetClientFile {
+            path: "client/help/demo.txt".to_owned(),
+            before: Some(b"<title>Demo\n".to_vec()),
+            after: Some(b"<title>Demo2\n".to_vec()),
+        };
+        assert_eq!(edit1.label(), "Edit client/help/demo.txt");
+        edit1.apply(&mut project, &mut refs).unwrap();
+        stack.push(edit1, true);
+        let edit2 = Command::SetClientFile {
+            path: "client/help/demo.txt".to_owned(),
+            before: Some(b"<title>Demo2\n".to_vec()),
+            after: Some(b"<title>Demo3\n".to_vec()),
+        };
+        edit2.apply(&mut project, &mut refs).unwrap();
+        stack.push(edit2, true);
+        assert_eq!(stack.len(), 3, "the two text edits coalesced");
+
+        // Undo the coalesced edit and the passthrough create, then redo both.
+        assert!(stack.undo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.client_files.get("help/demo.txt").map(Vec::as_slice),
+            Some(&b"<title>Demo\n"[..])
+        );
+        assert!(stack.undo(&mut project, &mut refs).unwrap());
+        assert!(!project.passthrough.contains_key("client/config/setup.ini"));
+        assert!(stack.redo(&mut project, &mut refs).unwrap());
+        assert!(stack.redo(&mut project, &mut refs).unwrap());
+        assert_eq!(
+            project.client_files.get("help/demo.txt").map(Vec::as_slice),
+            Some(&b"<title>Demo3\n"[..])
+        );
+
+        // Delete returns the file to absent; undo restores the exact bytes.
+        let delete = Command::SetClientFile {
+            path: "client/help/demo.txt".to_owned(),
+            before: Some(b"<title>Demo3\n".to_vec()),
+            after: None,
+        };
+        assert_eq!(delete.label(), "Delete client/help/demo.txt");
+        delete.validate(&project).unwrap();
+        delete.apply(&mut project, &mut refs).unwrap();
+        assert!(!project.client_files.contains_key("help/demo.txt"));
+        delete.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.client_files.get("help/demo.txt").map(Vec::as_slice),
+            Some(&b"<title>Demo3\n"[..])
+        );
+
+        // Bad prefixes are rejected by validation.
+        let bad = Command::SetClientFile {
+            path: "elsewhere/file.txt".to_owned(),
+            before: None,
+            after: Some(b"x".to_vec()),
+        };
+        assert!(bad.validate(&project).is_err());
+        assert!(!stack.is_clean_at(saved));
     }
 }
