@@ -4866,15 +4866,7 @@ impl App {
         if let Some(dock) = self.properties_dock.as_mut()
             && dock.map_key == map_key
         {
-            properties::refresh(
-                ui,
-                dock,
-                map,
-                schema,
-                &self.music_names,
-                project,
-                source,
-            );
+            properties::refresh(ui, dock, map, schema, &self.music_names, project, source);
             dock.revision = project.revision();
         }
     }

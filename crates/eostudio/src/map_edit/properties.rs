@@ -911,7 +911,8 @@ fn graphic_header_thumbnail(
     let entry = gfx_lib::group_entries(&info.file, &[resource])
         .into_iter()
         .find(|entry| {
-            entry.resources.contains(&resource) || entry.primary_resource(&info.file) == Some(resource)
+            entry.resources.contains(&resource)
+                || entry.primary_resource(&info.file) == Some(resource)
         })?;
     let image = gfx_preview::entry_thumbnail(project, source, &info.file, &entry)?;
     Some(fit_image_height(image, GRAPHIC_BUTTON_HEIGHT as u32))

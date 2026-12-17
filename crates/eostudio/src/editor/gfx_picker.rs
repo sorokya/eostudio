@@ -925,7 +925,8 @@ impl App {
             let Some(schema) = open.project.map_schema() else {
                 return;
             };
-            let Some(field) = crate::map_edit::properties::graphic_header_field(schema, path.as_str())
+            let Some(field) =
+                crate::map_edit::properties::graphic_header_field(schema, path.as_str())
             else {
                 status::set_message(ui, self.status, "This field has no graphics library role");
                 return;
@@ -1024,7 +1025,8 @@ impl App {
             let Some(schema) = project.map_schema() else {
                 return;
             };
-            let Some(field) = crate::map_edit::properties::graphic_header_field(schema, path.as_str())
+            let Some(field) =
+                crate::map_edit::properties::graphic_header_field(schema, path.as_str())
             else {
                 status::set_message(ui, self.status, "This field has no graphics library role");
                 return;

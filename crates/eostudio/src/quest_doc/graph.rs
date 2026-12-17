@@ -285,11 +285,7 @@ impl QuestGraph {
                 .get(index + 1)
                 .copied()
                 .unwrap_or(false)
-                && !self
-                    .layer_unreachable
-                    .get(index)
-                    .copied()
-                    .unwrap_or(false);
+                && !self.layer_unreachable.get(index).copied().unwrap_or(false);
             if unreachable {
                 *gap += UNREACHABLE_GAP_X;
             }
@@ -322,8 +318,7 @@ impl QuestGraph {
             for layer in first..last {
                 let mut x = 0.0_f32;
                 for column in first..layer {
-                    x += NODE_WIDTH
-                        + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
+                    x += NODE_WIDTH + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
                 }
                 width = width.max(x + NODE_WIDTH);
             }
@@ -336,11 +331,7 @@ impl QuestGraph {
             }
         }
         let total_height = cursor_y + MARGIN;
-        let total_width = band_widths
-            .iter()
-            .copied()
-            .fold(0.0_f32, f32::max)
-            + MARGIN * 2.0;
+        let total_width = band_widths.iter().copied().fold(0.0_f32, f32::max) + MARGIN * 2.0;
 
         for band in 0..band_count {
             let first = band * per_band;
@@ -349,8 +340,8 @@ impl QuestGraph {
             for layer in first..last {
                 let mut cursor_x = MARGIN;
                 for column in first..layer {
-                    cursor_x += NODE_WIDTH
-                        + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
+                    cursor_x +=
+                        NODE_WIDTH + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
                 }
                 let height = column_heights[layer];
                 let mut y = band_tops[band] + (max_height - height) / 2.0;
@@ -415,10 +406,9 @@ impl QuestGraph {
         let offset = self.edge_parallel_offset(edge_index);
         let from_layer = self.node_layers.get(edge.from).copied().unwrap_or(0);
         let to_layer = self.node_layers.get(edge.to).copied().unwrap_or(0);
-        let y1 = (from.y + from.height / 2.0 + offset)
-            .clamp(from.y + 7.0, from.y + from.height - 7.0);
-        let y2 =
-            (to.y + to.height / 2.0 + offset).clamp(to.y + 7.0, to.y + to.height - 7.0);
+        let y1 =
+            (from.y + from.height / 2.0 + offset).clamp(from.y + 7.0, from.y + from.height - 7.0);
+        let y2 = (to.y + to.height / 2.0 + offset).clamp(to.y + 7.0, to.y + to.height - 7.0);
         let (left, right, bottom) = self.outer_channels();
         if to_layer == from_layer + 1 {
             if from_layer / self.per_band.max(1) == to_layer / self.per_band.max(1)
@@ -529,7 +519,11 @@ impl QuestGraph {
     /// cross-band edge. Bands are contiguous and only wrap to the next one.
     fn band_channel_y(&self, from_band: usize, _to_band: usize) -> f32 {
         let top = self.band_tops.get(from_band).copied().unwrap_or(MARGIN);
-        let height = self.band_heights.get(from_band).copied().unwrap_or(NODE_HEIGHT);
+        let height = self
+            .band_heights
+            .get(from_band)
+            .copied()
+            .unwrap_or(NODE_HEIGHT);
         top + height + BAND_GAP_Y / 2.0
     }
 
@@ -735,9 +729,11 @@ fn resolve_npc_record_id(
             return Some(name);
         }
     }
-    if let Some(record) = project.tables.get("npcs").and_then(|records| records.get(key))
-        && let Some(eostudio_core::record::Value::Str(name)) =
-            record.get("name")
+    if let Some(record) = project
+        .tables
+        .get("npcs")
+        .and_then(|records| records.get(key))
+        && let Some(eostudio_core::record::Value::Str(name)) = record.get("name")
         && !name.trim().is_empty()
     {
         return Some(name.clone());
@@ -762,8 +758,7 @@ fn typed_arg(
             });
             if resolved.is_none() && kind == RefKind::Npc {
                 return Some(
-                    resolve_npc_record_id(*id, project, env)
-                        .unwrap_or_else(|| format!("#{id}")),
+                    resolve_npc_record_id(*id, project, env).unwrap_or_else(|| format!("#{id}")),
                 );
             }
             Some(resolved.unwrap_or_else(|| format!("#{id}")))
@@ -1081,11 +1076,7 @@ fn screen_point(pan: (f32, f32), zoom: f32, x: f32, y: f32) -> Point {
     )
 }
 
-fn truncate_measured(
-    text: &str,
-    max_width: i32,
-    measure: &dyn Fn(&str) -> i32,
-) -> String {
+fn truncate_measured(text: &str, max_width: i32, measure: &dyn Fn(&str) -> i32) -> String {
     if measure(text) <= max_width {
         return text.to_owned();
     }
@@ -1242,13 +1233,7 @@ fn measured_label_width(text: &str, measure: &dyn Fn(&str) -> i32) -> i32 {
         .max(1)
 }
 
-fn draw_line_segment(
-    drawing: &mut Drawing,
-    from: Point,
-    to: Point,
-    color: Color,
-    thick: bool,
-) {
+fn draw_line_segment(drawing: &mut Drawing, from: Point, to: Point, color: Color, thick: bool) {
     if !thick {
         drawing.line(from, to, color);
         return;
@@ -1459,16 +1444,11 @@ pub fn prepare(
                 0
             };
             if max_desc_lines > 0 && !node.desc.is_empty() {
-                for (line_index, line) in
-                    wrap_measured(&node.desc, inner, max_desc_lines, &regular)
-                        .iter()
-                        .enumerate()
+                for (line_index, line) in wrap_measured(&node.desc, inner, max_desc_lines, &regular)
+                    .iter()
+                    .enumerate()
                 {
-                    lines.push((
-                        14 + line_index as i32 * 13,
-                        line.clone(),
-                        NODE_DESC,
-                    ));
+                    lines.push((14 + line_index as i32 * 13, line.clone(), NODE_DESC));
                 }
             }
         }
@@ -1547,8 +1527,8 @@ pub fn prepare(
             .max(1);
         let rect_width = text_width + LABEL_PAD_X as i32;
         let height = lines.len() as i32 * LABEL_LINE_HEIGHT + 2;
-        let base_x = (preferred_center - rect_width / 2)
-            .clamp(left, (right - rect_width).max(left));
+        let base_x =
+            (preferred_center - rect_width / 2).clamp(left, (right - rect_width).max(left));
         let base_y = anchor_y - height / 2;
         let mut dx_steps: Vec<i32> = vec![0];
         let mut step = 16;
@@ -1670,8 +1650,8 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
         drawing.text(Point::new(12, 12), "This quest has no states.", NODE_DESC);
         return;
     }
-    let draw_shape = |drawing: &mut Drawing, shape: &EdgeShape, color: Color, thick: bool| {
-        match shape {
+    let draw_shape =
+        |drawing: &mut Drawing, shape: &EdgeShape, color: Color, thick: bool| match shape {
             EdgeShape::SelfLoop {
                 start,
                 p1,
@@ -1705,8 +1685,7 @@ pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
                     }
                 }
             }
-        }
-    };
+        };
     for edge in &paint.edges {
         if !edge.highlighted {
             draw_shape(drawing, &edge.shape, EDGE, false);
@@ -1874,11 +1853,10 @@ pub fn zoom_around(pan: (f32, f32), zoom: f32, anchor: Point, factor: f32) -> ((
     (pan, new_zoom)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eostudio_quest::{analyze, parse, Catalog, RefCandidate};
+    use eostudio_quest::{Catalog, RefCandidate, analyze, parse};
 
     struct MockEnv {
         catalog: Catalog,
@@ -1989,10 +1967,16 @@ mod tests {
         );
         assert_eq!(phrase("EnterMap(@map:aeven)"), "Enter Aeven");
         assert_eq!(phrase("LeaveMap(@map:aeven)"), "Leave Aeven");
-        assert_eq!(phrase("LeaveCoord(@map:aeven, 4, 5)"), "Leave Aeven at (4, 5)");
+        assert_eq!(
+            phrase("LeaveCoord(@map:aeven, 4, 5)"),
+            "Leave Aeven at (4, 5)"
+        );
         assert_eq!(phrase("Always()"), "Always");
         assert_eq!(phrase("DoneDaily(3)"), "Complete 3 times today");
-        assert_eq!(phrase("UsedItem(@item:terror, 2)"), "Use 2 \u{00d7} Potion of Terror");
+        assert_eq!(
+            phrase("UsedItem(@item:terror, 2)"),
+            "Use 2 \u{00d7} Potion of Terror"
+        );
         assert_eq!(phrase("IsGender(1)"), "Be male");
         assert_eq!(phrase("IsClass(@class:priest)"), "Be Priest");
         assert_eq!(phrase("IsRace(2)"), "Be race 2");
@@ -2013,7 +1997,10 @@ mod tests {
         );
         assert_eq!(phrase("StatRpn(\"level > 5\")"), "Formula: level > 5");
         assert_eq!(phrase("EquippedItem(@item:sword)"), "Equip Wooden Sword");
-        assert_eq!(phrase("UnequippedItem(@item:sword)"), "Unequip Wooden Sword");
+        assert_eq!(
+            phrase("UnequippedItem(@item:sword)"),
+            "Unequip Wooden Sword"
+        );
     }
 
     #[test]
@@ -2042,7 +2029,11 @@ mod tests {
         );
         assert!(long.len() <= 2, "{long:?}");
         assert!(long.last().is_some_and(|line| line.ends_with('\u{2026}')));
-        assert!(long[..long.len() - 1].iter().all(|line| !line.ends_with('\u{2026}')));
+        assert!(
+            long[..long.len() - 1]
+                .iter()
+                .all(|line| !line.ends_with('\u{2026}'))
+        );
     }
 
     #[test]
@@ -2061,11 +2052,16 @@ mod tests {
         );
         let labels: Vec<&str> = graph.edges.iter().map(|edge| edge.label.as_str()).collect();
         assert!(labels.contains(&"Choose answer 1"), "{labels:?}");
-        assert!(labels.contains(&"Kill 20 \u{00d7} Ayla's Rat"), "{labels:?}");
+        assert!(
+            labels.contains(&"Kill 20 \u{00d7} Ayla's Rat"),
+            "{labels:?}"
+        );
         assert!(labels.contains(&"Talk to Ayla"), "{labels:?}");
         assert!(labels.contains(&"Have Potion of Terror"), "{labels:?}");
         assert!(
-            labels.iter().all(|label| !label.contains("Npcs(") && !label.contains('@')),
+            labels
+                .iter()
+                .all(|label| !label.contains("Npcs(") && !label.contains('@')),
             "no raw rules or references in labels: {labels:?}"
         );
         // Columns leave at least the minimum gap, and wider labels grow it.
@@ -2086,22 +2082,13 @@ mod tests {
         let measure_ui = |text: &str, bold: bool| {
             (text.chars().count() as f32 * if bold { 6.4 } else { 5.0 }).ceil() as i32
         };
-        let prepared = prepare(
-            &graph,
-            pan,
-            zoom,
-            None,
-            None,
-            None,
-            canvas,
-            &measure_ui,
-        );
+        let prepared = prepare(&graph, pan, zoom, None, None, None, canvas, &measure_ui);
         assert!(prepared.labels.iter().all(|label| label.lines.len() <= 2));
         assert!(prepared.labels.iter().all(|label| {
-            label.lines.iter().all(|line| {
-                !line.trim().is_empty()
-                    && !line.ends_with("\u{2026} ")
-            })
+            label
+                .lines
+                .iter()
+                .all(|line| !line.trim().is_empty() && !line.ends_with("\u{2026} "))
         }));
     }
 }

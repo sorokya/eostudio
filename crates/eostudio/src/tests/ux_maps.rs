@@ -682,11 +682,8 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
         let _ = h.render();
         let _ = h.render();
         ux_fix2_shot(h, &format!("map-properties-{suffix}"));
-        let fill_button = h
-            .app()
-            .properties_dock
-            .as_ref()
-            .and_then(|dock| {
+        let fill_button =
+            h.app().properties_dock.as_ref().and_then(|dock| {
                 dock.widgets.iter().find_map(|widget| match widget {
                     crate::map_edit::properties::HeaderWidget::Graphic {
                         field, button, ..
@@ -809,7 +806,6 @@ fn ux_fix2_review_screenshots() {
     }
 }
 
-
 fn ux_fix2_fill_value(project: &Project, key: &Key) -> i64 {
     match eostudio_core::edit::map_header_value_at(project, key, &FieldPath::new("fill_tile")) {
         Ok(Value::Int(value)) => value,
@@ -885,7 +881,11 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
     let palette = schema
         .map
         .as_ref()
-        .and_then(|map| map.graphic_layers.iter().find(|layer| layer.key == "ground"))
+        .and_then(|map| {
+            map.graphic_layers
+                .iter()
+                .find(|layer| layer.key == "ground")
+        })
         .map(|layer| {
             crate::map_edit::palette::graphic_palette_graphics(&project, layer)
                 .into_iter()
@@ -898,7 +898,11 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
         assert_eq!(picker.doc, DocKey::Map(town_key.clone()));
         assert_eq!(picker.path, FieldPath::new("fill_tile"));
         (
-            picker.entry_files().into_iter().map(|(value, _, _)| value).collect::<Vec<_>>(),
+            picker
+                .entry_files()
+                .into_iter()
+                .map(|(value, _, _)| value)
+                .collect::<Vec<_>>(),
             picker.list,
         )
     };
@@ -1014,7 +1018,8 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
         .or_else(|| project.quests.keys().next().cloned())
         .expect("a quest");
     let first_doc = DocKey::Quest(first_key);
-    app.h.send(Msg::Document(DocumentMsg::Open(first_doc.clone())));
+    app.h
+        .send(Msg::Document(DocumentMsg::Open(first_doc.clone())));
     let _ = app.h.render();
     app.h.send(Msg::Quest(QuestMsg::TabSelected {
         doc: first_doc.clone(),
@@ -1032,8 +1037,7 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
             eostudio_core::project::QuestDialect::Original => eostudio_quest::Dialect::Original,
             eostudio_core::project::QuestDialect::EoPlus => eostudio_quest::Dialect::EoPlus,
         };
-        let analysis =
-            eostudio_quest::analyze(&source.text, dialect, env.catalog(), Some(&env));
+        let analysis = eostudio_quest::analyze(&source.text, dialect, env.catalog(), Some(&env));
         let graph = {
             let ui = app.h.ui();
             let measure = |text: &str| ui.text_size(text, false).width;
@@ -1047,8 +1051,7 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
             )
         };
         assert!(!graph.nodes.is_empty(), "{} has states", key.as_str());
-        let (pan, zoom) =
-            crate::quest_doc::graph::fit_view(&graph, canvas_w, canvas_h);
+        let (pan, zoom) = crate::quest_doc::graph::fit_view(&graph, canvas_w, canvas_h);
         assert!(
             zoom >= 0.18,
             "{} fits readably at 1024x768: zoom {zoom}, size {:?}",
@@ -1147,8 +1150,7 @@ fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
         }
         // Zoom keeps the world point under the anchor fixed; pan translates.
         let anchor = Point::new(canvas_w / 2, canvas_h / 2);
-        let (zoom_pan, zoomed) =
-            crate::quest_doc::graph::zoom_around(pan, zoom, anchor, 1.25);
+        let (zoom_pan, zoomed) = crate::quest_doc::graph::zoom_around(pan, zoom, anchor, 1.25);
         assert!(zoomed > zoom && zoomed <= 3.0);
         let before = crate::quest_doc::graph::world_at(pan, zoom, anchor);
         let after = crate::quest_doc::graph::world_at(zoom_pan, zoomed, anchor);
