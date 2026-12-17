@@ -415,6 +415,10 @@ pub struct SpriteRenderer {
     /// Cached `PixelKeyed` key colour per bitmap, read from source pixel
     /// `(1, 32)` (`docs/rendering/actors.md` §0.1; `K/Gfx_player.cpp:123-159`).
     pixel_keys: HashMap<BitmapRef, [u8; 3]>,
+    /// Reused per-frame instance and line staging buffers, so panning does not
+    /// allocate fresh vertex data on every mouse move.
+    instance_bytes: Vec<u8>,
+    line_bytes: Vec<u8>,
 }
 
 impl SpriteRenderer {
@@ -428,6 +432,8 @@ impl SpriteRenderer {
             gpu: None,
             prepared: None,
             pixel_keys: HashMap::new(),
+            instance_bytes: Vec::new(),
+            line_bytes: Vec::new(),
         }
     }
 
@@ -455,17 +461,25 @@ impl SpriteRenderer {
             self.gpu = Some(Gpu::new(device));
         }
 
+        let Self {
+            atlas,
+            gpu: _,
+            prepared: _,
+            pixel_keys,
+            instance_bytes,
+            line_bytes,
+        } = self;
         let zoom = f64::from(camera.zoom_percent()) / 100.0 * f64::from(scale.max(1));
-        let mut bytes =
-            Vec::with_capacity(scene.sprites.len().saturating_mul(INSTANCE_STRIDE as usize));
+        instance_bytes.clear();
+        instance_bytes.reserve(scene.sprites.len().saturating_mul(INSTANCE_STRIDE as usize));
         let mut batches: Vec<Batch> = Vec::new();
         let mut instance_count = 0usize;
         let mut sprites_drawn = 0usize;
         let mut sprites_skipped = 0usize;
 
-        self.atlas.begin_frame();
+        atlas.begin_frame();
         for sprite in &scene.sprites {
-            let Some(entry) = self.atlas.ensure(device, queue, source, sprite.src) else {
+            let Some(entry) = atlas.ensure(device, queue, source, sprite.src) else {
                 sprites_skipped += 1;
                 continue;
             };
@@ -488,7 +502,7 @@ impl SpriteRenderer {
             let (alpha, key_enabled, key) = match sprite.blend {
                 Blend::Alpha(alpha) => (f32::from(alpha) / 255.0, 0.0, [0, 0, 0]),
                 Blend::PixelKeyed => {
-                    let key = self.pixel_key(sprite.src, source);
+                    let key = pixel_key(pixel_keys, sprite.src, source);
                     (1.0, 1.0, key)
                 }
                 Blend::Keyed | Blend::Half => (1.0, 0.0, [0, 0, 0]),
@@ -508,35 +522,35 @@ impl SpriteRenderer {
             }
 
             push_vec4(
-                &mut bytes,
+                instance_bytes,
                 left as f32,
                 top as f32,
                 width as f32,
                 height as f32,
             );
             push_vec4(
-                &mut bytes,
+                instance_bytes,
                 rect.x as f32,
                 rect.y as f32,
                 rect.width as f32,
                 rect.height as f32,
             );
             push_vec4(
-                &mut bytes,
+                instance_bytes,
                 entry.rect.x as f32,
                 entry.rect.y as f32,
                 bitmap_width as f32,
                 bitmap_height as f32,
             );
             push_vec4(
-                &mut bytes,
+                instance_bytes,
                 if sprite.flip_x { 1.0 } else { 0.0 },
                 alpha,
                 0.0,
                 0.0,
             );
             push_vec4(
-                &mut bytes,
+                instance_bytes,
                 f32::from(key[0]),
                 f32::from(key[1]),
                 f32::from(key[2]),
@@ -545,19 +559,20 @@ impl SpriteRenderer {
             instance_count += 1;
             sprites_drawn += 1;
         }
-        self.atlas.end_frame();
+        atlas.end_frame();
 
-        let mut line_bytes = Vec::with_capacity(scene.lines.len() * 6 * LINE_STRIDE as usize);
+        line_bytes.clear();
+        line_bytes.reserve(scene.lines.len() * 6 * LINE_STRIDE as usize);
         let line_scale = f64::from(camera.zoom_percent()) / 100.0 * f64::from(scale.max(1));
         let line_thickness = f64::from(scale.max(1)).max(1.0);
         for line in &scene.lines {
-            push_line_quad(&mut line_bytes, line, camera, line_scale, line_thickness);
+            push_line_quad(line_bytes, line, camera, line_scale, line_thickness);
         }
         let line_vertices = line_bytes.len() / LINE_STRIDE as usize;
 
         if let Some(gpu) = self.gpu.as_mut() {
-            gpu.write_instances(device, queue, &bytes);
-            gpu.write_lines(device, queue, &line_bytes);
+            gpu.write_instances(device, queue, instance_bytes);
+            gpu.write_lines(device, queue, line_bytes);
         }
         let clear = scene.clear.unwrap_or([0, 0, 0]);
         let batch_count = batches.len();
@@ -572,19 +587,6 @@ impl SpriteRenderer {
             sprites_skipped,
             batches: batch_count,
         }
-    }
-
-    fn pixel_key(&mut self, bitmap: BitmapRef, source: &dyn BitmapSource) -> [u8; 3] {
-        if let Some(&key) = self.pixel_keys.get(&bitmap) {
-            return key;
-        }
-        let key = source
-            .pixels(bitmap)
-            .as_deref()
-            .map(pixel_key_for_image)
-            .unwrap_or([0, 0, 0]);
-        self.pixel_keys.insert(bitmap, key);
-        key
     }
 
     /// Records the prepared scene into `target`, clearing it to the scene's
@@ -603,7 +605,7 @@ impl SpriteRenderer {
             atlas,
             gpu,
             prepared,
-            pixel_keys: _,
+            ..
         } = self;
         let Some(gpu) = gpu.as_mut() else {
             return;
@@ -757,6 +759,23 @@ impl Default for SpriteRenderer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn pixel_key(
+    pixel_keys: &mut HashMap<BitmapRef, [u8; 3]>,
+    bitmap: BitmapRef,
+    source: &dyn BitmapSource,
+) -> [u8; 3] {
+    if let Some(&key) = pixel_keys.get(&bitmap) {
+        return key;
+    }
+    let key = source
+        .pixels(bitmap)
+        .as_deref()
+        .map(pixel_key_for_image)
+        .unwrap_or([0, 0, 0]);
+    pixel_keys.insert(bitmap, key);
+    key
 }
 
 fn push_vec4(bytes: &mut Vec<u8>, x: f32, y: f32, z: f32, w: f32) {
