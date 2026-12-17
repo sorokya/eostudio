@@ -66,6 +66,7 @@ pub mod view {
 pub mod project {
     pub const VALIDATE: usize = 0;
     pub const EXPORT: usize = 3;
+    pub const UPDATE_SCHEMAS: usize = 5;
 }
 
 /// Tools submenu item indices.
@@ -285,11 +286,17 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                             Msg::Menu(MenuMsg::ImportProject(2)),
                         ))
                         .item(item(
-                            "&Deep (REOSERV)...",
+                            "&Deep (EoPub serv_*.epf)...",
                             Msg::Menu(MenuMsg::ImportProject(3)),
                         )),
                 )
-                .item(export_submenu(false)),
+                .item(export_submenu(false))
+                .separator()
+                .item(
+                    MenuItem::new("Update &schemas from preset\u{2026}")
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::UpdateSchemas)),
+                ),
         )
         .submenu("&Build", build_menu(false, &[]))
         .submenu(
@@ -371,7 +378,7 @@ fn export_submenu(enabled: bool) -> MenuItem<Msg> {
             Msg::Menu(MenuMsg::ExportProject(2)),
         ))
         .item(item(
-            "&Deep (REOSERV)...",
+            "&Deep (EoPub serv_*.epf)...",
             Msg::Menu(MenuMsg::ExportProject(3)),
         ));
     let mut item = MenuItem::new("&Export").enabled(enabled);
@@ -468,6 +475,9 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
             item.set_enabled(enabled);
         }
         if let Some(item) = items.items_mut().get_mut(project::EXPORT) {
+            item.set_enabled(enabled);
+        }
+        if let Some(item) = items.items_mut().get_mut(project::UPDATE_SCHEMAS) {
             item.set_enabled(enabled);
         }
     }

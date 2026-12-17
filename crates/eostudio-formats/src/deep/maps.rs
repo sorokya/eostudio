@@ -1,4 +1,4 @@
-//! Deep/REOSERV map import and export.
+//! Deep (EoPub `serv_*.epf`) map import and export.
 //!
 //! Deep uses the same EMF container as Vanilla and EOSERV; the loader is
 //! `../reoserv/src/world/load_maps.rs:26-101`: it globs `data/maps/*.emf`,
@@ -14,7 +14,7 @@ use crate::eoserv::maps as shared;
 
 use super::DeepError;
 
-/// Classifies a Deep map path exactly as the reoserv loader does.
+/// Classifies a Deep map path exactly as the EoPub loader does.
 pub fn classify_path(path: &str) -> Option<u32> {
     let rest = path.strip_prefix("maps/")?;
     if rest.contains('/') || !rest.ends_with(".emf") {
@@ -32,8 +32,10 @@ pub(crate) fn import(
     entries: &[(String, u32, Vec<u8>)],
     project: &mut Project,
     warnings: &mut Vec<String>,
+    policy: crate::ConflictPolicy,
+    conflicts: &mut crate::ConflictCounts,
 ) -> Result<usize, DeepError> {
-    shared::import(entries, project, warnings).map_err(super::map_eoserv_error)
+    shared::import(entries, project, warnings, policy, conflicts).map_err(super::map_eoserv_error)
 }
 
 pub(crate) fn export(

@@ -17,7 +17,7 @@ use eostudio_formats::eoserv::EoservFile;
 use eostudio_formats::loss::LossReport;
 use eostudio_formats::survey::InputFile;
 use eostudio_formats::vanilla::VanillaFile;
-use eostudio_formats::{client, codec, deep, eoserv, vanilla};
+use eostudio_formats::{ConflictPolicy, client, codec, deep, eoserv, vanilla};
 
 use crate::app::{App, OpenProject};
 use crate::dialogs::messages::{
@@ -60,6 +60,9 @@ pub struct ImportRequest {
     pub source: PathBuf,
     pub target: PathBuf,
     pub preset: ImportPreset,
+    pub policy: ConflictPolicy,
+    /// True when importing into the already-open project (saved + reloaded).
+    pub applied_to_open: bool,
 }
 
 /// App-side state of the background build/import/export workflows.
@@ -303,6 +306,11 @@ fn run_import_job(
                 target.display()
             ));
         }
+    } else if request.applied_to_open {
+        return Err(format!(
+            "the open project folder {} no longer exists",
+            target.display()
+        ));
     } else {
         created = true;
     }
@@ -344,9 +352,10 @@ fn run_import_job(
                     bytes: file.bytes.clone(),
                 })
                 .collect();
-            let report = vanilla::import(&vanilla_files, &mut project)
+            let report = vanilla::import_with_policy(&vanilla_files, &mut project, request.policy)
                 .map_err(|error| format!("importing Vanilla server: {error}"))?;
             notes.push(counts_note(&report.counts));
+            notes.push(report.conflicts.note(request.policy));
             if !report.passthrough.is_empty() {
                 notes.push(format!("passthrough files: {}", report.passthrough.len()));
             }
@@ -369,9 +378,10 @@ fn run_import_job(
                     bytes: file.bytes.clone(),
                 })
                 .collect();
-            let report = client::import(&client_files, &mut project)
+            let report = client::import_with_policy(&client_files, &mut project, request.policy)
                 .map_err(|error| format!("importing Vanilla client: {error}"))?;
             notes.push(counts_note(&report.counts));
+            notes.push(report.conflicts.note(request.policy));
             if !report.passthrough.is_empty() {
                 notes.push(format!("passthrough files: {}", report.passthrough.len()));
             }
@@ -391,9 +401,10 @@ fn run_import_job(
                     bytes: file.bytes.clone(),
                 })
                 .collect();
-            let report = eoserv::import(&eoserv_files, &mut project)
+            let report = eoserv::import_with_policy(&eoserv_files, &mut project, request.policy)
                 .map_err(|error| format!("importing EOSERV: {error}"))?;
             notes.push(counts_note(&report.counts));
+            notes.push(report.conflicts.note(request.policy));
             for warning in &report.warnings {
                 notes.push(format!("warning: {warning}"));
             }
@@ -407,9 +418,10 @@ fn run_import_job(
                     bytes: file.bytes.clone(),
                 })
                 .collect();
-            let report = deep::import(&deep_files, &mut project)
+            let report = deep::import_with_policy(&deep_files, &mut project, request.policy)
                 .map_err(|error| format!("importing Deep: {error}"))?;
             notes.push(counts_note(&report.counts));
+            notes.push(report.conflicts.note(request.policy));
             for warning in &report.warnings {
                 notes.push(format!("warning: {warning}"));
             }
@@ -439,6 +451,7 @@ fn run_import_job(
         preset,
         losses,
         notes,
+        applied_to_open: request.applied_to_open,
         open: Box::new(open),
     })
 }
@@ -809,7 +822,14 @@ impl App {
                     job.losses,
                     format!("Import {} (preset {})", job.format.label(), job.preset),
                 );
-                content.notes = job.notes.clone();
+                let mut notes = job.notes.clone();
+                if job.applied_to_open {
+                    let message = "Applied the import to the open project and reloaded it from disk; undo history was cleared.".to_owned();
+                    self.log_output(ui, message.clone());
+                    notes.push(message);
+                    self.project_undo = eostudio_core::edit::UndoStack::new();
+                }
+                content.notes = notes;
                 self.pending_loss_after_open = Some(content);
                 self.finish_open_project(ui, *job.open);
             }

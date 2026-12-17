@@ -56,6 +56,7 @@ pub struct EoservImportReport {
     /// Original paths kept under `passthrough/eoserv/` (unknown files).
     pub passthrough: Vec<String>,
     pub losses: LossReport,
+    pub conflicts: crate::ConflictCounts,
 }
 
 /// Files and loss report produced by an EOSERV export.
@@ -205,6 +206,15 @@ pub fn import(
     files: &[EoservFile],
     project: &mut Project,
 ) -> Result<EoservImportReport, EoservError> {
+    import_with_policy(files, project, crate::ConflictPolicy::Skip)
+}
+
+/// Imports an EOSERV/etheos data folder applying `policy` per record and file.
+pub fn import_with_policy(
+    files: &[EoservFile],
+    project: &mut Project,
+    policy: crate::ConflictPolicy,
+) -> Result<EoservImportReport, EoservError> {
     let mut report = EoservImportReport {
         losses: LossReport::new("import", "eoserv", "project"),
         ..EoservImportReport::default()
@@ -248,35 +258,54 @@ pub fn import(
         }
     }
 
-    pubs::import(&pub_files, project, &mut report)?;
+    pubs::import(&pub_files, project, &mut report, policy)?;
     // Maps are imported before the INIs because home.ini references map ids,
     // and before quests so quest map references resolve through the lock.
-    let map_count = maps::import(&map_files, project, &mut report.warnings)?;
+    let map_count = maps::import(
+        &map_files,
+        project,
+        &mut report.warnings,
+        policy,
+        &mut report.conflicts,
+    )?;
     report.counts.insert("maps".to_owned(), map_count);
 
     for name in EOSERV_INI_FILES {
         let Some(file) = ini_files.remove(name) else {
             continue;
         };
-        project.insert_passthrough(template_path(name), file.bytes.clone());
+        let template = template_path(name);
+        if report
+            .conflicts
+            .decide(project.passthrough.contains_key(&template), policy)
+        {
+            project.insert_passthrough(template, file.bytes.clone());
+        }
         let doc = ini::IniDocument::parse_bytes(name, &file.bytes)?;
         match *name {
-            "shops.ini" => shops::import(&doc, project, &mut report)?,
-            "skills.ini" => skills::import(&doc, project, &mut report)?,
-            "drops.ini" => drops::import(&doc, project, &mut report)?,
-            "home.ini" => home::import(&doc, project, &mut report)?,
-            "speech.ini" => speech::import(&doc, project, &mut report)?,
+            "shops.ini" => shops::import(&doc, project, &mut report, policy)?,
+            "skills.ini" => skills::import(&doc, project, &mut report, policy)?,
+            "drops.ini" => drops::import(&doc, project, &mut report, policy)?,
+            "home.ini" => home::import(&doc, project, &mut report, policy)?,
+            "speech.ini" => speech::import(&doc, project, &mut report, policy)?,
             "formulas.ini" => formulas::import(&doc, project, &mut report)?,
             _ => {}
         }
     }
 
-    let quest_count = quests::import(&quest_files, project)?;
+    let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
     report.counts.insert("quests".to_owned(), quest_count);
 
     for file in passthrough {
+        let relative = format!("eoserv/{}", file.path);
+        if !report
+            .conflicts
+            .decide(project.passthrough.contains_key(&relative), policy)
+        {
+            continue;
+        }
         report.passthrough.push(file.path.clone());
-        project.insert_passthrough(format!("eoserv/{}", file.path), file.bytes);
+        project.insert_passthrough(relative, file.bytes);
     }
 
     project.mark_manifest_dirty();

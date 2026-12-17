@@ -1,4 +1,4 @@
-//! Deep/REOSERV quest import and export.
+//! Deep (EoPub `serv_*.epf`) quest import and export.
 //!
 //! `../reoserv/src/utils/load_quests.rs:5-60` loads every
 //! `data/quests/*.eqf`, takes the text before the first `.` as an `i32` id,
@@ -15,7 +15,7 @@ use crate::loss::LossReport;
 
 use super::DeepError;
 
-/// Classifies a Deep quest path per the reoserv loader.
+/// Classifies a Deep quest path per the EoPub loader.
 pub fn classify_path(path: &str) -> Option<u32> {
     shared::classify_deep_path(path)
 }
@@ -23,8 +23,10 @@ pub fn classify_path(path: &str) -> Option<u32> {
 pub(crate) fn import(
     entries: &[(String, u32, Vec<u8>)],
     project: &mut Project,
+    policy: crate::ConflictPolicy,
+    conflicts: &mut crate::ConflictCounts,
 ) -> Result<usize, DeepError> {
-    shared::import(entries, project).map_err(super::map_eoserv_error)
+    shared::import(entries, project, policy, conflicts).map_err(super::map_eoserv_error)
 }
 
 pub(crate) fn export(

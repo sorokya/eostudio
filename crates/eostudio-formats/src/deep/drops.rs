@@ -1,13 +1,13 @@
 //! Deep `serv_drops.epf` drop-rate conversion and loss reporting.
 //!
-//! Deep stores each drop chance in 1/10000 units; reoserv reads the short and
+//! Deep stores each drop chance in 1/10000 units; the EoPub loader reads the short and
 //! computes `rate = floor(stored / 10000 * 64000)` = `floor(stored * 32 / 5)`
 //! (`../reoserv/src/utils/load_drop_file.rs:84`). The canonical project rate is
 //! out of 64000 (`DESIGN.md` §5; eo-verity
 //! `server/src/game/Npcvalues.cpp:256-285`), and the schema's `deep` layout
 //! applies `scale = { numerator = 5, denominator = 32 }` (`docs/schema.md`).
 //!
-//! Decoding is lossless for the rates reoserv actually plays: every stored
+//! Decoding is lossless for the rates the loader actually plays: every stored
 //! short maps to `floor(stored * 32 / 5)`, and the codec's rounded encode
 //! (`round(canonical * 5 / 32)`) maps that canonical value back to the same
 //! stored short. Exporting an arbitrary project rate can still land on a
@@ -30,7 +30,7 @@ pub const MAX_DROP_RATE: i64 = 64_000;
 /// The short stored in a Deep drop row for a canonical 1/64000 rate.
 ///
 /// Matches the codec's scaled-integer encode (`round(value * n / d)`,
-/// `crates/eostudio-formats/src/codec.rs`) and reoserv's inverse formula.
+/// `crates/eostudio-formats/src/codec.rs`) and the loader's inverse formula.
 pub fn stored_rate(canonical: i64) -> i64 {
     let canonical = i128::from(canonical.clamp(0, MAX_DROP_RATE));
     let stored = (canonical * i128::from(SCALE_NUMERATOR) + i128::from(SCALE_DENOMINATOR / 2))
@@ -38,7 +38,7 @@ pub fn stored_rate(canonical: i64) -> i64 {
     stored as i64
 }
 
-/// The canonical 1/64000 rate reoserv reads back from a Deep stored short.
+/// The canonical 1/64000 rate the loader reads back from a Deep stored short.
 pub fn decoded_rate(stored: i64) -> i64 {
     let stored = i128::from(stored.max(0));
     let canonical = (stored * i128::from(SCALE_DENOMINATOR)) / i128::from(SCALE_NUMERATOR);
@@ -92,7 +92,7 @@ pub fn report_export_losses(
                     table,
                     label,
                     rate_field.name.clone(),
-                    "Deep serv_drops.epf stores rates in 1/10000 units; the nearest representable rate is used (reoserv floors it back to 1/64000)",
+                    "Deep serv_drops.epf stores rates in 1/10000 units; the nearest representable rate is used (the 1/10000 scale floors it back to 1/64000)",
                 )
                 .old(format!("{rate}/64000"))
                 .new_value(format!("{effective}/64000")),

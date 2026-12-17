@@ -24,6 +24,7 @@ impl App {
             | WorkMsg::ImportSource(_)
             | WorkMsg::ImportTarget(_)
             | WorkMsg::ImportPreset(_)
+            | WorkMsg::ImportConflict(_)
             | WorkMsg::ImportStart
             | WorkMsg::ImportResult(_) => self.handle_import_message(ui, message),
             WorkMsg::ImportFinished { token, result } => {
@@ -31,6 +32,10 @@ impl App {
                 let result = result.clone();
                 self.handle_import_finished(ui, token, result);
             }
+            WorkMsg::SchemaUpdatePreset(_)
+            | WorkMsg::SchemaUpdateToggle(_, _)
+            | WorkMsg::SchemaUpdateApply
+            | WorkMsg::SchemaUpdateResult(_) => self.handle_schema_update_message(ui, message),
             WorkMsg::ExportFormat(_)
             | WorkMsg::ExportOutput(_)
             | WorkMsg::ExportIdPolicy(_)

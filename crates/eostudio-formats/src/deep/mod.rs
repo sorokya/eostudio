@@ -1,4 +1,4 @@
-//! Deep (PubStudio / REOSERV) server data import and export (DESIGN.md §5,
+//! Deep (EoPub `serv_*.epf`) server data import and export (DESIGN.md §5,
 //! §11 M9; `docs/milestones/M9.md` task B).
 //!
 //! Sources (read-only, cited in the mapping code):
@@ -41,7 +41,9 @@ use eostudio_core::schema::presets;
 use eostudio_core::schema::{HeaderRole, Role, ScalarEncoding, Schema};
 use thiserror::Error;
 
+use crate::ConflictPolicy;
 use crate::codec::{self, CodecError, Header};
+use crate::conflict::seed_lock;
 use crate::eoserv::pubs as eoserv_pubs;
 use crate::eoserv::roles::{field_int, find_role};
 use crate::eoserv::{EoservError, EoservFile, EoservImportReport, ExportIds};
@@ -56,7 +58,7 @@ pub mod roles;
 pub const DEEP_LAYOUT: &str = "deep";
 
 /// The five Deep server pub files and their schema tables, in canonical order.
-/// Names and magic bytes come from the reoserv `load_*_file.rs` loaders.
+/// Names and magic bytes are the official EoPub editor's `serv_*.epf` export (loader reference `../reoserv/src/utils/load_*_file.rs`).
 pub const SERVER_FILES: &[(&str, &str)] = &[
     ("shops", "serv_shops.epf"),
     ("skill_masters", "serv_trainers.epf"),
@@ -81,6 +83,7 @@ pub struct DeepImportReport {
     /// Original paths kept under `passthrough/deep/` (unknown files).
     pub passthrough: Vec<String>,
     pub losses: LossReport,
+    pub conflicts: crate::ConflictCounts,
 }
 
 /// Files and loss report produced by a Deep export.
@@ -161,7 +164,7 @@ pub fn file_name(table: &str) -> Option<&'static str> {
 }
 
 /// The canonical Deep path under a data directory (`data/pub/serv_*.epf`,
-/// matching reoserv's `File::open("data/pub/serv_shops.epf")`).
+/// matching the EoPub loader's `File::open("data/pub/serv_shops.epf")`).
 pub fn canonical_path(table: &str) -> Option<String> {
     file_name(table).map(|name| format!("pub/{name}"))
 }
@@ -236,6 +239,16 @@ fn bodies_hash(schema: &Schema, records: &[Record]) -> Result<String, CodecError
 /// `serv_*.epf` files are then decoded with the project schema's `deep`
 /// layout; unknown files are stored verbatim under `passthrough/deep/`.
 pub fn import(files: &[DeepFile], project: &mut Project) -> Result<DeepImportReport, DeepError> {
+    import_with_policy(files, project, ConflictPolicy::Skip)
+}
+
+/// Imports Deep (EoPub `serv_*.epf`) data files into `project`, applying
+/// `policy` per record key and per file.
+pub fn import_with_policy(
+    files: &[DeepFile],
+    project: &mut Project,
+    policy: ConflictPolicy,
+) -> Result<DeepImportReport, DeepError> {
     let mut report = DeepImportReport {
         losses: LossReport::new("import", "deep", "project"),
         ..DeepImportReport::default()
@@ -282,29 +295,44 @@ pub fn import(files: &[DeepFile], project: &mut Project) -> Result<DeepImportRep
             losses: LossReport::new("import", "deep", "project"),
             ..EoservImportReport::default()
         };
-        eoserv_pubs::import(&pub_files, project, &mut pub_report).map_err(map_eoserv_error)?;
+        eoserv_pubs::import(&pub_files, project, &mut pub_report, policy)
+            .map_err(map_eoserv_error)?;
         for (table, count) in pub_report.counts {
             report.counts.insert(table, count);
         }
         report.warnings.extend(pub_report.warnings);
         report.losses.extend(pub_report.losses);
+        report.conflicts.merge(pub_report.conflicts);
     }
 
     // Maps are imported before the server EPFs because serv_inns.epf
     // references map ids, and before quests for quest map references.
-    let map_count = maps::import(&map_files, project, &mut report.warnings)?;
+    let map_count = maps::import(
+        &map_files,
+        project,
+        &mut report.warnings,
+        policy,
+        &mut report.conflicts,
+    )?;
     report.counts.insert("maps".to_owned(), map_count);
 
     for file in &server_files {
-        import_server_file(file, project, &mut report)?;
+        import_server_file(file, project, &mut report, policy)?;
     }
 
-    let quest_count = quests::import(&quest_files, project)?;
+    let quest_count = quests::import(&quest_files, project, policy, &mut report.conflicts)?;
     report.counts.insert("quests".to_owned(), quest_count);
 
     for file in passthrough {
+        let relative = format!("deep/{}", file.path);
+        if !report
+            .conflicts
+            .decide(project.passthrough.contains_key(&relative), policy)
+        {
+            continue;
+        }
         report.passthrough.push(file.path.clone());
-        project.insert_passthrough(format!("deep/{}", file.path), file.bytes);
+        project.insert_passthrough(relative, file.bytes);
     }
 
     project.mark_manifest_dirty();
@@ -316,6 +344,7 @@ fn import_server_file(
     file: &DeepFile,
     project: &mut Project,
     report: &mut DeepImportReport,
+    policy: ConflictPolicy,
 ) -> Result<(), DeepError> {
     let table = table_for_path(&file.path)
         .ok_or_else(|| DeepError::invalid(&file.path, "not a Deep server file"))?;
@@ -336,12 +365,17 @@ fn import_server_file(
     })?;
     roles::report_missing_roles(table, &schema, &file.path, &mut report.losses);
 
-    // A new source path replaces any previous manifest entry for the same
-    // table so export writes the file back where it came from.
-    project
-        .manifest
-        .files
-        .retain(|path, _| table_for_path(path) != Some(table));
+    let write_manifest = report
+        .conflicts
+        .decide(project.manifest.files.contains_key(&file.path), policy);
+    if write_manifest {
+        // A new source path replaces any previous manifest entry for the same
+        // table so export writes the file back where it came from.
+        project
+            .manifest
+            .files
+            .retain(|path, _| table_for_path(path) != Some(table));
+    }
 
     let order = if let Some(attachment) = schema.attach_to.clone() {
         import_attached(
@@ -353,21 +387,24 @@ fn import_server_file(
             &attachment.table,
             &attachment.owner_field,
             &records,
+            policy,
         )?
     } else {
-        import_own_id(file, project, report, &schema, table, &records)?
+        import_own_id(file, project, report, &schema, table, &records, policy)?
     };
 
-    project.manifest.files.insert(
-        file.path.clone(),
-        BinaryFileMeta {
-            checksums: header.checksums,
-            version: header.version,
-            content_hash,
-            order,
-            eof: None,
-        },
-    );
+    if write_manifest {
+        project.manifest.files.insert(
+            file.path.clone(),
+            BinaryFileMeta {
+                checksums: header.checksums,
+                version: header.version,
+                content_hash,
+                order,
+                eof: None,
+            },
+        );
+    }
     report.counts.insert(table.to_owned(), records.len());
     project.mark_lock_dirty();
     Ok(())
@@ -383,12 +420,14 @@ fn import_own_id(
     schema: &Schema,
     table: &str,
     records: &[Record],
+    policy: ConflictPolicy,
 ) -> Result<Option<Vec<Key>>, DeepError> {
     let existing: Vec<Key> = project
         .tables
         .get(table)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
+    let existing_set: BTreeSet<Key> = existing.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing);
     let id_field = schema.id_field().cloned();
     let name_field = find_role(&schema.fields, &Role::Name).cloned();
@@ -429,11 +468,19 @@ fn import_own_id(
                 _ => None,
             })
             .unwrap_or("");
-        let key = allocator.allocate(name, fallback_prefix(table), id);
-        project
-            .lock
-            .insert_if_missing(table, key.clone(), id)
-            .map_err(|error| DeepError::Lock(error.to_string()))?;
+        let base = KeyAllocator::base_key(name, fallback_prefix(table), id);
+        let key = if existing_set.contains(&base) {
+            if !report.conflicts.decide(true, policy) {
+                source_keys.push(base);
+                source_ids.push(id);
+                continue;
+            }
+            base
+        } else {
+            report.conflicts.decide(false, policy);
+            allocator.allocate(name, fallback_prefix(table), id)
+        };
+        seed_lock(&mut project.lock, table, &key, id).map_err(DeepError::Lock)?;
         let clamped = roles::clamp_record_to_schema(
             schema,
             raw,
@@ -488,12 +535,14 @@ fn import_attached(
     owner_table: &str,
     owner_field_name: &str,
     records: &[Record],
+    policy: ConflictPolicy,
 ) -> Result<Option<Vec<Key>>, DeepError> {
     let existing_orphans: Vec<Key> = project
         .tables
         .get(table)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
+    let existing_orphan_set: BTreeSet<Key> = existing_orphans.iter().cloned().collect();
     let mut orphan_allocator = KeyAllocator::new(existing_orphans);
     let owner_field = schema
         .field(owner_field_name)
@@ -538,15 +587,38 @@ fn import_attached(
                 .get(owner_table)
                 .is_some_and(|owners| owners.contains_key(&owner_key))
         {
+            let existing_attached = project
+                .attached
+                .get(table)
+                .and_then(|owners| owners.get(&owner_key))
+                .is_some_and(|records| !records.is_empty());
             source_owner_ids.push(owner_id_u32);
             order_keys.push(owner_key.clone());
+            if !report.conflicts.decide(existing_attached, policy) {
+                continue;
+            }
             attached_for_owner.push((owner_key, converted));
         } else {
-            let key = orphan_allocator.allocate(
+            let base = KeyAllocator::base_key(
                 "",
                 fallback_prefix(owner_table),
                 u32::try_from(owner_id).unwrap_or(0),
             );
+            let key = if existing_orphan_set.contains(&base) {
+                if !report.conflicts.decide(true, policy) {
+                    source_owner_ids.push(owner_id_u32);
+                    order_keys.push(base);
+                    continue;
+                }
+                base
+            } else {
+                report.conflicts.decide(false, policy);
+                orphan_allocator.allocate(
+                    "",
+                    fallback_prefix(owner_table),
+                    u32::try_from(owner_id).unwrap_or(0),
+                )
+            };
             report.warnings.push(format!(
                 "{table} record {index} belongs to missing {owner_table} id {owner_id}; kept standalone as `{key}`"
             ));
@@ -584,7 +656,7 @@ fn import_attached(
     };
 
     for (owner_key, record) in attached_for_owner {
-        project.push_attached(table, &owner_key, record);
+        project.set_attached(table, &owner_key, vec![record]);
     }
     for (key, record) in standalone {
         project.insert_record(table, key, record);

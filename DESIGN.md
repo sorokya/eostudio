@@ -17,7 +17,7 @@ An all-in-one, source-controlled data studio for Endless Online, built on
   optimised for a GPU.
 - **Built around git.** A project is a plain-text folder that diffs, blames and merges well.
 - **Import and export**: Vanilla (eo-verity / original 0.0.28 server), EOSERV (pubs plus INI
-  files, `../etheos`), and Deep (PubStudio `serv_*.epf`, `../reoserv/src/utils/load_*_file.rs`).
+  files, `../etheos`), and Deep (the official EoPub editor's `serv_*.epf` export; loader reference `../reoserv/src/utils/load_*_file.rs`).
 - **Fast**: it opens instantly, decodes graphics lazily and redraws only when something changes,
   following bevel's own performance rules.
 
@@ -314,7 +314,7 @@ writes them all.
 
 ## 5. Formats
 
-| Data | Vanilla (0.0.28 server/client) | EOSERV / etheos | Deep (PubStudio) |
+| Data | Vanilla (0.0.28 server/client) | EOSERV / etheos | Deep (EoPub `serv_*.epf`) |
 |---|---|---|---|
 | Items, NPCs, spells, classes | `pub/dat001.eif`, `dtn001.enf`, `dsl001.esf`, `dat001.ecf`, split into 900-record parts (250 for classes) | single-file pubs | single-file pubs |
 | Shops | `pub/dts001.esf` | `shops.ini` | `serv_shops.epf` |
@@ -335,8 +335,8 @@ its effective rate (`effective_drop_rates`), so the odds players see do not chan
 whose rate changes is listed in the loss report.
 
 Exact field mappings are taken from `../eo-verity/docs/server/EOSERV_IMPORT.md` §4–6 (drop rate
-= percent × 640, the shop id rules, and so on) and from the reoserv `load_*_file.rs` loaders for
-`serv_*.epf`. Each importer cites its sources in a comment, eo-verity style.
+= percent × 640, the shop id rules, and so on) and from the `serv_*.epf` export of the official EoPub editor (loader reference
+`../reoserv/src/utils/load_*_file.rs`). Each importer cites its sources in a comment, eo-verity style.
 
 ## 6. The application
 
@@ -681,9 +681,9 @@ Scope:
   `home.ini`, `speech.ini`, `formulas.ini` (using the M4.5 infix ↔ RPN conversion and its loss
   entries), maps and EO+ quests (using M8 translation); exact mappings from eo-verity
   `EOSERV_IMPORT.md` and etheos, cited in code.
-- Deep import and export: `serv_shops.epf`, `serv_trainers.epf`, `serv_drops.epf`,
+- Deep (EoPub `serv_*.epf`) import and export: `serv_shops.epf`, `serv_trainers.epf`, `serv_drops.epf`,
   `serv_inns.epf`, `serv_chats.epf` using the `deep` schema layouts already present, plus maps
-  and quests; mappings cited from reoserv `load_*_file.rs`.
+  and quests; mappings cited from the `serv_*.epf` loader reference.
 - Drop rates normalised to effective rates when exporting to EOSERV percentages and every
   changed drop listed in the loss report; import picks a schema (or `--detect` reports failures
   with offset); role-based mappings report any missing role as a loss.

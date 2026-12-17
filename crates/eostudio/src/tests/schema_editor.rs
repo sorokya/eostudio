@@ -1389,3 +1389,113 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
     save_app_screenshot(&mut h, "m5-f-layout-binding.png");
     assert!(schema_state(&h, &schema_doc).selected_layout_item.is_some());
 }
+
+fn build_legacy_attrs_project(dir: &std::path::Path) {
+    fs::create_dir_all(dir).expect("create project dir");
+    let root = dir.to_string_lossy().into_owned();
+    let mut project =
+        Project::from_preset("0.3.x", "Schema Update Dialog", "0.3.x").expect("preset");
+    let mut items = project.schema("items").expect("items schema").clone();
+    items
+        .enums
+        .get_mut("ItemType")
+        .expect("ItemType enum")
+        .attrs
+        .clear();
+    let source = items.to_toml().into_bytes();
+    let schema = items.clone();
+    project.schemas.insert("items".to_owned(), items);
+    project.schema_files.insert("items".to_owned(), source);
+    let mut blade = blank_record(&schema);
+    blade.insert("name".into(), Value::Str("Legacy Blade".into()));
+    blade.insert("type".into(), Value::Enum("Weapon".into()));
+    let key = Key::new("legacy_blade").expect("key");
+    project.insert_record("items", key, blade);
+    project.save(&NativeFs, &root).expect("save project");
+}
+
+#[test]
+fn fb_import_schema_update_dialog_applies_and_undoes() {
+    let temp = TempDir::new("fb-schema-update-dialog");
+    let project_dir = temp.path.join("project");
+    build_legacy_attrs_project(&project_dir);
+    let (_guard, mut h) = launch(project_dir, 1100, 720);
+    let _ = h.render();
+
+    h.send(Msg::Menu(crate::msg::MenuMsg::UpdateSchemas));
+    let _ = h.render();
+    let _ = h.render();
+    let (ok, preset_combo, summary_handle, attrs_count) = {
+        let dialog = h
+            .app()
+            .schema_update_dialog
+            .as_ref()
+            .expect("Schema update dialog opens");
+        let attrs = dialog
+            .plan
+            .items
+            .iter()
+            .filter(|item| item.category == "Attributes" && item.additive)
+            .count();
+        (dialog.ok, dialog.preset_combo, dialog.summary, attrs)
+    };
+    let summary = h.ui()[summary_handle].caption().to_owned();
+    assert!(
+        attrs_count >= 10,
+        "item type attributes listed: {attrs_count}"
+    );
+    assert!(
+        summary.contains("change(s) selected"),
+        "summary reports selected changes: {summary}"
+    );
+    assert!(h.ui()[preset_combo].is_enabled(), "preset combo is usable");
+    let target = eostudio_core::schema::presets::load_table("0.3.x", "items").expect("preset");
+    let expected_toml = target.to_toml();
+    save_app_screenshot(&mut h, "fb-import-schema-update.png");
+    assert!(h.ui()[ok].is_enabled(), "Apply Selected enabled");
+    h.click_widget(ok);
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.app().schema_update_dialog.is_none(),
+        "dialog closes after applying"
+    );
+    {
+        let open = h.app().open.as_ref().expect("project open");
+        let items = open.project.schema("items").expect("items schema");
+        assert_eq!(items.to_toml(), expected_toml, "schema updated from preset");
+        let record = open
+            .project
+            .tables
+            .get("items")
+            .and_then(|records| records.values().next())
+            .expect("legacy item record");
+        assert_eq!(
+            record.get("type"),
+            Some(&Value::Enum("Weapon".into())),
+            "record preserved through schema update"
+        );
+    }
+    assert!(
+        h.app()
+            .output_lines
+            .iter()
+            .any(|line| line.contains("Updated schema(s) items from preset 0.3.x")),
+        "schema update logged to Output"
+    );
+    h.send(Msg::Menu(crate::msg::MenuMsg::Undo));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("project open after undo");
+        let items = open.project.schema("items").expect("items schema");
+        assert!(
+            items
+                .enum_def("ItemType")
+                .expect("ItemType")
+                .attrs
+                .is_empty(),
+            "undo restores the old schema"
+        );
+    }
+}

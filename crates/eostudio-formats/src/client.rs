@@ -22,6 +22,7 @@ use eostudio_egf::{EgfWriteOptions, read_egf, write_egf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::ConflictPolicy;
 use crate::codec;
 use crate::edf::{self, EdfEncoding, EdfFile};
 use crate::ehf::{self, EhfLine, EhfPage};
@@ -132,6 +133,7 @@ pub struct ClientImportReport {
     pub gfx: Vec<GfxImportSummary>,
     pub pub_comparisons: Vec<ClientPubComparison>,
     pub warnings: Vec<String>,
+    pub conflicts: crate::ConflictCounts,
 }
 
 // ---------------------------------------------------------------------------
@@ -565,14 +567,25 @@ fn format_dropped(dropped: &[eostudio_egf::DroppedContent]) -> usize {
     dropped.len()
 }
 
+/// Imports a client folder (in-memory file list) into an existing project,
+/// skipping existing files and records (the default conflict policy).
+pub fn import(
+    files: &[ClientFile],
+    project: &mut Project,
+) -> Result<ClientImportReport, ClientError> {
+    import_with_policy(files, project, ConflictPolicy::Skip)
+}
+
 /// Imports a client folder (in-memory file list) into an existing project.
 ///
 /// Client pubs are imported through the Vanilla importer when their project
 /// tables are empty; otherwise they are compared with the project records by
-/// id and reported without changing the project.
-pub fn import(
+/// id and reported without changing the project. Existing client files and
+/// graphics follow `policy` per file.
+pub fn import_with_policy(
     files: &[ClientFile],
     project: &mut Project,
+    policy: ConflictPolicy,
 ) -> Result<ClientImportReport, ClientError> {
     let parsed = parse_client_files(files);
     let mut report = ClientImportReport::default();
@@ -606,8 +619,9 @@ pub fn import(
         }
     }
     if !import_files.is_empty() {
-        let vanilla_report = vanilla::import(&import_files, project)?;
+        let vanilla_report = vanilla::import_with_policy(&import_files, project, policy)?;
         report.warnings.extend(vanilla_report.warnings);
+        report.conflicts.merge(vanilla_report.conflicts);
     }
     for group in &groups {
         if imported_tables.contains(&group.table) {
@@ -649,6 +663,10 @@ pub fn import(
             source,
         })?;
         let project_path = format!("strings/{stem}.toml");
+        let exists = project.client_files.contains_key(&project_path);
+        if !report.conflicts.decide(exists, policy) {
+            continue;
+        }
         let toml_bytes = edf_to_toml(&project_path, &decoded)?;
         project.insert_client_file(project_path, toml_bytes);
         edf_count += 1;
@@ -684,14 +702,23 @@ pub fn import(
                 odd_lines,
             },
         );
-        project.insert_client_file(format!("help/{stem}.txt"), text.into_bytes());
+        let help_path = format!("help/{stem}.txt");
+        let exists = project.client_files.contains_key(&help_path);
+        if !report.conflicts.decide(exists, policy) {
+            continue;
+        }
+        project.insert_client_file(help_path, text.into_bytes());
         ehf_count += 1;
     }
     if ehf_count > 0 {
-        project.insert_client_file(
-            "help/_meta.toml".to_owned(),
-            text_meta_to_bytes("help/_meta.toml", &help_meta)?,
-        );
+        let meta_path = "help/_meta.toml".to_owned();
+        let exists = project.client_files.contains_key(&meta_path);
+        if report.conflicts.decide(exists, policy) {
+            project.insert_client_file(
+                meta_path.clone(),
+                text_meta_to_bytes(&meta_path, &help_meta)?,
+            );
+        }
     }
     report.counts.insert("ehf".to_owned(), ehf_count);
 
@@ -745,17 +772,23 @@ pub fn import(
         grouped[*gfx_index].push((id, result.0, result.1));
     }
     let mut total_bitmaps = 0usize;
+    let mut gfx_files = 0usize;
     for (index, source) in sources.iter().enumerate() {
         let entries = std::mem::take(&mut grouped[index]);
+        let exists = project.graphics.files.contains_key(&source.file);
+        if !report.conflicts.decide(exists, policy) {
+            continue;
+        }
         total_bitmaps += entries.len();
         project.gfx_replace_file(&source.file, entries)?;
+        gfx_files += 1;
         report.gfx.push(GfxImportSummary {
             file: source.file.clone(),
             bitmaps: source.bitmaps.len(),
             dropped_items: source.dropped_items,
         });
     }
-    report.counts.insert("gfx_files".to_owned(), sources.len());
+    report.counts.insert("gfx_files".to_owned(), gfx_files);
     report
         .counts
         .insert("gfx_bitmaps".to_owned(), total_bitmaps);
@@ -763,8 +796,13 @@ pub fn import(
     // 5. Everything else is kept verbatim under passthrough/client/.
     let mut passthrough_count = 0usize;
     for (path, bytes) in parsed.passthrough {
+        let relative = format!("client/{path}");
+        let exists = project.passthrough.contains_key(&relative);
+        if !report.conflicts.decide(exists, policy) {
+            continue;
+        }
         report.passthrough.push(path.clone());
-        project.insert_passthrough(format!("client/{path}"), bytes);
+        project.insert_passthrough(relative, bytes);
         passthrough_count += 1;
     }
     report

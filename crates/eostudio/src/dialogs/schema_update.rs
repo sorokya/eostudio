@@ -1,0 +1,333 @@
+//! Project > Update schemas from preset dialog: compares each project schema
+//! with a built-in preset, lists additions/changes grouped by table with
+//! checkboxes (additive checked by default, destructive unchecked with a
+//! warning), and applies the selected changes as one undoable schema edit.
+
+use bevel::{
+    BorderStyle, Button, CheckBox, ComboBox, ComboStyle, FormId, Handle, Label, ScrollBox, Ui,
+};
+use eostudio_core::edit::Command;
+use eostudio_core::project::Project;
+use eostudio_core::schema::presets;
+use eostudio_core::schema_update::{self, SchemaUpdatePlan};
+
+use crate::app::App;
+use crate::dialogs::messages::WorkMsg;
+use crate::msg::{HelpMsg, Msg};
+use crate::shell::status;
+
+pub struct SchemaUpdateDialog {
+    pub form: FormId,
+    #[allow(dead_code)] // kept for tests and dialog focus
+    pub preset_combo: Handle<ComboBox<Msg>>,
+    pub scroll: Handle<ScrollBox>,
+    pub summary: Handle<Label>,
+    pub ok: Handle<Button<Msg>>,
+    pub plan: SchemaUpdatePlan,
+    pub selected: Vec<bool>,
+    pub preset_index: usize,
+    pub checks: Vec<Handle<CheckBox<Msg>>>,
+    pub headings: Vec<Handle<Label>>,
+}
+
+pub fn show_schema_update_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+) -> SchemaUpdateDialog {
+    let width = 860;
+    let height = 560;
+    let presets_list = presets::preset_names();
+    let preset_index = presets_list
+        .iter()
+        .position(|name| *name == project.manifest.preset)
+        .unwrap_or(0);
+    let preset = presets_list
+        .get(preset_index)
+        .copied()
+        .unwrap_or(presets::DEFAULT_PRESET);
+    let plan = schema_update::plan(project, preset).unwrap_or_else(|_| SchemaUpdatePlan {
+        preset: preset.to_owned(),
+        items: Vec::new(),
+    });
+    let selected = plan.default_selection();
+    let mut form = ui
+        .form()
+        .caption("Update Schemas from Preset")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Work(WorkMsg::SchemaUpdateResult(result)));
+    form.add(
+        Label::new(
+            "Compare each project schema (schema/*.toml) with a built-in preset. Check the \
+             changes to apply. Additions are checked by default; changes that alter existing \
+             fields or remove things are unchecked with a warning. Applying is one undoable \
+             schema change and validates every record.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(12, 10, width - 24, 32),
+    );
+    form.add(Label::new("&Preset:").bounds(12, 50, 60, 14));
+    let preset_combo = form.add(
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .items(presets_list.iter().copied())
+            .selected(preset_index)
+            .bounds(76, 46, 180, 21)
+            .on_change(|row| Msg::Work(WorkMsg::SchemaUpdatePreset(row.unwrap_or(0)))),
+    );
+    let summary = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(270, 46, width - 282, 32),
+    );
+    let scroll = form.add(ScrollBox::new().bounds(12, 86, width - 24, height - 148));
+    let ok = form.add(
+        Button::new("&Apply Selected")
+            .default(true)
+            .enabled(false)
+            .bounds(width - 12 - 118 - 8 - 78, height - 53, 118, 23)
+            .on_click(Msg::Work(WorkMsg::SchemaUpdateApply)),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(bevel::ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 53, 78, 23),
+    );
+    let mut dialog = SchemaUpdateDialog {
+        form: form.id(),
+        preset_combo,
+        scroll,
+        summary,
+        ok,
+        plan,
+        selected,
+        preset_index,
+        checks: Vec::new(),
+        headings: Vec::new(),
+    };
+    populate(ui, &mut dialog);
+    dialog
+}
+
+fn populate(ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
+    for handle in dialog.checks.drain(..) {
+        ui.remove(handle);
+    }
+    for handle in dialog.headings.drain(..) {
+        ui.remove(handle);
+    }
+    let mut y = 6i32;
+    let grouped = dialog.plan.grouped();
+    if grouped.is_empty() {
+        let label = ui.add(
+            dialog.scroll,
+            Label::new("Project schemas already match the selected preset.")
+                .show_accel_char(false)
+                .bounds(8, y, 760, 18),
+        );
+        dialog.headings.push(label);
+    }
+    for (table, entries) in grouped {
+        let heading = ui.add(
+            dialog.scroll,
+            Label::new(format!("Table `{table}`"))
+                .show_accel_char(false)
+                .bold(true)
+                .bounds(6, y, 760, 18),
+        );
+        dialog.headings.push(heading);
+        y += 22;
+        for (index, item) in entries {
+            let mut caption = format!("{}: {}", item.category, item.description);
+            if item.warning.is_some() {
+                caption.push_str("  [warning: alters or removes existing data]");
+            }
+            let checked = dialog.selected.get(index).copied().unwrap_or(false);
+            let check = ui.add(
+                dialog.scroll,
+                CheckBox::new(caption)
+                    .checked(checked)
+                    .bounds(18, y, 760, 17)
+                    .on_change(move |checked| {
+                        Msg::Work(WorkMsg::SchemaUpdateToggle(index, checked))
+                    }),
+            );
+            dialog.checks.push(check);
+            y += 20;
+        }
+        y += 6;
+    }
+    refresh_summary(ui, dialog);
+}
+
+fn refresh_summary(ui: &mut Ui<Msg>, dialog: &SchemaUpdateDialog) {
+    let selected = dialog.selected.iter().filter(|selected| **selected).count();
+    let total = dialog.plan.items.len();
+    let tables = dialog.plan.grouped().len();
+    let text = if total == 0 {
+        "No differences from the preset.".to_owned()
+    } else {
+        format!(
+            "{selected} of {total} change(s) selected across {tables} table(s). Preset {}.",
+            dialog.plan.preset
+        )
+    };
+    ui[dialog.summary].set_caption(text);
+    ui[dialog.ok].set_enabled(selected > 0);
+}
+
+fn rebuild_for_preset(app: &App, ui: &mut Ui<Msg>, dialog: &mut SchemaUpdateDialog) {
+    let presets_list = presets::preset_names();
+    let preset = presets_list
+        .get(dialog.preset_index)
+        .copied()
+        .unwrap_or(presets::DEFAULT_PRESET);
+    let plan = match app.open.as_ref() {
+        Some(open) => schema_update::plan(&open.project, preset),
+        None => return,
+    };
+    match plan {
+        Ok(plan) => {
+            dialog.selected = plan.default_selection();
+            dialog.plan = plan;
+        }
+        Err(error) => {
+            dialog.plan = SchemaUpdatePlan {
+                preset: preset.to_owned(),
+                items: Vec::new(),
+            };
+            dialog.selected.clear();
+            ui[dialog.summary].set_caption(error.to_string());
+        }
+    }
+    populate(ui, dialog);
+}
+
+fn apply_selected(app: &mut App, ui: &mut Ui<Msg>) {
+    let Some(dialog) = app.schema_update_dialog.as_ref() else {
+        return;
+    };
+    let plan = dialog.plan.clone();
+    let selected = dialog.selected.clone();
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let commands = match schema_update::build_commands(&open.project, &plan, &selected) {
+        Ok(commands) => commands,
+        Err(error) => {
+            let message = format!("Schema update failed: {error}");
+            app.log_output(ui, message.clone());
+            status::set_message(ui, app.status, "Schema update failed");
+            ui.message_box(
+                app.form,
+                &format!("Could not update schemas:\n\n{error}"),
+                "Update Schemas",
+                bevel::MessageIcon::Error,
+                bevel::MessageButtons::Ok,
+                |_| Msg::Help(HelpMsg::MessageBoxClosed),
+            );
+            return;
+        }
+    };
+    if commands.is_empty() {
+        status::set_message(ui, app.status, "No schema changes selected");
+        return;
+    }
+    let command = Command::Composite(commands);
+    match app.execute_project_command(ui, command) {
+        Ok(notice) => {
+            let changed: Vec<String> = plan
+                .grouped()
+                .into_iter()
+                .filter_map(|(table, entries)| {
+                    entries
+                        .iter()
+                        .any(|(index, _)| selected.get(*index).copied().unwrap_or(false))
+                        .then(|| table.to_owned())
+                })
+                .collect();
+            let message = format!(
+                "Updated schema(s) {} from preset {} ({} change(s) selected)",
+                changed.join(", "),
+                plan.preset,
+                selected.iter().filter(|checked| **checked).count()
+            );
+            if let Some(notice) = notice {
+                app.log_output(ui, format!("{message} ({notice})"));
+            } else {
+                app.log_output(ui, message.clone());
+            }
+            status::set_message(ui, app.status, message);
+            if let Some(dialog) = app.schema_update_dialog.take() {
+                ui.close(dialog.form);
+            }
+        }
+        Err(error) => {
+            let message = format!("Schema update failed: {error}");
+            app.log_output(ui, message.clone());
+            status::set_message(ui, app.status, "Schema update failed");
+            ui.message_box(
+                app.form,
+                &format!("Could not update schemas:\n\n{error}"),
+                "Update Schemas",
+                bevel::MessageIcon::Error,
+                bevel::MessageButtons::Ok,
+                |_| Msg::Help(HelpMsg::MessageBoxClosed),
+            );
+        }
+    }
+}
+
+impl App {
+    pub(crate) fn open_schema_update_dialog(&mut self, ui: &mut Ui<Msg>) {
+        if self.schema_update_dialog.is_some() {
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
+            status::set_message(ui, self.status, "No project open");
+            return;
+        };
+        let dialog = show_schema_update_dialog(ui, self.form, &open.project);
+        self.schema_update_dialog = Some(dialog);
+        status::set_message(ui, self.status, "Schema update dialog opened");
+    }
+
+    pub(crate) fn handle_schema_update_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
+        match message {
+            WorkMsg::SchemaUpdatePreset(row) => {
+                let max = presets::preset_names().len().saturating_sub(1);
+                if let Some(dialog) = self.schema_update_dialog.as_mut() {
+                    dialog.preset_index = row.min(max);
+                }
+                let Some(mut dialog) = self.schema_update_dialog.take() else {
+                    return;
+                };
+                rebuild_for_preset(self, ui, &mut dialog);
+                self.schema_update_dialog = Some(dialog);
+            }
+            WorkMsg::SchemaUpdateToggle(index, checked) => {
+                let Some(dialog) = self.schema_update_dialog.as_mut() else {
+                    return;
+                };
+                if let Some(slot) = dialog.selected.get_mut(index) {
+                    *slot = checked;
+                }
+                refresh_summary(ui, dialog);
+            }
+            WorkMsg::SchemaUpdateApply => apply_selected(self, ui),
+            WorkMsg::SchemaUpdateResult(result) => {
+                let _ = result;
+                if let Some(dialog) = self.schema_update_dialog.take() {
+                    ui.close(dialog.form);
+                }
+            }
+            _ => {}
+        }
+    }
+}

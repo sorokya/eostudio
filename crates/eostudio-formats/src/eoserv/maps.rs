@@ -9,7 +9,7 @@
 //!   chests. The file still carries the nine graphic layers and signs; the
 //!   codec keeps them byte-identically even though etheos's server loader
 //!   stops after the chest rows.
-//! - Deep/REOSERV loads the same full EMF through eolib
+//! - Deep (EoPub serv_*.epf) loads the same full EMF through eolib
 //!   (`../reoserv/src/world/load_maps.rs:26-101`, `reload_map.rs:27` and
 //!   eolib `eo-protocol/xml/map/protocol.xml:162-...`).
 //!
@@ -26,6 +26,8 @@ use eostudio_core::map_model::MapDocument;
 use eostudio_core::project::Project;
 use eostudio_core::schema::{Role, Schema};
 
+use crate::ConflictPolicy;
+use crate::conflict::{resolve_key, seed_lock};
 use crate::emf::{EMF_LAYOUT, decode_map, encode_map};
 use crate::loss::LossReport;
 
@@ -71,10 +73,13 @@ pub(crate) fn import(
     entries: &[(String, u32, Vec<u8>)],
     project: &mut Project,
     _warnings: &mut Vec<String>,
+    policy: ConflictPolicy,
+    conflicts_in: &mut crate::ConflictCounts,
 ) -> Result<usize, EoservError> {
     if entries.is_empty() {
         return Ok(0);
     }
+    let conflicts = &mut *conflicts_in;
     let schema = project
         .schema("maps")
         .cloned()
@@ -105,15 +110,24 @@ pub(crate) fn import(
     }
 
     let existing_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+    let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing_keys);
     let mut pending: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
     for (id, path, map) in raw_maps {
         let name = document_name(&map, &schema);
-        let key = allocator.allocate(&name, "map", id);
-        project
-            .lock
-            .insert_if_missing("maps", key.clone(), id)
-            .map_err(|error| EoservError::invalid(&path, error.to_string()))?;
+        let Some(key) = resolve_key(
+            &existing_set,
+            &mut allocator,
+            &name,
+            "map",
+            id,
+            conflicts,
+            policy,
+        ) else {
+            continue;
+        };
+        seed_lock(&mut project.lock, "maps", &key, id)
+            .map_err(|error| EoservError::invalid(&path, error))?;
         pending.push((key, map));
     }
 
@@ -124,10 +138,11 @@ pub(crate) fn import(
             .map(|(key, map)| (key, map.ids_to_refs(&schema, &lookup)))
             .collect()
     };
+    let count = converted.len();
     for (key, map) in converted {
         project.insert_map_document(key, map);
     }
-    Ok(entries.len())
+    Ok(count)
 }
 
 fn map_keys_in_order(project: &Project) -> Vec<Key> {

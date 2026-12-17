@@ -14,6 +14,8 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value, default_record};
 use eostudio_core::schema::{Field, Role, Schema};
 
+use crate::ConflictPolicy;
+use crate::conflict::resolve_key;
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 use super::ini::IniDocument;
@@ -207,6 +209,7 @@ pub(crate) fn import(
     doc: &IniDocument,
     project: &mut Project,
     report: &mut EoservImportReport,
+    policy: ConflictPolicy,
 ) -> Result<(), EoservError> {
     let parsed = parse(doc)?;
     report_unknown(&parsed.unknown, report);
@@ -221,6 +224,8 @@ pub(crate) fn import(
         .get(TABLE)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
+    let existing_standalone_set: std::collections::BTreeSet<_> =
+        existing_standalone.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing_standalone);
     let mut imported = 0usize;
 
@@ -332,9 +337,27 @@ pub(crate) fn import(
             .cloned();
         let record = super::to_project_refs(&record, &schema, project);
         if let Some(owner_key) = owner_key {
+            let existing_attached = project
+                .attached
+                .get(TABLE)
+                .and_then(|owners| owners.get(&owner_key))
+                .is_some_and(|records| !records.is_empty());
+            if !report.conflicts.decide(existing_attached, policy) {
+                continue;
+            }
             project.set_attached(TABLE, &owner_key, vec![record]);
         } else {
-            let key = allocator.allocate("", "npc", u32::try_from(raw.npc).unwrap_or(0));
+            let Some(key) = resolve_key(
+                &existing_standalone_set,
+                &mut allocator,
+                "",
+                "npc",
+                u32::try_from(raw.npc).unwrap_or(0),
+                &mut report.conflicts,
+                policy,
+            ) else {
+                continue;
+            };
             report.losses.push(
                 LossEntry::new(
                     "owner-missing",

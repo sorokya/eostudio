@@ -51,7 +51,7 @@ impl ImportFormat {
             Self::VanillaServer => "Vanilla server",
             Self::VanillaClient => "Vanilla client",
             Self::Eoserv => "EOSERV / etheos",
-            Self::Deep => "Deep (REOSERV)",
+            Self::Deep => "Deep (EoPub serv_*.epf)",
         }
     }
 
@@ -88,7 +88,7 @@ impl ExportFormat {
             Self::Vanilla => "Vanilla server",
             Self::Client => "Vanilla client",
             Self::Eoserv => "EOSERV / etheos",
-            Self::Deep => "Deep (REOSERV)",
+            Self::Deep => "Deep (EoPub serv_*.epf)",
         }
     }
 
@@ -127,6 +127,8 @@ pub struct ImportJobOk {
     pub preset: String,
     pub losses: LossReport,
     pub notes: Vec<String>,
+    /// Whether the import applied to the already-open project and reloaded it.
+    pub applied_to_open: bool,
     /// The newly loaded target project, already validated in the background.
     pub open: Box<OpenProject>,
 }
@@ -153,12 +155,20 @@ pub enum WorkMsg {
     ImportSource(String),
     ImportTarget(String),
     ImportPreset(usize),
+    /// The Import dialog's conflict policy radio changed (true = Overwrite).
+    ImportConflict(bool),
     ImportStart,
     ImportResult(ModalResult),
     ImportFinished {
         token: u64,
         result: Result<ImportJobOk, String>,
     },
+
+    // Schema update dialog.
+    SchemaUpdatePreset(usize),
+    SchemaUpdateToggle(usize, bool),
+    SchemaUpdateApply,
+    SchemaUpdateResult(ModalResult),
 
     // Export dialog.
     ExportFormat(usize),

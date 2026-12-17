@@ -3,6 +3,9 @@
 
 mod text;
 
+mod conflict;
+pub use conflict::{ConflictCounts, ConflictPolicy};
+
 pub mod build;
 pub mod client;
 pub mod codec;
