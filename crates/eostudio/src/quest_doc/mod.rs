@@ -577,7 +577,6 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     ui.add(
         header_panel,
         Label::new("&Title:")
-            .show_accel_char(false)
             .hint("Display title used in the project tree and tab. Leave empty to use the questname in the source.")
             .bounds(12, 51, 38, 14),
     );
@@ -612,14 +611,13 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     ui.add(
         header_panel,
         Label::new("N&otes:")
-            .show_accel_char(false)
-            .hint("Private notes stored in quests/<key>.toml; they are not exported to the game.")
+            .hint("Private notes saved with the project; they are never exported to the game.")
             .bounds(12, 77, 40, 14),
     );
     let notes_edit = ui.add(
         header_panel,
         Edit::new(meta.notes)
-            .hint("Private notes stored in quests/<key>.toml; they are not exported to the game.")
+            .hint("Private notes saved with the project; they are never exported to the game.")
             .max_length(500)
             .bounds(54, 73, 500, 21)
             .on_change({
