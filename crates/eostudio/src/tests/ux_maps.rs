@@ -1,0 +1,621 @@
+//! UI/UX review screenshots for the map editor and quest editor.
+
+use super::harness::*;
+
+use std::process::Command;
+
+use crate::map_doc::MapDocument as ViewMap;
+use crate::map_edit::MapEditMsg;
+use crate::map_edit::layers::LayerId;
+use crate::map_edit::tools::Tool;
+use crate::msg::{DocumentMsg, QuestMsg, TreeMsg};
+use bevel::{ModalResult, TooltipOptions};
+
+struct UxApp {
+    _temp: TempDir,
+    _hooks: TestHooks,
+    h: Harness<App>,
+    project: Project,
+    suffix: String,
+}
+
+fn wait_open(h: &mut Harness<App>) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+}
+
+fn ux_shot(h: &mut Harness<App>, name: &str) {
+    save_app_screenshot(h, &format!("ux-maps-{name}.png"));
+}
+
+fn ux_send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit,
+    }));
+    let _ = h.render();
+}
+
+fn ux_map_doc<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a ViewMap {
+    m47_v1_map_doc(h, doc).expect("map document open")
+}
+
+fn ux_center(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    let _ = h.render();
+}
+
+fn ux_layer_with_tile(
+    project: &Project,
+    role: &str,
+    preferred: Option<&Key>,
+) -> Option<(Key, (i32, i32), String)> {
+    let schema = project.map_schema()?;
+    let layer = entity_layer_by_role(schema, role)?;
+    if let Some(key) = preferred
+        && let Some(map) = project.map_documents.get(key)
+        && let Some(tile) = entity_layer_records(map, &layer.key)
+            .iter()
+            .find_map(|record| entity_coord(&layer.fields, record))
+    {
+        return Some((key.clone(), tile, layer.key.clone()));
+    }
+    for key in project.map_documents.keys() {
+        let map = &project.map_documents[key];
+        if let Some(tile) = entity_layer_records(map, &layer.key)
+            .iter()
+            .find_map(|record| entity_coord(&layer.fields, record))
+        {
+            return Some((key.clone(), tile, layer.key.clone()));
+        }
+    }
+    None
+}
+
+fn ux_open_width(width: u32, height: u32, suffix: &str) -> Option<UxApp> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(&format!("ux-maps-shots-{suffix}"));
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    wait_open(&mut h);
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, width as i32, height as i32);
+    let _ = h.render();
+    Some(UxApp {
+        _temp: temp,
+        _hooks: hooks,
+        h,
+        project,
+        suffix: suffix.to_owned(),
+    })
+}
+
+fn ux_map_shots(app: &mut UxApp, width: u32, height: u32) {
+    let project = app.project.clone();
+    let suffix = app.suffix.clone();
+    let h = &mut app.h;
+    let schema = project.map_schema().expect("maps schema").clone();
+
+    // ---- Town map: palette, Entity List, Map Properties ----
+    let town_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    let town_doc = m47_v1_open_map(h, &town_key);
+    w2_settle_thumbs(h);
+    let _ = h.render();
+    let ground_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .map(|layer| layer.key.clone())
+        .expect("ground layer");
+    ux_send_map_edit(
+        h,
+        &town_doc,
+        MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_layer)),
+    );
+    w2_settle_thumbs(h);
+    let center = ux_map_doc(h, &town_doc).center;
+    ux_center(h, &town_doc, center);
+    let _ = h.render();
+    ux_shot(h, &format!("map-ground-{suffix}"));
+
+    if let Some(panel) = h.app().entity_list_dock.as_ref().map(|dock| dock.panel) {
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        ux_shot(h, &format!("map-entities-{suffix}"));
+    }
+    if let Some(panel) = h.app().properties_dock.as_ref().map(|dock| dock.panel) {
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        ux_shot(h, &format!("map-properties-{suffix}"));
+    }
+
+    // ---- Spec palette (tile grid with hover names) ----
+    if let Some(grid) = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .cloned()
+    {
+        ux_send_map_edit(
+            h,
+            &town_doc,
+            MapEditMsg::SetActiveLayer(LayerId::Grid(grid.key)),
+        );
+        let _ = h.render();
+        h.ui().set_tooltip_options(TooltipOptions {
+            initial: Duration::ZERO,
+            reshow: Duration::ZERO,
+            autopop: Duration::ZERO,
+            max_width: 0,
+        });
+        if let Some(canvas) = h.app().palette_dock.as_ref().and_then(|dock| dock.canvas)
+            && let Some(rect) = h.widget_rect(canvas)
+        {
+            h.pointer_move(Point::new(rect.x + 12 + 36 * 2 + 18, rect.y + 12 + 36 + 18));
+            let _ = h.render();
+            h.run_timers_after(Duration::from_millis(20));
+            let _ = h.render();
+        }
+        ux_shot(h, &format!("map-specs-{suffix}"));
+        h.pointer_leave();
+        let _ = h.render();
+        h.ui().set_tooltip_options(TooltipOptions::default());
+    }
+
+    // ---- NPC spawn form with a real spawn copied into the stamp ----
+    if let Some((map_key, tile, layer_key)) =
+        ux_layer_with_tile(&project, "npc_spawn", Some(&town_key))
+    {
+        let doc = m47_v1_open_map(h, &map_key);
+        w2_settle_thumbs(h);
+        let _ = h.render();
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::SetActiveLayer(LayerId::Entity(layer_key.clone())),
+        );
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::CopyLayer {
+                tile,
+                layer: LayerId::Entity(layer_key.clone()),
+            },
+        );
+        w2_settle_thumbs(h);
+        let _ = h.render();
+        ux_shot(h, &format!("map-npc-{suffix}"));
+    }
+
+    // ---- Chest form with a real chest and one empty candidate ----
+    if let Some((map_key, tile, layer_key)) =
+        ux_layer_with_tile(&project, "item_spawn", Some(&town_key))
+    {
+        let doc = m47_v1_open_map(h, &map_key);
+        w2_settle_thumbs(h);
+        let _ = h.render();
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::SetActiveLayer(LayerId::Entity(layer_key.clone())),
+        );
+        ux_send_map_edit(
+            h,
+            &doc,
+            MapEditMsg::CopyLayer {
+                tile,
+                layer: LayerId::Entity(layer_key.clone()),
+            },
+        );
+        if let Some(slot_name) = schema.entity_layer(&layer_key).and_then(|layer| {
+            layer.fields.iter().find_map(|field| {
+                let widget = field.presentation_for(&Record::new()).widget;
+                widget
+                    .filter(|widget| widget == "slot" || widget.starts_with("slot:"))
+                    .map(|_| field.name.clone())
+            })
+        }) {
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::AddStampCandidate {
+                    layer: layer_key.clone(),
+                    path: slot_name,
+                    value: 0,
+                },
+            );
+        }
+        w2_settle_thumbs(h);
+        let _ = h.render();
+        ux_shot(h, &format!("map-chest-{suffix}"));
+    }
+
+    // ---- Warp, Sign and Legacy Door Key forms ----
+    for (role, name) in [
+        ("warp", "map-warp"),
+        ("sign", "map-sign"),
+        ("door_key", "map-doors"),
+    ] {
+        if let Some((map_key, tile, layer_key)) =
+            ux_layer_with_tile(&project, role, Some(&town_key))
+        {
+            let doc = m47_v1_open_map(h, &map_key);
+            w2_settle_thumbs(h);
+            let _ = h.render();
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::SetActiveLayer(LayerId::Entity(layer_key.clone())),
+            );
+            ux_send_map_edit(
+                h,
+                &doc,
+                MapEditMsg::CopyLayer {
+                    tile,
+                    layer: LayerId::Entity(layer_key),
+                },
+            );
+            w2_settle_thumbs(h);
+            let _ = h.render();
+            ux_shot(h, &format!("{name}-{suffix}"));
+        }
+    }
+
+    // ---- Select tool, selection status strip, paste preview and context menu ----
+    let town_doc = m47_v1_open_map(h, &town_key);
+    w2_settle_thumbs(h);
+    let _ = h.render();
+    ux_send_map_edit(
+        h,
+        &town_doc,
+        MapEditMsg::SetActiveLayer(LayerId::Graphic(
+            schema
+                .map
+                .as_ref()
+                .and_then(|map| map.graphic_layers.first())
+                .map(|layer| layer.key.clone())
+                .unwrap_or_else(|| "ground".to_owned()),
+        )),
+    );
+    ux_send_map_edit(h, &town_doc, MapEditMsg::SetTool(Tool::Select));
+    let center = ux_map_doc(h, &town_doc).center;
+    ux_center(h, &town_doc, center);
+    let (p1, _) = m47_v1_map_tile_point(h, &town_doc, (center.0 - 1, center.1 - 1))
+        .expect("selection start visible");
+    let (p2, _) = m47_v1_map_tile_point(h, &town_doc, (center.0 + 1, center.1 + 1))
+        .expect("selection end visible");
+    h.pointer_move(p1);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(p2);
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    let viewport = ux_map_doc(h, &town_doc).viewport;
+    h.focus_widget(viewport);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    if let Some((target, _)) = m47_v1_map_tile_point(h, &town_doc, (center.0 + 2, center.1)) {
+        h.pointer_move(target);
+        let _ = h.render();
+        ux_shot(h, &format!("map-select-{suffix}"));
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        // Context menu inside the selection.
+        if let Some((inside, _)) = m47_v1_map_tile_point(h, &town_doc, center) {
+            h.right_click(inside);
+            let _ = h.render();
+            if !h.menu_items().is_empty() {
+                ux_shot(h, &format!("map-context-{suffix}"));
+                h.press_key(InputKey::Escape, Modifiers::NONE);
+                let _ = h.render();
+            }
+        }
+    }
+
+    // ---- Brush shape drop-down ----
+    ux_send_map_edit(h, &town_doc, MapEditMsg::SetTool(Tool::Brush));
+    click_toolbar_button_arrow(h, crate::shell::toolbar::SHAPE);
+    let _ = h.render();
+    ux_shot(h, &format!("map-brush-shape-{suffix}"));
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // ---- New Map dialog and empty new map ----
+    let tree = h.app().project_tree;
+    if let Some(node) = h.ui()[tree].find("table:maps") {
+        h.ui()[tree].select(Some(node));
+        h.focus_widget(tree);
+        h.press_key(InputKey::Char('n'), Modifiers::CTRL);
+        let _ = h.render();
+        let _ = h.render();
+        if let Some((width_edit, height_edit, ok)) = h
+            .app()
+            .new_map_dialog
+            .as_ref()
+            .map(|dialog| (dialog.width_edit, dialog.height_edit, dialog.ok))
+        {
+            ux_shot(h, &format!("newmap-dialog-{suffix}"));
+            h.ui()[width_edit].set_text("11");
+            h.send(Msg::Tree(TreeMsg::NewMapWidth("11".to_owned())));
+            h.ui()[height_edit].set_text("7");
+            h.send(Msg::Tree(TreeMsg::NewMapHeight("7".to_owned())));
+            let _ = h.render();
+            h.click_widget(ok);
+            let _ = h.render();
+            let _ = h.render();
+            w2_settle_thumbs(h);
+            let new_map_key = h.app().open.as_ref().and_then(|open| {
+                let schema = open.project.map_schema()?;
+                open.project
+                    .map_documents
+                    .iter()
+                    .find(|(key, map)| {
+                        key.as_str() != town_key.as_str()
+                            && map_model::map_name(map, schema) == "New Map"
+                    })
+                    .map(|(key, _)| key.clone())
+            });
+            if let Some(new_map_key) = new_map_key {
+                let new_doc = DocKey::Map(new_map_key);
+                let _ = h.render();
+                ux_shot(h, &format!("map-empty-{suffix}"));
+                // Resize the window down and up with the map open to check layout.
+                let form = h.app().form;
+                h.ui().set_form_size(form, 900, 620);
+                let _ = h.render();
+                let _ = h.render();
+                let resized = ux_map_doc(h, &new_doc).viewport_size;
+                assert!(
+                    resized.0 > 100 && resized.1 > 100,
+                    "map viewport resizes with the window: {resized:?}"
+                );
+                h.ui().set_form_size(form, width as i32, height as i32);
+                let _ = h.render();
+                let _ = h.render();
+                ux_shot(h, &format!("map-resized-{suffix}"));
+            }
+        }
+    }
+
+    // ---- Biggest map: Castle Maze ----
+    if let Some(castle_key) = Key::new("castle_maze").ok()
+        && project.map_documents.contains_key(&castle_key)
+    {
+        let _castle_doc = m47_v1_open_map(h, &castle_key);
+        w2_settle_thumbs(h);
+        let _ = h.render();
+        ux_shot(h, &format!("map-castle-{suffix}"));
+
+        // Quest editor on the same screenshot size.
+        let graph_key = project
+            .quests
+            .iter()
+            .find(|(_, source)| {
+                let states = source.text.matches("\nstate ").count();
+                (4..=12).contains(&states)
+            })
+            .map(|(key, _)| key.clone())
+            .or_else(|| project.quests.keys().next().cloned());
+        if let Some(graph_key) = graph_key {
+            let gdoc = DocKey::Quest(graph_key.clone());
+            h.send(Msg::Document(DocumentMsg::Open(gdoc.clone())));
+            let _ = h.render();
+            let _ = h.render();
+            h.send(Msg::Quest(QuestMsg::TabSelected {
+                doc: gdoc.clone(),
+                index: 1,
+            }));
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let _ = h.render();
+                let ready = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == gdoc)
+                    .and_then(|document| document.quest.as_ref())
+                    .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 400);
+                if ready || Instant::now() >= deadline {
+                    break;
+                }
+                let _ = h.wait_for_message(Duration::from_millis(20));
+            }
+            let _ = h.render();
+            ux_shot(h, &format!("quest-graph-{suffix}"));
+
+            // Source tab: diagnostic squiggle, reference completion popup and title.
+            let item_key = project
+                .tables
+                .get("items")
+                .and_then(|table| table.keys().next().cloned());
+            if let (Some(memo), Some(item_key)) = (
+                h.app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == gdoc)
+                    .and_then(|document| document.quest.as_ref())
+                    .map(|quest| quest.memo),
+                item_key,
+            ) {
+                let sample = format!(
+                    "// UX maps review\nMain\n{{\n\tquestname \"Final Tour\"\n\tversion 2\n}}\n\nstate Begin\n{{\n\tdesc \"Checking diagnostics\"\n\taction Nope()\n\taction GiveItem(@item:{}, 1)\n\trule InputNpc(1) goto Next\n}}\n\nstate Next\n{{\n\tdesc \"Done\"\n\taction End()\n}}\n",
+                    item_key.as_str()
+                );
+                h.send(Msg::Quest(QuestMsg::TabSelected {
+                    doc: gdoc.clone(),
+                    index: 0,
+                }));
+                h.ui()[memo].set_text(sample.clone());
+                h.send(Msg::Quest(QuestMsg::TextChanged {
+                    doc: gdoc.clone(),
+                    text: sample.clone(),
+                }));
+                let _ = h.render();
+                let token = format!("@item:{}", item_key.as_str());
+                if let Some(byte) = sample.find(&token) {
+                    let start = sample[..byte].chars().count();
+                    let end = start + token.chars().count();
+                    h.focus_widget(memo);
+                    h.ui()[memo].select(start, end);
+                    let prefix = item_key.as_str().chars().next().unwrap_or('a').to_string();
+                    h.type_text(&format!("@item:{prefix}"));
+                    for _ in 0..10 {
+                        let _ = h.wait_for_message(Duration::from_millis(25));
+                    }
+                    let _ = h.render();
+                    ux_shot(h, &format!("quest-source-{suffix}"));
+                    h.press_key(InputKey::Escape, Modifiers::NONE);
+                    let _ = h.render();
+                }
+                // Translation report dialog.
+                h.send(Msg::Quest(QuestMsg::TranslateRequest { doc: gdoc.clone() }));
+                let _ = h.render();
+                let _ = h.render();
+                if h.app().quest_translate_dialog.is_some() {
+                    ux_shot(h, &format!("quest-translate-{suffix}"));
+                    h.send(Msg::Quest(QuestMsg::TranslateResult {
+                        result: ModalResult::Cancel,
+                    }));
+                    let _ = h.render();
+                }
+            }
+        }
+    }
+}
+
+fn ux_git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "UX Maps")
+        .env("GIT_AUTHOR_EMAIL", "ux-maps@example.test")
+        .env("GIT_COMMITTER_NAME", "UX Maps")
+        .env("GIT_COMMITTER_EMAIL", "ux-maps@example.test")
+        .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05+0000")
+        .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05+0000")
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn ux_map_diff_shot(width: u32, height: u32, suffix: &str) {
+    let (Some(server), Some(client_dir)) =
+        (eostudio_testdata::server(), eostudio_testdata::client())
+    else {
+        return;
+    };
+    let temp = TempDir::new(&format!("ux-maps-diff-{suffix}"));
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    fs::create_dir_all(&repo).expect("create repo dir");
+    ux_git(&repo, &["init", "-b", "main"]);
+    ux_git(&repo, &["config", "user.name", "UX Maps"]);
+    ux_git(&repo, &["config", "user.email", "ux-maps@example.test"]);
+    import_tree_test_project(&server, &client_dir, &repo);
+    ux_git(&repo, &["add", "-A"]);
+    ux_git(&repo, &["commit", "-m", "base project"]);
+
+    let root_text = repo.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root_text).expect("load imported project");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    {
+        let map = project.map_document_mut(&map_key).expect("map document");
+        let center = (
+            map_model::map_width(map, &schema) / 2,
+            map_model::map_height(map, &schema) / 2,
+        );
+        if let Some(ground) = map.graphic_layers.get_mut("ground") {
+            let mut best: Option<(i32, usize, usize)> = None;
+            for (row_index, row) in ground.rows.iter().enumerate() {
+                for (tile_index, tile) in row.tiles.iter().enumerate() {
+                    if tile.graphic == 0 {
+                        continue;
+                    }
+                    let distance = (tile.x - center.0).abs() + (row.y - center.1).abs();
+                    if best.is_none_or(|(old, _, _)| distance < old) {
+                        best = Some((distance, row_index, tile_index));
+                    }
+                }
+            }
+            if let Some((_, row_index, tile_index)) = best {
+                let tile = &mut ground.rows[row_index].tiles[tile_index];
+                tile.graphic = if tile.graphic == 101 { 102 } else { 101 };
+            }
+        }
+    }
+    let root = repo.to_string_lossy().into_owned();
+    project.save(&NativeFs, &root).expect("save changed map");
+
+    let hooks = TestHooks::set(Some(config), Some(repo.clone()));
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    wait_open(&mut h);
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, width as i32, height as i32);
+    let _ = h.render();
+    let diff_doc = DocKey::GitDiff {
+        path: format!("maps/{}.toml", map_key.as_str()),
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(diff_doc.clone())));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !h
+        .app()
+        .documents
+        .iter()
+        .any(|document| document.key == diff_doc)
+    {
+        assert!(Instant::now() < deadline, "map diff document opened");
+        let _ = h.wait_for_message(Duration::from_millis(25));
+    }
+    let _ = h.render();
+    let _ = h.render();
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    ux_shot(&mut h, &format!("map-diff-{suffix}"));
+    // Before side as well.
+    h.send(Msg::Git(crate::msg::GitMsg::DiffMapSide {
+        doc: diff_doc.clone(),
+        before: true,
+    }));
+    let _ = h.render();
+    ux_shot(&mut h, &format!("map-diff-before-{suffix}"));
+    drop(hooks);
+}
+
+#[test]
+#[ignore = "UX map/quest review screenshots (writes ux-maps-*.png to the scratchpad)"]
+fn ux_maps_review_screenshots() {
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        if let Some(mut app) = ux_open_width(width, height, suffix) {
+            ux_map_shots(&mut app, width, height);
+        }
+        ux_map_diff_shot(width, height, suffix);
+    }
+}
