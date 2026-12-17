@@ -642,10 +642,12 @@ fn record_name_and_icon(
 ) -> Option<(String, Option<ThumbKey>)> {
     match table {
         "maps" => {
-            let map = project.maps.get(key)?;
-            let name = map.header.name.trim();
-            let name = if name.is_empty() { key.as_str() } else { name };
-            Some((name.to_owned(), None))
+            let map = project.map_documents.get(key)?;
+            let schema = project.map_schema()?;
+            Some((
+                eostudio_core::map_model::map_display_name(key, map, schema),
+                None,
+            ))
         }
         "quests" => {
             project.quests.get(key)?;
@@ -970,13 +972,11 @@ fn table_records(
     let mut out = Vec::new();
     match table {
         "maps" => {
-            for (key, map) in &project.maps {
-                let trimmed = map.header.name.trim();
-                let name = if trimmed.is_empty() {
-                    key.as_str().to_owned()
-                } else {
-                    trimmed.to_owned()
-                };
+            let schema = project.map_schema();
+            for (key, map) in &project.map_documents {
+                let name = schema
+                    .map(|schema| eostudio_core::map_model::map_display_name(key, map, schema))
+                    .unwrap_or_else(|| key.as_str().to_owned());
                 let id = project.lock.table(table).and_then(|lock| lock.id_of(key));
                 out.push(PickerRecord {
                     key: key.clone(),

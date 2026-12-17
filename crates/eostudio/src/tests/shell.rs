@@ -446,6 +446,7 @@ fn recent_projects_are_capped_and_persist() {
     settings.dock_layout = Some("(panels: [])".to_owned());
     settings.map_view.show_iso_grid = true;
     settings.map_view.show_specs = true;
+    settings.map_view.layers = vec![true; 9];
     settings.map_view.layers[3] = false;
     settings.map_view.show_npcs = false;
     settings.save().expect("save settings");
@@ -613,7 +614,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let (target_table, target_key, class_path, old_ref_value) = {
         let open = h.app().open.as_ref().expect("project open");
         let exists = |table: &str, key: &Key| match table {
-            "maps" => open.project.maps.contains_key(key),
+            "maps" => open.project.map_documents.contains_key(key),
             "quests" => open.project.quests.contains_key(key),
             _ => open
                 .project

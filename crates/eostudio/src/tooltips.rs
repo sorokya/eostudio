@@ -72,24 +72,26 @@ fn quest_name_from_source(text: &str) -> Option<String> {
 
 /// Tooltip for a map tree node: name, size and entity counts.
 pub fn map_tooltip(project: &Project, key: &Key) -> String {
-    let Some(map) = project.maps.get(key) else {
+    let Some(map) = project.map_documents.get(key) else {
         return key.as_str().to_owned();
     };
-    let trimmed = map.header.name.trim();
-    let name = if trimmed.is_empty() {
-        key.as_str()
-    } else {
-        trimmed
+    let Some(schema) = project.map_schema() else {
+        return key.as_str().to_owned();
     };
-    let warps: usize = map.warp_rows.iter().map(|row| row.tiles.len()).sum();
+    let name = eostudio_core::map_model::map_display_name(key, map, schema);
+    let warps = eostudio_core::map_model::entity_records(map, schema, "warp").len();
+    let npcs = eostudio_core::map_model::entity_records(map, schema, "npc_spawn").len();
+    let items = eostudio_core::map_model::entity_records(map, schema, "item_spawn").len();
     [
-        name.to_owned(),
-        format!("Size: {} x {} tiles", map.header.width, map.header.height),
+        name,
+        format!(
+            "Size: {} x {} tiles",
+            eostudio_core::map_model::map_width(map, schema),
+            eostudio_core::map_model::map_height(map, schema)
+        ),
         format!(
             "Warps: {} \u{00b7} NPC spawns: {} \u{00b7} Items: {}",
-            warps,
-            map.npcs.len(),
-            map.items.len()
+            warps, npcs, items
         ),
         format!("maps/{key}"),
     ]
@@ -446,7 +448,7 @@ fn ref_key(project: &Project, table: &str, value: &Value) -> Option<Key> {
 
 fn record_exists(project: &Project, table: &str, key: &Key) -> bool {
     match table {
-        "maps" => project.maps.contains_key(key),
+        "maps" => project.map_documents.contains_key(key),
         "quests" => project.quests.contains_key(key),
         _ => project
             .tables
@@ -487,18 +489,27 @@ fn format_chance(rate: u32) -> String {
 // ---------------------------------------------------------------------------
 
 fn npc_respawn(project: &Project, npc_key: &Key) -> Option<i64> {
+    let schema = project.map_schema()?;
+    let layer = eostudio_core::map_model::entity_layer_by_role(schema, "npc_spawn")?;
     let mut respawn: Option<i64> = None;
-    for map in project.maps.values() {
-        for spawn in &map.npcs {
-            let RefValue::Key(key) = &spawn.npc else {
+    for map in project.map_documents.values() {
+        for record in eostudio_core::map_model::entity_layer_records(map, &layer.key) {
+            let Some(reference) = eostudio_core::map_model::entity_first_ref(layer, record) else {
                 continue;
             };
-            if key != npc_key || spawn.spawn_time <= 0 {
+            let RefValue::Key(key) = reference.value else {
+                continue;
+            };
+            if key != npc_key {
+                continue;
+            }
+            let time = eostudio_core::map_model::record_int_or(record, "time", 0);
+            if time <= 0 {
                 continue;
             }
             respawn = Some(match respawn {
-                Some(current) => current.min(i64::from(spawn.spawn_time)),
-                None => i64::from(spawn.spawn_time),
+                Some(current) => current.min(i64::from(time)),
+                None => i64::from(time),
             });
         }
     }
@@ -673,7 +684,7 @@ pub fn record_full_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eostudio_core::map::{MapGraphicLayer, MapHeader, ProjectMap};
+    use eostudio_core::map_model::{MapDocument, entity_record, set_map_name, set_map_size};
     use eostudio_core::project::Project;
     use eostudio_core::schema::presets;
 
@@ -705,33 +716,12 @@ mod tests {
         key
     }
 
-    fn test_map(name: &str, width: i32, height: i32) -> ProjectMap {
-        ProjectMap {
-            header: MapHeader {
-                rid: [0, 0],
-                name: name.to_owned(),
-                map_type: 0,
-                timed_effect: 0,
-                music_id: 0,
-                music_control: 0,
-                ambient_sound_id: 0,
-                width,
-                height,
-                fill_tile: 0,
-                map_available: true,
-                can_scroll: true,
-                relog_x: 0,
-                relog_y: 0,
-                reserved_header_byte: 0,
-            },
-            npcs: Vec::new(),
-            legacy_door_keys: Vec::new(),
-            items: Vec::new(),
-            tile_spec_rows: Vec::new(),
-            warp_rows: Vec::new(),
-            graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-            signs: Vec::new(),
-        }
+    fn test_map(project: &Project, name: &str, width: i32, height: i32) -> MapDocument {
+        let schema = project.map_schema().expect("maps schema");
+        let mut document = MapDocument::empty(schema);
+        set_map_name(&mut document, schema, name);
+        set_map_size(&mut document, schema, width, height);
+        document
     }
 
     #[test]
@@ -811,7 +801,7 @@ mod tests {
     fn teleport_tooltip_shows_coordinate_triple_as_named_map() {
         let mut project = test_project();
         let map_key = key("aeven");
-        project.insert_map(map_key.clone(), test_map("Aeven", 50, 40));
+        project.insert_map_document(map_key.clone(), test_map(&project, "Aeven", 50, 40));
         let item_key = insert(
             &mut project,
             "items",
@@ -916,16 +906,22 @@ mod tests {
         project.set_attached("drops", &npc_key, vec![drop]);
 
         let map_key = key("cave");
-        let mut map = test_map("Cave", 20, 20);
-        map.npcs.push(eostudio_core::map::MapSpawn {
-            x: 5,
-            y: 5,
-            npc: RefValue::Key(npc_key.clone()),
-            spawn_type: 0,
-            spawn_time: 60,
-            amount: 1,
-        });
-        project.insert_map(map_key, map);
+        let mut map = test_map(&project, "Cave", 20, 20);
+        let map_schema = project.map_schema().expect("maps schema").clone();
+        map.entity_layers
+            .get_mut("spawns")
+            .expect("spawns")
+            .push(entity_record(
+                &map_schema,
+                "spawns",
+                &[
+                    ("x", Value::Int(5)),
+                    ("y", Value::Int(5)),
+                    ("npc", Value::Ref(RefValue::Key(npc_key.clone()))),
+                    ("time", Value::Int(60)),
+                ],
+            ));
+        project.insert_map_document(map_key, map);
 
         let text = record_tooltip(&project, None, "npcs", &npc_key);
         assert!(text.contains("Type: Aggressive"), "{text}");

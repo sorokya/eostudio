@@ -19,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use eostudio_core::project::Fs;
+use eostudio_core::schema::{GraphicLayerDef, Schema};
 use eostudio_egf::png::decode_png;
 use eostudio_render::map::{EDITOR_MARKER_GFX, SPEC_MARKER_BASE, STACK_BADGE_BASE, spec_style};
 use eostudio_render::{BitmapRef, BitmapSource, Rgba8};
@@ -39,12 +40,17 @@ pub const HIGHLIGHT_MARKER: u32 = 99;
 
 /// A source of synthetic editor marker bitmaps; no bitmap with `gfx == 0`
 /// exists in a project graphics store.
+#[cfg(test)]
 pub fn synthetic_bitmap(r: BitmapRef) -> Option<Arc<Rgba8>> {
+    synthetic_bitmap_with_schema(r, None)
+}
+
+fn synthetic_bitmap_with_schema(r: BitmapRef, map_schema: Option<&Schema>) -> Option<Arc<Rgba8>> {
     if r.gfx != EDITOR_MARKER_GFX {
         return None;
     }
-    static SYNTHETIC: OnceLock<HashMap<u32, Arc<Rgba8>>> = OnceLock::new();
-    SYNTHETIC
+    static BASE: OnceLock<HashMap<u32, Arc<Rgba8>>> = OnceLock::new();
+    if let Some(image) = BASE
         .get_or_init(|| {
             let mut map = HashMap::new();
             for id in [MARKER_WARP, MARKER_SIGN, MARKER_CHEST, MARKER_SPAWN] {
@@ -55,20 +61,20 @@ pub fn synthetic_bitmap(r: BitmapRef) -> Option<Arc<Rgba8>> {
             if let Some(highlight) = highlight_art() {
                 map.insert(HIGHLIGHT_MARKER, Arc::new(highlight));
             }
-            // Tile-spec overlay diamonds (stored spec values 0..=36, plus a
-            // little headroom for unknown values).
-            for spec in 0..=40i32 {
-                let id = SPEC_MARKER_BASE + spec as u32;
-                map.insert(id, Arc::new(spec_art(spec)));
-            }
-            // Stack count badges (2..=999; singles never show a badge).
             for count in 2..=999u32 {
                 map.insert(STACK_BADGE_BASE + count, Arc::new(badge_art(count)));
             }
             map
         })
         .get(&r.id)
-        .cloned()
+    {
+        return Some(image.clone());
+    }
+    if r.id >= SPEC_MARKER_BASE && r.id <= SPEC_MARKER_BASE + 255 {
+        let spec = (r.id - SPEC_MARKER_BASE) as i32;
+        return Some(Arc::new(spec_art(spec, map_schema)));
+    }
+    None
 }
 
 fn marker_art(id: u32) -> Option<Rgba8> {
@@ -327,8 +333,25 @@ fn draw_glyph(image: &mut Rgba8, ch: char, center_x: i32, center_y: i32, color: 
     }
 }
 
-fn spec_art(spec: i32) -> Rgba8 {
-    let style = spec_style(spec);
+fn spec_art(spec: i32, map_schema: Option<&Schema>) -> Rgba8 {
+    let default_schema;
+    let schema = match map_schema {
+        Some(schema) => Some(schema),
+        None => {
+            default_schema = eostudio_core::schema::presets::load_table(
+                eostudio_core::schema::presets::DEFAULT_PRESET,
+                "maps",
+            );
+            default_schema.as_ref()
+        }
+    };
+    let style = schema.map_or(
+        eostudio_render::map::SpecStyle {
+            color: [170, 170, 170],
+            glyph: '?',
+        },
+        |schema| spec_style(schema, spec),
+    );
     let mut image = Rgba8::filled(64, 32, [0, 0, 0, 255]);
     let fill = style.color;
     let border = [
@@ -507,6 +530,9 @@ struct Shared {
     /// In-memory PNG bytes for unsaved graphics edits (M6 B); `Some(None)`
     /// means the bitmap is removed until saved or undone.
     overrides: Mutex<HashMap<BitmapRef, Option<Vec<u8>>>>,
+    /// The open project's map schema for schema-driven spec marker art and
+    /// graphics previews.
+    map_schema: Mutex<Option<Schema>>,
 }
 
 struct Inner {
@@ -643,6 +669,7 @@ impl AppBitmapSource {
             fs,
             root,
             overrides: Mutex::new(HashMap::new()),
+            map_schema: Mutex::new(None),
         });
         let mut handles = Vec::new();
         for index in 0..workers.max(1) {
@@ -684,6 +711,45 @@ impl AppBitmapSource {
         }
     }
 
+    /// Installs the project map schema used to render synthetic spec markers
+    /// and schema-driven map previews.
+    pub fn set_map_schema(&self, schema: Schema) {
+        *lock(&self.inner.shared.map_schema) = Some(schema);
+        let shared = &self.inner.shared;
+        let mut state = lock(&shared.state);
+        let stale: Vec<BitmapRef> = state
+            .cache
+            .entries
+            .keys()
+            .filter(|r| r.gfx == EDITOR_MARKER_GFX)
+            .copied()
+            .collect();
+        for r in stale {
+            state.cache.remove(r);
+        }
+    }
+
+    /// Whether `file` is used by any map graphic layer in the project schema.
+    pub fn is_map_library(&self, file: &str) -> bool {
+        lock(&self.inner.shared.map_schema)
+            .as_ref()
+            .and_then(|schema| eostudio_core::gfx_usage::library_map_layers(schema, file))
+            .is_some()
+    }
+
+    /// The first map graphic layer definition using `file`, if any.
+    pub fn map_layer_for_file(&self, file: &str) -> Option<GraphicLayerDef> {
+        lock(&self.inner.shared.map_schema)
+            .as_ref()
+            .and_then(|schema| schema.map.as_ref())
+            .and_then(|map| {
+                map.graphic_layers
+                    .iter()
+                    .find(|layer| layer.gfx == file)
+                    .cloned()
+            })
+    }
+
     fn worker_count(&self) -> usize {
         self.inner
             .workers
@@ -694,7 +760,8 @@ impl AppBitmapSource {
 
     fn load(&self, r: BitmapRef) -> Option<Arc<Rgba8>> {
         if r.gfx == EDITOR_MARKER_GFX {
-            return synthetic_bitmap(r);
+            let schema = lock(&self.inner.shared.map_schema).clone();
+            return synthetic_bitmap_with_schema(r, schema.as_ref());
         }
         let shared = &self.inner.shared;
         let mut state = lock(&shared.state);
@@ -809,7 +876,7 @@ mod tests {
         for kind in [
             eostudio_render::EditorOverlayKind::Warp,
             eostudio_render::EditorOverlayKind::Sign,
-            eostudio_render::EditorOverlayKind::Chest,
+            eostudio_render::EditorOverlayKind::Item,
             eostudio_render::EditorOverlayKind::Spawn,
         ] {
             let r = kind.marker_ref();

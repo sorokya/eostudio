@@ -13,16 +13,10 @@
 
 use std::fmt;
 
-use eostudio_core::keys::Key;
-use eostudio_core::map::ProjectMap;
-use eostudio_core::map_model::MapDocument;
-use eostudio_core::record::{RefError, RefValue};
-use eostudio_core::schema::{Encoding, ScalarEncoding, Schema, TextLength, presets};
-use serde::{Deserialize, Serialize};
-
 use crate::codec;
+use eostudio_core::map_model::MapDocument;
+use eostudio_core::schema::{Encoding, ScalarEncoding, Schema, TextLength, presets};
 
-const GRAPHIC_LAYER_COUNT: usize = 9;
 /// The EMF layout name in the maps schema.
 pub const EMF_LAYOUT: &str = "emf";
 
@@ -70,151 +64,6 @@ impl fmt::Display for EmfError {
 
 impl std::error::Error for EmfError {}
 
-/// A decoded Endless Map File.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Emf {
-    pub header: EmfHeader,
-    pub npcs: Vec<MapNpc>,
-    pub legacy_door_keys: Vec<MapLegacyDoorKey>,
-    pub items: Vec<MapItem>,
-    pub tile_spec_rows: Vec<MapTileSpecRow>,
-    pub warp_rows: Vec<MapWarpRow>,
-    /// The 9 graphic layers, in order: ground, objects, overlay, down wall,
-    /// right wall, roof, top, shadow, overlay2 (protocol.xml:191-196).
-    pub graphic_layers: [MapGraphicLayer; GRAPHIC_LAYER_COUNT],
-    pub signs: Vec<MapSign>,
-}
-
-/// The 46-byte EMF header (protocol.xml:160-180; Mapcontrol.cpp:874-960).
-///
-/// `width` and `height` are the stored EO chars; the server adds one when it
-/// loads a map (`Mapcontrol.cpp:887-888`). `reserved_header_byte` is the
-/// unused byte at offset 45 (`protocol.xml:178-179`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EmfHeader {
-    /// The two EO-encoded `short` signature values (`checksum_high`,
-    /// `checksum_low` in `Mapcontrol.cpp:889-890`).
-    pub rid: [i32; 2],
-    pub name: String,
-    pub map_type: i32,
-    pub timed_effect: i32,
-    pub music_id: i32,
-    pub music_control: i32,
-    pub ambient_sound_id: i32,
-    pub width: i32,
-    pub height: i32,
-    pub fill_tile: i32,
-    pub map_available: bool,
-    pub can_scroll: bool,
-    pub relog_x: i32,
-    pub relog_y: i32,
-    pub reserved_header_byte: i32,
-}
-
-/// NPC spawn EMF entity (`protocol.xml:87-93`, `Mapcontrol.cpp:899-936`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapNpc {
-    pub x: i32,
-    pub y: i32,
-    pub id: i32,
-    pub spawn_type: i32,
-    pub spawn_time: i32,
-    pub amount: i32,
-}
-
-/// Legacy EMF door key (`protocol.xml:95-100`, `Mapcontrol.cpp:939-947`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapLegacyDoorKey {
-    pub x: i32,
-    pub y: i32,
-    pub key: i32,
-}
-
-/// Chest/item spawn EMF entity (`protocol.xml:102-110`, `Mapcontrol.cpp:950-965`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapItem {
-    pub x: i32,
-    pub y: i32,
-    pub key: i32,
-    pub chest_slot: i32,
-    pub item_id: i32,
-    pub spawn_time: i32,
-    pub amount: i32,
-}
-
-/// A tile-spec entry (`protocol.xml:119-123`, `Mapcontrol.cpp:968-1010`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapTileSpecRowTile {
-    pub x: i32,
-    pub tile_spec: i32,
-}
-
-/// A row of tile specs (`protocol.xml:125-130`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapTileSpecRow {
-    pub y: i32,
-    pub tiles: Vec<MapTileSpecRowTile>,
-}
-
-/// A warp destination (`protocol.xml:112-117`, `Mapcontrol.cpp:1013-1038`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapWarp {
-    pub destination_map: i32,
-    pub destination_x: i32,
-    pub destination_y: i32,
-    pub level_required: i32,
-    pub door: i32,
-}
-
-/// A warp tile in a warp row (`protocol.xml:137-141`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapWarpRowTile {
-    pub x: i32,
-    pub warp: MapWarp,
-}
-
-/// A row of warps (`protocol.xml:143-148`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapWarpRow {
-    pub y: i32,
-    pub tiles: Vec<MapWarpRowTile>,
-}
-
-/// A single graphic tile (`protocol.xml:155-159`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapGraphicRowTile {
-    pub x: i32,
-    pub graphic: i32,
-}
-
-/// A row in a graphic layer (`protocol.xml:150-153`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapGraphicRow {
-    pub y: i32,
-    pub tiles: Vec<MapGraphicRowTile>,
-}
-
-/// One of the 9 map graphic layers (`protocol.xml:185-190`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapGraphicLayer {
-    pub rows: Vec<MapGraphicRow>,
-}
-
-/// A sign EMF entity (`protocol.xml:112-117`).
-///
-/// `string_data` is the decoded encoded-string text; `title_length` is the
-/// length of the title portion at its start. The file stores
-/// `string_data_length = encoded_byte_length + 1` (the `offset="-1"` on the
-/// protocol length element).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MapSign {
-    pub x: i32,
-    pub y: i32,
-    pub string_data: String,
-    pub title_length: i32,
-}
-
-/// Decodes map bytes through the schema's single-document EMF layout.
 pub fn decode_map(
     schema: &Schema,
     layout_name: &str,
@@ -238,388 +87,9 @@ pub fn encode_map(
         .map_err(|error| EmfError::from_codec(file, error))
 }
 
-fn legacy_schema() -> Schema {
-    presets::load_table(presets::DEFAULT_PRESET, "maps")
-        .expect("built-in presets contain a maps schema")
-}
-
-impl Emf {
-    /// Decodes an EMF map from its raw file bytes using the built-in preset's
-    /// map schema (the compatibility view for survey and legacy tests).
-    pub fn decode(bytes: &[u8]) -> Result<Self, EmfError> {
-        let schema = legacy_schema();
-        let document = decode_map(&schema, EMF_LAYOUT, "", bytes)?;
-        let view = ProjectMap::from_document(&document, &schema);
-        project_map_to_emf(&view, &|_, _| None).map_err(|error| EmfError {
-            file: None,
-            offset: 0,
-            context: String::new(),
-            message: error.to_string(),
-        })
-    }
-
-    /// Encodes the compatibility view to canonical EMF bytes using the
-    /// built-in preset's map schema.
-    pub fn encode(&self) -> Result<Vec<u8>, EmfError> {
-        let schema = legacy_schema();
-        let view = emf_to_project_map(self, &|_, _| None);
-        let document = view
-            .to_document(&schema)
-            .refs_to_ids(&schema, &|_, _| None)
-            .map_err(|error| EmfError {
-                file: None,
-                offset: 0,
-                context: String::new(),
-                message: error.to_string(),
-            })?;
-        encode_map(&schema, EMF_LAYOUT, "", &document)
-    }
-}
-
-/// Converts a decoded EMF map into the project model, resolving NPC, warp
-/// destination and chest item ids to keys with `lookup(table, id)`.
-///
-/// Id 0 becomes [`RefValue::None`]; an id with no key becomes
-/// [`RefValue::Dangling`]. The key numbers on chests and legacy doors are not
-/// item ids (they are matched against key items' `spec1`,
-/// `eo-verity/server/src/game/Players.cpp:437-443`), so they stay integers.
-pub fn emf_to_project_map(emf: &Emf, lookup: &dyn Fn(&str, u32) -> Option<Key>) -> ProjectMap {
-    let to_ref = |table: &str, id: i32| -> RefValue {
-        if id == 0 {
-            return RefValue::None;
-        }
-        let Ok(id) = u32::try_from(id) else {
-            return RefValue::Dangling(0);
-        };
-        match lookup(table, id) {
-            Some(key) => RefValue::Key(key),
-            None => RefValue::Dangling(id),
-        }
-    };
-    ProjectMap {
-        header: eostudio_core::map::MapHeader {
-            rid: emf.header.rid,
-            name: emf.header.name.clone(),
-            map_type: emf.header.map_type,
-            timed_effect: emf.header.timed_effect,
-            music_id: emf.header.music_id,
-            music_control: emf.header.music_control,
-            ambient_sound_id: emf.header.ambient_sound_id,
-            width: emf.header.width,
-            height: emf.header.height,
-            fill_tile: emf.header.fill_tile,
-            map_available: emf.header.map_available,
-            can_scroll: emf.header.can_scroll,
-            relog_x: emf.header.relog_x,
-            relog_y: emf.header.relog_y,
-            reserved_header_byte: emf.header.reserved_header_byte,
-        },
-        npcs: emf
-            .npcs
-            .iter()
-            .map(|npc| eostudio_core::map::MapSpawn {
-                x: npc.x,
-                y: npc.y,
-                npc: to_ref("npcs", npc.id),
-                spawn_type: npc.spawn_type,
-                spawn_time: npc.spawn_time,
-                amount: npc.amount,
-            })
-            .collect(),
-        legacy_door_keys: emf
-            .legacy_door_keys
-            .iter()
-            .map(|key| eostudio_core::map::MapLegacyDoorKey {
-                x: key.x,
-                y: key.y,
-                key: key.key,
-            })
-            .collect(),
-        items: emf
-            .items
-            .iter()
-            .map(|item| eostudio_core::map::MapItem {
-                x: item.x,
-                y: item.y,
-                key: item.key,
-                chest_slot: item.chest_slot,
-                item: to_ref("items", item.item_id),
-                spawn_time: item.spawn_time,
-                amount: item.amount,
-            })
-            .collect(),
-        tile_spec_rows: emf
-            .tile_spec_rows
-            .iter()
-            .map(|row| eostudio_core::map::MapTileSpecRow {
-                y: row.y,
-                tiles: row
-                    .tiles
-                    .iter()
-                    .map(|tile| eostudio_core::map::MapTileSpecRowTile {
-                        x: tile.x,
-                        tile_spec: tile.tile_spec,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        warp_rows: emf
-            .warp_rows
-            .iter()
-            .map(|row| eostudio_core::map::MapWarpRow {
-                y: row.y,
-                tiles: row
-                    .tiles
-                    .iter()
-                    .map(|tile| eostudio_core::map::MapWarpRowTile {
-                        x: tile.x,
-                        warp: eostudio_core::map::MapWarp {
-                            destination_map: to_ref("maps", tile.warp.destination_map),
-                            destination_x: tile.warp.destination_x,
-                            destination_y: tile.warp.destination_y,
-                            level_required: tile.warp.level_required,
-                            door: tile.warp.door,
-                        },
-                    })
-                    .collect(),
-            })
-            .collect(),
-        graphic_layers: std::array::from_fn(|index| {
-            let layer = &emf.graphic_layers[index];
-            eostudio_core::map::MapGraphicLayer {
-                rows: layer
-                    .rows
-                    .iter()
-                    .map(|row| eostudio_core::map::MapGraphicRow {
-                        y: row.y,
-                        tiles: row
-                            .tiles
-                            .iter()
-                            .map(|tile| eostudio_core::map::MapGraphicRowTile {
-                                x: tile.x,
-                                graphic: tile.graphic,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-            }
-        }),
-        signs: emf
-            .signs
-            .iter()
-            .map(|sign| {
-                let char_count = sign.string_data.chars().count();
-                if sign.title_length < 0 || sign.title_length as usize > char_count {
-                    eostudio_core::map::MapSign {
-                        x: sign.x,
-                        y: sign.y,
-                        title: String::new(),
-                        message: String::new(),
-                        raw: Some(eostudio_core::map::MapSignRaw {
-                            string_data: sign.string_data.clone(),
-                            title_length: sign.title_length,
-                        }),
-                    }
-                } else {
-                    let length = sign.title_length as usize;
-                    let split = sign
-                        .string_data
-                        .char_indices()
-                        .nth(length)
-                        .map_or(sign.string_data.len(), |(index, _)| index);
-                    eostudio_core::map::MapSign {
-                        x: sign.x,
-                        y: sign.y,
-                        title: sign.string_data[..split].to_owned(),
-                        message: sign.string_data[split..].to_owned(),
-                        raw: None,
-                    }
-                }
-            })
-            .collect(),
-    }
-}
-
-fn ref_to_i32(
-    reference: &RefValue,
-    table: &str,
-    path: &str,
-    lookup: &dyn Fn(&str, &Key) -> Option<u32>,
-) -> Result<i32, RefError> {
-    match reference {
-        RefValue::None => Ok(0),
-        RefValue::Dangling(id) => i32::try_from(*id).map_err(|_| RefError::IdOutOfRange {
-            path: path.to_owned(),
-            id: *id,
-        }),
-        RefValue::Key(key) => {
-            let id = lookup(table, key).ok_or_else(|| RefError::UnknownKey {
-                path: path.to_owned(),
-                table: table.to_owned(),
-                key: key.clone(),
-            })?;
-            i32::try_from(id).map_err(|_| RefError::IdOutOfRange {
-                path: path.to_owned(),
-                id,
-            })
-        }
-    }
-}
-
-/// Converts a project map back to EMF, resolving keys to numeric ids with
-/// `lookup(table, key)`. Unknown keys are an error naming the field path.
-pub fn project_map_to_emf(
-    map: &ProjectMap,
-    lookup: &dyn Fn(&str, &Key) -> Option<u32>,
-) -> Result<Emf, RefError> {
-    let header = &map.header;
-    let mut npcs = Vec::with_capacity(map.npcs.len());
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        npcs.push(MapNpc {
-            x: spawn.x,
-            y: spawn.y,
-            id: ref_to_i32(&spawn.npc, "npcs", &format!("spawns[{index}].npc"), lookup)?,
-            spawn_type: spawn.spawn_type,
-            spawn_time: spawn.spawn_time,
-            amount: spawn.amount,
-        });
-    }
-    let mut legacy_door_keys = Vec::with_capacity(map.legacy_door_keys.len());
-    for key in &map.legacy_door_keys {
-        legacy_door_keys.push(MapLegacyDoorKey {
-            x: key.x,
-            y: key.y,
-            key: key.key,
-        });
-    }
-    let mut items = Vec::with_capacity(map.items.len());
-    for (index, item) in map.items.iter().enumerate() {
-        items.push(MapItem {
-            x: item.x,
-            y: item.y,
-            key: item.key,
-            chest_slot: item.chest_slot,
-            item_id: ref_to_i32(
-                &item.item,
-                "items",
-                &format!("chests[{index}].item"),
-                lookup,
-            )?,
-            spawn_time: item.spawn_time,
-            amount: item.amount,
-        });
-    }
-    let mut tile_spec_rows = Vec::with_capacity(map.tile_spec_rows.len());
-    for row in &map.tile_spec_rows {
-        tile_spec_rows.push(MapTileSpecRow {
-            y: row.y,
-            tiles: row
-                .tiles
-                .iter()
-                .map(|tile| MapTileSpecRowTile {
-                    x: tile.x,
-                    tile_spec: tile.tile_spec,
-                })
-                .collect(),
-        });
-    }
-    let mut warp_rows = Vec::with_capacity(map.warp_rows.len());
-    for (row_index, row) in map.warp_rows.iter().enumerate() {
-        let mut tiles = Vec::with_capacity(row.tiles.len());
-        for (tile_index, tile) in row.tiles.iter().enumerate() {
-            tiles.push(MapWarpRowTile {
-                x: tile.x,
-                warp: MapWarp {
-                    destination_map: ref_to_i32(
-                        &tile.warp.destination_map,
-                        "maps",
-                        &format!("warps[{row_index}][{tile_index}].to.map"),
-                        lookup,
-                    )?,
-                    destination_x: tile.warp.destination_x,
-                    destination_y: tile.warp.destination_y,
-                    level_required: tile.warp.level_required,
-                    door: tile.warp.door,
-                },
-            });
-        }
-        warp_rows.push(MapWarpRow { y: row.y, tiles });
-    }
-    let graphic_layers: [MapGraphicLayer; GRAPHIC_LAYER_COUNT] = std::array::from_fn(|index| {
-        let layer = &map.graphic_layers[index];
-        MapGraphicLayer {
-            rows: layer
-                .rows
-                .iter()
-                .map(|row| MapGraphicRow {
-                    y: row.y,
-                    tiles: row
-                        .tiles
-                        .iter()
-                        .map(|tile| MapGraphicRowTile {
-                            x: tile.x,
-                            graphic: tile.graphic,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        }
-    });
-    let mut signs = Vec::with_capacity(map.signs.len());
-    for (index, sign) in map.signs.iter().enumerate() {
-        if let Some(raw) = &sign.raw {
-            signs.push(MapSign {
-                x: sign.x,
-                y: sign.y,
-                string_data: raw.string_data.clone(),
-                title_length: raw.title_length,
-            });
-        } else {
-            let title_length = sign.title.chars().count();
-            let title_length =
-                i32::try_from(title_length).map_err(|_| RefError::SignTitleTooLong {
-                    path: format!("signs[{index}].title"),
-                    length: title_length,
-                })?;
-            signs.push(MapSign {
-                x: sign.x,
-                y: sign.y,
-                string_data: format!("{}{}", sign.title, sign.message),
-                title_length,
-            });
-        }
-    }
-    Ok(Emf {
-        header: EmfHeader {
-            rid: header.rid,
-            name: header.name.clone(),
-            map_type: header.map_type,
-            timed_effect: header.timed_effect,
-            music_id: header.music_id,
-            music_control: header.music_control,
-            ambient_sound_id: header.ambient_sound_id,
-            width: header.width,
-            height: header.height,
-            fill_tile: header.fill_tile,
-            map_available: header.map_available,
-            can_scroll: header.can_scroll,
-            relog_x: header.relog_x,
-            relog_y: header.relog_y,
-            reserved_header_byte: header.reserved_header_byte,
-        },
-        npcs,
-        legacy_door_keys,
-        items,
-        tile_spec_rows,
-        warp_rows,
-        graphic_layers,
-        signs,
-    })
-}
-
 /// Normalises the 24-byte map-name field of a whole EMF file: bytes after the
 /// name's `0xFF` terminator (legacy map-editor password bytes) are rewritten
-/// as `0xFF` in the decoded string, matching what [`Emf::encode`] writes.
+/// as `0xFF` in the decoded string, matching what [`encode_map`] writes.
 /// Leaves the buffer untouched if it is too short or lacks the `EMF` magic.
 ///
 /// Used by round-trip checks (DESIGN.md §4.6).
@@ -745,99 +215,178 @@ fn encode_map_text_in_place(buf: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eostudio_core::map_model::entity_record;
+    use eostudio_core::record::Value;
     use std::path::PathBuf;
 
     const NAME_FIELD_OFFSET: usize = 7;
     const NAME_FIELD_LEN: usize = 24;
     const NAME_FIELD_END: usize = NAME_FIELD_OFFSET + NAME_FIELD_LEN;
 
-    fn sample_map() -> Emf {
-        Emf {
-            header: EmfHeader {
-                rid: [4549, 44604],
-                name: "Test Cove".to_owned(),
-                map_type: 0,
-                timed_effect: 1,
-                music_id: 4,
-                music_control: 3,
-                ambient_sound_id: 7,
-                width: 9,
-                height: 8,
-                fill_tile: 101,
-                map_available: true,
-                can_scroll: false,
-                relog_x: 3,
-                relog_y: 4,
-                reserved_header_byte: 0,
-            },
-            npcs: vec![MapNpc {
-                x: 1,
-                y: 2,
-                id: 5,
-                spawn_type: 3,
-                spawn_time: 60,
-                amount: 2,
-            }],
-            legacy_door_keys: vec![MapLegacyDoorKey {
-                x: 3,
-                y: 4,
-                key: 123,
-            }],
-            items: vec![MapItem {
-                x: 5,
-                y: 6,
-                key: 7,
-                chest_slot: 1,
-                item_id: 8,
-                spawn_time: 9,
-                amount: 1000,
-            }],
-            tile_spec_rows: vec![MapTileSpecRow {
+    fn maps_schema() -> Schema {
+        presets::load_table(presets::DEFAULT_PRESET, "maps").expect("maps schema")
+    }
+
+    fn sample_map(schema: &Schema) -> MapDocument {
+        let mut document = MapDocument::empty(schema);
+        document.header.insert(
+            "rid".into(),
+            Value::List(vec![Value::Int(4549), Value::Int(44604)]),
+        );
+        document
+            .header
+            .insert("name".into(), Value::Str("Test Cove".into()));
+        document
+            .header
+            .insert("type".into(), Value::Enum("normal".into()));
+        document
+            .header
+            .insert("timed_effect".into(), Value::Enum("hp_drain".into()));
+        let mut music = eostudio_core::record::Record::new();
+        music.insert("id".into(), Value::Int(4));
+        music.insert(
+            "control".into(),
+            Value::Enum("interrupt_if_different_play_repeat".into()),
+        );
+        document.header.insert("music".into(), Value::Struct(music));
+        document
+            .header
+            .insert("ambient_sound_id".into(), Value::Int(7));
+        document.header.insert("width".into(), Value::Int(9));
+        document.header.insert("height".into(), Value::Int(8));
+        document.header.insert("fill_tile".into(), Value::Int(101));
+        document
+            .header
+            .insert("map_available".into(), Value::Bool(true));
+        document
+            .header
+            .insert("can_scroll".into(), Value::Bool(false));
+        document.header.insert("relog_x".into(), Value::Int(3));
+        document.header.insert("relog_y".into(), Value::Int(4));
+        document
+            .header
+            .insert("reserved_header_byte".into(), Value::Int(0));
+
+        document
+            .entity_layers
+            .get_mut("spawns")
+            .expect("spawns")
+            .push(entity_record(
+                schema,
+                "spawns",
+                &[
+                    ("npc", Value::Int(5)),
+                    ("x", Value::Int(1)),
+                    ("y", Value::Int(2)),
+                    ("spawn_type", Value::Int(3)),
+                    ("time", Value::Int(60)),
+                    ("amount", Value::Int(2)),
+                ],
+            ));
+
+        document
+            .entity_layers
+            .get_mut("doors")
+            .expect("doors")
+            .push(entity_record(
+                schema,
+                "doors",
+                &[
+                    ("x", Value::Int(3)),
+                    ("y", Value::Int(4)),
+                    ("key", Value::Int(123)),
+                ],
+            ));
+
+        document
+            .entity_layers
+            .get_mut("chests")
+            .expect("chests")
+            .push(entity_record(
+                schema,
+                "chests",
+                &[
+                    ("x", Value::Int(5)),
+                    ("y", Value::Int(6)),
+                    ("key", Value::Int(7)),
+                    ("chest_slot", Value::Int(1)),
+                    ("item", Value::Int(8)),
+                    ("time", Value::Int(9)),
+                    ("amount", Value::Int(1000)),
+                ],
+            ));
+        let specs = eostudio_core::map_model::spec_grid_def(schema).expect("specs");
+        document
+            .grid_layers
+            .get_mut(&specs.key)
+            .expect("specs")
+            .rows
+            .push(eostudio_core::map_model::GridRow {
                 y: 1,
                 tiles: vec![
-                    MapTileSpecRowTile { x: 2, tile_spec: 9 },
-                    MapTileSpecRowTile {
+                    eostudio_core::map_model::GridTile {
+                        x: 2,
+                        value: Value::Enum("chest".into()),
+                    },
+                    eostudio_core::map_model::GridTile {
                         x: 4,
-                        tile_spec: 17,
+                        value: Value::Enum("npc_boundary".into()),
                     },
                 ],
-            }],
-            warp_rows: vec![MapWarpRow {
-                y: 2,
-                tiles: vec![MapWarpRowTile {
-                    x: 3,
-                    warp: MapWarp {
-                        destination_map: 12,
-                        destination_x: 4,
-                        destination_y: 5,
-                        level_required: 1,
-                        door: 2,
-                    },
-                }],
-            }],
-            graphic_layers: std::array::from_fn(|layer| MapGraphicLayer {
-                rows: if layer == 0 || layer == 5 {
-                    vec![MapGraphicRow {
-                        y: layer as i32,
-                        tiles: vec![
-                            MapGraphicRowTile { x: 0, graphic: 101 },
-                            MapGraphicRowTile {
-                                x: 9,
-                                graphic: 1234,
-                            },
-                        ],
-                    }]
-                } else {
-                    Vec::new()
-                },
-            }),
-            signs: vec![MapSign {
-                x: 7,
-                y: 8,
-                string_data: "TitleBody text".to_owned(),
-                title_length: 5,
-            }],
+            });
+
+        let mut to = eostudio_core::record::Record::new();
+        to.insert("map".into(), Value::Int(12));
+        to.insert("x".into(), Value::Int(4));
+        to.insert("y".into(), Value::Int(5));
+        document
+            .entity_layers
+            .get_mut("warps")
+            .expect("warps")
+            .push(entity_record(
+                schema,
+                "warps",
+                &[
+                    ("x", Value::Int(3)),
+                    ("y", Value::Int(2)),
+                    ("to", Value::Struct(to)),
+                    ("level_required", Value::Int(1)),
+                    ("door", Value::Int(2)),
+                ],
+            ));
+        for (key, y) in [("ground", 0), ("roof", 5)] {
+            document
+                .graphic_layers
+                .get_mut(key)
+                .expect("layer")
+                .rows
+                .push(eostudio_core::map_model::GraphicRow {
+                    y,
+                    tiles: vec![
+                        eostudio_core::map_model::GraphicTile { x: 0, graphic: 101 },
+                        eostudio_core::map_model::GraphicTile {
+                            x: 9,
+                            graphic: 1234,
+                        },
+                    ],
+                });
         }
+
+        document
+            .entity_layers
+            .get_mut("signs")
+            .expect("signs")
+            .push(entity_record(
+                schema,
+                "signs",
+                &[
+                    ("x", Value::Int(7)),
+                    ("y", Value::Int(8)),
+                    ("string_data", Value::Str("TitleBody text".into())),
+                    ("title_length", Value::Int(5)),
+                ],
+            ));
+        document
     }
 
     fn map_files() -> Option<(PathBuf, Vec<PathBuf>)> {
@@ -861,18 +410,26 @@ mod tests {
 
     #[test]
     fn hand_built_map_round_trips() {
-        let map = sample_map();
-        let encoded = map.encode().expect("encode hand-built map");
-        assert_eq!(encoded, map.encode().expect("deterministic encode"));
-        let decoded = Emf::decode(&encoded).expect("decode hand-built map");
+        let schema = maps_schema();
+        let map = sample_map(&schema);
+        let encoded = encode_map(&schema, EMF_LAYOUT, "", &map).expect("encode hand-built map");
+        assert_eq!(
+            encoded,
+            encode_map(&schema, EMF_LAYOUT, "", &map).expect("deterministic encode")
+        );
+        let decoded = decode_map(&schema, EMF_LAYOUT, "", &encoded).expect("decode hand-built map");
         assert_eq!(decoded, map);
-        assert_eq!(decoded.encode().expect("re-encode"), encoded);
+        assert_eq!(
+            encode_map(&schema, EMF_LAYOUT, "", &decoded).expect("re-encode"),
+            encoded
+        );
     }
 
     #[test]
     fn normalize_name_padding_ignores_password_bytes() {
-        let map = sample_map();
-        let canonical = map.encode().expect("encode hand-built map");
+        let schema = maps_schema();
+        let map = sample_map(&schema);
+        let canonical = encode_map(&schema, EMF_LAYOUT, "", &map).expect("encode hand-built map");
         let mut dirty = canonical.clone();
         let mut field = [0u8; NAME_FIELD_LEN];
         field.copy_from_slice(&dirty[NAME_FIELD_OFFSET..NAME_FIELD_END]);
@@ -886,9 +443,16 @@ mod tests {
         dirty[NAME_FIELD_OFFSET..NAME_FIELD_END].copy_from_slice(&field);
         assert_ne!(dirty, canonical);
 
-        let decoded = Emf::decode(&dirty).expect("decode dirty name padding");
-        assert_eq!(decoded.header.name, map.header.name);
-        assert_eq!(decoded.encode().expect("encode dirty map"), canonical);
+        let decoded =
+            decode_map(&schema, EMF_LAYOUT, "", &dirty).expect("decode dirty name padding");
+        assert_eq!(
+            eostudio_core::map_model::map_name(&decoded, &schema),
+            eostudio_core::map_model::map_name(&map, &schema)
+        );
+        assert_eq!(
+            encode_map(&schema, EMF_LAYOUT, "", &decoded).expect("encode dirty map"),
+            canonical
+        );
 
         normalize_name_padding(&mut dirty);
         assert_eq!(dirty, canonical);
@@ -896,6 +460,7 @@ mod tests {
 
     #[test]
     fn every_map_decodes_and_numeric_maps_round_trip() {
+        let schema = maps_schema();
         let Some((_maps, paths)) = map_files() else {
             return;
         };
@@ -911,10 +476,9 @@ mod tests {
                 .unwrap_or_default();
             let numeric = !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_digit());
             let bytes = std::fs::read(path).expect("read map file");
-            let map =
-                Emf::decode(&bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            let encoded = map
-                .encode()
+            let map = decode_map(&schema, EMF_LAYOUT, "", &bytes)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let encoded = encode_map(&schema, EMF_LAYOUT, "", &map)
                 .unwrap_or_else(|error| panic!("{} encode: {error}", path.display()));
             if numeric {
                 numeric_decoded += 1;
@@ -950,15 +514,16 @@ mod tests {
 
     #[test]
     fn every_truncated_prefix_errors_without_panicking() {
+        let schema = maps_schema();
         let Some((maps, _paths)) = map_files() else {
             return;
         };
         let sample = maps.join("00002.emf");
         let bytes = std::fs::read(&sample).expect("read sample map");
-        assert!(Emf::decode(&bytes).is_ok());
+        assert!(decode_map(&schema, EMF_LAYOUT, "", &bytes).is_ok());
         for end in 0..bytes.len() {
             assert!(
-                Emf::decode(&bytes[..end]).is_err(),
+                decode_map(&schema, EMF_LAYOUT, "", &bytes[..end]).is_err(),
                 "prefix of {end} bytes unexpectedly decoded"
             );
         }

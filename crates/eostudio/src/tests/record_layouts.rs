@@ -1732,10 +1732,12 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
             "picker shows the dimmed key detail: {entry:?}"
         );
         let map_name = project
-            .maps
+            .map_documents
             .get(key)
-            .map(|map| map.header.name.trim().to_owned())
-            .filter(|name| !name.is_empty())
+            .and_then(|map| {
+                let schema = project.map_schema()?;
+                Some(map_display_name(key, map, schema))
+            })
             .unwrap_or_else(|| key.as_str().to_owned());
         assert_eq!(entry.label, map_name, "map picker row shows the map name");
     }

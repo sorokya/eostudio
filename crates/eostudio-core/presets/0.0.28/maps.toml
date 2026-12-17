@@ -77,78 +77,182 @@ hidden_spikes = 36
 # 200 + stored spec value (crates/eostudio-render/src/map/mod.rs SPEC_MARKER_BASE).
 [enum_attrs.TileSpec.wall]
 icon = "gfx000:200"
+color = "#60749c"
+glyph = "#"
 [enum_attrs.TileSpec.chair_down]
 icon = "gfx000:201"
+color = "#de9230"
+glyph = "V"
+cursor = 1
 [enum_attrs.TileSpec.chair_left]
 icon = "gfx000:202"
+color = "#de9230"
+glyph = "L"
+cursor = 1
 [enum_attrs.TileSpec.chair_right]
 icon = "gfx000:203"
+color = "#de9230"
+glyph = "R"
+cursor = 1
 [enum_attrs.TileSpec.chair_up]
 icon = "gfx000:204"
+color = "#de9230"
+glyph = "U"
+cursor = 1
 [enum_attrs.TileSpec.chair_down_right]
 icon = "gfx000:205"
+color = "#de9230"
+glyph = "D"
+cursor = 1
 [enum_attrs.TileSpec.chair_up_left]
 icon = "gfx000:206"
+color = "#de9230"
+glyph = "Z"
+cursor = 1
 [enum_attrs.TileSpec.chair_all]
 icon = "gfx000:207"
+color = "#de9230"
+glyph = "X"
+cursor = 1
 [enum_attrs.TileSpec.reserved8]
 icon = "gfx000:208"
+color = "#c4563c"
+glyph = "D"
+label = "door"
+cursor = 1
 [enum_attrs.TileSpec.chest]
 icon = "gfx000:209"
+color = "#d6aa3c"
+glyph = "T"
+label = "Chest"
+marker = "item_spawn"
+cursor = 1
 [enum_attrs.TileSpec.reserved10]
 icon = "gfx000:210"
+color = "#8c8c8c"
+glyph = "?"
+cursor = 1
 [enum_attrs.TileSpec.reserved11]
 icon = "gfx000:211"
+color = "#8c8c8c"
+glyph = "?"
+cursor = 1
 [enum_attrs.TileSpec.reserved12]
 icon = "gfx000:212"
+color = "#8c8c8c"
+glyph = "?"
+cursor = 1
 [enum_attrs.TileSpec.reserved13]
 icon = "gfx000:213"
+color = "#8c8c8c"
+glyph = "?"
+cursor = 1
 [enum_attrs.TileSpec.reserved14]
 icon = "gfx000:214"
+color = "#8c8c8c"
+glyph = "?"
+cursor = 1
 [enum_attrs.TileSpec.reserved15]
 icon = "gfx000:215"
+color = "#8c8c8c"
+glyph = "?"
+cursor = 1
 [enum_attrs.TileSpec.bank_vault]
 icon = "gfx000:216"
+color = "#b076d8"
+glyph = "B"
+cursor = 1
 [enum_attrs.TileSpec.npc_boundary]
 icon = "gfx000:217"
+color = "#50be96"
+glyph = "N"
 [enum_attrs.TileSpec.edge]
 icon = "gfx000:218"
+color = "#9c9c9c"
+glyph = "E"
 [enum_attrs.TileSpec.fake_wall]
 icon = "gfx000:219"
+color = "#787848"
+glyph = "F"
 [enum_attrs.TileSpec.board1]
 icon = "gfx000:220"
+color = "#b08a58"
+glyph = "1"
+cursor = 1
 [enum_attrs.TileSpec.board2]
 icon = "gfx000:221"
+color = "#b08a58"
+glyph = "2"
+cursor = 1
 [enum_attrs.TileSpec.board3]
 icon = "gfx000:222"
+color = "#b08a58"
+glyph = "3"
+cursor = 1
 [enum_attrs.TileSpec.board4]
 icon = "gfx000:223"
+color = "#b08a58"
+glyph = "4"
+cursor = 1
 [enum_attrs.TileSpec.board5]
 icon = "gfx000:224"
+color = "#b08a58"
+glyph = "5"
+cursor = 1
 [enum_attrs.TileSpec.board6]
 icon = "gfx000:225"
+color = "#b08a58"
+glyph = "6"
+cursor = 1
 [enum_attrs.TileSpec.board7]
 icon = "gfx000:226"
+color = "#b08a58"
+glyph = "7"
+cursor = 1
 [enum_attrs.TileSpec.board8]
 icon = "gfx000:227"
+color = "#b08a58"
+glyph = "8"
+cursor = 1
 [enum_attrs.TileSpec.jukebox]
 icon = "gfx000:228"
+color = "#e0569a"
+glyph = "J"
+cursor = 1
 [enum_attrs.TileSpec.jump]
 icon = "gfx000:229"
+color = "#4ac0d6"
+glyph = "^"
 [enum_attrs.TileSpec.water]
 icon = "gfx000:230"
+color = "#387cde"
+glyph = "~"
 [enum_attrs.TileSpec.reserved31]
 icon = "gfx000:231"
+color = "#828282"
+glyph = "?"
 [enum_attrs.TileSpec.arena]
 icon = "gfx000:232"
+color = "#d64456"
+glyph = "A"
 [enum_attrs.TileSpec.ambient_source]
 icon = "gfx000:233"
+color = "#92d64e"
+glyph = "S"
 [enum_attrs.TileSpec.timed_spikes]
 icon = "gfx000:234"
+color = "#ec4e4e"
+glyph = "!"
+trap = 1
 [enum_attrs.TileSpec.spikes]
 icon = "gfx000:235"
+color = "#cc3838"
+glyph = "X"
 [enum_attrs.TileSpec.hidden_spikes]
 icon = "gfx000:236"
+color = "#9a3030"
+glyph = "x"
+hidden = 1
 
 [[fields]]
 name = "rid"
@@ -303,6 +407,7 @@ anchor = "bottom_center"
 offset_x = 30
 offset_y = 30
 icon = "gfx004:101"
+spec_hidden = true
 
 [[map.graphic_layers]]
 key = "overlay"

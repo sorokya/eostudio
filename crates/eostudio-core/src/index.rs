@@ -16,7 +16,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::keys::Key;
-use crate::map::ProjectMap;
+use crate::map_model::{MapDocument, entity_layer_records, entity_refs};
 use crate::project::Project;
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Schema};
@@ -70,15 +70,12 @@ impl From<String> for FieldPath {
     }
 }
 
-/// A map entity kind that can hold a reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum MapSite {
-    /// An NPC spawn at `spawns[index]`.
-    Spawn { index: usize },
-    /// A warp tile at `(x, y)`.
-    Warp { x: i32, y: i32 },
-    /// A chest item spawn at `chests[index]`.
-    Chest { index: usize },
+/// A map entity that can hold a reference: its entity layer key and record
+/// index inside that layer.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MapSite {
+    pub layer: String,
+    pub index: usize,
 }
 
 /// Where a reference originates.
@@ -189,13 +186,15 @@ impl RefIndex {
             }
         }
 
-        for (key, map) in &project.maps {
-            for (site, edge) in collect_map_edges(map) {
-                let source = Source::Map {
-                    key: key.clone(),
-                    site,
-                };
-                index.insert_source(source, vec![edge]);
+        if let Some(schema) = project.schemas.get("maps") {
+            for (key, map) in &project.map_documents {
+                for (site, edge) in collect_map_edges(schema, map) {
+                    let source = Source::Map {
+                        key: key.clone(),
+                        site,
+                    };
+                    index.insert_source(source, vec![edge]);
+                }
             }
         }
 
@@ -317,7 +316,7 @@ impl RefIndex {
     }
 
     /// Applies an incremental map edit.
-    pub fn update_map(&mut self, key: &Key, old: Option<&ProjectMap>, new: Option<&ProjectMap>) {
+    pub fn update_map(&mut self, key: &Key, old: Option<&MapDocument>, new: Option<&MapDocument>) {
         let _ = old;
         let stale: Vec<Source> = self
             .outgoing
@@ -333,7 +332,10 @@ impl RefIndex {
         let Some(map) = new else {
             return;
         };
-        for (site, edge) in collect_map_edges(map) {
+        let Some(schema) = self.schemas.get("maps") else {
+            return;
+        };
+        for (site, edge) in collect_map_edges(schema, map) {
             let source = Source::Map {
                 key: key.clone(),
                 site,
@@ -507,46 +509,30 @@ fn collect_type_edges(
     }
 }
 
-fn collect_map_edges(map: &ProjectMap) -> Vec<(MapSite, RefEdge)> {
+fn collect_map_edges(schema: &Schema, map: &MapDocument) -> Vec<(MapSite, RefEdge)> {
     let mut out = Vec::new();
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        if let RefValue::Key(key) = &spawn.npc {
-            out.push((
-                MapSite::Spawn { index },
-                RefEdge {
-                    table: "npcs".to_owned(),
-                    key: key.clone(),
-                    path: FieldPath::new(format!("spawns[{index}].npc")),
-                },
-            ));
-        }
-    }
-    for (index, chest) in map.items.iter().enumerate() {
-        if let RefValue::Key(key) = &chest.item {
-            out.push((
-                MapSite::Chest { index },
-                RefEdge {
-                    table: "items".to_owned(),
-                    key: key.clone(),
-                    path: FieldPath::new(format!("chests[{index}].item")),
-                },
-            ));
-        }
-    }
-    for row in &map.warp_rows {
-        for tile in &row.tiles {
-            if let RefValue::Key(key) = &tile.warp.destination_map {
-                out.push((
-                    MapSite::Warp {
-                        x: tile.x,
-                        y: row.y,
-                    },
-                    RefEdge {
-                        table: "maps".to_owned(),
-                        key: key.clone(),
-                        path: FieldPath::new(format!("warps[{},{}].to.map", tile.x, row.y)),
-                    },
-                ));
+    let Some(map_schema) = &schema.map else {
+        return out;
+    };
+    for layer in &map_schema.entity_layers {
+        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+            for reference in entity_refs(layer, record) {
+                if let RefValue::Key(key) = reference.value {
+                    out.push((
+                        MapSite {
+                            layer: layer.key.clone(),
+                            index,
+                        },
+                        RefEdge {
+                            table: reference.table,
+                            key: key.clone(),
+                            path: FieldPath::new(format!(
+                                "{}[{index}].{}",
+                                layer.key, reference.path
+                            )),
+                        },
+                    ));
+                }
             }
         }
     }
@@ -558,42 +544,79 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::map::{
-        MapGraphicLayer, MapHeader, MapItem, MapSpawn, MapWarp, MapWarpRow, MapWarpRowTile,
-    };
+    use crate::map_model::{entity_record, set_map_name, set_map_size};
     use crate::project::blank_record;
+    use crate::schema::presets;
 
     fn key(name: &str) -> Key {
         Key::new(name).unwrap()
     }
 
-    fn empty_map(width: i32, height: i32) -> ProjectMap {
-        ProjectMap {
-            header: MapHeader {
-                rid: [0, 0],
-                name: "Test".to_owned(),
-                map_type: 0,
-                timed_effect: 0,
-                music_id: 0,
-                music_control: 0,
-                ambient_sound_id: 0,
-                width,
-                height,
-                fill_tile: 0,
-                map_available: true,
-                can_scroll: true,
-                relog_x: 0,
-                relog_y: 0,
-                reserved_header_byte: 0,
-            },
-            npcs: Vec::new(),
-            legacy_door_keys: Vec::new(),
-            items: Vec::new(),
-            tile_spec_rows: Vec::new(),
-            warp_rows: Vec::new(),
-            graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-            signs: Vec::new(),
-        }
+    fn map_schema() -> Schema {
+        presets::load_table(presets::DEFAULT_PRESET, "maps").unwrap()
+    }
+
+    fn empty_map(width: i32, height: i32) -> MapDocument {
+        let schema = map_schema();
+        let mut document = MapDocument::empty(&schema);
+        set_map_name(&mut document, &schema, "Test");
+        set_map_size(&mut document, &schema, width, height);
+        document
+    }
+
+    fn push_spawn(map: &mut MapDocument, x: i32, y: i32, npc: RefValue) {
+        let schema = map_schema();
+        let record = entity_record(
+            &schema,
+            "spawns",
+            &[
+                ("x", Value::Int(i64::from(x))),
+                ("y", Value::Int(i64::from(y))),
+                ("npc", Value::Ref(npc)),
+            ],
+        );
+        map.entity_layers
+            .entry("spawns".into())
+            .or_default()
+            .push(record);
+    }
+
+    fn push_item(map: &mut MapDocument, x: i32, y: i32, item: RefValue) {
+        let schema = map_schema();
+        let record = entity_record(
+            &schema,
+            "chests",
+            &[
+                ("x", Value::Int(i64::from(x))),
+                ("y", Value::Int(i64::from(y))),
+                ("item", Value::Ref(item)),
+            ],
+        );
+        map.entity_layers
+            .entry("chests".into())
+            .or_default()
+            .push(record);
+    }
+
+    fn push_warp(map: &mut MapDocument, x: i32, y: i32, destination: RefValue) {
+        let schema = map_schema();
+        let mut to = Record::new();
+        to.insert("map".into(), Value::Ref(destination));
+        to.insert("x".into(), Value::Int(1));
+        to.insert("y".into(), Value::Int(1));
+        let record = entity_record(
+            &schema,
+            "warps",
+            &[
+                ("x", Value::Int(i64::from(x))),
+                ("y", Value::Int(i64::from(y))),
+                ("to", Value::Struct(to)),
+            ],
+        );
+        map.entity_layers
+            .entry("warps".into())
+            .or_default()
+            .push(record);
     }
 
     fn record_with(schema: &Schema, fields: &[(&str, Value)]) -> Record {
@@ -654,37 +677,10 @@ mod tests {
         project.set_attached("drops", &key("smithy"), vec![drop]);
 
         let mut map = empty_map(10, 10);
-        map.npcs.push(MapSpawn {
-            x: 1,
-            y: 2,
-            npc: RefValue::Key(key("smithy")),
-            spawn_type: 0,
-            spawn_time: 0,
-            amount: 1,
-        });
-        map.items.push(MapItem {
-            x: 3,
-            y: 4,
-            key: 0,
-            chest_slot: 0,
-            item: RefValue::Key(key("sword")),
-            spawn_time: 0,
-            amount: 1,
-        });
-        map.warp_rows.push(MapWarpRow {
-            y: 5,
-            tiles: vec![MapWarpRowTile {
-                x: 6,
-                warp: MapWarp {
-                    destination_map: RefValue::Key(key("other_map")),
-                    destination_x: 1,
-                    destination_y: 1,
-                    level_required: 0,
-                    door: 0,
-                },
-            }],
-        });
-        project.insert_map(key("home"), map);
+        push_spawn(&mut map, 1, 2, RefValue::Key(key("smithy")));
+        push_item(&mut map, 3, 4, RefValue::Key(key("sword")));
+        push_warp(&mut map, 6, 5, RefValue::Key(key("other_map")));
+        project.insert_map_document(key("home"), map);
 
         let index = RefIndex::build(&project);
 
@@ -704,7 +700,10 @@ mod tests {
             site.source
                 == Source::Map {
                     key: key("home"),
-                    site: MapSite::Chest { index: 0 },
+                    site: MapSite {
+                        layer: "chests".into(),
+                        index: 0,
+                    },
                 }
                 && site.path == FieldPath::new("chests[0].item")
         }));
@@ -743,7 +742,10 @@ mod tests {
             map_refs[0].source,
             Source::Map {
                 key: key("home"),
-                site: MapSite::Warp { x: 6, y: 5 },
+                site: MapSite {
+                    layer: "warps".into(),
+                    index: 0
+                },
             }
         );
     }
@@ -833,7 +835,7 @@ mod tests {
             );
         }
         for index in 0..2 {
-            project.insert_map(key(&format!("map_{index}")), empty_map(20, 20));
+            project.insert_map_document(key(&format!("map_{index}")), empty_map(20, 20));
         }
 
         let mut ref_index = RefIndex::build(&project);
@@ -915,52 +917,35 @@ mod tests {
                 }
                 1 => {
                     let map_key = map_keys[next(map_keys.len())].clone();
-                    let old = project.maps.get(&map_key).cloned();
+                    let old = project.map_documents.get(&map_key).cloned();
                     let mut new = old.clone().unwrap();
                     match next(3) {
-                        0 => {
-                            new.npcs.push(MapSpawn {
-                                x: next(10) as i32,
-                                y: next(10) as i32,
-                                npc: RefValue::Key(npc_keys[next(npc_keys.len())].clone()),
-                                spawn_type: 0,
-                                spawn_time: 0,
-                                amount: 1,
-                            });
-                        }
-                        1 => {
-                            new.items.push(MapItem {
-                                x: next(10) as i32,
-                                y: next(10) as i32,
-                                key: 0,
-                                chest_slot: 0,
-                                item: RefValue::Key(item_keys[next(item_keys.len())].clone()),
-                                spawn_time: 0,
-                                amount: 1,
-                            });
-                        }
-                        _ => {
-                            new.warp_rows.push(MapWarpRow {
-                                y: next(10) as i32,
-                                tiles: vec![MapWarpRowTile {
-                                    x: next(10) as i32,
-                                    warp: MapWarp {
-                                        destination_map: RefValue::Key(
-                                            map_keys[next(map_keys.len())].clone(),
-                                        ),
-                                        destination_x: 0,
-                                        destination_y: 0,
-                                        level_required: 0,
-                                        door: 0,
-                                    },
-                                }],
-                            });
-                        }
+                        0 => push_spawn(
+                            &mut new,
+                            next(10) as i32,
+                            next(10) as i32,
+                            RefValue::Key(npc_keys[next(npc_keys.len())].clone()),
+                        ),
+                        1 => push_item(
+                            &mut new,
+                            next(10) as i32,
+                            next(10) as i32,
+                            RefValue::Key(item_keys[next(item_keys.len())].clone()),
+                        ),
+                        _ => push_warp(
+                            &mut new,
+                            next(10) as i32,
+                            next(10) as i32,
+                            RefValue::Key(map_keys[next(map_keys.len())].clone()),
+                        ),
                     }
                     if old.is_some() && next(5) == 0 {
-                        new.npcs.clear();
+                        new.entity_layers
+                            .entry("spawns".into())
+                            .or_default()
+                            .clear();
                     }
-                    project.insert_map(map_key.clone(), new.clone());
+                    project.insert_map_document(map_key.clone(), new.clone());
                     ref_index.update_map(&map_key, old.as_ref(), Some(&new));
                 }
                 _ => {

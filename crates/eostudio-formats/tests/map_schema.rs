@@ -27,7 +27,7 @@ fn custom_maps_source() -> String {
     // Extra graphic layer definition.
     let source = source.replacen(
         "# Grid layers: the tile-spec grid.",
-        "[[map.graphic_layers]]\nkey = \"extra\"\nlabel = \"Extra\"\ngfx = \"gfx004\"\nresource_offset = 100\npass = \"row\"\norder = 70\nanchor = \"top_left\"\noffset_x = 0\noffset_y = 0\nicon = \"gfx004:102\"\n\n# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"extra\"\nlabel = \"Extra\"\ngfx = \"gfx901\"\nresource_offset = 50\npass = \"row\"\norder = 70\nanchor = \"top_left\"\noffset_x = 6\noffset_y = 4\nanimation = \"tile\"\nanimation_threshold = 40\nanimation_frames = 2\nicon = \"gfx901:101\"\n\n# Grid layers: the tile-spec grid.",
         1,
     );
     // Extra layer layout item at its position between overlay2 and signs.

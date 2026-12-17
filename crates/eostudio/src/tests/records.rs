@@ -775,10 +775,12 @@ fn m47_w4_ref_links_show_names_only_and_id_in_tooltip() {
         other => panic!("inn spawn_map ref: {other:?}"),
     };
     let map_name = project
-        .maps
+        .map_documents
         .get(&spawn_map)
-        .map(|map| map.header.name.trim().to_owned())
-        .filter(|name| !name.is_empty())
+        .and_then(|map| {
+            let schema = project.map_schema()?;
+            Some(map_display_name(&spawn_map, map, schema))
+        })
         .unwrap_or_else(|| spawn_map.as_str().to_owned());
     let map_id = project
         .lock

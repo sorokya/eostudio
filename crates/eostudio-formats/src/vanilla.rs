@@ -560,7 +560,7 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
 
     // Maps: keys from the map name slug, fallback map_NNNNN; id from filename.
     raw_maps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-    let existing_map_keys: Vec<Key> = project.maps.keys().cloned().collect();
+    let existing_map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
     let mut map_allocator = KeyAllocator::new(existing_map_keys);
     let map_schema =
         project
@@ -923,7 +923,7 @@ fn locked_order_keys(project: &Project, table: &str, manifest_path: Option<&str>
 
 fn map_keys_in_order(project: &Project) -> Vec<Key> {
     let table_lock = project.lock.table("maps");
-    let mut keys: Vec<Key> = project.maps.keys().cloned().collect();
+    let mut keys: Vec<Key> = project.map_documents.keys().cloned().collect();
     keys.sort_by_key(|key| {
         (
             table_lock
@@ -1404,7 +1404,8 @@ fn export_selected(
         let map_keys = map_keys_in_order(project);
         for key in map_keys {
             let document = project
-                .resolved_map_document(&key)
+                .map_document(&key)
+                .cloned()
                 .ok_or_else(|| invalid("maps", format!("missing map `{key}`")))?;
             let id = project
                 .lock

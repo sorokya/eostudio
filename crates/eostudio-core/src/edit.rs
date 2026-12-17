@@ -15,7 +15,7 @@ use crate::formulas::FormulaField;
 pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
 use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
-use crate::map::{MapGraphicLayer, MapHeader, ProjectMap};
+use crate::map_model::{MapDocument, map_height, map_name, map_width, set_map_name, set_map_size};
 use crate::project::Project;
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
@@ -137,13 +137,13 @@ pub enum Command {
     /// Rename a record key and rewrite every reference to it.
     RenameKey { table: String, old: Key, new: Key },
     /// Create a map with the given header and size.
-    CreateMap { key: Key, map: ProjectMap },
+    CreateMap { key: Key, map: MapDocument },
     /// Duplicate a map under a new key.
-    DuplicateMap { key: Key, map: ProjectMap },
+    DuplicateMap { key: Key, map: MapDocument },
     /// Delete a map, keeping it for revert.
     DeleteMap {
         key: Key,
-        map: ProjectMap,
+        map: MapDocument,
         index: usize,
         lock_id: Option<u32>,
     },
@@ -393,7 +393,7 @@ impl Command {
                 validate_create_map(project, key, map)
             }
             Self::DeleteMap { key, .. } => {
-                if project.maps.contains_key(key) {
+                if project.map_documents.contains_key(key) {
                     Ok(())
                 } else {
                     Err(EditError::MissingRecord {
@@ -705,7 +705,7 @@ pub fn unique_record_key(project: &Project, table: &str, name: &str) -> Key {
 
 /// Allocates a key for `name` in the map table, unique there.
 pub fn unique_map_key(project: &Project, name: &str) -> Key {
-    let existing: Vec<Key> = project.maps.keys().cloned().collect();
+    let existing: Vec<Key> = project.map_documents.keys().cloned().collect();
     let mut allocator = KeyAllocator::new(existing);
     allocator.allocate(name, "map", next_unused_id(project, "maps"))
 }
@@ -904,34 +904,16 @@ pub fn rename_key_command(
     Ok(command)
 }
 
-/// Builds an empty map with `width`/`height` stored in the map header.
-pub fn new_project_map(name: &str, width: i32, height: i32) -> ProjectMap {
-    ProjectMap {
-        header: MapHeader {
-            rid: [0, 0],
-            name: name.to_owned(),
-            map_type: 0,
-            timed_effect: 0,
-            music_id: 0,
-            music_control: 0,
-            ambient_sound_id: 0,
-            width,
-            height,
-            fill_tile: 0,
-            map_available: true,
-            can_scroll: true,
-            relog_x: 0,
-            relog_y: 0,
-            reserved_header_byte: 0,
-        },
-        npcs: Vec::new(),
-        legacy_door_keys: Vec::new(),
-        items: Vec::new(),
-        tile_spec_rows: Vec::new(),
-        warp_rows: Vec::new(),
-        graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-        signs: Vec::new(),
-    }
+/// Builds an empty map document with `width`/`height` stored in the map header.
+pub fn new_project_map(project: &Project, name: &str, width: i32, height: i32) -> MapDocument {
+    let schema = project.map_schema().cloned().unwrap_or_else(|| {
+        crate::schema::presets::load_table(crate::schema::presets::DEFAULT_PRESET, "maps")
+            .expect("built-in presets contain a maps schema")
+    });
+    let mut document = MapDocument::empty(&schema);
+    set_map_name(&mut document, &schema, name);
+    set_map_size(&mut document, &schema, width, height);
+    document
 }
 
 fn validate_map_size(width: i32, height: i32) -> Result<(), EditError> {
@@ -957,28 +939,34 @@ pub fn create_map_command(
     let key = unique_map_key(project, name);
     Ok(Command::CreateMap {
         key,
-        map: new_project_map(name, width, height),
+        map: new_project_map(project, name, width, height),
     })
 }
 
 /// Builds a command that duplicates an existing map named `"<name> copy"`.
 pub fn duplicate_map_command(project: &Project, source: &Key) -> Result<Command, EditError> {
-    let map = project
-        .maps
-        .get(source)
+    let map =
+        project
+            .map_documents
+            .get(source)
+            .cloned()
+            .ok_or_else(|| EditError::MissingRecord {
+                table: "maps".to_owned(),
+                key: source.clone(),
+            })?;
+    let schema = project
+        .map_schema()
         .cloned()
-        .ok_or_else(|| EditError::MissingRecord {
-            table: "maps".to_owned(),
-            key: source.clone(),
-        })?;
-    let original = if map.header.name.trim().is_empty() {
+        .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+    let current = map_name(&map, &schema).trim();
+    let original = if current.is_empty() {
         source.to_string()
     } else {
-        map.header.name.trim().to_owned()
+        current.to_owned()
     };
     let mut copy = map;
     let copy_name = format!("{original} copy");
-    copy.header.name = copy_name.clone();
+    set_map_name(&mut copy, &schema, &copy_name);
     let key = unique_map_key(project, &copy_name);
     Ok(Command::DuplicateMap { key, map: copy })
 }
@@ -986,14 +974,17 @@ pub fn duplicate_map_command(project: &Project, source: &Key) -> Result<Command,
 /// Builds a command that deletes a map, keeping it for revert.
 pub fn delete_map_command(project: &Project, key: &Key) -> Result<Command, EditError> {
     let map = project
-        .maps
+        .map_documents
         .get(key)
         .cloned()
         .ok_or_else(|| EditError::MissingRecord {
             table: "maps".to_owned(),
             key: key.clone(),
         })?;
-    let index = project.maps.get_index_of(key).unwrap_or(project.maps.len());
+    let index = project
+        .map_documents
+        .get_index_of(key)
+        .unwrap_or(project.map_documents.len());
     let lock_id = project.lock.table("maps").and_then(|lock| lock.id_of(key));
     Ok(Command::DeleteMap {
         key: key.clone(),
@@ -1044,9 +1035,14 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
 
 fn map_display_name(project: &Project, key: &Key) -> String {
     project
-        .maps
+        .map_documents
         .get(key)
-        .map(|map| map.header.name.trim().to_owned())
+        .map(|map| {
+            project
+                .map_schema()
+                .map(|schema| map_name(map, schema).trim().to_owned())
+                .unwrap_or_default()
+        })
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| key.to_string())
 }
@@ -1093,7 +1089,7 @@ pub fn validate_rename_map_key_text(
     if key == *old {
         return Ok(key);
     }
-    if project.maps.contains_key(&key) {
+    if project.map_documents.contains_key(&key) {
         return Err(format!(
             "Key already used by {}",
             map_display_name(project, &key)
@@ -1212,18 +1208,21 @@ fn validate_rename_record(
     Ok(())
 }
 
-fn validate_create_map(project: &Project, key: &Key, map: &ProjectMap) -> Result<(), EditError> {
-    if project.maps.contains_key(key) {
+fn validate_create_map(project: &Project, key: &Key, map: &MapDocument) -> Result<(), EditError> {
+    if project.map_documents.contains_key(key) {
         return Err(EditError::InvalidValue {
             path: format!("maps/{key}"),
             reason: "a map with this key already exists".to_owned(),
         });
     }
-    validate_map_size(map.header.width, map.header.height)
+    let Some(schema) = project.map_schema() else {
+        return Err(EditError::UnknownTable("maps".to_owned()));
+    };
+    validate_map_size(map_width(map, schema), map_height(map, schema))
 }
 
 fn validate_rename_map(project: &Project, old: &Key, new: &Key) -> Result<(), EditError> {
-    if !project.maps.contains_key(old) {
+    if !project.map_documents.contains_key(old) {
         return Err(EditError::MissingRecord {
             table: "maps".to_owned(),
             key: old.clone(),
@@ -1235,7 +1234,7 @@ fn validate_rename_map(project: &Project, old: &Key, new: &Key) -> Result<(), Ed
             reason: "the key is unchanged".to_owned(),
         });
     }
-    if project.maps.contains_key(new) {
+    if project.map_documents.contains_key(new) {
         return Err(EditError::InvalidValue {
             path: format!("maps/{new}"),
             reason: "a map with this key already exists".to_owned(),
@@ -1350,9 +1349,9 @@ fn apply_create_map(
     project: &mut Project,
     refs: &mut RefIndex,
     key: &Key,
-    map: &ProjectMap,
+    map: &MapDocument,
 ) -> Result<(), EditError> {
-    project.insert_map(key.clone(), map.clone());
+    project.insert_map_document(key.clone(), map.clone());
     refs.update_map(key, None, Some(map));
     Ok(())
 }
@@ -1361,10 +1360,10 @@ fn revert_create_map(
     project: &mut Project,
     refs: &mut RefIndex,
     key: &Key,
-    map: &ProjectMap,
+    map: &MapDocument,
 ) -> Result<(), EditError> {
     let removed = project
-        .remove_map(key)
+        .remove_map_document(key)
         .ok_or_else(|| EditError::MissingRecord {
             table: "maps".to_owned(),
             key: key.clone(),
@@ -1381,7 +1380,7 @@ fn apply_delete_map(
     lock_id: Option<u32>,
 ) -> Result<(), EditError> {
     let removed = project
-        .remove_map(key)
+        .remove_map_document(key)
         .ok_or_else(|| EditError::MissingRecord {
             table: "maps".to_owned(),
             key: key.clone(),
@@ -1397,11 +1396,11 @@ fn revert_delete_map(
     project: &mut Project,
     refs: &mut RefIndex,
     key: &Key,
-    map: &ProjectMap,
+    map: &MapDocument,
     index: usize,
     lock_id: Option<u32>,
 ) -> Result<(), EditError> {
-    project.insert_map_at(key.clone(), index, map.clone());
+    project.insert_map_document_at(key.clone(), index, map.clone());
     refs.update_map(key, None, Some(map));
     if let Some(id) = lock_id {
         project
@@ -1471,13 +1470,19 @@ fn rewrite_references(
                 project.set_attached(table, owner_key, new_list.clone());
                 refs.update_attached(table, owner_key, &old_list, &new_list);
             }
-            Source::Map { key, site } => {
-                let Some(old_map) = project.maps.get(key).cloned() else {
+            Source::Map {
+                key,
+                site: map_site,
+            } => {
+                let Some(schema) = project.map_schema().cloned() else {
+                    continue;
+                };
+                let Some(old_map) = project.map_documents.get(key).cloned() else {
                     continue;
                 };
                 let mut new_map = old_map.clone();
-                replace_map_ref(&mut new_map, *site, old, new);
-                project.insert_map(key.clone(), new_map.clone());
+                replace_map_ref(&mut new_map, &schema, map_site, &site.path, old, new)?;
+                project.insert_map_document(key.clone(), new_map.clone());
                 refs.update_map(key, Some(&old_map), Some(&new_map));
             }
             Source::Quest { .. } => {
@@ -1569,38 +1574,29 @@ fn replace_ref_value(value: &mut Value, old: &Key, new: &Key) -> Result<(), Edit
     })
 }
 
-fn replace_map_ref(map: &mut ProjectMap, site: MapSite, old: &Key, new: &Key) {
-    let replace = |value: &mut RefValue| {
-        if let RefValue::Key(key) = value
-            && key == old
-        {
-            *key = new.clone();
-        }
+fn replace_map_ref(
+    map: &mut MapDocument,
+    schema: &Schema,
+    site: &MapSite,
+    path: &FieldPath,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let Some(layer) = schema.entity_layer(&site.layer).cloned() else {
+        return Ok(());
     };
-    match site {
-        MapSite::Spawn { index } => {
-            if let Some(spawn) = map.npcs.get_mut(index) {
-                replace(&mut spawn.npc);
-            }
-        }
-        MapSite::Chest { index } => {
-            if let Some(item) = map.items.get_mut(index) {
-                replace(&mut item.item);
-            }
-        }
-        MapSite::Warp { x, y } => {
-            for row in &mut map.warp_rows {
-                if row.y != y {
-                    continue;
-                }
-                for tile in &mut row.tiles {
-                    if tile.x == x {
-                        replace(&mut tile.warp.destination_map);
-                    }
-                }
-            }
-        }
-    }
+    let steps = parse_steps(path)?;
+    // The site path is `layer[index].field.path`; skip the layer name and
+    // record index.
+    let relative = steps.get(2..).unwrap_or(&[]);
+    let Some(records) = map.entity_layers.get_mut(&layer.key) else {
+        return Ok(());
+    };
+    let Some(record) = records.get_mut(site.index) else {
+        return Ok(());
+    };
+    replace_ref_in_record(record, &layer.fields, relative, old, new)?;
+    Ok(())
 }
 
 fn rewrite_manifest_order(project: &mut Project, old: &Key, new: &Key) {
@@ -1730,28 +1726,29 @@ fn apply_rename_map_key(
     old: &Key,
     new: &Key,
 ) -> Result<(), EditError> {
-    if !project.maps.contains_key(old) {
+    if !project.map_documents.contains_key(old) {
         return Err(EditError::MissingRecord {
             table: "maps".to_owned(),
             key: old.clone(),
         });
     }
     rewrite_references(project, refs, "maps", old, new)?;
-    let index = project
-        .maps
-        .get_index_of(old)
-        .ok_or_else(|| EditError::MissingRecord {
-            table: "maps".to_owned(),
-            key: old.clone(),
-        })?;
+    let index =
+        project
+            .map_documents
+            .get_index_of(old)
+            .ok_or_else(|| EditError::MissingRecord {
+                table: "maps".to_owned(),
+                key: old.clone(),
+            })?;
     let removed = project
-        .remove_map(old)
+        .remove_map_document(old)
         .ok_or_else(|| EditError::MissingRecord {
             table: "maps".to_owned(),
             key: old.clone(),
         })?;
     refs.update_map(old, Some(&removed), None);
-    project.insert_map_at(new.clone(), index, removed.clone());
+    project.insert_map_document_at(new.clone(), index, removed.clone());
     refs.update_map(new, None, Some(&removed));
     rewrite_manifest_order(project, old, new);
     if project.lock.rename("maps", old, new) {
@@ -1766,21 +1763,22 @@ fn revert_rename_map_key(
     old: &Key,
     new: &Key,
 ) -> Result<(), EditError> {
-    let index = project
-        .maps
-        .get_index_of(new)
-        .ok_or_else(|| EditError::MissingRecord {
-            table: "maps".to_owned(),
-            key: new.clone(),
-        })?;
+    let index =
+        project
+            .map_documents
+            .get_index_of(new)
+            .ok_or_else(|| EditError::MissingRecord {
+                table: "maps".to_owned(),
+                key: new.clone(),
+            })?;
     let removed = project
-        .remove_map(new)
+        .remove_map_document(new)
         .ok_or_else(|| EditError::MissingRecord {
             table: "maps".to_owned(),
             key: new.clone(),
         })?;
     refs.update_map(new, Some(&removed), None);
-    project.insert_map_at(old.clone(), index, removed.clone());
+    project.insert_map_document_at(old.clone(), index, removed.clone());
     refs.update_map(old, None, Some(&removed));
     rewrite_references(project, refs, "maps", new, old)?;
     rewrite_manifest_order(project, new, old);
@@ -3650,27 +3648,37 @@ mod tests {
         drop_record.insert("drops".to_owned(), Value::List(vec![Value::Struct(row)]));
         project.set_attached("drops", &key("guard"), vec![drop_record]);
 
-        let mut home = new_project_map("Home", 20, 20);
-        let mut target = new_project_map("Target", 20, 20);
-        target.npcs.push(crate::map::MapSpawn {
-            x: 2,
-            y: 3,
-            npc: RefValue::Key(key("guard")),
-            spawn_type: 0,
-            spawn_time: 0,
-            amount: 1,
-        });
-        target.items.push(crate::map::MapItem {
-            x: 4,
-            y: 5,
-            key: 0,
-            chest_slot: 0,
-            item: RefValue::Key(key("gold_sword")),
-            spawn_time: 0,
-            amount: 1,
-        });
-        project.insert_map(key("home"), home);
-        project.insert_map(key("target_map"), target);
+        let map_schema = project.map_schema().cloned().unwrap();
+        let mut home = new_project_map(&project, "Home", 20, 20);
+        let mut target = new_project_map(&project, "Target", 20, 20);
+        target
+            .entity_layers
+            .entry("spawns".into())
+            .or_default()
+            .push(crate::map_model::entity_record(
+                &map_schema,
+                "spawns",
+                &[
+                    ("x", Value::Int(2)),
+                    ("y", Value::Int(3)),
+                    ("npc", Value::Ref(RefValue::Key(key("guard")))),
+                ],
+            ));
+        target
+            .entity_layers
+            .entry("chests".into())
+            .or_default()
+            .push(crate::map_model::entity_record(
+                &map_schema,
+                "chests",
+                &[
+                    ("x", Value::Int(4)),
+                    ("y", Value::Int(5)),
+                    ("item", Value::Ref(RefValue::Key(key("gold_sword")))),
+                ],
+            ));
+        project.insert_map_document(key("home"), home);
+        project.insert_map_document(key("target_map"), target);
         project
             .lock
             .insert_if_missing("maps", key("home"), 1)
@@ -3679,23 +3687,23 @@ mod tests {
             .lock
             .insert_if_missing("maps", key("target_map"), 2)
             .unwrap();
-        home = new_project_map("Home", 20, 20);
-        let mut warp_row = crate::map::MapWarpRow {
-            y: 1,
-            tiles: Vec::new(),
-        };
-        warp_row.tiles.push(crate::map::MapWarpRowTile {
-            x: 1,
-            warp: crate::map::MapWarp {
-                destination_map: RefValue::Key(key("target_map")),
-                destination_x: 5,
-                destination_y: 6,
-                level_required: 0,
-                door: 0,
-            },
-        });
-        home.warp_rows.push(warp_row);
-        project.insert_map(key("home"), home);
+        home = new_project_map(&project, "Home", 20, 20);
+        let mut to = Record::new();
+        to.insert("map".into(), Value::Ref(RefValue::Key(key("target_map"))));
+        to.insert("x".into(), Value::Int(5));
+        to.insert("y".into(), Value::Int(6));
+        home.entity_layers.entry("warps".into()).or_default().push(
+            crate::map_model::entity_record(
+                &map_schema,
+                "warps",
+                &[
+                    ("x", Value::Int(1)),
+                    ("y", Value::Int(1)),
+                    ("to", Value::Struct(to)),
+                ],
+            ),
+        );
+        project.insert_map_document(key("home"), home);
         project
     }
 
@@ -3852,10 +3860,12 @@ mod tests {
             _ => panic!("drops list"),
         };
         assert_eq!(drop_item, Value::Ref(RefValue::Key(key("dark_sword"))));
-        assert_eq!(
-            project.maps[&key("target_map")].items[0].item,
-            RefValue::Key(key("dark_sword"))
-        );
+        let map_schema = project.map_schema().cloned().unwrap();
+        let target_map = project.map_documents.get(&key("target_map")).unwrap();
+        let item_layer = crate::map_model::entity_layer_by_role(&map_schema, "item_spawn").unwrap();
+        let item_record = &crate::map_model::entity_layer_records(target_map, &item_layer.key)[0];
+        let item_ref = crate::map_model::entity_first_ref(item_layer, item_record).unwrap();
+        assert_eq!(*item_ref.value, RefValue::Key(key("dark_sword")));
 
         // One save is exactly the rename's diff: old file deleted, new file,
         // the three referencing files and the id lock.
@@ -3915,14 +3925,17 @@ mod tests {
         rename.validate(&project).unwrap();
         rename.apply(&mut project, &mut refs).unwrap();
         assert_index_consistent(&project, &refs);
-        assert!(!project.maps.contains_key(&key("target_map")));
-        assert!(project.maps.contains_key(&key("new_target")));
-        assert_eq!(
-            project.maps[&key("home")].warp_rows[0].tiles[0]
-                .warp
-                .destination_map,
-            RefValue::Key(key("new_target"))
-        );
+        assert!(!project.map_documents.contains_key(&key("target_map")));
+        assert!(project.map_documents.contains_key(&key("new_target")));
+        let map_schema = project.map_schema().cloned().unwrap();
+        let home = project.map_documents.get(&key("home")).unwrap();
+        let warp_layer = crate::map_model::entity_layer_by_role(&map_schema, "warp").unwrap();
+        let warp_record = &crate::map_model::entity_layer_records(home, &warp_layer.key)[0];
+        let triple = crate::map_model::entity_coord_triples(warp_layer, warp_record)
+            .into_iter()
+            .find(|triple| triple.table.as_deref() == Some("maps"))
+            .unwrap();
+        assert_eq!(triple.map, RefValue::Key(key("new_target")));
         assert_eq!(
             project.tables["items"][&key("teleport_scroll")]["spec1"],
             Value::Ref(RefValue::Key(key("new_target")))
@@ -3959,8 +3972,9 @@ mod tests {
         assert_index_consistent(&project, &refs);
         let new_key = match &create {
             Command::CreateMap { key, map } => {
-                assert_eq!(map.header.width, 30);
-                assert_eq!(map.header.height, 40);
+                let schema = project.map_schema().unwrap();
+                assert_eq!(map_width(map, schema), 30);
+                assert_eq!(map_height(map, schema), 40);
                 key.clone()
             }
             _ => panic!("create map"),
@@ -3984,8 +3998,12 @@ mod tests {
         assert_index_consistent(&project, &refs);
         let duplicate_key = match &duplicate {
             Command::DuplicateMap { key, map } => {
-                assert_eq!(map.header.name, "Target copy");
-                assert_eq!(map.items.len(), 1);
+                let schema = project.map_schema().unwrap();
+                assert_eq!(map_name(map, schema), "Target copy");
+                assert_eq!(
+                    crate::map_model::entity_records(map, schema, "item_spawn").len(),
+                    1
+                );
                 key.clone()
             }
             _ => panic!("duplicate map"),
@@ -4007,7 +4025,7 @@ mod tests {
         let delete = delete_map_command(&project, &key("target_map")).unwrap();
         delete.validate(&project).unwrap();
         delete.apply(&mut project, &mut refs).unwrap();
-        assert!(!project.maps.contains_key(&key("target_map")));
+        assert!(!project.map_documents.contains_key(&key("target_map")));
         assert_eq!(
             project
                 .lock
@@ -4020,7 +4038,7 @@ mod tests {
         project.save(&fs, "proj").unwrap();
         assert!(!fs.snapshot().contains_key("proj/maps/target_map.toml"));
         delete.revert(&mut project, &mut refs).unwrap();
-        assert!(project.maps.contains_key(&key("target_map")));
+        assert!(project.map_documents.contains_key(&key("target_map")));
         assert_index_consistent(&project, &refs);
         project.save(&fs, "proj").unwrap();
         delete.apply(&mut project, &mut refs).unwrap();

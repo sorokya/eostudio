@@ -13,7 +13,7 @@ use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
 use eostudio_core::edit::{validate_rename_key_text, validate_rename_map_key_text};
 use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
-use eostudio_core::index::{MapSite, RefIndex, Source};
+use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::Value;
@@ -320,10 +320,12 @@ fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
             name.unwrap_or_else(|| key.to_string())
         }
         DeleteTarget::Map { key } => project
-            .maps
+            .map_documents
             .get(key)
-            .map(|map| map.header.name.trim().to_owned())
-            .filter(|name| !name.is_empty())
+            .and_then(|map| {
+                let schema = project.map_schema()?;
+                Some(eostudio_core::map_model::map_display_name(key, map, schema))
+            })
             .unwrap_or_else(|| key.to_string()),
         DeleteTarget::HelpPage { file } => {
             crate::help_doc::help_stem(file).unwrap_or(file).to_owned()
@@ -346,12 +348,9 @@ fn rename_target_display_name(project: &Project, target: &RenameTarget) -> Strin
 fn site_tile(project: &Project, site: &Source) -> Option<(i32, i32)> {
     match site {
         Source::Map { key, site } => {
-            let map = project.maps.get(key)?;
-            match site {
-                MapSite::Spawn { index } => map.npcs.get(*index).map(|spawn| (spawn.x, spawn.y)),
-                MapSite::Warp { x, y } => Some((*x, *y)),
-                MapSite::Chest { index } => map.items.get(*index).map(|item| (item.x, item.y)),
-            }
+            let map = project.map_documents.get(key)?;
+            let schema = project.map_schema()?;
+            eostudio_core::map_model::entity_record_coord(map, schema, &site.layer, site.index)
         }
         _ => None,
     }

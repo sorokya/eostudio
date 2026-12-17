@@ -2,7 +2,7 @@ use super::harness::*;
 
 use crate::msg::FindMsg;
 use crate::shell::dock;
-use eostudio_core::map::{MapGraphicLayer, MapHeader, MapItem, MapSign, MapSpawn, ProjectMap};
+use eostudio_core::map_model::{MapDocument, entity_record, set_map_name, set_map_size};
 use eostudio_core::project::blank_record;
 use eostudio_core::search::{
     self, SearchGroup, SearchJob, SearchLocation, SearchQuery, SearchScope,
@@ -72,94 +72,76 @@ fn synthetic_find_project() -> Project {
     talk.insert("messages".into(), Value::List(vec![Value::Struct(message)]));
     project.push_attached("talk", &key("wraith_guard"), talk);
 
-    let map = ProjectMap {
-        header: MapHeader {
-            rid: [0, 0],
-            name: "Wraith Hollow".into(),
-            map_type: 0,
-            timed_effect: 0,
-            music_id: 0,
-            music_control: 0,
-            ambient_sound_id: 0,
-            width: 30,
-            height: 30,
-            fill_tile: 0,
-            map_available: true,
-            can_scroll: true,
-            relog_x: 0,
-            relog_y: 0,
-            reserved_header_byte: 0,
-        },
-        npcs: vec![MapSpawn {
-            x: 5,
-            y: 6,
-            npc: RefValue::Key(key("wraith_guard")),
-            spawn_type: 0,
-            spawn_time: 0,
-            amount: 1,
-        }],
-        legacy_door_keys: Vec::new(),
-        items: vec![MapItem {
-            x: 7,
-            y: 8,
-            key: 0,
-            chest_slot: 0,
-            item: RefValue::Key(key("wraith_blade")),
-            spawn_time: 0,
-            amount: 1,
-        }],
-        tile_spec_rows: Vec::new(),
-        warp_rows: Vec::new(),
-        graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-        signs: vec![MapSign {
-            x: 3,
-            y: 4,
-            title: "Wraith sign".into(),
-            message: "Turn back, wraith".into(),
-            raw: None,
-        }],
-    };
-    project.insert_map(key("wraith_hollow"), map);
+    let map_schema = project.map_schema().expect("maps schema").clone();
+    let mut map = MapDocument::empty(&map_schema);
+    set_map_name(&mut map, &map_schema, "Wraith Hollow");
+    set_map_size(&mut map, &map_schema, 30, 30);
+    map.entity_layers
+        .get_mut("spawns")
+        .expect("spawns")
+        .push(entity_record(
+            &map_schema,
+            "spawns",
+            &[
+                ("x", Value::Int(5)),
+                ("y", Value::Int(6)),
+                ("npc", Value::Ref(RefValue::Key(key("wraith_guard")))),
+            ],
+        ));
+    map.entity_layers
+        .get_mut("chests")
+        .expect("chests")
+        .push(entity_record(
+            &map_schema,
+            "chests",
+            &[
+                ("x", Value::Int(7)),
+                ("y", Value::Int(8)),
+                ("item", Value::Ref(RefValue::Key(key("wraith_blade")))),
+            ],
+        ));
+    map.entity_layers
+        .get_mut("signs")
+        .expect("signs")
+        .push(entity_record(
+            &map_schema,
+            "signs",
+            &[
+                ("x", Value::Int(3)),
+                ("y", Value::Int(4)),
+                (
+                    "string_data",
+                    Value::Str("Wraith signTurn back, wraith".into()),
+                ),
+                ("title_length", Value::Int(11)),
+            ],
+        ));
+    project.insert_map_document(key("wraith_hollow"), map);
 
-    let outpost = ProjectMap {
-        header: MapHeader {
-            rid: [0, 0],
-            name: "Far Outpost".into(),
-            map_type: 0,
-            timed_effect: 0,
-            music_id: 0,
-            music_control: 0,
-            ambient_sound_id: 0,
-            width: 20,
-            height: 20,
-            fill_tile: 0,
-            map_available: true,
-            can_scroll: true,
-            relog_x: 0,
-            relog_y: 0,
-            reserved_header_byte: 0,
-        },
-        npcs: Vec::new(),
-        legacy_door_keys: Vec::new(),
-        items: Vec::new(),
-        tile_spec_rows: Vec::new(),
-        warp_rows: vec![eostudio_core::map::MapWarpRow {
-            y: 9,
-            tiles: vec![eostudio_core::map::MapWarpRowTile {
-                x: 10,
-                warp: eostudio_core::map::MapWarp {
-                    destination_map: RefValue::Key(key("wraith_hollow")),
-                    destination_x: 1,
-                    destination_y: 1,
-                    level_required: 0,
-                    door: 0,
-                },
-            }],
-        }],
-        graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-        signs: Vec::new(),
-    };
-    project.insert_map(key("far_outpost"), outpost);
+    let mut outpost = MapDocument::empty(&map_schema);
+    set_map_name(&mut outpost, &map_schema, "Far Outpost");
+    set_map_size(&mut outpost, &map_schema, 20, 20);
+    let mut to = Record::new();
+    to.insert(
+        "map".into(),
+        Value::Ref(RefValue::Key(key("wraith_hollow"))),
+    );
+    to.insert("x".into(), Value::Int(1));
+    to.insert("y".into(), Value::Int(1));
+    outpost
+        .entity_layers
+        .get_mut("warps")
+        .expect("warps")
+        .push(entity_record(
+            &map_schema,
+            "warps",
+            &[
+                ("x", Value::Int(10)),
+                ("y", Value::Int(9)),
+                ("to", Value::Struct(to)),
+            ],
+        ));
+    project.insert_map_document(key("far_outpost"), outpost);
 
     let edf = "encoding = \"plain\"\nlines = [\n  \"Hello Wraith\",\n  \"Nothing here\",\n]\ntrailing_newline = true\n";
     project.insert_client_file("strings/dat001.toml".into(), edf.as_bytes().to_vec());
@@ -265,14 +247,14 @@ fn find_core_synthetic_project_covers_schema_walk_options_and_cancel() {
         matches!(
             &m.location,
             SearchLocation::Map { key: k, x: Some(5), y: Some(6), field }
-                if k.as_str() == "wraith_hollow" && field == "npcs[0].npc"
+                if k.as_str() == "wraith_hollow" && field == "spawns[0].npc"
         ) && m.text == "Wraith Guard"
     }));
     assert!(results.iter().any(|m| {
         matches!(
             &m.location,
             SearchLocation::Map { key: k, x: Some(7), y: Some(8), field }
-                if k.as_str() == "wraith_hollow" && field == "items[0].item"
+                if k.as_str() == "wraith_hollow" && field == "chests[0].item"
         ) && m.text == "Wraith Blade"
     }));
 
@@ -318,7 +300,7 @@ fn find_core_synthetic_project_covers_schema_walk_options_and_cancel() {
         matches!(
             &m.location,
             SearchLocation::Map { key: k, x: Some(10), y: Some(9), field }
-                if k.as_str() == "far_outpost" && field == "warps[0][0].destination_map"
+                if k.as_str() == "far_outpost" && field == "warps[0].to.map"
         ) && m.text == "Wraith Hollow"
     }));
 

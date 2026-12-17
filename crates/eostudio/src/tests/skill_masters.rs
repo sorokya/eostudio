@@ -441,17 +441,20 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     // Put two ground chest items on a nearby tile of the same map so the
     // item-stack marker/leaf layout can be screenshotted.
     let item_tile = (stack_tile.0 + 8, stack_tile.1);
-    if let Some(map) = initial_project.map_mut(&stack_key) {
+    let map_schema = initial_project.map_schema().expect("maps schema").clone();
+    if let Some(map) = initial_project.map_document_mut(&stack_key) {
         for key in [&item_key_a, &item_key_b] {
-            map.items.push(eostudio_core::map::MapItem {
-                x: item_tile.0,
-                y: item_tile.1,
-                key: 0,
-                chest_slot: 0,
-                item: RefValue::Key(key.clone()),
-                spawn_time: 0,
-                amount: 1,
-            });
+            map.entity_layers.get_mut("chests").expect("chests").push(
+                eostudio_core::map_model::entity_record(
+                    &map_schema,
+                    "chests",
+                    &[
+                        ("x", Value::Int(i64::from(item_tile.0))),
+                        ("y", Value::Int(i64::from(item_tile.1))),
+                        ("item", Value::Ref(RefValue::Key(key.clone()))),
+                    ],
+                ),
+            );
         }
     }
     initial_project
@@ -739,7 +742,7 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         .sprites
         .iter()
         .filter(|sprite| {
-            sprite.src == eostudio_render::map::EditorOverlayKind::Chest.marker_ref()
+            sprite.src == eostudio_render::map::EditorOverlayKind::Item.marker_ref()
                 && sprite.dst == eostudio_render::map::tile_to_view((0, 0), item_tile)
         })
         .collect();

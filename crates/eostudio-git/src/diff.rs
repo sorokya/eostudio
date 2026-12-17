@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use gix::bstr::ByteSlice;
 
 use eostudio_core::keys::Key;
-use eostudio_core::map::ProjectMap;
+use eostudio_core::map_model::MapDocument;
 use eostudio_core::record::toml::{record_from_toml_with_owner, record_to_toml};
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Role, Schema};
@@ -361,15 +361,19 @@ pub(crate) fn semantic_diff(
                 }
             }
             PathKind::Map => {
+                let schema = schemas.get("maps").ok_or_else(|| GitError::Parse {
+                    path: path.clone(),
+                    message: "missing schema table `maps`".to_owned(),
+                })?;
                 let old_map = match old.as_deref() {
-                    Some(bytes) => Some(parse_map(&path, bytes)?),
+                    Some(bytes) => Some(parse_map(schema, &path, bytes)?),
                     None => None,
                 };
                 let new_map = match new.as_deref() {
-                    Some(bytes) => Some(parse_map(&path, bytes)?),
+                    Some(bytes) => Some(parse_map(schema, &path, bytes)?),
                     None => None,
                 };
-                let mut diff = diff_maps(old_map.as_ref(), new_map.as_ref());
+                let mut diff = diff_maps(schema, old_map.as_ref(), new_map.as_ref());
                 if diff.name.trim().is_empty() {
                     diff.name = mapping.key.clone().unwrap_or_else(|| path.clone());
                 }
@@ -400,12 +404,12 @@ pub(crate) fn semantic_diff(
     Ok(SemanticDiff { files })
 }
 
-fn parse_map(path: &str, bytes: &[u8]) -> Result<ProjectMap> {
+fn parse_map(schema: &Schema, path: &str, bytes: &[u8]) -> Result<MapDocument> {
     let text = std::str::from_utf8(bytes).map_err(|error| GitError::Parse {
         path: path.to_owned(),
         message: error.to_string(),
     })?;
-    ProjectMap::from_toml(text).map_err(|error| GitError::Parse {
+    MapDocument::from_toml(schema, text).map_err(|error| GitError::Parse {
         path: path.to_owned(),
         message: error.to_string(),
     })

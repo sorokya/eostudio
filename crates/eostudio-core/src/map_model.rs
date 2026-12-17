@@ -5,16 +5,19 @@
 //! names. The EMF binary codec in `eostudio-formats` encodes the document's
 //! synthetic record through the schema's single-document `layouts.emf`.
 //!
-//! [`crate::map::ProjectMap`] remains only as a temporary compatibility view
-//! for consumers that A2 migrates to this model.
+//! Consumers (renderer, app documents, validation, references, diff and
+//! export) read this model through the schema-driven helpers below.
 
 use indexmap::IndexMap;
 
 use crate::keys::Key;
 use crate::record::refs::{ids_to_refs_fields, refs_to_ids_fields};
 use crate::record::toml::{emit_key, emit_ref, emit_string, parse_record, type_default};
-use crate::record::{Record, RefError, Value};
-use crate::schema::{EntityLayerDef, Field, Role, Schema};
+use crate::record::{Record, RefError, RefValue, Value};
+use crate::schema::{
+    EntityLayerDef, EnumDef, Field, FieldRef, FieldType, GRID_LAYER_ROLE_SPEC, GridLayerDef, Role,
+    Schema,
+};
 
 /// An error parsing or writing canonical map TOML.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -607,6 +610,529 @@ impl MapDocument {
         }
         out
     }
+}
+
+// ---------------------------------------------------------------------------
+// Schema-driven accessors used by the renderer, app, validation and codecs.
+// ---------------------------------------------------------------------------
+
+/// Converts a stored value to `i32`: an integer, or an enum label resolved
+/// through `enum_name`.
+pub fn enum_value_i32(schema: &Schema, enum_name: &str, value: &Value) -> i32 {
+    match value {
+        Value::Int(number) => i32::try_from(*number).unwrap_or(0),
+        Value::Enum(label) => schema
+            .enum_def(enum_name)
+            .and_then(|definition| definition.value(label))
+            .and_then(|value| i32::try_from(value).ok())
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Converts a stored value to `i32`, resolving enum labels through the
+/// field's enum type when it has one.
+pub fn field_value_i32(schema: &Schema, field: &Field, value: &Value) -> Option<i32> {
+    match value {
+        Value::Int(number) => i32::try_from(*number).ok(),
+        Value::Enum(label) => {
+            let FieldType::Enum { name } = &field.ty else {
+                return None;
+            };
+            let number = schema.enum_def(name)?.value(label)?;
+            i32::try_from(number).ok()
+        }
+        _ => None,
+    }
+}
+
+pub fn value_i32(value: &Value) -> Option<i32> {
+    match value {
+        Value::Int(number) => i32::try_from(*number).ok(),
+        _ => None,
+    }
+}
+
+pub fn record_i32(record: &Record, name: &str) -> Option<i32> {
+    record.get(name).and_then(value_i32)
+}
+
+pub fn record_int_or(record: &Record, name: &str, default: i32) -> i32 {
+    record_i32(record, name).unwrap_or(default)
+}
+
+pub fn record_ref(record: &Record, name: &str) -> RefValue {
+    match record.get(name) {
+        Some(Value::Ref(reference)) => reference.clone(),
+        Some(Value::Int(number)) => {
+            if *number == 0 {
+                RefValue::None
+            } else {
+                u32::try_from(*number)
+                    .map(RefValue::Dangling)
+                    .unwrap_or(RefValue::None)
+            }
+        }
+        _ => RefValue::None,
+    }
+}
+
+pub fn header_field<'a>(schema: &'a Schema, role: &Role) -> Option<&'a Field> {
+    schema.fields.iter().find(|field| field.role(role))
+}
+
+/// The schema's grid layer carrying the tile-spec role, if any.
+pub fn spec_grid_def(schema: &Schema) -> Option<&GridLayerDef> {
+    schema
+        .map
+        .as_ref()?
+        .grid_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(GRID_LAYER_ROLE_SPEC))
+}
+
+/// The enum definition behind a grid layer.
+pub fn grid_enum_def<'a>(schema: &'a Schema, layer: &GridLayerDef) -> Option<&'a EnumDef> {
+    schema.enum_def(&layer.enum_name)
+}
+
+pub fn spec_enum_def(schema: &Schema) -> Option<(&GridLayerDef, &EnumDef)> {
+    let layer = spec_grid_def(schema)?;
+    let definition = grid_enum_def(schema, layer)?;
+    Some((layer, definition))
+}
+
+pub fn spec_variant(schema: &Schema, value: i32) -> Option<&str> {
+    let (_, definition) = spec_enum_def(schema)?;
+    definition.variant(i64::from(value))
+}
+
+pub fn spec_attr<'a>(
+    schema: &'a Schema,
+    value: i32,
+    attr: &str,
+) -> Option<&'a crate::schema::EnumAttrValue> {
+    let (layer, definition) = spec_enum_def(schema)?;
+    let _ = layer;
+    definition
+        .variant(i64::from(value))
+        .and_then(|label| definition.attr(label, attr))
+}
+
+pub fn spec_attr_str<'a>(schema: &'a Schema, value: i32, attr: &str) -> Option<&'a str> {
+    spec_attr(schema, value, attr).and_then(crate::schema::EnumAttrValue::as_str)
+}
+
+pub fn spec_attr_int(schema: &Schema, value: i32, attr: &str) -> Option<i64> {
+    spec_attr(schema, value, attr).and_then(crate::schema::EnumAttrValue::as_int)
+}
+
+/// The entity layer definition carrying `role` (see [`crate::schema::ENTITY_LAYER_ROLES`]).
+pub fn entity_layer_by_role<'a>(schema: &'a Schema, role: &str) -> Option<&'a EntityLayerDef> {
+    schema
+        .map
+        .as_ref()?
+        .entity_layers
+        .iter()
+        .find(|layer| layer.role.as_deref() == Some(role))
+}
+
+pub fn entity_layer_by_key<'a>(schema: &'a Schema, key: &str) -> Option<&'a EntityLayerDef> {
+    schema.entity_layer(key)
+}
+
+pub fn entity_records<'a>(document: &'a MapDocument, schema: &Schema, role: &str) -> &'a [Record] {
+    entity_layer_by_role(schema, role)
+        .and_then(|layer| document.entity_layers.get(&layer.key))
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+pub fn entity_layer_records<'a>(document: &'a MapDocument, key: &str) -> &'a [Record] {
+    document
+        .entity_layers
+        .get(key)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+/// The x/y coordinate fields of a field list, using coordinate roles.
+pub fn coord_fields<'a>(
+    fields: &'a [Field],
+    record: &Record,
+) -> (Option<&'a Field>, Option<&'a Field>) {
+    let find = |kind: fn(&Role) -> bool| {
+        fields
+            .iter()
+            .find(|field| field.roles_for(record).iter().any(&kind))
+    };
+    let x = find(|role| matches!(role, Role::CoordX(_)));
+    let y = find(|role| matches!(role, Role::CoordY(_)));
+    (x, y)
+}
+
+/// Position of an entity record, found through `coord_x` / `coord_y` roles.
+pub fn entity_coord(fields: &[Field], record: &Record) -> Option<(i32, i32)> {
+    let (x_field, y_field) = coord_fields(fields, record);
+    let x = x_field
+        .and_then(|field| record.get(&field.name))
+        .and_then(value_i32)?;
+    let y = y_field
+        .and_then(|field| record.get(&field.name))
+        .and_then(value_i32)?;
+    Some((x, y))
+}
+
+/// A coordinate triple found inside an entity record (including nested
+/// structs such as a warp destination).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityCoordTriple {
+    /// Field path of the map field (for example `to.map`).
+    pub path: String,
+    /// Target table named by the map field's reference, if any.
+    pub table: Option<String>,
+    pub map: RefValue,
+    pub x: i32,
+    pub y: i32,
+}
+
+fn collect_triples_in_scope(
+    fields: &[Field],
+    record: &Record,
+    prefix: &str,
+    out: &mut Vec<EntityCoordTriple>,
+) {
+    enum Kind {
+        Map,
+        X,
+        Y,
+    }
+    let mut entries: Vec<(Kind, Option<String>, &Field)> = Vec::new();
+    for field in fields {
+        for role in field.roles_for(record) {
+            match role {
+                Role::CoordMap(group) => {
+                    entries.push((Kind::Map, group.clone(), field));
+                }
+                Role::CoordX(group) => entries.push((Kind::X, group.clone(), field)),
+                Role::CoordY(group) => entries.push((Kind::Y, group.clone(), field)),
+                _ => {}
+            }
+        }
+    }
+    for (kind, group, map_field) in &entries {
+        if !matches!(kind, Kind::Map) {
+            continue;
+        }
+        let Some(x_field) = entries
+            .iter()
+            .find_map(|(candidate, candidate_group, field)| {
+                matches!(candidate, Kind::X)
+                    .then_some(())
+                    .filter(|_| *candidate_group == *group)
+                    .map(|_| *field)
+            })
+        else {
+            continue;
+        };
+        let Some(y_field) = entries
+            .iter()
+            .find_map(|(candidate, candidate_group, field)| {
+                matches!(candidate, Kind::Y)
+                    .then_some(())
+                    .filter(|_| *candidate_group == *group)
+                    .map(|_| *field)
+            })
+        else {
+            continue;
+        };
+        let map = match record.get(&map_field.name) {
+            Some(Value::Ref(reference)) => reference.clone(),
+            Some(Value::Int(number)) if *number != 0 => {
+                u32::try_from(*number).map_or(RefValue::None, RefValue::Dangling)
+            }
+            _ => continue,
+        };
+        let x = record.get(&x_field.name).and_then(value_i32).unwrap_or(0);
+        let y = record.get(&y_field.name).and_then(value_i32).unwrap_or(0);
+        let table = match &map_field.reference {
+            Some(FieldRef::Table(table)) => Some(table.clone()),
+            _ => None,
+        };
+        out.push(EntityCoordTriple {
+            path: format!("{prefix}{}", map_field.name),
+            table,
+            map,
+            x,
+            y,
+        });
+    }
+    for field in fields {
+        if let FieldType::Struct(subfields) = &field.ty
+            && let Some(Value::Struct(inner)) = record.get(&field.name)
+        {
+            collect_triples_in_scope(subfields, inner, &format!("{prefix}{}.", field.name), out);
+        }
+    }
+}
+
+/// Coordinate triples in an entity record, including nested struct fields.
+pub fn entity_coord_triples(layer: &EntityLayerDef, record: &Record) -> Vec<EntityCoordTriple> {
+    let mut out = Vec::new();
+    collect_triples_in_scope(&layer.fields, record, "", &mut out);
+    out
+}
+
+/// One reference found in an entity record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityRef<'a> {
+    /// Field path relative to the entity record.
+    pub path: String,
+    pub table: String,
+    pub value: &'a RefValue,
+}
+
+fn collect_refs_in_scope<'a>(
+    fields: &'a [Field],
+    record: &'a Record,
+    prefix: &str,
+    out: &mut Vec<EntityRef<'a>>,
+) {
+    for field in fields {
+        let path = format!("{prefix}{}", field.name);
+        if matches!(field.ty, FieldType::Int { .. })
+            && let Some(FieldRef::Table(table)) = &field.reference
+            && let Some(Value::Ref(reference)) = record.get(&field.name)
+        {
+            out.push(EntityRef {
+                path: path.clone(),
+                table: table.clone(),
+                value: reference,
+            });
+            continue;
+        }
+        if let FieldType::Struct(subfields) = &field.ty
+            && let Some(Value::Struct(inner)) = record.get(&field.name)
+        {
+            collect_refs_in_scope(subfields, inner, &format!("{path}."), out);
+        }
+    }
+}
+
+/// Every reference field value in an entity record, including nested structs.
+pub fn entity_refs<'a>(layer: &'a EntityLayerDef, record: &'a Record) -> Vec<EntityRef<'a>> {
+    let mut out = Vec::new();
+    collect_refs_in_scope(&layer.fields, record, "", &mut out);
+    out
+}
+
+/// The first reference in an entity record (the NPC/item reference on spawn
+/// layers).
+pub fn entity_first_ref<'a>(
+    layer: &'a EntityLayerDef,
+    record: &'a Record,
+) -> Option<EntityRef<'a>> {
+    entity_refs(layer, record).into_iter().next()
+}
+
+/// A sign's decoded title and message, using the canonical `string_data` and
+/// `title_length` fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignText {
+    pub title: String,
+    pub message: String,
+    pub raw: Option<(String, i32)>,
+}
+
+pub fn sign_text(record: &Record) -> SignText {
+    let string_data = match record.get("string_data") {
+        Some(Value::Str(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let title_length = record_i32(record, "title_length").unwrap_or(0);
+    let char_count = string_data.chars().count();
+    if title_length < 0 || title_length as usize > char_count {
+        SignText {
+            title: String::new(),
+            message: String::new(),
+            raw: Some((string_data, title_length)),
+        }
+    } else {
+        let split = string_data
+            .char_indices()
+            .nth(title_length as usize)
+            .map_or(string_data.len(), |(index, _)| index);
+        SignText {
+            title: string_data[..split].to_owned(),
+            message: string_data[split..].to_owned(),
+            raw: None,
+        }
+    }
+}
+
+pub fn sign_title(record: &Record) -> String {
+    let text = sign_text(record);
+    if !text.title.is_empty() {
+        return text.title;
+    }
+    if let Some((raw, title_length)) = text.raw {
+        let count = usize::try_from(title_length.max(0)).unwrap_or(0);
+        return raw.chars().take(count).collect();
+    }
+    String::new()
+}
+
+/// Builds one entity layer record from schema defaults plus named values.
+pub fn entity_record(schema: &Schema, layer_key: &str, values: &[(&str, Value)]) -> Record {
+    let Some(layer) = schema.entity_layer(layer_key) else {
+        return Record::new();
+    };
+    let mut record = Record::new();
+    for field in &layer.fields {
+        let value = values
+            .iter()
+            .find(|(name, _)| *name == field.name)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_else(|| crate::record::toml::type_default(&field.ty, schema));
+        record.insert(field.name.clone(), value);
+    }
+    record
+}
+
+/// The display name of a map from its header's `name`-role field.
+pub fn map_name<'a>(document: &'a MapDocument, schema: &'a Schema) -> &'a str {
+    let field = header_field(schema, &Role::Name).or_else(|| schema.field("name"));
+    field
+        .and_then(|field| document.header.get(&field.name))
+        .and_then(|value| match value {
+            Value::Str(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .unwrap_or("")
+}
+
+/// The map header's width field.
+pub fn map_width(document: &MapDocument, _schema: &Schema) -> i32 {
+    record_int_or(&document.header, "width", 0)
+}
+
+/// The map header's height field.
+pub fn map_height(document: &MapDocument, _schema: &Schema) -> i32 {
+    record_int_or(&document.header, "height", 0)
+}
+
+/// Map name for UI display, falling back to the map key when empty.
+pub fn map_display_name(key: &Key, document: &MapDocument, schema: &Schema) -> String {
+    let trimmed = map_name(document, schema).trim();
+    if trimmed.is_empty() {
+        key.as_str().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Sets the map name in the header's `name`-role field.
+pub fn set_map_name(document: &mut MapDocument, schema: &Schema, name: &str) {
+    if let Some(field) = header_field(schema, &Role::Name).or_else(|| schema.field("name")) {
+        document
+            .header
+            .insert(field.name.clone(), Value::Str(name.to_owned()));
+    }
+}
+
+/// Sets the map header width/height fields.
+pub fn set_map_size(document: &mut MapDocument, _schema: &Schema, width: i32, height: i32) {
+    document
+        .header
+        .insert("width".to_owned(), Value::Int(i64::from(width)));
+    document
+        .header
+        .insert("height".to_owned(), Value::Int(i64::from(height)));
+}
+
+/// The header fill field of a graphic layer, if it declares `fill_field`.
+pub fn layer_fill_field(layer: &crate::schema::GraphicLayerDef) -> Option<&str> {
+    layer.fill_field.as_deref()
+}
+
+/// The prefill graphic for a graphic layer from the document header.
+pub fn layer_fill_tile(document: &MapDocument, layer: &crate::schema::GraphicLayerDef) -> i32 {
+    layer
+        .fill_field
+        .as_deref()
+        .and_then(|field| record_i32(&document.header, field))
+        .unwrap_or(0)
+}
+
+/// The map's tile-spec grid layer and value at a tile.
+pub fn spec_grid<'a, 's>(
+    document: &'a MapDocument,
+    schema: &'s Schema,
+) -> Option<(&'s GridLayerDef, &'a GridLayer)> {
+    let layer = spec_grid_def(schema)?;
+    let grid = document.grid_layers.get(&layer.key)?;
+    Some((layer, grid))
+}
+
+pub fn spec_value_at<'a>(
+    document: &'a MapDocument,
+    schema: &Schema,
+    x: i32,
+    y: i32,
+) -> Option<&'a Value> {
+    let (_, grid) = spec_grid(document, schema)?;
+    grid.rows
+        .iter()
+        .find(|row| row.y == y)
+        .and_then(|row| row.tiles.iter().find(|tile| tile.x == x))
+        .map(|tile| &tile.value)
+}
+
+pub fn spec_i32_at(document: &MapDocument, schema: &Schema, x: i32, y: i32) -> Option<i32> {
+    let layer = spec_grid_def(schema)?;
+    let value = spec_value_at(document, schema, x, y)?;
+    Some(enum_value_i32(schema, &layer.enum_name, value))
+}
+
+/// Records of an entity layer at `(x, y)`, in record order.
+pub fn entity_records_at<'a>(
+    document: &'a MapDocument,
+    schema: &Schema,
+    role: &str,
+    tile: (i32, i32),
+) -> Vec<&'a Record> {
+    let Some(layer) = entity_layer_by_role(schema, role) else {
+        return Vec::new();
+    };
+    entity_layer_records(document, &layer.key)
+        .iter()
+        .filter(|record| entity_coord(&layer.fields, record) == Some(tile))
+        .collect()
+}
+
+/// Position of an entity record at `(layer key, index)`.
+pub fn entity_record_coord(
+    document: &MapDocument,
+    schema: &Schema,
+    layer_key: &str,
+    index: usize,
+) -> Option<(i32, i32)> {
+    let layer = schema.entity_layer(layer_key)?;
+    let record = entity_layer_records(document, layer_key).get(index)?;
+    entity_coord(&layer.fields, record)
+}
+
+/// Entity amount field: the field carrying the `amount` role, or `amount`.
+pub fn entity_amount(layer: &EntityLayerDef, record: &Record) -> i32 {
+    let field = layer
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Amount))
+        .or_else(|| layer.fields.iter().find(|field| field.name == "amount"));
+    field
+        .and_then(|field| record.get(&field.name))
+        .and_then(value_i32)
+        .unwrap_or(1)
 }
 
 fn parse_record_table(

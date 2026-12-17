@@ -36,7 +36,6 @@ use crate::formulas::{FORMULAS_FILE, FormulaField, Formulas, FormulasError};
 use crate::gfx_lib::SheetKind;
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
-use crate::map::ProjectMap;
 use crate::map_model::MapDocument;
 use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
@@ -180,9 +179,6 @@ pub struct Project {
     /// Attached tables stored with their owner records:
     /// `attached[attached_table][owner_key]` is that owner's list of records.
     pub attached: IndexMap<String, IndexMap<Key, Vec<Record>>>,
-    /// Temporary compatibility view of [`Self::map_documents`] for consumers
-    /// that A2 migrates; see [`crate::map::ProjectMap`].
-    pub maps: IndexMap<Key, ProjectMap>,
     /// Canonical schema-driven map documents keyed by map key.
     pub map_documents: IndexMap<Key, MapDocument>,
     pub quests: IndexMap<Key, QuestSource>,
@@ -264,7 +260,6 @@ impl Project {
             schemas,
             tables,
             attached,
-            maps: IndexMap::new(),
             map_documents: IndexMap::new(),
             quests: IndexMap::new(),
             passthrough: IndexMap::new(),
@@ -535,7 +530,7 @@ impl Project {
                 self.dirty.records.insert((table.clone(), key.clone()));
             }
         }
-        for key in self.maps.keys() {
+        for key in self.map_documents.keys() {
             self.dirty.maps.insert(key.clone());
         }
         for key in self.quests.keys() {
@@ -699,84 +694,45 @@ impl Project {
         }
     }
 
-    pub fn insert_map(&mut self, key: Key, map: ProjectMap) {
-        let document = self.compat_map_to_document(&map);
-        if let Some(doc) = document {
-            self.map_documents.insert(key.clone(), doc);
-        }
-        self.maps.insert(key.clone(), map);
-        self.mark_map_dirty(&key);
-    }
-
-    /// Inserts or replaces a map at `index` in the map table (clamped to the
-    /// end), keeping its former position on renames.
-    pub fn insert_map_at(&mut self, key: Key, index: usize, map: ProjectMap) {
-        let document = self.compat_map_to_document(&map);
-        if let Some(doc) = document {
-            self.map_documents.insert(key.clone(), doc);
-        }
-        if self.maps.contains_key(&key) {
-            self.maps.insert(key.clone(), map);
-        } else {
-            self.maps
-                .shift_insert(index.min(self.maps.len()), key.clone(), map);
-        }
-        self.mark_map_dirty(&key);
-    }
-
-    /// Inserts a canonical generic map document and builds its temporary
-    /// compatibility view.
+    /// Inserts or replaces a canonical map document.
     pub fn insert_map_document(&mut self, key: Key, document: MapDocument) {
-        if let Some(schema) = self.schemas.get("maps").cloned() {
-            let view = ProjectMap::from_document(&document, &schema);
-            self.maps.insert(key.clone(), view);
-        }
         self.map_documents.insert(key.clone(), document);
         self.mark_map_dirty(&key);
     }
 
-    /// Returns the canonical generic map document for `key`.
+    /// Inserts or replaces a map document at `index` in the map table
+    /// (clamped to the end), keeping its former position on renames.
+    pub fn insert_map_document_at(&mut self, key: Key, index: usize, document: MapDocument) {
+        if self.map_documents.contains_key(&key) {
+            self.map_documents.insert(key.clone(), document);
+        } else {
+            let index = index.min(self.map_documents.len());
+            self.map_documents
+                .shift_insert(index, key.clone(), document);
+        }
+        self.mark_map_dirty(&key);
+    }
+
+    /// Returns the canonical schema-driven map document for `key`.
     pub fn map_document(&self, key: &Key) -> Option<&MapDocument> {
         self.map_documents.get(key)
     }
 
-    /// Returns the generic map document for `key`, reconciling it with the
-    /// temporary compatibility view when a legacy consumer edited the view.
-    pub fn resolved_map_document(&self, key: &Key) -> Option<MapDocument> {
-        let schema = self.schemas.get("maps")?;
-        let existing = self.map_documents.get(key).cloned();
-        let view = self.maps.get(key);
-        match (existing, view) {
-            (Some(existing), Some(view)) => {
-                let from_doc = ProjectMap::from_document(&existing, schema);
-                if from_doc == *view {
-                    Some(existing)
-                } else {
-                    Some(view.to_document(schema))
-                }
-            }
-            (None, Some(view)) => Some(view.to_document(schema)),
-            (Some(existing), None) => Some(existing),
-            (None, None) => None,
-        }
+    /// Returns the schema table for maps.
+    pub fn map_schema(&self) -> Option<&Schema> {
+        self.schemas.get("maps")
     }
 
-    fn compat_map_to_document(&self, map: &ProjectMap) -> Option<MapDocument> {
-        let schema = self.schemas.get("maps")?;
-        Some(map.to_document(schema))
-    }
-
-    pub fn map_mut(&mut self, key: &Key) -> Option<&mut ProjectMap> {
-        if !self.maps.contains_key(key) {
+    pub fn map_document_mut(&mut self, key: &Key) -> Option<&mut MapDocument> {
+        if !self.map_documents.contains_key(key) {
             return None;
         }
         self.mark_map_dirty(key);
-        self.maps.get_mut(key)
+        self.map_documents.get_mut(key)
     }
 
-    pub fn remove_map(&mut self, key: &Key) -> Option<ProjectMap> {
-        let removed = self.maps.shift_remove(key);
-        self.map_documents.shift_remove(key);
+    pub fn remove_map_document(&mut self, key: &Key) -> Option<MapDocument> {
+        let removed = self.map_documents.shift_remove(key);
         if removed.is_some() {
             self.dirty.maps.remove(key);
             self.dirty.deleted_maps.insert(key.clone());
@@ -1165,7 +1121,6 @@ impl Project {
         jobs.sort_by(|left, right| left.path.cmp(&right.path));
 
         let results = run_jobs(fs, &schemas, &jobs);
-        let mut maps = IndexMap::new();
         let mut map_documents = IndexMap::new();
         let mut quests = IndexMap::new();
         let mut passthrough = IndexMap::new();
@@ -1199,10 +1154,6 @@ impl Project {
                     tables.entry(table).or_default().insert(key, record);
                 }
                 ParsedJob::Map { key, map } => {
-                    if let Some(schema) = schemas.get("maps") {
-                        let view = ProjectMap::from_document(&map, schema);
-                        maps.insert(key.clone(), view);
-                    }
                     map_documents.insert(key, *map);
                 }
                 ParsedJob::Quest { key, source } => {
@@ -1378,7 +1329,6 @@ impl Project {
             schemas,
             tables,
             attached,
-            maps,
             map_documents,
             quests,
             passthrough,
@@ -1468,17 +1418,11 @@ impl Project {
 
         for key in &dirty.maps {
             let Some(schema) = self.schemas.get("maps").cloned() else {
-                if let Some(map) = self.maps.get(key) {
-                    let text = map.to_toml();
-                    let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
-                    write_if_changed(fs, &path, text.as_bytes())?;
-                }
                 continue;
             };
-            let Some(document) = self.resolved_map_document(key) else {
+            let Some(document) = self.map_documents.get(key) else {
                 continue;
             };
-            self.map_documents.insert(key.clone(), document.clone());
             let text = document.to_toml(&schema);
             let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
             write_if_changed(fs, &path, text.as_bytes())?;

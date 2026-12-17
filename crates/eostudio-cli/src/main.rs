@@ -1698,46 +1698,21 @@ fn print_server_survey(report: &ServerSurvey) {
         .filter(|file| file.parse_error.is_some())
         .count();
     let differing = parsed - identical - parse_errors;
-    let total_npcs: usize = report
+    let total_entities: usize = report
         .maps
         .iter()
         .filter_map(|file| file.map.as_ref())
-        .map(|map| map.npcs)
+        .map(|map| map.entities.iter().map(|(_, count)| count).sum::<usize>())
         .sum();
-    let total_items: usize = report
+    let total_grid_rows: usize = report
         .maps
         .iter()
         .filter_map(|file| file.map.as_ref())
-        .map(|map| map.items)
-        .sum();
-    let total_warps: usize = report
-        .maps
-        .iter()
-        .filter_map(|file| file.map.as_ref())
-        .map(|map| map.warp_rows)
-        .sum();
-    let total_signs: usize = report
-        .maps
-        .iter()
-        .filter_map(|file| file.map.as_ref())
-        .map(|map| map.signs)
-        .sum();
-    let total_door_keys: usize = report
-        .maps
-        .iter()
-        .filter_map(|file| file.map.as_ref())
-        .map(|map| map.door_keys)
-        .sum();
-    let total_tile_spec_rows: usize = report
-        .maps
-        .iter()
-        .filter_map(|file| file.map.as_ref())
-        .map(|map| map.tile_spec_rows)
+        .map(|map| map.grid_rows)
         .sum();
     println!(
         "Numeric maps parsed: {parsed}; byte-identical: {identical}; differing: {differing}; parse errors: {parse_errors}; \
-         non-numeric maps: {}. Totals: {total_npcs} NPC spawns, {total_items} item spawns, {total_warps} warp rows, \
-         {total_signs} signs, {total_door_keys} legacy door keys, {total_tile_spec_rows} tilespec rows.",
+         non-numeric maps: {}. Totals: {total_entities} entity records across schema layers, {total_grid_rows} grid rows.",
         report.non_numeric_maps.len()
     );
     println!();
@@ -1748,14 +1723,18 @@ fn print_server_survey(report: &ServerSurvey) {
             .filter(|file| file.byte_identical != Some(true))
             .collect();
         println!(
-            "| Map | Width x Height | Entities (npcs/items/warps/signs) | Bytes | Byte-identical | First diff / cause |"
+            "| Map | Width x Height | Entities | Bytes | Byte-identical | First diff / cause |"
         );
         println!("|---|---|---|---:|---|---|");
         for file in bad {
             let (size, entities) = match &file.map {
                 Some(map) => (
                     format!("{} x {}", map.width, map.height),
-                    format!("{}/{}/{}/{}", map.npcs, map.items, map.warp_rows, map.signs),
+                    map.entities
+                        .iter()
+                        .map(|(label, count)| format!("{label}: {count}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 ),
                 None => ("—".to_owned(), "—".to_owned()),
             };

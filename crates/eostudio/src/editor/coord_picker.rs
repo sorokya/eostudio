@@ -14,10 +14,12 @@ use bevel::{
 use eostudio::thumbs::{ThumbService, table_icon};
 use eostudio_core::edit::{self, Command, FieldPath, RecordRef};
 use eostudio_core::keys::Key;
-use eostudio_core::map::ProjectMap;
+use eostudio_core::map_model::{
+    MapDocument as CoreMapDocument, map_display_name, map_height, map_width,
+};
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
-use eostudio_core::schema::{Field, FieldType, Role};
+use eostudio_core::schema::{Field, FieldType, Role, Schema};
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
@@ -329,17 +331,19 @@ impl std::fmt::Debug for CoordPicker {
 /// Resolves a stored map field value to a map key.
 pub(crate) fn resolve_map_key(project: &Project, value: &Value) -> Option<Key> {
     match value {
-        Value::Ref(RefValue::Key(key)) => project.maps.contains_key(key).then(|| key.clone()),
+        Value::Ref(RefValue::Key(key)) => {
+            project.map_documents.contains_key(key).then(|| key.clone())
+        }
         Value::Ref(RefValue::Dangling(id)) => project
             .lock
             .table("maps")
             .and_then(|lock| lock.key_of(*id))
-            .filter(|key| project.maps.contains_key(*key))
+            .filter(|key| project.map_documents.contains_key(*key))
             .cloned(),
         Value::Int(id) if *id > 0 => u32::try_from(*id)
             .ok()
             .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
-            .filter(|key| project.maps.contains_key(*key))
+            .filter(|key| project.map_documents.contains_key(*key))
             .cloned(),
         _ => None,
     }
@@ -368,12 +372,17 @@ fn map_pick_value(project: &Project, old: Option<&Value>, key: &Key) -> Value {
 
 impl CoordPicker {
     /// Whether `tile` is inside both the map bounds and the field's X/Y bounds.
-    pub(crate) fn tile_allowed(&self, map: &ProjectMap, tile: (i32, i32)) -> bool {
+    pub(crate) fn tile_allowed(
+        &self,
+        map: &CoreMapDocument,
+        schema: &Schema,
+        tile: (i32, i32),
+    ) -> bool {
         let (x, y) = (i64::from(tile.0), i64::from(tile.1));
         tile.0 >= 0
             && tile.1 >= 0
-            && tile.0 <= map.header.width
-            && tile.1 <= map.header.height
+            && tile.0 <= map_width(map, schema)
+            && tile.1 <= map_height(map, schema)
             && x >= self.x_bounds.0
             && x <= self.x_bounds.1
             && y >= self.y_bounds.0
@@ -472,33 +481,27 @@ pub(crate) fn open(
         .as_ref()
         .and_then(|value| resolve_map_key(project, value));
     let had_forced_map = forced_map.is_some();
+    let schema = project.map_schema()?;
     let map_key = forced_map
-        .filter(|key| project.maps.contains_key(key.as_str()))
+        .filter(|key| project.map_documents.contains_key(key.as_str()))
         .or(stored_map.clone())
         .or_else(|| {
             map_entries
                 .iter()
                 .find_map(|entry| entry.key.clone())
-                .filter(|key| project.maps.contains_key(key.as_str()))
+                .filter(|key| project.map_documents.contains_key(key.as_str()))
         })?;
-    let map = project.maps.get(&map_key)?;
+    let map = project.map_documents.get(&map_key)?;
     let x = int_value(project, &target, &x_path).unwrap_or(0) as i32;
     let y = int_value(project, &target, &y_path).unwrap_or(0) as i32;
-    let in_map = x >= 0 && y >= 0 && x <= map.header.width && y <= map.header.height;
+    let in_map = x >= 0 && y >= 0 && x <= map_width(map, schema) && y <= map_height(map, schema);
     let centre_current = (!had_forced_map && stored_map.is_some()) || (had_forced_map && in_map);
     let (center, highlight) = if centre_current {
         ((x, y), Some((x, y)))
     } else {
-        (eostudio_render::map::default_view_center(map), None)
+        (eostudio_render::map::default_view_center(schema, map), None)
     };
-    let map_name = {
-        let name = map.header.name.trim();
-        if name.is_empty() {
-            map_key.as_str().to_owned()
-        } else {
-            name.to_owned()
-        }
-    };
+    let map_name = map_display_name(&map_key, map, schema);
     let (chrome_w, chrome_h) = dialog_chrome(ui);
     let owner_rect = ui.form_rect(owner);
     let dialog_width = owner_rect.map_or(1000, |rect| (rect.width - 16).clamp(560, 1000));
@@ -654,12 +657,13 @@ pub(crate) fn open_map_list(ui: &mut Ui<Msg>, picker: &CoordPicker) {
 pub(crate) fn handle_mouse(
     ui: &mut Ui<Msg>,
     picker: &mut CoordPicker,
-    map: &ProjectMap,
+    map: &CoreMapDocument,
     project: &Project,
     source: &AppBitmapSource,
     event: bevel::MouseEvent,
 ) -> Option<(i32, i32)> {
     let point = (event.position.x, event.position.y);
+    let schema = project.map_schema()?;
     match event.kind {
         bevel::MouseKind::Down(bevel::MouseButton::Left) => {
             picker.press = Some(point);
@@ -667,7 +671,7 @@ pub(crate) fn handle_mouse(
                 map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
             if let Some(tile) = activation {
                 picker.selected_tile = Some(tile);
-                return picker.tile_allowed(map, tile).then_some(tile);
+                return picker.tile_allowed(map, schema, tile).then_some(tile);
             }
             None
         }
@@ -680,7 +684,7 @@ pub(crate) fn handle_mouse(
             }
             let tile = picker.map_view.tile_at_point(point);
             picker.selected_tile = Some(tile);
-            picker.tile_allowed(map, tile).then_some(tile)
+            picker.tile_allowed(map, schema, tile).then_some(tile)
         }
         _ => {
             map_doc::handle_mouse(ui, &mut picker.map_view, map, project, source, event);
@@ -850,10 +854,13 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let Some(map) = open.project.maps.get(&picker.map_key) else {
+        let Some(map) = open.project.map_documents.get(&picker.map_key) else {
             return;
         };
-        if !picker.tile_allowed(map, tile) {
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        if !picker.tile_allowed(map, schema, tile) {
             return;
         }
         let Some(command) = picker.pick_command(&open.project, tile) else {
@@ -955,7 +962,7 @@ impl App {
                 let Some(picker) = self.coord_picker.as_mut() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&picker.map_key) else {
+                let Some(map) = open.project.map_documents.get(&picker.map_key) else {
                     return;
                 };
                 let mut picked = None;
@@ -993,14 +1000,14 @@ impl App {
                             since,
                         );
                     }
-                    CoordPickerMsg::ToggleLayer { group, visible } => {
-                        map_doc::set_layer_group(
+                    CoordPickerMsg::ToggleLayer { layer, visible } => {
+                        map_doc::set_layer_visible(
                             ui,
                             &mut picker.map_view,
                             map,
                             &open.project,
                             source,
-                            group,
+                            layer,
                             visible,
                         );
                     }

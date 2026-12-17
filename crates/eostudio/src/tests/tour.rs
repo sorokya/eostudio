@@ -554,10 +554,12 @@ fn m47_v1_screenshot_tour() {
     if let Some(key) = find_town_map(&project) {
         let node_key = format!("map:{}", key.as_str());
         let filter = project
-            .maps
+            .map_documents
             .get(&key)
-            .map(|map| map.header.name.trim().to_owned())
-            .filter(|name| !name.is_empty())
+            .and_then(|map| {
+                let schema = project.map_schema()?;
+                Some(map_display_name(&key, map, schema))
+            })
             .unwrap_or_else(|| key.as_str().to_owned());
         if !m47_v1_context_menu_shot(
             &mut tour,
@@ -1274,14 +1276,21 @@ fn m47_v1_screenshot_tour() {
                 "{base} — default view at 100% zoom with all layers, overlays and NPCs visible."
             ),
         );
-        for group in LayerGroup::ALL {
-            let Some(index) = LayerGroup::ALL
-                .iter()
-                .position(|candidate| *candidate == group)
+        let layers: Vec<String> = project
+            .map_schema()
+            .and_then(|schema| schema.map.as_ref())
+            .map(|schema| {
+                schema
+                    .graphic_layers
+                    .iter()
+                    .map(|layer| layer.label.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (index, label) in layers.iter().enumerate() {
+            let Some(button) =
+                m47_v1_map_doc(&h, &doc).and_then(|map| map.layer_buttons.get(index).copied())
             else {
-                continue;
-            };
-            let Some(button) = m47_v1_map_doc(&h, &doc).map(|map| map.layer_buttons[index]) else {
                 break;
             };
             h.click_widget(button);
@@ -1289,8 +1298,8 @@ fn m47_v1_screenshot_tour() {
             tour.shot(
                 &mut h,
                 "maps",
-                &format!("layer-{}-off", m47_v1_slug(group.caption())),
-                &format!("{base} — layer toggle '{}' switched off.", group.caption()),
+                &format!("layer-{}-off", m47_v1_slug(label)),
+                &format!("{base} — layer toggle '{label}' switched off."),
             );
             h.click_widget(button);
             let _ = h.render();
