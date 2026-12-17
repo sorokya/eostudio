@@ -78,7 +78,7 @@ fn fb2_icons_contact_sheet() {
     let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(dir).expect("create scratchpad directory");
     image
-        .save_png(&dir.join("fb2-icons-sheet.png"))
+        .save_png(&dir.join("fb3-icons-sheet.png"))
         .expect("write the icon contact sheet");
 }
 
@@ -231,6 +231,7 @@ fn fb2_toolbar_map_and_record_screenshots() {
     click_toolbar_button(&mut h, crate::shell::toolbar::TOOL_BRUSH);
     let _ = h.render();
     save_app_screenshot(&mut h, "fb2-icons-toolbar-map.png");
+    save_app_screenshot(&mut h, "fb2-icons2-toolbar.png");
 
     // Record tab: map controls hide, file/edit commands stay visible.
     let (table, key, _name) = first_record_with_name(&project);
