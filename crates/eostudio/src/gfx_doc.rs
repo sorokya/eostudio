@@ -1598,7 +1598,10 @@ pub(crate) fn populate_usage_links(
                 tile: (x, y),
             }),
             None => match usage.record_source() {
-                Some(source) => Msg::Editor(EditorMsg::OpenSource { source }),
+                Some(source) => Msg::Editor(EditorMsg::OpenSource {
+                    source,
+                    state: None,
+                }),
                 None => continue,
             },
         };

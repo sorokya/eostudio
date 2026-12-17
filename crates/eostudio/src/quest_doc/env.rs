@@ -1,0 +1,166 @@
+//! Project lookups for the quest editor's `QuestEnv` (M8 C + B).
+//!
+//! The editor resolves references, lists candidates, displays names and uses the
+//! merged signature catalogue through B's [`ProjectQuestEnv`], so completion and
+//! validation share the same rules (`schema/quests.toml` override included). This
+//! module only adds the editor's icon cache on top of it.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bevel::Image;
+use eostudio::table_icons::table_icon;
+use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
+use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
+use eostudio_core::quest::ProjectQuestEnv;
+use eostudio_quest::{Catalog, Dialect, QuestEnv, RefCandidate, RefKind, SymbolicRef};
+
+/// Maps a project quest source dialect to the language core's dialect.
+pub fn dialect_of(source: &QuestSource) -> Dialect {
+    match source.dialect {
+        CoreQuestDialect::Original => Dialect::Original,
+        CoreQuestDialect::EoPlus => Dialect::EoPlus,
+    }
+}
+
+/// The project table behind a symbolic reference kind (`RefKind::Map` is `maps`).
+pub fn table_for_kind(kind: RefKind) -> &'static str {
+    match kind {
+        RefKind::Item => "items",
+        RefKind::Npc => "npcs",
+        RefKind::Map => "maps",
+        RefKind::Class => "classes",
+        RefKind::Spell => "spells",
+    }
+}
+
+/// Project lookups plus the quest editor's decoded reference icons. Rebuilt when
+/// the project model changes; matching the project's revision keeps it in sync.
+#[derive(Debug, Clone)]
+pub struct QuestEnvData {
+    project: Arc<Project>,
+    icons: BTreeMap<(RefKind, String), Image>,
+    thumb_by_ref: BTreeMap<(RefKind, String), ThumbKey>,
+    generic: BTreeMap<RefKind, Image>,
+}
+
+impl QuestEnvData {
+    /// Builds the lookup data for `project`, requesting visible reference icons from
+    /// `service` when one is available.
+    pub fn new(project: Arc<Project>, service: Option<&ThumbService>) -> Self {
+        let mut icons = BTreeMap::new();
+        let mut thumb_by_ref = BTreeMap::new();
+        let mut generic = BTreeMap::new();
+        for kind in RefKind::ALL {
+            let table = table_for_kind(kind);
+            generic.insert(kind, table_icon(table));
+            if kind == RefKind::Map {
+                continue;
+            }
+            let Some(records) = project.tables.get(table) else {
+                continue;
+            };
+            for (key, record) in records {
+                let Some(mut thumb) = record_icon(&project, table, record) else {
+                    continue;
+                };
+                thumb.size = ThumbSize::Small16;
+                let name = key.as_str().to_owned();
+                thumb_by_ref.insert((kind, name.clone()), thumb.clone());
+                if let Some(service) = service
+                    && let Some(image) = service.request(thumb)
+                {
+                    icons.insert((kind, name), image);
+                }
+            }
+        }
+        Self {
+            project,
+            icons,
+            thumb_by_ref,
+            generic,
+        }
+    }
+
+    /// The `QuestEnv` view over this project data, including icon helpers.
+    pub fn env(&self) -> QuestEnvView<'_> {
+        QuestEnvView {
+            env: self.project.quest_env(),
+            data: self,
+        }
+    }
+
+    /// Records a decoded thumbnail when it belongs to one of this environment's
+    /// references. Returns whether an icon was added.
+    pub fn apply_thumb(&mut self, thumb: &ThumbKey, image: Image) -> bool {
+        let Some((kind, key)) = self
+            .thumb_by_ref
+            .iter()
+            .find(|(_, candidate)| *candidate == thumb)
+            .map(|(reference, _)| reference.clone())
+        else {
+            return false;
+        };
+        self.icons.insert((kind, key), image);
+        true
+    }
+
+    fn icon(&self, kind: RefKind, key: &str) -> Image {
+        self.icons
+            .get(&(kind, key.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| {
+                self.generic
+                    .get(&kind)
+                    .cloned()
+                    .unwrap_or_else(|| table_icon(table_for_kind(kind)))
+            })
+    }
+}
+
+/// The editor's view over B's [`ProjectQuestEnv`] plus the icon cache.
+pub struct QuestEnvView<'a> {
+    env: ProjectQuestEnv<'a>,
+    data: &'a QuestEnvData,
+}
+
+impl QuestEnvView<'_> {
+    /// The icon for a reference: the decoded record icon when available, otherwise
+    /// the generic table icon for its kind.
+    pub fn icon(&self, kind: RefKind, key: &str) -> Image {
+        self.data.icon(kind, key)
+    }
+
+    /// The display name for a reference, falling back to its key.
+    pub fn display(&self, kind: RefKind, key: &str) -> String {
+        self.display_name(&SymbolicRef::new(kind, key))
+            .unwrap_or_else(|| key.to_owned())
+    }
+
+    /// The merged catalogue used by this project.
+    pub fn catalog(&self) -> &Catalog {
+        QuestEnv::catalog(&self.env)
+    }
+}
+
+impl QuestEnv for QuestEnvView<'_> {
+    fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
+        self.env.resolve_ref(reference)
+    }
+
+    fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
+        self.env.format_ref(kind, id)
+    }
+
+    fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
+        self.env.list_keys(kind)
+    }
+
+    fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
+        self.env.display_name(reference)
+    }
+
+    fn catalog(&self) -> &Catalog {
+        QuestEnv::catalog(&self.env)
+    }
+}

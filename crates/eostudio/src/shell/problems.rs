@@ -834,7 +834,7 @@ impl App {
                     && let Some((stem, _extension)) = relative.rsplit_once('.')
                     && let Ok(key) = Key::new(stem)
                 {
-                    self.open_quest_at(ui, &key, Some(line));
+                    self.open_quest_at(ui, &key, Some(line), None);
                 } else {
                     status::set_message(ui, self.status, path.clone());
                 }

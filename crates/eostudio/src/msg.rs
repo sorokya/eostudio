@@ -45,6 +45,7 @@ pub enum Msg {
     Schema(SchemaMsg),
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
+    Quest(QuestMsg),
 }
 
 /// Detail-form text edits in the schema editor's Fields tab.
@@ -853,6 +854,29 @@ pub enum StringsMsg {
     },
 }
 
+/// Events from a quest editor document (M8 C).
+#[derive(Debug, Clone)]
+pub enum QuestMsg {
+    /// The source memo changed its text.
+    TextChanged { doc: DocKey, text: String },
+    /// A completion item was accepted; command items act without inserting.
+    CompletionAccepted { doc: DocKey, text: String },
+    /// F12: go to the state at the caret.
+    GotoState { doc: DocKey },
+    /// Shift+F12: show every reference to the state at the caret.
+    FindReferences { doc: DocKey },
+    /// F2: open the rename-state dialog.
+    RenameState { doc: DocKey },
+    /// The rename dialog's edit changed.
+    RenameText { doc: DocKey, text: String },
+    /// The rename dialog closed.
+    RenameResult { doc: DocKey, result: ModalResult },
+    /// A row in the references list was activated.
+    ReferenceActivate { doc: DocKey, row: usize },
+    /// The references list closed.
+    ReferenceResult { doc: DocKey, result: ModalResult },
+}
+
 /// Events from an EHF help page document.
 #[derive(Debug, Clone)]
 pub enum HelpDocMsg {
@@ -927,8 +951,11 @@ pub enum EditorMsg {
     },
     /// Open the record a reference field points at.
     OpenRef { doc: DocKey, path: FieldPath },
-    /// Open the source record of a "Used by" row.
-    OpenSource { source: Source },
+    /// Open the source record of a "Used by" row, optionally at a quest state.
+    OpenSource {
+        source: Source,
+        state: Option<String>,
+    },
     /// Open the smart graphic picker for a graphic/doll graphic field.
     OpenGfxPicker { doc: DocKey, path: FieldPath },
     /// A grid cell selection moved; nested grids under `path` follow `row`.
@@ -1036,6 +1063,7 @@ pub enum TreeMsg {
     DeleteOpenSource {
         source: Source,
         tile: Option<(i32, i32)>,
+        state: Option<String>,
     },
     /// A help page link in the delete dialog was clicked.
     DeleteOpenHelp {

@@ -13,6 +13,7 @@ mod help_doc;
 mod iso_stage;
 mod map_doc;
 mod msg;
+mod quest_doc;
 mod schema_doc;
 mod settings;
 mod shell;

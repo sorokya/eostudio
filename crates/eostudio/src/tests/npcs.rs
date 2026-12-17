@@ -1413,11 +1413,13 @@ fn m46_r1_npc_associations_and_talk_remain_reachable() {
         // The association link opens the linked shop/inn/skill master/quest.
         h.click_widget(field.link);
         if table == "quests" {
-            let status = h.app().status;
-            let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+            let target_doc = DocKey::Quest(target_key.clone());
             assert!(
-                message.contains(&format!("Quest {target_key}")),
-                "{npc_type} association link targets the quest: {message}"
+                h.app()
+                    .documents
+                    .iter()
+                    .any(|document| { document.key == target_doc && document.quest.is_some() }),
+                "{npc_type} association link opens the quest editor for {target_doc:?}"
             );
         } else {
             let target_doc = DocKey::Record {

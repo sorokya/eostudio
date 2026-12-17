@@ -505,6 +505,12 @@ pub fn show_delete_dialog(
         for (row, site) in sites.iter().enumerate() {
             let caption = format_source_site(project, site);
             let image = site_icon(project, &site.source, thumbs);
+            let state = match &site.source {
+                Source::Quest { .. } if !site.path.as_str().is_empty() => {
+                    Some(site.path.as_str().to_owned())
+                }
+                _ => None,
+            };
             form.add_to(
                 scroll,
                 LinkLabel::new(caption.clone())
@@ -514,6 +520,7 @@ pub fn show_delete_dialog(
                     .on_click(Msg::Tree(TreeMsg::DeleteOpenSource {
                         source: site.source.clone(),
                         tile: site_tile(project, &site.source),
+                        state,
                     })),
             );
         }

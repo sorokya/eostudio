@@ -19,6 +19,7 @@ eostudio-core = { path = "../eostudio-core" }
 indexmap = { workspace = true }
 eostudio-egf = { path = "../eostudio-egf" }
 eostudio-formats = { path = "../eostudio-formats" }
+eostudio-quest = { path = "../eostudio-quest" }
 eostudio-render = { path = "../eostudio-render", features = ["gpu"] }
 serde.workspace = true
 thiserror.workspace = true

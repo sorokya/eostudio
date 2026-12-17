@@ -306,12 +306,14 @@ pub(crate) fn show_no_project(ui: &mut Ui<Msg>, tree: Handle<TreeView<Msg>>) {
 /// Ctrl+N act on tree rows while the project tree has focus.
 pub(crate) fn form_key(
     tree_focused: Arc<AtomicBool>,
+    quest_focused: Arc<AtomicBool>,
 ) -> impl Fn(&KeyEvent) -> Option<Msg> + 'static {
     move |event| {
         if !event.pressed {
             return None;
         }
         let tree_focused = tree_focused.load(Ordering::Relaxed);
+        let quest_focused = quest_focused.load(Ordering::Relaxed);
         if event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo {
             match event.key {
                 bevel::Key::Char('=' | '+') => return Some(Msg::View(ViewMsg::MapZoomIn)),
@@ -328,14 +330,20 @@ pub(crate) fn form_key(
                 bevel::Key::Delete if tree_focused => {
                     return Some(Msg::Tree(TreeMsg::KeyDelete));
                 }
-                bevel::Key::F(2) => return Some(Msg::Tree(TreeMsg::KeyRename)),
+                // F2 and F12 are local editor shortcuts while a quest Memo has focus.
+                bevel::Key::F(2) if !quest_focused => {
+                    return Some(Msg::Tree(TreeMsg::KeyRename));
+                }
                 _ => {}
             }
         }
         match event.key {
             bevel::Key::Escape => Some(Msg::Tree(TreeMsg::Escape)),
             bevel::Key::F(12)
-                if !event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.logo =>
+                if !quest_focused
+                    && !event.modifiers.ctrl
+                    && !event.modifiers.alt
+                    && !event.modifiers.logo =>
             {
                 Some(Msg::Ref(crate::msg::RefMsg::FollowFocused))
             }
@@ -1308,7 +1316,11 @@ impl App {
                 }
                 self.open_text_at(ui, &file, line);
             }
-            TreeMsg::DeleteOpenSource { source, tile } => {
+            TreeMsg::DeleteOpenSource {
+                source,
+                tile,
+                state,
+            } => {
                 if let Some(dialog) = self.delete_dialog.take() {
                     ui.close(dialog.form);
                 }
@@ -1327,7 +1339,7 @@ impl App {
                         self.open_map_at(ui, &key, tile);
                     }
                     eostudio_core::index::Source::Quest { key } => {
-                        self.open_quest_at(ui, &key, None);
+                        self.open_quest_at(ui, &key, None, state.as_deref());
                     }
                 }
             }

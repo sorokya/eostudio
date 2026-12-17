@@ -295,15 +295,30 @@ fn dialog_chrome(ui: &Ui<Msg>) -> (i32, i32) {
     (2 * border, 2 * border + caption + 1)
 }
 
+/// What the coordinate picker fills when the user confirms a tile.
+#[derive(Debug, Clone)]
+pub(crate) enum CoordPickPurpose {
+    /// A record editor's coordinate triple (map + x + y fields).
+    Record {
+        target: RecordRef,
+        map_path: FieldPath,
+        x_path: FieldPath,
+        y_path: FieldPath,
+        refresh_path: Option<FieldPath>,
+    },
+    /// A quest source call: the quest document turns the picked tile into map/x/y text.
+    Quest {
+        start_map: Option<Key>,
+        start_x: i32,
+        start_y: i32,
+    },
+}
+
 /// State of the open modal map coordinate picker.
 pub struct CoordPicker {
     pub form: FormId,
     pub doc: DocKey,
-    pub target: RecordRef,
-    pub map_path: FieldPath,
-    pub x_path: FieldPath,
-    pub y_path: FieldPath,
-    pub refresh_path: Option<FieldPath>,
+    pub(crate) purpose: CoordPickPurpose,
     pub x_bounds: (i64, i64),
     pub y_bounds: (i64, i64),
     pub map_key: Key,
@@ -323,7 +338,6 @@ impl std::fmt::Debug for CoordPicker {
             .field("form", &self.form)
             .field("doc", &self.doc)
             .field("map_key", &self.map_key)
-            .field("map_path", &self.map_path)
             .finish()
     }
 }
@@ -391,24 +405,34 @@ impl CoordPicker {
 
     /// Builds the one composite edit for `tile`, or `None` when nothing changes.
     pub(crate) fn pick_command(&self, project: &Project, tile: (i32, i32)) -> Option<Command> {
-        let old_map = edit::value_at(project, &self.target, &self.map_path).ok();
-        let old_x = edit::value_at(project, &self.target, &self.x_path).ok();
-        let old_y = edit::value_at(project, &self.target, &self.y_path).ok();
+        let CoordPickPurpose::Record {
+            target,
+            map_path,
+            x_path,
+            y_path,
+            ..
+        } = &self.purpose
+        else {
+            return None;
+        };
+        let old_map = edit::value_at(project, target, map_path).ok();
+        let old_x = edit::value_at(project, target, x_path).ok();
+        let old_y = edit::value_at(project, target, y_path).ok();
         let new_map = map_pick_value(project, old_map.as_ref(), &self.map_key);
         let new_x = Value::Int(i64::from(tile.0));
         let new_y = Value::Int(i64::from(tile.1));
         let mut commands = Vec::new();
         for (path, old, new) in [
-            (self.map_path.clone(), old_map, new_map),
-            (self.x_path.clone(), old_x, new_x),
-            (self.y_path.clone(), old_y, new_y),
+            (map_path.clone(), old_map, new_map),
+            (x_path.clone(), old_x, new_x),
+            (y_path.clone(), old_y, new_y),
         ] {
             let Some(old) = old else {
                 continue;
             };
             if old != new {
                 commands.push(Command::SetValue {
-                    target: self.target.clone(),
+                    target: target.clone(),
                     path,
                     old,
                     new,
@@ -472,14 +496,90 @@ pub(crate) fn open(
     refresh_path: Option<FieldPath>,
     forced_map: Option<Key>,
 ) -> Option<CoordPicker> {
+    let purpose = CoordPickPurpose::Record {
+        target,
+        map_path,
+        x_path,
+        y_path,
+        refresh_path,
+    };
+    open_purpose(
+        ui, owner, project, source, thumbs, doc, purpose, x_bounds, y_bounds, forced_map,
+    )
+}
+
+/// Opens the coordinate picker for a quest source call. The picked tile is delivered back
+/// through the app's normal picker result path; the quest document inserts map/x/y text.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_quest(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    doc: DocKey,
+    map_key: Option<Key>,
+    x: i32,
+    y: i32,
+) -> Option<CoordPicker> {
+    let purpose = CoordPickPurpose::Quest {
+        start_map: map_key,
+        start_x: x,
+        start_y: y,
+    };
+    open_purpose(
+        ui,
+        owner,
+        project,
+        source,
+        thumbs,
+        doc,
+        purpose,
+        (0, i64::from(i32::MAX)),
+        (0, i64::from(i32::MAX)),
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_purpose(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    doc: DocKey,
+    purpose: CoordPickPurpose,
+    x_bounds: (i64, i64),
+    y_bounds: (i64, i64),
+    forced_map: Option<Key>,
+) -> Option<CoordPicker> {
     let (map_entries, map_rows) = ref_field::map_picker_rows(project, thumbs);
     if map_entries.is_empty() {
         return None;
     }
-    let stored_map = edit::value_at(project, &target, &map_path)
-        .ok()
-        .as_ref()
-        .and_then(|value| resolve_map_key(project, value));
+    let (stored_map, x, y) = match &purpose {
+        CoordPickPurpose::Record {
+            target,
+            map_path,
+            x_path,
+            y_path,
+            ..
+        } => {
+            let stored_map = edit::value_at(project, target, map_path)
+                .ok()
+                .as_ref()
+                .and_then(|value| resolve_map_key(project, value));
+            let x = int_value(project, target, x_path).unwrap_or(0) as i32;
+            let y = int_value(project, target, y_path).unwrap_or(0) as i32;
+            (stored_map, x, y)
+        }
+        CoordPickPurpose::Quest {
+            start_map,
+            start_x,
+            start_y,
+        } => (start_map.clone(), *start_x, *start_y),
+    };
     let had_forced_map = forced_map.is_some();
     let schema = project.map_schema()?;
     let map_key = forced_map
@@ -492,8 +592,6 @@ pub(crate) fn open(
                 .filter(|key| project.map_documents.contains_key(key.as_str()))
         })?;
     let map = project.map_documents.get(&map_key)?;
-    let x = int_value(project, &target, &x_path).unwrap_or(0) as i32;
-    let y = int_value(project, &target, &y_path).unwrap_or(0) as i32;
     let in_map = x >= 0 && y >= 0 && x <= map_width(map, schema) && y <= map_height(map, schema);
     let centre_current = (!had_forced_map && stored_map.is_some()) || (had_forced_map && in_map);
     let (center, highlight) = if centre_current {
@@ -620,11 +718,7 @@ pub(crate) fn open(
     Some(CoordPicker {
         form: form_id,
         doc,
-        target,
-        map_path,
-        x_path,
-        y_path,
-        refresh_path,
+        purpose,
         x_bounds,
         y_bounds,
         map_key,
@@ -863,14 +957,22 @@ impl App {
         if !picker.tile_allowed(map, schema, tile) {
             return;
         }
+        let doc = picker.doc.clone();
+        if matches!(picker.purpose, CoordPickPurpose::Quest { .. }) {
+            crate::quest_doc::finish_coord_picker(self, ui, &doc, &picker.map_key, tile);
+            return;
+        }
+        let refresh_path = match &picker.purpose {
+            CoordPickPurpose::Record { refresh_path, .. } => refresh_path.clone(),
+            CoordPickPurpose::Quest { .. } => None,
+        };
         let Some(command) = picker.pick_command(&open.project, tile) else {
             return;
         };
-        let doc = picker.doc.clone();
         match self.execute_command(ui, &doc, command, false) {
             Ok(()) => {
                 self.refresh_fields_for_doc(ui, &doc);
-                if let Some(grid_path) = &picker.refresh_path {
+                if let Some(grid_path) = &refresh_path {
                     self.refresh_grid_for_doc(ui, &doc, grid_path);
                 }
                 status::set_message(
@@ -934,20 +1036,16 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let reopened = self::open(
+                let reopened = open_purpose(
                     ui,
                     self.form,
                     &open.project,
                     source,
                     self.ref_ui.service(),
                     old.doc,
-                    old.target,
-                    old.map_path,
-                    old.x_path,
-                    old.y_path,
+                    old.purpose,
                     old.x_bounds,
                     old.y_bounds,
-                    old.refresh_path,
                     Some(key),
                 );
                 self.coord_picker = reopened;
