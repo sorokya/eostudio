@@ -40,7 +40,9 @@ pub struct EntityMember {
     pub index: usize,
     /// Stable tree-node key for the member.
     pub key: String,
-    /// One-line description.
+    /// Short caption shown in the tree row (name and count).
+    pub caption: String,
+    /// Full one-line description shown in the tooltip and used by the filter.
     pub description: String,
     /// Icon table (for the generic table icon).
     pub icon_table: String,
@@ -57,6 +59,9 @@ pub struct EntityRow {
     pub coord: Option<(i32, i32)>,
     /// First record index in the layer (stable key helper).
     pub first_index: usize,
+    /// Short caption shown in the tree row (name and count).
+    pub caption: String,
+    /// Full one-line description shown in the tooltip and used by the filter.
     pub description: String,
     /// Non-empty when several records are stacked on the same tile.
     pub members: Vec<EntityMember>,
@@ -69,17 +74,26 @@ pub struct EntityRow {
 }
 
 impl EntityRow {
-    /// Detail text shown after the caption in the tree: `(x,y) · Layer`.
+    /// Short coordinate text shown after the caption in the tree: `(x,y)`.
     pub fn detail(&self) -> String {
-        let position = match self.coord {
+        match self.coord {
             Some((x, y)) => format!("({x},{y})"),
-            None => "—".to_owned(),
-        };
-        if self.members.is_empty() {
-            format!("{position} · {}", self.layer_label)
-        } else {
-            format!("{position} · {} · {}", self.layer_label, self.members.len())
+            None => "No tile".to_owned(),
         }
+    }
+
+    /// Full details shown as a tooltip: description, layer and tile coordinate.
+    pub fn tooltip(&self) -> String {
+        let position = match self.coord {
+            Some((x, y)) => format!(" at ({x},{y})"),
+            None => String::new(),
+        };
+        let mut text = format!("{}{position}\n{}", self.description, self.layer_label);
+        for member in &self.members {
+            text.push('\n');
+            text.push_str(&member.description);
+        }
+        text
     }
 }
 
@@ -302,8 +316,9 @@ pub fn refresh(
     let mut selected: Option<NodeId> = None;
     for (row, parent_key, members) in visible {
         let image = node_images.get(&parent_key).copied().unwrap_or(0);
-        let node = TreeNode::new(row.description.clone())
+        let node = TreeNode::new(row.caption.clone())
             .detail(row.detail())
+            .hint(row.tooltip())
             .key(parent_key.clone())
             .image(image);
         let node_id = ui[tree].add_root(node);
@@ -316,16 +331,15 @@ pub fn refresh(
         if !row.members.is_empty() {
             for member in members {
                 let member_image = node_images.get(&member.key).copied().unwrap_or(0);
-                let detail = format!(
-                    "{} · {} · #{}",
-                    row.coord
-                        .map(|(x, y)| format!("({x},{y})"))
-                        .unwrap_or_else(|| "—".to_owned()),
-                    row.layer_label,
-                    member.index + 1
-                );
-                let child = TreeNode::new(member.description.clone())
+                let detail = format!("#{}", member.index + 1);
+                let position = row
+                    .coord
+                    .map(|(x, y)| format!(" at ({x},{y})"))
+                    .unwrap_or_default();
+                let hint = format!("{}{position}\n{}", member.description, row.layer_label);
+                let child = TreeNode::new(member.caption.clone())
                     .detail(detail)
+                    .hint(hint)
                     .key(member.key.clone())
                     .image(member_image);
                 if let Some(child_id) = ui[tree].add_child(node_id, child) {
@@ -421,13 +435,15 @@ fn row_matches(row: &EntityRow, query: &str) -> bool {
         .coord
         .map(|(x, y)| format!("({x},{y})"))
         .unwrap_or_default();
-    row.description.to_lowercase().contains(query)
+    row.caption.to_lowercase().contains(query)
+        || row.description.to_lowercase().contains(query)
         || row.layer_label.to_lowercase().contains(query)
         || coords.contains(query)
 }
 
 fn member_matches(_row: &EntityRow, member: &EntityMember, query: &str) -> bool {
-    member.description.to_lowercase().contains(query)
+    member.caption.to_lowercase().contains(query)
+        || member.description.to_lowercase().contains(query)
 }
 
 /// Collects every entity of `map` from all schema entity layers, grouped into
@@ -464,15 +480,22 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     members.push(EntityMember {
                         index: *index,
                         key: format!("member:{}:{}", layer.key, index),
+                        caption: describe_entity_caption(project, schema, layer, record),
                         description: describe_entity(project, schema, layer, record),
                         icon_table: icon_table_for(layer, record),
                         icon_key: entity_icon_key(project, layer, record),
                     });
                 }
+                let first_caption = members[0].caption.clone();
                 let first_description = members[0].description.clone();
                 let icon_table = members[0].icon_table.clone();
                 let icon_key = members[0].icon_key.clone();
                 let is_stack = entries.len() > 1;
+                let caption = if is_stack {
+                    format!("{first_caption} +{} more", entries.len() - 1)
+                } else {
+                    first_caption
+                };
                 let description = if is_stack {
                     format!("{first_description} +{} more", entries.len() - 1)
                 } else {
@@ -490,6 +513,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     layer_label: layer.label.clone(),
                     coord: Some(coord),
                     first_index: entries[0].0,
+                    caption,
                     description,
                     members,
                     key,
@@ -499,6 +523,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
             }
         } else {
             for (index, coord, record) in indexed {
+                let caption = describe_entity_caption(project, schema, layer, record);
                 let description = describe_entity(project, schema, layer, record);
                 let icon_table = icon_table_for(layer, record);
                 out.push(EntityRow {
@@ -506,6 +531,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     layer_label: layer.label.clone(),
                     coord: Some(coord),
                     first_index: index,
+                    caption,
                     description,
                     members: Vec::new(),
                     key: format!("row:{}:{}", layer.key, index),
@@ -515,6 +541,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
             }
         }
         for (index, record) in without_coord {
+            let caption = describe_entity_caption(project, schema, layer, record);
             let description = describe_entity(project, schema, layer, record);
             let icon_table = icon_table_for(layer, record);
             out.push(EntityRow {
@@ -522,6 +549,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 layer_label: layer.label.clone(),
                 coord: None,
                 first_index: index,
+                caption,
                 description,
                 members: Vec::new(),
                 key: format!("row:{}:{}", layer.key, index),
@@ -531,6 +559,94 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
         }
     }
     out
+}
+
+/// Short tree caption for an entity: name and count only, with details kept
+/// for the tooltip so a narrow Entity List stays scannable.
+pub fn describe_entity_caption(
+    project: &Project,
+    schema: &Schema,
+    layer: &EntityLayerDef,
+    record: &Record,
+) -> String {
+    match layer.role.as_deref() {
+        Some("npc_spawn") => {
+            let name = first_ref_name(project, layer, record);
+            if name == "(none)" {
+                "No NPC".to_owned()
+            } else {
+                format!("{name} ×{}", entity_amount(layer, record).max(1))
+            }
+        }
+        Some("item_spawn") => {
+            let name = first_ref_name(project, layer, record);
+            if name == "(none)" {
+                "Empty item".to_owned()
+            } else {
+                format!("{name} ×{}", entity_amount(layer, record).max(1))
+            }
+        }
+        Some("warp") => {
+            if let Some(triple) = entity_coord_triples(layer, record)
+                .into_iter()
+                .find(|triple| triple.table.as_deref() == Some("maps"))
+            {
+                let destination = match &triple.map {
+                    RefValue::Key(key) => record_display_name(project, "maps", key),
+                    _ => "(none)".to_owned(),
+                };
+                if destination == "(none)" {
+                    "Warp (no destination)".to_owned()
+                } else {
+                    format!("Warp to {destination}")
+                }
+            } else {
+                "Warp".to_owned()
+            }
+        }
+        Some("sign") => {
+            let text = sign_text(record);
+            let title = text.title.trim();
+            let message = text.message.trim();
+            if !title.is_empty() {
+                format!("Sign: {}", ellipsize(title, 28))
+            } else if !message.is_empty() {
+                format!("Sign: {}", ellipsize(message, 28))
+            } else {
+                "Sign (untitled)".to_owned()
+            }
+        }
+        Some("door_key") => match key_value(layer, record) {
+            Some(0) | None => "Door (no key)".to_owned(),
+            Some(key) => format!("Door key {key}"),
+        },
+        _ => {
+            let _ = schema;
+            let name = first_ref_name(project, layer, record);
+            if name != "(none)" {
+                if has_amount_field(layer) {
+                    format!("{name} ×{}", entity_amount(layer, record).max(1))
+                } else {
+                    ellipsize(&name, 32)
+                }
+            } else {
+                ellipsize(&layer.label, 32)
+            }
+        }
+    }
+}
+
+fn ellipsize(text: &str, max_chars: usize) -> String {
+    let max_chars = max_chars.max(1);
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_none() || max_chars == 1 {
+        head
+    } else {
+        let mut out: String = head.chars().take(max_chars - 1).collect();
+        out.push('\u{2026}');
+        out
+    }
 }
 
 /// One-line schema-driven description of an entity record with named refs.
@@ -587,7 +703,7 @@ pub fn describe_entity(
                     RefValue::Key(key) => record_display_name(project, "maps", key),
                     _ => "(none)".to_owned(),
                 };
-                format!("Warp → {destination} ({},{})", triple.x, triple.y)
+                format!("Warp to {destination} ({},{})", triple.x, triple.y)
             } else {
                 "Warp".to_owned()
             }

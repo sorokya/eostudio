@@ -594,7 +594,7 @@ fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
                     records.truncate(1);
                 }
                 if records.is_empty() {
-                    records.push(eostudio_core::map_model::entity_record(schema, key, &[]));
+                    records.push(crate::map_edit::new_entity_record(schema, key));
                 }
                 doc.edit.stamps.insert(
                     key.clone(),

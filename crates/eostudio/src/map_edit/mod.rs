@@ -22,13 +22,34 @@ use eostudio_core::keys::Key;
 use eostudio_core::map_model::entity_record;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
-use eostudio_core::schema::{Field, FieldLookup, FieldType, Schema};
+use eostudio_core::schema::{DefaultValue, Field, FieldLookup, FieldType, Role, Schema};
 
 use crate::app::App;
 use crate::msg::Msg;
 
 use layers::LayerId;
 use tools::{BrushShape, Tool};
+
+/// Builds a fresh stamp record for an entity layer, applying the schema's
+/// amount default (new NPC/item entries start with amount 1, not 0).
+pub(crate) fn new_entity_record(schema: &Schema, layer_key: &str) -> Record {
+    let mut record = entity_record(schema, layer_key, &[]);
+    let Some(layer) = schema.entity_layer(layer_key) else {
+        return record;
+    };
+    for field in &layer.fields {
+        if field.role(&Role::Amount)
+            && !matches!(record.get(&field.name), Some(Value::Int(value)) if *value != 0)
+        {
+            let value = match &field.default {
+                Some(DefaultValue::Int(value)) => *value,
+                _ => 1,
+            };
+            record.insert(field.name.clone(), Value::Int(value));
+        }
+    }
+    record
+}
 
 /// One stamp record list for an entity layer. Non-stack layers always keep a
 /// single record; stack layers keep one or more records (D25/D31).
@@ -132,7 +153,7 @@ impl EditState {
             self.grid_selection.insert(layer.key.clone(), value);
         }
         for layer in &map.entity_layers {
-            let record = entity_record(schema, &layer.key, &[]);
+            let record = new_entity_record(schema, &layer.key);
             self.stamps.insert(
                 layer.key.clone(),
                 StampState {
@@ -187,11 +208,11 @@ impl EditState {
                 .stamps
                 .entry(layer.key.clone())
                 .or_insert_with(|| StampState {
-                    records: vec![entity_record(schema, &layer.key, &[])],
+                    records: vec![new_entity_record(schema, &layer.key)],
                     selected: 0,
                 });
             if entry.records.is_empty() {
-                entry.records.push(entity_record(schema, &layer.key, &[]));
+                entry.records.push(new_entity_record(schema, &layer.key));
                 entry.selected = 0;
             }
             if !layer.stack && entry.records.len() > 1 {
@@ -628,7 +649,7 @@ pub fn handle_edit(
                 && let Some(layer_def) = schema.entity_layer(&layer)
                 && layer_def.stack
             {
-                let record = entity_record(&schema, &layer, &[]);
+                let record = new_entity_record(&schema, &layer);
                 if let Some(stamp) = doc.edit.stamp_mut(&layer) {
                     stamp.records.push(record);
                     stamp.selected = stamp.records.len().saturating_sub(1);
@@ -807,7 +828,7 @@ pub fn handle_edit(
                 && let Some(layer_def) = schema.entity_layer(&layer)
                 && layer_def.stack
             {
-                let mut record = entity_record(&schema, &layer, &[]);
+                let mut record = new_entity_record(&schema, &layer);
                 set_record_value_path(&mut record, &layer_def.fields, &path, Value::Int(value));
                 if let Some(stamp) = doc.edit.stamp_mut(&layer) {
                     stamp.records.push(record);

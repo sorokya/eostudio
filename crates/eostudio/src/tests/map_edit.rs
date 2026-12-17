@@ -2613,6 +2613,36 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             .records
             .clone();
         assert!(before.len() >= 3, "chest has two slots and an alternative");
+        assert_eq!(
+            before.last().and_then(|record| record.get("amount")),
+            Some(&Value::Int(1)),
+            "a new empty candidate starts with amount 1"
+        );
+        {
+            let links: Vec<_> = {
+                let palette = h.app().palette_dock.as_ref().expect("palette dock");
+                palette
+                    .ref_links
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&format!("{}|item", item_layer.key)))
+                    .map(|(_, link)| *link)
+                    .collect()
+            };
+            let item_links: Vec<String> = links
+                .into_iter()
+                .map(|link| h.ui()[link].caption().to_owned())
+                .collect();
+            assert!(
+                item_links
+                    .iter()
+                    .any(|caption| caption == "Choose item\u{2026}"),
+                "an empty chest candidate offers a picker instead of (none): {item_links:?}"
+            );
+            assert!(
+                !item_links.iter().any(|caption| caption == "(none)"),
+                "empty chest candidates never show the (none) item: {item_links:?}"
+            );
+        }
         let first_record = before.first().expect("first chest record").clone();
         let key_field = item_layer
             .fields
@@ -2731,13 +2761,22 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
             "Amount:",
             "Refill time:",
             "periods",
-            "0\u{2013}64008",
         ] {
             assert!(
                 labels.iter().any(|label| label == expected),
                 "chest form shows {expected}: {labels:?}"
             );
         }
+        assert!(
+            !labels
+                .iter()
+                .any(|label| label.contains("64008") || label.contains("16.2M")),
+            "chest form has no range-label clutter: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == "(none)"),
+            "chest form never shows a (none) item label: {labels:?}"
+        );
         assert!(
             labels.iter().any(|label| label.contains("Slot 1")),
             "chest form groups by slot: {labels:?}"
@@ -2750,7 +2789,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         );
         let (_, help_body) = fb2_palette_help(&mut h);
         assert!(
-            help_body.to_lowercase().contains("random") || help_body.contains("Original server"),
+            help_body.to_lowercase().contains("random"),
             "chest help strip explains the refill: {help_body}"
         );
         w2_settle_thumbs(&mut h);
@@ -2861,14 +2900,7 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         );
     }
     let labels = page_label_texts(&mut h);
-    for expected in [
-        "NPC:",
-        "Behaviour:",
-        "Respawn:",
-        "Amount:",
-        "0\u{2013}64008",
-        "0\u{2013}252",
-    ] {
+    for expected in ["NPC:", "Behaviour:", "Respawn:", "Amount:"] {
         assert!(
             labels.iter().any(|label| label == expected),
             "NPC form shows {expected}: {labels:?}"
@@ -2889,11 +2921,8 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
     let (title, body) = fb2_palette_help(&mut h);
     assert_eq!(title, "Respawn", "focused field title in help strip");
     assert!(
-        body.contains("Original server")
-            && body.contains("EOSERV")
-            && body.contains("REOSERV")
-            && body.contains("game client"),
-        "respawn help keeps server differences briefly: {body}"
+        body.contains("Respawn time in seconds") && body.contains("EOSERV"),
+        "respawn help is a plain sentence with the server difference: {body}"
     );
     let behaviour_combo = {
         let palette = h.app().palette_dock.as_ref().expect("palette dock");
@@ -3060,8 +3089,8 @@ fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
         );
     }
     assert!(
-        labels.iter().any(|label| label == "0\u{2013}252"),
-        "warp numeric fields show their range: {labels:?}"
+        !labels.iter().any(|label| label.contains("0\u{2013}252")),
+        "warp numeric fields do not add range clutter: {labels:?}"
     );
     w2_settle_thumbs(&mut h);
     let _ = h.render();
