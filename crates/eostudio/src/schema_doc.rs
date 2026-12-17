@@ -43,28 +43,10 @@ pub(crate) const TAB_GROUPS: usize = 1;
 pub(crate) const TAB_ENUMS: usize = 2;
 pub(crate) const TAB_LAYOUTS: usize = 3;
 pub(crate) const TAB_SAMPLE: usize = 4;
-pub(crate) const TAB_CAPTIONS: [&str; 5] = ["Fields", "Groups", "Enums", "Layouts", "Sample"];
-
-#[allow(dead_code)]
-pub(crate) const DETAIL_HELP: usize = 0;
-#[allow(dead_code)]
-pub(crate) const DETAIL_UNIT: usize = 1;
-#[allow(dead_code)]
-pub(crate) const DETAIL_SHORT_LABEL: usize = 2;
-#[allow(dead_code)]
-pub(crate) const DETAIL_COLUMNS: usize = 3;
-#[allow(dead_code)]
-pub(crate) const DETAIL_APPLIES: usize = 4;
-#[allow(dead_code)]
-pub(crate) const DETAIL_TAB: usize = 5;
-#[allow(dead_code)]
-pub(crate) const DETAIL_ORDER: usize = 6;
-#[allow(dead_code)]
-pub(crate) const DETAIL_LABELS_FIELD: usize = 7;
-#[allow(dead_code)]
-pub(crate) const DETAIL_DEFAULT: usize = 8;
-pub(crate) const DETAIL_KEYS: [SchemaDetailKey; 9] = [
-    SchemaDetailKey::Help,
+pub(crate) const TAB_CAPTIONS: [&str; 5] =
+    ["Fields", "Groups", "Enums", "File Layouts", "Sample Record"];
+pub(crate) const DETAIL_HELP_LABEL: &str = "Help:";
+pub(crate) const DETAIL_EDIT_KEYS: [SchemaDetailKey; 8] = [
     SchemaDetailKey::Unit,
     SchemaDetailKey::ShortLabel,
     SchemaDetailKey::Columns,
@@ -74,8 +56,7 @@ pub(crate) const DETAIL_KEYS: [SchemaDetailKey; 9] = [
     SchemaDetailKey::Labels,
     SchemaDetailKey::Default,
 ];
-pub(crate) const DETAIL_LABELS: [&str; 9] = [
-    "Help:",
+pub(crate) const DETAIL_EDIT_LABELS: [&str; 8] = [
     "Unit:",
     "Short label:",
     "Columns:",
@@ -85,6 +66,8 @@ pub(crate) const DETAIL_LABELS: [&str; 9] = [
     "Labels:",
     "Default:",
 ];
+#[allow(dead_code)] // used by tests to address the Default detail edit
+pub(crate) const DETAIL_EDIT_DEFAULT: usize = 7;
 
 pub(crate) const FIELD_COL_NAME: usize = 0;
 pub(crate) const FIELD_COL_TYPE: usize = 1;
@@ -188,7 +171,9 @@ pub struct SchemaDoc {
     pub selected_field: Option<SchemaFieldPath>,
     pub detail_title: Handle<Label>,
     pub detail_labels: [Handle<Label>; 9],
-    pub detail_edits: [Handle<Edit<Msg>>; 9],
+    pub detail_help: Handle<bevel::Memo<Msg>>,
+    pub detail_edits: [Handle<Edit<Msg>>; 8],
+    pub description_label: Handle<Label>,
     pub description_edit: Handle<Edit<Msg>>,
     pub cases_label: Handle<Label>,
     pub cases_grid: Handle<Grid<Msg>>,
@@ -208,7 +193,9 @@ pub struct SchemaDoc {
     pub remove_group_btn: Handle<Button<Msg>>,
 
     // Enums tab.
+    pub enum_pick_label: Handle<Label>,
     pub enum_combo: Handle<ComboBox<Msg>>,
+    pub enum_name_label: Handle<Label>,
     pub enum_name_edit: Handle<Edit<Msg>>,
     pub enum_name_text: String,
     pub add_enum_btn: Handle<Button<Msg>>,
@@ -221,12 +208,15 @@ pub struct SchemaDoc {
     pub enum_values: Vec<(String, i64)>,
     pub flag_names: Vec<String>,
     pub selected_enum_value: Option<String>,
+    pub new_value_label_label: Handle<Label>,
     pub new_value_label_edit: Handle<Edit<Msg>>,
+    pub new_value_id_label: Handle<Label>,
     pub new_value_id_edit: Handle<Edit<Msg>>,
     pub new_value_label: String,
     pub new_value_id: String,
     pub add_value_btn: Handle<Button<Msg>>,
     pub remove_value_btn: Handle<Button<Msg>>,
+    pub flag_label: Handle<Label>,
     pub flag_edit: Handle<Edit<Msg>>,
     pub new_flag: String,
     pub add_flag_btn: Handle<Button<Msg>>,
@@ -234,7 +224,9 @@ pub struct SchemaDoc {
     pub attrs_label: Handle<Label>,
     pub attrs_grid: Handle<Grid<Msg>>,
     pub attr_names: Vec<String>,
+    pub attr_name_label: Handle<Label>,
     pub attr_edit: Handle<Edit<Msg>>,
+    pub attr_value_label: Handle<Label>,
     pub attr_value_edit: Handle<Edit<Msg>>,
     pub new_attr_name: String,
     pub new_attr_value: String,
@@ -253,6 +245,7 @@ pub struct SchemaDoc {
     pub layout_down_btn: Handle<Button<Msg>>,
     pub layout_insert_btn: Handle<Button<Msg>>,
     pub layout_remove_btn: Handle<Button<Msg>>,
+    pub layout_magic_label: Handle<Label>,
     pub layout_header_magic_edit: Handle<Edit<Msg>>,
     pub layout_header_add_btn: Handle<Button<Msg>>,
     pub layout_header_remove_btn: Handle<Button<Msg>>,
@@ -264,6 +257,7 @@ pub struct SchemaDoc {
     pub sample_thumb_indices: HashMap<ThumbKey, usize>,
     pub sample_record_rows: Vec<SampleRecordRow>,
     pub sample_record: Option<Key>,
+    pub sample_layout_label: Handle<Label>,
     pub sample_layout_combo: Handle<ComboBox<Msg>>,
     pub sample_layout: usize,
     pub sample_hex: Handle<bevel::Canvas<Msg>>,
