@@ -1222,10 +1222,15 @@ fn field_help(field: &Field) -> String {
 }
 
 /// Field help with the encoding limit appended for the widget tooltip:
-/// `Range 0–64008` for integers, `Max length 24` for strings.
-fn field_help_with_encoding(help: &str, field: &Field) -> String {
+/// `Range 0–64008` for integers, `Max length 24` for strings. Integer bounds
+/// come from the record's resolved presentation (per-case bounds override the
+/// base field).
+fn field_help_with_encoding(help: &str, field: &Field, bounds: Option<(i64, i64)>) -> String {
     let limit = match &field.ty {
-        FieldType::Int { min, max } => Some(format!("Range {min}\u{2013}{max}")),
+        FieldType::Int { min, max } => {
+            let (min, max) = bounds.unwrap_or((*min, *max));
+            Some(format!("Range {min}\u{2013}{max}"))
+        }
         FieldType::String { max_length } => Some(format!("Max length {max_length}")),
         _ => None,
     };
@@ -1255,15 +1260,29 @@ pub(crate) fn compact_range_bound(value: i64) -> String {
     format!("{trimmed}{suffix}")
 }
 
-fn field_range_label(field: &Field) -> Option<String> {
+fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Option<String> {
     match &field.ty {
-        FieldType::Int { min, max } => Some(format!(
-            "{}\u{2013}{}",
-            compact_range_bound(*min),
-            compact_range_bound(*max)
-        )),
+        FieldType::Int { min, max } => {
+            let (min, max) = bounds.unwrap_or((*min, *max));
+            Some(format!(
+                "{}\u{2013}{}",
+                compact_range_bound(min),
+                compact_range_bound(max)
+            ))
+        }
         FieldType::String { max_length } => Some(format!("max {max_length}")),
         _ => None,
+    }
+}
+
+fn field_range_hint(field: &Field, bounds: Option<(i64, i64)>) -> String {
+    match &field.ty {
+        FieldType::Int { min, max } => {
+            let (min, max) = bounds.unwrap_or((*min, *max));
+            format!("Range {min}\u{2013}{max}")
+        }
+        FieldType::String { max_length } => format!("Max length {max_length}"),
+        _ => String::new(),
     }
 }
 
@@ -1279,15 +1298,21 @@ fn field_storage_capacity(schema: Option<&Schema>, path: &FieldPath, field: &Fie
 }
 
 /// Plain-word warning shown when an integer value fits the encoding but lies
-/// outside the game range declared by the schema.
-fn out_of_range_warning(field: &Field, value: Option<&Value>) -> Option<String> {
+/// outside the game range declared by the schema (or the matching case's
+/// narrower range).
+fn out_of_range_warning(
+    field: &Field,
+    value: Option<&Value>,
+    bounds: Option<(i64, i64)>,
+) -> Option<String> {
     let Some(Value::Int(number)) = value else {
         return None;
     };
     let FieldType::Int { min, max } = &field.ty else {
         return None;
     };
-    if *number >= *min && *number <= *max {
+    let (min, max) = bounds.unwrap_or((*min, *max));
+    if *number >= min && *number <= max {
         return None;
     }
     Some(format!(
@@ -1950,7 +1975,7 @@ fn build_scalar_cell_with_path(
         format!("{full_label}:")
     };
     let raw_help = presentation_help(field, &initial_presentation);
-    let help = field_help_with_encoding(&raw_help, field);
+    let help = field_help_with_encoding(&raw_help, field, initial_presentation.int_bounds());
     let unit_text = presentation_unit(field, &initial_presentation);
     let value = record.get(&field.name);
     let number = match value {
@@ -2233,14 +2258,10 @@ fn build_scalar_cell_with_path(
         _ => false,
     };
     let range = show_range
-        .then(|| field_range_label(field))
+        .then(|| field_range_label(field, initial_presentation.int_bounds()))
         .flatten()
         .map(|text| {
-            let hint = match &field.ty {
-                FieldType::Int { min, max } => format!("Range {min}\u{2013}{max}"),
-                FieldType::String { max_length } => format!("Max length {max_length}"),
-                _ => String::new(),
-            };
+            let hint = field_range_hint(field, initial_presentation.int_bounds());
             ui.add(
                 group,
                 Label::new(text)
@@ -5212,7 +5233,7 @@ pub fn refresh_help_for_focus(
                 {
                     focused = Some((
                         field_label(field),
-                        field_help_with_encoding(&field_help(field), field),
+                        field_help_with_encoding(&field_help(field), field, None),
                     ));
                 }
                 break;
@@ -5843,7 +5864,7 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
         let applies = field.applies_to(&record);
         let presentation = field.presentation_for(&record);
         let raw_help = presentation_help(field, &presentation);
-        let help = field_help_with_encoding(&raw_help, field);
+        let help = field_help_with_encoding(&raw_help, field, presentation.int_bounds());
         let label = presentation_label(field, &presentation);
 
         let (ref_table, ref_int_id) = match &presentation.reference {
@@ -5877,8 +5898,14 @@ fn refresh_dynamic_presentation(ui: &mut Ui<Msg>, editor: &mut RecordEditor, pro
             cell.picker.is_some() && active_is_numeric && (!gfx_is_doll || has_paperdoll);
 
         let value = edit::value_at(project, &editor.target, &cell.path).ok();
-        let warning = out_of_range_warning(field, value.as_ref());
+        let warning = out_of_range_warning(field, value.as_ref(), presentation.int_bounds());
         set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
+        if let Some(range) = cell.range
+            && let Some(text) = field_range_label(field, presentation.int_bounds())
+        {
+            ui[range].set_caption(text);
+            ui[range].set_hint(field_range_hint(field, presentation.int_bounds()));
+        }
         mark_scalar_range_warning(ui, cell, warning.as_deref());
         ui[cell.label].set_caption(format!("{label}:"));
         ui[cell.label].set_hint(help.clone());
@@ -6084,7 +6111,7 @@ fn refresh_master_detail_presentation(
             let applies = has_row && field.applies_to(&condition_record);
             let presentation = field.presentation_for(&condition_record);
             let raw_help = presentation_help(field, &presentation);
-            let help = field_help_with_encoding(&raw_help, field);
+            let help = field_help_with_encoding(&raw_help, field, presentation.int_bounds());
             let full_label = presentation_label(field, &presentation);
             let compact = compact_label_caption(&full_label);
             let (ref_table, ref_int_id) = match &presentation.reference {
@@ -6111,8 +6138,14 @@ fn refresh_master_detail_presentation(
                 Some(FieldBinding::IntSpin { .. }) | Some(FieldBinding::IntEdit { .. })
             );
             let value = edit::value_at(project, &target, &cell.path).ok();
-            let warning = out_of_range_warning(field, value.as_ref());
+            let warning = out_of_range_warning(field, value.as_ref(), presentation.int_bounds());
             set_scalar_variants_hint(ui, &cell.variants, warning.as_deref().unwrap_or(&help));
+            if let Some(range) = cell.range
+                && let Some(text) = field_range_label(field, presentation.int_bounds())
+            {
+                ui[range].set_caption(text);
+                ui[range].set_hint(field_range_hint(field, presentation.int_bounds()));
+            }
             mark_scalar_range_warning(ui, cell, warning.as_deref());
             ui[cell.label].set_caption(compact);
             ui[cell.label].set_hint(help.clone());
@@ -7052,7 +7085,10 @@ pub(crate) fn refresh_grid(
                     error = cell.error;
                 } else {
                     text = format_grid_value(project, &column.ty, false, None, value, schema);
-                    if let Some(message) = out_of_range_warning(field, value) {
+                    let presentation = field.presentation_for(record);
+                    if let Some(message) =
+                        out_of_range_warning(field, value, presentation.int_bounds())
+                    {
                         warning = Some(message);
                         error = true;
                     }

@@ -1,0 +1,3926 @@
+//! Schema editor documents (M5 C2; DESIGN.md §4.8, §6.3, D23, D37).
+//!
+//! Each `schema/<table>.toml` opens as a document with Fields, Groups, Enums,
+//! Layouts and Sample tabs. Every edit is a [`SchemaCommand`] from
+//! `eostudio_core::schema_edit`, kept on this document's undo stack (the
+//! project-wide undo stack from M5 A is not merged in this worktree). Destructive
+//! edits confirm first, type/bounds changes list failing records with links and
+//! refuse, and schema validation errors land in Problems with file and line.
+
+mod ui;
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use bevel::{
+    BorderStyle, Button, ComboBox, Edit, FormId, Grid, Handle, ImageList, Label, LinkLabel,
+    ListView, ModalResult, PageControl, Panel, ScrollBox, TabSheet, Ui,
+};
+use eostudio::table_icons::table_icon;
+use eostudio::thumbs::{ThumbKey, ThumbService};
+use eostudio_core::keys::Key;
+use eostudio_core::project::Project;
+use eostudio_core::record::{Record, RefValue, Value};
+use eostudio_core::schema::{
+    Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue, EnumDef, Field, FieldCase,
+    FieldRef, FieldType, GroupHints, LayoutItem, Role, Schema, SchemaError,
+};
+use eostudio_core::schema_edit::{
+    EnumValueUser, SchemaCommand, SchemaEditError, SchemaFieldPath, SchemaValueFailure,
+};
+use eostudio_core::validate::{Location, Problem, Severity};
+
+use crate::app::App;
+use crate::documents::{DocKey, document_title};
+use crate::editor::record as record_editor;
+use crate::msg::{Msg, SchemaDetailKey, SchemaMsg};
+use crate::shell::status;
+
+pub(crate) const TAB_FIELDS: usize = 0;
+pub(crate) const TAB_GROUPS: usize = 1;
+pub(crate) const TAB_ENUMS: usize = 2;
+pub(crate) const TAB_LAYOUTS: usize = 3;
+pub(crate) const TAB_SAMPLE: usize = 4;
+pub(crate) const TAB_CAPTIONS: [&str; 5] = ["Fields", "Groups", "Enums", "Layouts", "Sample"];
+
+#[allow(dead_code)]
+pub(crate) const DETAIL_HELP: usize = 0;
+#[allow(dead_code)]
+pub(crate) const DETAIL_UNIT: usize = 1;
+#[allow(dead_code)]
+pub(crate) const DETAIL_SHORT_LABEL: usize = 2;
+#[allow(dead_code)]
+pub(crate) const DETAIL_COLUMNS: usize = 3;
+#[allow(dead_code)]
+pub(crate) const DETAIL_APPLIES: usize = 4;
+pub(crate) const DETAIL_KEYS: [SchemaDetailKey; 5] = [
+    SchemaDetailKey::Help,
+    SchemaDetailKey::Unit,
+    SchemaDetailKey::ShortLabel,
+    SchemaDetailKey::Columns,
+    SchemaDetailKey::Applies,
+];
+pub(crate) const DETAIL_LABELS: [&str; 5] =
+    ["Help:", "Unit:", "Short label:", "Columns:", "Applies:"];
+
+pub(crate) const FIELD_COL_NAME: usize = 0;
+pub(crate) const FIELD_COL_TYPE: usize = 1;
+pub(crate) const FIELD_COL_BOUNDS: usize = 2;
+pub(crate) const FIELD_COL_DEFAULT: usize = 3;
+pub(crate) const FIELD_COL_LABEL: usize = 4;
+pub(crate) const FIELD_COL_GROUP: usize = 5;
+pub(crate) const FIELD_COL_ROLES: usize = 6;
+pub(crate) const FIELD_COL_REF: usize = 7;
+pub(crate) const FIELD_COL_TOOLTIP: usize = 8;
+pub(crate) const FIELD_COL_WIDGET: usize = 9;
+
+pub(crate) const CASE_COL_WHEN: usize = 0;
+pub(crate) const CASE_COL_LABEL: usize = 1;
+pub(crate) const CASE_COL_HELP: usize = 2;
+pub(crate) const CASE_COL_UNIT: usize = 3;
+pub(crate) const CASE_COL_REF: usize = 4;
+pub(crate) const CASE_COL_WIDGET: usize = 5;
+pub(crate) const CASE_COL_LABELS: usize = 6;
+pub(crate) const CASE_COL_ROLES: usize = 7;
+pub(crate) const CASE_COL_MIN: usize = 8;
+pub(crate) const CASE_COL_MAX: usize = 9;
+
+pub(crate) const GROUP_COL_NAME: usize = 0;
+pub(crate) const GROUP_COL_HELP: usize = 1;
+pub(crate) const GROUP_COL_APPLIES: usize = 2;
+pub(crate) const GROUP_COL_DETAIL_LABEL: usize = 3;
+pub(crate) const GROUP_COL_DETAIL_HELP: usize = 4;
+
+#[allow(dead_code)]
+pub(crate) const LAYOUT_COL_ITEM: usize = 0;
+pub(crate) const LAYOUT_COL_ENCODING: usize = 1;
+#[allow(dead_code)]
+pub(crate) const LAYOUT_COL_LENGTH: usize = 2;
+#[allow(dead_code)]
+pub(crate) const LAYOUT_COL_RESERVED: usize = 3;
+
+/// One flattened field row of the Fields grid (nested struct/list fields use
+/// dotted paths and are indented).
+#[derive(Debug, Clone)]
+pub(crate) struct FieldRowMeta {
+    pub path: SchemaFieldPath,
+    pub parent: Vec<String>,
+    pub index: usize,
+    pub depth: usize,
+}
+
+/// One flattened layout item row (nested array/struct items included).
+#[derive(Debug, Clone)]
+pub(crate) struct LayoutRowMeta {
+    pub path: Vec<usize>,
+    pub parent: Vec<usize>,
+    pub index: usize,
+    pub depth: usize,
+    pub field: Option<String>,
+    pub length: Option<String>,
+    pub encoding: String,
+    pub length_count: String,
+    pub reserved: bool,
+}
+
+/// One record choice in the Sample tab's icon+name picker.
+#[derive(Debug, Clone)]
+pub(crate) struct SampleRecordRow {
+    pub key: Key,
+    pub name: String,
+    pub thumb: Option<ThumbKey>,
+    pub icon: usize,
+}
+
+/// Per-document schema history. Kept per document until M5 A's project undo
+/// stack lands on the branch.
+#[derive(Debug, Default)]
+pub struct SchemaUndo {
+    entries: Vec<SchemaUndoEntry>,
+    cursor: usize,
+}
+
+#[derive(Debug)]
+pub(crate) struct SchemaUndoEntry {
+    pub command: SchemaCommand,
+    pub label: &'static str,
+    #[allow(dead_code)]
+    pub backup_path: Option<String>,
+}
+
+impl SchemaUndo {
+    pub fn can_undo(&self) -> bool {
+        self.cursor > 0
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.cursor < self.entries.len()
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        command: SchemaCommand,
+        label: &'static str,
+        backup: Option<String>,
+    ) {
+        self.entries.truncate(self.cursor);
+        self.entries.push(SchemaUndoEntry {
+            command,
+            label,
+            backup_path: backup,
+        });
+        self.cursor = self.entries.len();
+    }
+
+    pub(crate) fn undo_target(&self) -> Option<&SchemaUndoEntry> {
+        self.cursor
+            .checked_sub(1)
+            .and_then(|index| self.entries.get(index))
+    }
+
+    pub(crate) fn redo_target(&self) -> Option<&SchemaUndoEntry> {
+        self.entries.get(self.cursor)
+    }
+
+    pub(crate) fn finish_undo(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub(crate) fn finish_redo(&mut self) {
+        if self.cursor < self.entries.len() {
+            self.cursor += 1;
+        }
+    }
+}
+
+/// A command waiting for the user's answer in a modal confirmation dialog.
+#[derive(Debug)]
+pub(crate) struct PendingEdit {
+    pub command: SchemaCommand,
+    pub label: &'static str,
+}
+
+/// State and widgets of one `schema/<table>.toml` document.
+pub struct SchemaDoc {
+    pub table: String,
+    pub doc: DocKey,
+    pub root: Handle<Panel>,
+    pub pages: Handle<PageControl<Msg>>,
+    #[allow(dead_code)]
+    pub sheets: [Handle<TabSheet>; 5],
+    #[allow(dead_code)]
+    pub scrolls: [Handle<ScrollBox>; 5],
+    pub width: i32,
+    pub height: i32,
+    pub active_tab: usize,
+    pub undo: SchemaUndo,
+
+    // Fields tab.
+    pub fields_grid: Handle<Grid<Msg>>,
+    pub field_rows: Vec<FieldRowMeta>,
+    pub selected_field: Option<SchemaFieldPath>,
+    pub detail_title: Handle<Label>,
+    pub detail_labels: [Handle<Label>; 5],
+    pub detail_edits: [Handle<Edit<Msg>>; 5],
+    pub cases_label: Handle<Label>,
+    pub cases_grid: Handle<Grid<Msg>>,
+    pub cases: Vec<FieldCase>,
+    pub selected_case: Option<usize>,
+    pub add_field_btn: Handle<Button<Msg>>,
+    pub remove_field_btn: Handle<Button<Msg>>,
+    pub add_case_btn: Handle<Button<Msg>>,
+    pub remove_case_btn: Handle<Button<Msg>>,
+
+    // Groups tab.
+    pub groups_grid: Handle<Grid<Msg>>,
+    pub group_names: Vec<String>,
+    pub new_group_edit: Handle<Edit<Msg>>,
+    pub new_group: String,
+    pub add_group_btn: Handle<Button<Msg>>,
+    pub remove_group_btn: Handle<Button<Msg>>,
+
+    // Enums tab.
+    pub enum_combo: Handle<ComboBox<Msg>>,
+    pub enum_name_edit: Handle<Edit<Msg>>,
+    pub enum_name_text: String,
+    pub add_enum_btn: Handle<Button<Msg>>,
+    pub rename_enum_btn: Handle<Button<Msg>>,
+    pub remove_enum_btn: Handle<Button<Msg>>,
+    pub enum_names: Vec<String>,
+    pub selected_enum: usize,
+    pub values_label: Handle<Label>,
+    pub values_grid: Handle<Grid<Msg>>,
+    pub enum_values: Vec<(String, i64)>,
+    pub flag_names: Vec<String>,
+    pub selected_enum_value: Option<String>,
+    pub new_value_label_edit: Handle<Edit<Msg>>,
+    pub new_value_id_edit: Handle<Edit<Msg>>,
+    pub new_value_label: String,
+    pub new_value_id: String,
+    pub add_value_btn: Handle<Button<Msg>>,
+    pub remove_value_btn: Handle<Button<Msg>>,
+    pub flag_edit: Handle<Edit<Msg>>,
+    pub new_flag: String,
+    pub add_flag_btn: Handle<Button<Msg>>,
+    pub remove_flag_btn: Handle<Button<Msg>>,
+    pub attrs_label: Handle<Label>,
+    pub attrs_grid: Handle<Grid<Msg>>,
+    pub attr_names: Vec<String>,
+    pub attr_edit: Handle<Edit<Msg>>,
+    pub attr_value_edit: Handle<Edit<Msg>>,
+    pub new_attr_name: String,
+    pub new_attr_value: String,
+    pub add_attr_btn: Handle<Button<Msg>>,
+    pub remove_attr_btn: Handle<Button<Msg>>,
+
+    // Layouts tab.
+    pub layout_combo: Handle<ComboBox<Msg>>,
+    pub layout_names: Vec<String>,
+    pub selected_layout: usize,
+    pub layout_summary: Handle<Label>,
+    pub layout_grid: Handle<Grid<Msg>>,
+    pub layout_rows: Vec<LayoutRowMeta>,
+    pub selected_layout_item: Option<Vec<usize>>,
+    pub layout_up_btn: Handle<Button<Msg>>,
+    pub layout_down_btn: Handle<Button<Msg>>,
+    pub layout_insert_btn: Handle<Button<Msg>>,
+    pub layout_remove_btn: Handle<Button<Msg>>,
+
+    // Sample tab.
+    pub sample_records: Handle<ListView<Msg>>,
+    pub sample_images: ImageList,
+    pub sample_thumb_indices: HashMap<ThumbKey, usize>,
+    pub sample_record_rows: Vec<SampleRecordRow>,
+    pub sample_record: Option<Key>,
+    pub sample_layout_combo: Handle<ComboBox<Msg>>,
+    pub sample_layout: usize,
+    pub sample_hex: Handle<bevel::Canvas<Msg>>,
+    pub sample_fields_grid: Handle<Grid<Msg>>,
+    pub sample_field_ranges: Vec<eostudio_core::schema_edit::FieldByteRange>,
+    pub sample_encoding: Option<eostudio_core::schema_edit::SampleEncoding>,
+    pub sample_error: Handle<Label>,
+    pub sample_info: Handle<Label>,
+    pub sample_highlight: Option<Range<usize>>,
+    pub sample_hex_width: i32,
+    pub sample_hex_height: i32,
+
+    // Errors, dialogs and shared state.
+    pub schema_errors: Vec<SchemaError>,
+    pub error_fields: Vec<String>,
+    pub error_layouts: Vec<(String, Vec<usize>)>,
+    pub error_groups: Vec<String>,
+    pub dialog_form: Option<FormId>,
+    pub pending: Option<PendingEdit>,
+}
+
+impl std::fmt::Debug for SchemaDoc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SchemaDoc")
+            .field("table", &self.table)
+            .field("doc", &self.doc)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SchemaDoc {
+    pub(crate) fn highlight_range(&self) -> Option<Range<usize>> {
+        self.sample_encoding.as_ref().and_then(|sample| {
+            if let Some(path) = &self.selected_layout_item {
+                return item_range(sample, path);
+            }
+            if let Some(field) = &self.selected_field {
+                let field_path = field.to_string();
+                return sample
+                    .fields
+                    .iter()
+                    .find(|range| range.path == field_path)
+                    .map(|range| range.range.clone());
+            }
+            None
+        })
+    }
+
+    pub(crate) fn selected_enum_def<'a>(&self, schema: &'a Schema) -> Option<&'a EnumDef> {
+        self.enum_names
+            .get(self.selected_enum)
+            .and_then(|name| schema.enum_def(name))
+    }
+
+    pub(crate) fn selected_layout_name(&self) -> Option<&str> {
+        self.layout_names
+            .get(self.selected_layout)
+            .map(String::as_str)
+    }
+
+    pub(crate) fn sample_layout_name(&self) -> Option<&str> {
+        self.layout_names
+            .get(self.sample_layout)
+            .map(String::as_str)
+    }
+}
+
+fn item_range(
+    sample: &eostudio_core::schema_edit::SampleEncoding,
+    path: &[usize],
+) -> Option<Range<usize>> {
+    sample
+        .items
+        .iter()
+        .find(|item| item.path == path)
+        .or_else(|| sample.items.iter().find(|item| item.path.starts_with(path)))
+        .map(|item| item.range.clone())
+}
+
+// ---------------------------------------------------------------------------
+// Model traversal and formatting helpers
+// ---------------------------------------------------------------------------
+
+pub(crate) fn flatten_fields(
+    fields: &[Field],
+    prefix: &[String],
+    depth: usize,
+    out: &mut Vec<FieldRowMeta>,
+) {
+    for (index, field) in fields.iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(field.name.clone());
+        out.push(FieldRowMeta {
+            path: SchemaFieldPath(path.clone()),
+            parent: prefix.to_vec(),
+            index,
+            depth,
+        });
+        match &field.ty {
+            FieldType::Struct(fields) => flatten_fields(fields, &path, depth + 1, out),
+            FieldType::List { item, .. } => {
+                if let FieldType::Struct(fields) = item.as_ref() {
+                    flatten_fields(fields, &path, depth + 1, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn locate_field<'a>(fields: &'a [Field], path: &[String]) -> Option<&'a Field> {
+    let (first, rest) = path.split_first()?;
+    let field = fields.iter().find(|field| field.name == *first)?;
+    if rest.is_empty() {
+        return Some(field);
+    }
+    match &field.ty {
+        FieldType::Struct(fields) => locate_field(fields, rest),
+        FieldType::List { item, .. } => match item.as_ref() {
+            FieldType::Struct(fields) => locate_field(fields, rest),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn flatten_layout(
+    items: &[LayoutItem],
+    fields: &[Field],
+    prefix: &[usize],
+    depth: usize,
+    out: &mut Vec<LayoutRowMeta>,
+) {
+    for (index, item) in items.iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(index);
+        let reserved = item
+            .field
+            .as_deref()
+            .is_some_and(|name| field_is_reserved(fields, name));
+        let length_count = match &item.encoding {
+            Encoding::Length { name, .. } => format!("length {name}"),
+            Encoding::String { length } => match length {
+                eostudio_core::schema::StringLength::Prefix(prefix) => {
+                    format!("prefix {}", prefix.name())
+                }
+                eostudio_core::schema::StringLength::Length(name) => format!("length {name}"),
+            },
+            Encoding::FixedString { length, pad } => format!("{length} pad {pad}"),
+            Encoding::Array { count, .. } => match count {
+                eostudio_core::schema::ArrayCount::Fixed(count) => count.to_string(),
+                eostudio_core::schema::ArrayCount::FixedPadded(count) => {
+                    format!("{count} (pad)")
+                }
+                eostudio_core::schema::ArrayCount::Length(name) => format!("count {name}"),
+            },
+            Encoding::Scaled {
+                numerator,
+                denominator,
+                ..
+            } => format!("{numerator}/{denominator}"),
+            _ => String::new(),
+        };
+        out.push(LayoutRowMeta {
+            path: path.clone(),
+            parent: prefix.to_vec(),
+            index,
+            depth,
+            field: item.field.clone(),
+            length: match &item.encoding {
+                Encoding::Length { name, .. } => Some(name.clone()),
+                _ => None,
+            },
+            encoding: item.encoding.name(),
+            length_count,
+            reserved,
+        });
+        match &item.encoding {
+            Encoding::Array { items, .. } | Encoding::Struct { items } => {
+                flatten_layout(items, fields, &path, depth + 1, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn field_is_reserved(fields: &[Field], name: &str) -> bool {
+    let mut segments = name.split('.').peekable();
+    let Some(first) = segments.next() else {
+        return false;
+    };
+    let Some(mut field) = fields.iter().find(|field| field.name == first) else {
+        return false;
+    };
+    for segment in segments {
+        let next = match &field.ty {
+            FieldType::Struct(fields) => fields.iter().find(|f| f.name == segment),
+            FieldType::List { item, .. } => match item.as_ref() {
+                FieldType::Struct(fields) => fields.iter().find(|f| f.name == segment),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        field = next;
+    }
+    field.reserved
+}
+
+pub(crate) fn format_field_type(field: &Field) -> String {
+    match &field.ty {
+        FieldType::Int { .. } => "int".to_owned(),
+        FieldType::String { max_length } => format!("string({max_length})"),
+        FieldType::Bool => "bool".to_owned(),
+        FieldType::Enum { name } => format!("enum:{name}"),
+        FieldType::List { item, .. } => format!("list<{}>", type_short_name(item)),
+        FieldType::Struct(fields) => format!("struct({})", fields.len()),
+    }
+}
+
+fn type_short_name(ty: &FieldType) -> &'static str {
+    match ty {
+        FieldType::Int { .. } => "int",
+        FieldType::String { .. } => "string",
+        FieldType::Bool => "bool",
+        FieldType::Enum { .. } => "enum",
+        FieldType::List { .. } => "list",
+        FieldType::Struct(_) => "struct",
+    }
+}
+
+pub(crate) fn format_field_bounds(field: &Field) -> String {
+    match &field.ty {
+        FieldType::Int { min, max } => format!("{min}..{max}"),
+        FieldType::String { max_length } => format!("len {max_length}"),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn format_default(default: Option<&DefaultValue>) -> String {
+    match default {
+        None => String::new(),
+        Some(DefaultValue::Int(value)) => value.to_string(),
+        Some(DefaultValue::String(value)) => value.clone(),
+        Some(DefaultValue::Enum(value)) => value.clone(),
+        Some(DefaultValue::Bool(value)) => value.to_string(),
+        Some(DefaultValue::List(values)) => format!("[{} items]", values.len()),
+        Some(DefaultValue::Struct(values)) => format!("{{{} fields}}", values.len()),
+    }
+}
+
+pub(crate) fn format_roles(roles: &[Role]) -> String {
+    roles
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(crate) fn format_ref(reference: Option<&FieldRef>) -> String {
+    match reference {
+        None => String::new(),
+        Some(FieldRef::Table(table)) => table.clone(),
+        Some(FieldRef::Polymorphic { by, map }) => {
+            let entries = map
+                .iter()
+                .map(|(key, table)| format!("{key}={table}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{by}:{entries}")
+        }
+    }
+}
+
+pub(crate) fn format_condition(condition: &Condition) -> String {
+    if let Some(flag) = &condition.flag {
+        return format!("{} = flag:{flag}", condition.field);
+    }
+    let values = condition
+        .values
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{} = {values}", condition.field)
+}
+
+pub(crate) fn format_attr_value(value: &EnumAttrValue) -> String {
+    value.to_string()
+}
+
+pub(crate) fn condition_field<'a>(
+    schema: &'a Schema,
+    project: &'a Project,
+    name: &str,
+) -> Option<&'a Field> {
+    if let Some(field) = schema.field(name) {
+        return Some(field);
+    }
+    let owner = schema.attach_to.as_ref()?;
+    project.schema(&owner.table)?.field(name)
+}
+
+pub(crate) fn parse_condition(
+    schema: &Schema,
+    project: &Project,
+    text: &str,
+) -> Result<Option<Condition>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let Some((field_name, rhs)) = trimmed.split_once('=') else {
+        return Err("Condition must be `field = value, …` or `field = flag:name`".to_owned());
+    };
+    let field_name = field_name.trim();
+    if field_name.is_empty() {
+        return Err("Condition needs a field name".to_owned());
+    }
+    let field = condition_field(schema, project, field_name)
+        .ok_or_else(|| format!("Condition field `{field_name}` does not exist in this schema"))?;
+    let rhs = rhs.trim();
+    if let Some(flag) = rhs.strip_prefix("flag:").map(str::trim) {
+        let FieldType::Enum { name } = &field.ty else {
+            return Err(format!(
+                "`{field_name}` is not an enum field for a flag condition"
+            ));
+        };
+        let def = schema
+            .enum_def(name)
+            .or_else(|| {
+                project
+                    .schema(&schema.attach_to.as_ref()?.table)
+                    .and_then(|owner| owner.enum_def(name))
+            })
+            .ok_or_else(|| format!("Unknown enum `{name}`"))?;
+        let labels = def
+            .flag(flag)
+            .ok_or_else(|| format!("Enum `{name}` has no flag `{flag}`"))?;
+        return Ok(Some(Condition {
+            field: field_name.to_owned(),
+            values: labels
+                .iter()
+                .map(|label| ConditionValue::Label(label.clone()))
+                .collect(),
+            flag: Some(flag.to_owned()),
+        }));
+    }
+    if rhs.is_empty() {
+        return Err("Condition needs at least one value".to_owned());
+    }
+    let is_int = matches!(field.ty, FieldType::Int { .. });
+    let mut values = Vec::new();
+    for part in rhs.split(',') {
+        let part = part.trim().trim_matches('"');
+        if part.is_empty() {
+            continue;
+        }
+        if is_int {
+            let number = part
+                .parse::<i64>()
+                .map_err(|_| format!("`{part}` is not a whole number for `{field_name}`"))?;
+            values.push(ConditionValue::Int(number));
+        } else {
+            values.push(ConditionValue::Label(part.to_owned()));
+        }
+    }
+    if values.is_empty() {
+        return Err("Condition needs at least one value".to_owned());
+    }
+    Ok(Some(Condition {
+        field: field_name.to_owned(),
+        values,
+        flag: None,
+    }))
+}
+
+pub(crate) fn parse_roles(text: &str) -> Result<Vec<Role>, String> {
+    let mut roles = Vec::new();
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let role = Role::parse(part).ok_or_else(|| format!("Unknown role `{part}`"))?;
+        roles.push(role);
+    }
+    Ok(roles)
+}
+
+pub(crate) fn parse_ref(text: &str) -> Result<Option<FieldRef>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if let Some((by, rhs)) = trimmed.split_once(':')
+        && !by.trim().is_empty()
+        && rhs.contains('=')
+    {
+        let mut map = indexmap::IndexMap::new();
+        for entry in rhs.split(',') {
+            let Some((key, table)) = entry.split_once('=') else {
+                return Err("Polymorphic ref entries are `Label=table`".to_owned());
+            };
+            let key = key.trim();
+            let table = table.trim();
+            if key.is_empty() || table.is_empty() {
+                return Err("Polymorphic ref entries need both label and table".to_owned());
+            }
+            map.insert(key.to_owned(), table.to_owned());
+        }
+        return Ok(Some(FieldRef::Polymorphic {
+            by: by.trim().to_owned(),
+            map,
+        }));
+    }
+    Ok(Some(FieldRef::Table(trimmed.to_owned())))
+}
+
+pub(crate) fn parse_default(field: &Field, text: &str) -> Result<Option<DefaultValue>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match &field.ty {
+        FieldType::Int { .. } => trimmed
+            .parse::<i64>()
+            .map(|value| Some(DefaultValue::Int(value)))
+            .map_err(|_| format!("`{trimmed}` is not a whole number")),
+        FieldType::String { .. } => {
+            let value = trimmed
+                .strip_prefix('"')
+                .and_then(|text| text.strip_suffix('"'))
+                .unwrap_or(trimmed);
+            Ok(Some(DefaultValue::String(value.to_owned())))
+        }
+        FieldType::Bool => match trimmed.to_ascii_lowercase().as_str() {
+            "true" | "yes" | "1" | "on" => Ok(Some(DefaultValue::Bool(true))),
+            "false" | "no" | "0" | "off" => Ok(Some(DefaultValue::Bool(false))),
+            _ => Err(format!("`{trimmed}` is not true or false")),
+        },
+        FieldType::Enum { .. } => Ok(Some(DefaultValue::Enum(trimmed.to_owned()))),
+        _ => Err("List and struct defaults are not editable here".to_owned()),
+    }
+}
+
+pub(crate) fn parse_check(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "true" | "yes" | "y" | "1" | "on" | "checked"
+    )
+}
+
+pub(crate) fn parse_attr_value(text: &str) -> EnumAttrValue {
+    let trimmed = text.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    {
+        let values = inner
+            .split(',')
+            .map(|part| part.trim().trim_matches('"').to_owned())
+            .filter(|part| !part.is_empty())
+            .collect();
+        return EnumAttrValue::List(values);
+    }
+    if let Ok(number) = trimmed.parse::<i64>() {
+        return EnumAttrValue::Int(number);
+    }
+    EnumAttrValue::String(trimmed.trim_matches('"').to_owned())
+}
+
+pub(crate) fn parse_encoding(current: &Encoding, text: &str) -> Result<Encoding, String> {
+    let trimmed = text.trim();
+    if let Encoding::Length { name, .. } = current
+        && let Some(scalar) = eostudio_core::schema::ScalarEncoding::parse(trimmed)
+    {
+        return Ok(Encoding::Length {
+            name: name.clone(),
+            encoding: scalar,
+        });
+    }
+    let encoding = match trimmed {
+        "char" => Encoding::Char,
+        "short" => Encoding::Short,
+        "three" => Encoding::Three,
+        "int" => Encoding::Int,
+        "byte" => Encoding::Byte,
+        "string(char)" | "string:char" => Encoding::String {
+            length: eostudio_core::schema::StringLength::Prefix(
+                eostudio_core::schema::LengthPrefix::Char,
+            ),
+        },
+        "string(short)" | "string:short" => Encoding::String {
+            length: eostudio_core::schema::StringLength::Prefix(
+                eostudio_core::schema::LengthPrefix::Short,
+            ),
+        },
+        "string" => match current {
+            Encoding::String { .. } => current.clone(),
+            _ => {
+                return Err(
+                    "Use `string(char)` or `string(short)`, or keep the existing string length"
+                        .to_owned(),
+                );
+            }
+        },
+        "array" | "struct" => match current {
+            Encoding::Array { .. } if trimmed == "array" => current.clone(),
+            Encoding::Struct { .. } if trimmed == "struct" => current.clone(),
+            _ => {
+                return Err(format!(
+                    "`{trimmed}` cannot be entered without its nested items"
+                ));
+            }
+        },
+        _ => return Err(format!("Unknown encoding `{trimmed}`")),
+    };
+    Ok(encoding)
+}
+
+pub(crate) fn parse_type_change(
+    schema: &Schema,
+    field: &Field,
+    text: &str,
+) -> Result<FieldType, String> {
+    let trimmed = text.trim();
+    if trimmed == "int" || trimmed.starts_with("int(") || trimmed.starts_with("int:") {
+        let (min, max) = match &field.ty {
+            FieldType::Int { min, max } => (*min, *max),
+            _ => (0, 252),
+        };
+        return Ok(FieldType::Int { min, max });
+    }
+    if trimmed == "string" || trimmed.starts_with("string(") || trimmed.starts_with("string:") {
+        let max_length = match &field.ty {
+            FieldType::String { max_length } => *max_length,
+            _ => 252,
+        };
+        return Ok(FieldType::String { max_length });
+    }
+    if trimmed == "bool" {
+        return Ok(FieldType::Bool);
+    }
+    if let Some(name) = trimmed
+        .strip_prefix("enum:")
+        .or_else(|| trimmed.strip_prefix("enum "))
+    {
+        let name = name.trim();
+        if schema.enum_def(name).is_none() {
+            return Err(format!("Unknown enum `{name}`"));
+        }
+        return Ok(FieldType::Enum {
+            name: name.to_owned(),
+        });
+    }
+    if trimmed == "enum" {
+        if let Some(name) = schema.enums.keys().next() {
+            return Ok(FieldType::Enum { name: name.clone() });
+        }
+        return Err("This schema has no enum definitions".to_owned());
+    }
+    Err(format!(
+        "Type must be `int`, `string`, `bool` or `enum:<Name>` (got `{trimmed}`)"
+    ))
+}
+
+pub(crate) fn split_list(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(|part| part.trim().to_owned())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+pub(crate) fn value_display(value: &Value) -> String {
+    match value {
+        Value::Int(number) => number.to_string(),
+        Value::Str(text) => format!("{text:?}"),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Enum(label) => label.clone(),
+        Value::List(values) => format!("{} item(s)", values.len()),
+        Value::Struct(_) => "{…}".to_owned(),
+        Value::Ref(RefValue::None) => "(none)".to_owned(),
+        Value::Ref(RefValue::Key(key)) => key.to_string(),
+        Value::Ref(RefValue::Dangling(id)) => format!("#{id} (missing)"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public entry points called from App
+// ---------------------------------------------------------------------------
+
+pub(crate) fn build_schema_document(
+    ui: &mut Ui<Msg>,
+    root: Handle<Panel>,
+    doc_key: &DocKey,
+    table: &str,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+) -> SchemaDoc {
+    let mut state = ui::build(ui, root, doc_key, table, project, thumbs);
+    ui::refresh_all(ui, &mut state, project);
+    let (width, height) = (state.width, state.height);
+    ui::layout_schema_doc(ui, &mut state, width, height);
+    state
+}
+
+pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg) {
+    match message {
+        SchemaMsg::Resize { doc, width, height } => {
+            let Some(index) = document_index(app, &doc) else {
+                return;
+            };
+            let root = app.documents[index]
+                .schema_doc
+                .as_ref()
+                .map(|state| state.root);
+            let (width, height) = if width <= 40 || height <= 40 {
+                let rect = root.and_then(|root| ui.widget_rect(root));
+                (
+                    rect.map(|rect| rect.width)
+                        .filter(|width| *width > 40)
+                        .unwrap_or(width.max(900)),
+                    rect.map(|rect| rect.height)
+                        .filter(|height| *height > 40)
+                        .unwrap_or(height.max(600)),
+                )
+            } else {
+                (width, height)
+            };
+            if let Some(state) = app.documents[index].schema_doc.as_mut() {
+                state.width = width;
+                state.height = height;
+                ui::layout_schema_doc(ui, state, width, height);
+            }
+        }
+        SchemaMsg::TabSelected { doc, index } => {
+            let Some(state) = schema_doc_mut(app, &doc) else {
+                return;
+            };
+            state.active_tab = index.min(TAB_CAPTIONS.len() - 1);
+            ui[state.pages].set_active_page(state.active_tab);
+        }
+        SchemaMsg::SelectField { doc, row } => {
+            let Some(state) = schema_doc_mut(app, &doc) else {
+                return;
+            };
+            let path = state.field_rows.get(row).map(|meta| meta.path.clone());
+            state.selected_field = path;
+            state.selected_layout_item = None;
+            state.selected_case = None;
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::FieldDetail { doc, key, text } => {
+            field_detail_edit(app, ui, &doc, key, &text);
+        }
+        SchemaMsg::FieldCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            field_cell_edit(app, ui, &doc, row, col, &text);
+        }
+        SchemaMsg::AddField { doc, name } => {
+            add_field(app, ui, &doc, name);
+        }
+        SchemaMsg::RemoveField { doc } => {
+            request_remove_field(app, ui, &doc);
+        }
+        SchemaMsg::SelectCase { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.selected_case = (row < state.cases.len()).then_some(row);
+            }
+        }
+        SchemaMsg::CaseCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            case_cell_edit(app, ui, &doc, row, col, &text);
+        }
+        SchemaMsg::AddCase { doc } => {
+            add_case(app, ui, &doc);
+        }
+        SchemaMsg::RemoveCase { doc } => {
+            remove_case(app, ui, &doc);
+        }
+        SchemaMsg::GroupCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            group_cell_edit(app, ui, &doc, row, col, &text);
+        }
+        SchemaMsg::NewGroup { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.new_group = text;
+            }
+        }
+        SchemaMsg::AddGroup { doc } => {
+            add_group(app, ui, &doc);
+        }
+        SchemaMsg::RemoveGroup { doc } => {
+            remove_group(app, ui, &doc);
+        }
+        SchemaMsg::SelectEnum { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.selected_enum = row;
+                state.selected_enum_value = None;
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::EnumName { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.enum_name_text = text;
+            }
+        }
+        SchemaMsg::AddEnum { doc } => {
+            add_enum(app, ui, &doc);
+        }
+        SchemaMsg::RenameEnum { doc } => {
+            rename_enum(app, ui, &doc);
+        }
+        SchemaMsg::RemoveEnum { doc } => {
+            request_remove_enum(app, ui, &doc);
+        }
+        SchemaMsg::SelectEnumValue { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.selected_enum_value =
+                    state.enum_values.get(row).map(|(label, _)| label.clone());
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::EnumValueCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            enum_value_cell_edit(app, ui, &doc, row, col, &text);
+        }
+        SchemaMsg::NewValueLabel { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.new_value_label = text;
+            }
+        }
+        SchemaMsg::NewValueId { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.new_value_id = text;
+            }
+        }
+        SchemaMsg::AddEnumValue { doc } => {
+            add_enum_value(app, ui, &doc);
+        }
+        SchemaMsg::RemoveEnumValue { doc } => {
+            request_remove_enum_value(app, ui, &doc);
+        }
+        SchemaMsg::NewFlag { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.new_flag = text;
+            }
+        }
+        SchemaMsg::AddEnumFlag { doc } => {
+            add_enum_flag(app, ui, &doc);
+        }
+        SchemaMsg::RemoveEnumFlag { doc } => {
+            remove_enum_flag(app, ui, &doc);
+        }
+        SchemaMsg::AttrCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            attr_cell_edit(app, ui, &doc, row, col, &text);
+        }
+        SchemaMsg::NewAttrName { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.new_attr_name = text;
+            }
+        }
+        SchemaMsg::NewAttrValue { doc, text } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.new_attr_value = text;
+            }
+        }
+        SchemaMsg::AddEnumAttr { doc } => {
+            add_enum_attr(app, ui, &doc);
+        }
+        SchemaMsg::RemoveEnumAttr { doc } => {
+            remove_enum_attr(app, ui, &doc);
+        }
+        SchemaMsg::SelectLayout { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.selected_layout = row;
+                state.selected_layout_item = None;
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::SelectLayoutItem { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.selected_layout_item =
+                    state.layout_rows.get(row).map(|meta| meta.path.clone());
+                state.selected_field = None;
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::LayoutCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            layout_cell_edit(app, ui, &doc, row, col, &text);
+        }
+        SchemaMsg::LayoutMove { doc, row, delta } => {
+            let row = if row == usize::MAX {
+                schema_doc_mut(app, &doc)
+                    .and_then(|state| ui[state.layout_grid].caret().map(|(row, _)| row))
+                    .unwrap_or(usize::MAX)
+            } else {
+                row
+            };
+            if row != usize::MAX {
+                layout_move(app, ui, &doc, row, delta);
+            }
+        }
+        SchemaMsg::LayoutInsert { doc } => {
+            layout_insert(app, ui, &doc);
+        }
+        SchemaMsg::LayoutRemove { doc } => {
+            layout_remove(app, ui, &doc);
+        }
+        SchemaMsg::SelectSampleRecord { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.sample_record = state
+                    .sample_record_rows
+                    .get(row)
+                    .map(|record| record.key.clone());
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::SelectSampleLayout { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                state.sample_layout = row;
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::SelectSampleField { doc, row } => {
+            if let Some(state) = schema_doc_mut(app, &doc)
+                && let Some(range) = state.sample_field_ranges.get(row)
+            {
+                state.selected_field = Some(SchemaFieldPath::new(&range.path));
+                state.selected_layout_item = None;
+            }
+            refresh_schema_doc(app, ui, &doc);
+        }
+        SchemaMsg::DialogResult { doc, result } => {
+            finish_dialog(app, ui, &doc, result);
+        }
+        SchemaMsg::DialogLink { doc, table, key } => {
+            if let Some(state) = schema_doc_mut(app, &doc) {
+                if let Some(form) = state.dialog_form.take() {
+                    ui.close(form);
+                }
+                state.pending = None;
+            }
+            app.open_record_ref(ui, &table, &key);
+        }
+    }
+}
+
+pub(crate) fn refresh_schema_doc(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
+    let Some(index) = document_index(app, key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let project = open.project.clone();
+    let Some(state) = app.documents[index].schema_doc.as_mut() else {
+        return;
+    };
+    ui::refresh_all(ui, state, &project);
+    ui::layout_schema_doc(ui, state, state.width, state.height);
+}
+
+pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, index: usize, undo: bool) {
+    let Some(key) = app
+        .documents
+        .get(index)
+        .map(|document| document.key.clone())
+    else {
+        return;
+    };
+    let Some(table) = (match &key {
+        DocKey::Schema(table) => Some(table.clone()),
+        _ => None,
+    }) else {
+        return;
+    };
+    let Some(state) = app.documents[index].schema_doc.as_mut() else {
+        return;
+    };
+    let target = if undo {
+        state
+            .undo
+            .undo_target()
+            .map(|entry| (entry.command.clone(), entry.label))
+    } else {
+        state
+            .undo
+            .redo_target()
+            .map(|entry| (entry.command.clone(), entry.label))
+    };
+    let (command, label) = match target {
+        Some((command, label)) => (command, label),
+        None => {
+            status::set_message(
+                ui,
+                app.status,
+                if undo {
+                    "Nothing to undo"
+                } else {
+                    "Nothing to redo"
+                },
+            );
+            return;
+        }
+    };
+    let result = app.edit_project(|project, refs| {
+        if undo {
+            command.revert(project, refs)
+        } else {
+            command.apply(project, refs).map(|_| ())
+        }
+    });
+    let Some(result) = result else {
+        return;
+    };
+    match result {
+        Ok(()) => {
+            if let Some(state) = app.documents[index].schema_doc.as_mut() {
+                if undo {
+                    state.undo.finish_undo();
+                } else {
+                    state.undo.finish_redo();
+                }
+                state.schema_errors.clear();
+                state.error_fields.clear();
+                state.error_layouts.clear();
+                state.error_groups.clear();
+            }
+            clear_schema_problems(app, ui, &table);
+            refresh_schema_doc(app, ui, &key);
+            after_schema_change(app, ui, &table);
+            app.refresh_commands(ui);
+            app.sync_caption(ui);
+            status::set_message(
+                ui,
+                app.status,
+                if undo {
+                    format!("Undid schema edit: {label}")
+                } else {
+                    format!("Redid schema edit: {label}")
+                },
+            );
+        }
+        Err(error) => {
+            status::set_message(ui, app.status, format!("Schema undo failed: {error}"));
+        }
+    }
+}
+
+pub(crate) fn apply_thumb_ready(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    ready: &eostudio::thumbs::ThumbReady,
+) {
+    let Some(image) = app
+        .ref_ui
+        .service
+        .as_ref()
+        .and_then(|service| service.get(&ready.0))
+    else {
+        return;
+    };
+    let key = ready.0.clone();
+    for document in &mut app.documents {
+        let Some(state) = document.schema_doc.as_mut() else {
+            continue;
+        };
+        ui::apply_sample_thumb(ui, state, &key, &image);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Command application
+// ---------------------------------------------------------------------------
+
+fn document_index(app: &App, key: &DocKey) -> Option<usize> {
+    app.documents
+        .iter()
+        .position(|document| &document.key == key)
+}
+
+fn schema_doc_mut<'a>(app: &'a mut App, key: &DocKey) -> Option<&'a mut SchemaDoc> {
+    app.documents
+        .iter_mut()
+        .find(|document| &document.key == key)
+        .and_then(|document| document.schema_doc.as_mut())
+}
+
+/// Applies `command` through the project edit path and records it on `doc`'s
+/// undo stack when it succeeds. Error dialogs/problems are handled here.
+fn run_command(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    table: &str,
+    command: SchemaCommand,
+    label: &'static str,
+    before_apply: impl FnOnce(&mut SchemaDoc),
+) -> bool {
+    let result = app.edit_project(|project, refs| command.apply(project, refs));
+    let Some(result) = result else {
+        return false;
+    };
+    match result {
+        Ok(applied) => {
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                before_apply(state);
+                state.undo.push(command, label, applied.backup_path.clone());
+                state.schema_errors.clear();
+                state.error_fields.clear();
+                state.error_layouts.clear();
+                state.error_groups.clear();
+            }
+            clear_schema_problems(app, ui, table);
+            if let Some(backup) = &applied.backup_path {
+                let message = format!(
+                    "Removed values backed up to .eostudio/backup/{backup} (kept until the next commit)"
+                );
+                app.log_output(ui, message.clone());
+                status::set_message(ui, app.status, message);
+            } else {
+                status::set_message(ui, app.status, format!("Schema edit applied: {label}"));
+            }
+            refresh_schema_doc(app, ui, doc_key);
+            after_schema_change(app, ui, table);
+            app.refresh_commands(ui);
+            app.sync_caption(ui);
+            true
+        }
+        Err(error) => {
+            handle_command_error(app, ui, doc_key, table, error);
+            refresh_schema_doc(app, ui, doc_key);
+            false
+        }
+    }
+}
+
+fn handle_command_error(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    table: &str,
+    error: SchemaEditError,
+) {
+    match error {
+        SchemaEditError::Schema { table, errors } => {
+            let list = errors.errors().to_vec();
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.schema_errors = list.clone();
+                state.error_fields.clear();
+                state.error_layouts.clear();
+                state.error_groups.clear();
+                for error in &list {
+                    record_error_marker(state, error);
+                }
+            }
+            set_schema_problems(app, ui, table.as_str(), &list);
+            let message = format!("Schema error: {errors}");
+            app.log_output(ui, message.clone());
+            status::set_message(ui, app.status, message);
+        }
+        SchemaEditError::ValueFailures {
+            table,
+            failures,
+            message,
+        } => {
+            let text = format!("Change refused: {message}");
+            app.log_output(ui, text.clone());
+            status::set_message(ui, app.status, text);
+            show_failure_dialog(app, ui, doc_key, &table, &failures);
+        }
+        SchemaEditError::EnumValueInUse {
+            enum_name,
+            label,
+            users,
+            message,
+        } => {
+            let text = format!("Cannot remove {enum_name}.{label}: {message}");
+            app.log_output(ui, text.clone());
+            status::set_message(ui, app.status, text);
+            show_users_dialog(
+                app,
+                ui,
+                doc_key,
+                &format!("Cannot remove {enum_name}.{label}"),
+                "This enum value is still in use. Change these references first.",
+                &users,
+                None,
+            );
+        }
+        SchemaEditError::EnumInUse {
+            enum_name,
+            users,
+            message,
+        } => {
+            let text = format!("Cannot remove enum {enum_name}: {message}");
+            app.log_output(ui, text.clone());
+            status::set_message(ui, app.status, text);
+            show_users_dialog(
+                app,
+                ui,
+                doc_key,
+                &format!("Cannot remove enum {enum_name}"),
+                "This enum is still used by the schema or its records.",
+                &users,
+                None,
+            );
+        }
+        other => {
+            let text = format!("Schema edit failed: {other}");
+            app.log_output(ui, text.clone());
+            status::set_message(ui, app.status, text);
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.schema_errors.clear();
+                state.error_fields.clear();
+                state.error_layouts.clear();
+                state.error_groups.clear();
+            }
+            clear_schema_problems(app, ui, table);
+        }
+    }
+}
+
+fn record_error_marker(state: &mut SchemaDoc, error: &SchemaError) {
+    let path = &error.path;
+    if let Some(rest) = path.strip_prefix("fields.") {
+        let field = rest.split(['.', '[']).next().unwrap_or(rest);
+        if !field.is_empty() {
+            state.error_fields.push(field.to_owned());
+        }
+    } else if let Some(rest) = path.strip_prefix("groups.") {
+        let group = rest.split(['.', '[']).next().unwrap_or(rest);
+        if !group.is_empty() {
+            state.error_groups.push(group.to_owned());
+        }
+    } else if let Some(rest) = path.strip_prefix("layouts.") {
+        let mut parts = rest.split('.');
+        let format = parts.next().unwrap_or_default();
+        if let Some(items) = rest.split_once(".items") {
+            let _ = items;
+        }
+        if let Some(index) = rest
+            .split("items[")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .and_then(|number| number.parse::<usize>().ok())
+        {
+            state.error_layouts.push((format.to_owned(), vec![index]));
+        } else {
+            state.error_layouts.push((format.to_owned(), Vec::new()));
+        }
+    }
+}
+
+fn after_schema_change(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
+    let mut affected = vec![table.to_owned()];
+    if let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(table))
+    {
+        if let Some(attachment) = &schema.attach_to {
+            affected.push(attachment.table.clone());
+        }
+        let attached: Vec<String> = app
+            .open
+            .as_ref()
+            .map(|open| {
+                open.project
+                    .schemas
+                    .values()
+                    .filter(|candidate| {
+                        candidate
+                            .attach_to
+                            .as_ref()
+                            .is_some_and(|attachment| attachment.table == table)
+                    })
+                    .map(|candidate| candidate.table.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        affected.extend(attached);
+    }
+    rebuild_record_editors(app, ui, &affected);
+    app.schedule_validation(ui, None, true);
+}
+
+fn rebuild_record_editors(app: &mut App, ui: &mut Ui<Msg>, tables: &[String]) {
+    let targets: Vec<(usize, DocKey, eostudio_core::edit::RecordRef)> = app
+        .documents
+        .iter()
+        .enumerate()
+        .filter_map(|(index, document)| match &document.key {
+            DocKey::Record { table, key } if tables.iter().any(|name| name == table) => Some((
+                index,
+                document.key.clone(),
+                eostudio_core::edit::RecordRef::new(table.clone(), key.clone()),
+            )),
+            _ => None,
+        })
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    for (index, key, target) in targets {
+        let Some((project, refs)) = app
+            .open
+            .as_ref()
+            .map(|open| (open.project.clone(), open.refs.clone()))
+        else {
+            return;
+        };
+        let title = document_title(Some(project.as_ref()), &key);
+        let id = key.panel_id();
+        let old_panel = app.documents[index].panel;
+        ui.remove_panel(old_panel);
+        let root = Panel::new().bevel_outer(bevel::Bevel::None);
+        let (panel, root) =
+            ui.dock_document(app.dock, bevel::DockPanel::new(title.as_str()).id(id), root);
+        let editor = record_editor::build_record_editor(
+            ui,
+            root,
+            &key,
+            &target,
+            &project,
+            &refs,
+            app.ref_ui.service(),
+            app.bitmaps.as_ref(),
+        );
+        let document = &mut app.documents[index];
+        document.panel = panel;
+        document.editor = Some(editor);
+        document.undo = eostudio_core::edit::UndoStack::new();
+        document.save_point = document.undo.save_point();
+        document.save_cursor = 0;
+        document.dirty = false;
+        ui.set_panel_dirty(panel, false);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fields tab edits
+// ---------------------------------------------------------------------------
+
+fn field_detail_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    key: SchemaDetailKey,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(path) = schema_doc_mut(app, doc_key).and_then(|state| state.selected_field.clone())
+    else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let result: Result<Result<SchemaCommand, SchemaEditError>, String> = match key {
+        SchemaDetailKey::Applies => {
+            let Some(schema) = open.project.schema(&table) else {
+                return;
+            };
+            parse_condition(schema, &open.project, text).map(|condition| {
+                SchemaCommand::set_applies(&open.project, &table, path.clone(), condition)
+            })
+        }
+        _ => {
+            let mut patch = eostudio_core::schema_edit::HintPatch::default();
+            let value = if text.trim().is_empty() {
+                None
+            } else {
+                Some(text.to_owned())
+            };
+            match key {
+                SchemaDetailKey::Help => patch.help = Some(value),
+                SchemaDetailKey::Unit => patch.unit = Some(value),
+                SchemaDetailKey::ShortLabel => patch.short_label = Some(value),
+                SchemaDetailKey::Columns => patch.columns = Some(split_list(text)),
+                SchemaDetailKey::Applies => unreachable!(),
+            }
+            Ok(SchemaCommand::set_hints(
+                &open.project,
+                &table,
+                path.clone(),
+                patch,
+            ))
+        }
+    };
+    match result {
+        Ok(Ok(command)) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit field hints",
+                |_| {},
+            );
+        }
+        Ok(Err(error)) => {
+            status::set_message(ui, app.status, format!("Invalid value: {error}"));
+            refresh_schema_doc(app, ui, doc_key);
+        }
+        Err(error) => {
+            status::set_message(ui, app.status, format!("Invalid condition: {error}"));
+            refresh_schema_doc(app, ui, doc_key);
+        }
+    }
+}
+
+fn schema_table(doc_key: &DocKey) -> Option<String> {
+    match doc_key {
+        DocKey::Schema(table) => Some(table.clone()),
+        _ => None,
+    }
+}
+
+fn with_project_command(
+    app: &App,
+    table: &str,
+    build: impl FnOnce(&Project, &str) -> Result<SchemaCommand, SchemaEditError>,
+) -> Result<SchemaCommand, String> {
+    let Some(open) = app.open.as_ref() else {
+        return Err("No project open".to_owned());
+    };
+    build(&open.project, table).map_err(|error| error.to_string())
+}
+
+fn field_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let (path, field) = {
+        let Some(meta) =
+            schema_doc_mut(app, doc_key).and_then(|state| state.field_rows.get(row).cloned())
+        else {
+            return;
+        };
+        let Some(field) = locate_field(&schema.fields, meta.path.segments()) else {
+            return;
+        };
+        (meta.path, field.clone())
+    };
+    let command = match col {
+        FIELD_COL_NAME => {
+            let new_name = text.trim();
+            if new_name.is_empty() {
+                status::set_message(ui, app.status, "Field name cannot be empty");
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+            if new_name == field.name {
+                return;
+            }
+            with_project_command(app, &table, |project, table| {
+                SchemaCommand::rename_field(project, table, path.clone(), new_name)
+            })
+        }
+        FIELD_COL_TYPE => {
+            let Some(open) = app.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.schema(&table) else {
+                return;
+            };
+            match parse_type_change(schema, &field, text) {
+                Ok(new_type) => with_project_command(app, &table, |project, table| {
+                    SchemaCommand::change_type(project, table, path.clone(), new_type.clone(), None)
+                }),
+                Err(error) => {
+                    status::set_message(ui, app.status, format!("Invalid type: {error}"));
+                    refresh_schema_doc(app, ui, doc_key);
+                    return;
+                }
+            }
+        }
+        FIELD_COL_BOUNDS => {
+            let FieldType::Int { min, max } = &field.ty else {
+                status::set_message(ui, app.status, "Only int fields have bounds");
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            };
+            let (new_min, new_max) = match parse_bounds(text) {
+                Some(bounds) => bounds,
+                None => {
+                    status::set_message(
+                        ui,
+                        app.status,
+                        "Bounds must look like `min..max` (for example `0..252`)",
+                    );
+                    refresh_schema_doc(app, ui, doc_key);
+                    return;
+                }
+            };
+            let _ = (min, max);
+            with_project_command(app, &table, |project, table| {
+                SchemaCommand::change_bounds(project, table, path.clone(), new_min, new_max)
+            })
+        }
+        FIELD_COL_DEFAULT => match parse_default(&field, text) {
+            Ok(default) => with_project_command(app, &table, |project, table| {
+                SchemaCommand::change_type(
+                    project,
+                    table,
+                    path.clone(),
+                    field.ty.clone(),
+                    default.clone(),
+                )
+            }),
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid default: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        FIELD_COL_LABEL | FIELD_COL_GROUP | FIELD_COL_WIDGET => {
+            let value = if text.trim().is_empty() {
+                None
+            } else {
+                Some(text.trim().to_owned())
+            };
+            let mut patch = eostudio_core::schema_edit::HintPatch::default();
+            match col {
+                FIELD_COL_LABEL => patch.label = Some(value),
+                FIELD_COL_GROUP => patch.group = Some(value),
+                FIELD_COL_WIDGET => patch.widget = Some(value),
+                _ => {}
+            }
+            with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_hints(project, table, path.clone(), patch.clone())
+            })
+        }
+        FIELD_COL_ROLES => match parse_roles(text) {
+            Ok(roles) => with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_roles(project, table, path.clone(), roles.clone())
+            }),
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid roles: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        FIELD_COL_REF => match parse_ref(text) {
+            Ok(reference) => with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_ref(project, table, path.clone(), reference.clone())
+            }),
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid reference: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        FIELD_COL_TOOLTIP => {
+            let flag = parse_check(text);
+            let patch = eostudio_core::schema_edit::HintPatch {
+                tooltip: Some(flag),
+                ..Default::default()
+            };
+            with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_hints(project, table, path.clone(), patch.clone())
+            })
+        }
+        _ => return,
+    };
+    let label = match col {
+        FIELD_COL_NAME => "rename field",
+        FIELD_COL_TYPE => "change field type",
+        FIELD_COL_BOUNDS => "change field bounds",
+        FIELD_COL_DEFAULT => "change field default",
+        FIELD_COL_LABEL => "edit field label",
+        FIELD_COL_GROUP => "edit field group",
+        FIELD_COL_ROLES => "edit field roles",
+        FIELD_COL_REF => "edit field reference",
+        FIELD_COL_TOOLTIP => "edit field tooltip",
+        FIELD_COL_WIDGET => "edit field widget",
+        _ => "edit field",
+    };
+    match command {
+        Ok(command) => {
+            let renamed = if col == FIELD_COL_NAME {
+                let new_name = text.trim().to_owned();
+                Some(new_name)
+            } else {
+                None
+            };
+            run_command(app, ui, doc_key, &table, command, label, move |state| {
+                if let Some(new_name) = renamed
+                    && let Some(path) = state.selected_field.as_mut()
+                    && let Some(last) = path.0.last_mut()
+                {
+                    *last = new_name;
+                }
+            });
+        }
+        Err(error) => {
+            status::set_message(ui, app.status, error);
+            refresh_schema_doc(app, ui, doc_key);
+        }
+    }
+}
+
+fn parse_bounds(text: &str) -> Option<(i64, i64)> {
+    let trimmed = text.trim();
+    let (min, max) = if let Some((min, max)) = trimmed.split_once("..=") {
+        (min, max)
+    } else if let Some((min, max)) = trimmed.split_once("..") {
+        (min, max)
+    } else if let Some((min, max)) = trimmed.split_once('-') {
+        if trimmed.starts_with('-') {
+            return None;
+        }
+        (min, max)
+    } else {
+        return None;
+    };
+    Some((min.trim().parse().ok()?, max.trim().parse().ok()?))
+}
+
+fn add_field(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, name: Option<String>) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let selected_parent = {
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        state.selected_field.as_ref().and_then(|path| {
+            let meta = state.field_rows.iter().find(|meta| &meta.path == path)?;
+            Some((meta.parent.clone(), meta.index + 1))
+        })
+    };
+    let (parent, position) = match selected_parent {
+        Some((parent, position)) => {
+            let len = if parent.is_empty() {
+                schema.fields.len()
+            } else {
+                locate_field_list(&schema.fields, &parent)
+                    .map(Vec::len)
+                    .unwrap_or(0)
+            };
+            (parent, position.min(len))
+        }
+        None => (Vec::new(), schema.fields.len()),
+    };
+    let base_name = name
+        .unwrap_or_else(|| "new_field".to_owned())
+        .trim()
+        .to_owned();
+    if base_name.is_empty() {
+        status::set_message(ui, app.status, "Field name cannot be empty");
+        return;
+    }
+    let scope_fields = locate_field_list(&schema.fields, &parent)
+        .cloned()
+        .unwrap_or_default();
+    let mut candidate = base_name.clone();
+    let mut suffix = 2;
+    while scope_fields.iter().any(|field| field.name == candidate) {
+        candidate = format!("{base_name}_{suffix}");
+        suffix += 1;
+    }
+    let field = Field {
+        name: candidate.clone(),
+        ty: FieldType::Int { min: 0, max: 252 },
+        reserved: false,
+        roles: Vec::new(),
+        reference: None,
+        element_reference: None,
+        hints: eostudio_core::schema::EditorHints {
+            label: Some(record_editor::humanize_name(&candidate)),
+            ..Default::default()
+        },
+        default: None,
+        span: None,
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::add_field(
+            project,
+            table,
+            parent.clone(),
+            position,
+            field.clone(),
+            None,
+        )
+    });
+    let new_path = SchemaFieldPath::new(&candidate);
+    let parent_for_path = parent.clone();
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "add field",
+                move |state| {
+                    let mut path = parent_for_path.clone();
+                    path.push(candidate.clone());
+                    state.selected_field = Some(SchemaFieldPath::new(path.join(".")));
+                    state.selected_layout_item = None;
+                    state.selected_case = None;
+                },
+            );
+            let _ = new_path;
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn locate_field_list<'a>(fields: &'a [Field], parent: &[String]) -> Option<&'a Vec<Field>> {
+    let owner = locate_field(fields, parent)?;
+    match &owner.ty {
+        FieldType::Struct(fields) => Some(fields),
+        FieldType::List { item, .. } => match item.as_ref() {
+            FieldType::Struct(fields) => Some(fields),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn request_remove_field(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(project) = app.open.as_ref().map(|open| open.project.clone()) else {
+        return;
+    };
+    let Some(schema) = project.schema(&table).cloned() else {
+        return;
+    };
+    let Some(path) = schema_doc_mut(app, doc_key).and_then(|state| state.selected_field.clone())
+    else {
+        status::set_message(ui, app.status, "Select a field to remove");
+        return;
+    };
+    if locate_field(&schema.fields, path.segments()).is_none() {
+        return;
+    }
+    let count = count_records_with_field(&project, &table, path.segments());
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let command = match SchemaCommand::remove_field(&open.project, &table, path.clone()) {
+        Ok(command) => command,
+        Err(error) => {
+            status::set_message(ui, app.status, format!("Cannot remove field: {error}"));
+            return;
+        }
+    };
+    let detail = if count == 0 {
+        "No records currently store a value for this field. A backup entry is still kept in .eostudio/backup/ until the next commit.".to_owned()
+    } else if count == 1 {
+        "1 record would lose a stored value. A backup of the removed values is kept in .eostudio/backup/ until the next commit.".to_owned()
+    } else {
+        format!(
+            "{count} records would lose a stored value. A backup of the removed values is kept in .eostudio/backup/ until the next commit."
+        )
+    };
+    show_info_dialog(
+        app,
+        ui,
+        doc_key,
+        &format!("Remove field `{path}`"),
+        &format!("Remove `{path}` from `schema/{table}.toml`?"),
+        &detail,
+        Vec::new(),
+        Some("Remove"),
+        Some(PendingEdit {
+            command,
+            label: "remove field",
+        }),
+    );
+}
+
+fn count_records_with_field(project: &Project, table: &str, path: &[String]) -> usize {
+    let mut count = 0;
+    if let Some(records) = project.tables.get(table) {
+        for record in records.values() {
+            if record_has_path(record, path) {
+                count += 1;
+            }
+        }
+    }
+    if let Some(by_owner) = project.attached.get(table) {
+        for records in by_owner.values() {
+            for record in records {
+                if record_has_path(record, path) {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
+fn record_has_path(record: &Record, path: &[String]) -> bool {
+    let Some((first, rest)) = path.split_first() else {
+        return false;
+    };
+    let Some(value) = record.get(first) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    match value {
+        Value::Struct(record) => record_has_path(record, rest),
+        Value::List(values) => values.iter().any(|value| match value {
+            Value::Struct(record) => record_has_path(record, rest),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cases edits
+// ---------------------------------------------------------------------------
+
+fn case_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let Some((path, mut cases)) = ({
+        let Some(path) =
+            schema_doc_mut(app, doc_key).and_then(|state| state.selected_field.clone())
+        else {
+            return;
+        };
+        let Some(field) = locate_field(&schema.fields, path.segments()) else {
+            return;
+        };
+        Some((path, field.hints.cases.clone()))
+    }) else {
+        return;
+    };
+    let Some(case) = cases.get_mut(row) else {
+        return;
+    };
+    let optional_text = |text: &str| {
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text.to_owned())
+        }
+    };
+    match col {
+        CASE_COL_WHEN => {
+            let Some(open) = app.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.schema(&table) else {
+                return;
+            };
+            match parse_condition(schema, &open.project, text) {
+                Ok(Some(when)) => case.when = when,
+                Ok(None) => {
+                    status::set_message(ui, app.status, "A case needs a `when` condition");
+                    refresh_schema_doc(app, ui, doc_key);
+                    return;
+                }
+                Err(error) => {
+                    status::set_message(ui, app.status, format!("Invalid condition: {error}"));
+                    refresh_schema_doc(app, ui, doc_key);
+                    return;
+                }
+            }
+        }
+        CASE_COL_LABEL => case.label = optional_text(text),
+        CASE_COL_HELP => case.help = optional_text(text),
+        CASE_COL_UNIT => case.unit = optional_text(text),
+        CASE_COL_REF => match parse_ref(text) {
+            Ok(reference) => case.reference = reference,
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid reference: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        CASE_COL_WIDGET => case.widget = optional_text(text),
+        CASE_COL_LABELS => case.labels = split_list(text),
+        CASE_COL_ROLES => match parse_roles(text) {
+            Ok(roles) => {
+                case.roles = if text.trim().is_empty() {
+                    None
+                } else {
+                    Some(roles)
+                };
+            }
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid roles: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        CASE_COL_MIN => match parse_optional_i64(text) {
+            Ok(value) => case.min = value,
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid min: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        CASE_COL_MAX => match parse_optional_i64(text) {
+            Ok(value) => case.max = value,
+            Err(error) => {
+                status::set_message(ui, app.status, format!("Invalid max: {error}"));
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        _ => return,
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_cases(project, table, path.clone(), cases.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(app, ui, doc_key, &table, command, "edit case", |_| {});
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn parse_optional_i64(text: &str) -> Result<Option<i64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<i64>()
+        .map(Some)
+        .map_err(|_| format!("`{trimmed}` is not a whole number"))
+}
+
+fn add_case(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let Some(path) = schema_doc_mut(app, doc_key).and_then(|state| state.selected_field.clone())
+    else {
+        status::set_message(ui, app.status, "Select a field first");
+        return;
+    };
+    let Some(field) = locate_field(&schema.fields, path.segments()).cloned() else {
+        return;
+    };
+    let when = default_case_condition(&schema, &field);
+    let Some(when) = when else {
+        status::set_message(
+            ui,
+            app.status,
+            "No enum or int field is available for a case condition",
+        );
+        return;
+    };
+    let mut cases = field.hints.cases.clone();
+    cases.push(FieldCase {
+        when,
+        label: None,
+        help: None,
+        unit: None,
+        reference: None,
+        widget: None,
+        labels: Vec::new(),
+        roles: None,
+        min: None,
+        max: None,
+        span: None,
+    });
+    let new_index = cases.len() - 1;
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_cases(project, table, path.clone(), cases.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "add case",
+                move |state| {
+                    state.selected_case = Some(new_index);
+                },
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn default_case_condition(schema: &Schema, field: &Field) -> Option<Condition> {
+    let mut candidates: Vec<&Field> = schema
+        .fields
+        .iter()
+        .filter(|candidate| candidate.name != field.name)
+        .collect();
+    if let Some(candidate) = candidates
+        .iter()
+        .find(|candidate| matches!(candidate.ty, FieldType::Enum { .. }))
+        && let FieldType::Enum { name } = &candidate.ty
+        && let Some(def) = schema.enum_def(name)
+        && let Some((label, _)) = def.values.first()
+    {
+        return Some(Condition {
+            field: candidate.name.clone(),
+            values: vec![ConditionValue::Label(label.clone())],
+            flag: None,
+        });
+    }
+    candidates.sort_by_key(|candidate| !matches!(candidate.ty, FieldType::Int { .. }));
+    let candidate = candidates.into_iter().next()?;
+    let FieldType::Int { min, .. } = &candidate.ty else {
+        return None;
+    };
+    Some(Condition {
+        field: candidate.name.clone(),
+        values: vec![ConditionValue::Int(*min)],
+        flag: None,
+    })
+}
+
+fn remove_case(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let Some((path, mut cases, selected)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(path) = state.selected_field.clone() else {
+            return;
+        };
+        let Some(selected) = state.selected_case else {
+            return;
+        };
+        let Some(field) = locate_field(&schema.fields, path.segments()) else {
+            return;
+        };
+        Some((path, field.hints.cases.clone(), selected))
+    }) else {
+        return;
+    };
+    if selected >= cases.len() {
+        return;
+    }
+    cases.remove(selected);
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_cases(project, table, path.clone(), cases.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "remove case",
+                move |state| {
+                    state.selected_case = None;
+                },
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Groups edits
+// ---------------------------------------------------------------------------
+
+fn group_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let Some((name, hints)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(name) = state.group_names.get(row).cloned() else {
+            return;
+        };
+        let hints = schema.group(&name).cloned().unwrap_or_default();
+        Some((name, hints))
+    }) else {
+        return;
+    };
+    if col == GROUP_COL_NAME {
+        let new = text.trim();
+        if new.is_empty() || new == name {
+            refresh_schema_doc(app, ui, doc_key);
+            return;
+        }
+        let command = with_project_command(app, &table, |project, table| {
+            SchemaCommand::rename_group(project, table, &name, new)
+        });
+        match command {
+            Ok(command) => {
+                run_command(app, ui, doc_key, &table, command, "rename group", |_| {});
+            }
+            Err(error) => status::set_message(ui, app.status, error),
+        }
+        return;
+    }
+    let mut updated = hints;
+    let optional = |text: &str| {
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text.to_owned())
+        }
+    };
+    match col {
+        GROUP_COL_HELP => updated.help = optional(text),
+        GROUP_COL_APPLIES => {
+            let Some(open) = app.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.schema(&table) else {
+                return;
+            };
+            match parse_condition(schema, &open.project, text) {
+                Ok(condition) => updated.applies = condition,
+                Err(error) => {
+                    status::set_message(ui, app.status, format!("Invalid condition: {error}"));
+                    refresh_schema_doc(app, ui, doc_key);
+                    return;
+                }
+            }
+        }
+        GROUP_COL_DETAIL_LABEL => updated.detail_label = optional(text),
+        GROUP_COL_DETAIL_HELP => updated.detail_help = optional(text),
+        _ => return,
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_group(project, table, &name, Some(updated.clone()))
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit group hints",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn add_group(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let name = schema_doc_mut(app, doc_key)
+        .map(|state| state.new_group.trim().to_owned())
+        .unwrap_or_default();
+    if name.is_empty() {
+        status::set_message(ui, app.status, "Enter a group name first");
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_group(
+            project,
+            table,
+            &name,
+            Some(GroupHints {
+                help: Some(String::new()),
+                ..Default::default()
+            }),
+        )
+    });
+    match command {
+        Ok(command) => {
+            let selected = name.clone();
+            run_command(app, ui, doc_key, &table, command, "add group", |_| {
+                let _ = selected;
+            });
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.new_group.clear();
+                ui[state.new_group_edit].set_text("");
+            }
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn remove_group(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let name = {
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let row = ui[state.groups_grid]
+            .caret()
+            .map(|(row, _)| row)
+            .or_else(|| (!state.group_names.is_empty()).then_some(0));
+        let Some(row) = row else {
+            return;
+        };
+        let Some(name) = state.group_names.get(row).cloned() else {
+            return;
+        };
+        name
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_group(project, table, &name, None)
+    });
+    match command {
+        Ok(command) => {
+            run_command(app, ui, doc_key, &table, command, "remove group", |_| {});
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Enums edits
+// ---------------------------------------------------------------------------
+
+fn add_enum(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let name = schema_doc_mut(app, doc_key)
+        .map(|state| state.enum_name_text.trim().to_owned())
+        .unwrap_or_default();
+    if name.is_empty() {
+        status::set_message(ui, app.status, "Enter an enum name first");
+        return;
+    }
+    let mut values = indexmap::IndexMap::new();
+    values.insert("Default".to_owned(), 0);
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::add_enum(project, table, &name, values.clone())
+    });
+    match command {
+        Ok(command) => {
+            let added = name.clone();
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "add enum",
+                move |state| {
+                    if let Some(index) = state.enum_names.iter().position(|name| name == &added) {
+                        state.selected_enum = index;
+                    } else {
+                        state.selected_enum = state.enum_names.len();
+                    }
+                    state.selected_enum_value = Some("Default".to_owned());
+                },
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn rename_enum(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((old, new)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        let old = state.enum_names.get(state.selected_enum)?.clone();
+        Some((old, state.enum_name_text.trim().to_owned()))
+    }) else {
+        return;
+    };
+    if new.is_empty() || new == old {
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::rename_enum(project, table, &old, &new)
+    });
+    match command {
+        Ok(command) => {
+            run_command(app, ui, doc_key, &table, command, "rename enum", |_| {});
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn request_remove_enum(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(name) = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.enum_names.get(state.selected_enum).cloned())
+    else {
+        return;
+    };
+    let users: Vec<EnumValueUser> = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .map(|schema| {
+            collect_fields_with_enum(&schema.fields, &name)
+                .into_iter()
+                .map(|field| EnumValueUser {
+                    table: table.clone(),
+                    record: None,
+                    field,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !users.is_empty() {
+        let message = users
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        app.log_output(ui, format!("Cannot remove enum {name}: {message}"));
+        show_users_dialog(
+            app,
+            ui,
+            doc_key,
+            &format!("Cannot remove enum {name}"),
+            "This enum is still used by schema fields. Change those fields first.",
+            &users,
+            None,
+        );
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::remove_enum(project, table, &name)
+    });
+    match command {
+        Ok(command) => show_info_dialog(
+            app,
+            ui,
+            doc_key,
+            &format!("Remove enum `{name}`"),
+            &format!("Remove enum `{name}`?"),
+            "No schema field or record uses this enum.",
+            Vec::new(),
+            Some("Remove"),
+            Some(PendingEdit {
+                command,
+                label: "remove enum",
+            }),
+        ),
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn enum_value_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let Some((enum_name, label, value, flags)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(enum_name) = state.enum_names.get(state.selected_enum).cloned() else {
+            return;
+        };
+        let Some((label, value)) = state.enum_values.get(row).cloned() else {
+            return;
+        };
+        let flags = schema
+            .enum_def(&enum_name)
+            .map(|def| def.flags.clone())
+            .unwrap_or_default();
+        Some((enum_name, label, value, flags))
+    }) else {
+        return;
+    };
+    if col == 0 {
+        let new = text.trim();
+        if new.is_empty() || new == label {
+            refresh_schema_doc(app, ui, doc_key);
+            return;
+        }
+        let command = with_project_command(app, &table, |project, table| {
+            SchemaCommand::rename_enum_value(project, table, &enum_name, &label, new)
+        });
+        match command {
+            Ok(command) => {
+                run_command(
+                    app,
+                    ui,
+                    doc_key,
+                    &table,
+                    command,
+                    "rename enum value",
+                    |_| {},
+                );
+            }
+            Err(error) => status::set_message(ui, app.status, error),
+        }
+    } else if col == 1 {
+        match text.trim().parse::<i64>() {
+            Ok(new_value) => {
+                let command = with_project_command(app, &table, |project, table| {
+                    SchemaCommand::set_enum_value(project, table, &enum_name, &label, new_value)
+                });
+                match command {
+                    Ok(command) => {
+                        run_command(app, ui, doc_key, &table, command, "edit enum value", |_| {});
+                    }
+                    Err(error) => status::set_message(ui, app.status, error),
+                }
+            }
+            Err(_) => {
+                status::set_message(ui, app.status, "Enum value must be a whole number");
+                refresh_schema_doc(app, ui, doc_key);
+            }
+        }
+    } else if let Some(flag_name) = flags.keys().nth(col - 2) {
+        let checked = parse_check(text);
+        let mut labels = flags.get(flag_name).cloned().unwrap_or_default();
+        if checked {
+            if !labels.iter().any(|member| member == &label) {
+                labels.push(label.clone());
+            }
+        } else {
+            labels.retain(|member| member != &label);
+        }
+        let command = with_project_command(app, &table, |project, table| {
+            SchemaCommand::set_enum_flag(
+                project,
+                table,
+                &enum_name,
+                flag_name,
+                if labels.is_empty() {
+                    None
+                } else {
+                    Some(labels.clone())
+                },
+            )
+        });
+        match command {
+            Ok(command) => {
+                run_command(
+                    app,
+                    ui,
+                    doc_key,
+                    &table,
+                    command,
+                    "toggle enum flag",
+                    |_| {},
+                );
+            }
+            Err(error) => status::set_message(ui, app.status, error),
+        }
+    }
+    let _ = value;
+}
+
+fn add_enum_value(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, label, value_text)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(enum_name) = state.enum_names.get(state.selected_enum).cloned() else {
+            return;
+        };
+        Some((
+            enum_name,
+            state.new_value_label.trim().to_owned(),
+            state.new_value_id.trim().to_owned(),
+        ))
+    }) else {
+        return;
+    };
+    if label.is_empty() {
+        status::set_message(ui, app.status, "Enter a value name first");
+        return;
+    }
+    let value = if value_text.is_empty() {
+        app.open
+            .as_ref()
+            .and_then(|open| open.project.schema(&table))
+            .and_then(|schema| schema.enum_def(&enum_name))
+            .map(|def| def.values.values().max().copied().unwrap_or(-1) + 1)
+            .unwrap_or(0)
+    } else {
+        match value_text.parse::<i64>() {
+            Ok(value) => value,
+            Err(_) => {
+                status::set_message(ui, app.status, "Enum id must be a whole number");
+                return;
+            }
+        }
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::add_enum_value(project, table, &enum_name, &label, value)
+    });
+    match command {
+        Ok(command) => {
+            run_command(app, ui, doc_key, &table, command, "add enum value", |_| {});
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.new_value_label.clear();
+                state.new_value_id.clear();
+                ui[state.new_value_label_edit].set_text("");
+                ui[state.new_value_id_edit].set_text("");
+            }
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn request_remove_enum_value(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, label)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(enum_name) = state.enum_names.get(state.selected_enum).cloned() else {
+            return;
+        };
+        let Some(label) = state.selected_enum_value.clone() else {
+            status::set_message(ui, app.status, "Select an enum value to remove");
+            return;
+        };
+        Some((enum_name, label))
+    }) else {
+        return;
+    };
+    let users = app
+        .open
+        .as_ref()
+        .map(|open| {
+            open.project
+                .schema(&table)
+                .map(|schema| scan_enum_value_users(&open.project, schema, &enum_name, &label))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    if !users.is_empty() {
+        let message = users
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        app.log_output(ui, format!("Cannot remove {enum_name}.{label}: {message}"));
+        show_users_dialog(
+            app,
+            ui,
+            doc_key,
+            &format!("Cannot remove {enum_name}.{label}"),
+            "This enum value is still in use. Change these references first.",
+            &users,
+            None,
+        );
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::remove_enum_value(project, table, &enum_name, &label)
+    });
+    match command {
+        Ok(command) => show_info_dialog(
+            app,
+            ui,
+            doc_key,
+            &format!("Remove {enum_name}.{label}"),
+            &format!("Remove enum value `{label}` from `{enum_name}`?"),
+            "No record or schema rule uses this value. Flags and attributes for it are removed too.",
+            Vec::new(),
+            Some("Remove"),
+            Some(PendingEdit {
+                command,
+                label: "remove enum value",
+            }),
+        ),
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn add_enum_flag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, flag)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        Some((
+            state.enum_names.get(state.selected_enum)?.clone(),
+            state.new_flag.trim().to_owned(),
+        ))
+    }) else {
+        return;
+    };
+    if flag.is_empty() {
+        status::set_message(ui, app.status, "Enter a flag name first");
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_enum_flag(project, table, &enum_name, &flag, Some(Vec::new()))
+    });
+    match command {
+        Ok(command) => {
+            run_command(app, ui, doc_key, &table, command, "add enum flag", |_| {});
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.new_flag.clear();
+                ui[state.flag_edit].set_text("");
+            }
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn remove_enum_flag(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, flag)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        Some((
+            state.enum_names.get(state.selected_enum)?.clone(),
+            state.new_flag.trim().to_owned(),
+        ))
+    }) else {
+        return;
+    };
+    if flag.is_empty() {
+        status::set_message(ui, app.status, "Type a flag name to remove");
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_enum_flag(project, table, &enum_name, &flag, None)
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "remove enum flag",
+                |_| {},
+            );
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.new_flag.clear();
+                ui[state.flag_edit].set_text("");
+            }
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn attr_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    if col == 0 {
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, label, attr)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        Some((
+            state.enum_names.get(state.selected_enum)?.clone(),
+            state.selected_enum_value.clone()?,
+            state.attr_names.get(row)?.clone(),
+        ))
+    }) else {
+        return;
+    };
+    let value = parse_attr_value(text);
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_enum_attr(
+            project,
+            table,
+            &enum_name,
+            &label,
+            &attr,
+            Some(value.clone()),
+        )
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit enum attribute",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn add_enum_attr(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, label, attr, value)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        Some((
+            state.enum_names.get(state.selected_enum)?.clone(),
+            state.selected_enum_value.clone()?,
+            state.new_attr_name.trim().to_owned(),
+            state.new_attr_value.clone(),
+        ))
+    }) else {
+        return;
+    };
+    if attr.is_empty() {
+        status::set_message(ui, app.status, "Enter an attribute name first");
+        return;
+    }
+    let value = if value.trim().is_empty() {
+        EnumAttrValue::String(String::new())
+    } else {
+        parse_attr_value(&value)
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_enum_attr(
+            project,
+            table,
+            &enum_name,
+            &label,
+            &attr,
+            Some(value.clone()),
+        )
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "add enum attribute",
+                |_| {},
+            );
+            if let Some(state) = schema_doc_mut(app, doc_key) {
+                state.new_attr_name.clear();
+                state.new_attr_value.clear();
+            }
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn remove_enum_attr(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((enum_name, label, attr)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(row) = ui[state.attrs_grid].caret().map(|(row, _)| row) else {
+            return;
+        };
+        let Some(enum_name) = state.enum_names.get(state.selected_enum).cloned() else {
+            return;
+        };
+        let Some(label) = state.selected_enum_value.clone() else {
+            return;
+        };
+        let Some(attr) = state.attr_names.get(row).cloned() else {
+            return;
+        };
+        Some((enum_name, label, attr))
+    }) else {
+        return;
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_enum_attr(project, table, &enum_name, &label, &attr, None)
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "remove enum attribute",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Layouts edits
+// ---------------------------------------------------------------------------
+
+fn layout_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let (format, path, current) = {
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        let Some(format) = state.selected_layout_name().map(str::to_owned) else {
+            return;
+        };
+        let Some(meta) = state.layout_rows.get(row) else {
+            return;
+        };
+        let Some(item) = layout_item_at(
+            schema
+                .layout(&format)
+                .map(|layout| layout.items.as_slice())
+                .unwrap_or(&[]),
+            &meta.path,
+        ) else {
+            return;
+        };
+        (format, meta.path.clone(), item.encoding.clone())
+    };
+    if col != LAYOUT_COL_ENCODING {
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let encoding = match parse_encoding(&current, text) {
+        Ok(encoding) => encoding,
+        Err(error) => {
+            status::set_message(ui, app.status, format!("Invalid encoding: {error}"));
+            refresh_schema_doc(app, ui, doc_key);
+            return;
+        }
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::change_layout_encoding(
+            project,
+            table,
+            &format,
+            path.clone(),
+            encoding.clone(),
+        )
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "change layout encoding",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_item_at<'a>(items: &'a [LayoutItem], path: &[usize]) -> Option<&'a LayoutItem> {
+    let (first, rest) = path.split_first()?;
+    let item = items.get(*first)?;
+    if rest.is_empty() {
+        return Some(item);
+    }
+    match &item.encoding {
+        Encoding::Array { items, .. } | Encoding::Struct { items } => layout_item_at(items, rest),
+        _ => None,
+    }
+}
+
+fn layout_move(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, row: usize, delta: i32) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((format, meta)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        let format = state.selected_layout_name()?.to_owned();
+        let meta = state.layout_rows.get(row)?.clone();
+        Some((format, meta))
+    }) else {
+        return;
+    };
+    let to_i = meta.index as i32 + delta;
+    if to_i < 0 {
+        return;
+    }
+    let to = to_i as usize;
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::move_layout_item(
+            project,
+            table,
+            &format,
+            meta.parent.clone(),
+            meta.index,
+            to,
+        )
+    });
+    match command {
+        Ok(command) => {
+            let mut new_path = meta.path.clone();
+            if let Some(last) = new_path.last_mut() {
+                *last = to;
+            }
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "move layout item",
+                move |state| {
+                    state.selected_layout_item = Some(new_path.clone());
+                    state.selected_field = None;
+                },
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_insert(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .cloned()
+    else {
+        return;
+    };
+    let prepared = (|| -> Option<(String, Vec<usize>, usize, LayoutItem)> {
+        let state = app
+            .documents
+            .iter()
+            .find(|document| &document.key == doc_key)?
+            .schema_doc
+            .as_ref()?;
+        let format = state.selected_layout_name()?.to_owned();
+        let layout = schema.layout(&format)?;
+        let (parent, index) = match &state.selected_layout_item {
+            Some(path) if !path.is_empty() => {
+                let parent = path[..path.len() - 1].to_vec();
+                let last = *path.last().unwrap_or(&0);
+                (parent, last)
+            }
+            _ => (Vec::new(), layout.items.len()),
+        };
+        let scope = if parent.is_empty() {
+            layout.items.as_slice()
+        } else {
+            layout_items_at(&layout.items, &parent)?.as_slice()
+        };
+        let used: Vec<&str> = scope
+            .iter()
+            .filter_map(|item| item.field.as_deref())
+            .collect();
+        let field = schema
+            .fields
+            .iter()
+            .find(|field| {
+                !used.contains(&field.name.as_str()) && default_encoding_for_field(field).is_some()
+            })
+            .or_else(|| {
+                schema
+                    .fields
+                    .iter()
+                    .find(|field| default_encoding_for_field(field).is_some())
+            })?;
+        let encoding = default_encoding_for_field(field)?;
+        Some((
+            format,
+            parent,
+            index,
+            LayoutItem {
+                field: Some(field.name.clone()),
+                encoding,
+                span: None,
+            },
+        ))
+    })();
+    let Some((format, parent, index, item)) = prepared else {
+        status::set_message(ui, app.status, "No unbound field is available to insert");
+        return;
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::insert_layout_item(
+            project,
+            table,
+            &format,
+            parent.clone(),
+            index,
+            item.clone(),
+        )
+    });
+    match command {
+        Ok(command) => {
+            let mut path = parent.clone();
+            path.push(index);
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "insert layout item",
+                move |state| {
+                    state.selected_layout_item = Some(path.clone());
+                    state.selected_field = None;
+                },
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_items_at<'a>(items: &'a [LayoutItem], path: &[usize]) -> Option<&'a Vec<LayoutItem>> {
+    if path.is_empty() {
+        return None;
+    }
+    let (last, rest) = path.split_last().unwrap();
+    let owner = layout_item_at(items, rest)?;
+    let _ = last;
+    match &owner.encoding {
+        Encoding::Array { items, .. } | Encoding::Struct { items } => Some(items),
+        _ => None,
+    }
+}
+
+fn default_encoding_for_field(field: &Field) -> Option<Encoding> {
+    fn scalar_for(max: i64, enum_max: i64) -> Encoding {
+        let max = max.max(enum_max);
+        if max <= eostudio_core::schema::EO_CHAR_MAX {
+            Encoding::Char
+        } else if max <= eostudio_core::schema::EO_SHORT_MAX {
+            Encoding::Short
+        } else if max <= eostudio_core::schema::EO_THREE_MAX {
+            Encoding::Three
+        } else {
+            Encoding::Int
+        }
+    }
+    match &field.ty {
+        FieldType::Int { max, .. } => Some(scalar_for(*max, 0)),
+        FieldType::Bool => Some(Encoding::Byte),
+        FieldType::Enum { .. } => Some(Encoding::Char),
+        FieldType::String { max_length } => Some(Encoding::String {
+            length: eostudio_core::schema::StringLength::Prefix(if *max_length <= 252 {
+                eostudio_core::schema::LengthPrefix::Char
+            } else {
+                eostudio_core::schema::LengthPrefix::Short
+            }),
+        }),
+        FieldType::List { .. } | FieldType::Struct(_) => None,
+    }
+}
+
+fn layout_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((format, path)) = schema_doc_mut(app, doc_key).and_then(|state| {
+        Some((
+            state.selected_layout_name()?.to_owned(),
+            state.selected_layout_item.clone()?,
+        ))
+    }) else {
+        return;
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::remove_layout_item(project, table, &format, path.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "remove layout item",
+                |state| {
+                    state.selected_layout_item = None;
+                },
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Schema errors in Problems
+// ---------------------------------------------------------------------------
+
+fn clear_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
+    let prefix = format!("schema/{table}.toml");
+    app.problem_state.all.retain(|problem| {
+        !(problem.code == "schema-error"
+            && matches!(&problem.location, Location::File { path } if path.starts_with(&prefix)))
+    });
+    if let Some(open) = app.open.as_mut() {
+        open.problems = app.problem_state.all.clone();
+    }
+    app.refresh_problems_ui(ui);
+}
+
+fn set_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str, errors: &[SchemaError]) {
+    clear_schema_problems(app, ui, table);
+    for error in errors {
+        let location = match (error.line, error.column) {
+            (Some(line), Some(column)) => format!("{}:{line}:{column}", error.file),
+            (Some(line), None) => format!("{}:{line}", error.file),
+            _ => error.file.clone(),
+        };
+        let message = if error.path.is_empty() {
+            error.kind.to_string()
+        } else {
+            format!("{} (at {})", error.kind, error.path)
+        };
+        app.problem_state.all.push(Problem {
+            severity: Severity::Error,
+            code: "schema-error",
+            location: Location::File { path: location },
+            message,
+        });
+    }
+    if let Some(open) = app.open.as_mut() {
+        open.problems = app.problem_state.all.clone();
+    }
+    app.refresh_problems_ui(ui);
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct DialogLink {
+    table: Option<String>,
+    key: Option<Key>,
+    caption: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_info_dialog(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    title: &str,
+    heading: &str,
+    detail: &str,
+    links: Vec<DialogLink>,
+    confirm_caption: Option<&str>,
+    pending: Option<PendingEdit>,
+) {
+    let width = 620;
+    let scroll_height = if links.is_empty() {
+        0
+    } else {
+        (links.len() as i32 * 24 + 8).clamp(48, 240)
+    };
+    let detail_height = if detail.is_empty() { 0 } else { 40 };
+    let links_label_y = 58 + detail_height;
+    let scroll_y = links_label_y + if links.is_empty() { 0 } else { 20 };
+    let buttons_y = scroll_y + scroll_height + 12;
+    let height = buttons_y + 23 + 30;
+    let doc_clone = doc_key.clone();
+    let mut form = ui
+        .form()
+        .caption(title)
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(app.form)
+        .centered()
+        .on_result(move |result| {
+            Msg::Schema(SchemaMsg::DialogResult {
+                doc: doc_clone.clone(),
+                result,
+            })
+        });
+    form.add(
+        Label::new(heading)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 12, width - 24, 32),
+    );
+    if !detail.is_empty() {
+        form.add(
+            Label::new(detail)
+                .show_accel_char(false)
+                .word_wrap(true)
+                .bounds(12, 48, width - 24, 40),
+        );
+    }
+    if !links.is_empty() {
+        form.add(
+            Label::new(format!("Users ({})", links.len()))
+                .show_accel_char(false)
+                .bounds(12, links_label_y, width - 24, 14),
+        );
+        let scroll = form.add(ScrollBox::new().bounds(12, scroll_y, width - 24, scroll_height));
+        for (row, link) in links.iter().enumerate() {
+            let image = link
+                .table
+                .as_deref()
+                .map(table_icon)
+                .unwrap_or_else(|| table_icon(""));
+            form.add_to(
+                scroll,
+                LinkLabel::new(link.caption.clone())
+                    .image(image)
+                    .hint(link.caption.clone())
+                    .enabled(link.table.is_some())
+                    .bounds(4, 4 + row as i32 * 24, width - 44, 18)
+                    .on_click(Msg::Schema(SchemaMsg::DialogLink {
+                        doc: doc_key.clone(),
+                        table: link.table.clone().unwrap_or_default(),
+                        key: link
+                            .key
+                            .clone()
+                            .unwrap_or_else(|| Key::new("missing").expect("static key")),
+                    })),
+            );
+        }
+    }
+    if let Some(caption) = confirm_caption {
+        form.add(
+            Button::new(caption)
+                .default(true)
+                .modal_result(ModalResult::Ok)
+                .bounds(width - 12 - 90 - 8 - 78, buttons_y, 90, 23),
+        );
+        form.add(
+            Button::new("Cancel")
+                .cancel(true)
+                .modal_result(ModalResult::Cancel)
+                .bounds(width - 12 - 78, buttons_y, 78, 23),
+        );
+    } else {
+        form.add(
+            Button::new("Close")
+                .default(true)
+                .cancel(true)
+                .modal_result(ModalResult::Ok)
+                .bounds(width - 12 - 78, buttons_y, 78, 23),
+        );
+    }
+    let form_id = form.id();
+    if let Some(state) = schema_doc_mut(app, doc_key) {
+        state.dialog_form = Some(form_id);
+        state.pending = pending;
+    }
+}
+
+fn show_failure_dialog(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    _table: &str,
+    failures: &[SchemaValueFailure],
+) {
+    let links: Vec<DialogLink> = {
+        let Some(open) = app.open.as_ref() else {
+            return;
+        };
+        failures
+            .iter()
+            .map(|failure| {
+                let name =
+                    crate::tooltips::display_name(&open.project, &failure.table, &failure.record);
+                DialogLink {
+                    table: Some(failure.table.clone()),
+                    key: Some(failure.record.clone()),
+                    caption: format!(
+                        "{} ({}/{}): `{}` = {} — {}",
+                        name,
+                        failure.table,
+                        failure.record,
+                        failure.field,
+                        value_display(&failure.value),
+                        failure.message
+                    ),
+                }
+            })
+            .collect()
+    };
+    show_info_dialog(
+        app,
+        ui,
+        doc_key,
+        "Schema change refused",
+        &format!(
+            "The change was refused: {} record value(s) do not fit the new type or bounds.",
+            failures.len()
+        ),
+        "Fix these records first (click a link to open one):",
+        links,
+        None,
+        None,
+    );
+}
+
+fn show_users_dialog(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    title: &str,
+    heading: &str,
+    users: &[EnumValueUser],
+    pending: Option<PendingEdit>,
+) {
+    let links: Vec<DialogLink> = {
+        let project = app.open.as_ref().map(|open| open.project.as_ref());
+        users
+            .iter()
+            .map(|user| match (&user.record, project) {
+                (Some(key), Some(project)) => {
+                    let name = crate::tooltips::display_name(project, &user.table, key);
+                    DialogLink {
+                        table: Some(user.table.clone()),
+                        key: Some(key.clone()),
+                        caption: format!("{name} ({}/{}) — {}", user.table, key, user.field),
+                    }
+                }
+                _ => DialogLink {
+                    table: None,
+                    key: None,
+                    caption: format!("schema {} ({})", user.table, user.field),
+                },
+            })
+            .collect()
+    };
+    show_info_dialog(app, ui, doc_key, title, heading, "", links, None, pending);
+}
+
+fn finish_dialog(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, result: ModalResult) {
+    let Some((pending, table)) = ({
+        let Some(state) = schema_doc_mut(app, doc_key) else {
+            return;
+        };
+        state.dialog_form = None;
+        let pending = state.pending.take();
+        let table = state.table.clone();
+        Some((pending, table))
+    }) else {
+        return;
+    };
+    if result != ModalResult::Ok {
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    }
+    let Some(PendingEdit { command, label }) = pending else {
+        refresh_schema_doc(app, ui, doc_key);
+        return;
+    };
+    run_command(app, ui, doc_key, &table, command, label, |_| {});
+}
+
+// ---------------------------------------------------------------------------
+// Enum value user scan
+// ---------------------------------------------------------------------------
+
+fn scan_enum_value_users(
+    project: &Project,
+    schema: &Schema,
+    enum_name: &str,
+    label: &str,
+) -> Vec<EnumValueUser> {
+    let mut users = Vec::new();
+    let enum_field_names: Vec<String> = collect_fields_with_enum(&schema.fields, enum_name)
+        .into_iter()
+        .collect();
+    let mut inspect = |key: &Key, record: &Record| {
+        for field_path in &enum_field_names {
+            let segments: Vec<&str> = field_path.split('.').collect();
+            visit_enum_values(record, &segments, schema, enum_name, label, &mut |field| {
+                users.push(EnumValueUser {
+                    table: schema.table.clone(),
+                    record: Some(key.clone()),
+                    field: field.to_owned(),
+                });
+            });
+        }
+    };
+    if let Some(records) = project.tables.get(&schema.table) {
+        for (key, record) in records {
+            inspect(key, record);
+        }
+    }
+    if let Some(by_owner) = project.attached.get(&schema.table) {
+        for (key, records) in by_owner {
+            for record in records {
+                inspect(key, record);
+            }
+        }
+    }
+    // Schema defaults, polymorphic ref maps and conditions.
+    scan_schema_enum_uses(schema, &schema.fields, "", enum_name, label, &mut users);
+    let top_enums: HashMap<String, String> = schema
+        .fields
+        .iter()
+        .filter_map(|field| match &field.ty {
+            FieldType::Enum { name } => Some((field.name.clone(), name.clone())),
+            _ => None,
+        })
+        .collect();
+    for (name, hints) in &schema.groups {
+        if let Some(condition) = &hints.applies
+            && condition.flag.is_none()
+            && top_enums.get(&condition.field).map(String::as_str) == Some(enum_name)
+            && condition
+                .values
+                .iter()
+                .any(|value| matches!(value, ConditionValue::Label(text) if text == label))
+        {
+            users.push(EnumValueUser {
+                table: schema.table.clone(),
+                record: None,
+                field: format!("groups.{name}.applies"),
+            });
+        }
+    }
+    users
+}
+
+fn collect_fields_with_enum(fields: &[Field], enum_name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    fn visit(fields: &[Field], prefix: &str, enum_name: &str, out: &mut Vec<String>) {
+        for field in fields {
+            let path = if prefix.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{prefix}.{}", field.name)
+            };
+            if matches!(&field.ty, FieldType::Enum { name } if name == enum_name) {
+                out.push(path.clone());
+            }
+            match &field.ty {
+                FieldType::Struct(subfields) => visit(subfields, &path, enum_name, out),
+                FieldType::List { item, .. } => {
+                    if let FieldType::Struct(subfields) = item.as_ref() {
+                        visit(subfields, &path, enum_name, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    visit(fields, "", enum_name, &mut out);
+    out
+}
+
+fn visit_enum_values(
+    record: &Record,
+    segments: &[&str],
+    schema: &Schema,
+    enum_name: &str,
+    label: &str,
+    out: &mut impl FnMut(&str),
+) {
+    fn walk(
+        record: &Record,
+        segments: &[&str],
+        path: &str,
+        schema: &Schema,
+        enum_name: &str,
+        label: &str,
+        out: &mut impl FnMut(&str),
+    ) {
+        let Some((first, rest)) = segments.split_first() else {
+            return;
+        };
+        let Some(value) = record.get(*first) else {
+            return;
+        };
+        let next_path = if path.is_empty() {
+            (*first).to_owned()
+        } else {
+            format!("{path}.{first}")
+        };
+        if rest.is_empty() {
+            let used = match value {
+                Value::Enum(variant) => variant == label,
+                Value::Int(number) => schema
+                    .enum_def(enum_name)
+                    .and_then(|def| def.variant(*number))
+                    .is_some_and(|variant| variant == label),
+                _ => false,
+            };
+            if used {
+                out(&next_path);
+            }
+            return;
+        }
+        match value {
+            Value::Struct(record) => {
+                walk(record, rest, &next_path, schema, enum_name, label, out);
+            }
+            Value::List(items) => {
+                for item in items {
+                    if let Value::Struct(record) = item {
+                        walk(record, rest, &next_path, schema, enum_name, label, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(record, segments, "", schema, enum_name, label, out);
+}
+
+fn scan_schema_enum_uses(
+    schema: &Schema,
+    fields: &[Field],
+    prefix: &str,
+    enum_name: &str,
+    label: &str,
+    out: &mut Vec<EnumValueUser>,
+) {
+    let scope_enums: HashMap<String, String> = fields
+        .iter()
+        .filter_map(|field| match &field.ty {
+            FieldType::Enum { name } => Some((field.name.clone(), name.clone())),
+            _ => None,
+        })
+        .collect();
+    for field in fields {
+        let path = if prefix.is_empty() {
+            field.name.clone()
+        } else {
+            format!("{prefix}.{}", field.name)
+        };
+        if let Some(DefaultValue::Enum(value)) = &field.default
+            && matches!(&field.ty, FieldType::Enum { name } if name == enum_name)
+            && value == label
+        {
+            out.push(EnumValueUser {
+                table: schema.table.clone(),
+                record: None,
+                field: format!("{path}.default"),
+            });
+        }
+        if let Some(FieldRef::Polymorphic { by, map }) = &field.reference
+            && scope_enums.get(by).map(String::as_str) == Some(enum_name)
+            && map.contains_key(label)
+        {
+            out.push(EnumValueUser {
+                table: schema.table.clone(),
+                record: None,
+                field: format!("{path}.ref.map.{label}"),
+            });
+        }
+        let mut condition_uses = |condition: &Condition, suffix: &str| {
+            if condition.flag.is_none()
+                && scope_enums.get(&condition.field).map(String::as_str) == Some(enum_name)
+                && condition
+                    .values
+                    .iter()
+                    .any(|value| matches!(value, ConditionValue::Label(text) if text == label))
+            {
+                out.push(EnumValueUser {
+                    table: schema.table.clone(),
+                    record: None,
+                    field: format!("{path}.{suffix}"),
+                });
+            }
+        };
+        if let Some(condition) = &field.hints.applies {
+            condition_uses(condition, "applies");
+        }
+        for (index, case) in field.hints.cases.iter().enumerate() {
+            condition_uses(&case.when, &format!("cases[{index}].when"));
+        }
+        match &field.ty {
+            FieldType::Struct(subfields) => {
+                scan_schema_enum_uses(schema, subfields, &path, enum_name, label, out);
+            }
+            FieldType::List { item, .. } => {
+                if let FieldType::Struct(subfields) = item.as_ref() {
+                    scan_schema_enum_uses(schema, subfields, &path, enum_name, label, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}

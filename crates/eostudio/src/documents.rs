@@ -12,6 +12,7 @@ use crate::editor::record::RecordEditor;
 use crate::formula_doc::FormulaDoc;
 use crate::gfx_doc::GfxDocument;
 use crate::map_doc::MapDocument;
+use crate::schema_doc::SchemaDoc;
 use crate::sim_doc::SimDoc;
 
 /// What a document tab is for.
@@ -24,6 +25,7 @@ pub enum DocKey {
     Gfx(String),
     Formulas,
     Simulator,
+    Schema(String),
 }
 
 impl DocKey {
@@ -36,6 +38,7 @@ impl DocKey {
             Self::Gfx(file) => format!("gfx:{file}"),
             Self::Formulas => "formulas".to_owned(),
             Self::Simulator => "simulator".to_owned(),
+            Self::Schema(table) => format!("schema:{table}"),
         }
     }
 }
@@ -64,6 +67,8 @@ pub struct Document {
     pub sim_doc: Option<SimDoc>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
+    /// The state of a schema editor document.
+    pub schema_doc: Option<SchemaDoc>,
 }
 
 impl Document {
@@ -89,6 +94,7 @@ impl Document {
             formula,
             sim_doc: None,
             gfx: None,
+            schema_doc: None,
         }
     }
 }
@@ -110,6 +116,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .unwrap_or_else(|| file.clone()),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
+        DocKey::Schema(table) => format!("Schema: {table}"),
     }
 }
 
@@ -149,5 +156,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         DocKey::Simulator => {
             "Combat Simulator\n\nPick an attacker and defender to simulate combat.".to_owned()
         }
+        DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),
     }
 }

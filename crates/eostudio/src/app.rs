@@ -265,7 +265,12 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(message) => self.handle_tree_message(ui, message),
-            Msg::Ref(message) => self.handle_ref_message(ui, message),
+            Msg::Ref(message) => {
+                if let crate::msg::RefMsg::ThumbReady(ready) = &message {
+                    crate::schema_doc::apply_thumb_ready(self, ui, ready);
+                }
+                self.handle_ref_message(ui, message)
+            }
             Msg::Problems(message) => self.handle_problems(ui, message),
             Msg::Goto(message) => self.handle_goto_message(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
@@ -274,6 +279,7 @@ impl App {
             Msg::Formula(message) => self.handle_formula_message(ui, message),
             Msg::Sim(message) => self.handle_sim_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
+            Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
         }
     }
 
@@ -913,6 +919,41 @@ impl App {
             return;
         }
 
+        if let DocKey::Schema(table) = &key {
+            let table = table.clone();
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            if !open.project.schemas.contains_key(&table) {
+                return;
+            }
+            let title = document_title(Some(&open.project), &key);
+            let id = key.panel_id();
+            let root = Panel::new().bevel_outer(Bevel::None);
+            let (panel, root) =
+                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+            let schema = crate::schema_doc::build_schema_document(
+                ui,
+                root,
+                &key,
+                &table,
+                &open.project,
+                self.ref_ui.service(),
+            );
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.schema_doc = Some(schema);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
+
         if key == DocKey::Formulas {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -1095,6 +1136,8 @@ impl App {
             ui.focus(sim_doc.sim.class_button);
         } else if let Some(gfx) = document.gfx.as_ref() {
             ui.focus(gfx.list);
+        } else if let Some(schema) = document.schema_doc.as_ref() {
+            ui.focus(schema.fields_grid);
         }
     }
 
@@ -1153,6 +1196,12 @@ impl App {
                     .iter()
                     .position(|document| document.open && document.key.panel_id() == active)
             });
+        if let Some(index) = active_index
+            && matches!(self.documents[index].key, DocKey::Schema(_))
+        {
+            crate::schema_doc::undo_redo(self, ui, index, undo);
+            return;
+        }
         let use_shell = match active_index {
             None => true,
             Some(index) => matches!(self.documents[index].key, DocKey::Gfx(_)),
@@ -2797,7 +2846,7 @@ impl App {
         menus::update_window_menu(ui, self.form, &documents);
     }
 
-    fn refresh_commands(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
         let has_project = self.open.is_some();
         menus::set_project_commands(ui, self.form, has_project);
         toolbar::set_enabled(ui, self.toolbar, has_project);
@@ -2812,6 +2861,11 @@ impl App {
             Some(document) if matches!(document.key, DocKey::Gfx(_)) => {
                 (self.shell_undo.can_undo(), self.shell_undo.can_redo())
             }
+            Some(document) if matches!(document.key, DocKey::Schema(_)) => document
+                .schema_doc
+                .as_ref()
+                .map(|schema| (schema.undo.can_undo(), schema.undo.can_redo()))
+                .unwrap_or((false, false)),
             Some(document) => (document.undo.can_undo(), document.undo.can_redo()),
         };
         menus::set_edit_commands(ui, self.form, can_undo, can_redo);
@@ -2834,7 +2888,7 @@ impl App {
         }
     }
 
-    fn sync_caption(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn sync_caption(&self, ui: &mut Ui<Msg>) {
         let mut caption = String::from("EO Studio");
         if let Some(open) = &self.open {
             caption.push_str(" \u{2014} ");

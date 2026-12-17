@@ -39,6 +39,202 @@ pub enum Msg {
     Formula(FormulaMsg),
     Sim(SimMsg),
     Gfx(GfxMsg),
+    Schema(SchemaMsg),
+}
+
+/// Detail-form text edits in the schema editor's Fields tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SchemaDetailKey {
+    Help,
+    Unit,
+    ShortLabel,
+    Columns,
+    Applies,
+}
+
+/// Events from a schema document (`schema/<table>.toml`, M5 C2).
+#[derive(Debug, Clone)]
+pub enum SchemaMsg {
+    Resize {
+        doc: DocKey,
+        width: i32,
+        height: i32,
+    },
+    TabSelected {
+        doc: DocKey,
+        index: usize,
+    },
+    SelectField {
+        doc: DocKey,
+        row: usize,
+    },
+    FieldDetail {
+        doc: DocKey,
+        key: SchemaDetailKey,
+        text: String,
+    },
+    FieldCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    AddField {
+        doc: DocKey,
+        name: Option<String>,
+    },
+    RemoveField {
+        doc: DocKey,
+    },
+    SelectCase {
+        doc: DocKey,
+        row: usize,
+    },
+    CaseCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    AddCase {
+        doc: DocKey,
+    },
+    RemoveCase {
+        doc: DocKey,
+    },
+    GroupCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    NewGroup {
+        doc: DocKey,
+        text: String,
+    },
+    AddGroup {
+        doc: DocKey,
+    },
+    RemoveGroup {
+        doc: DocKey,
+    },
+    SelectEnum {
+        doc: DocKey,
+        row: usize,
+    },
+    EnumName {
+        doc: DocKey,
+        text: String,
+    },
+    AddEnum {
+        doc: DocKey,
+    },
+    RenameEnum {
+        doc: DocKey,
+    },
+    RemoveEnum {
+        doc: DocKey,
+    },
+    SelectEnumValue {
+        doc: DocKey,
+        row: usize,
+    },
+    EnumValueCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    NewValueLabel {
+        doc: DocKey,
+        text: String,
+    },
+    NewValueId {
+        doc: DocKey,
+        text: String,
+    },
+    AddEnumValue {
+        doc: DocKey,
+    },
+    RemoveEnumValue {
+        doc: DocKey,
+    },
+    NewFlag {
+        doc: DocKey,
+        text: String,
+    },
+    AddEnumFlag {
+        doc: DocKey,
+    },
+    RemoveEnumFlag {
+        doc: DocKey,
+    },
+    AttrCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    NewAttrName {
+        doc: DocKey,
+        text: String,
+    },
+    NewAttrValue {
+        doc: DocKey,
+        text: String,
+    },
+    AddEnumAttr {
+        doc: DocKey,
+    },
+    RemoveEnumAttr {
+        doc: DocKey,
+    },
+    SelectLayout {
+        doc: DocKey,
+        row: usize,
+    },
+    SelectLayoutItem {
+        doc: DocKey,
+        row: usize,
+    },
+    LayoutCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    LayoutMove {
+        doc: DocKey,
+        row: usize,
+        delta: i32,
+    },
+    LayoutInsert {
+        doc: DocKey,
+    },
+    LayoutRemove {
+        doc: DocKey,
+    },
+    SelectSampleRecord {
+        doc: DocKey,
+        row: usize,
+    },
+    SelectSampleLayout {
+        doc: DocKey,
+        row: usize,
+    },
+    SelectSampleField {
+        doc: DocKey,
+        row: usize,
+    },
+    DialogResult {
+        doc: DocKey,
+        result: ModalResult,
+    },
+    DialogLink {
+        doc: DocKey,
+        table: String,
+        key: Key,
+    },
 }
 
 /// Which simulator picker opened the reusable record picker.

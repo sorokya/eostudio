@@ -517,6 +517,7 @@ dependencies = [
  "eostudio-formats",
  "eostudio-render",
  "eostudio-testdata",
+ "indexmap",
  "serde",
  "thiserror 2.0.21",
  "toml",
