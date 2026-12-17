@@ -376,6 +376,7 @@ pub(crate) fn build_preview(
             let action_combo = ui.add(
                 group,
                 ComboBox::new()
+                    .accessible_name("Action")
                     .style(ComboStyle::DropDownList)
                     .items(["Stand", "Walk", "Attack"])
                     .selected(0)

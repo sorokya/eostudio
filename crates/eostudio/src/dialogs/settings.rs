@@ -58,6 +58,7 @@ pub fn show_settings_dialog(
     let projects_edit = form.add_to(
         folders,
         Edit::new(settings.default_projects_folder.clone())
+            .accessible_name("Projects folder")
             .hint("Leave blank to use the current folder")
             .bounds(98, 24, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsProjectsFolder(text))),
@@ -74,6 +75,7 @@ pub fn show_settings_dialog(
     let import_edit = form.add_to(
         folders,
         Edit::new(settings.default_import_folder.clone())
+            .accessible_name("Import folder")
             .hint("Leave blank to use the open project folder (or its parent)")
             .bounds(98, 58, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsImportFolder(text))),
@@ -90,6 +92,7 @@ pub fn show_settings_dialog(
     let export_edit = form.add_to(
         folders,
         Edit::new(settings.default_export_folder.clone())
+            .accessible_name("Export folder")
             .hint("Leave blank to use build inside the project folder")
             .bounds(98, 92, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsExportFolder(text))),
@@ -118,6 +121,7 @@ pub fn show_settings_dialog(
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
+            .accessible_name("Recent projects")
             .row_select(true)
             .show_header(false)
             .column(Column::new("Project").width(492))

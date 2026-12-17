@@ -2318,6 +2318,7 @@ pub(crate) fn build_map_view_inner(
     let viewport = ui.add(
         content,
         Viewport::new(SceneViewport::new(source.clone()))
+            .accessible_name("Map view")
             .align(Align::Client)
             .focusable(true)
             .animate(true)

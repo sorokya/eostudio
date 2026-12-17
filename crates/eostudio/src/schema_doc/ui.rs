@@ -42,15 +42,19 @@ pub(super) fn build(
 ) -> SchemaDoc {
     let pages = ui.add(
         root,
-        PageControl::new().align(bevel::Align::Client).on_change({
-            let doc = doc_key.clone();
-            move |index| {
-                Msg::Schema(SchemaMsg::TabSelected {
-                    doc: doc.clone(),
-                    index,
-                })
-            }
-        }),
+        PageControl::new()
+            .ctrl_tab_pages(false)
+            .accessible_name("Schema tabs")
+            .align(bevel::Align::Client)
+            .on_change({
+                let doc = doc_key.clone();
+                move |index| {
+                    Msg::Schema(SchemaMsg::TabSelected {
+                        doc: doc.clone(),
+                        index,
+                    })
+                }
+            }),
     );
     let mut scrolls_vec = Vec::new();
     let mut sheets_vec = Vec::new();
@@ -123,6 +127,7 @@ pub(super) fn build(
     let description_edit = ui.add(
         scrolls[TAB_FIELDS],
         Edit::new("")
+            .accessible_name("Description")
             .hint("Schema description (shown in empty record editors)")
             .bounds(0, 0, 200, 21)
             .on_change({
@@ -138,6 +143,7 @@ pub(super) fn build(
     let fields_grid = ui.add(
         scrolls[TAB_FIELDS],
         Grid::new()
+            .accessible_name("Fields")
             .row_select(true)
             .bounds(0, 0, 600, 300)
             .column(GridColumn::new("Name").width(96))
@@ -188,6 +194,7 @@ pub(super) fn build(
     let detail_help = ui.add(
         scrolls[TAB_FIELDS],
         Memo::new("")
+            .accessible_name("Field help")
             .word_wrap(true)
             .scroll_bars(ScrollBars::Vertical)
             .hint("Help text shown in the editor help strip for this field")
@@ -205,18 +212,26 @@ pub(super) fn build(
     );
     let detail_edit_handles: Vec<Handle<Edit<Msg>>> = DETAIL_EDIT_KEYS
         .iter()
-        .map(|key| {
+        .enumerate()
+        .map(|(index, key)| {
             let key = *key;
             let doc = doc_key.clone();
+            let name = DETAIL_EDIT_LABELS
+                .get(index)
+                .map(|label| label.trim_end_matches(':'))
+                .unwrap_or_default();
             ui.add(
                 scrolls[TAB_FIELDS],
-                Edit::new("").bounds(0, 0, 180, 21).on_change(move |text| {
-                    Msg::Schema(SchemaMsg::FieldDetail {
-                        doc: doc.clone(),
-                        key,
-                        text,
-                    })
-                }),
+                Edit::new("")
+                    .accessible_name(name)
+                    .bounds(0, 0, 180, 21)
+                    .on_change(move |text| {
+                        Msg::Schema(SchemaMsg::FieldDetail {
+                            doc: doc.clone(),
+                            key,
+                            text,
+                        })
+                    }),
             )
         })
         .collect();
@@ -245,6 +260,7 @@ pub(super) fn build(
     let cases_grid = ui.add(
         scrolls[TAB_FIELDS],
         Grid::new()
+            .accessible_name("Cases")
             .row_select(true)
             .bounds(0, 0, 400, 160)
             .column(GridColumn::new("When").width(125))
@@ -283,6 +299,7 @@ pub(super) fn build(
     let new_group_edit = ui.add(
         scrolls[TAB_GROUPS],
         Edit::new("")
+            .accessible_name("New group")
             .hint("New group name")
             .bounds(0, 0, 150, 21)
             .on_change({
@@ -314,6 +331,7 @@ pub(super) fn build(
     let groups_grid = ui.add(
         scrolls[TAB_GROUPS],
         Grid::new()
+            .accessible_name("Groups")
             .row_select(true)
             .bounds(0, 0, 500, 300)
             .column(GridColumn::new("Name").width(130))
@@ -342,6 +360,7 @@ pub(super) fn build(
     let enum_combo = ui.add(
         scrolls[TAB_ENUMS],
         ComboBox::new()
+            .accessible_name("Enum")
             .style(ComboStyle::DropDownList)
             .hint("Enum to edit")
             .bounds(0, 0, 220, 21)
@@ -362,6 +381,7 @@ pub(super) fn build(
     let enum_name_edit = ui.add(
         scrolls[TAB_ENUMS],
         Edit::new("")
+            .accessible_name("Enum name")
             .hint("Enum name (used by fields)")
             .bounds(0, 0, 150, 21)
             .on_change({
@@ -409,6 +429,7 @@ pub(super) fn build(
     let new_value_label_edit = ui.add(
         scrolls[TAB_ENUMS],
         Edit::new("")
+            .accessible_name("Value label")
             .hint("Value label")
             .bounds(0, 0, 120, 21)
             .on_change({
@@ -425,6 +446,7 @@ pub(super) fn build(
     let new_value_id_edit = ui.add(
         scrolls[TAB_ENUMS],
         Edit::new("")
+            .accessible_name("Value id")
             .hint("Stored number")
             .bounds(0, 0, 50, 21)
             .on_change({
@@ -486,6 +508,7 @@ pub(super) fn build(
     let flag_edit = ui.add(
         scrolls[TAB_ENUMS],
         Edit::new("")
+            .accessible_name("Flag")
             .hint("New flag name")
             .bounds(0, 0, 150, 21)
             .on_change({
@@ -521,6 +544,7 @@ pub(super) fn build(
     let attrs_grid = ui.add(
         scrolls[TAB_ENUMS],
         Grid::new()
+            .accessible_name("Attributes")
             .row_select(true)
             .bounds(0, 0, 400, 120)
             .column(GridColumn::new("Attribute").width(150).read_only())
@@ -544,6 +568,7 @@ pub(super) fn build(
     let attr_edit = ui.add(
         scrolls[TAB_ENUMS],
         Edit::new("")
+            .accessible_name("Attribute name")
             .hint("Attribute name")
             .bounds(0, 0, 120, 21)
             .on_change({
@@ -563,6 +588,7 @@ pub(super) fn build(
     let attr_value_edit = ui.add(
         scrolls[TAB_ENUMS],
         Edit::new("")
+            .accessible_name("Attribute value")
             .hint("Attribute value")
             .bounds(0, 0, 120, 21)
             .on_change({
@@ -596,6 +622,7 @@ pub(super) fn build(
     let layout_combo = ui.add(
         scrolls[TAB_LAYOUTS],
         ComboBox::new()
+            .accessible_name("Layout")
             .style(ComboStyle::DropDownList)
             .hint("Binary layout to inspect")
             .bounds(0, 0, 180, 21)
@@ -654,6 +681,7 @@ pub(super) fn build(
     let layout_grid = ui.add(
         scrolls[TAB_LAYOUTS],
         Grid::new()
+            .accessible_name("Layout items")
             .row_select(true)
             .bounds(0, 0, 500, 320)
             .column(GridColumn::new("Item").width(130).read_only())
@@ -690,6 +718,7 @@ pub(super) fn build(
     let layout_header_magic_edit = ui.add(
         scrolls[TAB_LAYOUTS],
         Edit::new("")
+            .accessible_name("Header magic")
             .hint("Header magic, e.g. EIF")
             .bounds(0, 0, 120, 21)
             .on_change({
@@ -721,6 +750,7 @@ pub(super) fn build(
     let layout_header_grid = ui.add(
         scrolls[TAB_LAYOUTS],
         Grid::new()
+            .accessible_name("Layout header")
             .row_select(true)
             .bounds(0, 0, 400, 90)
             .column(GridColumn::new("Role").width(110))
@@ -745,6 +775,7 @@ pub(super) fn build(
     let sample_records = ui.add(
         scrolls[TAB_SAMPLE],
         ListView::new()
+            .accessible_name("Sample records")
             .style(ListViewStyle::Report)
             .row_select(true)
             .show_header(true)
@@ -768,6 +799,7 @@ pub(super) fn build(
     let sample_layout_combo = ui.add(
         scrolls[TAB_SAMPLE],
         ComboBox::new()
+            .accessible_name("Sample layout")
             .style(ComboStyle::DropDownList)
             .hint("Layout used to encode the sample record")
             .bounds(0, 0, 160, 21)
@@ -803,6 +835,7 @@ pub(super) fn build(
     let sample_fields_grid = ui.add(
         scrolls[TAB_SAMPLE],
         Grid::new()
+            .accessible_name("Sample fields")
             .row_select(true)
             .bounds(0, 0, 220, 200)
             .column(GridColumn::new("Field").width(130).read_only())

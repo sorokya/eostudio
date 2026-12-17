@@ -220,6 +220,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let branch_combo = ui.add(
         top,
         ComboBox::new()
+            .accessible_name("Branch")
             .style(ComboStyle::DropDownList)
             .items(["(no repository)"])
             .selected(0)
@@ -288,6 +289,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let message_edit = ui.add(
         top,
         Edit::new("")
+            .accessible_name("Commit message")
             .bounds(64, 33, 380, 22)
             .on_change(|text| Msg::Git(GitMsg::CommitMessage(text))),
     );
@@ -320,6 +322,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let list = ui.add(
         body,
         ListView::new()
+            .accessible_name("Changed files")
             .style(ListViewStyle::Report)
             .small_images(base_images())
             .row_select(true)

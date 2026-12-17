@@ -56,7 +56,7 @@ pub fn show_welcome(
     );
 
     let actions_y = 116;
-    ui.add(
+    let new_project = ui.add(
         root,
         Button::new("&New Project\u{2026}")
             .image(icons::image(Icon::New))
@@ -149,6 +149,7 @@ pub fn show_welcome(
         .text_color(ColorRole::GrayText)
         .bounds(32, 382, CONTENT_WIDTH, 32),
     );
+    ui.focus(new_project);
     panel
 }
 
@@ -191,6 +192,7 @@ pub fn show_empty_workspace(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>) -> Ha
         ("Ctrl+S", "Save the project"),
         ("Ctrl+W", "Close the active document"),
         ("Ctrl+Tab", "Switch between documents"),
+        ("F6", "Switch between panes"),
         ("F1", "Open the help summary"),
     ];
     let mut y = 136;

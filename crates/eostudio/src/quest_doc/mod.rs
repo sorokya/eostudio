@@ -517,6 +517,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let quest_key_capture = quest_key.clone();
     let mono = bevel::Font::from_bytes(MONO_FONT).ok();
     let mut body = Memo::new(text.clone())
+        .accessible_name("Quest source")
         .word_wrap(false)
         .line_numbers(true)
         .scroll_bars(ScrollBars::Both)
@@ -583,6 +584,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let title_edit = ui.add(
         header_panel,
         Edit::new(meta.title)
+            .accessible_name("Title")
             .hint("Display title used in the project tree and tab. Defaults to the questname in the source; type here to override it.")
             .max_length(120)
             .bounds(54, 47, 220, 21)
@@ -617,6 +619,7 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let notes_edit = ui.add(
         header_panel,
         Edit::new(meta.notes)
+            .accessible_name("Notes")
             .hint("Private notes saved with the project; they are never exported to the game.")
             .max_length(500)
             .bounds(54, 73, 500, 21)
@@ -633,15 +636,19 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
 
     let pages = ui.add(
         root,
-        PageControl::new().align(Align::Client).on_change({
-            let doc = doc_key.clone();
-            move |index| {
-                Msg::Quest(QuestMsg::TabSelected {
-                    doc: doc.clone(),
-                    index,
-                })
-            }
-        }),
+        PageControl::new()
+            .ctrl_tab_pages(false)
+            .accessible_name("Quest tabs")
+            .align(Align::Client)
+            .on_change({
+                let doc = doc_key.clone();
+                move |index| {
+                    Msg::Quest(QuestMsg::TabSelected {
+                        doc: doc.clone(),
+                        index,
+                    })
+                }
+            }),
     );
     let source_sheet = ui.add(pages, TabSheet::new("Source"));
     let graph_sheet = ui.add(pages, TabSheet::new("State graph"));
@@ -652,6 +659,8 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     let graph_canvas = ui.add(
         graph_sheet,
         Canvas::new()
+            .accessible_name("Quest state graph")
+            .focusable(true)
             .align(Align::Client)
             .color(graph::BACKGROUND)
             .bounds(0, 0, 640, 200)

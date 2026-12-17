@@ -90,6 +90,7 @@ pub fn build_formula_document(
     let list = ui.add(
         scroll,
         ListBox::new()
+            .accessible_name("Formulas and stat groups")
             .items(captions)
             .selected(selected)
             .bounds(CONTENT_X, 24, LIST_W, LIST_H)
@@ -111,6 +112,7 @@ pub fn build_formula_document(
     let expression_edit = ui.add(
         formula_group,
         Memo::new("")
+            .accessible_name("Expression")
             .word_wrap(true)
             .scroll_bars(ScrollBars::Vertical)
             .bounds(8, 14, 320, 166)
@@ -166,6 +168,7 @@ pub fn build_formula_document(
     let variables_grid = ui.add(
         formula_group,
         Grid::new()
+            .accessible_name("Variables")
             .column(GridColumn::new("Variable").width(100).read_only())
             .column(GridColumn::new("Value").width(110))
             .row_select(false)

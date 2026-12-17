@@ -364,6 +364,7 @@ pub fn build_dock(
                     body,
                     SpinEdit::new()
                         .range(width_bounds.0, width_bounds.1)
+                        .accessible_name("Map width")
                         .bounds(CONTROL_X, y, 46, 21)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .hint(field_help(width_field)),
@@ -379,6 +380,7 @@ pub fn build_dock(
                     body,
                     SpinEdit::new()
                         .range(height_bounds.0, height_bounds.1)
+                        .accessible_name("Map height")
                         .bounds(CONTROL_X + 64, y, 48, 21)
                         .anchors(Anchors::LEFT | Anchors::TOP)
                         .hint(field_help(height_field)),
@@ -441,6 +443,7 @@ pub fn build_dock(
             let picker = ui.add(
                 body,
                 ComboBox::new()
+                    .accessible_name(field_label(field))
                     .style(ComboStyle::DropDownList)
                     .drop_down_count(14)
                     .items(track_labels)
@@ -486,6 +489,7 @@ pub fn build_dock(
                 let combo = ui.add(
                     body,
                     ComboBox::new()
+                        .accessible_name(field_label(control_field))
                         .style(ComboStyle::DropDownList)
                         .items(display_labels)
                         .selected(initial.unwrap_or(0))
@@ -532,7 +536,7 @@ pub fn build_dock(
             add_label(
                 ui,
                 body,
-                label_text,
+                label_text.clone(),
                 MARGIN,
                 y + (GRAPHIC_ROW_HEIGHT - 14) / 2,
                 LABEL_WIDTH,
@@ -543,6 +547,7 @@ pub fn build_dock(
                 SpinEdit::new()
                     .range(bounds.0, bounds.1)
                     .value(initial)
+                    .accessible_name(label_text.clone())
                     .hint(field_help(field))
                     .bounds(
                         CONTROL_X,
@@ -567,6 +572,7 @@ pub fn build_dock(
             let button = ui.add(
                 body,
                 Button::new("")
+                    .accessible_name(format!("Choose {}", field_label(field)))
                     .hint("Choose a graphic")
                     .on_click(Msg::Editor(EditorMsg::OpenGfxPicker {
                         doc: doc.clone(),
@@ -583,6 +589,7 @@ pub fn build_dock(
             let browse = ui.add(
                 body,
                 Button::new("\u{2026}")
+                    .accessible_name(format!("Browse {}", field_label(field)))
                     .hint("Open this graphic in the Graphics Browser")
                     .on_click(Msg::Editor(EditorMsg::BrowseGfx {
                         doc: doc.clone(),
@@ -637,11 +644,12 @@ pub fn build_dock(
                 y += 24;
             }
             FieldType::String { .. } => {
-                add_label(ui, body, label_text, MARGIN, y + 3, LABEL_WIDTH);
+                add_label(ui, body, label_text.clone(), MARGIN, y + 3, LABEL_WIDTH);
                 let text = header_string(map, &field.name).unwrap_or_default();
                 let edit = ui.add(
                     body,
                     Edit::new(text)
+                        .accessible_name(label_text.clone())
                         .hint(field_help(field))
                         .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
@@ -666,13 +674,14 @@ pub fn build_dock(
             }
             FieldType::Int { .. } => {
                 let bounds = int_bounds(&field.ty);
-                add_label(ui, body, label_text, MARGIN, y + 3, LABEL_WIDTH);
+                add_label(ui, body, label_text.clone(), MARGIN, y + 3, LABEL_WIDTH);
                 let initial = map_header_i32(map, &field.name).unwrap_or(bounds.0);
                 let spin = ui.add(
                     body,
                     SpinEdit::new()
                         .range(bounds.0, bounds.1)
                         .value(initial)
+                        .accessible_name(label_text.clone())
                         .hint(field_help(field))
                         .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
@@ -698,11 +707,12 @@ pub fn build_dock(
             FieldType::Enum { name } => {
                 let variants = enum_variants(schema, &field.ty);
                 let display_labels = enum_display_labels(schema, &field.ty, &variants);
-                add_label(ui, body, label_text, MARGIN, y + 3, LABEL_WIDTH);
+                add_label(ui, body, label_text.clone(), MARGIN, y + 3, LABEL_WIDTH);
                 let initial = header_enum_index_direct(schema, map, field, &variants);
                 let combo = ui.add(
                     body,
                     ComboBox::new()
+                        .accessible_name(label_text.clone())
                         .style(ComboStyle::DropDownList)
                         .items(display_labels)
                         .selected(initial.unwrap_or(0))

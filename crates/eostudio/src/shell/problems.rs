@@ -275,6 +275,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
     let list = ui.add(
         body,
         ListView::new()
+            .accessible_name("Problems")
             .style(bevel::ListViewStyle::Report)
             .row_select(true)
             .hide_selection(false)

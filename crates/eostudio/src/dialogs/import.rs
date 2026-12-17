@@ -104,6 +104,7 @@ pub fn show_import_dialog(
     form.add(Label::new("&Format:").bounds(label_x, format_y + 4, 110, 14));
     let format_combo = form.add(
         ComboBox::new()
+            .accessible_name("Format")
             .style(ComboStyle::DropDownList)
             .items(ImportFormat::ALL.iter().map(|f| f.label()))
             .selected(format_index)
@@ -113,6 +114,7 @@ pub fn show_import_dialog(
     form.add(Label::new("S&chema:").bounds(label_x, schema_y + 4, 110, 14));
     let preset_combo = form.add(
         ComboBox::new()
+            .accessible_name("Schema preset")
             .style(ComboStyle::DropDownList)
             .items(preset_items(current_format.supports_detect()))
             .selected(0)
@@ -123,6 +125,7 @@ pub fn show_import_dialog(
     form.add(Label::new("&Source folder:").bounds(label_x, source_y + 4, 110, 14));
     let source_edit = form.add(
         Edit::new(initial_source)
+            .accessible_name("Source folder")
             .bounds(field_x, source_y, field_w, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportSource(text))),
     );
@@ -140,6 +143,7 @@ pub fn show_import_dialog(
     ));
     let target_edit = form.add(
         Edit::new(if compact { "" } else { initial_target })
+            .accessible_name("Project folder")
             .visible(!compact)
             .bounds(field_x, target_y, field_w, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportTarget(text))),
