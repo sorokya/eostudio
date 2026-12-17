@@ -164,3 +164,138 @@ fn sign_split_and_raw_fallback_round_trip() {
     let decoded = decode_map(&schema, EMF_LAYOUT, "", &encoded).expect("decode signs");
     assert_eq!(decoded, document);
 }
+
+fn numeric_map_bytes(id: u32) -> Option<Vec<u8>> {
+    let root = eostudio_testdata::path()?;
+    let path = root.join(format!("server/maps/{id:05}.emf"));
+    if !path.is_file() {
+        eprintln!("skipping: test data has no maps/{id:05}.emf");
+        return None;
+    }
+    Some(std::fs::read(&path).expect("read map"))
+}
+
+#[test]
+fn real_map_sign_text_decodes_readably_and_round_trips() {
+    let schema = maps_schema();
+    // Map 2 has three readable signs including the first sign in the data.
+    let Some(bytes) = numeric_map_bytes(2) else {
+        return;
+    };
+    let document = decode_map(&schema, EMF_LAYOUT, "00002.emf", &bytes).expect("decode map 2");
+    let signs = sign_records(&document, &schema);
+    assert_eq!(signs.len(), 3, "map 2 has three signs");
+    let texts: Vec<_> = signs.iter().map(sign_text).collect();
+    assert_eq!(texts[0].title, "Welcome to Endless");
+    assert!(
+        texts[0]
+            .message
+            .starts_with("The area below cannot be entered"),
+        "{:?}",
+        texts[0]
+    );
+    assert_eq!(texts[1].title, "Souther Woodslands");
+    assert!(texts[1].message.starts_with("Go left to enter"));
+    assert_eq!(texts[2].title, "Aeven");
+    assert_eq!(texts[2].message, "Go up to enter Aeven (town)");
+    for text in &texts {
+        assert!(text.raw.is_none(), "sign splits losslessly: {text:?}");
+    }
+
+    let Some(bytes5) = numeric_map_bytes(5) else {
+        return;
+    };
+    let document5 = decode_map(&schema, EMF_LAYOUT, "00005.emf", &bytes5).expect("decode map 5");
+    let signs5: Vec<_> = sign_records(&document5, &schema)
+        .iter()
+        .map(sign_text)
+        .collect();
+    let town = signs5
+        .iter()
+        .find(|text| text.title == "Aeven Town")
+        .expect("Aeven Town sign");
+    assert_eq!(
+        town.message,
+        "Welcome in Aeven town, please enjoy your stay."
+    );
+
+    // Canonical TOML and EMF stay byte-identical for the signed map.
+    let to_key = |table: &str, id: u32| -> Option<Key> { Key::new(format!("{table}_{id}")).ok() };
+    let to_id = |table: &str, key: &Key| -> Option<u32> {
+        key.as_str()
+            .strip_prefix(&format!("{table}_"))?
+            .parse()
+            .ok()
+    };
+    let project = document5.ids_to_refs(&schema, &to_key);
+    let text = project.to_toml(&schema);
+    assert!(text.contains("title = \"Aeven Town\""));
+    assert!(text.contains("message = \"Welcome in Aeven town, please enjoy your stay.\""));
+    let loaded = MapDocument::from_toml(&schema, &text).expect("sign TOML loads");
+    assert_eq!(loaded, project);
+    let raw = loaded.refs_to_ids(&schema, &to_id).expect("refs to ids");
+    let encoded = encode_map(&schema, EMF_LAYOUT, "00005.emf", &raw).expect("encode map 5");
+    let mut original = bytes5.clone();
+    normalize_name_padding(&mut original);
+    assert_eq!(encoded, original);
+}
+
+#[test]
+fn real_map_door_key_fields_round_trip_at_their_encoded_values() {
+    let schema = maps_schema();
+    // Map 19 has legacy door keys 1, 2 and 3.
+    let Some(bytes19) = numeric_map_bytes(19) else {
+        return;
+    };
+    let document19 = decode_map(&schema, EMF_LAYOUT, "00019.emf", &bytes19).expect("decode map 19");
+    let keys: Vec<i64> = entity_layer_records(&document19, "doors")
+        .iter()
+        .filter_map(|record| match record.get("key") {
+            Some(Value::Int(value)) => Some(*value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(&keys[..3], &[1, 2, 3], "legacy door key numbers");
+    let encoded19 =
+        encode_map(&schema, EMF_LAYOUT, "00019.emf", &document19).expect("encode map 19");
+    let mut original19 = bytes19.clone();
+    normalize_name_padding(&mut original19);
+    assert_eq!(encoded19, original19);
+
+    // Map 76 has keyed chest spawns (key 1 = Normal Key spec1).
+    let Some(bytes76) = numeric_map_bytes(76) else {
+        return;
+    };
+    let document76 = decode_map(&schema, EMF_LAYOUT, "00076.emf", &bytes76).expect("decode map 76");
+    let chests = entity_layer_records(&document76, "chests");
+    assert!(
+        chests
+            .iter()
+            .any(|record| record.get("key") == Some(&Value::Int(1))),
+        "keyed chest spawn decoded"
+    );
+    let encoded76 =
+        encode_map(&schema, EMF_LAYOUT, "00076.emf", &document76).expect("encode map 76");
+    let mut original76 = bytes76.clone();
+    normalize_name_padding(&mut original76);
+    assert_eq!(encoded76, original76);
+
+    // Map 273 has keyed warp doors encoded as 4 (Wraith Key spec1).
+    let Some(bytes273) = numeric_map_bytes(273) else {
+        return;
+    };
+    let document273 =
+        decode_map(&schema, EMF_LAYOUT, "00273.emf", &bytes273).expect("decode map 273");
+    let warps = entity_layer_records(&document273, "warps");
+    assert!(
+        warps
+            .iter()
+            .any(|record| record.get("door") == Some(&Value::Int(4))),
+        "warp door key value 4 decoded"
+    );
+    let encoded273 =
+        encode_map(&schema, EMF_LAYOUT, "00273.emf", &document273).expect("encode map 273");
+    let mut original273 = bytes273.clone();
+    normalize_name_padding(&mut original273);
+    assert_eq!(encoded273, original273);
+}

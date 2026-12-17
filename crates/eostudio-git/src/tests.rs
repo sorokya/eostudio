@@ -692,14 +692,14 @@ fn semantic_diff_maps_reports_tile_and_entity_changes() {
         entity
             .before
             .as_deref()
-            .is_some_and(|text| text.contains("spawn_type=1")),
+            .is_some_and(|text| text.contains("spawn_type=fast")),
         "{entity:?}"
     );
     assert!(
         entity
             .after
             .as_deref()
-            .is_some_and(|text| text.contains("spawn_type=2")),
+            .is_some_and(|text| text.contains("spawn_type=quick")),
         "{entity:?}"
     );
     assert!(

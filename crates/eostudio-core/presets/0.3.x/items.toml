@@ -96,8 +96,12 @@ Size2x4 = 7
 # editor panes (K/Gfx_interface.cpp:2431-2496 inventory icon,
 # K/Gfx_mapitems.cpp:83,123 ground graphic, K/Sys_players.cpp:542-549 worn
 # equipment).
+# key: items usable as map door/chest keys. The server checks an item's type
+# is Key and its spec1 equals the door/chest key number (eo-verity
+# server/src/game/Players.cpp:437-445; Itemvalues.cpp:244-253).
 [enum_flags.ItemType]
 equippable = ["Weapon", "Shield", "Armor", "Hat", "Boots", "Gloves", "Accessory", "Belt", "Necklace", "Ring", "Armlet", "Bracer"]
+key = ["Key"]
 
 [enum_attrs.ItemType.Weapon]
 equip_slot = "weapon"

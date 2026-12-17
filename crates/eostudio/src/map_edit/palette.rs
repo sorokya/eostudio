@@ -19,7 +19,8 @@ use eostudio_core::map_model::sign_text;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{
-    EntityLayerDef, Field, FieldRef, FieldType, GraphicLayerDef, GridLayerDef, Schema,
+    EntityLayerDef, Field, FieldPresentation, FieldRef, FieldType, GraphicLayerDef, GridLayerDef,
+    Role, Schema,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{BitmapRef, BitmapSource, Camera, Clock, Direction, NpcAction};
@@ -31,6 +32,9 @@ use crate::editor::ref_field::PickerValueKind;
 use crate::gfx_preview;
 use crate::map_doc::MapDocument;
 use crate::map_edit::layers::LayerId;
+use crate::map_edit::properties::{
+    door_state, lookup_choices, presentation_help, presentation_label,
+};
 use crate::map_edit::{EditState, MapEditMsg, record_value_path};
 use crate::msg::{MapMsg, Msg};
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
@@ -92,6 +96,16 @@ pub struct PaletteUi {
     pub preview: Option<Handle<Viewport<Msg, SceneViewport>>>,
     pub info_label: Option<Handle<Label>>,
     pub ref_links: HashMap<String, Handle<LinkLabel<Msg>>>,
+    /// Generated stamp field widgets by path (forms and tests).
+    pub stamp_combos: HashMap<String, Handle<ComboBox<Msg>>>,
+    pub stamp_checks: HashMap<String, Handle<CheckBox<Msg>>>,
+    pub stamp_ints: HashMap<String, Handle<SpinEdit<Msg>>>,
+    pub stamp_texts: HashMap<String, Handle<Edit<Msg>>>,
+    /// Lookup row values and captions by field path; row 0 is `(none)`.
+    pub stamp_lookup_values: HashMap<String, Vec<Option<i64>>>,
+    pub stamp_lookup_labels: HashMap<String, Vec<String>>,
+    /// Coordinate picker button for a stamp coordinate triple, when present.
+    pub stamp_coord_pick: Option<Handle<Button<Msg>>>,
     build_key: Option<BuildKey>,
     filter_text: String,
     grid: Option<Arc<Mutex<GraphicGridState>>>,
@@ -191,6 +205,13 @@ pub fn build(
         preview: None,
         info_label: None,
         ref_links: HashMap::new(),
+        stamp_combos: HashMap::new(),
+        stamp_checks: HashMap::new(),
+        stamp_ints: HashMap::new(),
+        stamp_texts: HashMap::new(),
+        stamp_lookup_values: HashMap::new(),
+        stamp_lookup_labels: HashMap::new(),
+        stamp_coord_pick: None,
         build_key: None,
         filter_text: String::new(),
         grid: None,
@@ -304,6 +325,13 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
     palette.preview = None;
     palette.info_label = None;
     palette.ref_links.clear();
+    palette.stamp_combos.clear();
+    palette.stamp_checks.clear();
+    palette.stamp_ints.clear();
+    palette.stamp_texts.clear();
+    palette.stamp_lookup_values.clear();
+    palette.stamp_lookup_labels.clear();
+    palette.stamp_coord_pick = None;
     palette.filter_text.clear();
     palette.grid = None;
     palette.stamp_rows.clear();
@@ -900,9 +928,23 @@ fn build_entity_palette(
             .bounds(0, 0, PALETTE_WIDTH, 0),
     );
     let mut fields = Vec::new();
-    collect_stamp_fields(&def.fields, "", "", &mut fields, true);
+    collect_stamp_fields(&def.fields, "", "", record, &mut fields, true);
     let form_width = PALETTE_WIDTH - 24;
-    let height = 4 + fields.len() as i32 * 24;
+    let total_rows: i32 = fields
+        .iter()
+        .map(|stamp_field| {
+            let presentation = stamp_field.field.presentation_for(record);
+            let mut rows = 1;
+            if presentation.widget.as_deref() == Some("door") {
+                rows += 1;
+            }
+            if stamp_field.coord.is_some() {
+                rows += 1;
+            }
+            rows
+        })
+        .sum();
+    let height = 4 + total_rows * 24;
     let form = ui.add(
         scroll,
         Panel::new()
@@ -911,28 +953,30 @@ fn build_entity_palette(
     );
     let mut y = 4;
     for stamp_field in fields {
+        let presentation = stamp_field.field.presentation_for(record);
         let label_text = format!("{}:", stamp_field.label);
         ui.add(
             form,
             Label::new(label_text.as_str())
                 .show_accel_char(false)
-                .hint(stamp_field.field.hints.help.clone().unwrap_or_default())
+                .hint(presentation_help(&presentation))
                 .bounds(6, y + 3, 98, 14),
         );
         let value = record_value_path(record, &stamp_field.path).cloned();
-        build_stamp_field(
+        let extra = build_stamp_field(
             ui,
             palette,
             form,
             doc_key,
             def,
             &stamp_field,
+            &presentation,
             value.as_ref(),
             y,
             schema,
             project,
         );
-        y += 24;
+        y += 24 * (1 + extra);
     }
 }
 
@@ -1011,38 +1055,50 @@ fn stamp_entry(
     (format!("{} {}", def.label, index + 1), None, String::new())
 }
 
+struct StampCoord {
+    map_path: String,
+    x_path: String,
+    y_path: String,
+    x_bounds: (i64, i64),
+    y_bounds: (i64, i64),
+}
+
 struct StampField {
     label: String,
     path: String,
     field: Field,
+    coord: Option<StampCoord>,
+}
+
+fn int_field_bounds(field: &Field) -> (i64, i64) {
+    match &field.ty {
+        FieldType::Int { min, max } => (*min, *max),
+        _ => (0, 64008),
+    }
 }
 
 fn collect_stamp_fields(
     fields: &[Field],
     label_prefix: &str,
     path_prefix: &str,
+    record: &Record,
     out: &mut Vec<StampField>,
     top_level: bool,
 ) {
     for field in fields {
-        if field.reserved {
+        if field.reserved || !field.applies_to(record) {
             continue;
         }
+        let presentation = field.presentation_for(record);
         if top_level
-            && field.roles.iter().any(|role| {
-                matches!(
-                    role,
-                    eostudio_core::schema::Role::CoordX(_) | eostudio_core::schema::Role::CoordY(_)
-                )
-            })
+            && presentation
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::CoordX(_) | Role::CoordY(_)))
         {
             continue;
         }
-        let label = field
-            .hints
-            .label
-            .clone()
-            .unwrap_or_else(|| humanize(&field.name));
+        let label = presentation_label(field, &presentation);
         let full_label = if label_prefix.is_empty() {
             label
         } else {
@@ -1054,16 +1110,60 @@ fn collect_stamp_fields(
             format!("{path_prefix}.{}", field.name)
         };
         if let FieldType::Struct(subfields) = &field.ty {
-            collect_stamp_fields(subfields, &full_label, &path, out, false);
+            let full_path_prefix = if path_prefix.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{path_prefix}.{}", field.name)
+            };
+            collect_stamp_fields(
+                subfields,
+                &full_label,
+                &full_path_prefix,
+                record,
+                out,
+                false,
+            );
             continue;
         }
         if matches!(field.ty, FieldType::List { .. }) {
             continue;
         }
+        let coord = presentation.roles.iter().find_map(|role| {
+            let Role::CoordMap(group) = role else {
+                return None;
+            };
+            let x_field = fields.iter().find(|candidate| {
+                candidate
+                    .roles_for(record)
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordX(candidate_group) if candidate_group == group))
+            })?;
+            let y_field = fields.iter().find(|candidate| {
+                candidate
+                    .roles_for(record)
+                    .iter()
+                    .any(|role| matches!(role, Role::CoordY(candidate_group) if candidate_group == group))
+            })?;
+            let sub_path = |name: &str| {
+                if path_prefix.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{path_prefix}.{name}")
+                }
+            };
+            Some(StampCoord {
+                map_path: path.clone(),
+                x_path: sub_path(&x_field.name),
+                y_path: sub_path(&y_field.name),
+                x_bounds: int_field_bounds(x_field),
+                y_bounds: int_field_bounds(y_field),
+            })
+        });
         out.push(StampField {
             label: full_label,
             path,
             field: field.clone(),
+            coord,
         });
     }
 }
@@ -1093,11 +1193,13 @@ fn build_sign_form(
     record: &Record,
 ) {
     let text = sign_text(record);
+    // Content sits under the 24-px section heading; keep the form controls in
+    // the body so the labels are visible.
     ui.add(
         content,
         Label::new("Title:")
             .show_accel_char(false)
-            .bounds(8, 6, 240, 14),
+            .bounds(8, 30, 240, 14),
     );
     ui.add(
         content,
@@ -1115,13 +1217,13 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(8, 22, PALETTE_WIDTH - 24, 21),
+            .bounds(8, 46, PALETTE_WIDTH - 24, 21),
     );
     ui.add(
         content,
         Label::new("Message:")
             .show_accel_char(false)
-            .bounds(8, 50, 240, 14),
+            .bounds(8, 74, 240, 14),
     );
     ui.add(
         content,
@@ -1141,7 +1243,7 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(8, 66, PALETTE_WIDTH - 24, 140),
+            .bounds(8, 90, PALETTE_WIDTH - 24, 150),
     );
 }
 
@@ -1153,16 +1255,18 @@ fn build_stamp_field(
     doc_key: &DocKey,
     def: &EntityLayerDef,
     stamp_field: &StampField,
+    presentation: &FieldPresentation,
     value: Option<&Value>,
     y: i32,
     schema: &Schema,
     project: &Project,
-) {
+) -> i32 {
     let x = 108;
     let width = PALETTE_WIDTH - 24 - x - 6;
     let path = stamp_field.path.clone();
     let field = &stamp_field.field;
-    let table_ref = match &field.reference {
+    let help = presentation_help(presentation);
+    let table_ref = match &presentation.reference {
         Some(FieldRef::Table(table)) => Some(table.clone()),
         _ => None,
     };
@@ -1191,7 +1295,7 @@ fn build_stamp_field(
         };
         let mut link = LinkLabel::new(caption)
             .image(eostudio::table_icons::table_icon(&table))
-            .hint(stamp_field.field.hints.help.clone().unwrap_or_default())
+            .hint(help.clone())
             .bounds(x, y + 2, width - 24, 16)
             .on_click({
                 let doc = doc_key.clone();
@@ -1237,25 +1341,235 @@ fn build_stamp_field(
                     })
                 }),
         );
-        return;
+        if let Some(coord) = &stamp_field.coord {
+            let pick = ui.add(
+                form,
+                Button::new("Pick on map\u{2026}")
+                    .hint("Choose the destination map, X and Y on the map")
+                    .bounds(x, y + 24, width, 21)
+                    .on_click({
+                        let doc = doc_key.clone();
+                        let layer = def.key.clone();
+                        let map_path = coord.map_path.clone();
+                        let x_path = coord.x_path.clone();
+                        let y_path = coord.y_path.clone();
+                        let x_bounds = coord.x_bounds;
+                        let y_bounds = coord.y_bounds;
+                        Msg::Map(MapMsg::Edit {
+                            doc,
+                            edit: MapEditMsg::StampPickCoord {
+                                layer,
+                                map_path,
+                                x_path,
+                                y_path,
+                                x_bounds,
+                                y_bounds,
+                            },
+                        })
+                    }),
+            );
+            palette.stamp_coord_pick = Some(pick);
+            return 1;
+        }
+        return 0;
+    }
+    if presentation.widget.as_deref() == Some("door") {
+        let raw = match value {
+            Some(Value::Int(number)) => i32::try_from(*number).unwrap_or(0),
+            _ => 0,
+        };
+        let (checked, current_key) = door_state(raw);
+        let check = ui.add(
+            form,
+            CheckBox::new("")
+                .checked(checked)
+                .hint(help.clone())
+                .bounds(x, y + 2, width, 17)
+                .on_change({
+                    let doc = doc_key.clone();
+                    let layer = def.key.clone();
+                    let path = path.clone();
+                    move |checked| {
+                        Msg::Map(MapMsg::Edit {
+                            doc: doc.clone(),
+                            edit: MapEditMsg::StampDoorState {
+                                layer: layer.clone(),
+                                path: path.clone(),
+                                checked,
+                            },
+                        })
+                    }
+                }),
+        );
+        palette.stamp_checks.insert(path.clone(), check);
+        ui.add(
+            form,
+            Label::new("Key:")
+                .show_accel_char(false)
+                .bounds(6, y + 24 + 3, 98, 14),
+        );
+        if let Some(lookup) = &presentation.lookup {
+            let entries = lookup_choices(project, lookup);
+            let mut items = vec!["(none)".to_owned()];
+            let mut values: Vec<Option<i64>> = vec![None];
+            for entry in entries {
+                items.push(entry.label);
+                values.push(Some(entry.value));
+            }
+            let selected = current_key
+                .and_then(|key| values.iter().position(|value| *value == Some(key)))
+                .unwrap_or(0);
+            let combo_values = values.clone();
+            let combo_items = items.clone();
+            let combo = ui.add(
+                form,
+                ComboBox::new()
+                    .style(ComboStyle::DropDownList)
+                    .items(items)
+                    .selected(selected)
+                    .hint(help.clone())
+                    .bounds(x, y + 24, width, 21)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        let layer = def.key.clone();
+                        let path = path.clone();
+                        move |row| {
+                            let key = row.and_then(|row| combo_values.get(row).copied().flatten());
+                            Msg::Map(MapMsg::Edit {
+                                doc: doc.clone(),
+                                edit: MapEditMsg::StampDoorKey {
+                                    layer: layer.clone(),
+                                    path: path.clone(),
+                                    key,
+                                },
+                            })
+                        }
+                    }),
+            );
+            palette.stamp_combos.insert(path.clone(), combo);
+            palette.stamp_lookup_values.insert(path.clone(), values);
+            palette
+                .stamp_lookup_labels
+                .insert(path.clone(), combo_items);
+        }
+        return 1;
+    }
+    if let Some(lookup) = &presentation.lookup {
+        let entries = lookup_choices(project, lookup);
+        let mut items = vec!["(none)".to_owned()];
+        let mut values: Vec<Option<i64>> = vec![None];
+        for entry in entries {
+            items.push(entry.label);
+            values.push(Some(entry.value));
+        }
+        let current = match value {
+            Some(Value::Int(number)) if *number != 0 => Some(*number),
+            _ => None,
+        };
+        let selected = current
+            .and_then(|current| values.iter().position(|value| *value == Some(current)))
+            .unwrap_or(0);
+        let combo_values = values.clone();
+        let combo_items = items.clone();
+        let combo = ui.add(
+            form,
+            ComboBox::new()
+                .style(ComboStyle::DropDownList)
+                .items(items)
+                .selected(selected)
+                .hint(help.clone())
+                .bounds(x, y, width, 21)
+                .on_change({
+                    let doc = doc_key.clone();
+                    let layer = def.key.clone();
+                    let path = path.clone();
+                    move |row| {
+                        let value = row.and_then(|row| combo_values.get(row).copied().flatten());
+                        Msg::Map(MapMsg::Edit {
+                            doc: doc.clone(),
+                            edit: MapEditMsg::StampLookup {
+                                layer: layer.clone(),
+                                path: path.clone(),
+                                value,
+                            },
+                        })
+                    }
+                }),
+        );
+        palette.stamp_combos.insert(path.clone(), combo);
+        palette.stamp_lookup_values.insert(path.clone(), values);
+        palette
+            .stamp_lookup_labels
+            .insert(path.clone(), combo_items);
+        return 0;
     }
     match &field.ty {
         FieldType::Int { min, max } => {
+            if presentation.widget.as_deref() == Some("choice") && !presentation.labels.is_empty() {
+                let number = match value {
+                    Some(Value::Int(number)) => *number,
+                    _ => 0,
+                };
+                let labels = presentation.labels.clone();
+                let selected = if number >= 0 && (number as usize) < labels.len() {
+                    Some(number as usize)
+                } else if !labels.is_empty() {
+                    Some(labels.len() - 1)
+                } else {
+                    None
+                };
+                let mut combo = ComboBox::new()
+                    .style(ComboStyle::DropDownList)
+                    .items(labels)
+                    .hint(help.clone())
+                    .bounds(x, y, width, 21)
+                    .on_change({
+                        let doc = doc_key.clone();
+                        let layer = def.key.clone();
+                        let path = path.clone();
+                        move |row| {
+                            Msg::Map(MapMsg::Edit {
+                                doc: doc.clone(),
+                                edit: MapEditMsg::StampInt {
+                                    layer: layer.clone(),
+                                    path: path.clone(),
+                                    value: row.map_or(0, |row| row as i64),
+                                },
+                            })
+                        }
+                    });
+                if let Some(selected) = selected {
+                    combo = combo.selected(selected);
+                }
+                let combo = ui.add(form, combo);
+                palette.stamp_combos.insert(path.clone(), combo);
+                return 0;
+            }
             let number = match value {
                 Some(Value::Int(number)) => *number,
                 _ => 0,
             };
-            let min_i32 = i32::try_from(*min).unwrap_or(i32::MIN / 2);
-            let max_i32 = i32::try_from(*max).unwrap_or(i32::MAX / 2);
+            let (min_bound, max_bound) = presentation.int_bounds().unwrap_or((*min, *max));
+            let min_i32 = i32::try_from(min_bound).unwrap_or(i32::MIN / 2);
+            let max_i32 = i32::try_from(max_bound).unwrap_or(i32::MAX / 2);
             let number_i32 = i32::try_from(number.clamp(i64::from(min_i32), i64::from(max_i32)))
                 .unwrap_or(min_i32);
-            ui.add(
+            let unit = presentation
+                .unit
+                .clone()
+                .filter(|unit| !unit.trim().is_empty());
+            let input_width = if unit.is_some() {
+                (width - 56).max(64)
+            } else {
+                width
+            };
+            let spin = ui.add(
                 form,
                 SpinEdit::new()
                     .range(min_i32, max_i32)
                     .value(number_i32)
-                    .hint(field.hints.help.clone().unwrap_or_default())
-                    .bounds(x, y, width, 21)
+                    .hint(help.clone())
+                    .bounds(x, y, input_width, 21)
                     .on_change({
                         let doc = doc_key.clone();
                         let layer = def.key.clone();
@@ -1272,16 +1586,26 @@ fn build_stamp_field(
                         }
                     }),
             );
+            palette.stamp_ints.insert(path.clone(), spin);
+            if let Some(unit) = unit {
+                ui.add(
+                    form,
+                    Label::new(unit.as_str())
+                        .show_accel_char(false)
+                        .hint(help.clone())
+                        .bounds(x + input_width + 4, y + 4, width - input_width - 4, 14),
+                );
+            }
         }
         FieldType::String { .. } => {
             let text = match value {
                 Some(Value::Str(text)) => text.clone(),
                 _ => String::new(),
             };
-            ui.add(
+            let edit = ui.add(
                 form,
                 Edit::new(text)
-                    .hint(field.hints.help.clone().unwrap_or_default())
+                    .hint(help.clone())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -1299,14 +1623,15 @@ fn build_stamp_field(
                         }
                     }),
             );
+            palette.stamp_texts.insert(path.clone(), edit);
         }
         FieldType::Bool => {
             let checked = matches!(value, Some(Value::Bool(true)));
-            ui.add(
+            let check = ui.add(
                 form,
                 CheckBox::new("")
                     .checked(checked)
-                    .hint(field.hints.help.clone().unwrap_or_default())
+                    .hint(help.clone())
                     .bounds(x, y + 2, width, 17)
                     .on_change({
                         let doc = doc_key.clone();
@@ -1324,12 +1649,22 @@ fn build_stamp_field(
                         }
                     }),
             );
+            palette.stamp_checks.insert(path.clone(), check);
         }
         FieldType::Enum { name } => {
             let definition = schema.enum_def(name);
-            let labels: Vec<String> = definition
+            let variants: Vec<String> = definition
                 .map(|definition| definition.values.keys().cloned().collect())
                 .unwrap_or_default();
+            let labels: Vec<String> = variants
+                .iter()
+                .map(|variant| {
+                    schema
+                        .enum_attr_str(name, variant, "label")
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| humanize(variant))
+                })
+                .collect();
             let current = match value {
                 Some(Value::Enum(label)) => label.clone(),
                 Some(Value::Int(number)) => definition
@@ -1338,12 +1673,12 @@ fn build_stamp_field(
                     .unwrap_or_default(),
                 _ => String::new(),
             };
-            let selected = labels.iter().position(|label| *label == current);
-            let rows_labels = labels.clone();
+            let selected = variants.iter().position(|label| *label == current);
+            let commit_variants = variants.clone();
             let mut combo = ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(labels)
-                .hint(field.hints.help.clone().unwrap_or_default())
+                .hint(help.clone())
                 .bounds(x, y, width, 21)
                 .on_change({
                     let doc = doc_key.clone();
@@ -1351,7 +1686,7 @@ fn build_stamp_field(
                     let path = path.clone();
                     move |row| {
                         let variant = row
-                            .and_then(|row| rows_labels.get(row).cloned())
+                            .and_then(|row| commit_variants.get(row).cloned())
                             .unwrap_or_default();
                         Msg::Map(MapMsg::Edit {
                             doc: doc.clone(),
@@ -1366,10 +1701,12 @@ fn build_stamp_field(
             if let Some(selected) = selected {
                 combo = combo.selected(selected);
             }
-            ui.add(form, combo);
+            let combo = ui.add(form, combo);
+            palette.stamp_combos.insert(path.clone(), combo);
         }
         _ => {}
     }
+    0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1422,8 +1759,27 @@ fn refresh_dynamic(
                 ui[list].select(Some(row));
             }
         }
-        LayerId::Entity(_) => {
-            let _ = project;
+        LayerId::Entity(key) => {
+            let _ = (project, source);
+            if let Some(record) = edit.stamp(key).and_then(|stamp| stamp.selected_record()) {
+                for (path, handle) in &palette.stamp_ints {
+                    let Some(Value::Int(number)) = record_value_path(record, path) else {
+                        continue;
+                    };
+                    let value = i32::try_from(*number).unwrap_or(0);
+                    if ui[*handle].get_value() != value {
+                        ui[*handle].set_value(value);
+                    }
+                }
+                for (path, handle) in &palette.stamp_texts {
+                    let Some(Value::Str(text)) = record_value_path(record, path) else {
+                        continue;
+                    };
+                    if ui[*handle].text() != text.as_str() {
+                        ui[*handle].set_text(text.clone());
+                    }
+                }
+            }
         }
     }
 }

@@ -278,7 +278,7 @@ mod tests {
                     ("npc", Value::Int(5)),
                     ("x", Value::Int(1)),
                     ("y", Value::Int(2)),
-                    ("spawn_type", Value::Int(3)),
+                    ("spawn_type", Value::Enum("normal".into())),
                     ("time", Value::Int(60)),
                     ("amount", Value::Int(2)),
                 ],

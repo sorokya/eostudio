@@ -20,8 +20,9 @@ use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_coord_triples,
-    entity_first_ref, entity_layer_by_role, entity_layer_records, entity_records_at,
-    enum_value_i32, layer_fill_tile, map_display_name, spec_attr_str, spec_i32_at, spec_variant,
+    entity_direction, entity_first_ref, entity_layer_by_role, entity_layer_records,
+    entity_records_at, enum_value_i32, layer_fill_tile, map_display_name, spec_attr_str,
+    spec_i32_at, spec_variant,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -978,9 +979,12 @@ fn leaf_stack_tile_at(
                 else {
                     continue;
                 };
+                let direction = entity_direction(layer, record)
+                    .and_then(Direction::from_u8)
+                    .unwrap_or(Direction::Down);
                 npc_sprites(
                     graphic,
-                    Direction::Down,
+                    direction,
                     NpcAction::Stand,
                     0,
                     shifted,
@@ -1177,11 +1181,14 @@ impl MapHooks for MapSceneHooks<'_> {
                 } else {
                     0
                 };
+                let direction = entity_direction(layer, record)
+                    .and_then(Direction::from_u8)
+                    .unwrap_or(Direction::Down);
                 let offset = stack_offset(position, total);
                 let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
                 scene.sprites.extend(npc_sprites(
                     graphic,
-                    Direction::Down,
+                    direction,
                     NpcAction::Stand,
                     frame,
                     shifted,
@@ -1205,7 +1212,7 @@ impl MapHooks for MapSceneHooks<'_> {
                 let shifted = (anchor.0 + entity.offset.0, anchor.1 + entity.offset.1);
                 let mut sprites = npc_sprites(
                     entity.graphic,
-                    Direction::Down,
+                    entity.direction,
                     NpcAction::Stand,
                     frame,
                     shifted,

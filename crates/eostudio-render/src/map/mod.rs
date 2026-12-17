@@ -26,6 +26,7 @@ use eostudio_core::map_model::{
 use eostudio_core::record::{Record, RefValue};
 use eostudio_core::schema::{Anchor, AnimationRule, DrawPass, GraphicLayerDef, Schema};
 
+use crate::actors::Direction;
 use crate::clock::Clock;
 use crate::types::{BitmapRef, BitmapSource, Blend, IRect, Line, Scene, Sprite};
 
@@ -264,6 +265,9 @@ pub struct PreviewEntity {
     pub amount: i64,
     pub is_gold: bool,
     pub offset: (i32, i32),
+    /// Facing direction for an NPC preview (static NPC spawns use the time
+    /// field as direction, eo-verity server/src/game/Npccontrol.cpp:88-94).
+    pub direction: Direction,
 }
 
 /// Cursor preview overlay built by the map editor (D35) and drawn by

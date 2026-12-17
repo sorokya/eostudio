@@ -129,25 +129,21 @@ fn marker_art(id: u32) -> Option<Rgba8> {
             }
         }
         MARKER_SIGN => {
-            image.set_pixel(15, 5, detail);
-            image.set_pixel(16, 5, detail);
-            for x in 11..=20 {
-                image.set_pixel(x, 6, edge);
-                image.set_pixel(x, 7, detail);
-                image.set_pixel(x, 8, edge);
-                image.set_pixel(x, 9, edge);
+            // A small signboard on a post, kept fully inside the diamond.
+            for y in 5..=9 {
+                for x in 10..=21 {
+                    let border = x == 10 || x == 21 || y == 5 || y == 9;
+                    let text_line = (y == 6 || y == 7) && (12..=19).contains(&x);
+                    let color = if border || text_line { edge } else { detail };
+                    image.set_pixel(x, y, color);
+                }
             }
-            for x in 11..=20 {
-                image.set_pixel(x, 6, detail);
+            for y in 10..=13 {
+                image.set_pixel(15, y, edge);
+                image.set_pixel(16, y, edge);
             }
-            image.set_pixel(13, 8, edge);
-            image.set_pixel(14, 8, edge);
-            image.set_pixel(17, 8, edge);
-            image.set_pixel(18, 8, edge);
-            image.set_pixel(15, 10, edge);
-            image.set_pixel(16, 10, edge);
-            image.set_pixel(14, 11, edge);
-            image.set_pixel(17, 11, edge);
+            image.set_pixel(14, 13, edge);
+            image.set_pixel(17, 13, edge);
         }
         MARKER_CHEST => {
             for x in 11..=20 {

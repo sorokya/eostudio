@@ -4,11 +4,12 @@
 //! result.
 
 use eostudio_core::map_model::{
-    MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_first_ref,
-    entity_layer_by_role, entity_layer_records, map_height, map_width,
+    MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_direction,
+    entity_first_ref, entity_layer_by_role, entity_layer_records, map_height, map_width,
 };
 use eostudio_core::project::Project;
 use eostudio_core::schema::{EntityLayerDef, Schema};
+use eostudio_render::Direction;
 use eostudio_render::map::{
     EditorOverlayKind, MapPreview, PREVIEW_ALPHA, PreviewEntity, PreviewEntityKind, PreviewGraphic,
     PreviewGrid, PreviewMarker, stack_offset,
@@ -167,6 +168,9 @@ fn build_entity_preview(
                     else {
                         continue;
                     };
+                    let direction = entity_direction(def, record)
+                        .and_then(Direction::from_u8)
+                        .unwrap_or(Direction::Down);
                     entities.push(PreviewEntity {
                         tile,
                         kind: PreviewEntityKind::Npc,
@@ -174,6 +178,7 @@ fn build_entity_preview(
                         amount: 0,
                         is_gold: false,
                         offset: stack_offset(position, total),
+                        direction,
                     });
                 }
             }
@@ -211,6 +216,7 @@ fn build_entity_preview(
                         amount: i64::from(entity_amount(def, record).max(1)),
                         is_gold,
                         offset: stack_offset(other + position, total),
+                        direction: Direction::Down,
                     });
                 }
             }
