@@ -1,0 +1,261 @@
+//! Mapping project paths to record/map/quest/client identities (DESIGN.md §4.1).
+//!
+//! The path rules use the layout constants from `eostudio-core::project` so the
+//! git panel and semantic diff follow the same layout as project loading.
+
+use eostudio_core::keys::Key;
+use eostudio_core::project::{
+    CLIENT_DIR, GFX_DIR, LOCK_FILE, MANIFEST_FILE, MAPS_DIR, PASSTHROUGH_DIR, Project, QUESTS_DIR,
+    SCHEMA_DIR,
+};
+use eostudio_core::record::Value;
+use eostudio_core::schema::Role;
+
+use crate::error::{GitError, Result};
+
+/// The kind of project item a repository path belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PathKind {
+    /// A schema-driven record file, `[table]/[key].toml`.
+    Record,
+    /// A project map, `maps/[key].toml`.
+    Map,
+    /// A quest source file, `quests/[key].oqf|.eqf`.
+    Quest,
+    /// Optional quest metadata, `quests/[key].toml`.
+    QuestMeta,
+    /// A canonical client text/data file under `client/`.
+    Client,
+    /// A schema file under `schema/`.
+    Schema,
+    /// A graphics file under `gfx/`.
+    Graphics,
+    /// A verbatim passthrough file under `passthrough/`.
+    Passthrough,
+    /// `eostudio.toml`.
+    Manifest,
+    /// `ids.lock.toml`.
+    Lock,
+    /// `formulas.toml`.
+    Formulas,
+    /// Anything else in the repository.
+    Other,
+}
+
+/// A repository path mapped to its project item identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPath {
+    /// The repository-relative path, using `/` separators.
+    pub path: String,
+    pub kind: PathKind,
+    /// The table/directory name when the path belongs to one.
+    pub table: Option<String>,
+    /// The record key, map/quest key or relative file identifier.
+    pub key: Option<String>,
+}
+
+impl ProjectPath {
+    /// The record key for a record path, when it is a valid key.
+    pub fn record_key(&self) -> Option<Key> {
+        let key = self.key.as_deref()?;
+        Key::new(key).ok()
+    }
+}
+
+/// Maps a repository-relative path to its project layout identity.
+pub fn map_path(path: &str) -> ProjectPath {
+    let path = path.replace('\\', "/");
+    let path = path.trim_start_matches("./");
+    let base = |kind| ProjectPath {
+        path: path.to_owned(),
+        kind,
+        table: None,
+        key: None,
+    };
+    if path == MANIFEST_FILE {
+        return base(PathKind::Manifest);
+    }
+    if path == LOCK_FILE {
+        return base(PathKind::Lock);
+    }
+    if path == "formulas.toml" {
+        return base(PathKind::Formulas);
+    }
+    let Some((dir, rest)) = path.split_once('/') else {
+        return base(PathKind::Other);
+    };
+    match dir {
+        SCHEMA_DIR => {
+            if let Some(table) = rest.strip_suffix(".toml")
+                && !table.contains('/')
+            {
+                return ProjectPath {
+                    path: path.to_owned(),
+                    kind: PathKind::Schema,
+                    table: Some(table.to_owned()),
+                    key: None,
+                };
+            }
+            base(PathKind::Other)
+        }
+        MAPS_DIR => {
+            if let Some(key) = rest.strip_suffix(".toml")
+                && !key.contains('/')
+                && Key::new(key).is_ok()
+            {
+                return ProjectPath {
+                    path: path.to_owned(),
+                    kind: PathKind::Map,
+                    table: Some("maps".to_owned()),
+                    key: Some(key.to_owned()),
+                };
+            }
+            base(PathKind::Other)
+        }
+        QUESTS_DIR => {
+            if rest.contains('/') {
+                return base(PathKind::Other);
+            }
+            if let Some(key) = rest.strip_suffix(".toml")
+                && Key::new(key).is_ok()
+            {
+                return ProjectPath {
+                    path: path.to_owned(),
+                    kind: PathKind::QuestMeta,
+                    table: Some("quests".to_owned()),
+                    key: Some(key.to_owned()),
+                };
+            }
+            for extension in ["oqf", "eqf"] {
+                if let Some(key) = rest.strip_suffix(&format!(".{extension}"))
+                    && Key::new(key).is_ok()
+                {
+                    return ProjectPath {
+                        path: path.to_owned(),
+                        kind: PathKind::Quest,
+                        table: Some("quests".to_owned()),
+                        key: Some(key.to_owned()),
+                    };
+                }
+            }
+            base(PathKind::Other)
+        }
+        CLIENT_DIR => ProjectPath {
+            path: path.to_owned(),
+            kind: PathKind::Client,
+            table: Some(CLIENT_DIR.to_owned()),
+            key: Some(rest.to_owned()),
+        },
+        GFX_DIR => {
+            let mut parts = rest.split('/');
+            if let (Some(file), Some(leaf)) = (parts.next(), parts.next())
+                && !file.is_empty()
+                && !leaf.is_empty()
+                && parts.next().is_none()
+            {
+                let key = leaf
+                    .strip_suffix(".png")
+                    .or_else(|| leaf.strip_suffix("_meta.toml"))
+                    .unwrap_or(leaf);
+                return ProjectPath {
+                    path: path.to_owned(),
+                    kind: PathKind::Graphics,
+                    table: Some(GFX_DIR.to_owned()),
+                    key: Some(format!("{file}/{key}")),
+                };
+            }
+            base(PathKind::Other)
+        }
+        PASSTHROUGH_DIR => {
+            if rest.is_empty() {
+                return base(PathKind::Other);
+            }
+            ProjectPath {
+                path: path.to_owned(),
+                kind: PathKind::Passthrough,
+                table: Some(PASSTHROUGH_DIR.to_owned()),
+                key: Some(rest.to_owned()),
+            }
+        }
+        "" => base(PathKind::Other),
+        table => {
+            if let Some(key) = rest.strip_suffix(".toml")
+                && !key.contains('/')
+                && Key::new(key).is_ok()
+            {
+                return ProjectPath {
+                    path: path.to_owned(),
+                    kind: PathKind::Record,
+                    table: Some(table.to_owned()),
+                    key: Some(key.to_owned()),
+                };
+            }
+            base(PathKind::Other)
+        }
+    }
+}
+
+/// A readable display name for a project path using the loaded project model.
+///
+/// Records use their `name`-role field, maps their header name, and other
+/// project items their key or relative path. Returns `None` for paths that are
+/// not project items.
+pub fn readable_name(project: &Project, path: &str) -> Option<String> {
+    let mapping = map_path(path);
+    match mapping.kind {
+        PathKind::Record => {
+            let table = mapping.table.as_deref()?;
+            let key = mapping.record_key()?;
+            let schema = project.schema(table)?;
+            let record = project.tables.get(table)?.get(&key)?;
+            let field = schema.fields.iter().find(|field| field.role(&Role::Name))?;
+            match record.get(&field.name) {
+                Some(Value::Str(name)) if !name.trim().is_empty() => Some(name.clone()),
+                _ => Some(key.to_string()),
+            }
+        }
+        PathKind::Map => {
+            let key = mapping.record_key()?;
+            let map = project.maps.get(&key)?;
+            let name = map.header.name.trim();
+            Some(if name.is_empty() {
+                key.to_string()
+            } else {
+                name.to_owned()
+            })
+        }
+        PathKind::Quest | PathKind::QuestMeta => mapping.key,
+        PathKind::Client => mapping.key.map(|relative| {
+            relative
+                .rsplit('/')
+                .next()
+                .unwrap_or(relative.as_str())
+                .to_owned()
+        }),
+        PathKind::Schema => mapping.table,
+        PathKind::Manifest => Some(project.manifest.name.clone()),
+        PathKind::Lock | PathKind::Formulas => Some(mapping.path),
+        PathKind::Graphics | PathKind::Passthrough => mapping.key,
+        PathKind::Other => None,
+    }
+}
+
+/// Convenience: like [`readable_name`], falling back to the key or path.
+pub fn display_name(project: &Project, path: &str) -> String {
+    let mapping = map_path(path);
+    readable_name(project, path)
+        .or_else(|| mapping.key.clone())
+        .unwrap_or(mapping.path)
+}
+
+impl std::str::FromStr for ProjectPath {
+    type Err = GitError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let path = map_path(value);
+        if path.path.is_empty() {
+            return Err(GitError::InvalidInput("empty project path".to_owned()));
+        }
+        Ok(path)
+    }
+}
