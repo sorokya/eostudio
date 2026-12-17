@@ -125,6 +125,14 @@ pub struct App {
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
+    /// Map key that opened the activation picker (for warp history).
+    map_pick_from: Option<Key>,
+    /// App-owned map clipboard shared across maps and documents (M7 D32).
+    pub(crate) clipboard: Option<crate::map_edit::clipboard::MapClipboard>,
+    /// Warp navigation Back/Forward history.
+    pub(crate) nav_history: crate::map_edit::history::NavigationHistory,
+    /// Minimap overview dock (built when the first map opens).
+    pub(crate) minimap_dock: Option<crate::map_edit::minimap::MinimapDock>,
     /// Project-level undo history (record/map commands and manifest edits).
     pub(crate) project_undo: UndoStack,
     /// Whether the project tree (or its filter) had keyboard focus; updated on
@@ -247,6 +255,10 @@ impl Application for App {
             pending_close: None,
             map_pick,
             map_pick_targets: Vec::new(),
+            map_pick_from: None,
+            clipboard: None,
+            nav_history: crate::map_edit::history::NavigationHistory::new(),
+            minimap_dock: None,
             project_undo: UndoStack::new(),
             tree_focused,
             quest_focused,
@@ -367,9 +379,45 @@ impl App {
             MenuMsg::Exit => self.exit(ui),
             MenuMsg::Undo => self.undo_redo(ui, true),
             MenuMsg::Redo => self.undo_redo(ui, false),
-            MenuMsg::Cut => status::set_message(ui, self.status, "Cut is not available yet"),
-            MenuMsg::Copy => status::set_message(ui, self.status, "Copy is not available yet"),
-            MenuMsg::Paste => status::set_message(ui, self.status, "Paste is not available yet"),
+            MenuMsg::Cut => {
+                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
+                    crate::map_edit::handle_edit(
+                        self,
+                        ui,
+                        &doc,
+                        crate::map_edit::MapEditMsg::CutSelection,
+                    );
+                    self.refresh_commands(ui);
+                } else {
+                    status::set_message(ui, self.status, "Cut is not available yet");
+                }
+            }
+            MenuMsg::Copy => {
+                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
+                    crate::map_edit::handle_edit(
+                        self,
+                        ui,
+                        &doc,
+                        crate::map_edit::MapEditMsg::CopySelection,
+                    );
+                    self.refresh_commands(ui);
+                } else {
+                    status::set_message(ui, self.status, "Copy is not available yet");
+                }
+            }
+            MenuMsg::Paste => {
+                if let Some(doc @ DocKey::Map(_)) = self.active_document_key(ui) {
+                    crate::map_edit::handle_edit(
+                        self,
+                        ui,
+                        &doc,
+                        crate::map_edit::MapEditMsg::PasteClipboard,
+                    );
+                    self.refresh_commands(ui);
+                } else {
+                    status::set_message(ui, self.status, "Paste is not available yet");
+                }
+            }
             MenuMsg::Find => self.open_find(ui),
             MenuMsg::FindNext => self.find_next(ui, true),
             MenuMsg::FindPrevious => self.find_next(ui, false),
@@ -664,7 +712,8 @@ impl App {
             | ViewMsg::MapZoomOut
             | ViewMsg::MapZoomActual
             | ViewMsg::ToggleMapGrid
-            | ViewMsg::ToggleMapSpecs => self.handle_map_view(ui, message),
+            | ViewMsg::ToggleMapSpecs
+            | ViewMsg::ToggleMapMinimap => self.handle_map_view(ui, message),
         }
     }
 
@@ -721,15 +770,21 @@ impl App {
                     let visible = !state.show_specs;
                     map_doc::set_specs(ui, state, map, &open.project, source, visible);
                 }
+                ViewMsg::ToggleMapMinimap => {
+                    let visible = !state.show_minimap;
+                    map_doc::set_minimap(ui, state, map, &open.project, source, visible);
+                }
                 _ => {}
             }
         }
-        if matches!(action, ViewMsg::ToggleMapGrid | ViewMsg::ToggleMapSpecs)
-            && let Some(view) = self
-                .documents
-                .get(index)
-                .and_then(|document| document.map.as_ref())
-                .map(map_doc::view_state)
+        if matches!(
+            action,
+            ViewMsg::ToggleMapGrid | ViewMsg::ToggleMapSpecs | ViewMsg::ToggleMapMinimap
+        ) && let Some(view) = self
+            .documents
+            .get(index)
+            .and_then(|document| document.map.as_ref())
+            .map(map_doc::view_state)
         {
             self.apply_map_view_change(ui, view);
         }
@@ -884,6 +939,7 @@ impl App {
             }
         };
         self.last_map_key = None;
+        self.nav_history.clear();
         self.sim_session = SimState::formula_defaults(&open.project);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = Some(open);
@@ -1003,6 +1059,7 @@ impl App {
         self.pending_load = None;
         self.discard_documents(ui);
         self.retire_map_docks(ui);
+        self.nav_history.clear();
         self.last_map_key = None;
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
@@ -1639,7 +1696,7 @@ impl App {
 
     /// The map key the map docks should follow: the active map document, or
     /// the last map shown when a tool dock has focus.
-    fn current_map_key(&self, ui: &Ui<Msg>) -> Option<Key> {
+    pub(crate) fn current_map_key(&self, ui: &Ui<Msg>) -> Option<Key> {
         let exists = |key: &Key| {
             self.open
                 .as_ref()
@@ -1670,10 +1727,19 @@ impl App {
         if let Some(dock) = self.properties_dock.take() {
             ui.remove_panel(dock.panel);
         }
+        if let Some(mut dock) = self.minimap_dock.take() {
+            if let Some(timer) = dock.timer.take() {
+                ui.kill_timer(timer);
+            }
+            ui.remove_panel(dock.panel);
+        }
     }
 
     fn ensure_map_docks(&mut self, ui: &mut Ui<Msg>) {
-        if self.entity_list_dock.is_some() && self.properties_dock.is_some() {
+        if self.entity_list_dock.is_some()
+            && self.properties_dock.is_some()
+            && self.minimap_dock.is_some()
+        {
             return;
         }
         let Some(map_key) = self.current_map_key(ui) else {
@@ -1707,6 +1773,10 @@ impl App {
                 &self.music_names,
             );
             self.properties_dock = Some(built);
+        }
+        if self.minimap_dock.is_none() {
+            let built = crate::map_edit::minimap::build_dock(ui, dock_host, &map_key);
+            self.minimap_dock = Some(built);
         }
     }
 
@@ -1754,6 +1824,68 @@ impl App {
                 dock.revision = revision;
             }
         }
+        self.refresh_minimap_dock(ui, &map_key, revision);
+    }
+
+    /// Shows or hides the minimap dock for the active map and requests a
+    /// throttled redraw when its map/view signature changed.
+    fn refresh_minimap_dock(&mut self, ui: &mut Ui<Msg>, map_key: &Key, revision: u64) {
+        let Some(dock) = self.minimap_dock.as_mut() else {
+            return;
+        };
+        let show = self
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Map(map_key.clone()))
+            .and_then(|document| document.map.as_ref())
+            .is_some_and(|map| map.show_minimap);
+        let closed = ui[self.dock]
+            .is_panel_closed(crate::map_edit::minimap::MINIMAP_PANEL_ID)
+            .unwrap_or(false);
+        if show && closed {
+            ui.show_panel(dock.panel);
+            dock.last_draw = None;
+            dock.last_signature = None;
+            dock.pending_signature = None;
+        }
+        if !show && !closed {
+            ui.close_panel(dock.panel);
+        }
+        if !show {
+            return;
+        }
+        if dock.map_key.as_ref() != Some(map_key) {
+            dock.map_key = Some(map_key.clone());
+            dock.last_signature = None;
+            dock.last_draw = None;
+            dock.pending_signature = None;
+        }
+        let App {
+            open,
+            documents,
+            minimap_dock,
+            ..
+        } = self;
+        let Some(open) = open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let Some(view) = documents
+            .iter()
+            .find(|document| document.key == DocKey::Map(map_key.clone()))
+            .and_then(|document| document.map.as_ref())
+        else {
+            return;
+        };
+        let Some(dock) = minimap_dock.as_mut() else {
+            return;
+        };
+        crate::map_edit::minimap::request_refresh(ui, dock, map_key, map, schema, view, revision);
     }
 
     /// Rebuilds one open map document's scene and status after a map edit.
@@ -3333,7 +3465,7 @@ impl App {
             return;
         }
         if entries.len() == 1 {
-            self.open_tile_target(ui, &entries[0].target);
+            self.open_tile_target(ui, &entries[0].target, Some(from_key));
             return;
         }
         let doc_key = DocKey::Map(from_key.clone());
@@ -3347,13 +3479,23 @@ impl App {
             return;
         };
         self.map_pick_targets = entries.iter().map(|entry| entry.target.clone()).collect();
+        self.map_pick_from = Some(from_key.clone());
         map_doc::open_activation_picker(ui, self.map_pick, viewport, &entries);
     }
 
-    fn open_tile_target(&mut self, ui: &mut Ui<Msg>, target: &map_doc::TileTarget) {
+    fn open_tile_target(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        target: &map_doc::TileTarget,
+        from_key: Option<&Key>,
+    ) {
         match target {
             map_doc::TileTarget::Map { key, tile } => {
-                self.open_map_at(ui, key, Some(*tile));
+                if let Some(from_key) = from_key {
+                    crate::map_edit::history::follow_warp(self, ui, from_key, key, *tile);
+                } else {
+                    self.open_map_at(ui, key, Some(*tile));
+                }
             }
             map_doc::TileTarget::Npc(key) => {
                 self.open_record_ref(ui, "npcs", key);
@@ -3371,30 +3513,59 @@ impl App {
                 self.refresh_commands(ui);
                 return;
             }
+            MapMsg::MinimapMouse { event } => {
+                crate::map_edit::minimap::handle_mouse(self, ui, event);
+                self.refresh_commands(ui);
+                return;
+            }
+            MapMsg::MinimapResize { size } => {
+                if let Some(dock) = self.minimap_dock.as_mut() {
+                    let size = (size.width.max(1), size.height.max(1));
+                    if dock.size != size {
+                        dock.size = size;
+                        dock.last_signature = None;
+                        dock.last_draw = None;
+                        dock.pending_signature = None;
+                    }
+                }
+                return;
+            }
+            MapMsg::MinimapTick => {
+                if let Some(dock) = self.minimap_dock.as_mut() {
+                    dock.timer = None;
+                    dock.last_draw = None;
+                }
+                return;
+            }
             other => other,
         };
         if let MapMsg::Mouse { doc, event } = &message
             && matches!(
                 event.kind,
-                bevel::MouseKind::Down(bevel::MouseButton::Left)
-                    | bevel::MouseKind::Move
+                bevel::MouseKind::Down(
+                    bevel::MouseButton::Left
+                        | bevel::MouseButton::Back
+                        | bevel::MouseButton::Forward
+                ) | bevel::MouseKind::Move
                     | bevel::MouseKind::Up(bevel::MouseButton::Left)
             )
         {
-            crate::map_edit::stroke::handle_mouse(self, ui, doc, *event);
+            crate::map_edit::handle_mouse(self, ui, doc, *event);
         }
         match message {
             MapMsg::PickActivation(row) => {
                 let target = self.map_pick_targets.get(row).cloned();
                 self.map_pick_targets.clear();
+                let from_key = self.map_pick_from.take();
                 ui.close_pick_list(self.map_pick);
                 if let Some(target) = target {
-                    self.open_tile_target(ui, &target);
+                    self.open_tile_target(ui, &target, from_key.as_ref());
                 }
                 return;
             }
             MapMsg::PickCancel => {
                 self.map_pick_targets.clear();
+                self.map_pick_from = None;
                 ui.close_pick_list(self.map_pick);
                 return;
             }
@@ -3491,7 +3662,10 @@ impl App {
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
-            | MapMsg::DoorKeyRemove { .. } => return,
+            | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::MinimapMouse { .. }
+            | MapMsg::MinimapResize { .. }
+            | MapMsg::MinimapTick => return,
         };
         let Some(index) = self
             .documents
@@ -3516,7 +3690,10 @@ impl App {
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
-            | MapMsg::DoorKeyRemove { .. } => return,
+            | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::MinimapMouse { .. }
+            | MapMsg::MinimapResize { .. }
+            | MapMsg::MinimapTick => return,
             MapMsg::Mouse { event, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -3536,6 +3713,10 @@ impl App {
                 map_doc::handle_mouse(ui, state, map, &open.project, source, event)
             }
             MapMsg::Key { event, .. } => {
+                let doc_key = DocKey::Map(map_key.clone());
+                if crate::map_edit::handle_key(self, ui, &doc_key, &event) {
+                    return;
+                }
                 let Some(open) = self.open.as_ref() else {
                     return;
                 };
@@ -4318,7 +4499,7 @@ impl App {
 
     /// Applies changed map view toggles to every open map document and saves
     /// them in the user settings so new and navigated maps inherit them.
-    fn apply_map_view_change(&mut self, ui: &mut Ui<Msg>, view: map_doc::MapViewState) {
+    pub(crate) fn apply_map_view_change(&mut self, ui: &mut Ui<Msg>, view: map_doc::MapViewState) {
         self.settings.map_view = view.clone();
         {
             let Some(open) = self.open.as_ref() else {
@@ -4434,10 +4615,23 @@ impl App {
         ui[self.toolbar].set_button_enabled(toolbar::REDO, redo_label.is_some());
         let map_state = active_document
             .and_then(|document| document.map.as_ref())
-            .map(|map| (map.show_iso_grid, map.show_specs));
+            .map(|map| (map.show_iso_grid, map.show_specs, map.show_minimap));
         menus::set_map_commands(ui, self.form, map_state.is_some());
-        let (grid, specs) = map_state.unwrap_or((false, false));
-        menus::set_map_view_checks(ui, self.form, grid, specs);
+        let (grid, specs, minimap) = map_state.unwrap_or((false, false, false));
+        menus::set_map_view_checks(ui, self.form, grid, specs, minimap);
+        let can_back = self.nav_history.can_back();
+        let can_forward = self.nav_history.can_forward();
+        for document in &self.documents {
+            let Some(map) = document.map.as_ref() else {
+                continue;
+            };
+            if ui[map.back_button].is_enabled() != can_back {
+                ui[map.back_button].set_enabled(can_back);
+            }
+            if ui[map.forward_button].is_enabled() != can_forward {
+                ui[map.forward_button].set_enabled(can_forward);
+            }
+        }
     }
 
     pub(crate) fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {

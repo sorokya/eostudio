@@ -81,6 +81,7 @@ pub fn handle_mouse(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, event: Mo
                     }
                     paint_tiles(app, ui, index, &[tile], tool == Tool::Eraser, true);
                 }
+                Tool::Select => {}
             }
         }
         MouseKind::Move if event.buttons.left => {

@@ -75,6 +75,8 @@ pub struct MapViewState {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
+    /// Minimap overview dock toggle.
+    pub show_minimap: bool,
 }
 
 impl Default for MapViewState {
@@ -87,6 +89,7 @@ impl Default for MapViewState {
             show_npcs: true,
             show_items: true,
             animate: true,
+            show_minimap: false,
         }
     }
 }
@@ -146,6 +149,8 @@ struct SceneKey {
     animate_passes: u64,
     highlight: Option<(i32, i32)>,
     hover_tile: Option<(i32, i32)>,
+    selection: Option<map_edit::select::Selection>,
+    paste_preview: Option<map_edit::clipboard::PastePreview>,
 }
 
 /// Widgets and state for one open map document.
@@ -183,6 +188,12 @@ pub struct MapDocument {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
+    /// Whether the minimap overview dock is shown.
+    pub show_minimap: bool,
+    pub back_button: Handle<Button<Msg>>,
+    pub forward_button: Handle<Button<Msg>>,
+    pub minimap_button: Handle<Button<Msg>>,
+    pub clipboard_scope_button: Option<Handle<Button<Msg>>>,
     pub clock: Clock,
     /// Tile highlighted after following a warp.
     pub highlight: Option<(i32, i32)>,
@@ -358,6 +369,10 @@ impl MapDocument {
         self.center = center_tile_for_camera(self.camera, self.viewport_size, self.zoom);
     }
 
+    fn reset_scene(&mut self) {
+        self.last_build = None;
+    }
+
     fn scene_key(&self) -> SceneKey {
         let (tile_frame, animate_passes) = if self.animate {
             (self.clock.map_tile_frame(), self.clock.animate_passes())
@@ -379,6 +394,8 @@ impl MapDocument {
             animate_passes,
             highlight: self.highlight,
             hover_tile: self.hover_tile,
+            selection: self.edit.selection,
+            paste_preview: self.edit.paste_preview,
         }
     }
 
@@ -1300,7 +1317,7 @@ fn rebuild_scene(
     } else {
         map
     };
-    let (scene, camera) = build_scene_for_camera(
+    let (mut scene, camera) = build_scene_for_camera(
         render_map,
         project,
         source,
@@ -1314,6 +1331,24 @@ fn rebuild_scene(
         doc.camera,
         doc.zoom,
     );
+    if let Some(selection) = doc.edit.selection {
+        map_edit::select::append_selection_overlay(
+            &mut scene,
+            selection,
+            doc.camera,
+            doc.viewport_size,
+            doc.zoom,
+        );
+    }
+    if let Some(preview) = doc.edit.paste_preview {
+        map_edit::clipboard::append_paste_preview(
+            &mut scene,
+            preview,
+            doc.camera,
+            doc.viewport_size,
+            doc.zoom,
+        );
+    }
     doc.last_build_ms = start.elapsed().as_secs_f64() * 1000.0;
     ui[doc.viewport].renderer_mut().set_scene(scene, camera);
     doc.last_build = Some(key);
@@ -1341,6 +1376,19 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     }
     if ui[doc.specs_button].is_checked() != doc.show_specs {
         ui[doc.specs_button].set_checked(doc.show_specs);
+    }
+    if ui[doc.minimap_button].is_checked() != doc.show_minimap {
+        ui[doc.minimap_button].set_checked(doc.show_minimap);
+    }
+    if let Some(button) = doc.clipboard_scope_button {
+        let caption = doc.edit.clipboard_scope.label();
+        if ui[button].caption() != caption {
+            ui[button].set_caption(caption);
+        }
+        let all = doc.edit.clipboard_scope.all_visible();
+        if ui[button].is_checked() != all {
+            ui[button].set_checked(all);
+        }
     }
     let can_zoom_in = doc.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT);
     let can_zoom_out = doc.zoom > ZOOM_LEVELS[0];
@@ -1553,6 +1601,16 @@ impl MapMessageTarget {
     }
 }
 
+fn map_edit_button(doc_key: Option<&DocKey>, edit: map_edit::MapEditMsg) -> Msg {
+    match doc_key {
+        Some(doc) => Msg::Map(MapMsg::Edit {
+            doc: doc.clone(),
+            edit,
+        }),
+        None => Msg::Help(crate::msg::HelpMsg::MessageBoxClosed),
+    }
+}
+
 /// Builds the map document widgets inside `dock`.
 #[allow(clippy::too_many_arguments)]
 #[allow(dead_code)]
@@ -1675,6 +1733,10 @@ pub(crate) fn build_map_view_inner(
             .align(Align::Top)
             .bounds(0, 0, 0, 52),
     );
+    let editing_doc_key = match &target {
+        MapMessageTarget::Document(doc) => Some(doc.clone()),
+        MapMessageTarget::Picker => None,
+    };
 
     let overlay_button = ui.add(
         toolbar,
@@ -1761,18 +1823,53 @@ pub(crate) fn build_map_view_inner(
                 target.zoom_actual()
             }),
     );
+    let back_button = ui.add(
+        toolbar,
+        Button::new("Back")
+            .enabled(false)
+            .hint("Back in map history (Alt+Left)")
+            .bounds(448, 3, 48, 21)
+            .on_click(map_edit_button(
+                editing_doc_key.as_ref(),
+                map_edit::MapEditMsg::NavigateBack,
+            )),
+    );
+    let forward_button = ui.add(
+        toolbar,
+        Button::new("Fwd")
+            .enabled(false)
+            .hint("Forward in map history (Alt+Right)")
+            .bounds(500, 3, 44, 21)
+            .on_click(map_edit_button(
+                editing_doc_key.as_ref(),
+                map_edit::MapEditMsg::NavigateForward,
+            )),
+    );
+    let minimap_button = ui.add(
+        toolbar,
+        Button::new("Minimap")
+            .toggle(true)
+            .checked(view.show_minimap)
+            .hint("Show or hide the minimap overview")
+            .bounds(548, 3, 66, 21)
+            .on_toggle({
+                let doc_key = editing_doc_key.clone();
+                move |visible| {
+                    map_edit_button(
+                        doc_key.as_ref(),
+                        map_edit::MapEditMsg::SetShowMinimap { visible },
+                    )
+                }
+            }),
+    );
 
-    let editing_doc_key = match &target {
-        MapMessageTarget::Document(doc) => Some(doc.clone()),
-        MapMessageTarget::Picker => None,
-    };
     let mut edit_state = map_edit::EditState::new(schema);
     if let Some(project_map_schema) = schema {
         edit_state.ensure_defaults(project, project_map_schema);
     }
     let mut tool_buttons = Vec::new();
+    let mut tool_x = 6;
     if editable {
-        let mut tool_x = 6;
         for tool in tools::Tool::ALL {
             let width = ((tool.caption().chars().count() as i32) * 7 + 22).clamp(60, 132);
             let button = ui.add(
@@ -1797,6 +1894,32 @@ pub(crate) fn build_map_view_inner(
             tool_x += width + 4;
         }
     }
+    let clipboard_scope_button = if editable {
+        editing_doc_key.as_ref().map(|doc_key| {
+            let doc_key = doc_key.clone();
+            ui.add(
+                toolbar,
+                Button::new(edit_state.clipboard_scope.label())
+                    .toggle(true)
+                    .checked(edit_state.clipboard_scope.all_visible())
+                    .hint("Copy, cut and delete all visible layers or only the active layer")
+                    .bounds(tool_x, 28, 92, 21)
+                    .on_toggle(move |all| {
+                        let scope = if all {
+                            map_edit::clipboard::ClipboardScope::AllVisible
+                        } else {
+                            map_edit::clipboard::ClipboardScope::ActiveLayer
+                        };
+                        Msg::Map(MapMsg::Edit {
+                            doc: doc_key.clone(),
+                            edit: map_edit::MapEditMsg::SetClipboardScope(scope),
+                        })
+                    }),
+            )
+        })
+    } else {
+        None
+    };
     let status = ui.add(
         content,
         StatusBar::new()
@@ -1901,8 +2024,9 @@ pub(crate) fn build_map_view_inner(
             })
             .on_key({
                 let target = target.clone();
+                let editing = editing_doc_key.is_some();
                 move |event| {
-                    let handled = matches!(
+                    let navigation = matches!(
                         event.key,
                         BevelKey::Left
                             | BevelKey::Right
@@ -1924,7 +2048,14 @@ pub(crate) fn build_map_view_inner(
                                     | 'I',
                             )
                     );
-                    handled.then(|| target.key(event.clone()))
+                    let editing_key = editing
+                        && matches!(
+                            event.key,
+                            BevelKey::Escape
+                                | BevelKey::Delete
+                                | BevelKey::Char('s' | 'S' | 'c' | 'C' | 'x' | 'X' | 'v' | 'V')
+                        );
+                    (navigation || editing_key).then(|| target.key(event.clone()))
                 }
             })
             .on_resize({
@@ -1973,6 +2104,11 @@ pub(crate) fn build_map_view_inner(
         show_npcs: view.show_npcs,
         show_items: view.show_items,
         animate: view.animate,
+        show_minimap: view.show_minimap,
+        back_button,
+        forward_button,
+        minimap_button,
+        clipboard_scope_button,
         clock: Clock::default(),
         highlight,
         highlight_token: if highlight_present { 1 } else { 0 },
@@ -2023,6 +2159,7 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
         show_npcs: doc.show_npcs,
         show_items: doc.show_items,
         animate: doc.animate,
+        show_minimap: doc.show_minimap,
     }
 }
 
@@ -2046,6 +2183,7 @@ pub fn apply_view_state(
     doc.show_npcs = view.show_npcs;
     doc.show_items = view.show_items;
     doc.animate = view.animate;
+    doc.show_minimap = view.show_minimap;
     if let Some(schema) = project.map_schema() {
         layers::sync_from_flags(doc, schema);
     }
@@ -2108,6 +2246,34 @@ pub fn refresh_after_edit(
     doc.last_build = None;
     rebuild_scene(ui, doc, map, project, source);
     sync_controls(ui, doc);
+    update_hover(ui, doc, map, project, source);
+}
+
+/// Rebuilds the scene after a selection or paste preview overlay change.
+pub(crate) fn refresh_overlay(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    doc.last_build = None;
+    rebuild_scene(ui, doc, map, project, source);
+}
+
+/// Centres the view on `tile` without the warp highlight (minimap navigation).
+pub fn center_view(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    tile: (i32, i32),
+) {
+    doc.camera = camera_for_center(doc.viewport_size, tile, doc.zoom);
+    doc.center = tile;
+    doc.reset_scene();
+    rebuild_scene(ui, doc, map, project, source);
     update_hover(ui, doc, map, project, source);
 }
 
@@ -2254,6 +2420,21 @@ pub fn set_specs(
     }
 }
 
+pub fn set_minimap(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    visible: bool,
+) {
+    if doc.show_minimap != visible {
+        doc.show_minimap = visible;
+        sync_controls(ui, doc);
+        rebuild_scene(ui, doc, map, project, source);
+    }
+}
+
 pub fn set_animate(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,
@@ -2369,7 +2550,9 @@ pub fn handle_mouse(
 ) -> Option<(i32, i32)> {
     let point = (event.position.x, event.position.y);
     match event.kind {
-        MouseKind::Down(MouseButton::Left) if event.clicks >= 2 => {
+        MouseKind::Down(MouseButton::Left)
+            if event.clicks >= 2 && doc.edit.tool != tools::Tool::Select =>
+        {
             doc.drag = None;
             doc.last_pointer = Some(point);
             update_hover(ui, doc, map, project, source);
