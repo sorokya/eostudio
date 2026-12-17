@@ -143,6 +143,7 @@ fn base_images() -> (ImageList, GenericIcons) {
 enum NodeTooltipSource {
     Record { table: String, key: Key },
     Map { key: Key },
+    Quest { key: Key },
     Gfx { file: String },
 }
 
@@ -234,6 +235,11 @@ impl TreeTooltipContext {
                 let project = self.project.as_ref()?.upgrade()?;
                 Some(Tooltip::new(crate::tooltips::map_tooltip(&project, &key)))
             }
+            NodeTooltipSource::Quest { key } => {
+                let project = self.project.as_ref()?.upgrade()?;
+                let notes = project.quest_meta.get(&key)?.notes.trim();
+                (!notes.is_empty()).then(|| Tooltip::new(notes))
+            }
             NodeTooltipSource::Gfx { file } => {
                 let project = self.project.as_ref()?.upgrade()?;
                 Some(Tooltip::new(format!(
@@ -256,6 +262,10 @@ fn node_tooltip_source(node_key: &str) -> Option<NodeTooltipSource> {
         })
     } else if let Some(key) = node_key.strip_prefix("map:") {
         Some(NodeTooltipSource::Map {
+            key: Key::new(key).ok()?,
+        })
+    } else if let Some(key) = node_key.strip_prefix("quest:") {
+        Some(NodeTooltipSource::Quest {
             key: Key::new(key).ok()?,
         })
     } else {
@@ -931,9 +941,18 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             .lock
             .table("quests")
             .and_then(|lock| lock.id_of(key));
+        let title = project
+            .quest_meta
+            .get(key)
+            .map(|meta| meta.title.trim())
+            .filter(|title| !title.is_empty());
+        let caption = match title {
+            Some(title) => format!("{title} ({key})"),
+            None => key.as_str().to_owned(),
+        };
         let row = row_from(
             format!("quest:{}", key.as_str()),
-            key.as_str(),
+            &caption,
             key.as_str(),
             id,
             None,

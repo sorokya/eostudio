@@ -1411,3 +1411,55 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
         "clicking state {state_name} selects it in the source"
     );
 }
+
+#[test]
+fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
+    let Some((mut h, _temp, _hooks, _project, (titled, plain))) = load_fixture(
+        "polish1-quest-tree",
+        |project| {
+            let source = "Main\n{\n\tquestname \"Source Title\"\n\tversion 2\n}\n\nstate Begin\n{\n\taction End()\n}\n";
+            let titled = insert_quest(project, "polish1_titled", source);
+            let plain = insert_quest(project, "polish1_plain", source);
+            project.set_quest_meta(
+                titled.clone(),
+                Some(QuestMeta {
+                    title: "Harbor Mystery".to_owned(),
+                    notes: "Talk to the captain first.".to_owned(),
+                }),
+            );
+            (titled, plain)
+        },
+    ) else {
+        eprintln!(
+            "skipping polish1_quest_tree_shows_metadata_title_and_notes_tooltip: test data is missing"
+        );
+        return;
+    };
+
+    let tree = h.app().project_tree;
+    let root = h.ui()[tree].find("table:quests").expect("Quests root");
+    h.send(Msg::Tree(TreeMsg::Expand(root)));
+    let _ = h.render();
+    let titled_node = h.ui()[tree]
+        .find(&format!("quest:{}", titled.as_str()))
+        .expect("titled quest node");
+    assert_eq!(
+        h.ui()[tree].caption(titled_node),
+        Some("Harbor Mystery (polish1_titled)")
+    );
+    let plain_node = h.ui()[tree]
+        .find(&format!("quest:{}", plain.as_str()))
+        .expect("plain quest node");
+    assert_eq!(h.ui()[tree].caption(plain_node), Some("polish1_plain"));
+
+    let tip = h
+        .app()
+        .tree
+        .tooltip_for_node(titled_node)
+        .expect("quest metadata notes tooltip");
+    assert_eq!(tip.lines(), &["Talk to the captain first.".to_owned()]);
+    assert!(
+        h.app().tree.tooltip_for_node(plain_node).is_none(),
+        "a quest without notes has no tooltip"
+    );
+}

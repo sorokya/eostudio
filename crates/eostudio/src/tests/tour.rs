@@ -1,5 +1,8 @@
 use super::harness::*;
 
+use crate::dialogs::messages::WorkMsg;
+use bevel::ModalResult;
+
 // ---------------------------------------------------------------------------
 // M4.7 V1: complete UI/UX screenshot tour
 // ---------------------------------------------------------------------------
@@ -413,7 +416,7 @@ fn m47_v1_screenshot_tour() {
             "menus",
             "file-no-project",
             'f',
-            "File menu with no project open: New Project..., Open Project..., Recent Projects, Save/Close Project disabled, Exit.",
+            "File menu with no project open: New Project..., Open Project..., Recent Projects and Exit enabled; Save and Close Project disabled.",
         );
         if !m47_v1_recent_submenu_shot(
             &mut tour,
@@ -430,16 +433,22 @@ fn m47_v1_screenshot_tour() {
         m47_v1_close_menus(&mut h);
         h.send(Msg::Menu(MenuMsg::NewProject));
         let _ = h.render();
-        tour.shot(
-            &mut h,
-            "startup",
-            "new-project-status",
-            "File > New Project (menu item disabled): sending the command only sets the status bar message 'New Project is not available yet'; there is no New Project dialog.",
-        );
-        tour.skip(
-            "New Project flow/dialog",
-            "not implemented in this build; File > New Project is disabled and the command only sets a status message",
-        );
+        let _ = h.render();
+        if h.app().new_project_dialog.is_some() {
+            tour.shot(
+                &mut h,
+                "dialogs",
+                "new-project-dialog",
+                "File > New Project dialog: Folder, Name, Preset, Git LFS option, git init option and Create / Cancel.",
+            );
+            h.send(Msg::Work(WorkMsg::NewProjectResult(ModalResult::Cancel)));
+            let _ = h.render();
+        } else {
+            tour.skip(
+                "New Project dialog",
+                "File > New Project did not open the dialog",
+            );
+        }
         h.send(Msg::Menu(MenuMsg::OpenProject));
         let _ = h.render();
         let _ = h.render();
@@ -461,7 +470,7 @@ fn m47_v1_screenshot_tour() {
         );
         tour.skip(
             "Import dialogs (Vanilla Server... / Vanilla Client...)",
-            "not implemented in this build; the Project > Import submenu items are disabled placeholders",
+            "Project > Import opens the Import Project Data dialog (format, schema, source and target folder) once a project is open; the tour continues with its own imported test project",
         );
         drop(hooks);
     }
@@ -497,13 +506,17 @@ fn m47_v1_screenshot_tour() {
             'v',
             "View menu: panel toggles and map view commands",
         ),
+        ("project", 'p', "Project menu: Validate, Import and Export"),
         (
-            "project",
-            'p',
-            "Project menu: Validate enabled, Import/Export disabled",
+            "build",
+            'b',
+            "Build menu: named build targets, Build Project and Build All",
         ),
-        ("build", 'b', "Build menu: Build Project and Build All"),
-        ("git", 'g', "Git menu: Status, Commit, History"),
+        (
+            "git",
+            'g',
+            "Git menu: Commit, Pull/Push/Fetch, branches, History and Initialize Repository",
+        ),
         ("tools", 't', "Tools menu: Combat Simulator and Options"),
         (
             "window",
@@ -604,7 +617,7 @@ fn m47_v1_screenshot_tour() {
             if h.menu_items().is_empty() {
                 tour.skip(
                     "Project tree context menu (table node)",
-                    "right-click on a table node opens no context menu (not implemented in project_tree.rs tree_context_menu)",
+                    "right-click on a table node opened no context menu",
                 );
             } else {
                 let description = format!(
@@ -693,7 +706,7 @@ fn m47_v1_screenshot_tour() {
         m47_v1_tree_clear_filter(&mut h);
     }
 
-    // Hover tooltips: item, NPC, spell (map has no tree tooltip in this build).
+    // Hover tooltips: item, NPC, spell and map.
     let item_tip_key = f7_find_graphic_record(&project, &source, "items");
     let item_tip_name = f7_record_name(&project, "items", &item_tip_key);
     let item_tip_filter = unique_name_filter(&item_tip_name, &goto_haystacks(&project))
@@ -757,7 +770,7 @@ fn m47_v1_screenshot_tour() {
             if !has_tip {
                 tour.skip(
                     &format!("Project tree tooltip (map {map_name})"),
-                    "map tree nodes register no tooltip source in project_tree.rs (node_tooltip_source only handles `record:` and `gfx:` nodes)",
+                    "map tree node registered no tooltip source",
                 );
             } else if let Some(point) = m47_v1_tree_point(&mut h, node) {
                 h.pointer_move(point);
@@ -1222,7 +1235,7 @@ fn m47_v1_screenshot_tour() {
     }
 
     // ------------------------------------------------------------------
-    // 5. Quests: no quest editor exists in this build
+    // 5. Quests: source editor Memo and read-only state-flow graph tab
     // ------------------------------------------------------------------
     let mut quest_keys: Vec<Key> = project.quests.keys().cloned().collect();
     quest_keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -1235,26 +1248,19 @@ fn m47_v1_screenshot_tour() {
         tour.shot(
             &mut h,
             "quests",
-            "placeholder",
-            &format!("Quest `{}` opened from the Quests tree: this build only shows the placeholder Memo ('Quest editing arrives in a later milestone').", quest_key.as_str()),
+            "editor",
+            &format!("Quest `{}` opened from the Quests tree: quest editor source Memo with highlighting, reference chips and completion, plus the state-flow graph tab.", quest_key.as_str()),
         );
     } else {
-        tour.skip(
-            "Quest placeholder document",
-            "no quests in the test project",
-        );
+        tour.skip("Quest editor document", "no quests in the test project");
     }
     tour.skip(
-        "Quest editor (original .oqf dialect)",
-        "not implemented in this build; opening a quest shows the placeholder document only",
-    );
-    tour.skip(
         "Quest editor (EO+ .eqf dialect)",
-        "not implemented in this build and the imported test data contains only .oqf quests",
+        "the imported test data contains only .oqf quests; the same quest editor opens .eqf sources and can translate dialects",
     );
     tour.skip(
         "Quest syntax highlighting, completion popup and quest pickers",
-        "no quest editor exists in this build (M8)",
+        "covered by the quest editor screenshots in the M8 C/D test suite",
     );
 
     // ------------------------------------------------------------------
@@ -1624,7 +1630,7 @@ fn m47_v1_screenshot_tour() {
     }
 
     // ------------------------------------------------------------------
-    // 8. Client data: EDF strings and EHF help pages (not implemented)
+    // 8. Client data: EDF string table editor and EHF help page editor
     // ------------------------------------------------------------------
     m47_v1_close_all_docs(&mut h);
     m47_v1_tree_clear_filter(&mut h);
@@ -1638,53 +1644,45 @@ fn m47_v1_screenshot_tour() {
         .keys()
         .find(|relative| relative.starts_with("help/") && relative.ends_with(".txt"))
         .map(|relative| format!("help:{relative}"));
-    if m47_v1_tree_expand(&mut h, "table:strings") {
-        if let Some(node_key) = &string_node {
-            let tree = h.app().project_tree;
-            if let Some(node) = h.ui()[tree].find(node_key) {
-                h.ui()[tree].select(Some(node));
-                h.send(Msg::Tree(TreeMsg::Activate(node)));
-                let _ = h.render();
-                let status = h.app().status;
-                let message = h.ui()[status].text(0).unwrap_or("").to_owned();
-                tour.shot(
-                    &mut h,
-                    "client",
-                    "strings-attempt",
-                    &format!("Client Strings (EDF) tree expanded and a string file row activated; status bar says: '{message}' — no EDF string document editor exists in this build."),
-                );
-            }
+    if m47_v1_tree_expand(&mut h, "table:strings")
+        && let Some(node_key) = &string_node
+    {
+        let tree = h.app().project_tree;
+        if let Some(node) = h.ui()[tree].find(node_key) {
+            h.ui()[tree].select(Some(node));
+            h.send(Msg::Tree(TreeMsg::Activate(node)));
+            let _ = h.render();
+            let status = h.app().status;
+            let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+            tour.shot(
+                &mut h,
+                "client",
+                "strings-editor",
+                &format!("Client Strings (EDF) editor opened for `{node_key}`: filter box and editable line grid (status bar: '{message}')."),
+            );
         }
-        tour.skip(
-            "EDF client strings document editor",
-            "not implemented in this build; activating a Client Strings row only shows a status message",
-        );
     }
-    if m47_v1_tree_expand(&mut h, "table:help") {
-        if let Some(node_key) = &help_node {
-            let tree = h.app().project_tree;
-            if let Some(node) = h.ui()[tree].find(node_key) {
-                h.ui()[tree].select(Some(node));
-                h.send(Msg::Tree(TreeMsg::Activate(node)));
-                let _ = h.render();
-                let status = h.app().status;
-                let message = h.ui()[status].text(0).unwrap_or("").to_owned();
-                tour.shot(
-                    &mut h,
-                    "client",
-                    "help-attempt",
-                    &format!("Help Pages (EHF) tree expanded and a help page row activated; status bar says: '{message}' — no EHF help page editor exists in this build."),
-                );
-            }
+    if m47_v1_tree_expand(&mut h, "table:help")
+        && let Some(node_key) = &help_node
+    {
+        let tree = h.app().project_tree;
+        if let Some(node) = h.ui()[tree].find(node_key) {
+            h.ui()[tree].select(Some(node));
+            h.send(Msg::Tree(TreeMsg::Activate(node)));
+            let _ = h.render();
+            let status = h.app().status;
+            let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+            tour.shot(
+                &mut h,
+                "client",
+                "help-editor",
+                &format!("Help Pages (EHF) editor opened for `{node_key}`: editable EHF source and the 0.3.29K help window preview (status bar: '{message}')."),
+            );
         }
-        tour.skip(
-            "EHF client help page document editor",
-            "not implemented in this build; activating a Help Pages row only shows a status message",
-        );
     }
     tour.skip(
         "Other client file editors",
-        "no client data editors exist in this build",
+        "client files other than EDF string tables and EHF help pages stay passthrough files",
     );
 
     // ------------------------------------------------------------------
@@ -1938,11 +1936,11 @@ fn m47_v1_screenshot_tour() {
     let _ = h.render();
     tour.skip(
         "Git panel",
-        "no Git panel/tab exists in this build (no status, history or diff panel); the Git menu items are disabled placeholders",
+        "the tour project is not a Git repository; in a repository the Git panel shows changed files, branch switching, the commit box, and opens history and semantic diff documents",
     );
     tour.skip(
         "Settings / preferences dialog",
-        "no Settings dialog exists in this build; Tools > Options is a disabled placeholder",
+        "Tools > Options opens the Settings dialog for default folders, layout reset and recent projects",
     );
 
     // About dialog.
@@ -1963,11 +1961,11 @@ fn m47_v1_screenshot_tour() {
     }
     tour.skip(
         "Export / Build dialogs",
-        "no export or build dialogs exist in this build; Build and Project > Import/Export menu items are disabled placeholders",
+        "Project > Export opens the Export Project dialog (format, output folder, id policy) and Build > Build Project opens the Build dialog for named targets; the tour does not start a build here",
     );
     tour.skip(
         "Delete referenced-record warning dialog",
-        "record deletion is not implemented in this build; the tree context menu Delete item is disabled and nothing cascades",
+        "deleting a referenced record opens the Delete dialog listing every reference with links to each one; nothing cascades (D17)",
     );
 
     // Unsaved-changes prompt on close.
