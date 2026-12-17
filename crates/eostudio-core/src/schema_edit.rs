@@ -432,6 +432,11 @@ enum SchemaOperation {
         index: usize,
         item: HeaderItem,
     },
+    /// Replace the schema with a merged preset schema, adding defaults to
+    /// existing records and validating every value against the new schema.
+    UpdateFromPreset {
+        after: Box<Schema>,
+    },
 }
 
 /// One undoable schema refactor (M5 C1; DESIGN.md §4.8).
@@ -1088,6 +1093,26 @@ impl SchemaCommand {
         )
     }
 
+    /// Replaces this schema with a merged preset schema as one command,
+    /// updating existing records to the new fields and validating them.
+    pub fn update_from_preset(
+        project: &Project,
+        table: &str,
+        after: Schema,
+    ) -> Result<Self, SchemaEditError> {
+        let (before_schema, before_source) = Self::capture(project, table)?;
+        let snapshot = TableSnapshot::capture(project, table);
+        Ok(Self {
+            table: table.to_owned(),
+            before_schema,
+            before_source,
+            operation: SchemaOperation::UpdateFromPreset {
+                after: Box::new(after),
+            },
+            before_records: Some(snapshot),
+        })
+    }
+
     /// A human-readable caption for Edit > Undo/Redo.
     pub fn label(&self) -> String {
         let field = |path: &SchemaFieldPath| path.to_string();
@@ -1216,6 +1241,7 @@ impl SchemaCommand {
             SchemaOperation::ChangeLayoutHeaderItem { format, index, .. } => {
                 format!("Edit header item {index} in {format}")
             }
+            SchemaOperation::UpdateFromPreset { .. } => "Update schema from preset".to_owned(),
         }
     }
 
@@ -1255,6 +1281,15 @@ impl SchemaCommand {
             | SchemaOperation::RemoveEnumValue { enum_name, .. } => {
                 collect_enum_field_paths(&self.before_schema.fields, enum_name, &[], &mut out);
             }
+            SchemaOperation::UpdateFromPreset { after } => {
+                let mut names: BTreeSet<String> = BTreeSet::new();
+                for field in self.before_schema.fields.iter().chain(after.fields.iter()) {
+                    names.insert(field.name.clone());
+                }
+                for name in names {
+                    out.push(SchemaFieldPath(vec![name]));
+                }
+            }
             _ => {}
         }
         out
@@ -1275,6 +1310,9 @@ impl SchemaCommand {
         let mut result = SchemaApplyResult::default();
 
         match &self.operation {
+            SchemaOperation::UpdateFromPreset { after } => {
+                candidate = (**after).clone();
+            }
             SchemaOperation::AddField {
                 parent,
                 position,
@@ -1816,6 +1854,108 @@ impl SchemaCommand {
 
         let (parsed, source) = validate_schema_candidate(project, &self.table, &candidate)?;
 
+        if matches!(self.operation, SchemaOperation::UpdateFromPreset { .. }) {
+            let mut failures = Vec::new();
+            let mut removed = Vec::new();
+            let mut new_tables = None;
+            let mut new_attached = None;
+            if let Some(records) = project.tables.get(&self.table) {
+                let mut out = IndexMap::new();
+                for (key, record) in records {
+                    let mut transformed = record.clone();
+                    sync_record_to_preset(
+                        &mut transformed,
+                        &self.before_schema.fields,
+                        &parsed.fields,
+                        &parsed,
+                        key,
+                        &self.table,
+                        "",
+                        &mut removed,
+                    );
+                    check_value_fit(
+                        &Value::Struct(transformed.clone()),
+                        &FieldType::Struct(parsed.fields.clone()),
+                        &parsed,
+                        false,
+                        "root",
+                        &mut failures,
+                        key,
+                        &self.table,
+                    );
+                    out.insert(key.clone(), transformed);
+                }
+                new_tables = Some(out);
+            }
+            if let Some(by_owner) = project.attached.get(&self.table) {
+                let mut out = IndexMap::new();
+                for (owner, records) in by_owner {
+                    let mut list = Vec::new();
+                    for record in records {
+                        let mut transformed = record.clone();
+                        sync_record_to_preset(
+                            &mut transformed,
+                            &self.before_schema.fields,
+                            &parsed.fields,
+                            &parsed,
+                            owner,
+                            &self.table,
+                            "",
+                            &mut removed,
+                        );
+                        check_value_fit(
+                            &Value::Struct(transformed.clone()),
+                            &FieldType::Struct(parsed.fields.clone()),
+                            &parsed,
+                            false,
+                            "root",
+                            &mut failures,
+                            owner,
+                            &self.table,
+                        );
+                        list.push(transformed);
+                    }
+                    out.insert(owner.clone(), list);
+                }
+                new_attached = Some(out);
+            }
+            if !failures.is_empty() {
+                return Err(failure_error(&self.table, failures));
+            }
+            if let Some(out) = new_tables {
+                let keys: Vec<Key> = project
+                    .tables
+                    .get(&self.table)
+                    .map(|records| records.keys().cloned().collect())
+                    .unwrap_or_default();
+                project.tables.insert(self.table.clone(), out);
+                for key in keys {
+                    project.mark_record_dirty(&self.table, &key);
+                }
+            }
+            if let Some(out) = new_attached {
+                let owner_keys: Vec<Key> = out.keys().cloned().collect();
+                project.attached.insert(self.table.clone(), out);
+                let owner_table = parsed
+                    .attach_to
+                    .as_ref()
+                    .map(|attachment| attachment.table.clone())
+                    .unwrap_or_else(|| self.table.clone());
+                for key in owner_keys {
+                    project.mark_record_dirty(&owner_table, &key);
+                }
+            }
+            if !removed.is_empty() {
+                let path = SchemaFieldPath(vec!["preset_update".to_owned()]);
+                let backup_name = backup_directory_name(&self.table, &path, &removed);
+                let relative = format!("{backup_name}/{}.toml", self.table);
+                let backup = backup_document(&self.table, &path, &removed);
+                project.stage_schema_backup(relative.clone(), backup.into_bytes());
+                result.backup_path = Some(relative);
+                result.removed_values = removed;
+            }
+        }
+
         // Type and bounds changes validate every existing record value first
         // and return the failures without touching the project.
         match &self.operation {
@@ -1916,6 +2056,13 @@ impl SchemaCommand {
             return Err(SchemaEditError::UnknownTable(self.table.clone()));
         }
         match &self.operation {
+            SchemaOperation::UpdateFromPreset { .. } => {
+                let snapshot = self
+                    .before_records
+                    .as_ref()
+                    .ok_or(SchemaEditError::RevertUnavailable)?;
+                restore_table_snapshot(project, &self.table, &self.before_schema, snapshot);
+            }
             SchemaOperation::AddField { parent, field, .. } => {
                 let mut full = parent.segments().to_vec();
                 full.push(field.name.clone());
@@ -1960,6 +2107,106 @@ impl SchemaCommand {
         );
         *refs = RefIndex::build(project);
         Ok(())
+    }
+}
+
+fn preset_field_default(field: &Field, schema: &Schema) -> Value {
+    match &field.default {
+        Some(default) => value_from_default(default),
+        None => type_default(&field.ty, schema),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_record_to_preset(
+    record: &mut Record,
+    before_fields: &[Field],
+    after_fields: &[Field],
+    schema: &Schema,
+    key: &Key,
+    table: &str,
+    location: &str,
+    removed: &mut Vec<RemovedFieldValue>,
+) {
+    let existing_names: Vec<String> = record.keys().cloned().collect();
+    for name in existing_names {
+        if !after_fields.iter().any(|field| field.name == name)
+            && let Some(value) = record.shift_remove(&name)
+        {
+            removed.push(RemovedFieldValue {
+                record: key.clone(),
+                location: if location.is_empty() {
+                    "root".to_owned()
+                } else {
+                    location.to_owned()
+                },
+                value,
+            });
+        }
+    }
+    for field in after_fields {
+        if let Some(value) = record.get_mut(&field.name) {
+            let old_field = before_fields.iter().find(|old| old.name == field.name);
+            sync_value_to_preset(
+                value,
+                old_field,
+                field,
+                schema,
+                key,
+                table,
+                &join_location(location, &field.name),
+                removed,
+            );
+        } else {
+            record.insert(field.name.clone(), preset_field_default(field, schema));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_value_to_preset(
+    value: &mut Value,
+    old_field: Option<&Field>,
+    new_field: &Field,
+    schema: &Schema,
+    key: &Key,
+    table: &str,
+    location: &str,
+    removed: &mut Vec<RemovedFieldValue>,
+) {
+    match (&new_field.ty, value) {
+        (FieldType::Struct(new_fields), Value::Struct(inner)) => {
+            let old_fields: &[Field] = match old_field.map(|field| &field.ty) {
+                Some(FieldType::Struct(fields)) => fields,
+                _ => &[],
+            };
+            sync_record_to_preset(
+                inner, old_fields, new_fields, schema, key, table, location, removed,
+            );
+        }
+        (FieldType::List { item, .. }, Value::List(items))
+            if matches!(item.as_ref(), FieldType::Struct(_)) =>
+        {
+            let FieldType::Struct(new_fields) = item.as_ref() else {
+                return;
+            };
+            let old_fields: &[Field] = match old_field.map(|field| &field.ty) {
+                Some(FieldType::List { item, .. }) => match item.as_ref() {
+                    FieldType::Struct(fields) => fields,
+                    _ => &[],
+                },
+                _ => &[],
+            };
+            for (index, element) in items.iter_mut().enumerate() {
+                if let Value::Struct(inner) = element {
+                    let child = format!("{location}[{index}]");
+                    sync_record_to_preset(
+                        inner, old_fields, new_fields, schema, key, table, &child, removed,
+                    );
+                }
+            }
+        }
+        _ => {}
     }
 }
 

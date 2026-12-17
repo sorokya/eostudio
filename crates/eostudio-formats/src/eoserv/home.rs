@@ -19,6 +19,8 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value, default_record};
 use eostudio_core::schema::{Field, Role, Schema};
 
+use crate::ConflictPolicy;
+use crate::conflict::{resolve_key, seed_lock};
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 use super::ini::IniDocument;
@@ -356,6 +358,7 @@ pub(crate) fn import(
     doc: &IniDocument,
     project: &mut Project,
     report: &mut EoservImportReport,
+    policy: ConflictPolicy,
 ) -> Result<(), EoservError> {
     let parsed = parse(doc)?;
     report_unknown(&parsed.unknown, report);
@@ -390,6 +393,7 @@ pub(crate) fn import(
         .get(TABLE)
         .map(|records| records.keys().cloned().collect())
         .unwrap_or_default();
+    let existing_set: std::collections::BTreeSet<_> = existing.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing);
     let mut imported = 0usize;
 
@@ -525,7 +529,9 @@ pub(crate) fn import(
             }
         }
 
-        let key = allocator.allocate(
+        let Some(key) = resolve_key(
+            &existing_set,
+            &mut allocator,
             &home.id,
             "inn",
             innkeeper
@@ -533,12 +539,14 @@ pub(crate) fn import(
                 .ok()
                 .filter(|id: &u32| *id > 0)
                 .unwrap_or((home_index as u32) + 1),
-        );
+            &mut report.conflicts,
+            policy,
+        ) else {
+            continue;
+        };
         if innkeeper > 0 {
-            project
-                .lock
-                .insert_if_missing(TABLE, key.clone(), innkeeper as u32)
-                .map_err(|error| EoservError::Lock(error.to_string()))?;
+            seed_lock(&mut project.lock, TABLE, &key, innkeeper as u32)
+                .map_err(EoservError::Lock)?;
         }
         let record = super::to_project_refs(&record, &schema, project);
         project.insert_record(TABLE, key, record);

@@ -32,7 +32,9 @@ use eostudio_core::schema::{Field, FieldType, HeaderRole, Role, ScalarEncoding, 
 use eostudio_core::text::{decode_cp1252, encode_cp1252};
 use thiserror::Error;
 
+use crate::ConflictPolicy;
 use crate::codec::{self, CodecError, Header};
+use crate::conflict::seed_lock;
 use crate::emf::{EMF_LAYOUT, EmfError, decode_map, encode_map};
 
 /// Preset used for the 0.0.28 Vanilla round-trip/survey.
@@ -66,6 +68,7 @@ pub struct ImportReport {
     /// `passthrough/server/` or `passthrough/client/` in the project).
     pub passthrough: Vec<String>,
     pub warnings: Vec<String>,
+    pub conflicts: crate::ConflictCounts,
 }
 
 /// Errors from Vanilla import/export.
@@ -339,9 +342,20 @@ pub fn drop_trailing_eof(records: &mut Vec<Record>) -> Option<toml::Table> {
     }
 }
 
-/// Imports a Vanilla server folder (in-memory file list) into an existing
-/// project created from a schema preset.
+/// Imports a Vanilla server folder into an existing project, skipping records
+/// and files that already exist (the default conflict policy).
 pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportReport, VanillaError> {
+    import_with_policy(files, project, ConflictPolicy::Skip)
+}
+
+/// Imports a Vanilla server folder (in-memory file list) into an existing
+/// project created from a schema preset, applying `policy` per record key and
+/// per file.
+pub fn import_with_policy(
+    files: &[VanillaFile],
+    project: &mut Project,
+    policy: ConflictPolicy,
+) -> Result<ImportReport, VanillaError> {
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     let mut report = ImportReport::default();
     for schema in &schemas {
@@ -452,12 +466,14 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
             .get(&table)
             .map(|records| records.keys().cloned().collect())
             .unwrap_or_default();
+        let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
         let mut allocator = KeyAllocator::new(existing_keys);
         let id_field = schema.id_field().map(|field| field.name.clone());
         let mut entries: Vec<(Key, Record)> = Vec::with_capacity(combined.len());
         let mut source_keys: Vec<Key> = Vec::with_capacity(combined.len());
         let mut source_ids: Vec<u32> = Vec::with_capacity(combined.len());
         let mut duplicate_ids: BTreeSet<u32> = BTreeSet::new();
+        let mut lock_seeds: Vec<(Key, u32)> = Vec::new();
 
         for (index, record) in combined.iter().enumerate() {
             // Shops, skill masters and inns are identified by their behaviour
@@ -488,18 +504,29 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                 });
             }
             let name = record_name(record);
-            let key = allocator.allocate(name, fallback_prefix(&table), id);
+            let base = KeyAllocator::base_key(name, fallback_prefix(&table), id);
+            let exists = existing_set.contains(&base);
+            let key = if exists {
+                if !report.conflicts.decide(true, policy) {
+                    source_keys.push(base);
+                    source_ids.push(id);
+                    continue;
+                }
+                base
+            } else {
+                report.conflicts.decide(false, policy);
+                allocator.allocate(name, fallback_prefix(&table), id)
+            };
             source_keys.push(key.clone());
             source_ids.push(id);
-            entries.push((key, record.clone()));
+            entries.push((key.clone(), record.clone()));
+            lock_seeds.push((key, id));
         }
 
-        // Seed the id lock with the source ids.
-        for (key, id) in source_keys.iter().zip(source_ids.iter()) {
-            project
-                .lock
-                .insert_if_missing(&table, key.clone(), *id)
-                .map_err(|error| invalid(&table, error.to_string()))?;
+        // Seed the id lock with the source ids of applied records.
+        for (key, id) in &lock_seeds {
+            seed_lock(&mut project.lock, &table, key, *id)
+                .map_err(|error| invalid(&table, error))?;
         }
 
         // Record manifest metadata per source part. The first part's record
@@ -554,13 +581,15 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
             );
             key_offset += part.records.len();
         }
-        report.counts.insert(table.clone(), total);
+        let _ = total;
+        report.counts.insert(table.clone(), entries.len());
         pending_tables.push(PendingTable { table, entries });
     }
 
     // Maps: keys from the map name slug, fallback map_NNNNN; id from filename.
     raw_maps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
     let existing_map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
+    let existing_map_set: BTreeSet<Key> = existing_map_keys.iter().cloned().collect();
     let mut map_allocator = KeyAllocator::new(existing_map_keys);
     let map_schema =
         project
@@ -572,11 +601,18 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
     let mut pending_maps: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
     for (id, _path, map) in raw_maps {
         let name = document_name(&map, &map_schema);
-        let key = map_allocator.allocate(&name, fallback_prefix("maps"), id);
-        project
-            .lock
-            .insert_if_missing("maps", key.clone(), id)
-            .map_err(|error| invalid("maps", error.to_string()))?;
+        let base = KeyAllocator::base_key(&name, fallback_prefix("maps"), id);
+        let exists = existing_map_set.contains(&base);
+        let key = if exists {
+            if !report.conflicts.decide(true, policy) {
+                continue;
+            }
+            base
+        } else {
+            report.conflicts.decide(false, policy);
+            map_allocator.allocate(&name, fallback_prefix("maps"), id)
+        };
+        seed_lock(&mut project.lock, "maps", &key, id).map_err(|error| invalid("maps", error))?;
         pending_maps.push((key, map));
     }
     report.counts.insert("maps".to_owned(), pending_maps.len());
@@ -584,14 +620,22 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
     // Quests: key from the number in quests/NNNNN.txt, stored verbatim.
     raw_quests.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
     let existing_quest_keys: Vec<Key> = project.quests.keys().cloned().collect();
+    let existing_quest_set: BTreeSet<Key> = existing_quest_keys.iter().cloned().collect();
     let mut quest_allocator = KeyAllocator::new(existing_quest_keys);
     let mut pending_quests: Vec<(Key, Vec<u8>)> = Vec::with_capacity(raw_quests.len());
     for (id, path, bytes) in raw_quests {
-        let key = quest_allocator.allocate("", fallback_prefix("quests"), id);
-        project
-            .lock
-            .insert_if_missing("quests", key.clone(), id)
-            .map_err(|error| invalid(&path, error.to_string()))?;
+        let base = KeyAllocator::base_key("", fallback_prefix("quests"), id);
+        let exists = existing_quest_set.contains(&base);
+        let key = if exists {
+            if !report.conflicts.decide(true, policy) {
+                continue;
+            }
+            base
+        } else {
+            report.conflicts.decide(false, policy);
+            quest_allocator.allocate("", fallback_prefix("quests"), id)
+        };
+        seed_lock(&mut project.lock, "quests", &key, id).map_err(|error| invalid(&path, error))?;
         pending_quests.push((key, bytes));
     }
     report
@@ -650,13 +694,15 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
             .get(&table)
             .map(|records| records.keys().cloned().collect())
             .unwrap_or_default();
+        let existing_orphan_set: BTreeSet<Key> = existing_orphans.iter().cloned().collect();
         let mut orphan_allocator = KeyAllocator::new(existing_orphans);
 
         // Compute source order keys (owner key or standalone key per record)
         // while attaching.
         let mut order_keys: Vec<Key> = Vec::with_capacity(combined.len());
         let mut source_owner_ids: Vec<u32> = Vec::with_capacity(combined.len());
-        let mut attached_for_owner: Vec<(Key, Record)> = Vec::new();
+        let mut attached_add: BTreeMap<Key, Vec<Record>> = BTreeMap::new();
+        let mut attached_overwrite: BTreeMap<Key, Vec<Record>> = BTreeMap::new();
         let mut standalone: Vec<(Key, Record)> = Vec::new();
         for (index, raw) in combined.iter().enumerate() {
             let owner_id = record_int(raw, &owner_field)
@@ -687,10 +733,37 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                     .get(&owner_table)
                     .is_some_and(|records| records.contains_key(&owner_key))
             {
+                let existing_attached = project
+                    .attached
+                    .get(&table)
+                    .and_then(|owners| owners.get(&owner_key))
+                    .is_some_and(|records| !records.is_empty());
                 order_keys.push(owner_key.clone());
-                attached_for_owner.push((owner_key, converted));
+                if existing_attached {
+                    if !report.conflicts.decide(true, policy) {
+                        continue;
+                    }
+                    attached_overwrite
+                        .entry(owner_key)
+                        .or_default()
+                        .push(converted);
+                } else {
+                    report.conflicts.decide(false, policy);
+                    attached_add.entry(owner_key).or_default().push(converted);
+                }
             } else {
-                let key = orphan_allocator.allocate("", fallback_prefix(&owner_table), owner_id);
+                let base = KeyAllocator::base_key("", fallback_prefix(&owner_table), owner_id);
+                let exists = existing_orphan_set.contains(&base);
+                let key = if exists {
+                    if !report.conflicts.decide(true, policy) {
+                        order_keys.push(base);
+                        continue;
+                    }
+                    base
+                } else {
+                    report.conflicts.decide(false, policy);
+                    orphan_allocator.allocate("", fallback_prefix(&owner_table), owner_id)
+                };
                 report.warnings.push(format!(
                     "{table} record {index} belongs to missing {owner_table} id {owner_id}; kept standalone as `{key}`"
                 ));
@@ -728,10 +801,20 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
             );
             key_offset += part.records.len();
         }
-        report.counts.insert(table.clone(), combined.len());
+        report.counts.insert(
+            table.clone(),
+            attached_add.values().map(Vec::len).sum::<usize>()
+                + attached_overwrite.values().map(Vec::len).sum::<usize>()
+                + standalone.len(),
+        );
 
-        for (owner_key, record) in attached_for_owner {
-            project.push_attached(&table, &owner_key, record);
+        for (owner_key, records) in attached_overwrite {
+            project.set_attached(&table, &owner_key, records);
+        }
+        for (owner_key, records) in attached_add {
+            for record in records {
+                project.push_attached(&table, &owner_key, record);
+            }
         }
         for (key, record) in standalone {
             project.insert_record(&table, key, record);
@@ -768,12 +851,21 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
 
     // Passthrough files are scoped under passthrough/server/ in the project.
     for (path, bytes) in passthrough {
+        let relative = format!("server/{path}");
+        let exists = project.passthrough.contains_key(&relative);
+        if !report.conflicts.decide(exists, policy) {
+            continue;
+        }
         report.passthrough.push(path.clone());
-        project.insert_passthrough(format!("server/{path}"), bytes);
+        project.insert_passthrough(relative, bytes);
     }
 
     // Manifest entries and lock are dirty after import.
     for (path, meta) in manifest_entries {
+        let exists = project.manifest.files.contains_key(&path);
+        if !report.conflicts.decide(exists, policy) {
+            continue;
+        }
         project.manifest.files.insert(path, meta);
     }
     project.mark_manifest_dirty();

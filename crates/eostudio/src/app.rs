@@ -127,6 +127,7 @@ pub struct App {
     pub(crate) build_dialog: Option<dialogs::build::BuildDialog>,
     pub(crate) targets_dialog: Option<dialogs::targets::TargetsDialog>,
     pub(crate) settings_dialog: Option<dialogs::settings::SettingsDialog>,
+    pub(crate) schema_update_dialog: Option<dialogs::schema_update::SchemaUpdateDialog>,
     pub(crate) folder_pick: Option<dialogs::folder::FolderPick>,
     pub(crate) loss_file_dialog: Option<bevel::FileDialog<Msg>>,
     pub(crate) build_state: crate::shell::build::BuildState,
@@ -276,6 +277,7 @@ impl Application for App {
             build_dialog: None,
             targets_dialog: None,
             settings_dialog: None,
+            schema_update_dialog: None,
             folder_pick: None,
             loss_file_dialog: None,
             build_state: crate::shell::build::BuildState::new(),
@@ -467,6 +469,7 @@ impl App {
             MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
+            MenuMsg::UpdateSchemas => self.open_schema_update_dialog(ui),
             MenuMsg::ImportProject(format) => self.open_import_dialog(ui, format),
             MenuMsg::ExportProject(format) => self.open_export_dialog(ui, format),
             MenuMsg::BuildProject => self.open_build_dialog(ui),
@@ -1066,7 +1069,7 @@ impl App {
         );
     }
 
-    fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
+    pub(crate) fn save_project(&mut self, ui: &mut Ui<Msg>) -> bool {
         let Some(root) = self
             .open
             .as_ref()

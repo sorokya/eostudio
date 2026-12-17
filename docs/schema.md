@@ -688,7 +688,7 @@ as `char`. `name_length`, `trades_count` and `crafts_count` are layout-only
 `length` items, and the fixed four-ingredient array matches the
 `ingredients` list's exact `min_items = 4`, `max_items = 4` bounds.
 
-Its `deep` layout matches reoserv's `src/utils/load_shop_file.rs` (`load_pub`,
+Its `deep` layout matches the official EoPub editor's `serv_shops.epf` export (loader reference `../reoserv/src/utils/load_shop_file.rs`, `load_pub`,
 `serv_shops.epf` branch): magic `ESF`, two checksum shorts, a short record
 count, a version char, and `min_level`/`max_level` as `short`.
 
@@ -1032,13 +1032,13 @@ names and version handling, described below.
 
 ### Deep layouts
 
-The `deep` layouts come from the `serv_*.epf` branches of reoserv
-`src/utils/load_*_file.rs`:
+The `deep` layouts describe the official EoPub editor's `serv_*.epf` export
+(loader reference `../reoserv/src/utils/load_*_file.rs`):
 
 - **Shops** (`serv_shops.epf`): magic `ESF`, two checksum shorts, short record
   count, version char; `min_level` and `max_level` are shorts instead of
   chars. (`load_shop_file.rs:81-152`.)
-- **Skill masters** (`serv_trainers.epf`): reoserv checks magic `ETF` (the
+- **Skill masters** (`serv_trainers.epf`): the export uses magic `ETF` (the
   DESIGN table's `serv_skillmasters.epf` name differs from the code), then the
   common checksum/count/version header; `min_level`, `max_level`,
   `level_requirement` and `class_requirement` handling differs from vanilla
@@ -1050,25 +1050,25 @@ The `deep` layouts come from the `serv_*.epf` branches of reoserv
   (`S/Learnvalues.cpp:66-68`, `S/Packets.cpp:5570-5572`,
   `K/Packetproces.cpp:4368-4376`), so both presets' **vanilla** layouts bind
   `wis_requirement` before `int_requirement` (while eo-protocol/eolib call
-  those wire slots `int_requirement` and `wis_requirement`). Deep/reoserv
-  reads +18 into `int_requirement` and checks INT against it, and +20 into
+  those wire slots `int_requirement` and `wis_requirement`). The Deep
+  layout reads +18 into `int_requirement` and checks INT against it, and +20 into
   `wis_requirement` and checks WIS (`load_skill_master_file.rs:123-127`,
   `learn_skill.rs:66-68`), so the **deep** layouts bind `int_requirement`
   before `wis_requirement`. EOSERV `skills.ini` lists `str,int,wis`
   semantically and `StatSkill_Open` sends `str,wis,int` on the wire
   (`npc_data.cpp:223-225`, `StatSkill.cpp:49-51`).
 - **Drops** (`serv_drops.epf`): magic `EDF`, common header; identical record
-  bytes except that the stored drop rate is in 1/10000 units and reoserv
+  bytes except that the stored drop rate is in 1/10000 units and the loader
   computes `rate = floor(stored / 10000 * 64000)`. The layout uses
   `scale = { numerator = 5, denominator = 32 }` to map it to the canonical
   1/64000 rate. (`load_drop_file.rs:57-100`.)
 - **Inns** (`serv_inns.epf`): magic `EID`, common header; a three-byte sleep
-  cost (read and discarded by reoserv, canonical field `sleep_cost` missing
+  cost (read and discarded by the loader, canonical field `sleep_cost` missing
   from vanilla), sleep coordinates before spawn coordinates, alternate spawn
   level as a short, and a char count before the question/answer pairs instead
   of vanilla's fixed three. (`load_inn_file.rs:95-157`.)
 - **Talk** (`serv_chats.epf`): magic `ETF`, common header; an extra reserved
-  char between `npc_id` and `rate`, read and discarded by reoserv.
+  char between `npc_id` and `rate`, read and discarded by the loader.
   (`load_talk_file.rs:55-101`.)
 
 ### Graphics roles

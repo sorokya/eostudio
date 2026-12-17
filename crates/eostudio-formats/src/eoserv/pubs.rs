@@ -21,7 +21,9 @@ use eostudio_core::record::{
 };
 use eostudio_core::schema::{Role, Schema};
 
+use crate::ConflictPolicy;
 use crate::codec;
+use crate::conflict::{resolve_key, seed_lock};
 use crate::loss::LossReport;
 
 use super::{
@@ -119,6 +121,7 @@ pub(crate) fn import(
     files: &[EoservFile],
     project: &mut Project,
     report: &mut EoservImportReport,
+    policy: ConflictPolicy,
 ) -> Result<(), EoservError> {
     if files.is_empty() {
         return Ok(());
@@ -202,16 +205,24 @@ pub(crate) fn import(
             .get(table)
             .map(|records| records.keys().cloned().collect())
             .unwrap_or_default();
+        let existing_set: std::collections::BTreeSet<Key> = existing.iter().cloned().collect();
         let mut allocator = KeyAllocator::new(existing);
         let mut entries = Vec::with_capacity(combined.len());
         for (index, record) in combined.into_iter().enumerate() {
             let id = super::positional_id(index);
             let name = record_name(&record, name_field.as_ref());
-            let key = allocator.allocate(name, super::table_singular(table), id);
-            project
-                .lock
-                .insert_if_missing(table, key.clone(), id)
-                .map_err(|error| EoservError::Lock(error.to_string()))?;
+            let Some(key) = resolve_key(
+                &existing_set,
+                &mut allocator,
+                name,
+                super::table_singular(table),
+                id,
+                &mut report.conflicts,
+                policy,
+            ) else {
+                continue;
+            };
+            seed_lock(&mut project.lock, table, &key, id).map_err(EoservError::Lock)?;
             entries.push((key, record));
         }
         report.counts.insert(table.to_owned(), entries.len());
@@ -259,16 +270,21 @@ pub(crate) fn import(
         // Use the canonical path as the manifest key so export finds the
         // header signatures even when a source used a numbered part.
         let _ = pending.path;
-        project.manifest.files.insert(
-            canonical,
-            BinaryFileMeta {
-                checksums: pending.checksums,
-                version: pending.version,
-                content_hash: pending.content_hash,
-                order: None,
-                eof,
-            },
-        );
+        if report
+            .conflicts
+            .decide(project.manifest.files.contains_key(&canonical), policy)
+        {
+            project.manifest.files.insert(
+                canonical,
+                BinaryFileMeta {
+                    checksums: pending.checksums,
+                    version: pending.version,
+                    content_hash: pending.content_hash,
+                    order: None,
+                    eof,
+                },
+            );
+        }
     }
     project.mark_manifest_dirty();
     project.mark_lock_dirty();

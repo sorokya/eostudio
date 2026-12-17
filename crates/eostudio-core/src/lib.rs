@@ -20,6 +20,7 @@ pub mod quest;
 pub mod record;
 pub mod schema;
 pub mod schema_edit;
+pub mod schema_update;
 pub mod search;
 pub mod text;
 pub mod validate;

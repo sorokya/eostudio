@@ -15,6 +15,7 @@ use eostudio_core::schema::presets;
 use eostudio_core::validate::{self, Problem, Severity};
 use eostudio_egf::bitmap::decode_dib;
 use eostudio_egf::{EgfInfo, ResourceKey, read_egf};
+use eostudio_formats::ConflictPolicy;
 use eostudio_formats::build::{self, BuildOptions, BuildResult};
 use eostudio_formats::client::{self, ClientFile, ClientImportReport};
 use eostudio_formats::deep::{self, DeepFile};
@@ -44,7 +45,7 @@ commands:
   import eoserv <src_dir> <project_dir> [--preset P] [--loss-json FILE]
                                     import an EOSERV/etheos data folder
   import deep <src_dir> <project_dir> [--preset P|--detect] [--loss-json FILE]
-                                    import a Deep (REOSERV) data folder
+                                    import a Deep (EoPub serv_*.epf) data folder
   export vanilla <project_dir> <out_dir>
                                     export a project as a Vanilla server folder
   export client <project_dir> <out_dir>
@@ -52,7 +53,7 @@ commands:
   export eoserv <project_dir> <out_dir> [--loss-json FILE]
                                     export a project as an EOSERV/etheos data folder
   export deep <project_dir> <out_dir> [--loss-json FILE]
-                                    export a project as a Deep (REOSERV) data folder
+                                    export a project as a Deep (EoPub serv_*.epf) data folder
   build <project_dir> [<target>|--all] [--allow-errors]
                                     build one named target or all targets in order
   migrate-db <db> <mapping.json>    rewrite packed SQLite player ids from a mapping
@@ -62,10 +63,15 @@ commands:
                                     import, save, load, export and compare byte for byte
   roundtrip deep <src_dir> [--loss-json FILE]
                                     import, save, load, export and compare byte for byte
+  schema-update <project_dir> [--preset P] [--dry-run]
+                                    update project schemas from a preset (additive changes)
   validate <project_dir> [--json]   validate a project and report problems
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
   merge-ids <base> <ours> <theirs> [<marker-size> <path>]
                                     git merge driver for ids.lock.toml
+
+import options:
+  --conflicts skip|overwrite   when an imported record key or file already exists (default skip)
 
 options:
   -V, --version  print the version
@@ -123,10 +129,16 @@ fn run() -> Result<()> {
             let mut preset = None;
             let mut detect = false;
             let mut loss_json = None;
+            let mut conflicts = ConflictPolicy::Skip;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--preset" => {
                         preset = Some(args.next().context("--preset needs a value")?);
+                    }
+                    "--conflicts" => {
+                        let value = args.next().context("--conflicts needs a value")?;
+                        conflicts = ConflictPolicy::parse(&value)
+                            .with_context(|| format!("unknown conflict policy `{value}`"))?;
                     }
                     "--detect" if format == "vanilla" || format == "deep" => detect = true,
                     "--loss-json" if format == "eoserv" || format == "deep" => {
@@ -151,13 +163,20 @@ fn run() -> Result<()> {
                     Path::new(&project),
                     preset.as_deref(),
                     detect,
+                    conflicts,
                 ),
-                "client" => import_client(Path::new(&src), Path::new(&project), preset.as_deref()),
+                "client" => import_client(
+                    Path::new(&src),
+                    Path::new(&project),
+                    preset.as_deref(),
+                    conflicts,
+                ),
                 "eoserv" => import_eoserv(
                     Path::new(&src),
                     Path::new(&project),
                     preset.as_deref(),
                     loss_json.as_deref(),
+                    conflicts,
                 ),
                 "deep" => import_deep(
                     Path::new(&src),
@@ -165,6 +184,7 @@ fn run() -> Result<()> {
                     preset.as_deref(),
                     detect,
                     loss_json.as_deref(),
+                    conflicts,
                 ),
                 _ => unreachable!(),
             }
@@ -227,6 +247,21 @@ fn run() -> Result<()> {
                 "deep" => roundtrip_deep(Path::new(&src), loss_json.as_deref()),
                 _ => unreachable!(),
             }
+        }
+        Some("schema-update") => {
+            let project = args.next().context("schema-update needs <project_dir>")?;
+            let mut preset = None;
+            let mut dry_run = false;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--preset" => {
+                        preset = Some(args.next().context("--preset needs a value")?);
+                    }
+                    "--dry-run" => dry_run = true,
+                    other => bail!("unknown schema-update option `{other}`"),
+                }
+            }
+            schema_update(Path::new(&project), preset.as_deref(), dry_run)
         }
         Some("validate") => {
             let project = args.next().context("validate needs <project_dir>")?;
@@ -510,6 +545,7 @@ fn import_vanilla(
     project_dir: &Path,
     preset_option: Option<&str>,
     detect: bool,
+    policy: ConflictPolicy,
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
@@ -527,7 +563,7 @@ fn import_vanilla(
         })
         .collect();
     let start = Instant::now();
-    let report = vanilla::import(&vanilla_files, &mut project)
+    let report = vanilla::import_with_policy(&vanilla_files, &mut project, policy)
         .with_context(|| format!("importing {}", src_dir.display()))?;
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
@@ -543,6 +579,7 @@ fn import_vanilla(
         project_dir.display()
     );
     print_import_report(&report);
+    println!("{}", report.conflicts.note(policy));
     println!(
         "timings: import {:.1} ms, save {:.1} ms",
         import_time.as_secs_f64() * 1000.0,
@@ -611,7 +648,12 @@ fn print_client_import_report(report: &ClientImportReport) {
     }
 }
 
-fn import_client(src_dir: &Path, project_dir: &Path, preset_option: Option<&str>) -> Result<()> {
+fn import_client(
+    src_dir: &Path,
+    project_dir: &Path,
+    preset_option: Option<&str>,
+    policy: ConflictPolicy,
+) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
     let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
@@ -624,7 +666,7 @@ fn import_client(src_dir: &Path, project_dir: &Path, preset_option: Option<&str>
         })
         .collect();
     let start = Instant::now();
-    let report = client::import(&client_files, &mut project)
+    let report = client::import_with_policy(&client_files, &mut project, policy)
         .with_context(|| format!("importing client {}", src_dir.display()))?;
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
@@ -640,6 +682,7 @@ fn import_client(src_dir: &Path, project_dir: &Path, preset_option: Option<&str>
         project_dir.display()
     );
     print_client_import_report(&report);
+    println!("{}", report.conflicts.note(policy));
     println!(
         "timings: import {:.1} ms, save {:.1} ms",
         import_time.as_secs_f64() * 1000.0,
@@ -1089,6 +1132,7 @@ fn import_eoserv(
     project_dir: &Path,
     preset_option: Option<&str>,
     loss_json: Option<&Path>,
+    policy: ConflictPolicy,
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
@@ -1102,7 +1146,7 @@ fn import_eoserv(
     let preset = preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned();
     let mut project = ensure_project(project_dir, &preset)?;
     let start = Instant::now();
-    let report = eoserv::import(&eoserv_files, &mut project)
+    let report = eoserv::import_with_policy(&eoserv_files, &mut project, policy)
         .with_context(|| format!("importing EOSERV {}", src_dir.display()))?;
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
@@ -1118,6 +1162,7 @@ fn import_eoserv(
         project_dir.display()
     );
     print_import_counts(&report.counts);
+    println!("{}", report.conflicts.note(policy));
     println!("passthrough files: {}", report.passthrough.len());
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
@@ -1310,6 +1355,7 @@ fn import_deep(
     preset_option: Option<&str>,
     detect: bool,
     loss_json: Option<&Path>,
+    policy: ConflictPolicy,
 ) -> Result<()> {
     let files = read_directory(src_dir)
         .with_context(|| format!("reading source directory {}", src_dir.display()))?;
@@ -1332,7 +1378,7 @@ fn import_deep(
     };
     let mut project = ensure_project(project_dir, &preset)?;
     let start = Instant::now();
-    let report = deep::import(&deep_files, &mut project)
+    let report = deep::import_with_policy(&deep_files, &mut project, policy)
         .with_context(|| format!("importing Deep data {}", src_dir.display()))?;
     let import_time = start.elapsed();
     let root = project_dir.to_string_lossy().into_owned();
@@ -1348,6 +1394,7 @@ fn import_deep(
         project_dir.display()
     );
     print_import_counts(&report.counts);
+    println!("{}", report.conflicts.note(policy));
     println!("passthrough files: {}", report.passthrough.len());
     println!("warnings: {}", report.warnings.len());
     for warning in &report.warnings {
@@ -1964,6 +2011,62 @@ fn migrate_db(db: &Path, mapping_path: &Path) -> Result<()> {
     println!(
         "rewrote {changed_cells} cell(s) in {} (schema {schema}, migration {migration_id})",
         db.display()
+    );
+    Ok(())
+}
+
+fn schema_update(project_dir: &Path, preset_option: Option<&str>, dry_run: bool) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let preset = preset_option
+        .map(str::to_owned)
+        .unwrap_or_else(|| project.manifest.preset.clone());
+    let plan = eostudio_core::schema_update::plan(&project, &preset)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    if plan.is_empty() {
+        println!(
+            "schemas in {} are up to date with preset {preset}",
+            project_dir.display()
+        );
+        return Ok(());
+    }
+    for (table, entries) in plan.grouped() {
+        println!("schema/{table}.toml ({table}):");
+        for (_, item) in entries {
+            println!(
+                "  [{}] {}: {}",
+                if item.additive { "x" } else { " " },
+                item.category,
+                item.description
+            );
+            if let Some(warning) = &item.warning {
+                println!("      {warning}");
+            }
+        }
+    }
+    let selected = plan.default_selection();
+    let checked = selected.iter().filter(|checked| **checked).count();
+    let unchecked = selected.len().saturating_sub(checked);
+    if dry_run {
+        println!(
+            "dry run: {checked} additive change(s) selected, {unchecked} unchecked warning(s); project not modified"
+        );
+        return Ok(());
+    }
+    let mut refs = RefIndex::build(&project);
+    let commands =
+        eostudio_core::schema_update::apply_plan(&mut project, &mut refs, &plan, &selected)
+            .map_err(|error| anyhow::anyhow!(error))?;
+    project
+        .save(&NativeFs, &root)
+        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    println!(
+        "applied {} schema command(s) across {} table(s) ({} additive change(s) applied, {} unchecked change(s) skipped)",
+        commands.len(),
+        plan.grouped().len(),
+        checked,
+        unchecked
     );
     Ok(())
 }

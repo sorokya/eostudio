@@ -421,17 +421,18 @@ EOF and rejects a layout that consumes no bytes (`codec.rs:392-419`).
 
 ### 2.6 Deep `serv_*.epf` files
 
-Deep server pubs are loaded by reoserv's `src/utils/load_*_file.rs` branches
-that prefer `serv_*.epf` over the vanilla pub. They share a 10-byte header:
+Deep server pubs are the official EoPub editor's `serv_*.epf` exports (the
+loader reference `../reoserv/src/utils/load_*_file.rs` prefers `serv_*.epf`
+over the vanilla pub). They share a 10-byte header:
 3 raw magic bytes, `checksum_1` S, `checksum_2` S, record count S, version
 C (`../reoserv/src/utils/load_shop_file.rs:88-102`,
 `load_skill_master_file.rs:82-96`, `load_drop_file.rs:64-78`,
 `load_inn_file.rs:101-115`, `load_talk_file.rs:62-76`). The header values are
-otherwise unused by reoserv; EO Studio carries the checksums and version in
+otherwise unused by the loader; EO Studio carries the checksums and version in
 the project and recomputes the count (`crates/eostudio-formats/src/codec.rs:960-1008`).
 There are **no** `serv_*.epf` files for items, NPCs, spells or classes:
-reoserv loads the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` and
-`dat001.ecf` through eolib (`../reoserv/src/utils/load_item_file.rs:110-121`,
+The EoPub client data uses the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` and
+`dat001.ecf` pubs through eolib (`../reoserv/src/utils/load_item_file.rs:110-121`,
 `load_npc_file.rs:90-101`, `load_spell_file.rs:104-115`,
 `load_class_file.rs:78-89`), so their schema has only a `vanilla` layout.
 
@@ -471,7 +472,7 @@ reoserv loads the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` and
   (`load_drop_file.rs:79-102`; preset `drops.toml:71-112`): `npc_id` S;
   `drops_count` S; `drops[drops_count]` `{ item_id S, min_amount T,
   max_amount T, rate S }`.
-- Scale: reoserv reads `rate` as `floor((short as f32) / 10_000 * 64_000)`
+- Scale: the EoPub loader reads `rate` as `floor((short as f32) / 10_000 * 64_000)`
   (`load_drop_file.rs:92`), i.e. stored units are 1/10000 while canonical
   drop rate units are 1/64000. The layout wraps the short in
   `scale = { numerator = 5, denominator = 32 }`: canonical `v` is encoded as
@@ -492,11 +493,11 @@ reoserv loads the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` and
   string[question_length]; answer_length C; answer
   string[answer_length] }`.
 - Differences from vanilla: a three-byte sleep cost (read and discarded by
-  reoserv, canonical field `sleep_cost`, absent in vanilla); sleep
+  the loader, canonical field `sleep_cost`, absent in vanilla); sleep
   coordinates precede spawn coordinates; `alternate_spawn_level` is a
   `short`; a `questions_count` char precedes the variable question list
   instead of vanilla's fixed three pairs (`inns.toml:302-356`;
-  `load_inn_file.rs:125-149`). Reoserv only fills up to `min(count, 3)`
+  `load_inn_file.rs:125-149`). The loader only fills up to `min(count, 3)`
   question records (`load_inn_file.rs:139-149`), while the schema list is
   bounded 0..3 (`inns.toml:186-198`).
 
@@ -508,7 +509,7 @@ reoserv loads the vanilla `dat001.eif`, `dtn001.enf`, `dsl001.esf` and
   `messages[messages_count]` `{ message_length C; message
   string[message_length] }`.
 - Difference from vanilla: an extra reserved char between `npc_id` and
-  `rate`, read and discarded by reoserv (`load_talk_file.rs:83`;
+  `rate`, read and discarded by the loader (`load_talk_file.rs:83`;
   `talk.toml:111-121`). The canonical model has `reserved_talk_byte` as a
   reserved int field (`talk.toml:27-37`).
 

@@ -172,7 +172,7 @@ pub fn show_targets_dialog(
     let server_schema_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .items(["(none)", "eo-verity", "eoserv", "reoserv"])
+            .items(["(none)", "eo-verity", "eoserv", "REOSERV database"])
             .selected(0)
             .bounds(386, 290, 164, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsServerSchema(row.unwrap_or(0)))),
@@ -340,7 +340,11 @@ fn target_migrations_label(target: &Target) -> String {
             .collect::<Vec<_>>()
             .join("+")
     };
-    format!("{schema} {engines}")
+    let label = match schema {
+        ServerSchema::Reoserv => "REOSERV database",
+        other => other.as_str(),
+    };
+    format!("{label} {engines}")
 }
 
 fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {

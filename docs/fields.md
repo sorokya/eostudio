@@ -299,8 +299,8 @@ Untargetable, Monster4 and Monster5 (`K/Npcvalues.h:14-31`).
   the same `flag = "combat"` condition on the owning NPC's `type` (default
   types 1–5); `talk` applies to every NPC type.
 - Sources: `S/Npcvalues.cpp:301`; `S/Packets.cpp:9229-9230, 9739`;
-  `K/Sys_mouse.cpp:3147-3183`; reoserv
-  `src/map/map/character/attack.rs:195-205`, `cast_spell.rs:449` (kill-steal
+  `K/Sys_mouse.cpp:3147-3183`; the Deep loader reference
+  `../reoserv/src/map/map/character/attack.rs:195-205`, `cast_spell.rs:449` (kill-steal
   protection, M4.8 findings).
 
 ### NPC fields
@@ -472,8 +472,8 @@ client does not load the skill master file (`S/Learnvalues.cpp:22-81`,
 | `skills.price` (Price) | int 0-16194276, gold | Gold cost paid to the trainer; server removes gold (item 1) before learning. Client checks gold and displays it as `X gold`. | 100-10000 typical; 0 free. | `P/skill_masters.toml`; `S/Packets.cpp:5590-5595`; `K/Packetproces.cpp:4358`; `K/Ctrl_learn.cpp:268-270`; `K/Ctrl_learn.cpp:460-462` |
 | `skills.skill_requirements` (Required spells) | list of 4 ints, default `[0, 0, 0, 0]` | Four prerequisite spell ids; server requires each id above 0 to be known, and ignores 0 slots. Client lists known-required names and checks them. | Prerequisite spell ids or all 0. | `P/skill_masters.toml`; `S/Packets.cpp:5580-5589`; `K/Packetproces.cpp:4359-4366`; `K/Ctrl_learn.cpp:204-228`; `K/Ctrl_learn.cpp:285-288` |
 | `skills.str_requirement` (STR requirement) | int 0-64008 | Minimum adjusted STR to learn; server checks and client shows/checks. | 0 none; typical 0-50. | `P/skill_masters.toml`; `S/Packets.cpp:5568-5569`; `K/Ctrl_learn.cpp:273-274`; `K/Ctrl_learn.cpp:448-449` |
-| `skills.int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to learn; 0 means none. The project model field always means the INT the runtime checks. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +20 (the offset eo-protocol/eolib names `wis_requirement`); the original server checks `adj_intelligence < skill.wis_requirement` at +20 and the 0.3.29K client parses +21 (1-based) as `required_int` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +18 because reoserv checks `adj_intelligence < skill.int_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores `str,int,wis` semantically and sends wis before int on the wire (`StatSkill.cpp:49-51`). | 0-50 typical. | `P/skill_masters.toml`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
-| `skills.wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to learn; 0 means none. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +18 (the offset eo-protocol/eolib names `int_requirement`); the original server checks `adj_wisdom < skill.int_requirement` at +18 and the 0.3.29K client parses +19 (1-based) as `required_wis` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +20 because reoserv checks `adj_wisdom < skill.wis_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores and checks WIS semantically and sends wis first on the wire (`StatSkill.cpp:49-51, 80-81`). | 0-50 typical. | `P/skill_masters.toml`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
+| `skills.int_requirement` (INT requirement) | int 0-64008 | Minimum adjusted INT to learn; 0 means none. The project model field always means the INT the runtime checks. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +20 (the offset eo-protocol/eolib names `wis_requirement`); the original server checks `adj_intelligence < skill.wis_requirement` at +20 and the 0.3.29K client parses +21 (1-based) as `required_int` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +18 because the Deep loader checks `adj_intelligence < skill.int_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores `str,int,wis` semantically and sends wis before int on the wire (`StatSkill.cpp:49-51`). | 0-50 typical. | `P/skill_masters.toml`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
+| `skills.wis_requirement` (WIS requirement) | int 0-64008 | Minimum adjusted WIS to learn; 0 means none. **Format mapping:** the vanilla `dsm001.emf` layout writes this field at wire offset +18 (the offset eo-protocol/eolib names `int_requirement`); the original server checks `adj_wisdom < skill.int_requirement` at +18 and the 0.3.29K client parses +19 (1-based) as `required_wis` (`S/Packets.cpp:5570-5572`, `K/Packetproces.cpp:4368-4376`, `K/Ctrl_learn.cpp:275-278`). The Deep `serv_trainers.epf` layout writes it at +20 because the Deep loader checks `adj_wisdom < skill.wis_requirement` there (`load_skill_master_file.rs:123-127`, `learn_skill.rs:66-68`). EOSERV `skills.ini` stores and checks WIS semantically and sends wis first on the wire (`StatSkill.cpp:49-51, 80-81`). | 0-50 typical. | `P/skill_masters.toml`; `S/Learnvalues.cpp:66-68`; `S/Packets.cpp:5570-5572`; `K/Packetproces.cpp:4368-4376`; `K/Ctrl_learn.cpp:275-278` |
 | `skills.agi_requirement` (AGI requirement) | int 0-64008 | Minimum adjusted AGI to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5574-5575`; `K/Ctrl_learn.cpp:279-280`; `K/Ctrl_learn.cpp:454-455` |
 | `skills.con_requirement` (CON requirement) | int 0-64008 | Minimum adjusted CON to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5576-5577`; `K/Ctrl_learn.cpp:281-282`; `K/Ctrl_learn.cpp:456-457` |
 | `skills.cha_requirement` (CHA requirement) | int 0-64008 | Minimum adjusted CHA to learn; server checks and client shows/checks. | 0-50 typical. | `P/skill_masters.toml`; `S/Packets.cpp:5578-5579`; `K/Ctrl_learn.cpp:283-284`; `K/Ctrl_learn.cpp:458-459` |
@@ -585,7 +585,7 @@ lines in NPC packets and shows them as chat and a balloon
 | Field (label) | Type / range | Server and client behaviour | Typical values and interactions | Citations |
 |---|---|---|---|---|
 | `npc_id` (NPC) | int 0-64008, owner/ref npcs | Owning NPC id; server attaches talk lines to the NPC with that 1-based id. | Existing NPC id. | `P/talk.toml`; `S/Npcvalues.cpp:186-193`; `S/Npcvalues.cpp:220-229`; `docs/project.md:159-162` |
-| `reserved_talk_byte` (Reserved (talk byte)) | int 0-252, reserved | Extra char between npc_id and rate in Deep `serv_chats.epf`; reoserv reads and discards it and vanilla has no such byte. Hidden for Deep byte identity. Unused/reserved. | Leave 0. | `P/talk.toml`; `docs/schema.md` |
+| `reserved_talk_byte` (Reserved (talk byte)) | int 0-252, reserved | Extra char between npc_id and rate in Deep `serv_chats.epf`; the loader reads and discards it and vanilla has no such byte. Hidden for Deep byte identity. Unused/reserved. | Leave 0. | `P/talk.toml`; `docs/schema.md` |
 | `rate` (Talk rate) | int 0-100, % | Chance 0-100 that the NPC says a line when its talk roll occurs; server rolls `random(100)` and speaks when `rate > roll` (so 100 = always, 0 = never). The server roll happens every 24th NPC act counter, one NPC in five. | 5-50 typical; 100 for always. | `P/talk.toml`; `S/Npcvalues.cpp:244-249`; `S/Npccontrol.cpp:145-163` |
 | `messages` (Messages) | list of message structs, max 252 | Pool of talk lines; server chooses one uniformly with `random(count)` after the rate succeeds. An empty list means no talk. | One or more short lines. | `P/talk.toml`; `S/Npcvalues.cpp:241-249`; `S/Npcvalues.cpp:220-229` |
 | `messages.message` (Message) | string, max 252 bytes | One line shown as the NPC's chat message and overhead balloon. | Under 252 bytes. | `P/talk.toml`; `S/Npcvalues.cpp:190-195`; `K/Packetproces.cpp:2384-2390`; `K/Packetproces.cpp:2411-2416` |
@@ -741,7 +741,7 @@ EO Studio quests are edited as text with symbolic references (`DESIGN.md:105-118
   offsets put WIS at +18 and INT at +20 (the reverse of the protocol XML
   names), so the 0.3.x and 0.0.28 vanilla layouts bind `wis_requirement`
   first and `int_requirement` second; the Deep layout binds `int_requirement`
-  at +18 and `wis_requirement` at +20 because reoserv's check compares INT at
+  at +18 and `wis_requirement` at +20 because the Deep loader's check compares INT at
   +18 and WIS at +20 (`S/Learnvalues.cpp:66-68`, `S/Packets.cpp:5570-5572`,
   `K/Packetproces.cpp:4368-4376`, `learn_skill.rs:66-68`). Existing version 1
   projects migrate their stored values once; see `docs/project.md`.
@@ -774,7 +774,7 @@ EO Studio quests are edited as text with symbolic references (`DESIGN.md:105-118
   is unchanged.
 - **Deep layout fields vs vanilla:** `sleep_cost` (inns) and
   `reserved_talk_byte` (talk) exist only in Deep layouts and are discarded by
-  reoserv; `drops.rate` is scaled from 1/10000 in Deep
+  the loader; `drops.rate` is scaled from 1/10000 in Deep
   (`docs/schema.md`). Their help says keep 0/imported; should exports
   synthesise or report them as losses?
 - **Combat fields marked tooltip-only:** item resistances, item return damage,

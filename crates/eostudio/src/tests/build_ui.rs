@@ -67,12 +67,104 @@ fn wait_for_visible_button(h: &mut Harness<App>, caption: &str) -> Handle<Button
 }
 
 fn new_empty_project(temp: &TempDir, label: &str) -> PathBuf {
+    new_empty_project_preset(temp, label, "0.3.x")
+}
+
+fn new_empty_project_preset(temp: &TempDir, label: &str, preset: &str) -> PathBuf {
     let root = temp.path.join(label);
-    let manifest = Manifest::new("Empty Project", "0.3.x", "0.3.x");
+    let manifest = Manifest::new("Empty Project", preset, preset);
     let root_text = root.to_string_lossy().into_owned();
     create_project_files_with_lfs(&NativeFs, &root_text, &manifest, false)
         .expect("create empty project");
     root
+}
+
+/// Imports into the already-open project through the dialog (the target
+/// folder field is hidden). Returns the client item key captured before the
+/// import when `capture` is given.
+fn import_into_open_dialog(
+    h: &mut Harness<App>,
+    format_index: usize,
+    source: &Path,
+    preset_index: usize,
+    overwrite: bool,
+    screenshot: Option<&str>,
+) {
+    h.send(Msg::Menu(MenuMsg::ImportProject(format_index)));
+    let _ = h.render();
+    let (
+        project_open,
+        format,
+        policy,
+        source_edit,
+        target_edit,
+        preset_combo,
+        skip_radio,
+        overwrite_radio,
+        ok,
+    ) = {
+        let dialog = h.app().import_dialog.as_ref().expect("Import dialog opens");
+        (
+            dialog.project_open,
+            dialog.format_index,
+            dialog.conflict_policy,
+            dialog.source_edit,
+            dialog.target_edit,
+            dialog.preset_combo,
+            dialog.skip_radio,
+            dialog.overwrite_radio,
+            dialog.ok,
+        )
+    };
+    assert!(project_open, "project is open");
+    assert_eq!(format, format_index);
+    assert!(
+        !h.ui()[target_edit].is_visible(),
+        "target folder field is hidden when a project is open"
+    );
+    assert_eq!(
+        policy,
+        eostudio_formats::ConflictPolicy::Skip,
+        "conflict choice defaults to Skip"
+    );
+    set_edit_text(h, source_edit, &source.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportSource(
+        source.to_string_lossy().into_owned(),
+    )));
+    set_combo(h, preset_combo, preset_index);
+    h.send(Msg::Work(WorkMsg::ImportPreset(preset_index)));
+    let radio = if overwrite {
+        overwrite_radio
+    } else {
+        skip_radio
+    };
+    h.click_widget(radio);
+    let _ = h.render();
+    assert_eq!(
+        h.app().import_dialog.as_ref().unwrap().conflict_policy,
+        if overwrite {
+            eostudio_formats::ConflictPolicy::Overwrite
+        } else {
+            eostudio_formats::ConflictPolicy::Skip
+        }
+    );
+    if let Some(name) = screenshot {
+        save_app_screenshot(h, name);
+    }
+    h.click_widget(ok);
+    wait_until(h, "open-project import to finish", |app| {
+        app.import_dialog.is_none() && app.build_state.active_token.is_none() && app.open.is_some()
+    });
+    let _ = h.render();
+}
+
+fn copy_client_sources(client_dir: &Path, dest: &Path) {
+    for sub in ["pub", "data", "help"] {
+        let from = client_dir.join(sub);
+        if from.is_dir() {
+            copy_dir(&from, &dest.join(sub));
+        }
+    }
 }
 
 fn open_loss_doc(h: &Harness<App>) -> &crate::loss_doc::LossDoc {
@@ -539,7 +631,10 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         Some(json_path.to_string_lossy().as_ref())
     );
 
-    // Import the exported EOSERV folder into a fresh project.
+    // Import the exported EOSERV folder into a fresh project (close the open
+    // project first so the dialog offers the New project folder field).
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
     let imported = temp.path.join("imported_eoserv");
     import_via_dialog(&mut h, 2, &out_dir, &imported, 1, None);
     {
@@ -572,6 +667,8 @@ fn m11_b_export_and_import_deep_dialog_end_to_end() {
         out_dir.join("pub/serv_shops.epf").is_file(),
         "Deep export writes serv_shops.epf"
     );
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
     let imported = temp.path.join("imported_deep");
     import_via_dialog(&mut h, 3, &out_dir, &imported, 2, None);
     let open = h.app().open.as_ref().unwrap();
@@ -965,4 +1062,116 @@ fn m11_b_settings_dialog_preferences_folders_recent_and_layout_reset() {
     h.send(Msg::Work(WorkMsg::SettingsResult(ModalResult::Cancel)));
     let _ = h.render();
     assert!(h.app().settings_dialog.is_none());
+}
+
+#[test]
+fn fb_import_open_project_conflict_skip_and_overwrite() {
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb_import_open_project_conflict: client data missing");
+        return;
+    };
+    let Some(server_dir) = eostudio_testdata::server() else {
+        eprintln!("skipping fb_import_open_project_conflict: server data missing");
+        return;
+    };
+    for overwrite in [false, true] {
+        let label = if overwrite { "overwrite" } else { "skip" };
+        let temp = TempDir::new(&format!("fb-import-conflict-{label}"));
+        let config = temp.path.join("config");
+        fs::create_dir_all(&config).expect("create config dir");
+        let client_source = temp.path.join("client_source");
+        copy_client_sources(&client_dir, &client_source);
+        let project_dir = new_empty_project_preset(&temp, "project", "0.0.28");
+        let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+        wait_for_open(&mut h);
+        let _ = h.render();
+
+        import_into_open_dialog(&mut h, 1, &client_source, 1, overwrite, None);
+        let client_item = {
+            let open = h.app().open.as_ref().expect("project still open");
+            assert_eq!(open.path, project_dir, "import stayed in the open project");
+            let items = open.project.tables.get("items").expect("items from client");
+            assert!(!items.is_empty(), "client pubs imported");
+            items.keys().next().cloned().expect("client item key")
+        };
+        assert!(
+            h.app()
+                .output_lines
+                .iter()
+                .any(|line| line.contains("conflicts (Skip)")
+                    || line.contains("conflicts (Overwrite)")),
+            "client import reported added/overwritten/skipped counts in Output"
+        );
+
+        import_into_open_dialog(
+            &mut h,
+            0,
+            &server_dir,
+            1,
+            overwrite,
+            (!overwrite).then_some("fb-import-dialog-open-project.png"),
+        );
+        let open = h
+            .app()
+            .open
+            .as_ref()
+            .expect("project open after server import");
+        assert_eq!(
+            open.path, project_dir,
+            "server import stayed in open project"
+        );
+        let items = open.project.tables.get("items").expect("items table");
+        assert!(
+            items.contains_key(&client_item),
+            "expected client item record remains present"
+        );
+        assert!(
+            open.project
+                .tables
+                .get("shops")
+                .is_some_and(|shops| !shops.is_empty()),
+            "server records added"
+        );
+        let expected = if overwrite {
+            "conflicts (Overwrite)"
+        } else {
+            "conflicts (Skip)"
+        };
+        let output = h.app().output_lines.join("\n");
+        assert!(
+            output.contains(expected)
+                && output.contains("added")
+                && output.contains("overwritten")
+                && output.contains("skipped"),
+            "conflict counts in Output:\n{output}"
+        );
+        let loss = open_loss_doc(&h);
+        assert!(
+            loss.content
+                .notes
+                .iter()
+                .any(|note| note.contains(expected) && note.contains("skipped")),
+            "conflict counts in loss notes: {:?}",
+            loss.content.notes
+        );
+        if !overwrite {
+            assert!(
+                output.contains("0 overwritten") || output.contains("overwritten, 0 skipped"),
+                "Skip import reports skips: {output}"
+            );
+        } else {
+            assert!(
+                output.contains("0 skipped") || output.contains("skipped"),
+                "Overwrite import reports counts: {output}"
+            );
+        }
+        assert!(
+            h.app()
+                .output_lines
+                .iter()
+                .any(|line| line.contains("reloaded it from disk")),
+            "open-project import reports the reload"
+        );
+    }
 }

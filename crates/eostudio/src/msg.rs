@@ -968,6 +968,7 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
+    UpdateSchemas,
     ImportProject(usize),
     ExportProject(usize),
     BuildProject,

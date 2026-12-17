@@ -264,11 +264,11 @@ impl KeyAllocator {
         self.taken.insert(key)
     }
 
-    /// Allocate a key for `name`.
+    /// The preferred key for `name` before collision suffixes are added.
     ///
     /// `fallback_prefix` is the table's singular name (for example `item`) and `id` the
     /// record's numeric id, used only when the slug is empty: `item_0123`.
-    pub fn allocate(&mut self, name: &str, fallback_prefix: &str, id: u32) -> Key {
+    pub fn base_key(name: &str, fallback_prefix: &str, id: u32) -> Key {
         let slug = slugify(name);
         let base = if slug.is_empty() {
             let prefix = slugify(fallback_prefix);
@@ -279,6 +279,17 @@ impl KeyAllocator {
         } else {
             truncate_base(&slug, MAX_KEY_LEN)
         };
+        Key::new(&base).unwrap_or_else(|_| Key::new("record").expect("static key"))
+    }
+
+    /// Allocate a key for `name`.
+    ///
+    /// `fallback_prefix` is the table's singular name (for example `item`) and `id` the
+    /// record's numeric id, used only when the slug is empty: `item_0123`.
+    pub fn allocate(&mut self, name: &str, fallback_prefix: &str, id: u32) -> Key {
+        let base = Self::base_key(name, fallback_prefix, id)
+            .as_str()
+            .to_owned();
 
         if let Ok(key) = Key::new(&base)
             && self.taken.insert(key.clone())

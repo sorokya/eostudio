@@ -6,7 +6,7 @@
 //!   `../etheos/src/eoserv_config.cpp:85`; quest `00000.eqf` is the default
 //!   starting quest at `../etheos/src/character.cpp:528-541`) and parses it
 //!   with `EOPlus::Quest` (`../etheos/src/eoplus/parse.cpp`).
-//! - Deep/REOSERV: `../reoserv/src/utils/load_quests.rs:5-60` globs
+//! - Deep (EoPub serv_*.epf): the loader reference `../reoserv/src/utils/load_quests.rs:5-60` globs
 //!   `data/quests/*.eqf`, takes the file-name text before the first `.` as
 //!   `i32`, strips `//` comment lines and blank lines for parsing, and calls
 //!   `eoplus::parse_quest`. The project stores the original text (comments
@@ -26,6 +26,8 @@ use eostudio_core::project::{Project, QuestDialect, QuestSource};
 use eostudio_core::text::{decode_cp1252, encode_cp1252};
 use eostudio_quest::{Dialect, LineIndex, LossKind};
 
+use crate::ConflictPolicy;
+use crate::conflict::{resolve_key, seed_lock};
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 use super::EoservError;
@@ -43,7 +45,7 @@ pub fn classify_eoserv_path(path: &str) -> Option<u32> {
     stem.parse::<u32>().ok()
 }
 
-/// Classifies a Deep/REOSERV quest path per `load_quests.rs:9-30`.
+/// Classifies a Deep (EoPub serv_*.epf) quest path per `load_quests.rs:9-30`.
 ///
 /// The loader globs `data/quests/*.eqf` and parses the text before the first
 /// `.` of the file name as a signed id; the project only stores non-negative
@@ -76,6 +78,8 @@ fn duplicate_quest_id(path: &str, id: u32) -> EoservError {
 pub(crate) fn import(
     entries: &[(String, u32, Vec<u8>)],
     project: &mut Project,
+    policy: ConflictPolicy,
+    conflicts: &mut crate::ConflictCounts,
 ) -> Result<usize, EoservError> {
     if entries.is_empty() {
         return Ok(0);
@@ -84,6 +88,7 @@ pub(crate) fn import(
     sorted.sort_by(|left, right| (left.1, &left.0).cmp(&(right.1, &right.0)));
 
     let existing_keys: Vec<Key> = project.quests.keys().cloned().collect();
+    let existing_set: BTreeSet<Key> = existing_keys.iter().cloned().collect();
     let mut allocator = KeyAllocator::new(existing_keys);
     let mut seen_ids: BTreeSet<u32> = BTreeSet::new();
     let mut pending: Vec<(Key, Vec<u8>)> = Vec::with_capacity(sorted.len());
@@ -91,12 +96,20 @@ pub(crate) fn import(
         if !seen_ids.insert(*id) {
             return Err(duplicate_quest_id(path, *id));
         }
-        let key = allocator.allocate("", "quest", *id);
+        let Some(key) = resolve_key(
+            &existing_set,
+            &mut allocator,
+            "",
+            "quest",
+            *id,
+            conflicts,
+            policy,
+        ) else {
+            continue;
+        };
         if *id != 0 {
-            project
-                .lock
-                .insert_if_missing("quests", key.clone(), *id)
-                .map_err(|error| EoservError::invalid(path, error.to_string()))?;
+            seed_lock(&mut project.lock, "quests", &key, *id)
+                .map_err(|error| EoservError::invalid(path, error))?;
         }
         pending.push((key, bytes.clone()));
     }
@@ -112,10 +125,11 @@ pub(crate) fn import(
         let source = eostudio_core::quest::convert_quest_source_for_import(&source, project);
         converted.push((key, source));
     }
+    let count = converted.len();
     for (key, source) in converted {
         project.insert_quest(key, source);
     }
-    Ok(entries.len())
+    Ok(count)
 }
 
 fn quest_effective_id(project: &Project, key: &Key) -> Option<u32> {

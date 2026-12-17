@@ -1,12 +1,15 @@
-//! Import dialog (M11 B): format, source folder, target project folder, schema
-//! preset or automatic detection, background progress and loss report.
+//! Import dialog (M11 B): format, source folder, new-project folder when no
+//! project is open, schema preset or automatic detection, conflict policy
+//! (Skip / Overwrite), background progress and loss report.
 
 use std::path::PathBuf;
 
 use bevel::{
-    BorderStyle, Button, ComboBox, ComboStyle, Edit, FormId, Handle, Label, ProgressBar, Ui,
+    BorderStyle, Button, ComboBox, ComboStyle, Edit, FormId, Handle, Label, ProgressBar,
+    RadioButton, Ui,
 };
 use eostudio_core::schema::presets;
+use eostudio_formats::ConflictPolicy;
 
 use crate::app::App;
 use crate::dialogs::messages::{FolderTarget, ImportFormat, WorkMsg};
@@ -19,8 +22,12 @@ pub struct ImportDialog {
     #[allow(dead_code)] // kept for tests and dialog focus
     pub format_combo: Handle<ComboBox<Msg>>,
     pub source_edit: Handle<Edit<Msg>>,
+    pub target_label: Handle<Label>,
     pub target_edit: Handle<Edit<Msg>>,
+    pub target_browse: Handle<Button<Msg>>,
     pub preset_combo: Handle<ComboBox<Msg>>,
+    pub overwrite_radio: Handle<RadioButton<Msg>>,
+    pub skip_radio: Handle<RadioButton<Msg>>,
     pub progress: Handle<ProgressBar>,
     pub status_label: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
@@ -29,6 +36,8 @@ pub struct ImportDialog {
     pub target: String,
     pub format_index: usize,
     pub preset_index: usize,
+    pub conflict_policy: ConflictPolicy,
+    pub project_open: bool,
     pub job_token: Option<u64>,
     pub running: bool,
     pub last_error: String,
@@ -53,9 +62,15 @@ pub fn show_import_dialog(
     initial_format: usize,
     initial_source: &str,
     initial_target: &str,
+    project_open: bool,
 ) -> ImportDialog {
     let width = 620;
-    let height = 342;
+    let compact = project_open;
+    let conflict_y = if compact { 116 } else { 144 };
+    let progress_y = conflict_y + 34;
+    let status_y = progress_y + 22;
+    let help_y = status_y + 60;
+    let height = help_y + 94;
     let format_index = initial_format.min(ImportFormat::ALL.len() - 1);
     let current_format = ImportFormat::from_index(format_index);
     let mut form = ui
@@ -68,8 +83,10 @@ pub fn show_import_dialog(
         .on_result(|result| Msg::Work(WorkMsg::ImportResult(result)));
     form.add(
         Label::new(
-            "Import Vanilla server or client data, an EOSERV/etheos folder, or a Deep (REOSERV) data folder. \
-             The project is created if the target folder is missing or empty.",
+            "Import Vanilla server or client data, an EOSERV/etheos folder, or a Deep \
+             (EoPub serv_*.epf) data folder exported by the official EoPub editor. When a \
+             project is open the import goes into that project; otherwise the project is \
+             created if the folder is missing or empty.",
         )
         .show_accel_char(false)
         .word_wrap(true)
@@ -106,26 +123,49 @@ pub fn show_import_dialog(
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ImportSource))),
     );
 
-    form.add(Label::new("&Target project:").bounds(12, 114, 86, 14));
+    let target_label = form.add(
+        Label::new("New project &folder:")
+            .visible(!compact)
+            .bounds(12, 114, 100, 14),
+    );
     let target_edit = form.add(
-        Edit::new(initial_target)
-            .bounds(100, 110, 410, 21)
+        Edit::new(if compact { "" } else { initial_target })
+            .visible(!compact)
+            .bounds(112, 110, 398, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportTarget(text))),
     );
-    form.add(
+    let target_browse = form.add(
         Button::new("B&rowse\u{2026}")
+            .visible(!compact)
             .bounds(516, 109, 92, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ImportTarget))),
     );
 
     form.add(
+        Label::new("When data already exists:")
+            .show_accel_char(false)
+            .bounds(12, conflict_y + 1, 150, 14),
+    );
+    let skip_radio = form.add(
+        RadioButton::new("&Skip")
+            .checked(true)
+            .bounds(168, conflict_y, 76, 17)
+            .on_select(Msg::Work(WorkMsg::ImportConflict(false))),
+    );
+    let overwrite_radio = form.add(
+        RadioButton::new("&Overwrite")
+            .bounds(250, conflict_y, 110, 17)
+            .on_select(Msg::Work(WorkMsg::ImportConflict(true))),
+    );
+
+    form.add(
         Label::new("Progress:")
             .show_accel_char(false)
-            .bounds(12, 148, 64, 14),
+            .bounds(12, progress_y + 2, 64, 14),
     );
     let progress = form.add(ProgressBar::horizontal().range(0, 100).position(0).bounds(
         80,
-        146,
+        progress_y,
         width - 92,
         16,
     ));
@@ -133,17 +173,18 @@ pub fn show_import_dialog(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 172, width - 24, 74),
+            .bounds(12, status_y, width - 24, 54),
     );
     form.add(
         Label::new(
             "Detection failures report the file and byte offset where parsing failed. \
-             The loss report opens in a tab when the import completes.",
+             Skip keeps existing records and files; Overwrite replaces records by key and \
+             files by path. The loss report opens in a tab when the import completes.",
         )
         .show_accel_char(false)
         .word_wrap(true)
         .text_color(bevel::ColorRole::GrayText)
-        .bounds(12, 248, width - 24, 32),
+        .bounds(12, help_y, width - 24, 32),
     );
     let ok = form.add(
         Button::new("&Import")
@@ -162,8 +203,12 @@ pub fn show_import_dialog(
         form: form.id(),
         format_combo,
         source_edit,
+        target_label,
         target_edit,
+        target_browse,
         preset_combo,
+        overwrite_radio,
+        skip_radio,
         progress,
         status_label,
         ok,
@@ -172,6 +217,8 @@ pub fn show_import_dialog(
         target: initial_target.trim().to_owned(),
         format_index,
         preset_index: 0,
+        conflict_policy: ConflictPolicy::Skip,
+        project_open,
         job_token: None,
         running: false,
         last_error: String::new(),
@@ -181,8 +228,12 @@ pub fn show_import_dialog(
 }
 
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
-    let has_fields = !dialog.source.trim().is_empty() && !dialog.target.trim().is_empty();
-    ui[dialog.ok].set_enabled(has_fields && !dialog.running);
+    ui[dialog.target_label].set_visible(!dialog.project_open);
+    ui[dialog.target_edit].set_visible(!dialog.project_open);
+    ui[dialog.target_browse].set_visible(!dialog.project_open);
+    let has_source = !dialog.source.trim().is_empty();
+    let has_target = dialog.project_open || !dialog.target.trim().is_empty();
+    ui[dialog.ok].set_enabled(has_source && has_target && !dialog.running);
     ui[dialog.cancel].set_enabled(!dialog.running);
     if dialog.running {
         return;
@@ -192,22 +243,27 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
     let preset_index = dialog.preset_index.min(preset_count.saturating_sub(1));
     let message = if dialog.source.trim().is_empty() {
         "Choose the source folder to import from.".to_owned()
-    } else if dialog.target.trim().is_empty() {
-        "Choose the target project folder (it may be new or empty).".to_owned()
+    } else if !dialog.project_open && dialog.target.trim().is_empty() {
+        "Choose a folder for the new project (it may be new or empty).".to_owned()
     } else if format.supports_detect() && preset_index >= presets::preset_names().len() {
         format!(
             "{}: the schema preset will be detected from the source files.",
             format.label()
         )
     } else {
-        format!(
-            "{}: import with preset {}.",
-            format.label(),
-            presets::preset_names()
-                .get(preset_index)
-                .copied()
-                .unwrap_or(presets::DEFAULT_PRESET)
-        )
+        let preset = presets::preset_names()
+            .get(preset_index)
+            .copied()
+            .unwrap_or(presets::DEFAULT_PRESET);
+        if dialog.project_open {
+            format!(
+                "{} into the open project with preset {preset} (existing data: {}).",
+                format.label(),
+                dialog.conflict_policy.label()
+            )
+        } else {
+            format!("{}: import with preset {preset}.", format.label())
+        }
     };
     ui[dialog.status_label].set_caption(message);
 }
@@ -256,6 +312,19 @@ impl App {
                     update_dialog(ui, dialog);
                 }
             }
+            WorkMsg::ImportConflict(overwrite) => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    dialog.conflict_policy = if overwrite {
+                        ConflictPolicy::Overwrite
+                    } else {
+                        ConflictPolicy::Skip
+                    };
+                    ui[dialog.skip_radio].set_checked(!overwrite);
+                    ui[dialog.overwrite_radio].set_checked(overwrite);
+                    dialog.last_error.clear();
+                    update_dialog(ui, dialog);
+                }
+            }
             WorkMsg::ImportStart => self.start_import_from_dialog(ui),
             WorkMsg::ImportResult(result) => {
                 if result != bevel::ModalResult::Ok
@@ -270,7 +339,7 @@ impl App {
     }
 
     fn start_import_from_dialog(&mut self, ui: &mut Ui<Msg>) {
-        let Some(dialog) = self.import_dialog.as_mut() else {
+        let Some(dialog) = self.import_dialog.as_ref() else {
             return;
         };
         if dialog.running {
@@ -278,16 +347,9 @@ impl App {
         }
         let source_text = dialog.source.trim().to_owned();
         let target_text = dialog.target.trim().to_owned();
-        if source_text.is_empty() || target_text.is_empty() {
-            dialog.last_error =
-                "Choose both a source folder and a target project folder.".to_owned();
-            ui[dialog.status_label].set_caption(dialog.last_error.clone());
-            ui[dialog.ok].set_enabled(false);
-            return;
-        }
-        let source = PathBuf::from(&source_text);
-        let target = PathBuf::from(&target_text);
         let format = ImportFormat::from_index(dialog.format_index);
+        let project_open = dialog.project_open;
+        let policy = dialog.conflict_policy;
         let preset_names = presets::preset_names();
         let preset = if format.supports_detect() && dialog.preset_index >= preset_names.len() {
             ImportPreset::Detect
@@ -300,6 +362,40 @@ impl App {
                     .to_owned(),
             )
         };
+        let ok_handle = dialog.ok;
+        let status_handle = dialog.status_label;
+        if source_text.is_empty() {
+            let message = "Choose the source folder to import from.".to_owned();
+            if let Some(dialog) = self.import_dialog.as_mut() {
+                dialog.last_error = message.clone();
+            }
+            ui[status_handle].set_caption(message);
+            ui[ok_handle].set_enabled(false);
+            return;
+        }
+        let target = if project_open {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let target = open.path.clone();
+            if !self.save_project(ui) {
+                return;
+            }
+            target
+        } else {
+            if target_text.is_empty() {
+                let message = "Choose a folder for the new project.".to_owned();
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    dialog.last_error = message.clone();
+                }
+                ui[status_handle].set_caption(message);
+                ui[ok_handle].set_enabled(false);
+                return;
+            }
+            PathBuf::from(&target_text)
+        };
+        let target_text = target.to_string_lossy().into_owned();
+        let source = PathBuf::from(&source_text);
         let Some(token) = self.start_import_job(
             ui,
             ImportRequest {
@@ -307,6 +403,8 @@ impl App {
                 source,
                 target,
                 preset,
+                policy,
+                applied_to_open: project_open,
             },
         ) else {
             return;
@@ -315,6 +413,7 @@ impl App {
             dialog.running = true;
             dialog.job_token = Some(token);
             dialog.last_error.clear();
+            dialog.target = target_text;
             ui[dialog.ok].set_enabled(false);
             ui[dialog.cancel].set_enabled(false);
             ui[dialog.progress].set_position(0);
@@ -326,6 +425,7 @@ impl App {
         if self.import_dialog.is_some() {
             return;
         }
+        let project_open = self.open.is_some();
         let initial_source = if self.settings.default_import_folder.trim().is_empty() {
             self.open
                 .as_ref()
@@ -345,7 +445,8 @@ impl App {
             self.form,
             format_index,
             &initial_source,
-            &initial_target,
+            if project_open { "" } else { &initial_target },
+            project_open,
         );
         self.import_dialog = Some(dialog);
         status::set_message(ui, self.status, "Import dialog opened");
