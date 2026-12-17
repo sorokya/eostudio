@@ -10,6 +10,12 @@ Windows 2000 way (`icons::disabled_image` and bevel's widget disabled drawing): 
 non-white pixel is embossed in the grey shadow colour with a highlight copy one pixel down and
 right. `Icon::ALL` is both the image-list order and the source for the contact sheet.
 
+Refinement pass: each icon is drawn inside a ~14×14 box with a 1 px transparent margin,
+the same navy outline, a top-left highlight and bottom-right shadow. Delete is a bold red X,
+Error/Info/Warning/Help are classic status discs/triangle, Options is a grey gear, Undo/Redo are
+curved blue arrows, Fill is a tipped bucket pouring paint, and Layers/Git/table icons use the
+metaphors listed below.
+
 ## Shared image list and indexes
 
 | Location | What it draws | Before | After |
@@ -32,7 +38,7 @@ right. `Icon::ALL` is both the image-list order and the source for the contact s
 | Find / Find Next / Find Previous | Edit menu | Missing (find panel itself used table icons) | Binoculars |
 | Build | Build menu items | Missing | Hammer |
 | Import / Export | Project menu submenus | Missing | Folder + arrow in/out |
-| Git actions | Git menu (Commit, Pull, Push, Fetch, Switch Branch, New Branch, History, Initialize) | Missing | GitCommit, GitPull, GitPush, GitFetch, GitSwitch, GitBranch, GitHistory, GitInit |
+| Git actions | Git menu (Commit, Pull, Push, Fetch, Switch Branch, New Branch, History, Initialize) | Missing | GitCommit (page + green check), GitPull (down arrow into box), GitPush (up arrow over box), GitFetch (down arrow + dashed box), GitSwitch (two curved arrows), GitBranch (branching line with nodes), GitHistory (clock), GitInit (folder + star) |
 | Options | Tools > Options | Missing | Gear |
 | Help / About | Help > About; help menu icon in the set | Missing | Help (blue ?), About (info) |
 | View / zoom / grid | View menu Zoom In/Out/Actual Size, Iso Grid, Specs Layer | Missing | ZoomIn, ZoomOut, ZoomActual, Grid, Specs |
@@ -50,7 +56,7 @@ right. `Icon::ALL` is both the image-list order and the source for the contact s
 | Grid | Main toolbar toggle, modal picker toggle, View menu | Text `Grid` button | Isometric grid diamond |
 | Specs | Main toolbar toggle, modal picker toggle, View menu | Text `Specs` button | Tile diamond with gold centre |
 | Animate | Main toolbar toggle, modal picker toggle | Text `Animate` button | Film frame with play triangle |
-| Overlays | Main toolbar toggle, modal picker toggle | Text `Overlays` button | Layered sheets |
+| Overlays | Main toolbar toggle, modal picker toggle | Text `Overlays` button | Stacked translucent diamond tiles |
 | Zoom In / Zoom Out / 1:1 | Main toolbar, modal picker, View menu | Text `-`, `+`, `1:1` | Magnifier +, magnifier −, magnifier with `1` |
 | Back / Forward | Main toolbar; modal picker history buttons | Text `<` and `>` | Green arrows |
 | Clipboard scope | Removed: copy/cut/delete/paste always act on visible layers | Text `All layers` / `Active layer` toggle on the map row | Removed |
@@ -69,7 +75,7 @@ All generic table/tree icons are mapped by `table_icons::table_icon`:
 | Items | Sword | Items |
 | NPCs | Person | NPCs |
 | Spells | Star/sparkle | Spells |
-| Classes | Card/list | Shield |
+| Classes | Card/list | Shield with sword |
 | Shops | Shop front | Shops |
 | Inns | House | Inns |
 | Skill Masters | Medal/document | SkillMasters |
@@ -78,9 +84,9 @@ All generic table/tree icons are mapped by `table_icons::table_icon`:
 | Maps | Green map | Maps (folded map with path) |
 | Quests | Quest page | Quests (scroll + !) |
 | Graphics (`graphics`/`gfx`) | Picture frame | Graphics |
-| Client Strings (`strings`) | **Missing** (used generic default) | Strings |
-| Help Pages (`help`) | **Missing** (used generic default) | HelpPages |
-| Schemas (`schemas`) | **Missing** (used generic default) | Schemas blueprint |
+| Client Strings (`strings`) | **Missing** (used generic default) | Page with `Aa` and lines |
+| Help Pages (`help`) | **Missing** (used generic default) | Book with `?` |
+| Schemas (`schemas`) | **Missing** (used generic default) | Table grid with header row |
 | Formulas | **Missing** (extra root used generic default) | Formulas (Σ page) |
 | Unknown / empty | Default document | Default document |
 
@@ -101,7 +107,7 @@ Entity List, palette stamp lists, reference fields, record editors, pickers and 
 
 | Item | Before | After |
 |---|---|---|
-| Layer visibility (`map_edit/layers.rs`) | Manual 14×14 checkbox + pixel checkmark | Eye / hidden-eye icons from the shared set |
+| Layer visibility (`map_edit/layers.rs`) | Manual 14×14 checkbox + pixel checkmark | Crisp eye / grey eye with red slash from the shared set |
 | Git panel action buttons | Text-only buttons; rows used table icons | Branch/Pull/Push/Fetch/Commit buttons use shared icons; rows use shared table icons (Stage/Unstage/Refresh remain text-only) |
 | Entity layer markers (warp/sign/spawn/item) | Rendered overlays in `eostudio-render`, not 16×16 app icons | Unchanged (owned by map render view; no icon art) |
 | Coordinate picker / pickers / drop buttons | Table icons + 12×12 drop arrow | Shared table icons + 16×16 DropArrow |
@@ -114,5 +120,5 @@ Entity List, palette stamp lists, reference fields, record editors, pickers and 
 palette, is distinct and has a distinct non-empty disabled variant. The app test
 `fb2_icons_contact_sheet` renders every icon at 1× and 4×, normal and disabled, with names to
 `/tmp/claude-1000/s/063824200243/scratchpad/fb2-icons-sheet.png`. Toolbar review shots are
-`fb2-icons-toolbar-map.png` (map tab active) and `fb2-icons-toolbar-record.png` (record tab
-active).
+`fb2-icons-toolbar-map.png` and `fb2-icons2-toolbar.png` (map tab active), and
+`fb2-icons-toolbar-record.png` (record tab active).
