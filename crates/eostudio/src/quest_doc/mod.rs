@@ -266,7 +266,7 @@ fn rebuild_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
         && doc.graph_size.0 > 0
         && doc.graph_size.1 > 0
     {
-        let (pan, zoom) = graph::fit_view(&doc.graph, doc.graph_size.0, doc.graph_size.1);
+        let (pan, zoom) = graph::initial_view(&doc.graph, doc.graph_size.0, doc.graph_size.1);
         doc.graph_pan = pan;
         doc.graph_zoom = zoom;
         doc.graph_fitted = true;
@@ -1830,7 +1830,7 @@ fn handle_graph_resize(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, width: i32
     if width > 0 && height > 0 {
         quest.graph.layout_for_canvas(width, height);
         if !quest.graph_user_interacted {
-            let (pan, zoom) = graph::fit_view(&quest.graph, width, height);
+            let (pan, zoom) = graph::initial_view(&quest.graph, width, height);
             quest.graph_pan = pan;
             quest.graph_zoom = zoom;
             quest.graph_fitted = true;
@@ -1879,21 +1879,39 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
             } else {
                 let (wx, wy) = graph::world_at(quest.graph_pan, quest.graph_zoom, event.position);
                 let hover = quest.graph.node_at(wx, wy);
-                if quest.hover_state != hover {
+                let hover_changed = quest.hover_state != hover;
+                if hover_changed {
                     quest.hover_state = hover;
                     redraw = true;
                 }
                 let edge = quest
                     .graph
                     .edge_at(quest.graph_pan, quest.graph_zoom, event.position);
-                if quest.hover_edge != edge {
+                let edge_changed = quest.hover_edge != edge;
+                if edge_changed {
                     quest.hover_edge = edge;
+                }
+                if hover_changed || edge_changed {
                     let canvas = quest.graph_canvas;
-                    let hint = edge
-                        .and_then(|index| quest.graph.edges.get(index))
-                        .map(|edge| edge.raw.clone())
-                        .unwrap_or_default();
-                    ui[canvas].set_hint(hint);
+                    let hint = if let Some(index) = edge
+                        && let Some(edge) = quest.graph.edges.get(index)
+                    {
+                        // The raw rule/action source for the hovered edge.
+                        edge.raw.clone()
+                    } else if let Some(index) = hover
+                        && let Some(node) = quest.graph.nodes.get(index)
+                    {
+                        if node.desc.trim().is_empty() {
+                            node.state.clone()
+                        } else {
+                            format!("{}\n{}", node.state, node.desc)
+                        }
+                    } else {
+                        String::new()
+                    };
+                    if ui[canvas].hint_text() != hint {
+                        ui[canvas].set_hint(hint);
+                    }
                 }
             }
             if redraw {

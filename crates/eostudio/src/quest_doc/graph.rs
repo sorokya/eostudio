@@ -20,12 +20,18 @@ use eostudio_quest::{
 };
 
 pub const NODE_WIDTH: f32 = 184.0;
-/// Tall enough that at the usual fit-to-view zoom the state name and two
-/// description lines are readable without clipping.
+/// Boxes grow wider when a state name needs it, up to this width.
+const MAX_NODE_WIDTH: f32 = 300.0;
+/// Tall enough that the state name and two description lines are readable
+/// without clipping.
 pub const NODE_HEIGHT: f32 = 92.0;
 /// Minimum horizontal gap between two layer columns. Wider labels grow the gap
 /// further so their wrapped lines fit instead of being cut mid-word.
-const MIN_GAP_X: f32 = 200.0;
+const MIN_GAP_X: f32 = 160.0;
+/// Below this scale graph text and edge labels stop being comfortably legible;
+/// when a whole graph cannot fit at this zoom, start here with the start state
+/// in view and let the user pan.
+pub const LEGIBLE_ZOOM: f32 = 1.0;
 const GAP_Y: f32 = 16.0;
 /// Vertical room between wrapped column bands: enough for a cross-band edge
 /// and its label without touching the boxes above or below.
@@ -109,6 +115,11 @@ pub struct QuestGraph {
     pub edges: Vec<GraphEdge>,
     pub width: f32,
     pub height: f32,
+    /// Uniform node width, sized to the widest state name.
+    node_width: f32,
+    /// The start state (usually `Begin`), kept in view when panning at the
+    /// legible zoom.
+    root: Option<usize>,
     /// BFS layers in order; each layer holds node indices (declaration order).
     layers: Vec<Vec<usize>>,
     /// Whether each layer is past the reachable layers (given extra gap).
@@ -229,11 +240,18 @@ impl QuestGraph {
             .map(|layer| max_layer.is_some_and(|max| *layer > max))
             .collect();
         let layer_rows: Vec<Vec<usize>> = columns.into_values().collect();
+        let node_width = nodes
+            .iter()
+            .map(|node| measure(&node.state) as f32 + 18.0)
+            .fold(NODE_WIDTH, f32::max)
+            .clamp(NODE_WIDTH, MAX_NODE_WIDTH);
         let mut graph = Self {
             nodes,
             edges,
             width: 0.0,
             height: 0.0,
+            node_width,
+            root,
             layers: layer_rows,
             layer_unreachable,
             node_layers,
@@ -250,17 +268,24 @@ impl QuestGraph {
     /// into bands of columns), nodes stacked top to bottom inside each column,
     /// with per-boundary gaps sized to the widest edge label crossing them.
     fn apply_layout(&mut self) {
-        if self.nodes.is_empty() {
-            self.width = NODE_WIDTH + MARGIN * 2.0;
-            self.height = NODE_HEIGHT + MARGIN * 2.0;
-            return;
-        }
         let columns = self.layers.len();
         let per_band = if columns <= MAX_COLUMNS_PER_BAND {
             columns.max(1)
         } else {
             MAX_COLUMNS_PER_BAND
         };
+        self.apply_layout_with_band(per_band);
+    }
+
+    fn apply_layout_with_band(&mut self, per_band: usize) {
+        if self.nodes.is_empty() {
+            self.width = self.node_width + MARGIN * 2.0;
+            self.height = NODE_HEIGHT + MARGIN * 2.0;
+            return;
+        }
+        let columns = self.layers.len();
+        let per_band = per_band.clamp(1, MAX_COLUMNS_PER_BAND).min(columns.max(1));
+        let node_width = self.node_width;
         self.per_band = per_band;
 
         // Gap for boundary i (between columns i and i+1), sized to the widest
@@ -318,9 +343,9 @@ impl QuestGraph {
             for layer in first..last {
                 let mut x = 0.0_f32;
                 for column in first..layer {
-                    x += NODE_WIDTH + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
+                    x += node_width + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
                 }
-                width = width.max(x + NODE_WIDTH);
+                width = width.max(x + node_width);
             }
             band_tops.push(cursor_y);
             band_heights.push(height);
@@ -341,7 +366,7 @@ impl QuestGraph {
                 let mut cursor_x = MARGIN;
                 for column in first..layer {
                     cursor_x +=
-                        NODE_WIDTH + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
+                        node_width + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
                 }
                 let height = column_heights[layer];
                 let mut y = band_tops[band] + (max_height - height) / 2.0;
@@ -349,7 +374,7 @@ impl QuestGraph {
                     let node = &mut self.nodes[index];
                     node.x = cursor_x;
                     node.y = y;
-                    node.width = NODE_WIDTH;
+                    node.width = node_width;
                     node.height = NODE_HEIGHT;
                     y += NODE_HEIGHT + GAP_Y;
                 }
@@ -361,13 +386,37 @@ impl QuestGraph {
         self.band_heights = band_heights;
     }
 
-    /// Lays the graph out for an available canvas. The layered layout is
-    /// fixed; the canvas scales and centres it with [`fit_view`].
-    pub fn layout_for_canvas(&mut self, _width: i32, _height: i32) {
+    /// Reflows the graph for an available canvas. It picks the band width
+    /// (columns per band) that fits the whole graph at the legible zoom, or
+    /// failing that, the widest band that fits the canvas width so the start
+    /// state opens at full size and the rest is reachable by panning.
+    pub fn layout_for_canvas(&mut self, width: i32, height: i32) {
         if self.nodes.is_empty() {
             return;
         }
-        self.apply_layout();
+        if width <= 0 || height <= 0 {
+            self.apply_layout();
+            return;
+        }
+        let avail_w = (width as f32 - FIT_PADDING * 2.0).max(40.0);
+        let avail_h = (height as f32 - FIT_PADDING * 2.0).max(40.0);
+        let columns = self.layers.len().max(1);
+        let max_band = columns.clamp(1, MAX_COLUMNS_PER_BAND);
+        let mut best_whole: Option<usize> = None;
+        let mut best_width: Option<usize> = None;
+        for per_band in 1..=max_band {
+            self.apply_layout_with_band(per_band);
+            let fits_width = self.width <= avail_w + 0.5;
+            let fits_height = self.height <= avail_h + 0.5;
+            if fits_width && fits_height {
+                best_whole = Some(per_band);
+            }
+            if fits_width {
+                best_width = Some(per_band);
+            }
+        }
+        let chosen = best_whole.or(best_width).unwrap_or(1);
+        self.apply_layout_with_band(chosen);
     }
 
     fn edge_parallel_offset(&self, edge_index: usize) -> f32 {
@@ -1530,6 +1579,21 @@ pub fn prepare(
         let base_x =
             (preferred_center - rect_width / 2).clamp(left, (right - rect_width).max(left));
         let base_y = anchor_y - height / 2;
+        // Labels whose anchor is off the canvas belong to another table area;
+        // do not force them into the visible viewport (they appear when the
+        // user pans to their part of the graph).
+        let view_w = if canvas_width > 1 {
+            canvas_width
+        } else {
+            max_x
+        };
+        if anchor_y < -height - 8
+            || anchor_y > canvas_height + height + 8
+            || preferred_center < -(rect_width + 16)
+            || preferred_center > view_w + rect_width + 16
+        {
+            continue;
+        }
         let mut dx_steps: Vec<i32> = vec![0];
         let mut step = 16;
         let max_dx = canvas_width.max(160);
@@ -1831,6 +1895,38 @@ pub fn fit_view(graph: &QuestGraph, width: i32, height: i32) -> ((f32, f32), f32
         (h - graph.height * zoom) / 2.0,
     );
     (pan, zoom)
+}
+
+/// The opening view for a graph in a canvas: fits the whole graph when it is
+/// readable at [`LEGIBLE_ZOOM`]; otherwise opens at that legible zoom with the
+/// start state in view (the user pans for the rest).
+pub fn initial_view(graph: &QuestGraph, width: i32, height: i32) -> ((f32, f32), f32) {
+    let (pan, zoom) = fit_view(graph, width, height);
+    if zoom >= LEGIBLE_ZOOM {
+        return (pan, zoom);
+    }
+    let zoom = LEGIBLE_ZOOM;
+    let w = width.max(80) as f32;
+    let h = height.max(60) as f32;
+    let root = graph
+        .root
+        .and_then(|index| graph.nodes.get(index))
+        .or_else(|| graph.nodes.first());
+    let pan_x = if graph.width * zoom <= w - FIT_PADDING * 2.0 {
+        (w - graph.width * zoom) / 2.0
+    } else if let Some(node) = root {
+        16.0 - node.x * zoom
+    } else {
+        FIT_PADDING
+    };
+    let pan_y = if graph.height * zoom <= h - FIT_PADDING * 2.0 {
+        (h - graph.height * zoom) / 2.0
+    } else if let Some(node) = root {
+        16.0 - node.y * zoom
+    } else {
+        FIT_PADDING
+    };
+    ((pan_x, pan_y), zoom)
 }
 
 /// Converts a canvas point to graph world coordinates.
