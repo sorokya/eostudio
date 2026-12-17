@@ -25,8 +25,8 @@ use eostudio_render::effects::{
 };
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Direction, Equipment,
-    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing, npc_sprites,
-    rasterise,
+    Gender, IRect, NpcAction, Rgba8, Scene, Sprite, character_sprites, effect_timing,
+    npc_preview_sprites, rasterise,
 };
 
 use crate::bitmap_source::AppBitmapSource;
@@ -192,8 +192,9 @@ pub fn npc_representative_frame<T>(
 ///
 /// Ancient Wraith (graphic 171: `gfx021` stand/walk resources 6901–6912 are
 /// all black and keyed out; only attack frames 6913–6918 have visible art)
-/// uses its first visible frame for icons, while the NPC preview keeps the
-/// selected action and stays faithfully blank on Stand.
+/// uses its first visible frame for icons. Previews and map markers use the
+/// same fallback through `npc_preview_sprites` (`eostudio_render::actors`), so
+/// the graphic is visible there too instead of showing only the ground.
 pub fn npc_representative_frame_image(
     source: &AppBitmapSource,
     graphic: i64,
@@ -227,6 +228,29 @@ pub fn entry_keyed_image(source: &AppBitmapSource, file: &str, entry: &GfxEntry)
         LibraryLayout::Sheets(SheetKind::Effect) => effect_best_frame(source, gfx, entry),
         LibraryLayout::Sheets(kind) if gfx_lib::paperdoll_slot(file) == Some(kind) => {
             paperdoll_representative(source, gfx, kind, entry)
+        }
+        LibraryLayout::Sheets(SheetKind::Npc) => {
+            // Blank stand-frame NPCs (Ancient Wraith, graphic 171) use their
+            // first visible frame for thumbnails, pickers and tooltips, the
+            // same fallback as record icons (`npc_representative_frame`).
+            eostudio::thumbs::npc_representative_frame(
+                i64::from(entry.id),
+                |resource_id| {
+                    let raw = source.pixels(BitmapRef::new(gfx, resource_id))?;
+                    let mut image = (*raw).clone();
+                    key_black_in_place(&mut image);
+                    Some(image)
+                },
+                |image| {
+                    image
+                        .pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[3] != 0)
+                },
+            )
+            .map(|(_, image)| image)
         }
         LibraryLayout::CharacterBodies => {
             if entry.resources.is_empty() {
@@ -786,7 +810,7 @@ pub fn entry_preview_scene(
     match layout {
         gfx_lib::LibraryLayout::Sheets(SheetKind::Npc) => {
             let stage: IsoStage = build_iso_stage(source, iso_ground, 220, 200);
-            let sprites = npc_sprites(
+            let sprites = npc_preview_sprites(
                 i64::from(entry.id),
                 direction,
                 npc_action,

@@ -34,7 +34,8 @@ use eostudio_render::map::{
     view_to_tile,
 };
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite, npc_sprites,
+    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
+    npc_preview_sprites,
 };
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
@@ -1124,7 +1125,7 @@ fn natural_marker_sprite(
                 .into_iter()
                 .next()
         }
-        PreviewEntityKind::Npc => npc_sprites(
+        PreviewEntityKind::Npc => npc_preview_sprites(
             entry.graphic,
             entry.direction,
             NpcAction::Stand,

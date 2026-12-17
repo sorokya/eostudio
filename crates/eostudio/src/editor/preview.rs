@@ -18,13 +18,14 @@ use eostudio_core::project::Project;
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{FieldType, PreviewPane, Role};
 use eostudio_render::effects::{
-    EffectAnchor, EffectLayer, effect_sprites, ground_item_sprites, inventory_icon,
+    EffectAnchor, EffectLayer, effect_preview_start_frame, effect_sprites, ground_item_sprites,
+    inventory_icon,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::{
     Appearance, BitmapRef, BitmapSource, Blend, Camera, CharacterAction, Clock, Direction,
     DollGraphic, EquipSlot, Equipment, Gender, IRect, NpcAction, Scene, Sprite, character_sprites,
-    doll_from_item, effect_timing, npc_frame_for, npc_sprites,
+    doll_from_item, effect_timing, npc_frame_for, npc_preview_sprites,
 };
 
 use crate::bitmap_source::AppBitmapSource;
@@ -682,7 +683,7 @@ fn refresh_npc(ui: &mut Ui<Msg>, preview: &NpcPreview, table: &str, key: &Key, p
         NPC_PREVIEW_HEIGHT as i32,
     );
     let anchor = stage.anchor;
-    let sprites = npc_sprites(
+    let sprites = npc_preview_sprites(
         state.graphic,
         state.direction,
         state.action,
@@ -988,12 +989,14 @@ fn spell_frame_and_finished(graphic: i64, clock: Clock, looping: bool) -> (u32, 
     let frames = u64::from(timing.frames.max(1));
     let total = frames.saturating_mul(u64::from(timing.loops.max(1)));
     let passes = clock.animate_passes();
+    let start = u64::from(effect_preview_start_frame(graphic));
+    let frame_passes = passes.saturating_add(start);
     if looping {
-        ((passes % frames) as u32, false)
+        ((frame_passes % frames) as u32, false)
     } else if passes >= total {
-        ((((total - 1) % frames) as u32), true)
+        (((start + total - 1) % frames) as u32, true)
     } else {
-        ((passes % frames) as u32, false)
+        ((frame_passes % frames) as u32, false)
     }
 }
 

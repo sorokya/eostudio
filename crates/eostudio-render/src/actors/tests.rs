@@ -1593,3 +1593,80 @@ fn real_data_npc_and_character_contact_sheets() {
     );
     assert_local_golden("actors_characters", &char_sheet);
 }
+
+#[test]
+fn npc_preview_sprites_fall_back_to_a_visible_frame_and_keep_wraith_alpha() {
+    let mut source = MemoryBitmapSource::new();
+    let base = 40 * 171 + 61;
+    source.insert(
+        BitmapRef::new(21, base),
+        Rgba8::filled(45, 67, [0, 0, 0, 255]),
+    );
+    let mut art = Rgba8::filled(45, 67, [0, 0, 0, 255]);
+    art.set_pixel(10, 10, [200, 200, 200, 255]);
+    // Front attack frame R+12 and back attack frame R+14 are the first visible
+    // frames for the front and back sheet sides.
+    source.insert(BitmapRef::new(21, base + 12), art.clone());
+    source.insert(BitmapRef::new(21, base + 14), art);
+
+    // The faithful builder still returns the blank stand frame opaque.
+    let faithful = npc_sprites(
+        171,
+        Direction::Down,
+        NpcAction::Stand,
+        0,
+        (100, 200),
+        None,
+        &source,
+    );
+    assert_eq!(faithful[0].src, BitmapRef::new(21, base));
+    assert_eq!(faithful[0].blend, Blend::Keyed);
+
+    // Previews substitute the first visible frame and use the client's
+    // translucent wraith alpha for standing/walking.
+    let down = npc_preview_sprites(
+        171,
+        Direction::Down,
+        NpcAction::Stand,
+        0,
+        (100, 200),
+        None,
+        &source,
+    );
+    assert_eq!(down[0].src, BitmapRef::new(21, base + 12));
+    assert_eq!(down[0].blend, Blend::Alpha(NPC_PREVIEW_TRANSLUCENT_ALPHA));
+    let left = npc_preview_sprites(
+        171,
+        Direction::Left,
+        NpcAction::Stand,
+        0,
+        (100, 200),
+        None,
+        &source,
+    );
+    assert_eq!(left[0].src, BitmapRef::new(21, base + 14));
+    assert_eq!(left[0].blend, Blend::Alpha(NPC_PREVIEW_TRANSLUCENT_ALPHA));
+    // Attack frames are always opaque in the client's attack branches.
+    let attack = npc_preview_sprites(
+        171,
+        Direction::Down,
+        NpcAction::Attack,
+        0,
+        (100, 200),
+        None,
+        &source,
+    );
+    assert_eq!(attack[0].src, BitmapRef::new(21, base + 12));
+    assert_eq!(attack[0].blend, Blend::Keyed);
+    // An explicit alpha still overrides the default.
+    let override_alpha = npc_preview_sprites(
+        171,
+        Direction::Down,
+        NpcAction::Stand,
+        0,
+        (100, 200),
+        Some(200),
+        &source,
+    );
+    assert_eq!(override_alpha[0].blend, Blend::Alpha(200));
+}

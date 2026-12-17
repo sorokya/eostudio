@@ -1091,12 +1091,14 @@ fn effect_frame(document: &GfxDocument, graphic: i64) -> u32 {
     let frames = u64::from(timing.frames.max(1));
     let total = frames.saturating_mul(u64::from(timing.loops.max(1)));
     let passes = document.clock.animate_passes();
+    let start = u64::from(eostudio_render::effect_preview_start_frame(graphic));
+    let frame_passes = passes.saturating_add(start);
     if document.looping {
-        (passes % frames) as u32
+        (frame_passes % frames) as u32
     } else if passes >= total {
-        ((total - 1) % frames) as u32
+        ((start + total - 1) % frames) as u32
     } else {
-        (passes % frames) as u32
+        (frame_passes % frames) as u32
     }
 }
 

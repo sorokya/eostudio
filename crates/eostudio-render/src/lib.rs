@@ -23,10 +23,12 @@ pub mod testing;
 
 pub use actors::{
     ActorPreview, Appearance, CharacterAction, Direction, DollGraphic, EquipSlot, Equipment,
-    Gender, NpcAction, NpcGraphicInfo, character_frame_for, character_scene, character_sprites,
-    doll_from_item, npc_frame_for, npc_graphic_info, npc_scene, npc_sprites, npc_sprites_with_size,
+    Gender, NPC_PREVIEW_TRANSLUCENT_ALPHA, NpcAction, NpcGraphicInfo, character_frame_for,
+    character_scene, character_sprites, doll_from_item, npc_frame_for, npc_graphic_info,
+    npc_preview_alpha, npc_preview_sprites, npc_scene, npc_sprites, npc_sprites_with_size,
 };
 pub use clock::{Clock, EffectTiming, effect_timing};
+pub use effects::effect_preview_start_frame;
 pub use map::{
     EditorOverlayKind, MapHooks, MapRenderOptions, map_scene, map_view_origin,
     tile_diamond_contains, tile_to_view, view_to_tile,
