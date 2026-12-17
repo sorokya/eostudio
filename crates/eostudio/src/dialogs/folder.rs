@@ -1,0 +1,184 @@
+//! Shared bevel `FolderDialog` controller for the M11 dialogs' Browse buttons.
+
+use std::path::{Path, PathBuf};
+
+use bevel::{FileView, FolderDialog, FolderDialogOptions, FolderDialogResult, FormId, Ui};
+
+use crate::app::App;
+use crate::dialogs::messages::{FolderTarget, WorkMsg};
+use crate::msg::Msg;
+
+pub struct FolderPick {
+    pub dialog: FolderDialog<Msg>,
+    pub target: FolderTarget,
+}
+
+fn initial_dir_for(_target: FolderTarget, current: &str) -> Option<PathBuf> {
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        let path = Path::new(trimmed);
+        if path.is_dir() {
+            return Some(path.to_path_buf());
+        }
+        if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
+            return Some(parent.to_path_buf());
+        }
+    }
+    None
+}
+
+impl App {
+    pub(crate) fn open_folder_picker(&mut self, ui: &mut Ui<Msg>, target: FolderTarget) {
+        if self.folder_pick.is_some() {
+            return;
+        }
+        let (current, owner) = self.folder_target_context(target);
+        let mut options = FolderDialogOptions::new()
+            .title("Choose Folder")
+            .view(FileView::List);
+        if let Some(dir) = initial_dir_for(target, &current) {
+            options = options.initial_dir(dir.to_string_lossy().into_owned());
+        }
+        let owner = owner.unwrap_or(self.form);
+        let dialog = FolderDialog::browse(
+            ui,
+            owner,
+            options,
+            Box::new(bevel::StdFileSystem::new()),
+            |action| Msg::Work(WorkMsg::FolderDialogAction(action)),
+            |result| Msg::Work(WorkMsg::FolderDialogResult(result)),
+        );
+        self.folder_pick = Some(FolderPick { dialog, target });
+    }
+
+    fn folder_target_context(&self, target: FolderTarget) -> (String, Option<FormId>) {
+        match target {
+            FolderTarget::NewProjectFolder => self
+                .new_project_dialog
+                .as_ref()
+                .map(|dialog| (dialog.folder.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::ImportSource => self
+                .import_dialog
+                .as_ref()
+                .map(|dialog| (dialog.source.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::ImportTarget => self
+                .import_dialog
+                .as_ref()
+                .map(|dialog| (dialog.target.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::ExportOutput => self
+                .export_dialog
+                .as_ref()
+                .map(|dialog| (dialog.output.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::TargetOutput => self
+                .targets_dialog
+                .as_ref()
+                .map(|dialog| (dialog.output.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::SettingsProjects => self
+                .settings_dialog
+                .as_ref()
+                .map(|dialog| (dialog.projects_folder.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::SettingsImport => self
+                .settings_dialog
+                .as_ref()
+                .map(|dialog| (dialog.import_folder.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+            FolderTarget::SettingsExport => self
+                .settings_dialog
+                .as_ref()
+                .map(|dialog| (dialog.export_folder.clone(), Some(dialog.form)))
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn handle_folder_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
+        match message {
+            WorkMsg::BrowseFolder(target) => self.open_folder_picker(ui, target),
+            WorkMsg::FolderDialogAction(action) => {
+                if let Some(pick) = self.folder_pick.as_mut() {
+                    pick.dialog.handle(action, ui);
+                }
+            }
+            WorkMsg::FolderDialogResult(result) => {
+                let Some(pick) = self.folder_pick.take() else {
+                    return;
+                };
+                if let FolderDialogResult::Folder { path } = result {
+                    self.apply_folder_choice(ui, pick.target, path);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_folder_choice(&mut self, ui: &mut Ui<Msg>, target: FolderTarget, path: String) {
+        match target {
+            FolderTarget::NewProjectFolder => {
+                if let Some(dialog) = self.new_project_dialog.as_mut() {
+                    dialog.folder = path.clone();
+                    ui[dialog.folder_edit].set_text(path.clone());
+                    if dialog.name.trim().is_empty() {
+                        let leaf = Path::new(&path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        dialog.name = leaf.clone();
+                        ui[dialog.name_edit].set_text(leaf);
+                    }
+                    crate::dialogs::new_project::update_dialog(ui, dialog);
+                }
+            }
+            FolderTarget::ImportSource => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    dialog.source = path.clone();
+                    ui[dialog.source_edit].set_text(path);
+                    crate::dialogs::import::update_dialog(ui, dialog);
+                }
+            }
+            FolderTarget::ImportTarget => {
+                if let Some(dialog) = self.import_dialog.as_mut() {
+                    dialog.target = path.clone();
+                    ui[dialog.target_edit].set_text(path);
+                    crate::dialogs::import::update_dialog(ui, dialog);
+                }
+            }
+            FolderTarget::ExportOutput => {
+                if let Some(dialog) = self.export_dialog.as_mut() {
+                    dialog.output = path.clone();
+                    ui[dialog.output_edit].set_text(path);
+                    crate::dialogs::export::update_dialog(ui, dialog);
+                }
+            }
+            FolderTarget::TargetOutput => {
+                if let Some(dialog) = self.targets_dialog.as_mut() {
+                    dialog.output = path.clone();
+                    ui[dialog.output_edit].set_text(path);
+                    crate::dialogs::targets::update_dialog(ui, dialog);
+                }
+            }
+            FolderTarget::SettingsProjects => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.projects_folder = path.clone();
+                    ui[dialog.projects_edit].set_text(path);
+                }
+            }
+            FolderTarget::SettingsImport => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.import_folder = path.clone();
+                    ui[dialog.import_edit].set_text(path);
+                }
+            }
+            FolderTarget::SettingsExport => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.export_folder = path.clone();
+                    ui[dialog.export_edit].set_text(path);
+                }
+            }
+        }
+    }
+}

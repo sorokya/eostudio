@@ -50,6 +50,7 @@ pub enum Msg {
     Quest(QuestMsg),
     Watch(WatchMsg),
     Git(GitMsg),
+    Work(crate::dialogs::messages::WorkMsg),
 }
 
 /// Events from the project folder watcher and the external-change notice bar (M10 C).
@@ -952,6 +953,12 @@ pub enum MenuMsg {
     FindPrevious,
     GoTo,
     Validate,
+    ImportProject(usize),
+    ExportProject(usize),
+    BuildProject,
+    BuildTarget(String),
+    BuildAll,
+    ManageTargets,
     CombatSimulator,
     GitCommit,
     GitPull,
@@ -961,7 +968,7 @@ pub enum MenuMsg {
     GitNewBranch,
     GitHistory,
     GitInitialize,
-    Unavailable(&'static str),
+    Options,
 }
 
 /// Events from the dock host.

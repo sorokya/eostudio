@@ -44,6 +44,8 @@ pub enum DocKey {
     GitHistory {
         path: Option<String>,
     },
+    /// The single "Loss report" tab showing the latest import/build losses.
+    LossReport,
 }
 
 impl DocKey {
@@ -67,6 +69,7 @@ impl DocKey {
             Self::GitHistory { path } => {
                 format!("githistory:{}", path.as_deref().unwrap_or("all"))
             }
+            Self::LossReport => "loss-report".to_owned(),
         }
     }
 }
@@ -107,6 +110,8 @@ pub struct Document {
     pub quest: Option<crate::quest_doc::QuestDoc>,
     /// The state of a semantic diff or history document (M10 B).
     pub git: Option<crate::git_diff_doc::GitDoc>,
+    /// The loss report document (M11 C).
+    pub loss: Option<crate::loss_doc::LossDoc>,
 }
 
 impl Document {
@@ -138,6 +143,7 @@ impl Document {
             schema_doc: None,
             quest: None,
             git: None,
+            loss: None,
         }
     }
 }
@@ -172,6 +178,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             crate::git_diff_doc::path_display_name(project, path)
         ),
         DocKey::GitHistory { path: None } => "History".to_owned(),
+        DocKey::LossReport => "Loss report".to_owned(),
     }
 }
 
@@ -247,5 +254,6 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             Some(path) => format!("{path}\n\nHistory."),
             None => "Repository history.".to_owned(),
         },
+        DocKey::LossReport => "Loss report".to_owned(),
     }
 }

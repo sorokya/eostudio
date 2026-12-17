@@ -12,6 +12,7 @@ mod gfx_preview;
 mod git_diff_doc;
 mod help_doc;
 mod iso_stage;
+mod loss_doc;
 mod map_doc;
 mod map_edit;
 mod msg;

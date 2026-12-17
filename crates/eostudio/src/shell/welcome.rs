@@ -1,5 +1,5 @@
 //! The Welcome page shown in the central document area while no project is open: recent
-//! projects (click to open), Open Project…, and the greyed future New/Import entries.
+//! projects (click to open), Open Project…, New Project… and Import… (M11 B).
 
 use std::path::PathBuf;
 
@@ -73,18 +73,14 @@ pub fn show_welcome(
     ui.add(
         root,
         Button::new("&New Project\u{2026}")
-            .enabled(false)
-            .bounds(32, y, 132, 24),
+            .bounds(32, y, 132, 24)
+            .on_click(Msg::Menu(MenuMsg::NewProject)),
     );
     ui.add(
         root,
         Button::new("&Import\u{2026}")
-            .enabled(false)
-            .bounds(176, y, 116, 24),
-    );
-    ui.add(
-        root,
-        welcome_label(304, "coming in a later milestone", y + 5, false, true),
+            .bounds(176, y, 116, 24)
+            .on_click(Msg::Menu(MenuMsg::ImportProject(0))),
     );
     panel
 }

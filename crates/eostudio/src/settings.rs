@@ -36,6 +36,15 @@ pub struct Settings {
     /// animation), shared across maps and sessions.
     #[serde(default)]
     pub map_view: MapViewState,
+    /// Default folder offered by the New Project dialog.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_projects_folder: String,
+    /// Default folder offered by the Import dialog.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_import_folder: String,
+    /// Default folder offered by the Export dialog.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_export_folder: String,
 }
 
 impl Settings {

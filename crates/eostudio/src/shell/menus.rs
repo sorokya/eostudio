@@ -15,6 +15,7 @@ pub mod bar {
     pub const VIEW: usize = 2;
     pub const PROJECT: usize = 3;
     pub const GIT: usize = 5;
+    pub const BUILD: usize = 4;
     pub const TOOLS: usize = 6;
     pub const WINDOW: usize = 7;
 }
@@ -63,6 +64,7 @@ pub mod view {
 /// Project submenu item indices.
 pub mod project {
     pub const VALIDATE: usize = 0;
+    pub const EXPORT: usize = 3;
 }
 
 /// Tools submenu item indices.
@@ -74,12 +76,6 @@ fn disabled_item(caption: &str, message: MenuMsg) -> MenuItem<Msg> {
     MenuItem::new(caption)
         .enabled(false)
         .on_click(Msg::Menu(message))
-}
-
-fn disabled_submenu(caption: &str, menu: Menu<Msg>) -> MenuItem<Msg> {
-    let mut item = MenuItem::new(caption).enabled(false);
-    item.set_submenu(menu);
-    item
 }
 
 fn item(caption: &str, message: Msg) -> MenuItem<Msg> {
@@ -128,12 +124,11 @@ pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
 
 /// Builds the main menu bar.
 pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> Menu<Msg> {
-    let unavailable = |label: &'static str, message: MenuMsg| disabled_item(label, message);
     Menu::new()
         .submenu(
             "&File",
             Menu::new()
-                .item(unavailable("&New Project...", MenuMsg::NewProject))
+                .item(item("&New Project...", Msg::Menu(MenuMsg::NewProject)))
                 .item(
                     MenuItem::new("&Open Project...")
                         .image(icon::OPEN)
@@ -270,34 +265,26 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .submenu(
                     "&Import",
                     Menu::new()
-                        .item(disabled_item(
+                        .item(item(
                             "&Vanilla Server...",
-                            MenuMsg::Unavailable("Import Vanilla Server"),
+                            Msg::Menu(MenuMsg::ImportProject(0)),
                         ))
-                        .item(disabled_item(
+                        .item(item(
                             "&Vanilla Client...",
-                            MenuMsg::Unavailable("Import Vanilla Client"),
+                            Msg::Menu(MenuMsg::ImportProject(1)),
+                        ))
+                        .item(item(
+                            "&EOSERV / etheos...",
+                            Msg::Menu(MenuMsg::ImportProject(2)),
+                        ))
+                        .item(item(
+                            "&Deep (REOSERV)...",
+                            Msg::Menu(MenuMsg::ImportProject(3)),
                         )),
                 )
-                .item(disabled_submenu(
-                    "&Export",
-                    Menu::new()
-                        .item(disabled_item(
-                            "&Vanilla Server...",
-                            MenuMsg::Unavailable("Export Vanilla Server"),
-                        ))
-                        .item(disabled_item(
-                            "&Vanilla Client...",
-                            MenuMsg::Unavailable("Export Vanilla Client"),
-                        )),
-                )),
+                .item(export_submenu(false)),
         )
-        .submenu(
-            "&Build",
-            Menu::new()
-                .item(unavailable("&Build Project", MenuMsg::Unavailable("Build")))
-                .item(unavailable("Build &All", MenuMsg::Unavailable("Build All"))),
-        )
+        .submenu("&Build", build_menu(false, &[]))
         .submenu(
             "&Git",
             Menu::new()
@@ -352,13 +339,81 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .on_click(Msg::Menu(MenuMsg::CombatSimulator)),
                 )
                 .separator()
-                .item(unavailable("&Options...", MenuMsg::Unavailable("Options"))),
+                .item(item("&Options\u{2026}", Msg::Menu(MenuMsg::Options))),
         )
         .submenu("&Window", window_menu(documents))
         .submenu(
             "&Help",
             Menu::new().item(item("&About EO Studio", Msg::Help(HelpMsg::About))),
         )
+}
+
+/// The Project > Export submenu; enabled only while a project is open.
+fn export_submenu(enabled: bool) -> MenuItem<Msg> {
+    let menu = Menu::new()
+        .item(item(
+            "&Vanilla Server...",
+            Msg::Menu(MenuMsg::ExportProject(0)),
+        ))
+        .item(item(
+            "&Vanilla Client...",
+            Msg::Menu(MenuMsg::ExportProject(1)),
+        ))
+        .item(item(
+            "&EOSERV / etheos...",
+            Msg::Menu(MenuMsg::ExportProject(2)),
+        ))
+        .item(item(
+            "&Deep (REOSERV)...",
+            Msg::Menu(MenuMsg::ExportProject(3)),
+        ));
+    let mut item = MenuItem::new("&Export").enabled(enabled);
+    item.set_submenu(menu);
+    item
+}
+
+/// The Build submenu for the project's named targets.
+pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
+    let has_targets = !targets.is_empty();
+    let mut menu = Menu::new()
+        .item(
+            MenuItem::new("&Build Project\u{2026}")
+                .enabled(has_project && has_targets)
+                .on_click(Msg::Menu(MenuMsg::BuildProject)),
+        )
+        .separator();
+    for name in targets {
+        menu = menu.item(
+            MenuItem::new(format!("Build {}", escape_mnemonic(name)))
+                .enabled(has_project)
+                .on_click(Msg::Menu(MenuMsg::BuildTarget(name.clone()))),
+        );
+    }
+    if !has_targets {
+        menu = menu.item(MenuItem::new("(No build targets)").enabled(false));
+    }
+    menu.separator()
+        .item(
+            MenuItem::new("Build &All")
+                .enabled(has_project && has_targets)
+                .on_click(Msg::Menu(MenuMsg::BuildAll)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("&Manage targets\u{2026}")
+                .enabled(has_project)
+                .on_click(Msg::Menu(MenuMsg::ManageTargets)),
+        )
+}
+
+/// Replaces the Build submenu after a project opens/closes or targets change.
+pub fn update_build_menu(ui: &mut Ui<Msg>, form: FormId, has_project: bool, targets: &[String]) {
+    if let Some(build) = ui
+        .menu_mut(form)
+        .and_then(|menu| menu.items_mut().get_mut(bar::BUILD))
+    {
+        build.set_submenu(build_menu(has_project, targets));
+    }
 }
 
 /// Replaces the Recent Projects submenu.
@@ -401,9 +456,13 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         .menu_mut(form)
         .and_then(|menu| menu.items_mut().get_mut(bar::PROJECT))
         .and_then(MenuItem::submenu_mut)
-        && let Some(item) = items.items_mut().get_mut(project::VALIDATE)
     {
-        item.set_enabled(enabled);
+        if let Some(item) = items.items_mut().get_mut(project::VALIDATE) {
+            item.set_enabled(enabled);
+        }
+        if let Some(item) = items.items_mut().get_mut(project::EXPORT) {
+            item.set_enabled(enabled);
+        }
     }
     if let Some(items) = ui
         .menu_mut(form)

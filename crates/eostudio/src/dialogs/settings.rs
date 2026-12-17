@@ -1,0 +1,254 @@
+//! Settings dialog (M11 B, Tools > Options): default folders, recent projects
+//! and layout reset. Preferences are stored per user in `settings.rs`.
+
+use bevel::{
+    BorderStyle, Button, Column, Edit, FormId, GroupBox, Handle, Label, ListItem, ListView, Ui,
+};
+
+use crate::app::App;
+use crate::dialogs::messages::{FolderTarget, WorkMsg};
+use crate::msg::Msg;
+use crate::settings::Settings;
+use crate::shell::status;
+
+pub struct SettingsDialog {
+    #[allow(dead_code)] // kept for tests and future focus handling
+    pub form: FormId,
+    pub projects_edit: Handle<Edit<Msg>>,
+    pub import_edit: Handle<Edit<Msg>>,
+    pub export_edit: Handle<Edit<Msg>>,
+    pub recent_list: Handle<ListView<Msg>>,
+    pub layout_label: Handle<Label>,
+    pub projects_folder: String,
+    pub import_folder: String,
+    pub export_folder: String,
+    pub recent_projects: Vec<String>,
+    pub reset_layout: bool,
+}
+
+fn recent_items(recent: &[String]) -> Vec<ListItem> {
+    if recent.is_empty() {
+        vec![ListItem::new("(No recent projects)")]
+    } else {
+        recent
+            .iter()
+            .map(|path| ListItem::new(path.clone()))
+            .collect()
+    }
+}
+
+pub fn show_settings_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    settings: &Settings,
+) -> SettingsDialog {
+    let width = 640;
+    let height = 476;
+    let mut form = ui
+        .form()
+        .caption("Options")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Work(WorkMsg::SettingsResult(result)));
+
+    let folders = form.add(GroupBox::new("Default folders").bounds(12, 10, width - 24, 142));
+    form.add_to(folders, Label::new("&Projects:").bounds(12, 28, 80, 14));
+    let projects_edit = form.add_to(
+        folders,
+        Edit::new(settings.default_projects_folder.clone())
+            .bounds(98, 24, 380, 21)
+            .on_change(|text| Msg::Work(WorkMsg::SettingsProjectsFolder(text))),
+    );
+    form.add_to(
+        folders,
+        Button::new("&Browse\u{2026}")
+            .bounds(486, 23, 96, 23)
+            .on_click(Msg::Work(WorkMsg::BrowseFolder(
+                FolderTarget::SettingsProjects,
+            ))),
+    );
+    form.add_to(folders, Label::new("&Import:").bounds(12, 62, 80, 14));
+    let import_edit = form.add_to(
+        folders,
+        Edit::new(settings.default_import_folder.clone())
+            .bounds(98, 58, 380, 21)
+            .on_change(|text| Msg::Work(WorkMsg::SettingsImportFolder(text))),
+    );
+    form.add_to(
+        folders,
+        Button::new("B&rowse\u{2026}")
+            .bounds(486, 57, 96, 23)
+            .on_click(Msg::Work(WorkMsg::BrowseFolder(
+                FolderTarget::SettingsImport,
+            ))),
+    );
+    form.add_to(folders, Label::new("&Export:").bounds(12, 96, 80, 14));
+    let export_edit = form.add_to(
+        folders,
+        Edit::new(settings.default_export_folder.clone())
+            .bounds(98, 92, 380, 21)
+            .on_change(|text| Msg::Work(WorkMsg::SettingsExportFolder(text))),
+    );
+    form.add_to(
+        folders,
+        Button::new("Bro&wse\u{2026}")
+            .bounds(486, 91, 96, 23)
+            .on_click(Msg::Work(WorkMsg::BrowseFolder(
+                FolderTarget::SettingsExport,
+            ))),
+    );
+    form.add_to(
+        folders,
+        Label::new("Folders offered by the New Project, Import and Export dialogs.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(98, 118, 480, 16),
+    );
+
+    let recent_group = form.add(GroupBox::new("Recent projects").bounds(12, 160, width - 24, 174));
+    let recent_list = form.add_to(
+        recent_group,
+        ListView::new()
+            .row_select(true)
+            .show_header(false)
+            .column(Column::new("Project").width(440))
+            .items(recent_items(&settings.recent_projects))
+            .bounds(12, 24, 500, 116),
+    );
+    form.add_to(
+        recent_group,
+        Button::new("&Clear recent")
+            .bounds(520, 24, 96, 23)
+            .on_click(Msg::Work(WorkMsg::SettingsClearRecent)),
+    );
+    form.add_to(
+        recent_group,
+        Label::new("Most recent first, up to 10 entries.")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(12, 144, 400, 14),
+    );
+
+    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 342, width - 24, 76));
+    form.add_to(
+        layout_group,
+        Button::new("&Reset layout")
+            .bounds(12, 24, 120, 23)
+            .on_click(Msg::Work(WorkMsg::SettingsResetLayout)),
+    );
+    let layout_label = form.add_to(
+        layout_group,
+        Label::new("Restore the default dock arrangement when you click OK.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(144, 22, 460, 32),
+    );
+
+    form.add(
+        Button::new("&OK")
+            .default(true)
+            .modal_result(bevel::ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 53, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(bevel::ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 53, 78, 23),
+    );
+    SettingsDialog {
+        form: form.id(),
+        projects_edit,
+        import_edit,
+        export_edit,
+        recent_list,
+        layout_label,
+        projects_folder: settings.default_projects_folder.clone(),
+        import_folder: settings.default_import_folder.clone(),
+        export_folder: settings.default_export_folder.clone(),
+        recent_projects: settings.recent_projects.clone(),
+        reset_layout: false,
+    }
+}
+
+impl App {
+    pub(crate) fn handle_settings_message(&mut self, ui: &mut Ui<Msg>, message: WorkMsg) {
+        match message {
+            WorkMsg::SettingsProjectsFolder(text) => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.projects_folder = text;
+                }
+            }
+            WorkMsg::SettingsImportFolder(text) => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.import_folder = text;
+                }
+            }
+            WorkMsg::SettingsExportFolder(text) => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.export_folder = text;
+                }
+            }
+            WorkMsg::SettingsResetLayout => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.reset_layout = true;
+                    ui[dialog.layout_label]
+                        .set_caption("The dock layout will be reset when you click OK.");
+                }
+            }
+            WorkMsg::SettingsClearRecent => {
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.recent_projects.clear();
+                    ui[dialog.recent_list].set_items(recent_items(&[]));
+                }
+            }
+            WorkMsg::SettingsResult(result) => {
+                let Some(dialog) = self.settings_dialog.take() else {
+                    return;
+                };
+                if result != bevel::ModalResult::Ok {
+                    return;
+                }
+                self.commit_settings(ui, dialog);
+            }
+            _ => {}
+        }
+    }
+
+    fn commit_settings(&mut self, ui: &mut Ui<Msg>, dialog: SettingsDialog) {
+        self.settings.default_projects_folder = dialog.projects_folder.trim().to_owned();
+        self.settings.default_import_folder = dialog.import_folder.trim().to_owned();
+        self.settings.default_export_folder = dialog.export_folder.trim().to_owned();
+        self.settings.recent_projects = dialog.recent_projects;
+        if dialog.reset_layout {
+            self.reset_layout(ui);
+        }
+        self.save_settings(ui);
+        self.refresh_recent_menu(ui);
+        if self.open.is_none() && self.welcome_panel.is_some() {
+            self.close_welcome(ui);
+            self.show_welcome(ui);
+        }
+        status::set_message(
+            ui,
+            self.status,
+            if dialog.reset_layout {
+                "Settings saved; layout reset"
+            } else {
+                "Settings saved"
+            },
+        );
+        self.log_output(ui, "Saved user settings".to_owned());
+    }
+
+    pub(crate) fn open_settings_dialog(&mut self, ui: &mut Ui<Msg>) {
+        if self.settings_dialog.is_some() {
+            return;
+        }
+        let dialog = show_settings_dialog(ui, self.form, &self.settings);
+        self.settings_dialog = Some(dialog);
+    }
+}

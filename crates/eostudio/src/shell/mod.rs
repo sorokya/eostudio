@@ -1,5 +1,6 @@
 //! The main window's chrome: menus, toolbar, status bar and dock host.
 
+pub mod build;
 pub mod dock;
 pub mod find;
 pub mod git_panel;
