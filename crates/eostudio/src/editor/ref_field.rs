@@ -232,6 +232,7 @@ pub(crate) fn build_ref_field_with_path(
     let id = ui.add(
         group,
         Label::new("")
+            .auto_size(false)
             .show_accel_char(false)
             .text_color(ColorRole::GrayText)
             .bounds(x, y + 3, 80, 14)
@@ -240,6 +241,7 @@ pub(crate) fn build_ref_field_with_path(
     let none = ui.add(
         group,
         Label::new("(none)")
+            .auto_size(false)
             .show_accel_char(false)
             .image(table_icon(""))
             .bounds(x, y + 2, 10, 14)
@@ -249,6 +251,7 @@ pub(crate) fn build_ref_field_with_path(
     let broken = ui.add(
         group,
         Label::new("")
+            .auto_size(false)
             .show_accel_char(false)
             .text_color(ColorRole::ErrorText)
             .image(table_icon(""))
@@ -316,6 +319,7 @@ pub(crate) fn build_ref_field_with_path(
     let link = ui.add(
         group,
         LinkLabel::new("")
+            .auto_size(false)
             .tab_stop(false)
             .image(table_icon(""))
             .bounds(x, y + 1, 10, 15)
@@ -328,6 +332,7 @@ pub(crate) fn build_ref_field_with_path(
     let pick_fix = ui.add(
         group,
         LinkLabel::new("pick a record")
+            .auto_size(false)
             .bounds(x + PICK_FIX_X, y + 2, 10, 15)
             .visible(false)
             .on_click(Msg::Ref(RefMsg::OpenPicker {
@@ -339,6 +344,7 @@ pub(crate) fn build_ref_field_with_path(
     let clear_fix = ui.add(
         group,
         LinkLabel::new("clear")
+            .auto_size(false)
             .bounds(x + CLEAR_FIX_X, y + 2, 10, 15)
             .visible(false)
             .on_click(Msg::Ref(RefMsg::Clear {
@@ -1362,12 +1368,15 @@ impl App {
                     crate::map_edit::clear_stamp_pick(self, ui, &doc, &path);
                     return;
                 }
+                let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+                    return;
+                };
                 let value = self
                     .documents
                     .iter()
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_ref())
-                    .map(|editor| crate::editor::record::ref_clear_value(editor, &path))
+                    .map(|editor| crate::editor::record::ref_clear_value(&project, editor, &path))
                     .unwrap_or(Value::Ref(RefValue::None));
                 self.apply_new_value(ui, &doc, path.clone(), value, false);
                 self.focus_ref_field(ui, &doc, &path);

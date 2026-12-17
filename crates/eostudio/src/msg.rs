@@ -954,6 +954,8 @@ pub enum MenuMsg {
     SaveAll,
     CloseDocument,
     ExitPromptResult(ModalResult),
+    /// The "Save changes?" prompt shown before opening/creating another project.
+    SwitchPromptResult(ModalResult),
     NextDocument,
     PreviousDocument,
     CloseProject,

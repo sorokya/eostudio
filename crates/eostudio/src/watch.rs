@@ -361,6 +361,13 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport, _root: &s
     for error in &report.errors {
         app.log_output(ui, format!("Reload failed: {error}"));
     }
+    if let Some(error) = report.errors.first() {
+        crate::shell::status::set_message(
+            ui,
+            app.status,
+            format!("Reload failed: {}: {}", error.path, error.message),
+        );
+    }
     if !report.has_model_changes() {
         return;
     }
