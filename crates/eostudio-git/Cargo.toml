@@ -10,3 +10,6 @@ publish = false
 workspace = true
 
 [dependencies]
+eostudio-core = { path = "../eostudio-core" }
+gix.workspace = true
+thiserror.workspace = true
