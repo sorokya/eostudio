@@ -41,6 +41,9 @@ pub struct Schema {
     pub groups: IndexMap<String, GroupHints>,
     /// Layouts keyed by file-format name (`vanilla`, `deep`, ...).
     pub layouts: IndexMap<String, Layout>,
+    /// Map-specific definitions when this is the `maps` schema (M7): graphic
+    /// layers, grid layers and entity layers. Header fields live in `fields`.
+    pub map: Option<MapSchema>,
     /// Non-fatal parse/validation warnings (for example an unknown enum
     /// attribute name that is preserved for round-tripping).
     pub warnings: Vec<SchemaWarning>,
@@ -86,6 +89,40 @@ impl Schema {
     /// Looks up a layout by format name.
     pub fn layout(&self, format: &str) -> Option<&Layout> {
         self.layouts.get(format)
+    }
+
+    /// The synthetic record fields of a single-document map layout: the
+    /// header fields followed by one field per grid, graphic and entity layer
+    /// (keyed by the schema layer key).
+    pub fn document_fields(&self) -> Vec<Field> {
+        map_document_fields(&self.fields, self.map.as_ref())
+    }
+
+    /// Looks up one entity layer definition by key.
+    pub fn entity_layer(&self, key: &str) -> Option<&EntityLayerDef> {
+        self.map
+            .as_ref()?
+            .entity_layers
+            .iter()
+            .find(|layer| layer.key == key)
+    }
+
+    /// Looks up one grid layer definition by key.
+    pub fn grid_layer(&self, key: &str) -> Option<&GridLayerDef> {
+        self.map
+            .as_ref()?
+            .grid_layers
+            .iter()
+            .find(|layer| layer.key == key)
+    }
+
+    /// Looks up one graphic layer definition by key.
+    pub fn graphic_layer(&self, key: &str) -> Option<&GraphicLayerDef> {
+        self.map
+            .as_ref()?
+            .graphic_layers
+            .iter()
+            .find(|layer| layer.key == key)
     }
 
     /// The storage capacity of the integer field at `path` across this
@@ -270,6 +307,176 @@ impl Schema {
     }
 }
 
+/// Map-specific schema definitions (M7, D37).
+///
+/// Header fields are the schema's top-level [`Schema::fields`]. The layers
+/// below describe the ordered graphic layers, grid layers (the tile-spec
+/// grid) and entity layers (NPC spawns, doors, chests, warps, signs).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MapSchema {
+    pub graphic_layers: Vec<GraphicLayerDef>,
+    pub grid_layers: Vec<GridLayerDef>,
+    pub entity_layers: Vec<EntityLayerDef>,
+}
+
+/// An ordered graphic layer definition (`[[map.graphic_layers]]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicLayerDef {
+    pub key: String,
+    pub label: String,
+    /// Graphics library file holding the layer bitmaps (`gfx003`, ...).
+    pub gfx: String,
+    /// Resource id offset added to the stored graphic value (`g + 100`).
+    pub resource_offset: i32,
+    /// Draw pass the layer joins.
+    pub pass: DrawPass,
+    /// Order within the draw pass.
+    pub order: i64,
+    /// Placement anchor relative to the tile origin.
+    pub anchor: Anchor,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    /// Row offset used when reading the tile (`right_wall` reads y + 1).
+    pub cell_offset_y: i32,
+    /// Animation rule for this layer.
+    pub animation: AnimationRule,
+    /// Width threshold above which the sheet splits into animation frames.
+    pub animation_threshold: u32,
+    /// Number of animation frames in the quarter-width sheet.
+    pub animation_frames: u8,
+    /// Alpha blend level (`0` means colour-keyed).
+    pub blend_alpha: u8,
+    /// Header field supplying the prefill graphic for this layer, if any.
+    pub fill_field: Option<String>,
+    /// Optional editor palette icon resource (`gfx003:101`).
+    pub icon: Option<String>,
+    pub span: Option<Range<usize>>,
+}
+
+/// The client draw pass a graphic layer belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawPass {
+    Ground,
+    Shadow,
+    Row,
+    Overlay2,
+}
+
+impl DrawPass {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "ground" => Some(Self::Ground),
+            "shadow" => Some(Self::Shadow),
+            "row" => Some(Self::Row),
+            "overlay2" => Some(Self::Overlay2),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ground => "ground",
+            Self::Shadow => "shadow",
+            Self::Row => "row",
+            Self::Overlay2 => "overlay2",
+        }
+    }
+}
+
+/// How a graphic layer sprite is anchored to its tile origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    /// Top-left corner at tile origin + offset.
+    TopLeft,
+    /// Bottom-centre at `(origin + offset) - (width/2, height)`.
+    BottomCenter,
+    /// Bottom-left at `(origin + offset) - (0, height)`.
+    BottomLeft,
+}
+
+impl Anchor {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "top_left" => Some(Self::TopLeft),
+            "bottom_center" => Some(Self::BottomCenter),
+            "bottom_left" => Some(Self::BottomLeft),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top_left",
+            Self::BottomCenter => "bottom_center",
+            Self::BottomLeft => "bottom_left",
+        }
+    }
+}
+
+/// Animation rule for a graphic layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimationRule {
+    None,
+    Tile,
+    Wall,
+}
+
+impl AnimationRule {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "none" => Some(Self::None),
+            "tile" => Some(Self::Tile),
+            "wall" => Some(Self::Wall),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Tile => "tile",
+            Self::Wall => "wall",
+        }
+    }
+}
+
+/// A tile grid layer definition (`[[map.grid_layers]]`), such as the tile
+/// specs grid. Tiles hold an enum value; enum attrs name the palette icon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GridLayerDef {
+    pub key: String,
+    pub label: String,
+    pub enum_name: String,
+    /// Field name used inside the synthetic tile struct in layouts.
+    pub field: String,
+    /// Optional semantic role (`spec` for the tile-spec grid).
+    pub role: Option<String>,
+    pub span: Option<Range<usize>>,
+}
+
+/// An entity layer definition (`[[map.entity_layers]]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityLayerDef {
+    pub key: String,
+    pub label: String,
+    /// Optional semantic role (`npc_spawn`, `item_spawn`, `warp`, `sign`,
+    /// `door_key`).
+    pub role: Option<String>,
+    /// Whether several records may share one tile (spawn stacks).
+    pub stack: bool,
+    /// Whether the layout groups records into rows (`y`, `tiles`), as EMF does
+    /// for warps. The canonical model still stores one record per tile.
+    pub row_grouped: bool,
+    pub fields: Vec<Field>,
+    pub span: Option<Range<usize>>,
+}
+
+/// Roles accepted on map entity layers.
+pub const ENTITY_LAYER_ROLES: &[&str] = &["npc_spawn", "item_spawn", "warp", "sign", "door_key"];
+
+/// Semantic role accepted on a grid layer.
+pub const GRID_LAYER_ROLE_SPEC: &str = "spec";
+
 /// A resolved map/x/y coordinate triple for one record (M4.9).
 ///
 /// `group` is the optional `coord_map:<group>` name shared by the three
@@ -358,6 +565,7 @@ pub const ENUM_ATTR_NAMES: &[&str] = &[
     "doll_field",
     "gender_field",
     "previews",
+    "icon",
 ];
 /// Accepted values of the `equip_slot` enum attribute.
 pub const EQUIP_SLOT_ATTR_VALUES: &[&str] = &[
@@ -971,9 +1179,29 @@ pub enum DefaultValue {
 /// One binary layout of a schema's records (for example `vanilla` or `deep`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
+    /// Whether the layout encodes repeated records or a single document.
+    pub kind: LayoutKind,
     pub header: Header,
-    /// Ordered encoding items for the body of one record.
+    /// Ordered encoding items for the body of one record/document.
     pub items: Vec<LayoutItem>,
+    /// Named encodings declared by this layout (`[layouts.<fmt>.encodings.<name>]`).
+    pub encodings: IndexMap<String, NamedEncoding>,
+}
+
+/// Whether a layout describes repeated records or one map document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LayoutKind {
+    /// Repeated records until the header record count or EOF (pubs).
+    #[default]
+    Records,
+    /// One document record with no record repetition (EMF maps).
+    Single,
+}
+
+/// A named encoding declared by a layout and referenced by `encoding = "<name>"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedEncoding {
+    pub encoding: Encoding,
 }
 
 /// File header before the records.
@@ -983,6 +1211,8 @@ pub struct Header {
     pub magic: Option<String>,
     /// Ordered header fields (checksums, record count, version).
     pub items: Vec<HeaderItem>,
+    /// Ordered document-header fields bound to schema fields (map layouts).
+    pub fields: Vec<LayoutItem>,
 }
 
 /// A single item in the file header.
@@ -1143,6 +1373,51 @@ pub enum Encoding {
     Struct {
         items: Vec<LayoutItem>,
     },
+    /// Text encoded through a named file transform (EMF map name and sign
+    /// text: reverse + mirrored Windows-1252 bytes).
+    Text {
+        length: TextLength,
+        transform: TextTransform,
+    },
+    /// A reference to a named encoding declared by the layout. The resolved
+    /// encoding is kept alongside the name for validation and codec use.
+    Named {
+        name: String,
+        encoding: Box<Encoding>,
+    },
+}
+
+/// How an [`Encoding::Text`] field carries its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextLength {
+    /// Fixed-width field padded with `pad` before the transform.
+    Fixed { length: u32, pad: u8 },
+    /// Length prefix immediately before the bytes; the stored length is the
+    /// byte count plus `offset` (EMF signs store byte count + 1).
+    Prefix { prefix: LengthPrefix, offset: i32 },
+}
+
+/// A named text transform used by [`Encoding::Text`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextTransform {
+    /// EMF `DeobfuscateString`: reverse and mirror bytes 34..=125 by position
+    /// and parity.
+    EmfMapString,
+}
+
+impl TextTransform {
+    pub fn parse(source: &str) -> Option<Self> {
+        match source {
+            "emf" => Some(Self::EmfMapString),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::EmfMapString => "emf",
+        }
+    }
 }
 
 /// How a variable-length string's byte length is carried.
@@ -1176,6 +1451,19 @@ impl Encoding {
             Self::FixedString { length, .. } => format!("fixed_string({length})"),
             Self::Array { .. } => "array".to_owned(),
             Self::Struct { .. } => "struct".to_owned(),
+            Self::Text { length, transform } => match length {
+                TextLength::Fixed { length, .. } => {
+                    format!("text(fixed {length}, {})", transform.name())
+                }
+                TextLength::Prefix { prefix, offset } => {
+                    format!(
+                        "text({}, offset {offset}, {})",
+                        prefix.name(),
+                        transform.name()
+                    )
+                }
+            },
+            Self::Named { name, .. } => format!("named `{name}`"),
         }
     }
 }
@@ -1268,5 +1556,180 @@ fn collect_int_capacity(
             }
             _ => {}
         }
+    }
+}
+
+pub fn map_document_fields(header_fields: &[Field], map: Option<&MapSchema>) -> Vec<Field> {
+    let mut fields = header_fields.to_vec();
+    let Some(map) = map else {
+        return fields;
+    };
+    for grid in &map.grid_layers {
+        let value_field = make_synthetic_field(
+            &grid.field,
+            FieldType::Enum {
+                name: grid.enum_name.clone(),
+            },
+        );
+        let tile_fields = vec![
+            make_synthetic_field(
+                "x",
+                FieldType::Int {
+                    min: 0,
+                    max: EO_CHAR_MAX,
+                },
+            ),
+            value_field,
+        ];
+        let row_fields = vec![
+            make_synthetic_field(
+                "y",
+                FieldType::Int {
+                    min: 0,
+                    max: EO_CHAR_MAX,
+                },
+            ),
+            make_synthetic_field(
+                "tiles",
+                FieldType::List {
+                    item: Box::new(FieldType::Struct(tile_fields)),
+                    min_items: 0,
+                    max_items: EO_CHAR_MAX as u32,
+                },
+            ),
+        ];
+        fields.push(make_synthetic_field(
+            &grid.key,
+            FieldType::Struct(vec![make_synthetic_field(
+                "rows",
+                FieldType::List {
+                    item: Box::new(FieldType::Struct(row_fields)),
+                    min_items: 0,
+                    max_items: EO_CHAR_MAX as u32,
+                },
+            )]),
+        ));
+    }
+    for layer in &map.graphic_layers {
+        let tile_fields = vec![
+            make_synthetic_field(
+                "x",
+                FieldType::Int {
+                    min: 0,
+                    max: EO_CHAR_MAX,
+                },
+            ),
+            make_synthetic_field(
+                "graphic",
+                FieldType::Int {
+                    min: 0,
+                    max: EO_SHORT_MAX,
+                },
+            ),
+        ];
+        let row_fields = vec![
+            make_synthetic_field(
+                "y",
+                FieldType::Int {
+                    min: 0,
+                    max: EO_CHAR_MAX,
+                },
+            ),
+            make_synthetic_field(
+                "tiles",
+                FieldType::List {
+                    item: Box::new(FieldType::Struct(tile_fields)),
+                    min_items: 0,
+                    max_items: EO_CHAR_MAX as u32,
+                },
+            ),
+        ];
+        fields.push(make_synthetic_field(
+            &layer.key,
+            FieldType::Struct(vec![make_synthetic_field(
+                "rows",
+                FieldType::List {
+                    item: Box::new(FieldType::Struct(row_fields)),
+                    min_items: 0,
+                    max_items: EO_CHAR_MAX as u32,
+                },
+            )]),
+        ));
+    }
+    for layer in &map.entity_layers {
+        if layer.row_grouped {
+            let y_name = layer
+                .fields
+                .iter()
+                .find(|field| {
+                    field
+                        .roles
+                        .iter()
+                        .any(|role| matches!(role, Role::CoordY(_)))
+                })
+                .map(|field| field.name.clone())
+                .unwrap_or_else(|| "y".to_owned());
+            let y_ty = layer
+                .fields
+                .iter()
+                .find(|field| field.name == y_name)
+                .map(|field| field.ty.clone())
+                .unwrap_or(FieldType::Int {
+                    min: 0,
+                    max: EO_CHAR_MAX,
+                });
+            let tile_fields: Vec<Field> = layer
+                .fields
+                .iter()
+                .filter(|field| field.name != y_name)
+                .cloned()
+                .collect();
+            let row_fields = vec![
+                make_synthetic_field(&y_name, y_ty),
+                make_synthetic_field(
+                    "tiles",
+                    FieldType::List {
+                        item: Box::new(FieldType::Struct(tile_fields)),
+                        min_items: 0,
+                        max_items: EO_CHAR_MAX as u32,
+                    },
+                ),
+            ];
+            fields.push(make_synthetic_field(
+                &layer.key,
+                FieldType::Struct(vec![make_synthetic_field(
+                    "rows",
+                    FieldType::List {
+                        item: Box::new(FieldType::Struct(row_fields)),
+                        min_items: 0,
+                        max_items: EO_CHAR_MAX as u32,
+                    },
+                )]),
+            ));
+        } else {
+            fields.push(make_synthetic_field(
+                &layer.key,
+                FieldType::List {
+                    item: Box::new(FieldType::Struct(layer.fields.clone())),
+                    min_items: 0,
+                    max_items: EO_CHAR_MAX as u32,
+                },
+            ));
+        }
+    }
+    fields
+}
+
+fn make_synthetic_field(name: &str, ty: FieldType) -> Field {
+    Field {
+        name: name.to_owned(),
+        ty,
+        reserved: false,
+        roles: Vec::new(),
+        reference: None,
+        element_reference: None,
+        hints: EditorHints::default(),
+        default: None,
+        span: None,
     }
 }

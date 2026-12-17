@@ -266,6 +266,14 @@ pub enum SchemaErrorKind {
     },
     #[error("invalid case bounds for field `{field}`: {message}")]
     InvalidCaseBounds { field: String, message: String },
+    #[error("duplicate map layer key `{key}`")]
+    DuplicateMapLayer { key: String },
+    #[error("unknown map layer role `{role}`")]
+    UnknownMapLayerRole { role: String },
+    #[error("invalid map layer: {message}")]
+    InvalidMapLayer { message: String },
+    #[error("layout refers to unknown named encoding `{name}`")]
+    UnknownNamedEncoding { name: String },
 }
 
 impl SchemaErrorKind {
@@ -313,6 +321,10 @@ impl SchemaErrorKind {
             Self::EnumAttrUnknownValue { .. } => "enum_attr_unknown_value",
             Self::EnumAttrInvalidValue { .. } => "enum_attr_invalid_value",
             Self::InvalidCaseBounds { .. } => "invalid_case_bounds",
+            Self::DuplicateMapLayer { .. } => "duplicate_map_layer",
+            Self::UnknownMapLayerRole { .. } => "unknown_map_layer_role",
+            Self::InvalidMapLayer { .. } => "invalid_map_layer",
+            Self::UnknownNamedEncoding { .. } => "unknown_named_encoding",
         }
     }
 }

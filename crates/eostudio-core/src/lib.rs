@@ -14,6 +14,7 @@ pub mod idlock;
 pub mod index;
 pub mod keys;
 pub mod map;
+pub mod map_model;
 pub mod project;
 pub mod record;
 pub mod schema;

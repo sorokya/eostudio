@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eostudio_core::idlock::IdLock;
 use eostudio_core::keys::{Key, KeyAllocator};
-use eostudio_core::map::ProjectMap;
+use eostudio_core::map_model::MapDocument;
 use eostudio_core::project::{
     BinaryFileMeta, Project, QuestDialect, QuestSource, content_hash, derive_checksum,
 };
@@ -33,7 +33,7 @@ use eostudio_core::text::{decode_cp1252, encode_cp1252};
 use thiserror::Error;
 
 use crate::codec::{self, CodecError, Header};
-use crate::emf::{Emf, EmfError, emf_to_project_map, project_map_to_emf};
+use crate::emf::{EMF_LAYOUT, EmfError, decode_map, encode_map};
 
 /// Preset used for the 0.0.28 Vanilla round-trip/survey.
 pub const DEFAULT_PRESET: &str = "0.0.28";
@@ -357,7 +357,7 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
     normalized.sort_by(|left, right| left.0.cmp(&right.0));
 
     let mut pub_parts: BTreeMap<String, Vec<(u32, RawPart)>> = BTreeMap::new();
-    let mut raw_maps: Vec<(u32, String, Emf)> = Vec::new();
+    let mut raw_maps: Vec<(u32, String, MapDocument)> = Vec::new();
     let mut raw_quests: Vec<(u32, String, Vec<u8>)> = Vec::new();
     let mut passthrough: Vec<(String, Vec<u8>)> = Vec::new();
 
@@ -392,9 +392,16 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
                 },
             ));
         } else if let Some((id, _stem)) = classify_map(&path) {
-            let map = Emf::decode(&bytes).map_err(|source| VanillaError::Emf {
-                path: path.clone(),
-                source,
+            let schema = project
+                .schema("maps")
+                .ok_or_else(|| VanillaError::MissingSchema {
+                    table: "maps".to_owned(),
+                })?;
+            let map = decode_map(schema, EMF_LAYOUT, &path, &bytes).map_err(|source| {
+                VanillaError::Emf {
+                    path: path.clone(),
+                    source,
+                }
             })?;
             raw_maps.push((id, path, map));
         } else if let Some((id, _stem)) = classify_quest(&path) {
@@ -555,9 +562,17 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
     raw_maps.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
     let existing_map_keys: Vec<Key> = project.maps.keys().cloned().collect();
     let mut map_allocator = KeyAllocator::new(existing_map_keys);
-    let mut pending_maps: Vec<(Key, Emf)> = Vec::with_capacity(raw_maps.len());
+    let map_schema =
+        project
+            .schema("maps")
+            .cloned()
+            .ok_or_else(|| VanillaError::MissingSchema {
+                table: "maps".to_owned(),
+            })?;
+    let mut pending_maps: Vec<(Key, MapDocument)> = Vec::with_capacity(raw_maps.len());
     for (id, _path, map) in raw_maps {
-        let key = map_allocator.allocate(&map.header.name, fallback_prefix("maps"), id);
+        let name = document_name(&map, &map_schema);
+        let key = map_allocator.allocate(&name, fallback_prefix("maps"), id);
         project
             .lock
             .insert_if_missing("maps", key.clone(), id)
@@ -724,12 +739,19 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
     }
 
     // Convert and insert maps.
-    for (key, emf) in pending_maps {
-        let map = emf_to_project_map(&emf, &lookup_to_key);
+    let maps_schema =
+        project
+            .schema("maps")
+            .cloned()
+            .ok_or_else(|| VanillaError::MissingSchema {
+                table: "maps".to_owned(),
+            })?;
+    for (key, raw_map) in pending_maps {
+        let map = raw_map.ids_to_refs(&maps_schema, &lookup_to_key);
         let mut dangling = Vec::new();
-        collect_map_dangling(&map, &key, &mut dangling);
+        collect_map_dangling(&maps_schema, &map, &key, &mut dangling);
         report.dangling_refs.extend(dangling);
-        project.insert_map(key, map);
+        project.insert_map_document(key, map);
     }
 
     // Insert quests.
@@ -818,29 +840,45 @@ fn collect_value_dangling(
     }
 }
 
-fn collect_map_dangling(map: &ProjectMap, key: &Key, out: &mut Vec<DanglingRef>) {
-    let mut push = |path: String, reference: &RefValue| {
-        if let RefValue::Dangling(id) = reference {
-            out.push(DanglingRef {
-                table: "maps".to_owned(),
-                key: key.to_string(),
-                path,
-                id: *id,
-            });
-        }
-    };
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        push(format!("spawns[{index}].npc"), &spawn.npc);
+fn document_name(map: &MapDocument, schema: &Schema) -> String {
+    if let Some(field) = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .or_else(|| schema.field("name"))
+        && let Some(Value::Str(name)) = map.header.get(&field.name)
+    {
+        return name.clone();
     }
-    for (index, item) in map.items.iter().enumerate() {
-        push(format!("chests[{index}].item"), &item.item);
-    }
-    for (row_index, row) in map.warp_rows.iter().enumerate() {
-        for (tile_index, tile) in row.tiles.iter().enumerate() {
-            push(
-                format!("warps[{row_index}][{tile_index}].to.map"),
-                &tile.warp.destination_map,
-            );
+    String::new()
+}
+
+fn collect_map_dangling(schema: &Schema, map: &MapDocument, key: &Key, out: &mut Vec<DanglingRef>) {
+    collect_record_dangling(
+        &map.header,
+        &schema.fields,
+        schema,
+        "maps",
+        key.as_str(),
+        "map",
+        out,
+    );
+    if let Some(map_schema) = &schema.map {
+        for layer in &map_schema.entity_layers {
+            let Some(records) = map.entity_layers.get(&layer.key) else {
+                continue;
+            };
+            for (index, record) in records.iter().enumerate() {
+                collect_record_dangling(
+                    record,
+                    &layer.fields,
+                    schema,
+                    "maps",
+                    key.as_str(),
+                    &format!("{}[{index}]", layer.key),
+                    out,
+                );
+            }
         }
     }
 }
@@ -1084,7 +1122,7 @@ fn export_selected(
     let schemas: Vec<Schema> = project.schemas.values().cloned().collect();
     // 1. Assign ids for every table first, so every reference lookup is final.
     for schema in &schemas {
-        if schema.attach_to.is_some() {
+        if schema.attach_to.is_some() || schema.table == "maps" {
             continue;
         }
         if selected.is_some_and(|tables| !tables.contains(&schema.table.as_str())) {
@@ -1356,29 +1394,37 @@ fn export_selected(
 
     // 4. Maps.
     if selected.is_none() {
+        let map_schema =
+            project
+                .schema("maps")
+                .cloned()
+                .ok_or_else(|| VanillaError::MissingSchema {
+                    table: "maps".to_owned(),
+                })?;
         let map_keys = map_keys_in_order(project);
         for key in map_keys {
-            let map = project
-                .maps
-                .get(&key)
+            let document = project
+                .resolved_map_document(&key)
                 .ok_or_else(|| invalid("maps", format!("missing map `{key}`")))?;
             let id = project
                 .lock
                 .table("maps")
                 .and_then(|lock| lock.id_of(&key))
                 .ok_or_else(|| invalid("maps", format!("no locked id for `{key}`")))?;
-            let emf = project_map_to_emf(map, &lookup).map_err(|source| VanillaError::Ref {
-                path: format!("maps[{key}]"),
-                source,
+            let raw = document
+                .refs_to_ids(&map_schema, &lookup)
+                .map_err(|source| VanillaError::Ref {
+                    path: format!("maps[{key}]"),
+                    source,
+                })?;
+            let path = format!("maps/{id:05}.emf");
+            let bytes = encode_map(&map_schema, EMF_LAYOUT, &path, &raw).map_err(|source| {
+                VanillaError::Emf {
+                    path: path.clone(),
+                    source,
+                }
             })?;
-            let bytes = emf.encode().map_err(|source| VanillaError::Emf {
-                path: format!("maps/{id:05}.emf"),
-                source,
-            })?;
-            out.push(VanillaFile {
-                path: format!("maps/{id:05}.emf"),
-                bytes,
-            });
+            out.push(VanillaFile { path, bytes });
         }
 
         // 5. Quests.

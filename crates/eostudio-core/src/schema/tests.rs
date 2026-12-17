@@ -915,7 +915,7 @@ max = 10
 #[test]
 fn presets_validate_and_list_fields_and_roles() {
     assert_eq!(super::presets::preset_names()[0], "0.3.x");
-    assert_eq!(super::presets::TABLE_NAMES.len(), 9);
+    assert_eq!(super::presets::TABLE_NAMES.len(), 10);
     for preset in super::presets::preset_names() {
         let schemas = super::presets::load(preset);
         let tables: Vec<&str> = schemas.iter().map(|schema| schema.table.as_str()).collect();
@@ -1043,11 +1043,21 @@ fn preset_0028_and_03_lay_out_vanilla_identically() {
     for table in super::presets::TABLE_NAMES {
         let old = super::presets::load_table("0.0.28", table).expect("0.0.28 table");
         let new = super::presets::load_table("0.3.x", table).expect("0.3.x table");
-        let old_layout = old.layout("vanilla").expect("0.0.28 vanilla");
-        let new_layout = new.layout("vanilla").expect("0.3.x vanilla");
+        let layout_name = if *table == "maps" { "emf" } else { "vanilla" };
+        let old_layout = old.layout(layout_name).expect("0.0.28 layout");
+        let new_layout = new.layout(layout_name).expect("0.3.x layout");
         assert_eq!(
-            old_layout.header, new_layout.header,
-            "header differs for {table}"
+            old_layout.header.magic, new_layout.header.magic,
+            "header magic differs for {table}"
+        );
+        assert_eq!(
+            old_layout.header.items, new_layout.header.items,
+            "header items differ for {table}"
+        );
+        assert_eq!(
+            strip_items(&old_layout.header.fields),
+            strip_items(&new_layout.header.fields),
+            "header fields differ for {table}"
         );
         assert_eq!(
             strip_items(&old_layout.items),
@@ -2069,6 +2079,13 @@ fn string_capacity(
             length: StringLength::Length(name),
         } => lengths.get(name).map(|encoding| encoding.max_value()),
         Encoding::FixedString { length, .. } => Some(i64::from(*length)),
+        Encoding::Named { encoding, .. } => string_capacity(encoding, lengths),
+        Encoding::Text { length, .. } => match length {
+            crate::schema::TextLength::Fixed { length, .. } => Some(i64::from(*length)),
+            crate::schema::TextLength::Prefix { prefix, offset } => {
+                Some((prefix.max_length() - i64::from(*offset)).max(0))
+            }
+        },
         _ => None,
     }
 }
@@ -2181,11 +2198,17 @@ fn preset_numeric_bounds_and_string_lengths_equal_their_encoding_capacities() {
     for preset in super::presets::preset_names() {
         for schema in super::presets::load(preset) {
             let mut caps = std::collections::BTreeMap::new();
+            let document_fields = schema.document_fields();
             for layout in schema.layouts.values() {
-                observe_layout_items(&layout.items, &schema.fields, "", &mut caps);
+                if layout.kind == crate::schema::LayoutKind::Single {
+                    observe_layout_items(&layout.header.fields, &schema.fields, "", &mut caps);
+                    observe_layout_items(&layout.items, &document_fields, "", &mut caps);
+                } else {
+                    observe_layout_items(&layout.items, &schema.fields, "", &mut caps);
+                }
             }
             let mut expected = Vec::new();
-            collect_expected_bounds(&schema.fields, "", &mut expected);
+            collect_expected_bounds(&document_fields, "", &mut expected);
             let mut seen_narrower = std::collections::BTreeSet::new();
             for bound in expected {
                 let cap = caps.get(&bound.path).unwrap_or_else(|| {
@@ -2278,7 +2301,7 @@ fn legacy_m47_and_m48_snapshots_upgrade_to_current_presets() {
     }
     for &preset in super::presets::preset_names() {
         let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
-        for (table, source) in current {
+        for (table, source) in current.into_iter().filter(|(table, _)| *table != "maps") {
             let m47 = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "m47", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "m47", "npcs"),
@@ -2763,7 +2786,20 @@ fn schema_canonical_toml_round_trips_presets_and_docs_example() {
     fn normalized(mut schema: Schema) -> Schema {
         clear_field_spans(&mut schema.fields);
         for layout in schema.layouts.values_mut() {
+            clear_layout_spans(&mut layout.header.fields);
             clear_layout_spans(&mut layout.items);
+        }
+        if let Some(map) = schema.map.as_mut() {
+            for layer in &mut map.graphic_layers {
+                layer.span = None;
+            }
+            for layer in &mut map.grid_layers {
+                layer.span = None;
+            }
+            for layer in &mut map.entity_layers {
+                layer.span = None;
+                clear_field_spans(&mut layer.fields);
+            }
         }
         schema
     }
@@ -3017,7 +3053,7 @@ fn legacy_m49e_snapshots_upgrade_to_current_presets() {
     }
     for &preset in super::presets::preset_names() {
         let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
-        for (table, source) in current {
+        for (table, source) in current.into_iter().filter(|(table, _)| *table != "maps") {
             let old = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "npcs"),
@@ -3068,7 +3104,7 @@ fn legacy_m49j_snapshots_upgrade_to_current_presets() {
     }
     for &preset in super::presets::preset_names() {
         let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
-        for (table, source) in current {
+        for (table, source) in current.into_iter().filter(|(table, _)| *table != "maps") {
             let old = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "npcs"),
@@ -3119,7 +3155,7 @@ fn legacy_m5_snapshots_upgrade_to_current_presets() {
     }
     for &preset in super::presets::preset_names() {
         let current: Vec<(&str, &str)> = super::presets::preset_sources(preset);
-        for (table, source) in current {
+        for (table, source) in current.into_iter().filter(|(table, _)| *table != "maps") {
             let old = match (preset, table) {
                 ("0.3.x", "items") => legacy_snapshot!("0.3.x", "items"),
                 ("0.3.x", "npcs") => legacy_snapshot!("0.3.x", "npcs"),

@@ -131,6 +131,9 @@ previews = ["inventory", "ground", "equipment"]
   - `previews`: the item editor panes to show (`inventory`, `ground`,
     `equipment`); absent defaults to inventory and ground, plus equipment when
     the type has a `paperdoll`.
+  - `icon`: a resource reference `gfxNNN:resource` for icon lists (the map
+    schema's `TileSpec` enum uses the editor's synthetic marker library
+    `gfx000` at resource `200 + stored spec value`).
 - Unknown attribute names are kept in `EnumDef::attrs` and written back by
   `Schema::to_toml()`, so they survive round trips, and produce a non-fatal
   `SchemaWarning` (shown in project load notes) rather than an error.
@@ -494,6 +497,159 @@ values as `level-above-cap`.
   `unknown_encoding`, `unknown_prefix`, `unknown_header_role`);
 - TOML syntax/type errors (`toml`), located using `toml::de::Error::span`.
 
+## Map schemas
+
+The built-in `maps.toml` project schema describes EMF maps (M7, D37). It uses
+the same fields, enums, enum attributes, groups and layouts as record schemas,
+with four map-specific extensions. Header fields are ordinary top-level
+`[[fields]]`; each layer below is keyed by a unique name that is also its
+map-TOML section name and its synthetic field name in the single-document
+layout.
+
+### Graphic layers
+
+`[[map.graphic_layers]]` is an ordered list in EMF file order. Each entry
+carries the renderer and editor metadata formerly hard-coded per layer:
+
+```toml
+[[map.graphic_layers]]
+key = "ground"
+label = "Ground"
+gfx = "gfx003"                 # Graphics library file (gfxNNN)
+resource_offset = 100          # Resource id = stored graphic + offset
+pass = "ground"                # ground | shadow | row | overlay2
+order = 0                      # Order inside the pass (row sub-order)
+anchor = "top_left"            # top_left | bottom_center | bottom_left
+offset_x = 0
+offset_y = 0
+cell_offset_y = 0              # Row offset read by the layer (right_wall = 1)
+animation = "tile"             # none | tile | wall
+animation_threshold = 250      # Sheet-width split threshold for frames
+animation_frames = 4           # Quarter-width frames
+blend_alpha = 0                # 0 = colour-keyed, otherwise alpha
+fill_field = "fill_tile"       # Header field prefilled into this layer
+icon = "gfx003:101"            # Optional palette icon resource
+```
+
+`anchor = "top_left"` places the sprite at tile origin + offset;
+`bottom_center` at `(origin + offset) - (width/2, height)`; `bottom_left` at
+`(origin + offset) - (0, height)`. `animation = "tile"` or `"wall"` means a
+sheet wider than `animation_threshold` splits into `animation_frames` frames
+using the renderer's tile/wall animation clocks; `none` draws it whole.
+
+### Grid layers
+
+`[[map.grid_layers]]` defines a tile grid of an enum (the tile-spec grid):
+
+```toml
+[[map.grid_layers]]
+key = "specs"
+label = "Specs"
+enum = "TileSpec"
+field = "tile_spec"            # Enum field name inside the synthetic tile struct
+role = "spec"                  # Optional semantic role (`spec`)
+```
+
+The enum variants are the stored values; `[enum_attrs.TileSpec.<Variant>]`
+`icon = "gfxNNN:resource"` names the palette icon for each value.
+
+### Entity layers
+
+`[[map.entity_layers]]` defines per-tile records (NPC/item spawns, legacy door
+keys, warps and signs). Each layer has `key`, `label`, an optional `role`
+(`npc_spawn`, `item_spawn`, `warp`, `sign`, `door_key` or absent for custom
+layers), `stack = true|false` (several records allowed on one tile) and
+`row_grouped = true|false` (the binary layout groups records into rows with a
+`coord_y` field, as EMF does for warps). Its fields use the full field syntax:
+
+```toml
+[[map.entity_layers]]
+key = "spawns"
+label = "NPC Spawns"
+role = "npc_spawn"
+stack = true
+row_grouped = false
+
+[[map.entity_layers.fields]]
+name = "npc"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "npcs"
+label = "NPC"
+
+[[map.entity_layers.fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_x"]
+label = "X"
+```
+
+Entity fields support refs, coordinate roles (`coord_map`/`coord_x`/`coord_y`,
+including inside struct fields such as a warp destination), enums, defaults,
+applies/cases and editor hints like record fields. Adding a field here and a
+matching layout item stores it in map TOML and EMF at that position; nothing
+is dropped on export.
+
+### Single-document layouts and named encodings
+
+`[layouts.<format>]` may set `kind = "single"` (default `"records"`). A single
+layout describes one map document instead of repeated records. Its
+`header.items` entries may bind to header fields with `field = "..."` (using
+the same item syntax as record layouts) in addition to the pub header roles.
+Top-level `items` bind to the header fields and the synthetic layer fields
+(given the layer key): grid and graphic layers are structs containing `rows`,
+a list of `{ y, tiles = [{ x, value }] }` rows; entity layers are lists of
+their record structs, or row-grouped `{ rows = [{ y, tiles = [...] }] }` for
+`row_grouped = true`. Row-grouped tile sections are written as nested counted
+lists with local `length` items, so the schema controls their exact order.
+
+Named encodings are declared once per layout and referenced by name:
+
+```toml
+[layouts.emf.encodings.map_name]
+encoding = "fixed_string"
+length = 24
+pad = 255
+transform = "emf"
+
+[layouts.emf.encodings.sign_string]
+encoding = "string"
+prefix = "short"
+length_offset = 1
+transform = "emf"
+
+[[layouts.emf.header.items]]
+field = "name"
+encoding = "map_name"
+
+[[layouts.emf.items]]
+field = "signs"
+encoding = "array"
+count = "signs_count"
+items = [
+  { field = "x", encoding = "char" },
+  { field = "y", encoding = "char" },
+  { field = "string_data", encoding = "sign_string" },
+  { field = "title_length", encoding = "char" },
+]
+```
+
+`encoding = "fixed_string"` in a named encoding takes a fixed `length` and
+`pad`; `encoding = "string"` takes `prefix = "char" | "short"` and an optional
+`length_offset`. `transform = "emf"` applies the client's reverse-and-mirror
+map-string transform (`DeobfuscateString`); the fixed form transforms the full
+padded field and cuts at the first `0xFF`, while prefixed text stores its byte
+length plus `length_offset` (EMF signs store length + 1). `length_offset` is
+validated against the prefix capacity. Bool fields in a scalar layout decode
+any non-zero value as true and encode 1/0 (EMF truthiness); unknown enum
+integer values decode as `int` and re-encode unchanged.
+
 ## Complete worked example: `shops`
 
 The following schema is the canonical example fixture
@@ -747,8 +903,9 @@ Two built-in schema presets ship in `crates/eostudio-core/presets/`:
 
 They are embedded with `include_str!` and loaded by
 `eostudio_core::schema::presets::{preset_names(), load(preset)}`. Both presets
-contain the same nine tables in canonical order: `items`, `npcs`, `spells`,
-`classes`, `shops`, `skill_masters`, `drops`, `inns` and `talk`. Their `tab`
+contain the same nine record tables in canonical order: `items`, `npcs`,
+`spells`, `classes`, `shops`, `skill_masters`, `drops`, `inns` and `talk`,
+followed by the map schema `maps` described under [Map schemas](#map-schemas). Their `tab`
 and `group` hints group the editors into pages and sections (items: General with
 General/Requirements/Equipment sections and Stats; NPCs: General, Combat, Drops,
 Talk; spells: General with effect sections and Combat; shops: General, Trades,
