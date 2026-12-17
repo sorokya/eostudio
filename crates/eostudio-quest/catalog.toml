@@ -1,0 +1,648 @@
+# Default quest signature catalogue (DESIGN.md D37, §6.6; M8 shared decisions).
+#
+# Built by hand from:
+# - eo-verity: server/src/game/Questengine.cpp:19-55 (original action/rule names),
+#   server/src/game/Packets.cpp:6839-7130 (original evaluation and actions),
+#   server/src/tools/world/Quests.cpp:21-130 (dialect mapping and defaults);
+# - etheos: src/quest.cpp:63-214 (EO+ validation), :396-433 (dialogue actions),
+#   :435-747 (actions), :779-900 (rules), src/eoplus/parse.cpp and lex.cpp;
+# - reoserv: src/player/player/quest_action.rs and src/character/equip.rs (EO+ extras).
+#
+# A project may override or extend entries in schema/quests.toml using the same shape.
+# Dialect names: "original" (.oqf / quests/NNNNN.txt) and "eqf" (EO+ .eqf).
+
+schema = 1
+
+[[actions]]
+name = "AddNpcText"
+dialects = ["original", "eqf"]
+doc = "Add a page of text to an NPC's quest dialog."
+source = "eo-verity server/src/game/Questengine.cpp:19; etheos src/quest.cpp:86,419-427"
+params = [
+  { name = "npc", type = "npc_behavior" },
+  { name = "text", type = "string" },
+]
+
+[[actions]]
+name = "AddNpcInput"
+dialects = ["original", "eqf"]
+doc = "Add a numbered dialog link under an NPC's text pages."
+source = "eo-verity server/src/game/Questengine.cpp:20; etheos src/quest.cpp:87,419-433"
+params = [
+  { name = "npc", type = "npc_behavior" },
+  { name = "input", type = "int" },
+  { name = "text", type = "string" },
+]
+
+[[actions]]
+name = "AddNpcChat"
+dialects = ["original", "eqf"]
+doc = "Make an NPC say a line in local chat (EO+ accepts the action but does not run it)."
+source = "eo-verity server/src/game/Questengine.cpp:21; etheos src/quest.cpp:89"
+params = [
+  { name = "npc", type = "npc_behavior" },
+  { name = "text", type = "string" },
+]
+
+[[actions]]
+name = "SetMap"
+dialects = ["original", "eqf"]
+doc = "Warp the player to a map and tile (EO+ alias of SetCoord)."
+source = "eo-verity server/src/game/Questengine.cpp:22; etheos src/quest.cpp:96-97"
+params = [
+  { name = "map", type = "map" },
+  { name = "x", type = "coord_x" },
+  { name = "y", type = "coord_y" },
+]
+
+[[actions]]
+name = "GiveItem"
+dialects = ["original", "eqf"]
+doc = "Give the player an item, one by default."
+source = "eo-verity server/src/game/Questengine.cpp:23; etheos src/quest.cpp:98,584-610"
+params = [
+  { name = "item", type = "item" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[actions]]
+name = "RemoveItem"
+dialects = ["original", "eqf"]
+doc = "Remove an item from the player, one by default."
+source = "eo-verity server/src/game/Questengine.cpp:24; etheos src/quest.cpp:99"
+params = [
+  { name = "item", type = "item" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[actions]]
+name = "End"
+dialects = ["original", "eqf"]
+doc = "End the quest and record it in the player's quest history."
+source = "eo-verity server/src/game/Questengine.cpp:25; etheos src/quest.cpp:78,481-485"
+params = []
+
+[[actions]]
+name = "Reset"
+dialects = ["original", "eqf"]
+doc = "Abort and reset the quest without recording completion."
+source = "eo-verity server/src/game/Questengine.cpp:26; etheos src/quest.cpp:79,462-473"
+params = []
+
+[[actions]]
+name = "SetClass"
+dialects = ["original", "eqf"]
+doc = "Change the player's class."
+source = "eo-verity server/src/game/Questengine.cpp:27; etheos src/quest.cpp:100,645-675"
+params = [
+  { name = "class", type = "class" },
+]
+
+[[actions]]
+name = "PlayMusic"
+dialects = ["original"]
+doc = "Change the map music (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:28; server/src/game/Packets.cpp:7066-7068"
+params = [
+  { name = "music", type = "int" },
+]
+
+[[actions]]
+name = "PlaySound"
+dialects = ["original", "eqf"]
+doc = "Play a sound effect for the player."
+source = "eo-verity server/src/game/Questengine.cpp:29; etheos src/quest.cpp:102,551-555"
+params = [
+  { name = "sound", type = "int" },
+]
+
+[[actions]]
+name = "ShowHint"
+dialects = ["original", "eqf"]
+doc = "Show a status hint message to the player."
+source = "eo-verity server/src/game/Questengine.cpp:30; etheos src/quest.cpp:90,536-539"
+params = [
+  { name = "text", type = "string" },
+]
+
+[[actions]]
+name = "GiveExp"
+dialects = ["original", "eqf"]
+doc = "Give the player experience points."
+source = "eo-verity server/src/game/Questengine.cpp:31; etheos src/quest.cpp:103,557-582"
+params = [
+  { name = "amount", type = "int" },
+]
+
+[[actions]]
+name = "RemoveExp"
+dialects = ["original"]
+doc = "Remove experience points from the player (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:32; server/src/game/Packets.cpp:7089-7095"
+params = [
+  { name = "amount", type = "int" },
+]
+
+[[actions]]
+name = "GiveKarma"
+dialects = ["original", "eqf"]
+doc = "Increase the player's karma."
+source = "eo-verity server/src/game/Questengine.cpp:33; etheos src/quest.cpp:105,685-695"
+params = [
+  { name = "amount", type = "int" },
+]
+
+[[actions]]
+name = "RemoveKarma"
+dialects = ["original", "eqf"]
+doc = "Decrease the player's karma."
+source = "eo-verity server/src/game/Questengine.cpp:34; etheos src/quest.cpp:104,676-684"
+params = [
+  { name = "amount", type = "int" },
+]
+
+[[actions]]
+name = "Quake"
+dialects = ["original", "eqf"]
+doc = "Shake the player's map with an optional strength (default 5)."
+source = "eo-verity server/src/game/Questengine.cpp:35; etheos src/quest.cpp:91-92,540-550"
+params = [
+  { name = "strength", type = "int", optional = true, default = "5" },
+]
+
+[[actions]]
+name = "EffectOnPlayer"
+dialects = ["original"]
+doc = "Play an effect animation on the player (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:36; server/src/game/Packets.cpp:7121-7129"
+params = [
+  { name = "effect", type = "int" },
+]
+
+[[actions]]
+name = "EffectOnCoord"
+dialects = ["original"]
+doc = "Play an effect animation at a map tile (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:37; reoserv src/player/player/quest_action.rs:157-169"
+params = [
+  { name = "effect", type = "int" },
+  { name = "x", type = "coord_x" },
+  { name = "y", type = "coord_y" },
+]
+
+[[actions]]
+name = "ResetDaily"
+dialects = ["original", "eqf"]
+doc = "Record a daily completion and end the quest."
+source = "eo-verity server/src/game/Questengine.cpp:38; etheos src/quest.cpp:80,474-480"
+params = []
+
+[[actions]]
+name = "SetState"
+dialects = ["eqf"]
+doc = "Move the quest to another state (written as goto in both dialects)."
+source = "etheos src/quest.cpp:77,440-445; eo-verity server/src/tools/world/Quests.cpp:205-207"
+params = [
+  { name = "state", type = "state" },
+]
+
+[[actions]]
+name = "StartQuest"
+dialects = ["eqf"]
+doc = "Start another quest for the player, optionally at a given state."
+source = "etheos src/quest.cpp:82,486-510"
+params = [
+  { name = "quest", type = "int" },
+  { name = "state", type = "string", optional = true },
+]
+
+[[actions]]
+name = "ResetQuest"
+dialects = ["eqf"]
+doc = "Reset another quest for the player."
+source = "etheos src/quest.cpp:83,511-530"
+params = [
+  { name = "quest", type = "int" },
+]
+
+[[actions]]
+name = "SetQuestState"
+dialects = ["eqf"]
+doc = "Set another quest's current state."
+source = "etheos src/quest.cpp:84,531-545"
+params = [
+  { name = "quest", type = "int" },
+  { name = "state", type = "string" },
+]
+
+[[actions]]
+name = "QuakeWorld"
+dialects = ["eqf"]
+doc = "Shake every map in the world with an optional strength (default 5)."
+source = "etheos src/quest.cpp:93,546-560"
+params = [
+  { name = "strength", type = "int", optional = true, default = "5" },
+]
+
+[[actions]]
+name = "SetCoord"
+dialects = ["eqf"]
+doc = "Warp the player to a map and tile (alias of SetMap)."
+source = "etheos src/quest.cpp:96-97,562-565"
+params = [
+  { name = "map", type = "map" },
+  { name = "x", type = "coord_x" },
+  { name = "y", type = "coord_y" },
+]
+
+[[actions]]
+name = "SetRace"
+dialects = ["eqf"]
+doc = "Change the player's skin/race."
+source = "etheos src/quest.cpp:101,676-680"
+params = [
+  { name = "race", type = "int" },
+]
+
+[[actions]]
+name = "SetTitle"
+dialects = ["eqf"]
+doc = "Set the player's title text."
+source = "etheos src/quest.cpp:106,696-699"
+params = [
+  { name = "title", type = "string" },
+]
+
+[[actions]]
+name = "SetFiance"
+dialects = ["eqf"]
+doc = "Set the player's fiance name."
+source = "etheos src/quest.cpp:107,700-704"
+params = [
+  { name = "name", type = "string" },
+]
+
+[[actions]]
+name = "SetPartner"
+dialects = ["eqf"]
+doc = "Set the player's partner name."
+source = "etheos src/quest.cpp:108,705-709"
+params = [
+  { name = "name", type = "string" },
+]
+
+[[actions]]
+name = "SetHome"
+dialects = ["eqf"]
+doc = "Set the player's home (citizenship) name."
+source = "etheos src/quest.cpp:109,710-714"
+params = [
+  { name = "name", type = "string" },
+]
+
+[[actions]]
+name = "SetStat"
+dialects = ["eqf"]
+doc = "Set a character stat or attribute to a value."
+source = "etheos src/quest.cpp:111,715-722"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[actions]]
+name = "GiveStat"
+dialects = ["eqf"]
+doc = "Add to a character stat or attribute."
+source = "etheos src/quest.cpp:112,723-730"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[actions]]
+name = "RemoveStat"
+dialects = ["eqf"]
+doc = "Subtract from a character stat or attribute."
+source = "etheos src/quest.cpp:113,731-738"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[actions]]
+name = "Roll"
+dialects = ["eqf"]
+doc = "Roll a random number from 1 to the given maximum for Rolled rules."
+source = "etheos src/quest.cpp:115,739-742"
+params = [
+  { name = "max", type = "int" },
+]
+
+[[rules]]
+name = "TalkedToNpc"
+dialects = ["original", "eqf"]
+doc = "True when the player talks to the given quest NPC."
+source = "eo-verity server/src/game/Questengine.cpp:39; etheos src/quest.cpp:118"
+params = [
+  { name = "npc", type = "npc_behavior" },
+]
+
+[[rules]]
+name = "InputNpc"
+dialects = ["original", "eqf"]
+doc = "True when the player picks a dialog input link."
+source = "eo-verity server/src/game/Questengine.cpp:40; etheos src/quest.cpp:117"
+params = [
+  { name = "input", type = "int" },
+]
+
+[[rules]]
+name = "GotItems"
+dialects = ["original", "eqf"]
+doc = "True when the player carries at least the given amount of an item."
+source = "eo-verity server/src/game/Questengine.cpp:41; etheos src/quest.cpp:128"
+params = [
+  { name = "item", type = "item" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[rules]]
+name = "LostItems"
+dialects = ["original", "eqf"]
+doc = "True when the player has fewer than the given amount of an item."
+source = "eo-verity server/src/game/Questengine.cpp:42; etheos src/quest.cpp:129"
+params = [
+  { name = "item", type = "item" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[rules]]
+name = "Die"
+dialects = ["original"]
+doc = "True when the player dies (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:43"
+params = []
+
+[[rules]]
+name = "Disconnect"
+dialects = ["original"]
+doc = "True when the player disconnects (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:44"
+params = []
+
+[[rules]]
+name = "TimeElapsed"
+dialects = ["original"]
+doc = "True after a number of seconds have passed (original engine only)."
+source = "eo-verity server/src/game/Questengine.cpp:45"
+params = [
+  { name = "seconds", type = "int" },
+]
+
+[[rules]]
+name = "KilledNpcs"
+dialects = ["original", "eqf"]
+doc = "True when the player has killed enough of an NPC."
+source = "eo-verity server/src/game/Questengine.cpp:46; etheos src/quest.cpp:131"
+params = [
+  { name = "npc", type = "npc_behavior" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[rules]]
+name = "KilledPlayers"
+dialects = ["original", "eqf"]
+doc = "True when the player has killed enough other players."
+source = "eo-verity server/src/game/Questengine.cpp:47; etheos src/quest.cpp:132"
+params = [
+  { name = "amount", type = "int" },
+]
+
+[[rules]]
+name = "EnterCoord"
+dialects = ["original", "eqf"]
+doc = "True when the player stands on a map tile."
+source = "eo-verity server/src/game/Questengine.cpp:48; etheos src/quest.cpp:125-126"
+params = [
+  { name = "map", type = "map" },
+  { name = "x", type = "coord_x" },
+  { name = "y", type = "coord_y" },
+]
+
+[[rules]]
+name = "EnterMap"
+dialects = ["original", "eqf"]
+doc = "True when the player is on a map (entered it)."
+source = "eo-verity server/src/game/Questengine.cpp:49; etheos src/quest.cpp:124"
+params = [
+  { name = "map", type = "map" },
+]
+
+[[rules]]
+name = "LeaveMap"
+dialects = ["original", "eqf"]
+doc = "True when the player leaves a map."
+source = "eo-verity server/src/game/Questengine.cpp:50; etheos src/quest.cpp:127"
+params = [
+  { name = "map", type = "map" },
+]
+
+[[rules]]
+name = "Always"
+dialects = ["original", "eqf"]
+doc = "Always true; checked on every quest event."
+source = "eo-verity server/src/game/Questengine.cpp:51; etheos src/quest.cpp:122"
+params = []
+
+[[rules]]
+name = "DoneDaily"
+dialects = ["original", "eqf"]
+doc = "True when the player completed the quest enough times today."
+source = "eo-verity server/src/game/Questengine.cpp:52; etheos src/quest.cpp:119"
+params = [
+  { name = "count", type = "int" },
+]
+
+[[rules]]
+name = "LeaveCoord"
+dialects = ["eqf"]
+doc = "True when the player is not standing on a map tile."
+source = "etheos src/quest.cpp:128,812-817"
+params = [
+  { name = "map", type = "map" },
+  { name = "x", type = "coord_x" },
+  { name = "y", type = "coord_y" },
+]
+
+[[rules]]
+name = "UsedItem"
+dialects = ["eqf"]
+doc = "True when the player has used an item enough times."
+source = "etheos src/quest.cpp:133,954-967"
+params = [
+  { name = "item", type = "item" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[rules]]
+name = "IsGender"
+dialects = ["eqf"]
+doc = "True when the player has the given gender."
+source = "etheos src/quest.cpp:136,838-841"
+params = [
+  { name = "gender", type = "int" },
+]
+
+[[rules]]
+name = "IsClass"
+dialects = ["eqf"]
+doc = "True when the player is of the given class."
+source = "etheos src/quest.cpp:137,842-845"
+params = [
+  { name = "class", type = "class" },
+]
+
+[[rules]]
+name = "IsRace"
+dialects = ["eqf"]
+doc = "True when the player has the given skin/race."
+source = "etheos src/quest.cpp:138,846-849"
+params = [
+  { name = "race", type = "int" },
+]
+
+[[rules]]
+name = "IsWearing"
+dialects = ["eqf"]
+doc = "True when the player wears the given item."
+source = "etheos src/quest.cpp:139,850-853"
+params = [
+  { name = "item", type = "item" },
+]
+
+[[rules]]
+name = "GotSpell"
+dialects = ["eqf"]
+doc = "True when the player knows a spell, optionally at a minimum level."
+source = "etheos src/quest.cpp:141,821-824"
+params = [
+  { name = "spell", type = "spell" },
+  { name = "level", type = "int", optional = true },
+]
+
+[[rules]]
+name = "LostSpell"
+dialects = ["eqf"]
+doc = "True when the player does not know a spell."
+source = "etheos src/quest.cpp:142,825-828"
+params = [
+  { name = "spell", type = "spell" },
+]
+
+[[rules]]
+name = "UsedSpell"
+dialects = ["eqf"]
+doc = "True when the player has cast a spell enough times."
+source = "etheos src/quest.cpp:143,968-981"
+params = [
+  { name = "spell", type = "spell" },
+  { name = "amount", type = "int", optional = true, default = "1" },
+]
+
+[[rules]]
+name = "CitizenOf"
+dialects = ["eqf"]
+doc = "True when the player's home is the given name."
+source = "etheos src/quest.cpp:145,854-857"
+params = [
+  { name = "home", type = "string" },
+]
+
+[[rules]]
+name = "Rolled"
+dialects = ["eqf"]
+doc = "True when the rolled number equals a value or lies in a range."
+source = "etheos src/quest.cpp:147,858-873"
+params = [
+  { name = "min", type = "int" },
+  { name = "max", type = "int", optional = true },
+]
+
+[[rules]]
+name = "StatIs"
+dialects = ["eqf"]
+doc = "True when a character stat equals a value."
+source = "etheos src/quest.cpp:151,875-878"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[rules]]
+name = "StatNot"
+dialects = ["eqf"]
+doc = "True when a character stat does not equal a value."
+source = "etheos src/quest.cpp:152,879-882"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[rules]]
+name = "StatGreater"
+dialects = ["eqf"]
+doc = "True when a character stat is greater than a value."
+source = "etheos src/quest.cpp:153,883-886"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[rules]]
+name = "StatLess"
+dialects = ["eqf"]
+doc = "True when a character stat is less than a value."
+source = "etheos src/quest.cpp:154,887-890"
+params = [
+  { name = "stat", type = "string" },
+  { name = "value", type = "int" },
+]
+
+[[rules]]
+name = "StatBetween"
+dialects = ["eqf"]
+doc = "True when a character stat lies between two values."
+source = "etheos src/quest.cpp:155,891-895"
+params = [
+  { name = "stat", type = "string" },
+  { name = "low", type = "int" },
+  { name = "high", type = "int" },
+]
+
+[[rules]]
+name = "StatRpn"
+dialects = ["eqf"]
+doc = "True when an RPN stat formula evaluates to true."
+source = "etheos src/quest.cpp:156,896-900"
+params = [
+  { name = "formula", type = "string" },
+]
+
+[[rules]]
+name = "EquippedItem"
+dialects = ["eqf"]
+doc = "True when the player equips an item (REOSERV extension)."
+source = "reoserv src/character/equip.rs:144; eo-verity server/src/tools/world/Quests.cpp:179"
+params = [
+  { name = "item", type = "item" },
+]
+
+[[rules]]
+name = "UnequippedItem"
+dialects = ["eqf"]
+doc = "True when the player unequips an item (REOSERV extension)."
+source = "reoserv src/character/equip.rs:107; eo-verity server/src/tools/world/Quests.cpp:180"
+params = [
+  { name = "item", type = "item" },
+]

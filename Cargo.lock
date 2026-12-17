@@ -745,6 +745,12 @@ dependencies = [
 [[package]]
 name = "eostudio-quest"
 version = "0.1.0"
+dependencies = [
+ "eostudio-testdata",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
 
 [[package]]
 name = "eostudio-render"
