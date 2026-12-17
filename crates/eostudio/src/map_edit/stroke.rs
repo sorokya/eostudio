@@ -1,7 +1,7 @@
 //! Painting strokes: Brush, Eraser, Fill Bucket and Eye Dropper on the active
 //! layer, with one `Command::Composite` per stroke (M7 D26, D33).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevel::{MouseButton, MouseEvent, MouseKind, Ui};
 
@@ -36,6 +36,11 @@ enum PaintTarget {
         records: Vec<Record>,
     },
 }
+
+/// Upper bound on one Fill Bucket operation. A flood fill on a large map can
+/// otherwise create tens of thousands of undo commands (and quadratic entity
+/// rewrites), freezing the UI; report the limit instead.
+const MAX_FILL_CELLS: usize = 4096;
 
 struct PaintSpec {
     target: PaintTarget,
@@ -425,8 +430,18 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     let Some(map) = open.project.map_documents.get(&map_key) else {
         return;
     };
-    let cells = flood_cells(map, schema, &spec, tile);
+    let (cells, truncated) = flood_cells(map, schema, &spec, tile);
     if cells.is_empty() {
+        return;
+    }
+    if truncated {
+        crate::shell::status::set_message(
+            ui,
+            app.status,
+            format!(
+                "Fill area is larger than {MAX_FILL_CELLS} tiles; use the Brush or Select instead"
+            ),
+        );
         return;
     }
     // Fill is one undo step: collect commands without a drag stroke.
@@ -469,12 +484,31 @@ fn flood_cells(
     schema: &Schema,
     spec: &PaintSpec,
     start: (i32, i32),
-) -> Vec<(i32, i32)> {
+) -> (Vec<(i32, i32)>, bool) {
     let width = map_width(map, schema);
     let height = map_height(map, schema);
     if !in_bounds(start, width, height) {
-        return Vec::new();
+        return (Vec::new(), false);
     }
+    // Index entity records once by tile instead of scanning the whole layer for
+    // every candidate tile (a Chest layer can hold hundreds of records).
+    let entity_index: Option<HashMap<(i32, i32), Vec<Record>>> = match &spec.target {
+        PaintTarget::Entity { layer, .. } => {
+            let mut index: HashMap<(i32, i32), Vec<Record>> = HashMap::new();
+            if let Some(records) = map.entity_layers.get(&layer.key) {
+                for record in records {
+                    let Some(coord) = entity_coord(&layer.fields, record) else {
+                        continue;
+                    };
+                    let mut normalized = record.clone();
+                    set_entity_coord(layer, &mut normalized, 0, 0);
+                    index.entry(coord).or_default().push(normalized);
+                }
+            }
+            Some(index)
+        }
+        _ => None,
+    };
     let signature = |tile: (i32, i32)| -> CellSignature {
         match &spec.target {
             PaintTarget::Graphic { layer, .. } => {
@@ -491,22 +525,13 @@ fn flood_cells(
                     .map(|value| enum_value_i32(schema, enum_name, &value));
                 CellSignature::Grid(value)
             }
-            PaintTarget::Entity { layer, .. } => {
-                let records = map
-                    .entity_layers
-                    .get(&layer.key)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter(|record| entity_coord(&layer.fields, record) == Some(tile))
+            PaintTarget::Entity { .. } => CellSignature::Entity(
+                entity_index
+                    .as_ref()
+                    .and_then(|index| index.get(&tile))
                     .cloned()
-                    .map(|mut record| {
-                        set_entity_coord(layer, &mut record, 0, 0);
-                        record
-                    })
-                    .collect();
-                CellSignature::Entity(records)
-            }
+                    .unwrap_or_default(),
+            ),
         }
     };
     let target = signature(start);
@@ -515,7 +540,12 @@ fn flood_cells(
     let mut out = Vec::new();
     seen.insert(start);
     queue.push_back(start);
+    let mut truncated = false;
     while let Some(tile) = queue.pop_front() {
+        if out.len() >= MAX_FILL_CELLS {
+            truncated = true;
+            break;
+        }
         out.push(tile);
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let next = (tile.0 + dx, tile.1 + dy);
@@ -528,7 +558,7 @@ fn flood_cells(
         }
     }
     let _ = (entity_amount_field,);
-    out
+    (out, truncated)
 }
 
 #[derive(PartialEq)]

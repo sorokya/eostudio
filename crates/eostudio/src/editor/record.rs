@@ -561,6 +561,8 @@ pub struct RecordEditor {
     pub help_title: RefCell<String>,
     pub help_body: RefCell<String>,
     width: Cell<i32>,
+    /// Last known root height, so hidden document refreshes keep the compact layout.
+    height: Cell<i32>,
     preview_height: i32,
     header_layout: HeaderLayout,
     pub(crate) tab_layouts: Vec<TabLayout>,
@@ -3567,13 +3569,16 @@ pub fn build_record_editor(
     } else {
         None
     };
+    // A hidden anchored canvas reports every root width or height change, even while
+    // the document tab is inactive. A large base size keeps its laid-out size strictly
+    // larger than any parent shrink, so anchored clamping never hides a resize.
     let probe_doc = doc_key.clone();
     ui.add(
         root,
         Canvas::new()
             .visible(false)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
-            .bounds(0, 0, 1, 1)
+            .bounds(0, 0, 1_000_000, 1_000_000)
             .on_resize(move |_size| {
                 Msg::Editor(EditorMsg::Resize {
                     doc: probe_doc.clone(),
@@ -3581,7 +3586,6 @@ pub fn build_record_editor(
                 })
             }),
     );
-
     let placeholder_scroll = ui.add(root, ScrollBox::new().visible(false).bounds(0, 0, 1, 1));
     let mut editor = RecordEditor {
         target: target.clone(),
@@ -3611,6 +3615,7 @@ pub fn build_record_editor(
         help_title: RefCell::new(String::new()),
         help_body: RefCell::new(String::new()),
         width: Cell::new(FALLBACK_WIDTH),
+        height: Cell::new(0),
         preview_height: 0,
         header_layout: HeaderLayout {
             group: identity,
@@ -4189,13 +4194,48 @@ fn layout_disabled_tab_overlays(ui: &mut Ui<Msg>, editor: &RecordEditor, header_
 }
 
 pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
+    layout_editor_in(ui, editor, width, None);
+}
+
+/// Lays the editor out at `width`, optionally told the available root height (for
+/// example while its document tab is still hidden). In a very short window the preview
+/// is hidden so the record fields and tabs remain reachable instead of being clipped.
+pub fn layout_editor_in(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    width: i32,
+    available_height: Option<i32>,
+) {
     let width = width.max(320);
     editor.width.set(width);
+    let measured_height = available_height
+        .or_else(|| ui.widget_rect(editor.root).map(|rect| rect.height))
+        .filter(|height| *height > 0);
+    if let Some(height) = measured_height {
+        editor.height.set(height);
+    }
+    let available_height = measured_height.or_else(|| {
+        let height = editor.height.get();
+        (height > 0).then_some(height)
+    });
 
     // Header strip: the preview and the identity group sit side by side when
     // the Record group can keep at least MIN_RECORD_WIDTH; otherwise the
     // identity group drops below the preview at full width.
-    let preview_h = editor.preview_height;
+    let original_preview_h = editor.preview_height;
+    let suppress_preview = original_preview_h > 0
+        && width < PREVIEW_STACK_MIN_WIDTH
+        && available_height.is_some_and(|height| height < original_preview_h + 260);
+    if let Some(host) = editor.preview_host {
+        ui[host].set_visible(!suppress_preview);
+    }
+    let hide_references = available_height.is_some_and(|height| height < 300);
+    ui[editor.references.panel].set_visible(!hide_references);
+    let preview_h = if suppress_preview {
+        0
+    } else {
+        original_preview_h
+    };
     let preview_w = if preview_h > 0 {
         editor
             .preview
@@ -4361,7 +4401,9 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
         _ => fields_y + 21,
     };
     let fields_required_height = fields_bottom + pad_bottom;
-    let (identity_height, refs_y_abs) = if references_side {
+    let (identity_height, refs_y_abs) = if hide_references {
+        (fields_required_height, fields_bottom)
+    } else if references_side {
         let refs_required =
             REFERENCES_HEADER_Y + REFERENCES_MIN_HEIGHT + REFERENCES_HEADER_PAD_BOTTOM;
         (
@@ -4415,10 +4457,9 @@ pub fn layout_editor(ui: &mut Ui<Msg>, editor: &mut RecordEditor, width: i32) {
     // The visible tab page's scroll box sets the height budget for list tabs.
     // When this runs before the first layout, fall back to the root panel size.
     let tab_strip = if editor.pages.is_some() { 28 } else { 0 };
-    let max_tab_height = ui
-        .widget_rect(editor.root)
-        .filter(|rect| rect.height > 80)
-        .map(|rect| (rect.height - header_height - help_height - tab_strip - 4).max(60))
+    let max_tab_height = available_height
+        .filter(|height| *height > 80)
+        .map(|height| (height - header_height - help_height - tab_strip - 4).max(60))
         .or_else(|| {
             editor
                 .tab_layouts
@@ -5461,7 +5502,7 @@ fn update_help(ui: &mut Ui<Msg>, editor: &RecordEditor) {
 
 /// The value written when clearing a reference field: an integer id field
 /// cleared by `[[fields.cases]]` resets to 0, plain references to `(none)`.
-pub(crate) fn ref_clear_value(editor: &RecordEditor, path: &FieldPath) -> Value {
+pub(crate) fn ref_clear_value(project: &Project, editor: &RecordEditor, path: &FieldPath) -> Value {
     let int_id = editor
         .fields
         .get(path)
@@ -5469,7 +5510,15 @@ pub(crate) fn ref_clear_value(editor: &RecordEditor, path: &FieldPath) -> Value 
             FieldBinding::Ref { field } => field.uses_int_id(),
             _ => false,
         });
-    if int_id {
+    // A polymorphic reference whose current discriminator maps to no table is
+    // stored as a plain integer id, so clearing it must write 0 rather than a
+    // reference value that would serialise as a string and not parse back.
+    let no_target = !int_id
+        && matches!(
+            edit::reference_info(project, &editor.target, path),
+            Ok(Some(info)) if info.table.is_none()
+        );
+    if int_id || no_target {
         Value::Int(0)
     } else {
         Value::Ref(RefValue::None)

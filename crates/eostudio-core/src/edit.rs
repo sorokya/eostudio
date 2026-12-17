@@ -22,7 +22,7 @@ use crate::map_model::{
 use crate::project::{Project, QuestDialect, QuestMeta, QuestSource};
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
-use crate::schema::{EO_CHAR_MAX, Field, FieldType, Schema};
+use crate::schema::{EO_CHAR_MAX, Field, FieldRef, FieldType, Schema};
 use crate::schema_edit::SchemaCommand;
 
 /// A record addressed by its table and stable key.
@@ -3280,6 +3280,76 @@ pub fn field_reference_table(
     record: &Record,
 ) -> Option<String> {
     target_table(field, scope_fields, schema, record).map(str::to_owned)
+}
+
+/// Returns dependent polymorphic-reference field values that must change when the
+/// discriminator field `path` is set to `new`, keeping reference values in the
+/// canonical representation for the new target table (integer ids when the new
+/// discriminator maps to no table, `Value::Ref` when it does).
+pub fn polymorphic_dependent_changes(
+    project: &Project,
+    target: &RecordRef,
+    path: &FieldPath,
+    new: &Value,
+) -> Vec<(FieldPath, Value)> {
+    let text = path.as_str();
+    if text.contains('.') || text.contains('[') {
+        return Vec::new();
+    }
+    let Some(schema) = project.schema(&target.table) else {
+        return Vec::new();
+    };
+    let Some(record) = project
+        .tables
+        .get(&target.table)
+        .and_then(|records| records.get(&target.key))
+    else {
+        return Vec::new();
+    };
+    let mut prospective = record.clone();
+    prospective.insert(text.to_owned(), new.clone());
+    let mut out = Vec::new();
+    for field in &schema.fields {
+        if field.name == text {
+            continue;
+        }
+        let Some(FieldRef::Polymorphic { by, .. }) = &field.reference else {
+            continue;
+        };
+        if by != text {
+            continue;
+        }
+        let Some(current) = record.get(&field.name).cloned() else {
+            continue;
+        };
+        let old_target = target_table(field, &schema.fields, schema, record);
+        let new_target = target_table(field, &schema.fields, schema, &prospective);
+        if old_target == new_target {
+            continue;
+        }
+        let normalized = match new_target {
+            Some(_) => match current.clone() {
+                Value::Int(0) => Value::Ref(RefValue::None),
+                Value::Int(number) => u32::try_from(number)
+                    .map(|id| Value::Ref(RefValue::Dangling(id)))
+                    .unwrap_or(Value::Int(number)),
+                other => other,
+            },
+            None => match current.clone() {
+                Value::Ref(RefValue::None) => Value::Int(0),
+                Value::Ref(RefValue::Dangling(id)) => Value::Int(i64::from(id)),
+                Value::Ref(RefValue::Key(key)) => old_target
+                    .and_then(|table| project.lock.table(table).and_then(|lock| lock.id_of(&key)))
+                    .map(|id| Value::Int(i64::from(id)))
+                    .unwrap_or(Value::Int(0)),
+                other => other,
+            },
+        };
+        if normalized != current {
+            out.push((FieldPath::new(field.name.clone()), normalized));
+        }
+    }
+    out
 }
 
 /// Checks `value` against the schema type and reference metadata at `path`.

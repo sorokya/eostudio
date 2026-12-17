@@ -21,6 +21,7 @@ mod quests;
 mod record_layouts;
 mod records;
 mod records_crud;
+mod robustness;
 mod schema_driven;
 mod schema_driven_m49;
 mod schema_editor;

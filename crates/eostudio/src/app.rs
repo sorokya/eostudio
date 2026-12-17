@@ -94,6 +94,19 @@ enum PendingAppClose {
     Exit,
 }
 
+/// A project switch waiting for the Save / Don't Save / Cancel prompt.
+#[derive(Debug, Clone)]
+pub(crate) enum PendingSwitch {
+    OpenProject(PathBuf),
+    NewProject {
+        folder: PathBuf,
+        name: String,
+        preset: String,
+        lfs: bool,
+        git_init: bool,
+    },
+}
+
 /// The application shell state.
 pub struct App {
     pub(crate) form: FormId,
@@ -153,6 +166,8 @@ pub struct App {
     pending_app_close: Option<PendingAppClose>,
     /// The visible "ID Lock Repaired" prompt, replaced if another repair happens.
     lock_repair_prompt: Option<FormId>,
+    /// Opening or creating another project waiting for the save-changes prompt.
+    pending_switch: Option<PendingSwitch>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -312,6 +327,7 @@ impl Application for App {
             pending_close: None,
             pending_app_close: None,
             lock_repair_prompt: None,
+            pending_switch: None,
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -453,12 +469,15 @@ impl App {
         match message {
             MenuMsg::NewProject => self.open_new_project_dialog(ui),
             MenuMsg::OpenProject => self.show_open_dialog(ui),
-            MenuMsg::OpenRecent(path) => self.open_project(ui, path),
+            MenuMsg::OpenRecent(path) => {
+                self.request_project_switch(ui, PendingSwitch::OpenProject(path))
+            }
             MenuMsg::RemoveRecent(path) => self.remove_recent_project(ui, &path),
             MenuMsg::Save | MenuMsg::SaveAll => {
                 self.save_project(ui);
             }
             MenuMsg::CloseDocument => self.close_active_document(ui),
+            MenuMsg::SwitchPromptResult(result) => self.finish_switch_prompt(ui, result),
             MenuMsg::NextDocument => self.cycle_document(ui, true),
             MenuMsg::PreviousDocument => self.cycle_document(ui, false),
             MenuMsg::CloseProject => self.request_close_project(ui),
@@ -853,7 +872,7 @@ impl App {
                 self.open_dialog = false;
                 self.open_dialog_edit = None;
                 self.open_file_dialog = None;
-                self.open_project(ui, PathBuf::from(path));
+                self.request_project_switch(ui, PendingSwitch::OpenProject(PathBuf::from(path)));
             }
             ProjectMsg::OpenDialogResult(result) => {
                 self.open_dialog = false;
@@ -866,7 +885,7 @@ impl App {
                         status::set_message(ui, self.status, "No project folder entered");
                     } else {
                         let root = dialogs::project_root_from_path(PathBuf::from(path));
-                        self.open_project(ui, root);
+                        self.request_project_switch(ui, PendingSwitch::OpenProject(root));
                     }
                 }
             }
@@ -1216,6 +1235,56 @@ impl App {
             self.focus_document(ui, &key);
             self.refresh_commands(ui);
             self.persist_layout(ui);
+        }
+    }
+
+    /// Opens or creates another project, asking Save / Don't Save / Cancel first when the
+    /// current project has unsaved edits (matching Close Project and Exit).
+    pub(crate) fn request_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        if self.open.is_none() || !self.has_unsaved_changes() {
+            self.complete_project_switch(ui, target);
+            return;
+        }
+        let heading = match target {
+            PendingSwitch::OpenProject(_) => "Save changes before opening another project?",
+            PendingSwitch::NewProject { .. } => "Save changes before creating a new project?",
+        };
+        let items = self.unsaved_items();
+        self.pending_switch = Some(target);
+        dialogs::unsaved::show_unsaved_dialog(
+            ui,
+            self.form,
+            heading,
+            &items,
+            dialogs::unsaved::UnsavedAction::Switch,
+        );
+    }
+
+    fn finish_switch_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(target) = self.pending_switch.take() else {
+            return;
+        };
+        match result {
+            ModalResult::Yes => {
+                if self.save_project(ui) {
+                    self.complete_project_switch(ui, target);
+                }
+            }
+            ModalResult::No => self.complete_project_switch(ui, target),
+            _ => {}
+        }
+    }
+
+    fn complete_project_switch(&mut self, ui: &mut Ui<Msg>, target: PendingSwitch) {
+        match target {
+            PendingSwitch::OpenProject(path) => self.open_project(ui, path),
+            PendingSwitch::NewProject {
+                folder,
+                name,
+                preset,
+                lfs,
+                git_init,
+            } => self.create_and_open_new_project(ui, &folder, &name, &preset, lfs, git_init),
         }
     }
 
@@ -1737,19 +1806,42 @@ impl App {
 
     /// Focuses the first field of an open record document, so Tab and document shortcuts
     /// continue from inside the active document.
-    pub(crate) fn focus_document(&self, ui: &mut Ui<Msg>, key: &DocKey) {
-        let Some(document) = self
+    pub(crate) fn focus_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let Some(index) = self
             .documents
             .iter()
-            .find(|document| document.open && &document.key == key)
+            .position(|document| document.open && &document.key == key)
         else {
             return;
         };
         self.quest_focused
-            .store(document.quest.is_some(), Ordering::Relaxed);
-        if let Some(editor) = document.editor.as_ref() {
-            record_editor::focus_first_field(ui, editor);
-        } else if let Some(map) = document.map.as_ref() {
+            .store(self.documents[index].quest.is_some(), Ordering::Relaxed);
+        if self.documents[index].editor.is_some() {
+            // A record editor restored or resized while its tab was inactive must take the
+            // real document-content rect when it becomes active; its hidden layout may be
+            // stale and its resize probe can miss repeated hidden resizes.
+            let root = self.documents[index]
+                .editor
+                .as_ref()
+                .map(|editor| editor.root);
+            let rect = root.and_then(|root| ui.widget_rect(root)).or_else(|| {
+                self.documents
+                    .iter()
+                    .filter(|document| document.open)
+                    .find_map(|document| ui.widget_rect(document.panel))
+            });
+            if let Some(rect) = rect.filter(|rect| rect.width > 40)
+                && let Some(editor) = self.documents[index].editor.as_mut()
+            {
+                record_editor::layout_editor_in(ui, editor, rect.width, Some(rect.height));
+            }
+            if let Some(editor) = self.documents[index].editor.as_ref() {
+                record_editor::focus_first_field(ui, editor);
+            }
+            return;
+        }
+        let document = &self.documents[index];
+        if let Some(map) = document.map.as_ref() {
             ui.focus(map.viewport);
         } else if let Some(formula) = document.formula.as_ref() {
             ui.focus(formula.expression_edit);
@@ -2862,11 +2954,32 @@ impl App {
             self.refresh_fields_for_doc(ui, key);
             return true;
         }
-        let command = Command::SetValue {
-            target,
+        let mut commands = Vec::new();
+        let dependents = edit::polymorphic_dependent_changes(&open.project, &target, &path, &new);
+        commands.push(Command::SetValue {
+            target: target.clone(),
             path: path.clone(),
             old,
             new,
+        });
+        for (dependent_path, dependent_new) in dependents {
+            let Ok(dependent_old) = edit::value_at(&open.project, &target, &dependent_path) else {
+                continue;
+            };
+            if dependent_old == dependent_new {
+                continue;
+            }
+            commands.push(Command::SetValue {
+                target: target.clone(),
+                path: dependent_path,
+                old: dependent_old,
+                new: dependent_new,
+            });
+        }
+        let command = if commands.len() == 1 {
+            commands.pop().unwrap_or(Command::Composite(Vec::new()))
+        } else {
+            Command::Composite(commands)
         };
         let result = self.execute_command(ui, key, command, coalesce);
         let ok = result.is_ok();
@@ -3867,22 +3980,36 @@ impl App {
                 }
             }
             EditorMsg::Resize { doc, width } => {
+                let (width, height) = if width > 0 {
+                    (width, None)
+                } else {
+                    // A record editor restored or built while its document tab is inactive
+                    // is laid out while hidden; `widget_rect` reports nothing for hidden
+                    // widgets, so take the shared document-content rect from any visible
+                    // document panel instead of falling back to the design width.
+                    let root = self
+                        .documents
+                        .iter()
+                        .find(|document| document.key == doc)
+                        .and_then(|document| document.editor.as_ref())
+                        .map(|editor| editor.root);
+                    let rect = root.and_then(|root| ui.widget_rect(root)).or_else(|| {
+                        self.documents
+                            .iter()
+                            .find_map(|document| ui.widget_rect(document.panel))
+                    });
+                    match rect.filter(|rect| rect.width > 40) {
+                        Some(rect) => (rect.width, Some(rect.height)),
+                        None => (850, None),
+                    }
+                };
                 if let Some(editor) = self
                     .documents
                     .iter_mut()
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_mut())
                 {
-                    let width = if width > 0 {
-                        width
-                    } else {
-                        let root = editor.root;
-                        ui.widget_rect(root)
-                            .map(|rect| rect.width)
-                            .filter(|width| *width > 40)
-                            .unwrap_or(850)
-                    };
-                    record_editor::layout_editor(ui, editor, width);
+                    record_editor::layout_editor_in(ui, editor, width, height);
                 }
             }
             EditorMsg::FocusChanged { new } => {

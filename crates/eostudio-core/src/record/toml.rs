@@ -1087,7 +1087,7 @@ pub fn default_record(schema: &Schema) -> Record {
     default_record_for_fields(&schema.fields, schema)
 }
 
-fn default_record_for_fields(fields: &[Field], schema: &Schema) -> Record {
+pub(crate) fn default_record_for_fields(fields: &[Field], schema: &Schema) -> Record {
     let mut record = Record::new();
     for field in fields {
         record.insert(field.name.clone(), base_default_for_field(field, schema));

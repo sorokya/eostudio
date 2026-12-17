@@ -3,7 +3,7 @@
 
 use bevel::{BorderStyle, Button, FormId, Label, ModalResult, Ui};
 
-use crate::msg::{DocumentMsg, Msg};
+use crate::msg::{DocumentMsg, MenuMsg, Msg};
 
 /// Which pending action the answer applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub enum UnsavedAction {
     ProjectClose,
     /// Quit the application (`ExitPromptResult`).
     Exit,
+    /// Open or create another project (`SwitchPromptResult`).
+    Switch,
 }
 
 /// Shows the unsaved-changes prompt. `items` lists the unsaved documents or a
@@ -53,12 +55,13 @@ pub fn show_unsaved_dialog(
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
-        .on_result(move |result| {
-            Msg::Document(match action {
-                UnsavedAction::Document => DocumentMsg::ClosePromptResult(result),
-                UnsavedAction::ProjectClose => DocumentMsg::ProjectClosePromptResult(result),
-                UnsavedAction::Exit => DocumentMsg::ExitPromptResult(result),
-            })
+        .on_result(move |result| match action {
+            UnsavedAction::Document => Msg::Document(DocumentMsg::ClosePromptResult(result)),
+            UnsavedAction::ProjectClose => {
+                Msg::Document(DocumentMsg::ProjectClosePromptResult(result))
+            }
+            UnsavedAction::Exit => Msg::Document(DocumentMsg::ExitPromptResult(result)),
+            UnsavedAction::Switch => Msg::Menu(MenuMsg::SwitchPromptResult(result)),
         });
     form.add(
         Label::new(heading)

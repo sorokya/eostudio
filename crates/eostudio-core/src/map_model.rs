@@ -1102,14 +1102,13 @@ pub fn entity_record(schema: &Schema, layer_key: &str, values: &[(&str, Value)])
     let Some(layer) = schema.entity_layer(layer_key) else {
         return Record::new();
     };
-    let mut record = Record::new();
-    for field in &layer.fields {
-        let value = values
-            .iter()
-            .find(|(name, _)| *name == field.name)
-            .map(|(_, value)| value.clone())
-            .unwrap_or_else(|| crate::record::toml::type_default(&field.ty, schema));
-        record.insert(field.name.clone(), value);
+    // Build defaults through the schema-aware helper so reference fields default to
+    // `Ref(None)` rather than `Int(0)`, matching what record TOML parsing produces.
+    let mut record = crate::record::toml::default_record_for_fields(&layer.fields, schema);
+    for (name, value) in values {
+        if record.contains_key(*name) {
+            record.insert((*name).to_owned(), value.clone());
+        }
     }
     record
 }

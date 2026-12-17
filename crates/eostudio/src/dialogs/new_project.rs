@@ -315,9 +315,33 @@ impl App {
                     return;
                 }
             };
+        self.request_project_switch(
+            ui,
+            crate::app::PendingSwitch::NewProject {
+                folder,
+                name,
+                preset,
+                lfs: dialog.lfs,
+                git_init: dialog.git_init,
+            },
+        );
+    }
+
+    /// Creates and opens a validated new project after any unsaved-changes prompt.
+    pub(crate) fn create_and_open_new_project(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        folder: &Path,
+        name: &str,
+        preset: &str,
+        lfs: bool,
+        git_init: bool,
+    ) {
+        let name = name.to_owned();
+        let preset = preset.to_owned();
         let manifest = Manifest::new(name.clone(), preset.clone(), preset.clone());
         let root = folder.to_string_lossy().into_owned();
-        if let Err(error) = create_project_files_with_lfs(&NativeFs, &root, &manifest, dialog.lfs) {
+        if let Err(error) = create_project_files_with_lfs(&NativeFs, &root, &manifest, lfs) {
             let detail = format!("Could not create project in {}: {error}", folder.display());
             self.log_output(ui, detail);
             status::set_message(ui, self.status, "New project failed");
@@ -331,8 +355,8 @@ impl App {
             );
             return;
         }
-        if dialog.git_init {
-            match init_git_repository(&folder) {
+        if git_init {
+            match init_git_repository(folder) {
                 Ok(Some(warning)) => self.log_output(ui, warning),
                 Ok(None) => {}
                 Err(error) => self.log_output(ui, format!("git init failed: {error}")),
@@ -355,6 +379,7 @@ impl App {
                 self.save_settings(ui);
             }
         }
+        let folder = folder.to_path_buf();
         self.open_project(ui, folder);
     }
 }
