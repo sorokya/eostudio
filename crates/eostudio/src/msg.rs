@@ -580,12 +580,11 @@ pub enum MapMsg {
         doc: DocKey,
         token: u64,
     },
-<<<<<<< HEAD
     /// Editing state/palette/layer/tool messages from the map editor UI (M7 B1).
     Edit {
         doc: DocKey,
         edit: MapEditMsg,
-=======
+    },
     /// The Entity List filter box changed.
     EntityFilter {
         doc: DocKey,
@@ -637,7 +636,6 @@ pub enum MapMsg {
     /// The selected Map Properties legacy door key was removed.
     DoorKeyRemove {
         doc: DocKey,
->>>>>>> m7-c
     },
 }
 

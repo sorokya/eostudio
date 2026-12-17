@@ -1350,11 +1350,7 @@ impl App {
                 tree_focus
                     || matches!(
                         self.documents[index].key,
-<<<<<<< HEAD
                         DocKey::Gfx(_) | DocKey::Simulator | DocKey::Schema(_)
-=======
-                        DocKey::Gfx(_) | DocKey::Quest(_) | DocKey::Simulator | DocKey::Schema(_)
->>>>>>> m7-c
                     )
             }
         };
@@ -1847,6 +1843,13 @@ impl App {
         ui.set_panel_dirty(panel, dirty);
         if matches!(doc_key, DocKey::Map(_)) {
             self.refresh_map_document(ui, &doc_key);
+            if let Some(index) = self
+                .documents
+                .iter()
+                .position(|document| document.key == doc_key)
+            {
+                self.refresh_map_after_change(ui, index, false);
+            }
         }
         self.refresh_commands(ui);
         self.sync_caption(ui);
@@ -3466,12 +3469,8 @@ impl App {
             | MapMsg::ZoomOut { doc, .. }
             | MapMsg::ZoomActual { doc, .. }
             | MapMsg::CenterOn { doc, .. }
-<<<<<<< HEAD
             | MapMsg::HighlightExpired { doc, .. }
             | MapMsg::Edit { doc, .. } => doc.clone(),
-            MapMsg::PickActivation(_) | MapMsg::PickCancel => return,
-=======
-            | MapMsg::HighlightExpired { doc, .. } => doc.clone(),
             MapMsg::PickActivation(_)
             | MapMsg::PickCancel
             | MapMsg::EntityFilter { .. }
@@ -3484,7 +3483,6 @@ impl App {
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
             | MapMsg::DoorKeyRemove { .. } => return,
->>>>>>> m7-c
         };
         let Some(index) = self
             .documents

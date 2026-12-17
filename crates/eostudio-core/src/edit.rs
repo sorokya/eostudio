@@ -152,7 +152,6 @@ pub enum Command {
     },
     /// Rename a map key and rewrite every reference to it.
     RenameMapKey { old: Key, new: Key },
-<<<<<<< HEAD
     /// Replace or clear one graphic-layer tile cell.
     SetMapGraphicTile {
         key: Key,
@@ -182,36 +181,6 @@ pub enum Command {
         old: Vec<(usize, Record)>,
         new: Vec<(usize, Record)>,
     },
-    /// Create a quest source with a minimal template.
-    CreateQuest { key: Key, source: QuestSource },
-    /// Duplicate a quest source and its optional metadata under a new key.
-    DuplicateQuest {
-        key: Key,
-        source: QuestSource,
-        meta: Option<QuestMeta>,
-    },
-    /// Delete a quest source, its metadata and its locked id, keeping them for revert.
-    DeleteQuest {
-        key: Key,
-        source: QuestSource,
-        meta: Option<QuestMeta>,
-        index: usize,
-        lock_id: Option<u32>,
-    },
-    /// Rename a quest key and rewrite every reference to it.
-    RenameQuestKey { old: Key, new: Key },
-    /// Replace a quest source (used by dialect translation).
-    SetQuestSource {
-        key: Key,
-        old: QuestSource,
-        new: QuestSource,
-    },
-    /// Add, change or remove optional quest metadata.
-    SetQuestMeta {
-        key: Key,
-        old: Option<QuestMeta>,
-        new: Option<QuestMeta>,
-=======
     /// Replace one header value of a map document (`path` is relative to the
     /// map header; nested struct fields use dotted paths such as `music.id`).
     SetMapHeader {
@@ -242,7 +211,36 @@ pub enum Command {
         layer: String,
         index: usize,
         value: Value,
->>>>>>> m7-c
+    },
+    /// Create a quest source with a minimal template.
+    CreateQuest { key: Key, source: QuestSource },
+    /// Duplicate a quest source and its optional metadata under a new key.
+    DuplicateQuest {
+        key: Key,
+        source: QuestSource,
+        meta: Option<QuestMeta>,
+    },
+    /// Delete a quest source, its metadata and its locked id, keeping them for revert.
+    DeleteQuest {
+        key: Key,
+        source: QuestSource,
+        meta: Option<QuestMeta>,
+        index: usize,
+        lock_id: Option<u32>,
+    },
+    /// Rename a quest key and rewrite every reference to it.
+    RenameQuestKey { old: Key, new: Key },
+    /// Replace a quest source (used by dialect translation).
+    SetQuestSource {
+        key: Key,
+        old: QuestSource,
+        new: QuestSource,
+    },
+    /// Add, change or remove optional quest metadata.
+    SetQuestMeta {
+        key: Key,
+        old: Option<QuestMeta>,
+        new: Option<QuestMeta>,
     },
     /// A schema edit (M5 C1); applies/reverts through `SchemaCommand`.
     Schema(Box<SchemaCommand>),
@@ -269,22 +267,19 @@ impl Command {
             | Self::DuplicateMap { .. }
             | Self::DeleteMap { .. }
             | Self::RenameMapKey { .. }
-<<<<<<< HEAD
             | Self::SetMapGraphicTile { .. }
             | Self::SetMapGridTile { .. }
             | Self::SetMapEntities { .. }
+            | Self::SetMapHeader { .. }
+            | Self::SetMapEntity { .. }
+            | Self::InsertMapEntity { .. }
+            | Self::RemoveMapEntity { .. }
             | Self::CreateQuest { .. }
             | Self::DuplicateQuest { .. }
             | Self::DeleteQuest { .. }
             | Self::RenameQuestKey { .. }
             | Self::SetQuestSource { .. }
             | Self::SetQuestMeta { .. }
-=======
-            | Self::SetMapHeader { .. }
-            | Self::SetMapEntity { .. }
-            | Self::InsertMapEntity { .. }
-            | Self::RemoveMapEntity { .. }
->>>>>>> m7-c
             | Self::Schema(_) => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
@@ -345,7 +340,6 @@ impl Command {
             Self::DuplicateMap { key, .. } => format!("Duplicate map {key}"),
             Self::DeleteMap { key, .. } => format!("Delete map {key}"),
             Self::RenameMapKey { old, .. } => format!("Rename key {old}"),
-<<<<<<< HEAD
             Self::SetMapGraphicTile { layer, x, y, .. } => {
                 format!("Edit map {layer} ({x},{y})")
             }
@@ -355,13 +349,6 @@ impl Command {
             Self::SetMapEntities { layer, x, y, .. } => {
                 format!("Edit map {layer} ({x},{y})")
             }
-            Self::CreateQuest { key, .. } => format!("Create quest {key}"),
-            Self::DuplicateQuest { key, .. } => format!("Duplicate quest {key}"),
-            Self::DeleteQuest { key, .. } => format!("Delete quest {key}"),
-            Self::RenameQuestKey { old, .. } => format!("Rename quest key {old}"),
-            Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
-            Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
-=======
             Self::SetMapHeader { map, path, .. } => format!("Edit map {map} {path}"),
             Self::SetMapEntity {
                 map,
@@ -376,7 +363,12 @@ impl Command {
             Self::RemoveMapEntity {
                 map, layer, index, ..
             } => format!("Remove {layer}[{index}] from map {map}"),
->>>>>>> m7-c
+            Self::CreateQuest { key, .. } => format!("Create quest {key}"),
+            Self::DuplicateQuest { key, .. } => format!("Duplicate quest {key}"),
+            Self::DeleteQuest { key, .. } => format!("Delete quest {key}"),
+            Self::RenameQuestKey { old, .. } => format!("Rename quest key {old}"),
+            Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
+            Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
             Self::Schema(command) => command.label(),
             Self::Composite(commands) => commands
                 .first()
@@ -559,7 +551,6 @@ impl Command {
                 }
             }
             Self::RenameMapKey { old, new } => validate_rename_map(project, old, new),
-<<<<<<< HEAD
             Self::SetMapGraphicTile { key, layer, .. } => {
                 validate_map_layer(project, key, MapLayerKind::Graphic, layer)
             }
@@ -569,40 +560,6 @@ impl Command {
             Self::SetMapEntities { key, layer, .. } => {
                 validate_map_layer(project, key, MapLayerKind::Entity, layer)
             }
-            Self::CreateQuest { key, .. } | Self::DuplicateQuest { key, .. } => {
-                validate_create_quest(project, key)
-            }
-            Self::DeleteQuest { key, .. } => {
-                if project.quests.contains_key(key) {
-                    Ok(())
-                } else {
-                    Err(EditError::MissingRecord {
-                        table: "quests".to_owned(),
-                        key: key.clone(),
-                    })
-                }
-            }
-            Self::RenameQuestKey { old, new } => validate_rename_quest(project, old, new),
-            Self::SetQuestSource { key, .. } => {
-                if project.quests.contains_key(key) {
-                    Ok(())
-                } else {
-                    Err(EditError::MissingRecord {
-                        table: "quests".to_owned(),
-                        key: key.clone(),
-                    })
-                }
-            }
-            Self::SetQuestMeta { key, .. } => {
-                if project.quests.contains_key(key) {
-                    Ok(())
-                } else {
-                    Err(EditError::MissingRecord {
-                        table: "quests".to_owned(),
-                        key: key.clone(),
-                    })
-                }
-=======
             Self::SetMapHeader { map, path, new, .. } => {
                 validate_map_header_value(project, map, path, new)
             }
@@ -644,7 +601,40 @@ impl Command {
                     return Err(EditError::IndexOutOfRange { index: *index, len });
                 }
                 Ok(())
->>>>>>> m7-c
+            }
+            Self::CreateQuest { key, .. } | Self::DuplicateQuest { key, .. } => {
+                validate_create_quest(project, key)
+            }
+            Self::DeleteQuest { key, .. } => {
+                if project.quests.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "quests".to_owned(),
+                        key: key.clone(),
+                    })
+                }
+            }
+            Self::RenameQuestKey { old, new } => validate_rename_quest(project, old, new),
+            Self::SetQuestSource { key, .. } => {
+                if project.quests.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "quests".to_owned(),
+                        key: key.clone(),
+                    })
+                }
+            }
+            Self::SetQuestMeta { key, .. } => {
+                if project.quests.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "quests".to_owned(),
+                        key: key.clone(),
+                    })
+                }
             }
             Self::Schema(_) => Ok(()),
             Self::Composite(commands) => {
@@ -745,7 +735,6 @@ impl Command {
             }
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
-<<<<<<< HEAD
             Self::SetMapGraphicTile {
                 key,
                 layer,
@@ -780,26 +769,6 @@ impl Command {
                 new,
                 ..
             } => apply_map_entities(project, refs, key, layer, *x, *y, new.clone()),
-            Self::CreateQuest { key, source } => apply_create_quest(project, refs, key, source),
-            Self::DuplicateQuest { key, source, meta } => {
-                apply_create_quest(project, refs, key, source)?;
-                if let Some(meta) = meta {
-                    project.set_quest_meta(key.clone(), Some(meta.clone()));
-                }
-                Ok(())
-            }
-            Self::DeleteQuest { key, lock_id, .. } => {
-                apply_delete_quest(project, refs, key, *lock_id)
-            }
-            Self::RenameQuestKey { old, new } => apply_rename_quest_key(project, refs, old, new),
-            Self::SetQuestSource { key, old, new } => {
-                apply_set_quest_source(project, refs, key, old, new)
-            }
-            Self::SetQuestMeta { key, new, .. } => {
-                project.set_quest_meta(key.clone(), new.clone());
-                Ok(())
-            }
-=======
             Self::SetMapHeader { map, path, new, .. } => {
                 let steps = parse_steps(path)?;
                 apply_map_mutation(project, refs, map, |document, schema| {
@@ -856,7 +825,25 @@ impl Command {
                 records.remove(*index);
                 Ok(())
             }),
->>>>>>> m7-c
+            Self::CreateQuest { key, source } => apply_create_quest(project, refs, key, source),
+            Self::DuplicateQuest { key, source, meta } => {
+                apply_create_quest(project, refs, key, source)?;
+                if let Some(meta) = meta {
+                    project.set_quest_meta(key.clone(), Some(meta.clone()));
+                }
+                Ok(())
+            }
+            Self::DeleteQuest { key, lock_id, .. } => {
+                apply_delete_quest(project, refs, key, *lock_id)
+            }
+            Self::RenameQuestKey { old, new } => apply_rename_quest_key(project, refs, old, new),
+            Self::SetQuestSource { key, old, new } => {
+                apply_set_quest_source(project, refs, key, old, new)
+            }
+            Self::SetQuestMeta { key, new, .. } => {
+                project.set_quest_meta(key.clone(), new.clone());
+                Ok(())
+            }
             Self::Schema(command) => command
                 .apply(project, refs)
                 .map(|_| ())
@@ -978,7 +965,6 @@ impl Command {
                 lock_id,
             } => revert_delete_map(project, refs, key, map, *index, *lock_id),
             Self::RenameMapKey { old, new } => revert_rename_map_key(project, refs, old, new),
-<<<<<<< HEAD
             Self::SetMapGraphicTile {
                 key,
                 layer,
@@ -1013,28 +999,6 @@ impl Command {
                 old,
                 ..
             } => apply_map_entities(project, refs, key, layer, *x, *y, old.clone()),
-            Self::CreateQuest { key, .. } => revert_create_quest(project, refs, key),
-            Self::DuplicateQuest { key, .. } => {
-                revert_create_quest(project, refs, key)?;
-                project.set_quest_meta(key.clone(), None);
-                Ok(())
-            }
-            Self::DeleteQuest {
-                key,
-                source,
-                meta,
-                index,
-                lock_id,
-            } => revert_delete_quest(project, refs, key, source, meta, *index, *lock_id),
-            Self::RenameQuestKey { old, new } => revert_rename_quest_key(project, refs, old, new),
-            Self::SetQuestSource { key, old, new } => {
-                apply_set_quest_source(project, refs, key, new, old)
-            }
-            Self::SetQuestMeta { key, old, .. } => {
-                project.set_quest_meta(key.clone(), old.clone());
-                Ok(())
-            }
-=======
             Self::SetMapHeader { map, path, old, .. } => {
                 let steps = parse_steps(path)?;
                 apply_map_mutation(project, refs, map, |document, schema| {
@@ -1091,7 +1055,27 @@ impl Command {
                 records.insert(*index, record);
                 Ok(())
             }),
->>>>>>> m7-c
+            Self::CreateQuest { key, .. } => revert_create_quest(project, refs, key),
+            Self::DuplicateQuest { key, .. } => {
+                revert_create_quest(project, refs, key)?;
+                project.set_quest_meta(key.clone(), None);
+                Ok(())
+            }
+            Self::DeleteQuest {
+                key,
+                source,
+                meta,
+                index,
+                lock_id,
+            } => revert_delete_quest(project, refs, key, source, meta, *index, *lock_id),
+            Self::RenameQuestKey { old, new } => revert_rename_quest_key(project, refs, old, new),
+            Self::SetQuestSource { key, old, new } => {
+                apply_set_quest_source(project, refs, key, new, old)
+            }
+            Self::SetQuestMeta { key, old, .. } => {
+                project.set_quest_meta(key.clone(), old.clone());
+                Ok(())
+            }
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
@@ -1954,7 +1938,6 @@ fn validate_rename_map(project: &Project, old: &Key, new: &Key) -> Result<(), Ed
     Ok(())
 }
 
-<<<<<<< HEAD
 fn validate_create_quest(project: &Project, key: &Key) -> Result<(), EditError> {
     if project.quests.contains_key(key) {
         return Err(EditError::InvalidValue {
@@ -1997,7 +1980,6 @@ fn validate_rename_quest(project: &Project, old: &Key, new: &Key) -> Result<(), 
     Ok(())
 }
 
-=======
 fn resolve_map_header_value<'a>(
     project: &'a Project,
     map_key: &Key,
@@ -2200,7 +2182,6 @@ fn entity_record_from_value(value: &Value) -> Result<Record, EditError> {
     }
 }
 
->>>>>>> m7-c
 fn apply_create_record(
     project: &mut Project,
     refs: &mut RefIndex,
@@ -3857,15 +3838,6 @@ impl UndoStack {
             return true;
         }
         if let (
-<<<<<<< HEAD
-            Command::SetQuestMeta {
-                key: last_key,
-                old: last_old,
-                new: last_new,
-            },
-            Command::SetQuestMeta {
-                key,
-=======
             Command::SetMapHeader {
                 map: last_map,
                 path: last_path,
@@ -3875,23 +3847,47 @@ impl UndoStack {
             Command::SetMapHeader {
                 map,
                 path,
->>>>>>> m7-c
                 old: next_old,
                 new: next_new,
             },
         ) = (&mut last.command, command)
         {
-<<<<<<< HEAD
-            if last_key != key
-                || last_new != next_old
-                || meta_changed_field(last_old, last_new) != meta_changed_field(next_old, next_new)
-=======
             if last_map != map
                 || last_path != path
                 || !is_scalar(last_new)
                 || !is_scalar(next_new)
                 || last_new != next_old
->>>>>>> m7-c
+            {
+                return false;
+            }
+            if last_old == next_new {
+                self.entries.pop();
+                self.cursor = self.entries.len();
+                return true;
+            }
+            *last_new = next_new.clone();
+            let id = self.next_id;
+            self.next_id += 1;
+            last.id = id;
+            self.cursor = self.entries.len();
+            return true;
+        }
+        if let (
+            Command::SetQuestMeta {
+                key: last_key,
+                old: last_old,
+                new: last_new,
+            },
+            Command::SetQuestMeta {
+                key,
+                old: next_old,
+                new: next_new,
+            },
+        ) = (&mut last.command, command)
+        {
+            if last_key != key
+                || last_new != next_old
+                || meta_changed_field(last_old, last_new) != meta_changed_field(next_old, next_new)
             {
                 return false;
             }
