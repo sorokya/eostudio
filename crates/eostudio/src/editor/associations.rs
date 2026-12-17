@@ -72,10 +72,12 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
 
 fn map_display_name(project: &Project, key: &Key) -> String {
     project
-        .maps
+        .map_documents
         .get(key)
-        .map(|map| map.header.name.trim().to_owned())
-        .filter(|name| !name.is_empty())
+        .and_then(|map| {
+            let schema = project.map_schema()?;
+            Some(eostudio_core::map_model::map_display_name(key, map, schema))
+        })
         .unwrap_or_else(|| key.to_string())
 }
 
@@ -131,14 +133,14 @@ fn is_behavior_site(project: &Project, site: &RefSite) -> bool {
     )
 }
 
-fn is_spawn_site(site: &RefSite) -> bool {
-    matches!(
-        &site.source,
-        Source::Map {
-            site: MapSite::Spawn { .. },
-            ..
-        }
-    )
+fn is_spawn_site(project: &Project, site: &RefSite) -> bool {
+    match &site.source {
+        Source::Map { site, .. } => project
+            .map_schema()
+            .and_then(|schema| schema.entity_layer(&site.layer))
+            .is_some_and(|layer| layer.role.as_deref() == Some("npc_spawn")),
+        _ => false,
+    }
 }
 
 fn source_record_target(source: &Source) -> Option<(String, Key)> {
@@ -183,24 +185,26 @@ pub(crate) fn reference_groups(
     // number of NPC copies spawned at that tile (map spawn `amount`, at least
     // one per row; docs/fields.md `spawns.amount`).
     let mut spawns: BTreeMap<(Key, i32, i32), (i32, MapSite)> = BTreeMap::new();
+    let schema = project.map_schema();
     for site in sites {
         if let Source::Map {
             key: map_key,
-            site: MapSite::Spawn { index },
+            site: map_site,
         } = &site.source
-            && let Some(spawn) = project
-                .maps
-                .get(map_key)
-                .and_then(|map| map.npcs.get(*index))
+            && let (Some(schema), Some(map)) = (schema, project.map_documents.get(map_key))
+            && let Some(layer) = schema.entity_layer(&map_site.layer)
+            && layer.role.as_deref() == Some("npc_spawn")
+            && let Some(record) =
+                eostudio_core::map_model::entity_layer_records(map, &layer.key).get(map_site.index)
+            && let Some((x, y)) = eostudio_core::map_model::entity_coord(&layer.fields, record)
         {
+            let amount = eostudio_core::map_model::entity_amount(layer, record).max(1);
             let entry = spawns
-                .entry((map_key.clone(), spawn.x, spawn.y))
-                .or_insert((0, MapSite::Spawn { index: *index }));
-            entry.0 += spawn.amount.max(1);
-            if let MapSite::Spawn { index: first } = entry.1
-                && *index < first
-            {
-                entry.1 = MapSite::Spawn { index: *index };
+                .entry((map_key.clone(), x, y))
+                .or_insert((0, map_site.clone()));
+            entry.0 += amount;
+            if map_site.index < entry.1.index {
+                entry.1 = map_site.clone();
             }
         }
     }
@@ -260,7 +264,7 @@ pub(crate) fn reference_groups(
     // Everything else: the existing readable "source — field" rows.
     let mut used = Vec::new();
     for site in sites {
-        if is_spawn_site(site) || is_behavior_site(project, site) {
+        if is_spawn_site(project, site) || is_behavior_site(project, site) {
             continue;
         }
         let (icon_table, icon_record) = source_icon_target(&site.source);

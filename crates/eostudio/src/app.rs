@@ -656,7 +656,7 @@ impl App {
             let Some(source) = self.bitmaps.as_ref() else {
                 return;
             };
-            let Some(map) = open.project.maps.get(&map_key) else {
+            let Some(map) = open.project.map_documents.get(&map_key) else {
                 return;
             };
             let Some(document) = self.documents.get_mut(index) else {
@@ -838,7 +838,16 @@ impl App {
         self.sim_session = SimState::formula_defaults(&open.project);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = Some(open);
-        self.bitmaps = Some(AppBitmapSource::new(Arc::new(NativeFs), path.clone()));
+        let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), path.clone());
+        if let Some(schema) = self
+            .open
+            .as_ref()
+            .and_then(|open| open.project.map_schema())
+            .cloned()
+        {
+            bitmaps.set_map_schema(schema);
+        }
+        self.bitmaps = Some(bitmaps);
         // The notes are taken after the new project is installed, and via the
         // shared edit helper so the tooltip context is reattached to the new
         // allocation before `tree_project_loaded` installs it for the tree.
@@ -1734,7 +1743,7 @@ impl App {
             if !self
                 .open
                 .as_ref()
-                .is_some_and(|open| open.project.maps.contains_key(&map_key))
+                .is_some_and(|open| open.project.map_documents.contains_key(&map_key))
             {
                 let mut old = self.documents.remove(index);
                 if let Some(map) = old.map.as_mut() {
@@ -2307,7 +2316,7 @@ impl App {
 
     pub(crate) fn open_record_ref(&mut self, ui: &mut Ui<Msg>, table: &str, key: &Key) {
         let exists = self.open.as_ref().is_some_and(|open| match table {
-            "maps" => open.project.maps.contains_key(key),
+            "maps" => open.project.map_documents.contains_key(key),
             "quests" => open.project.quests.contains_key(key),
             _ => open
                 .project
@@ -2841,16 +2850,14 @@ impl App {
                 } => self.open_record_ref(ui, &owner_table, &owner_key),
                 Source::Map { key, site } => {
                     let tile = self.open.as_ref().and_then(|open| {
-                        let map = open.project.maps.get(&key)?;
-                        match site {
-                            eostudio_core::index::MapSite::Spawn { index } => {
-                                map.npcs.get(index).map(|spawn| (spawn.x, spawn.y))
-                            }
-                            eostudio_core::index::MapSite::Warp { x, y } => Some((x, y)),
-                            eostudio_core::index::MapSite::Chest { index } => {
-                                map.items.get(index).map(|item| (item.x, item.y))
-                            }
-                        }
+                        let map = open.project.map_documents.get(&key)?;
+                        let schema = open.project.map_schema()?;
+                        eostudio_core::map_model::entity_record_coord(
+                            map,
+                            schema,
+                            &site.layer,
+                            site.index,
+                        )
                     });
                     self.open_map_at(ui, &key, tile);
                 }
@@ -2867,7 +2874,7 @@ impl App {
         let exists = self
             .open
             .as_ref()
-            .is_some_and(|open| open.project.maps.contains_key(key));
+            .is_some_and(|open| open.project.map_documents.contains_key(key));
         if !exists {
             status::set_message(ui, self.status, format!("Map not found: {key}"));
             return;
@@ -2883,7 +2890,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(key) else {
+                let Some(map) = open.project.map_documents.get(key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -2914,7 +2921,7 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        if !open.project.maps.contains_key(key) {
+        if !open.project.map_documents.contains_key(key) {
             status::set_message(ui, self.status, format!("Map not found: {key}"));
             return;
         }
@@ -2955,7 +2962,7 @@ impl App {
             let Some(open) = self.open.as_ref() else {
                 return;
             };
-            let Some(map) = open.project.maps.get(from_key) else {
+            let Some(map) = open.project.map_documents.get(from_key) else {
                 return;
             };
             map_doc::activation_entries(&open.project, map, tile)
@@ -3059,7 +3066,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3077,7 +3084,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3095,7 +3102,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3114,7 +3121,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3126,14 +3133,14 @@ impl App {
                 map_doc::handle_frame(ui, state, map, &open.project, source, since);
                 None
             }
-            MapMsg::ToggleLayer { group, visible, .. } => {
+            MapMsg::ToggleLayer { layer, visible, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
                 };
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3142,7 +3149,7 @@ impl App {
                 let Some(state) = document.map.as_mut() else {
                     return;
                 };
-                map_doc::set_layer_group(ui, state, map, &open.project, source, group, visible);
+                map_doc::set_layer_visible(ui, state, map, &open.project, source, layer, visible);
                 None
             }
             MapMsg::ToggleOverlays { visible, .. } => {
@@ -3152,7 +3159,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3171,7 +3178,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3190,7 +3197,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3209,7 +3216,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3228,7 +3235,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3247,7 +3254,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3266,7 +3273,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3285,7 +3292,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3304,7 +3311,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3323,7 +3330,7 @@ impl App {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
                 };
-                let Some(map) = open.project.maps.get(&map_key) else {
+                let Some(map) = open.project.map_documents.get(&map_key) else {
                     return;
                 };
                 let Some(document) = self.documents.get_mut(index) else {
@@ -3451,7 +3458,7 @@ impl App {
                 let Some(state) = document.map.as_mut() else {
                     continue;
                 };
-                let Some(map) = open.project.maps.get(key) else {
+                let Some(map) = open.project.map_documents.get(key) else {
                     continue;
                 };
                 map_doc::apply_view_state(ui, state, map, &open.project, source, &view);

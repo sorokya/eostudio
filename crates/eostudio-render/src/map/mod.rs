@@ -3,21 +3,28 @@
 //! Builds an ordered [`Scene`] in the 0.3.29K client's exact draw order
 //! (`docs/rendering/map.md` §4; `../eo-verity/client/game-0.3.29k/TMainForm.cpp:1500-2389`):
 //! clear colour, ground pass (including the fill tile and animated ground),
-//! shadow pass alpha 48, the row/diagonal pass with per-cell sub-draws,
-//! overlay2, post-map hooks and optional editor marker sprites.
+//! shadow pass, the row/diagonal pass with per-cell sub-draws, overlay2,
+//! post-map hooks and optional editor marker sprites.
 //!
 //! Coordinates in the scene are client view-space pixels (`map.md` §2.2).
 //! [`tile_to_view`] and [`view_to_tile`] expose the projection and its
-//! diamond-footprint inverse for the editor.
+//! diamond-footprint inverse for the editor. Every layer's library, offsets,
+//! anchor, animation rule and pass come from the project's map schema.
 
 pub mod projection;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use eostudio_core::map::{ProjectMap, tile_spec_name};
+use eostudio_core::map_model::{
+    MapDocument, entity_coord, entity_first_ref, entity_layer_by_role, entity_layer_records,
+    enum_value_i32, layer_fill_tile, map_height, map_width, spec_attr_int, spec_attr_str,
+    spec_grid, spec_i32_at, spec_variant,
+};
+use eostudio_core::record::{Record, RefValue};
+use eostudio_core::schema::{Anchor, AnimationRule, DrawPass, GraphicLayerDef, Schema};
 
 use crate::clock::Clock;
 use crate::types::{BitmapRef, BitmapSource, Blend, IRect, Line, Scene, Sprite};
@@ -26,27 +33,6 @@ pub use projection::{
     TILE_HEIGHT, TILE_WIDTH, VIEW_ORIGIN_X, VIEW_ORIGIN_Y, default_view_center, map_view_origin,
     tile_diamond_contains, tile_to_view, view_scroll_offset, view_to_tile,
 };
-
-/// Graphics library numbers for map layers (`Fileprotection.h:21-53`;
-/// `docs/rendering/map.md` §1.1).
-pub const GFX_MAP_TILES: u16 = 3;
-pub const GFX_MAP_OBJECTS: u16 = 4;
-pub const GFX_MAP_MASKS: u16 = 5;
-pub const GFX_MAP_WALLS: u16 = 6;
-pub const GFX_MAP_TOPS: u16 = 7;
-pub const GFX_SHADOWS: u16 = 22;
-
-/// Indices into [`MapRenderOptions::layers`], in EMF file order
-/// (`crates/eostudio-core/src/map.rs:21-31`; `Mapprotection.h:54-63`).
-pub const LAYER_GROUND: usize = 0;
-pub const LAYER_OBJECTS: usize = 1;
-pub const LAYER_OVERLAY: usize = 2;
-pub const LAYER_DOWN_WALL: usize = 3;
-pub const LAYER_RIGHT_WALL: usize = 4;
-pub const LAYER_ROOF: usize = 5;
-pub const LAYER_TOP: usize = 6;
-pub const LAYER_SHADOW: usize = 7;
-pub const LAYER_OVERLAY2: usize = 8;
 
 /// Synthetic [`BitmapRef::gfx`] value used for editor overlay marker sprites.
 /// These are flags for the application: no bitmap with this library number
@@ -72,6 +58,12 @@ pub const STACK_BADGE_BASE: u32 = 1000;
 /// Above this many entries on a tile, a stack gets a count badge.
 pub const STACK_BADGE_THRESHOLD: usize = 1;
 
+/// Row-pass draw order where the client's actor hooks (players, NPCs, map
+/// effects) run between the early row layers (top/objects) and the later ones
+/// (`TMainForm.cpp:1738-2238`). Schema orders place the early layers at 10-20
+/// and the late layers at 30-60.
+const ENTITY_HOOK_ORDER: i64 = 25;
+
 /// Visual style of a tile spec in the editor's Specs layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpecStyle {
@@ -79,56 +71,35 @@ pub struct SpecStyle {
     pub glyph: char,
 }
 
-/// Colour and glyph for a stored tile spec value (`crates/eostudio-core/src/map.rs`
-/// `TILE_SPECS`, `docs/rendering/map.md` §7.3).
-pub fn spec_style(value: i32) -> SpecStyle {
-    let style = |color: [u8; 3], glyph: char| SpecStyle { color, glyph };
-    match value {
-        0 => style([96, 116, 156], '#'),
-        1 => style([222, 146, 48], 'V'),
-        2 => style([222, 146, 48], 'L'),
-        3 => style([222, 146, 48], 'R'),
-        4 => style([222, 146, 48], 'U'),
-        5 => style([222, 146, 48], 'D'),
-        6 => style([222, 146, 48], 'Z'),
-        7 => style([222, 146, 48], 'X'),
-        8 => style([196, 86, 60], 'D'),
-        9 => style([214, 170, 60], 'T'),
-        10..=15 => style([140, 140, 140], '?'),
-        16 => style([176, 118, 216], 'B'),
-        17 => style([80, 190, 150], 'N'),
-        18 => style([156, 156, 156], 'E'),
-        19 => style([120, 120, 72], 'F'),
-        20 => style([176, 138, 88], '1'),
-        21 => style([176, 138, 88], '2'),
-        22 => style([176, 138, 88], '3'),
-        23 => style([176, 138, 88], '4'),
-        24 => style([176, 138, 88], '5'),
-        25 => style([176, 138, 88], '6'),
-        26 => style([176, 138, 88], '7'),
-        27 => style([176, 138, 88], '8'),
-        28 => style([224, 86, 154], 'J'),
-        29 => style([74, 192, 214], '^'),
-        30 => style([56, 124, 222], '~'),
-        31 => style([130, 130, 130], '?'),
-        32 => style([214, 68, 86], 'A'),
-        33 => style([146, 214, 78], 'S'),
-        34 => style([236, 78, 78], '!'),
-        35 => style([204, 56, 56], 'X'),
-        36 => style([154, 48, 48], 'x'),
-        _ => style([170, 170, 170], '?'),
+fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
     }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some([r, g, b])
 }
 
-/// Display name of a tile spec for tooltips and the legend; spec 8 is the
-/// client's `MapTileSpec_Door` (`Mapobject.h:14`; `map.md` §7.1) although the
-/// protocol XML calls it `reserved8`.
-pub fn spec_name(value: i32) -> String {
-    if value == 8 {
-        return "door".to_owned();
-    }
-    tile_spec_name(value)
+/// Colour and glyph for a stored tile spec value, read from the spec enum's
+/// `color` and `glyph` attributes in the map schema.
+pub fn spec_style(schema: &Schema, value: i32) -> SpecStyle {
+    let color = spec_attr_str(schema, value, "color")
+        .and_then(parse_hex_color)
+        .unwrap_or([170, 170, 170]);
+    let glyph = spec_attr_str(schema, value, "glyph")
+        .and_then(|text| text.chars().next())
+        .unwrap_or('?');
+    SpecStyle { color, glyph }
+}
+
+/// Display name of a tile spec for tooltips and the legend, from the enum
+/// value's `label` attribute or its variant name.
+pub fn spec_name(schema: &Schema, value: i32) -> String {
+    spec_attr_str(schema, value, "label")
         .map(str::to_owned)
+        .or_else(|| spec_variant(schema, value).map(str::to_owned))
         .unwrap_or_else(|| format!("spec {value}"))
 }
 
@@ -146,10 +117,7 @@ pub fn stack_badge_ref(count: usize) -> BitmapRef {
 }
 
 /// Eight leaf positions around one tile in view-space pixels, clockwise from
-/// the top. They are the eight neighbouring tile centres widened just enough
-/// that a standing NPC's feet clear the centre tile, its marker and the other
-/// leaves. A single entry stays on the tile anchor; two or more leaves use an
-/// evenly spaced subset of these slots, and further entries use outer rings.
+/// the top.
 const LEAF_RING_OFFSETS: [(i32, i32); 8] = [
     (0, -72),
     (48, -36),
@@ -162,9 +130,7 @@ const LEAF_RING_OFFSETS: [(i32, i32); 8] = [
 ];
 
 /// Deterministic non-overlapping leaf offset for entry `index` of `count`
-/// stacked entries on one tile. One entry stays on the tile anchor; two or
-/// more leaf evenly around it, never on the centre tile. Up to eight leaves
-/// use the neighbouring ring, then a second ring further out.
+/// stacked entries on one tile.
 pub fn stack_offset(index: usize, count: usize) -> (i32, i32) {
     if count <= 1 || index >= count {
         return (0, 0);
@@ -173,8 +139,6 @@ pub fn stack_offset(index: usize, count: usize) -> (i32, i32) {
     let first = ring * 8;
     let ring_count = (count - first).min(8);
     let local = index - first;
-    // Spread a partial ring evenly over the eight slots; rounding to the
-    // nearest slot keeps opposite sides balanced for even counts.
     let slot = ((local * 8 + ring_count / 2) / ring_count).min(7);
     let (x, y) = LEAF_RING_OFFSETS[slot];
     let scale = 1 + ring as i32;
@@ -188,21 +152,32 @@ pub fn stack_offsets(count: usize) -> Vec<(i32, i32)> {
 
 /// Cursor frame chosen by the client for `tile` (`TMainForm.cpp:1636-1649`):
 /// frame 2 when a ground item is present, else frame 1 when the tile has a
-/// tile spec or an NPC, else frame 0.
-pub fn cursor_frame(map: &ProjectMap, tile: (i32, i32)) -> u8 {
-    let (x, y) = tile;
-    if map.items.iter().any(|item| item.x == x && item.y == y) {
+/// cursor-marked tile spec or an NPC spawn, else frame 0.
+pub fn cursor_frame(map: &MapDocument, schema: &Schema, tile: (i32, i32)) -> u8 {
+    let has_item = !entity_records_at(map, schema, "item_spawn", tile).is_empty();
+    if has_item {
         return 2;
     }
-    let has_spec = map.tile_spec_rows.iter().any(|row| {
-        row.y == y
-            && row.tiles.iter().any(|entry| {
-                entry.x == x
-                    && ((1..=16).contains(&entry.tile_spec) || (20..=28).contains(&entry.tile_spec))
-            })
-    });
-    let has_npc = map.npcs.iter().any(|spawn| spawn.x == x && spawn.y == y);
+    let has_spec = spec_i32_at(map, schema, tile.0, tile.1)
+        .and_then(|value| spec_attr_int(schema, value, "cursor"))
+        .is_some_and(|value| value != 0);
+    let has_npc = !entity_records_at(map, schema, "npc_spawn", tile).is_empty();
     if has_spec || has_npc { 1 } else { 0 }
+}
+
+fn entity_records_at<'a>(
+    map: &'a MapDocument,
+    schema: &Schema,
+    role: &str,
+    tile: (i32, i32),
+) -> Vec<&'a Record> {
+    let Some(layer) = entity_layer_by_role(schema, role) else {
+        return Vec::new();
+    };
+    entity_layer_records(map, &layer.key)
+        .iter()
+        .filter(|record| entity_coord(&layer.fields, record) == Some(tile))
+        .collect()
 }
 
 /// Kinds of optional editor overlay markers, drawn after all client layers
@@ -211,7 +186,7 @@ pub fn cursor_frame(map: &ProjectMap, tile: (i32, i32)) -> u8 {
 pub enum EditorOverlayKind {
     Warp,
     Sign,
-    Chest,
+    Item,
     Spawn,
 }
 
@@ -221,14 +196,12 @@ impl EditorOverlayKind {
         match self {
             Self::Warp => 1,
             Self::Sign => 2,
-            Self::Chest => 3,
+            Self::Item => 3,
             Self::Spawn => 4,
         }
     }
 
-    /// The synthetic [`BitmapRef`] placed in the scene for this marker. An
-    /// application can recognise `gfx == EDITOR_MARKER_GFX` and draw its own
-    /// marker; the sprite's `dst` is the tile origin (`map.md` §2.2).
+    /// The synthetic [`BitmapRef`] placed in the scene for this marker.
     pub const fn marker_ref(self) -> BitmapRef {
         BitmapRef::new(EDITOR_MARKER_GFX, self.marker_id())
     }
@@ -237,48 +210,24 @@ impl EditorOverlayKind {
 /// Options for [`map_scene`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapRenderOptions {
-    /// Per-layer visibility, indexed by the `LAYER_*` constants / EMF layer
-    /// order (`ground, objects, overlay, down_wall, right_wall, roof, top,
-    /// shadow, overlay2`).
-    pub layers: [bool; 9],
-    /// Draw optional editor overlay marker sprites for warps, signs, chests
-    /// and NPC spawns after all client layers. Each marker is a synthetic
-    /// [`Sprite`] whose `src` is a [`EditorOverlayKind::marker_ref`] and whose
-    /// `dst` is the tile origin.
+    /// Per-layer visibility, indexed by the schema's `graphic_layers` order.
+    /// A missing entry defaults to visible.
+    pub layers: Vec<bool>,
     pub show_editor_overlays: bool,
-    /// Animate ground tiles and walls using `clock` (`map.md` §6). When
-    /// `false`, tile and wall sheets are frozen on frame 0 (still cropped to
-    /// the first quarter frame when the sheet is wider than the client's
-    /// animation-split threshold).
     pub animate: bool,
-    /// View centre tile `(cx, cy)` for `map.md` §2.2's idle scroll offsets.
-    /// `None` means [`default_view_center`] (the midpoint of the map's
-    /// inclusive `0..=width` × `0..=height` grid).
     pub center: Option<(i32, i32)>,
-    /// Client `map->trap_reveal_timer` (`Mapprotection.cpp:54-59`,
-    /// `TMainForm.cpp:1714-1715`). A trap object (stored tile spec 34) is
-    /// hidden while this is below 1.
     pub trap_reveal_timer: i32,
-    /// Draw the editor "Specs" layer: translucent coloured diamonds with a
-    /// glyph for every tile spec in the visible area.
     pub show_specs: bool,
-    /// Draw the iso grid overlay: thin diamond lines along tile edges after
-    /// every map layer.
     pub show_iso_grid: bool,
-    /// Hovered tile the client's `gfx002` resource 124 tile cursor is drawn on.
     pub cursor_tile: Option<(i32, i32)>,
-    /// Whether NPC spawns are visible; stacked spawns leaf around one marker
-    /// only when their layer is on.
     pub show_npcs: bool,
-    /// Whether ground item spawns are visible; stacked items leaf around one
-    /// marker only when their layer is on.
     pub show_items: bool,
 }
 
 impl Default for MapRenderOptions {
     fn default() -> Self {
         Self {
-            layers: [true; 9],
+            layers: Vec::new(),
             show_editor_overlays: false,
             animate: true,
             center: None,
@@ -293,45 +242,45 @@ impl Default for MapRenderOptions {
 }
 
 impl MapRenderOptions {
-    /// Builder helper: hide or show one layer (`LAYER_*` index).
+    /// Whether graphic layer `index` is visible (missing entries are visible).
+    pub fn layer_visible(&self, index: usize) -> bool {
+        self.layers.get(index).copied().unwrap_or(true)
+    }
+
+    /// Builder helper: hide or show one graphic layer by schema order.
     pub fn with_layer(mut self, layer: usize, visible: bool) -> Self {
-        if let Some(slot) = self.layers.get_mut(layer) {
-            *slot = visible;
+        if self.layers.len() <= layer {
+            self.layers.resize(layer + 1, true);
         }
+        self.layers[layer] = visible;
         self
     }
 
-    /// Builder helper: set the view centre tile.
     pub fn with_center(mut self, x: i32, y: i32) -> Self {
         self.center = Some((x, y));
         self
     }
 
-    /// Builder helper: toggle tile/wall animation.
     pub fn with_animation(mut self, animate: bool) -> Self {
         self.animate = animate;
         self
     }
 
-    /// Builder helper: toggle editor overlay marker sprites.
     pub fn with_editor_overlays(mut self, show: bool) -> Self {
         self.show_editor_overlays = show;
         self
     }
 
-    /// Builder helper: toggle the Specs layer.
     pub fn with_specs(mut self, show: bool) -> Self {
         self.show_specs = show;
         self
     }
 
-    /// Builder helper: toggle the iso grid overlay.
     pub fn with_iso_grid(mut self, show: bool) -> Self {
         self.show_iso_grid = show;
         self
     }
 
-    /// Builder helper: set the hovered cursor tile.
     pub fn with_cursor(mut self, tile: Option<(i32, i32)>) -> Self {
         self.cursor_tile = tile;
         self
@@ -340,61 +289,14 @@ impl MapRenderOptions {
 
 /// Insertion hooks for the entities the client draws inside the row pass
 /// (`docs/rendering/map.md` §4.2).
-///
-/// Every hook receives the tile coordinate `tile = (x, y)` and the tile's
-/// view-space **origin** `anchor = (screen_x, screen_y)` from `map.md` §2.2
-/// (also the ground tile top-left). `scene` is appended to immediately, so
-/// sprites pushed by a hook appear at the exact point in the client's painter
-/// order:
-///
-/// 1. [`Self::ground_items`] — after path marker/grid cursor and before
-///    layer 6 `top` (`TMainForm.cpp:1650-1698`). Ground item anchor is
-///    `anchor + (32 - width/2, 16 - height/2)` (`map.md` §3.10,
-///    `TMainForm.cpp:1683-1684`).
-/// 2. Layer 6 `top` and layer 1 `objects` are appended by the map builder.
-/// 3. [`Self::players`] — after objects and before NPCs
-///    (`TMainForm.cpp:1738-1990`). The player base anchor is
-///    `anchor + (32, -32)` (`map.md` §3.10; `+310/+102` vs `+278/+134` in
-///    `Gfx_global_sprites.cpp:464-465`).
-/// 4. [`Self::npcs`] — after players and before map effects
-///    (`TMainForm.cpp:1991-2193`). The NPC anchor is `anchor + (31, 40)`
-///    (`map.md` §3.10; `+309/+174` in `TMainForm.cpp:2084-2085`).
-/// 5. [`Self::map_effects`] — after NPCs and before layer 2 `overlay`
-///    (`TMainForm.cpp:2194-2238`). The map-effect centre anchor is
-///    `anchor + (31, -14)` and the destination is that minus half the effect
-///    bitmap size (`map.md` §3.10; `TMainForm.cpp:2209-2214`).
-///
-/// Layers 2 `overlay`, 3 `down_wall`, 4 `right_wall` and 5 `roof` are then
-/// appended for the same cell, so they overdraw hook sprites at that tile;
-/// layers drawn in later row-pass cells also overdraw them, while hook sprites
-/// overdraw earlier tiles and the ground/shadow passes. After the whole row
-/// pass and the layer 8 `overlay2` pass, [`Self::post_map`] is called where
-/// the client draws post-map passes (the own-player alpha-100 second draw and
-/// screen tints; `map.md` §4.3, §5.5).
 pub trait MapHooks {
-    /// Ground items at `tile` (`TMainForm.cpp:1650-1698`; `map.md` §4.2 item 3).
     fn ground_items(&mut self, _tile: (i32, i32), _anchor: (i32, i32), _scene: &mut Scene) {}
-
-    /// Players at `tile` (`TMainForm.cpp:1738-1990`; `map.md` §4.2 item 6).
     fn players(&mut self, _tile: (i32, i32), _anchor: (i32, i32), _scene: &mut Scene) {}
-
-    /// NPCs at `tile` (`TMainForm.cpp:1991-2193`; `map.md` §4.2 item 7).
     fn npcs(&mut self, _tile: (i32, i32), _anchor: (i32, i32), _scene: &mut Scene) {}
-
-    /// Map effects at `tile` (`TMainForm.cpp:2194-2238`; `map.md` §4.2 item 8).
     fn map_effects(&mut self, _tile: (i32, i32), _anchor: (i32, i32), _scene: &mut Scene) {}
-
-    /// Whether a visible player is on `tile`, used to decide whether a
-    /// hidden-spikes object (stored tile spec 36) is revealed
-    /// (`TMainForm.cpp:1712-1717`). The default is `false`, matching a static
-    /// map with no players, so hidden spikes stay hidden.
     fn has_player_at(&self, _tile: (i32, i32)) -> bool {
         false
     }
-
-    /// Called after the layer 8 `overlay2` pass, immediately before optional
-    /// editor marker sprites. This is where the client's post-map passes
-    /// (own-player second draw, tints, labels) belong (`map.md` §4.3).
     fn post_map(&mut self, _scene: &mut Scene) {}
 }
 
@@ -445,77 +347,110 @@ impl Extents {
         self.min_y = self.min_y.min(min_y);
         self.max_y = self.max_y.max(max_y);
     }
+
+    fn shift(&self, dx: i32, dy: i32) -> Self {
+        Self {
+            min_x: self.min_x + dx,
+            max_x: self.max_x + dx,
+            min_y: self.min_y + dy,
+            max_y: self.max_y + dy,
+        }
+    }
 }
 
 fn dim(u32_value: u32) -> i32 {
     i32::try_from(u32_value).unwrap_or(i32::MAX)
 }
 
-fn layer_gfx(layer: usize) -> Option<u16> {
-    match layer {
-        LAYER_GROUND | LAYER_TOP => Some(GFX_MAP_TILES),
-        LAYER_OBJECTS => Some(GFX_MAP_OBJECTS),
-        LAYER_OVERLAY | LAYER_OVERLAY2 => Some(GFX_MAP_MASKS),
-        LAYER_DOWN_WALL | LAYER_RIGHT_WALL => Some(GFX_MAP_WALLS),
-        LAYER_ROOF => Some(GFX_MAP_TOPS),
-        LAYER_SHADOW => Some(GFX_SHADOWS),
-        _ => None,
-    }
+fn layer_gfx_number(layer: &GraphicLayerDef) -> Option<u16> {
+    let digits = layer.gfx.strip_prefix("gfx")?;
+    digits.parse().ok()
 }
 
-/// Resource id from a stored EMF graphic value: `g + 100` for every layer
-/// (`Gfx_maptiles.cpp:66`, `Gfx_mapobjects.cpp:66`, `Gfx_mapmasks.cpp:66`,
-/// `Gfx_mapwalls.cpp:66`, `Gfx_maptops.cpp:66`, `Gfx_mapblends.cpp:66`;
-/// `docs/rendering/map.md` §1.1). Stored value `0` and negatives are empty.
-fn graphic_ref(layer: usize, graphic: i32) -> Option<BitmapRef> {
+/// Resource id from a stored EMF graphic value using the layer's schema
+/// library and `resource_offset` (`docs/rendering/map.md` §1.1).
+fn graphic_ref(layer: &GraphicLayerDef, graphic: i32) -> Option<BitmapRef> {
     if graphic < 1 {
         return None;
     }
-    let gfx = layer_gfx(layer)?;
-    let id = graphic.checked_add(100)?;
+    let gfx = layer_gfx_number(layer)?;
+    let id = graphic.checked_add(layer.resource_offset)?;
     let id = u32::try_from(id).ok()?;
     Some(BitmapRef::new(gfx, id))
 }
 
-/// Per-sprite offset box relative to a tile origin, for one layer.
-///
-/// Layer 4's box is relative to the stored tile's own origin (`screen_x + 32`
-/// and `screen_y + 31 - height`): the client draws `walls_next_row[x][y]`
-/// while visiting cell `(x, y - 1)` at the same position
-/// (`docs/rendering/map.md` §3.5; `TMainForm.cpp:2283-2288`).
-fn layer_extents(layer: usize, width: i32, height: i32) -> Extents {
-    match layer {
-        LAYER_GROUND => Extents::new(0, width, 0, height),
-        LAYER_OBJECTS | LAYER_OVERLAY | LAYER_OVERLAY2 => {
-            let x = 30 - width / 2;
-            let y = 30 - height;
-            Extents::new(x, x + width, y, y + height)
-        }
-        LAYER_DOWN_WALL => Extents::new(0, width, 31 - height, 31),
-        LAYER_RIGHT_WALL => Extents::new(32, 32 + width, 31 - height, 31),
-        LAYER_ROOF => Extents::new(0, width, -64, height - 64),
-        LAYER_TOP => Extents::new(0, width, -32, height - 32),
-        LAYER_SHADOW => Extents::new(-24, width - 24, -12, height - 12),
-        _ => Extents::new(0, width, 0, height),
+/// Destination top-left pixel of a layer sprite for a tile origin.
+fn layer_dst(layer: &GraphicLayerDef, origin: (i32, i32), width: i32, height: i32) -> (i32, i32) {
+    match layer.anchor {
+        Anchor::TopLeft => (origin.0 + layer.offset_x, origin.1 + layer.offset_y),
+        Anchor::BottomCenter => (
+            origin.0 + layer.offset_x - width / 2,
+            origin.1 + layer.offset_y - height,
+        ),
+        Anchor::BottomLeft => (
+            origin.0 + layer.offset_x,
+            origin.1 + layer.offset_y - height,
+        ),
     }
 }
 
-fn map_extents(map: &ProjectMap, sizes: &mut SizeCache) -> Extents {
-    let width = map.header.width;
-    let height = map.header.height;
-    let mut extents = Extents::new(0, TILE_WIDTH, 0, TILE_HEIGHT);
-    let fill = map.header.fill_tile;
-    if fill >= 1
-        && width >= 0
-        && height >= 0
-        && let Some(reference) = graphic_ref(LAYER_GROUND, fill)
-        && let Some((w, h)) = sizes.size(reference)
-    {
-        let box_ = layer_extents(LAYER_GROUND, dim(w), dim(h));
-        extents.add(box_.min_x, box_.max_x, box_.min_y, box_.max_y);
+/// Bounding box of a layer sprite relative to the tile origin it is drawn at.
+fn layer_extents(layer: &GraphicLayerDef, width: i32, height: i32) -> Extents {
+    match layer.anchor {
+        Anchor::TopLeft => Extents::new(
+            layer.offset_x,
+            layer.offset_x + width,
+            layer.offset_y,
+            layer.offset_y + height,
+        ),
+        Anchor::BottomCenter => {
+            let x = layer.offset_x - width / 2;
+            Extents::new(x, x + width, layer.offset_y - height, layer.offset_y)
+        }
+        Anchor::BottomLeft => Extents::new(
+            layer.offset_x,
+            layer.offset_x + width,
+            layer.offset_y - height,
+            layer.offset_y,
+        ),
     }
-    for (layer, graphics) in map.graphic_layers.iter().enumerate() {
-        for row in &graphics.rows {
+}
+
+/// Bounding box relative to the stored tile origin, accounting for layers
+/// drawn while visiting a neighbouring cell (`cell_offset_y`).
+fn layer_extents_stored(layer: &GraphicLayerDef, width: i32, height: i32) -> Extents {
+    let box_ = layer_extents(layer, width, height);
+    if layer.cell_offset_y == 0 {
+        box_
+    } else {
+        // Stored tile (x, y) is drawn while visiting cell (x, y - dy).
+        box_.shift(32 * layer.cell_offset_y, -16 * layer.cell_offset_y)
+    }
+}
+
+fn map_extents(map: &MapDocument, schema: &Schema, sizes: &mut SizeCache) -> Extents {
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
+    let mut extents = Extents::new(0, TILE_WIDTH, 0, TILE_HEIGHT);
+    let Some(map_schema) = &schema.map else {
+        return extents;
+    };
+    for (index, def) in map_schema.graphic_layers.iter().enumerate() {
+        let fill = layer_fill_tile(map, def);
+        if fill >= 1
+            && width >= 0
+            && height >= 0
+            && let Some(reference) = graphic_ref(def, fill)
+            && let Some((w, h)) = sizes.size(reference)
+        {
+            let box_ = layer_extents(def, dim(w), dim(h));
+            extents.add(box_.min_x, box_.max_x, box_.min_y, box_.max_y);
+        }
+        let Some(layer) = map.graphic_layers.get(&def.key) else {
+            continue;
+        };
+        let _ = index;
+        for row in &layer.rows {
             if row.y < 0 || row.y > height {
                 continue;
             }
@@ -523,13 +458,13 @@ fn map_extents(map: &ProjectMap, sizes: &mut SizeCache) -> Extents {
                 if tile.x < 0 || tile.x > width {
                     continue;
                 }
-                let Some(reference) = graphic_ref(layer, tile.graphic) else {
+                let Some(reference) = graphic_ref(def, tile.graphic) else {
                     continue;
                 };
                 let Some((w, h)) = sizes.size(reference) else {
                     continue;
                 };
-                let box_ = layer_extents(layer, dim(w), dim(h));
+                let box_ = layer_extents_stored(def, dim(w), dim(h));
                 extents.add(box_.min_x, box_.max_x, box_.min_y, box_.max_y);
             }
         }
@@ -542,20 +477,33 @@ struct VisibleGrid {
     y0: i32,
     width: i32,
     height: i32,
-    layers: [Vec<i32>; 9],
+    layer_count: usize,
+    layers: Vec<Vec<i32>>,
     specs: Vec<i32>,
 }
 
 impl VisibleGrid {
-    fn build(map: &ProjectMap, x0: i32, x1: i32, y0: i32, y1: i32) -> Self {
+    fn build(map: &MapDocument, schema: &Schema, x0: i32, x1: i32, y0: i32, y1: i32) -> Self {
         let width = (i64::from(x1) - i64::from(x0) + 1).clamp(0, i64::from(i32::MAX)) as i32;
         let height = (i64::from(y1) - i64::from(y0) + 1).clamp(0, i64::from(i32::MAX)) as i32;
         let len = width as usize * height as usize;
-        let mut layers: [Vec<i32>; 9] = std::array::from_fn(|_| vec![0; len]);
-        layers[LAYER_GROUND].fill(map.header.fill_tile);
-        for (layer_index, layer) in map.graphic_layers.iter().enumerate() {
+        let definitions: &[GraphicLayerDef] = schema
+            .map
+            .as_ref()
+            .map(|map| map.graphic_layers.as_slice())
+            .unwrap_or(&[]);
+        let layer_count = definitions.len();
+        let mut layers: Vec<Vec<i32>> = (0..layer_count).map(|_| vec![0; len]).collect();
+        for (index, def) in definitions.iter().enumerate() {
+            let fill = layer_fill_tile(map, def);
+            if fill != 0 {
+                layers[index].fill(fill);
+            }
+            let Some(layer) = map.graphic_layers.get(&def.key) else {
+                continue;
+            };
             if width == 0 || height == 0 {
-                break;
+                continue;
             }
             for row in &layer.rows {
                 if row.y < y0 || row.y > y1 {
@@ -567,13 +515,16 @@ impl VisibleGrid {
                         continue;
                     }
                     let gx = (tile.x - x0) as usize;
-                    layers[layer_index][gy * width as usize + gx] = tile.graphic;
+                    layers[index][gy * width as usize + gx] = tile.graphic;
                 }
             }
         }
         let mut specs = vec![-1; len];
-        if width > 0 && height > 0 {
-            for row in &map.tile_spec_rows {
+        if width > 0
+            && height > 0
+            && let Some((grid_def, grid)) = spec_grid(map, schema)
+        {
+            for row in &grid.rows {
                 if row.y < y0 || row.y > y1 {
                     continue;
                 }
@@ -583,7 +534,8 @@ impl VisibleGrid {
                         continue;
                     }
                     let gx = (tile.x - x0) as usize;
-                    specs[gy * width as usize + gx] = tile.tile_spec;
+                    specs[gy * width as usize + gx] =
+                        enum_value_i32(schema, &grid_def.enum_name, &tile.value);
                 }
             }
         }
@@ -592,6 +544,7 @@ impl VisibleGrid {
             y0,
             width,
             height,
+            layer_count,
             layers,
             specs,
         }
@@ -600,7 +553,7 @@ impl VisibleGrid {
     fn layer(&self, layer: usize, x: i32, y: i32) -> i32 {
         let gx = x - self.x0;
         let gy = y - self.y0;
-        if gx < 0 || gy < 0 || gx >= self.width || gy >= self.height {
+        if gx < 0 || gy < 0 || gx >= self.width || gy >= self.height || layer >= self.layer_count {
             return 0;
         }
         self.layers[layer][gy as usize * self.width as usize + gx as usize]
@@ -647,8 +600,6 @@ fn div_ceil(value: i64, divisor: i64) -> i64 {
     -((-value).div_euclid(divisor))
 }
 
-/// Tile-coordinate bounds whose origin can lie in the view expanded by
-/// `extents`, using the inverse of `map.md` §2.2.
 fn candidate_tile_bounds(
     view: IRect,
     origin: (i32, i32),
@@ -658,16 +609,12 @@ fn candidate_tile_bounds(
     let view_top = i64::from(view.y);
     let view_right = view_left + i64::from(view.width);
     let view_bottom = view_top + i64::from(view.height);
-    // A sprite at tile origin u covers [u + min_x, u + max_x); overlap with
-    // [view_left, view_right) requires u + max_x > view_left and
-    // u + min_x < view_right.
     let u_min = view_left - i64::from(extents.max_x) + 1;
     let u_max = view_right - i64::from(extents.min_x) - 1;
     let v_min = view_top - i64::from(extents.max_y) + 1;
     let v_max = view_bottom - i64::from(extents.min_y) - 1;
     let ox = i64::from(origin.0);
     let oy = i64::from(origin.1);
-    // x = (u - ox)/64 + (v - oy)/32, y = (v - oy)/32 - (u - ox)/64.
     let x_min_num = (u_min - ox) + 2 * (v_min - oy);
     let x_max_num = (u_max - ox) + 2 * (v_max - oy);
     let y_min_num = 2 * (v_min - oy) - (u_max - ox);
@@ -679,16 +626,21 @@ fn candidate_tile_bounds(
     (x_min as i32, x_max as i32, y_min as i32, y_max as i32)
 }
 
-fn tile_src_rect(width: u32, height: u32, threshold: u32, frame: u8) -> Option<IRect> {
-    // `GetFrameRect`: split a sheet wider than the threshold into 4 equal
-    // quarter-width frames; the trailing remainder columns are never used.
-    // `Gfx_tile.cpp:33-53`, `Gfx_wall.cpp:33-53`; `map.md` §6.1.
-    if width > threshold {
-        let frame_width = (width / 4) as i32;
+fn tile_src_rect(layer: &GraphicLayerDef, width: u32, height: u32, frame: u8) -> Option<IRect> {
+    if layer.animation == AnimationRule::None {
+        return None;
+    }
+    // `GetFrameRect`: split a sheet wider than the threshold into
+    // `animation_frames` equal column frames (`Gfx_tile.cpp:33-53`,
+    // `Gfx_wall.cpp:33-53`; `map.md` §6.1).
+    if width > layer.animation_threshold {
+        let frames = u32::from(layer.animation_frames.max(1));
+        let frame_width = (width / frames) as i32;
         let frame_height = dim(height);
         if frame_width > 0 && frame_height > 0 {
+            let frame = u32::from(frame % layer.animation_frames.max(1));
             return Some(IRect::new(
-                frame_width * i32::from(frame % 4),
+                frame_width * frame as i32,
                 0,
                 frame_width,
                 frame_height,
@@ -703,7 +655,7 @@ fn push_layer_sprite(
     scene: &mut Scene,
     view: IRect,
     sizes: &mut SizeCache,
-    layer: usize,
+    layer: &GraphicLayerDef,
     graphic: i32,
     dst: (i32, i32),
     src_rect: Option<IRect>,
@@ -731,7 +683,8 @@ fn push_layer_sprite(
     });
 }
 
-fn object_hidden(
+fn spec_hidden_tile(
+    schema: &Schema,
     grid: &VisibleGrid,
     options: &MapRenderOptions,
     hooks: &dyn MapHooks,
@@ -740,42 +693,34 @@ fn object_hidden(
     let Some(spec) = grid.spec(tile.0, tile.1) else {
         return false;
     };
-    // The client's loader clears `objects[x][y]` while reading spec rows
-    // (`Mapprotection.cpp:248-267`), but the nine graphic layers are read
-    // *after* the spec rows (`Mapprotection.cpp:307-436`), so a nonzero object
-    // layer is loaded again and drawn. Chests and banks therefore render
-    // through the normal object layer (`gfx004`, stored graphic + 100 at
-    // `TMainForm.cpp:1709-1736`); see `map.md` §7.2 / open question 4.
-    //
-    // Only the runtime viewport hiding for traps and hidden spikes applies:
-    // stored spec 34 is internal TileSpec_Trap (33) and 36 is internal
-    // TileSpec_HiddenSpikes (35) (`Mapobject.h:57-58`; `map.md` §7.3).
-    (spec == 34 && options.trap_reveal_timer < 1) || (spec == 36 && !hooks.has_player_at(tile))
+    let trap = spec_attr_int(schema, spec, "trap").is_some_and(|value| value != 0);
+    let hidden = spec_attr_int(schema, spec, "hidden").is_some_and(|value| value != 0);
+    (trap && options.trap_reveal_timer < 1) || (hidden && !hooks.has_player_at(tile))
+}
+
+fn layer_blend(layer: &GraphicLayerDef) -> Blend {
+    if layer.blend_alpha == 0 {
+        Blend::Keyed
+    } else {
+        Blend::Alpha(layer.blend_alpha)
+    }
+}
+
+fn frame_for_layer(layer: &GraphicLayerDef, animate: bool, clock: &Clock, bitmap_w: u32) -> u8 {
+    if !animate || layer.animation == AnimationRule::None {
+        0
+    } else if bitmap_w >= layer.animation_threshold {
+        clock.map_tile_frame()
+    } else {
+        0
+    }
 }
 
 /// Builds the ordered map scene for `view` (a rectangle in client view-space
-/// pixels; pass the 620×300 game view `IRect::new(0, 0, 620, 300)` for a
-/// client-sized frame, or a larger rect for a whole-map editor render).
-///
-/// Only tiles whose sprites can touch `view` are visited. Candidate bounds
-/// use the real bitmap sizes from `source` for every layer anchor (ground,
-/// shadows, objects/masks, tall walls, roofs and tops) so tall graphics whose
-/// tile origin is off-screen are still found; each sprite's exact view
-/// intersection is checked before it is appended.
-///
-/// The order follows `docs/rendering/map.md` §4.1-4.2:
-/// 1. ground pass (fill tile prefill, explicit zero overwrite, frame crops),
-/// 2. shadow pass (`Blend::Alpha(48)`, `(-24, -12)`),
-/// 3. row pass `n` then `x` with per-cell order: ground items hook, layer 6
-///    `top` (`y - 32`), layer 1 `objects` (`+30 - w/2, +30 - h`), players
-///    hook, NPCs hook, map-effects hook, layer 2 `overlay`, layer 3
-///    `down_wall` (`+31 - h`), layer 4 `right_wall` from cell `y + 1`
-///    (`+31 - h + 16`), layer 5 `roof` (`y - 64`),
-/// 4. layer 8 `overlay2` pass,
-/// 5. [`MapHooks::post_map`],
-/// 6. optional editor overlay markers (`show_editor_overlays`).
+/// pixels).
 pub fn map_scene(
-    map: &ProjectMap,
+    map: &MapDocument,
+    schema: &Schema,
     view: IRect,
     clock: &Clock,
     source: &dyn BitmapSource,
@@ -787,18 +732,20 @@ pub fn map_scene(
         return scene;
     }
 
-    let width = map.header.width;
-    let height = map.header.height;
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
     if width < 0 || height < 0 {
         hooks.post_map(&mut scene);
         return scene;
     }
 
-    let center = options.center.unwrap_or_else(|| default_view_center(map));
+    let center = options
+        .center
+        .unwrap_or_else(|| default_view_center(schema, map));
     let (scroll_x, scroll_y) = view_scroll_offset(center);
     let map_origin = tile_to_view(center, (0, 0));
     let mut sizes = SizeCache::new(source);
-    let extents = map_extents(map, &mut sizes);
+    let extents = map_extents(map, schema, &mut sizes);
     let (candidate_x0, candidate_x1, candidate_y0, candidate_y1) =
         candidate_tile_bounds(view, map_origin, extents);
 
@@ -817,363 +764,252 @@ pub fn map_scene(
     let grid_y0 = candidate_y0.max(0);
     let grid_y1 = candidate_y1.min(height);
     let grid = if grid_y0 <= grid_y1 {
-        VisibleGrid::build(map, x0, x1, grid_y0, grid_y1)
+        VisibleGrid::build(map, schema, x0, x1, grid_y0, grid_y1)
     } else {
-        VisibleGrid::build(map, x0, x1, 0, -1)
+        VisibleGrid::build(map, schema, x0, x1, 0, -1)
     };
 
+    let definitions: &[GraphicLayerDef] = schema
+        .map
+        .as_ref()
+        .map(|map| map.graphic_layers.as_slice())
+        .unwrap_or(&[]);
+    let ordered_layers = |pass: DrawPass| -> Vec<(usize, &GraphicLayerDef)> {
+        let mut list: Vec<(usize, &GraphicLayerDef)> = definitions
+            .iter()
+            .enumerate()
+            .filter(|(_, layer)| layer.pass == pass)
+            .collect();
+        list.sort_by_key(|(index, layer)| (layer.order, *index));
+        list
+    };
     let tile_frame = if options.animate {
         clock.map_tile_frame()
     } else {
         0
     };
-    let wall_frame = if options.animate {
-        clock.map_wall_frame()
-    } else {
-        0
-    };
+    let _ = tile_frame;
 
-    // Pass 1: ground, including the fill tile prefill and explicit zeros
-    // (`Mapprotection.cpp:183-188,308-322`; `TMainForm.cpp:1556-1583`).
-    if options.layers[LAYER_GROUND] {
+    // Pass 1: ground layers.
+    for (index, layer) in ordered_layers(DrawPass::Ground) {
+        if !options.layer_visible(index) {
+            continue;
+        }
         let y0 = candidate_y0.max(0);
         let y1 = candidate_y1.min(height);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let graphic = grid.layer(LAYER_GROUND, x, y);
+                let graphic = grid.layer(index, x, y);
                 if graphic < 1 {
                     continue;
                 }
-                let Some(reference) = graphic_ref(LAYER_GROUND, graphic) else {
+                let Some(reference) = graphic_ref(layer, graphic) else {
                     continue;
                 };
                 let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
                     continue;
                 };
-                let frame = if options.animate && Clock::tile_is_animated(bitmap_w) {
-                    tile_frame
-                } else {
-                    0
-                };
-                let src_rect = tile_src_rect(bitmap_w, bitmap_h, 250, frame);
+                let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
+                let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
+                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
                 push_layer_sprite(
                     &mut scene,
                     view,
                     &mut sizes,
-                    LAYER_GROUND,
+                    layer,
                     graphic,
-                    origin,
+                    dst,
                     src_rect,
-                    Blend::Keyed,
+                    layer_blend(layer),
                 );
             }
         }
     }
 
-    // Pass 2: shadows, alpha 48 at (-24, -12), over ground and under the row
-    // pass (`TMainForm.cpp:1584-1612`; `map.md` §3.8, §5.2).
-    if options.layers[LAYER_SHADOW] {
+    // Pass 2: shadow layers.
+    for (index, layer) in ordered_layers(DrawPass::Shadow) {
+        if !options.layer_visible(index) {
+            continue;
+        }
         let y0 = candidate_y0.max(0);
         let y1 = candidate_y1.min(height);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let graphic = grid.layer(LAYER_SHADOW, x, y);
+                let graphic = grid.layer(index, x, y);
                 if graphic < 1 {
                     continue;
                 }
+                let Some(reference) = graphic_ref(layer, graphic) else {
+                    continue;
+                };
+                let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
+                    continue;
+                };
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
+                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
                 push_layer_sprite(
                     &mut scene,
                     view,
                     &mut sizes,
-                    LAYER_SHADOW,
+                    layer,
                     graphic,
-                    (origin.0 - 24, origin.1 - 12),
+                    dst,
                     None,
-                    Blend::Alpha(48),
+                    layer_blend(layer),
                 );
             }
         }
     }
 
-    // Pass 3: row/diagonal pass (`TMainForm.cpp:1613-2307`). The client
-    // starts one row early for `walls_next_row[ii][n + 1]`.
+    // Pass 3: row/diagonal pass.
+    let row_layers = ordered_layers(DrawPass::Row);
     for n in row_n_min..=row_n_max {
         for x in x0..=x1 {
             let origin = tile_origin(scroll_x, scroll_y, x, n);
-            if n >= 0 {
-                let hooks_in_candidate = n >= candidate_y0 && n <= candidate_y1;
-                if hooks_in_candidate {
-                    // 3. ground items (TMainForm.cpp:1650-1698).
-                    hooks.ground_items((x, n), origin, &mut scene);
-                }
-
-                // 4. layer 6 `top` / client `overlay_tiles`, from gfx003
-                // (`TMainForm.cpp:1699-1708`; `map.md` §3.7).
-                if options.layers[LAYER_TOP] {
-                    let graphic = grid.layer(LAYER_TOP, x, n);
-                    if graphic >= 1 {
-                        push_layer_sprite(
-                            &mut scene,
-                            view,
-                            &mut sizes,
-                            LAYER_TOP,
-                            graphic,
-                            (origin.0, origin.1 - 32),
-                            None,
-                            Blend::Keyed,
-                        );
+            let hooks_in_candidate = n >= candidate_y0 && n <= candidate_y1;
+            if n >= 0 && hooks_in_candidate {
+                hooks.ground_items((x, n), origin, &mut scene);
+            }
+            let mut entities_called = n < 0;
+            for (index, layer) in &row_layers {
+                if n >= 0 && !entities_called && layer.order >= ENTITY_HOOK_ORDER {
+                    entities_called = true;
+                    if hooks_in_candidate {
+                        hooks.players((x, n), origin, &mut scene);
+                        hooks.npcs((x, n), origin, &mut scene);
+                        hooks.map_effects((x, n), origin, &mut scene);
                     }
                 }
-
-                // 5. layer 1 `objects` / client `objects`, gfx004
-                // (`TMainForm.cpp:1709-1736`; `map.md` §3.2).
-                if options.layers[LAYER_OBJECTS] {
-                    let graphic = grid.layer(LAYER_OBJECTS, x, n);
-                    if graphic >= 1
-                        && !object_hidden(&grid, options, hooks, (x, n))
-                        && let Some(reference) = graphic_ref(LAYER_OBJECTS, graphic)
-                        && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
-                    {
-                        let dst = (
-                            origin.0 + 30 - dim(bitmap_w) / 2,
-                            origin.1 + 30 - dim(bitmap_h),
-                        );
-                        push_layer_sprite(
-                            &mut scene,
-                            view,
-                            &mut sizes,
-                            LAYER_OBJECTS,
-                            graphic,
-                            dst,
-                            None,
-                            Blend::Keyed,
-                        );
-                    }
+                if !options.layer_visible(*index) {
+                    continue;
                 }
-
-                // 6-8. players, NPCs and map effects hooks, in that order
-                // (`TMainForm.cpp:1738-2238`; `map.md` §4.2).
-                if hooks_in_candidate {
-                    hooks.players((x, n), origin, &mut scene);
-                    hooks.npcs((x, n), origin, &mut scene);
-                    hooks.map_effects((x, n), origin, &mut scene);
+                let dy = layer.cell_offset_y;
+                if dy == 0 && n < 0 {
+                    continue;
                 }
-
-                // 9-12. layer 2 overlay, layer 3 down wall, layer 4 right wall
-                // (from cell n + 1) and layer 5 roof.
-                push_overlay_and_walls(
+                let tile_y = n + dy;
+                if tile_y < 0 || tile_y > height {
+                    continue;
+                }
+                let graphic = grid.layer(*index, x, tile_y);
+                if graphic < 1 {
+                    continue;
+                }
+                if layer.spec_hidden && spec_hidden_tile(schema, &grid, options, hooks, (x, n)) {
+                    continue;
+                }
+                let Some(reference) = graphic_ref(layer, graphic) else {
+                    continue;
+                };
+                let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
+                    continue;
+                };
+                let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
+                let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
+                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
+                push_layer_sprite(
                     &mut scene,
-                    &grid,
+                    view,
                     &mut sizes,
-                    &view,
-                    options,
-                    x,
-                    n,
-                    origin,
-                    height,
-                    wall_frame,
-                    Some(n),
+                    layer,
+                    graphic,
+                    dst,
+                    src_rect,
+                    layer_blend(layer),
                 );
-            } else {
-                // n == -1 is only visited for `walls_next_row[x][0]`
-                // (`TMainForm.cpp:2275-2295`).
-                push_overlay_and_walls(
-                    &mut scene, &grid, &mut sizes, &view, options, x, n, origin, height,
-                    wall_frame, None,
-                );
+            }
+            if n >= 0 && !entities_called && hooks_in_candidate {
+                hooks.players((x, n), origin, &mut scene);
+                hooks.npcs((x, n), origin, &mut scene);
+                hooks.map_effects((x, n), origin, &mut scene);
             }
         }
     }
 
-    // Pass 4: layer 8 `overlay2` / client `top_masks`, gfx005, after the whole
-    // row pass (`TMainForm.cpp:2308-2336`; `map.md` §3.9).
-    if options.layers[LAYER_OVERLAY2] {
+    // Pass 4: overlay2 layers after the whole row pass.
+    for (index, layer) in ordered_layers(DrawPass::Overlay2) {
+        if !options.layer_visible(index) {
+            continue;
+        }
         for n in row_n_min..=row_n_max {
             if n < 0 {
                 continue;
             }
             for x in x0..=x1 {
-                let graphic = grid.layer(LAYER_OVERLAY2, x, n);
+                let tile_y = n + layer.cell_offset_y;
+                if tile_y < 0 || tile_y > height {
+                    continue;
+                }
+                let graphic = grid.layer(index, x, tile_y);
                 if graphic < 1 {
                     continue;
                 }
-                let Some(reference) = graphic_ref(LAYER_OVERLAY2, graphic) else {
+                if layer.spec_hidden && spec_hidden_tile(schema, &grid, options, hooks, (x, n)) {
+                    continue;
+                }
+                let Some(reference) = graphic_ref(layer, graphic) else {
                     continue;
                 };
                 let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
                     continue;
                 };
+                let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
+                let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
                 let origin = tile_origin(scroll_x, scroll_y, x, n);
-                let dst = (
-                    origin.0 + 30 - dim(bitmap_w) / 2,
-                    origin.1 + 30 - dim(bitmap_h),
-                );
+                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
                 push_layer_sprite(
                     &mut scene,
                     view,
                     &mut sizes,
-                    LAYER_OVERLAY2,
-                    graphic,
-                    dst,
-                    None,
-                    Blend::Keyed,
-                );
-            }
-        }
-    }
-
-    // Post-map hook (own-player second draw etc.; `map.md` §4.3).
-    hooks.post_map(&mut scene);
-
-    // Optional editor overlays, after every client layer.
-    if options.show_editor_overlays {
-        push_editor_overlays(&mut scene, map, options, view, scroll_x, scroll_y);
-    }
-
-    // Editor Specs layer: translucent coloured diamonds with glyphs.
-    if options.show_specs {
-        push_spec_overlay(&mut scene, &grid, view, scroll_x, scroll_y);
-    }
-
-    // Iso grid overlay lines, after all map layers and sprites.
-    if options.show_iso_grid {
-        push_iso_grid(&mut scene, map, view, scroll_x, scroll_y);
-    }
-
-    // Client tile cursor (gfx002 resource 124) on the hovered tile.
-    if let Some(tile) = options.cursor_tile {
-        push_cursor(&mut scene, map, tile, scroll_x, scroll_y);
-    }
-
-    scene
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_overlay_and_walls(
-    scene: &mut Scene,
-    grid: &VisibleGrid,
-    sizes: &mut SizeCache,
-    view: &IRect,
-    options: &MapRenderOptions,
-    x: i32,
-    n: i32,
-    origin: (i32, i32),
-    height: i32,
-    wall_frame: u8,
-    cell_n: Option<i32>,
-) {
-    if let Some(n) = cell_n {
-        // 9. layer 2 overlay / client masks, gfx005, object anchor
-        // (`TMainForm.cpp:2239-2252`; `map.md` §3.3).
-        if options.layers[LAYER_OVERLAY] {
-            let graphic = grid.layer(LAYER_OVERLAY, x, n);
-            if graphic >= 1
-                && let Some(reference) = graphic_ref(LAYER_OVERLAY, graphic)
-                && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
-            {
-                let dst = (
-                    origin.0 + 30 - dim(bitmap_w) / 2,
-                    origin.1 + 30 - dim(bitmap_h),
-                );
-                push_layer_sprite(
-                    scene,
-                    *view,
-                    sizes,
-                    LAYER_OVERLAY,
-                    graphic,
-                    dst,
-                    None,
-                    Blend::Keyed,
-                );
-            }
-        }
-
-        // 10. layer 3 down wall / client walls, gfx006, bottom anchor
-        // (`TMainForm.cpp:2253-2273`; `map.md` §3.4).
-        if options.layers[LAYER_DOWN_WALL] {
-            let graphic = grid.layer(LAYER_DOWN_WALL, x, n);
-            if graphic >= 1
-                && let Some(reference) = graphic_ref(LAYER_DOWN_WALL, graphic)
-                && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
-            {
-                let frame = if options.animate && Clock::wall_is_animated(bitmap_w) {
-                    wall_frame
-                } else {
-                    0
-                };
-                let src_rect = tile_src_rect(bitmap_w, bitmap_h, 120, frame);
-                let dst = (origin.0, origin.1 + 31 - dim(bitmap_h));
-                push_layer_sprite(
-                    scene,
-                    *view,
-                    sizes,
-                    LAYER_DOWN_WALL,
+                    layer,
                     graphic,
                     dst,
                     src_rect,
-                    Blend::Keyed,
+                    layer_blend(layer),
                 );
             }
         }
     }
 
-    // 11. layer 4 right wall / client walls_next_row[x][n + 1], gfx006.
-    // Culled with IsWallInDrawRange on (x, n + 1) and drawn at
-    // `(screen_x, screen_y + 31 - height + 16)` for the current (x, n)
-    // (`TMainForm.cpp:2275-2295`; `map.md` §3.5).
-    if n < height && options.layers[LAYER_RIGHT_WALL] {
-        let y = n + 1;
-        let graphic = grid.layer(LAYER_RIGHT_WALL, x, y);
-        if graphic >= 1
-            && let Some(reference) = graphic_ref(LAYER_RIGHT_WALL, graphic)
-            && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
-        {
-            let frame = if options.animate && Clock::wall_is_animated(bitmap_w) {
-                wall_frame
-            } else {
-                0
-            };
-            let src_rect = tile_src_rect(bitmap_w, bitmap_h, 120, frame);
-            let dst = (origin.0, origin.1 + 31 - dim(bitmap_h) + 16);
-            push_layer_sprite(
-                scene,
-                *view,
-                sizes,
-                LAYER_RIGHT_WALL,
-                graphic,
-                dst,
-                src_rect,
-                Blend::Keyed,
-            );
-        }
-    }
+    hooks.post_map(&mut scene);
 
-    if let Some(n) = cell_n {
-        // 12. layer 5 roof / client top_tiles, gfx007, 64 px above tile origin
-        // (`TMainForm.cpp:2296-2305`; `map.md` §3.6).
-        if options.layers[LAYER_ROOF] {
-            let graphic = grid.layer(LAYER_ROOF, x, n);
-            if graphic >= 1 {
-                push_layer_sprite(
-                    scene,
-                    *view,
-                    sizes,
-                    LAYER_ROOF,
-                    graphic,
-                    (origin.0, origin.1 - 64),
-                    None,
-                    Blend::Keyed,
-                );
-            }
+    if options.show_editor_overlays {
+        push_editor_overlays(&mut scene, map, schema, options, view, scroll_x, scroll_y);
+    }
+    if options.show_specs {
+        push_spec_overlay(&mut scene, schema, &grid, view, scroll_x, scroll_y);
+    }
+    if options.show_iso_grid {
+        push_iso_grid(&mut scene, schema, map, view, scroll_x, scroll_y);
+    }
+    if let Some(tile) = options.cursor_tile {
+        push_cursor(&mut scene, schema, map, tile, scroll_x, scroll_y);
+    }
+    scene
+}
+
+fn entity_tiles(
+    map: &MapDocument,
+    schema: &Schema,
+    role: &str,
+) -> BTreeMap<(i32, i32), Vec<usize>> {
+    let Some(layer) = entity_layer_by_role(schema, role) else {
+        return BTreeMap::new();
+    };
+    let mut tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+        if let Some(tile) = entity_coord(&layer.fields, record) {
+            tiles.entry(tile).or_default().push(index);
         }
     }
+    tiles
 }
 
 fn push_editor_overlays(
     scene: &mut Scene,
-    map: &ProjectMap,
+    map: &MapDocument,
+    schema: &Schema,
     options: &MapRenderOptions,
     view: IRect,
     scroll_x: i32,
@@ -1181,54 +1017,38 @@ fn push_editor_overlays(
 ) {
     type Marker = (i32, i32, EditorOverlayKind, (i32, i32), u32);
     let mut markers: Vec<Marker> = Vec::new();
-    for (row_index, row) in map.warp_rows.iter().enumerate() {
-        for (tile_index, tile) in row.tiles.iter().enumerate() {
-            markers.push((
-                tile.x,
-                row.y,
-                EditorOverlayKind::Warp,
-                (0, 0),
-                (row_index as u32) << 8 | tile_index as u32,
-            ));
+    let mut add_role_markers = |role: &str, kind: EditorOverlayKind| {
+        let Some(layer) = entity_layer_by_role(schema, role) else {
+            return;
+        };
+        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+            if let Some((x, y)) = entity_coord(&layer.fields, record) {
+                markers.push((x, y, kind, (0, 0), index as u32));
+            }
         }
-    }
-    for (index, sign) in map.signs.iter().enumerate() {
-        markers.push((
-            sign.x,
-            sign.y,
-            EditorOverlayKind::Sign,
-            (0, 0),
-            index as u32,
-        ));
-    }
-    let mut spawn_tiles: std::collections::BTreeMap<(i32, i32), Vec<usize>> =
-        std::collections::BTreeMap::new();
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        spawn_tiles
-            .entry((spawn.x, spawn.y))
-            .or_default()
-            .push(index);
-    }
-    // One chest marker per chest tile, covering both EMF chest records and
-    // chest tile specs without an item record.
-    let mut chest_tiles: HashSet<(i32, i32)> = HashSet::new();
-    for chest in &map.items {
-        chest_tiles.insert((chest.x, chest.y));
-    }
-    for row in &map.tile_spec_rows {
-        for tile in &row.tiles {
-            if tile.tile_spec == 9 {
-                chest_tiles.insert((tile.x, row.y));
+    };
+    add_role_markers("warp", EditorOverlayKind::Warp);
+    add_role_markers("sign", EditorOverlayKind::Sign);
+    let spawn_tiles = entity_tiles(map, schema, "npc_spawn");
+    let item_tiles = entity_tiles(map, schema, "item_spawn");
+
+    // One item marker per item-spawn tile or spec-marked tile.
+    let mut item_marker_tiles: HashSet<(i32, i32)> = item_tiles.keys().copied().collect();
+    if let Some((grid_def, grid)) = spec_grid(map, schema) {
+        for row in &grid.rows {
+            for tile in &row.tiles {
+                let value = enum_value_i32(schema, &grid_def.enum_name, &tile.value);
+                if spec_attr_str(schema, value, "marker") == Some("item_spawn") {
+                    item_marker_tiles.insert((tile.x, row.y));
+                }
             }
         }
     }
-    let mut chest_tiles: Vec<(i32, i32)> = chest_tiles.into_iter().collect();
-    chest_tiles.sort_by_key(|&(x, y)| (y, x));
-    for (index, (x, y)) in chest_tiles.into_iter().enumerate() {
-        markers.push((x, y, EditorOverlayKind::Chest, (0, 0), index as u32));
+    let mut item_marker_tiles: Vec<(i32, i32)> = item_marker_tiles.into_iter().collect();
+    item_marker_tiles.sort_by_key(|&(x, y)| (y, x));
+    for (index, (x, y)) in item_marker_tiles.into_iter().enumerate() {
+        markers.push((x, y, EditorOverlayKind::Item, (0, 0), index as u32));
     }
-    // One NPC spawn marker per spawn tile, drawn on the actual tile. Spawns
-    // sharing the tile leaf around it (see the connector lines below).
     for ((x, y), indices) in &spawn_tiles {
         markers.push((
             *x,
@@ -1238,16 +1058,9 @@ fn push_editor_overlays(
             indices.first().copied().unwrap_or(0) as u32,
         ));
     }
-    // Thin connector lines from the tile centre to each leafed spawn/item so
-    // it is clear every leaf belongs to that single tile. Offsets match the
-    // map hooks' leaf layout: items first after the visible spawns, then NPCs.
-    let mut item_tiles: std::collections::BTreeMap<(i32, i32), Vec<usize>> =
-        std::collections::BTreeMap::new();
-    for (index, item) in map.items.iter().enumerate() {
-        item_tiles.entry((item.x, item.y)).or_default().push(index);
-    }
-    let mut stack_tiles: std::collections::BTreeMap<(i32, i32), (usize, usize)> =
-        std::collections::BTreeMap::new();
+
+    // Connector lines from the tile centre to each leafed spawn/item.
+    let mut stack_tiles: BTreeMap<(i32, i32), (usize, usize)> = BTreeMap::new();
     for ((x, y), indices) in &spawn_tiles {
         let visible = if options.show_npcs { indices.len() } else { 0 };
         stack_tiles.entry((*x, *y)).or_insert((0, 0)).0 = visible;
@@ -1257,6 +1070,23 @@ fn push_editor_overlays(
             stack_tiles.entry((*x, *y)).or_insert((0, 0)).1 = indices.len();
         }
     }
+    let role_layer_records = |role: &str| -> &[Record] {
+        entity_layer_by_role(schema, role)
+            .map(|layer| entity_layer_records(map, &layer.key))
+            .unwrap_or(&[])
+    };
+    let npc_records = role_layer_records("npc_spawn");
+    let item_records = role_layer_records("item_spawn");
+    let npc_layer = entity_layer_by_role(schema, "npc_spawn");
+    let item_layer = entity_layer_by_role(schema, "item_spawn");
+    let record_has_key_ref = |layer: Option<&eostudio_core::schema::EntityLayerDef>,
+                              records: &[Record],
+                              index: usize| {
+        layer
+            .and_then(|layer| records.get(index).map(|record| (layer, record)))
+            .and_then(|(layer, record)| entity_first_ref(layer, record))
+            .is_some_and(|reference| matches!(reference.value, RefValue::Key(_)))
+    };
     for ((x, y), (spawn_count, item_count)) in stack_tiles {
         let total = spawn_count + item_count;
         if total <= 1 {
@@ -1282,12 +1112,8 @@ fn push_editor_overlays(
                 spawn_indices.get(position)
             };
             let valid = match entry_index {
-                Some(index) if is_item => map.items.get(*index).is_some_and(|item| {
-                    matches!(item.item, eostudio_core::record::RefValue::Key(_))
-                }),
-                Some(index) => map.npcs.get(*index).is_some_and(|spawn| {
-                    matches!(spawn.npc, eostudio_core::record::RefValue::Key(_))
-                }),
+                Some(index) if is_item => record_has_key_ref(item_layer, item_records, *index),
+                Some(index) => record_has_key_ref(npc_layer, npc_records, *index),
                 None => false,
             };
             if !valid {
@@ -1299,8 +1125,6 @@ fn push_editor_overlays(
             } else {
                 [216, 255, 196]
             };
-            // Ground items sit at the shifted tile centre; NPCs are anchored
-            // at their feet (tile origin + (31, 40)).
             let end = if is_item {
                 (center.0 + offset.0, center.1 + offset.1)
             } else {
@@ -1309,7 +1133,6 @@ fn push_editor_overlays(
             scene.lines.push(Line::new(center, end, color, 220));
         }
     }
-    // Deterministic order: traversal order (y, x), then marker kind.
     markers.sort_by_key(|&(x, y, kind, _, order)| (y, x, kind.marker_id(), order));
     for (x, y, kind, offset, _) in markers {
         let origin = tile_origin(scroll_x, scroll_y, x, y);
@@ -1327,11 +1150,15 @@ fn push_editor_overlays(
 
 fn push_spec_overlay(
     scene: &mut Scene,
+    schema: &Schema,
     grid: &VisibleGrid,
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
 ) {
+    if eostudio_core::map_model::spec_grid_def(schema).is_none() {
+        return;
+    }
     for gy in 0..grid.height {
         for gx in 0..grid.width {
             let x = grid.x0 + gx;
@@ -1354,9 +1181,16 @@ fn push_spec_overlay(
     }
 }
 
-fn push_iso_grid(scene: &mut Scene, map: &ProjectMap, view: IRect, scroll_x: i32, scroll_y: i32) {
-    let width = map.header.width;
-    let height = map.header.height;
+fn push_iso_grid(
+    scene: &mut Scene,
+    schema: &Schema,
+    map: &MapDocument,
+    view: IRect,
+    scroll_x: i32,
+    scroll_y: i32,
+) {
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
     if width < 0 || height < 0 {
         return;
     }
@@ -1375,8 +1209,6 @@ fn push_iso_grid(scene: &mut Scene, map: &ProjectMap, view: IRect, scroll_x: i32
     }
     const GRID_COLOR: [u8; 3] = [140, 172, 232];
     const GRID_ALPHA: u8 = 150;
-    // Two edges per diamond (top-left and top-right) cover every shared edge
-    // of the diamond lattice exactly once.
     for y in y0..=y1 {
         for x in x0..=x1 {
             let (ox, oy) = tile_origin(scroll_x, scroll_y, x, y);
@@ -1395,15 +1227,20 @@ fn push_iso_grid(scene: &mut Scene, map: &ProjectMap, view: IRect, scroll_x: i32
 
 fn push_cursor(
     scene: &mut Scene,
-    map: &ProjectMap,
+    schema: &Schema,
+    map: &MapDocument,
     tile: (i32, i32),
     scroll_x: i32,
     scroll_y: i32,
 ) {
-    if tile.0 < 0 || tile.1 < 0 || tile.0 > map.header.width || tile.1 > map.header.height {
+    if tile.0 < 0
+        || tile.1 < 0
+        || tile.0 > map_width(map, schema)
+        || tile.1 > map_height(map, schema)
+    {
         return;
     }
-    let frame = i32::from(cursor_frame(map, tile));
+    let frame = i32::from(cursor_frame(map, schema, tile));
     let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
     scene.sprites.push(Sprite {
         src: BitmapRef::new(CURSOR_GFX, CURSOR_RESOURCE),

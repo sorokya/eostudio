@@ -150,22 +150,20 @@ fn build_entries(project: &Project) -> Vec<GotoEntry> {
     }
 
     let lock = project.lock.table("maps");
-    let mut map_keys: Vec<&Key> = project.maps.keys().collect();
+    let mut map_keys: Vec<&Key> = project.map_documents.keys().collect();
     map_keys.sort_by(|left, right| {
         let left_id = lock.and_then(|lock| lock.id_of(left)).unwrap_or(u32::MAX);
         let right_id = lock.and_then(|lock| lock.id_of(right)).unwrap_or(u32::MAX);
         left_id.cmp(&right_id).then_with(|| left.cmp(right))
     });
     let fallback = table_icon("maps");
+    let map_schema = project.map_schema();
     for key in map_keys {
-        let map = &project.maps[key];
+        let map = &project.map_documents[key];
         let id = lock.and_then(|lock| lock.id_of(key));
-        let trimmed = map.header.name.trim();
-        let text = if trimmed.is_empty() {
-            key.to_string()
-        } else {
-            trimmed.to_owned()
-        };
+        let text = map_schema
+            .map(|schema| eostudio_core::map_model::map_display_name(key, map, schema))
+            .unwrap_or_else(|| key.to_string());
         entries.push(GotoEntry {
             doc: DocKey::Map(key.clone()),
             detail: detail_text("Maps", id, key),

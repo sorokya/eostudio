@@ -4,16 +4,18 @@ use crate::editor::associations::reference_groups;
 use crate::editor::stat_curve::CurveAllocation;
 use eostudio_core::combat::{Character, CharacterInput, ClassInfo, Stats};
 use eostudio_core::formulas::{FormulaField, StatField};
-use eostudio_core::index::{MapSite, Source};
+use eostudio_core::index::Source;
 use eostudio_core::schema::Stat;
 
 fn test_display_name(project: &Project, table: &str, key: &Key) -> String {
     if table == "maps" {
         return project
-            .maps
+            .map_documents
             .get(key)
-            .map(|map| map.header.name.trim().to_owned())
-            .filter(|name| !name.is_empty())
+            .and_then(|map| {
+                let schema = project.map_schema()?;
+                Some(map_display_name(key, map, schema))
+            })
             .unwrap_or_else(|| key.to_string());
     }
     if let Some(schema) = project.schema(table)
@@ -54,17 +56,26 @@ fn npc_behavior_target(project: &Project, refs: &RefIndex, npc_key: &Key) -> Opt
 
 fn npc_spawn_sites(project: &Project, refs: &RefIndex, npc_key: &Key) -> Vec<(Key, i32, i32, i32)> {
     let mut out = Vec::new();
+    let Some(schema) = project.map_schema() else {
+        return out;
+    };
     for site in refs.refs_to("npcs", npc_key) {
         if let Source::Map {
             key: map_key,
-            site: MapSite::Spawn { index },
+            site: map_site,
         } = &site.source
-            && let Some(spawn) = project
-                .maps
-                .get(map_key)
-                .and_then(|map| map.npcs.get(*index))
+            && let Some(map) = project.map_documents.get(map_key)
+            && let Some(layer) = schema.entity_layer(&map_site.layer)
+            && layer.role.as_deref() == Some("npc_spawn")
+            && let Some(record) = entity_layer_records(map, &layer.key).get(map_site.index)
+            && let Some((x, y)) = entity_coord(&layer.fields, record)
         {
-            out.push((map_key.clone(), spawn.x, spawn.y, spawn.amount.max(1)));
+            out.push((
+                map_key.clone(),
+                x,
+                y,
+                map_model::entity_amount(layer, record).max(1),
+            ));
         }
     }
     out
@@ -318,13 +329,12 @@ fn m5_d_reference_groups_and_links() {
         .expect("first spawn row source")
         .source;
     let (map_key, tile) = match spawn_source {
-        Source::Map {
-            key,
-            site: MapSite::Spawn { index },
-        } => {
-            let map = &initial.maps[&key];
-            let spawn = map.npcs.get(index).expect("spawn row");
-            (key, (spawn.x, spawn.y))
+        Source::Map { key, site } => {
+            let map = &initial.map_documents[&key];
+            let schema = initial.map_schema().expect("maps schema");
+            let tile = map_model::entity_record_coord(map, schema, &site.layer, site.index)
+                .expect("spawn row");
+            (key, tile)
         }
         other => panic!("spawn row source is a map spawn: {other:?}"),
     };

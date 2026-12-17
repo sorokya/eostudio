@@ -7,7 +7,7 @@ use eostudio_core::record::{
 };
 use eostudio_core::schema::{Role, Schema, presets};
 use eostudio_formats::codec::{decode, encode};
-use eostudio_formats::emf::Emf;
+use eostudio_formats::emf::{EMF_LAYOUT, decode_map};
 
 const FILES: &[(&str, &str)] = &[
     ("server/pub/dat001.eif", "items"),
@@ -119,8 +119,13 @@ fn every_0028_pub_record_toml_round_trips() {
                 .and_then(|stem| stem.parse().ok())
                 .expect("numeric map stem");
             let bytes = std::fs::read(&path).expect("read map");
-            let map = Emf::decode(&bytes).expect("decode map");
-            let key = allocator.allocate(&map.header.name, "map", id);
+            let map_schema = schemas
+                .iter()
+                .find(|schema| schema.table == "maps")
+                .expect("maps schema");
+            let map = decode_map(map_schema, EMF_LAYOUT, "", &bytes).expect("decode map");
+            let name = eostudio_core::map_model::map_name(&map, map_schema).to_owned();
+            let key = allocator.allocate(&name, "map", id);
             forward.insert(("maps".to_owned(), id), key.clone());
             reverse.insert(("maps".to_owned(), key), id);
         }

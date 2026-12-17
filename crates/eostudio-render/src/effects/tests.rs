@@ -836,8 +836,16 @@ fn sample_ground_tile(source: &ProjectBitmapSource) -> Option<BitmapRef> {
     // and trade views.
     let project = source.project();
     let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
-    for map in project.maps.values() {
-        let Some(layer) = map.graphic_layers.first() else {
+    let first_layer = project
+        .map_schema()
+        .and_then(|schema| schema.map.as_ref())
+        .and_then(|map| map.graphic_layers.first())
+        .map(|layer| layer.key.clone());
+    for map in project.map_documents.values() {
+        let Some(layer) = first_layer
+            .as_ref()
+            .and_then(|key| map.graphic_layers.get(key))
+        else {
             continue;
         };
         for row in &layer.rows {

@@ -1,25 +1,45 @@
 //! Unit and real-data tests for the map scene builder (M4 R2).
 
-use std::array;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use eostudio_core::map::{
-    MapGraphicLayer, MapGraphicRow, MapGraphicRowTile, MapHeader, MapSign, ProjectMap,
+use eostudio_core::map_model::{
+    GraphicRow, GraphicTile, GridRow, GridTile, MapDocument, entity_record, map_height, map_width,
+    set_map_name, set_map_size,
 };
 use eostudio_core::project::{NativeFs, Project};
+use eostudio_core::record::{Record, RefValue, Value};
+use eostudio_core::schema::{Schema, presets};
 use eostudio_formats::client::{self, ClientFile};
 use eostudio_formats::vanilla::{self, VanillaFile};
 
 use crate::map::{
     CURSOR_FRAME_HEIGHT, CURSOR_FRAME_WIDTH, CURSOR_GFX, CURSOR_RESOURCE, EditorOverlayKind,
-    LAYER_DOWN_WALL, LAYER_GROUND, LAYER_OBJECTS, LAYER_OVERLAY2, LAYER_ROOF, LAYER_SHADOW,
-    LAYER_TOP, MapHooks, MapRenderOptions, SPEC_MARKER_BASE, cursor_frame, map_scene,
-    map_view_origin, spec_marker_ref, stack_offset, stack_offsets, tile_diamond_contains,
-    tile_to_view, view_to_tile,
+    MapHooks, MapRenderOptions, SPEC_MARKER_BASE, cursor_frame, map_scene, map_view_origin,
+    spec_marker_ref, stack_offset, stack_offsets, tile_diamond_contains, tile_to_view,
+    view_to_tile,
 };
+
+const LAYER_GROUND: usize = 0;
+const LAYER_OBJECTS: usize = 1;
+const LAYER_DOWN_WALL: usize = 3;
+const LAYER_ROOF: usize = 5;
+const LAYER_TOP: usize = 6;
+const LAYER_SHADOW: usize = 7;
+const LAYER_OVERLAY2: usize = 8;
+
+fn schema() -> &'static Schema {
+    static SCHEMA: OnceLock<Schema> = OnceLock::new();
+    SCHEMA.get_or_init(|| presets::load_table("0.3.x", "maps").expect("built-in maps schema"))
+}
+
+fn layer_key(index: usize) -> String {
+    schema().map.as_ref().expect("map schema").graphic_layers[index]
+        .key
+        .clone()
+}
 use crate::testing::{MemoryBitmapSource, ProjectBitmapSource, assert_local_golden, perf_budget};
 use crate::types::{BitmapRef, BitmapSource, Blend, Camera, IRect, Rgba8, Scene, Sprite};
 use crate::{Clock, rasterise};
@@ -28,47 +48,126 @@ fn solid(w: u32, h: u32, color: [u8; 4]) -> Rgba8 {
     Rgba8::filled(w, h, color)
 }
 
-fn empty_header(width: i32, height: i32, fill_tile: i32) -> MapHeader {
-    MapHeader {
-        rid: [0, 0],
-        name: "test".to_owned(),
-        map_type: 0,
-        timed_effect: 0,
-        music_id: 0,
-        music_control: 0,
-        ambient_sound_id: 0,
-        width,
-        height,
-        fill_tile,
-        map_available: true,
-        can_scroll: false,
-        relog_x: 0,
-        relog_y: 0,
-        reserved_header_byte: 0,
-    }
+fn empty_map(width: i32, height: i32, fill_tile: i32) -> MapDocument {
+    let schema = schema();
+    let mut document = MapDocument::empty(schema);
+    set_map_name(&mut document, schema, "test");
+    set_map_size(&mut document, schema, width, height);
+    document
+        .header
+        .insert("fill_tile".into(), Value::Int(i64::from(fill_tile)));
+    document
+        .header
+        .insert("can_scroll".into(), Value::Bool(false));
+    document
 }
 
-fn empty_map(width: i32, height: i32, fill_tile: i32) -> ProjectMap {
-    ProjectMap {
-        header: empty_header(width, height, fill_tile),
-        npcs: Vec::new(),
-        legacy_door_keys: Vec::new(),
-        items: Vec::new(),
-        tile_spec_rows: Vec::new(),
-        warp_rows: Vec::new(),
-        graphic_layers: array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-        signs: Vec::new(),
-    }
+fn set_tiles(map: &mut MapDocument, layer: usize, y: i32, tiles: &[(i32, i32)]) {
+    let key = layer_key(layer);
+    map.graphic_layers
+        .get_mut(&key)
+        .expect("graphic layer")
+        .rows
+        .push(GraphicRow {
+            y,
+            tiles: tiles
+                .iter()
+                .map(|&(x, graphic)| GraphicTile { x, graphic })
+                .collect(),
+        });
 }
 
-fn set_tiles(map: &mut ProjectMap, layer: usize, y: i32, tiles: &[(i32, i32)]) {
-    map.graphic_layers[layer].rows.push(MapGraphicRow {
-        y,
-        tiles: tiles
-            .iter()
-            .map(|&(x, graphic)| MapGraphicRowTile { x, graphic })
-            .collect(),
-    });
+fn push_entity<'a>(
+    map: &'a mut MapDocument,
+    layer: &str,
+    values: &[(&str, Value)],
+) -> &'a mut Record {
+    let record = entity_record(schema(), layer, values);
+    let records = map.entity_layers.entry(layer.to_owned()).or_default();
+    records.push(record);
+    records.last_mut().expect("record")
+}
+
+fn push_spawn(map: &mut MapDocument, x: i32, y: i32, npc: RefValue) {
+    push_entity(
+        map,
+        "spawns",
+        &[
+            ("x", Value::Int(i64::from(x))),
+            ("y", Value::Int(i64::from(y))),
+            ("npc", Value::Ref(npc)),
+        ],
+    );
+}
+
+fn push_item(map: &mut MapDocument, x: i32, y: i32, item: RefValue) {
+    push_entity(
+        map,
+        "chests",
+        &[
+            ("x", Value::Int(i64::from(x))),
+            ("y", Value::Int(i64::from(y))),
+            ("item", Value::Ref(item)),
+        ],
+    );
+}
+
+fn push_warp(map: &mut MapDocument, x: i32, y: i32, destination: RefValue) {
+    let mut to = Record::new();
+    to.insert("map".into(), Value::Ref(destination));
+    to.insert("x".into(), Value::Int(0));
+    to.insert("y".into(), Value::Int(0));
+    push_entity(
+        map,
+        "warps",
+        &[
+            ("x", Value::Int(i64::from(x))),
+            ("y", Value::Int(i64::from(y))),
+            ("to", Value::Struct(to)),
+        ],
+    );
+}
+
+fn push_sign(map: &mut MapDocument, x: i32, y: i32, title: &str, message: &str) {
+    let text = format!("{title}{message}");
+    push_entity(
+        map,
+        "signs",
+        &[
+            ("x", Value::Int(i64::from(x))),
+            ("y", Value::Int(i64::from(y))),
+            ("string_data", Value::Str(text)),
+            (
+                "title_length",
+                Value::Int(i64::try_from(title.chars().count()).unwrap_or(0)),
+            ),
+        ],
+    );
+}
+
+fn push_spec(map: &mut MapDocument, x: i32, y: i32, value: i32) {
+    map.grid_layers
+        .get_mut("specs")
+        .expect("spec layer")
+        .rows
+        .push(GridRow {
+            y,
+            tiles: vec![GridTile {
+                x,
+                value: Value::Int(i64::from(value)),
+            }],
+        });
+}
+
+fn render_scene(
+    map: &MapDocument,
+    view: IRect,
+    clock: &Clock,
+    source: &dyn BitmapSource,
+    options: &MapRenderOptions,
+    hooks: &mut dyn MapHooks,
+) -> Scene {
+    map_scene(map, schema(), view, clock, source, options, hooks)
 }
 
 fn key(gfx: u16, id: u32) -> BitmapRef {
@@ -122,8 +221,8 @@ fn projection_and_inverse_match_the_worked_example() {
     assert_eq!(tile_to_view(center, (10, 10)), (278, 134));
     assert_eq!(tile_to_view(center, (11, 10)), (310, 150));
     assert_eq!(tile_to_view(center, (10, 11)), (246, 150));
-    assert_eq!(map_view_origin(&map, (10, 10)), (278, 134));
-    assert_eq!(map_view_origin(&map, (11, 10)), (310, 150));
+    assert_eq!(map_view_origin(schema(), &map, (10, 10)), (278, 134));
+    assert_eq!(map_view_origin(schema(), &map, (11, 10)), (310, 150));
 
     // Tile centres round-trip through the diamond inverse.
     for y in -3..=23 {
@@ -173,7 +272,7 @@ fn projection_and_inverse_match_the_worked_example() {
     ));
 }
 
-fn worked_example() -> (ProjectMap, MemoryBitmapSource) {
+fn worked_example() -> (MapDocument, MemoryBitmapSource) {
     let mut map = empty_map(20, 20, 0);
     set_tiles(&mut map, LAYER_GROUND, 10, &[(10, 1)]);
     set_tiles(&mut map, LAYER_SHADOW, 10, &[(10, 3)]);
@@ -197,7 +296,7 @@ fn worked_example_has_exact_sprite_order_and_positions() {
     let (map, source) = worked_example();
     let options = MapRenderOptions::default().with_center(10, 10);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(0),
@@ -251,7 +350,7 @@ fn hook_marker_is_ordered_against_walls_behind_and_in_front() {
         markers: vec![(10, 10)],
         ..RecordingHook::default()
     };
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(0),
@@ -286,7 +385,7 @@ fn animated_ground_and_wall_frames_follow_clock_and_thresholds() {
     let options = MapRenderOptions::default().with_center(0, 0);
     let mut hooks = RecordingHook::default();
     for (ticks, frame) in [(0, 0), (99, 0), (100, 1), (200, 2), (300, 3), (400, 0)] {
-        let scene = map_scene(
+        let scene = render_scene(
             &map,
             IRect::new(0, 0, 620, 300),
             &Clock::from_ticks(ticks),
@@ -318,7 +417,7 @@ fn animated_ground_and_wall_frames_follow_clock_and_thresholds() {
 
     // Animation off freezes at frame 0 but still crops the first quarter.
     let frozen = options.clone().with_animation(false);
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(200),
@@ -353,7 +452,7 @@ fn animated_ground_and_wall_frames_follow_clock_and_thresholds() {
     let mut edge_source = MemoryBitmapSource::new();
     edge_source.insert(key(3, 101), solid(250, 32, [1, 2, 3, 255]));
     edge_source.insert(key(6, 102), solid(120, 96, [4, 5, 6, 255]));
-    let scene = map_scene(
+    let scene = render_scene(
         &edge_map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(200),
@@ -390,7 +489,7 @@ fn fill_tile_prefill_and_explicit_ground_zero_hole() {
     source.insert(key(3, 107), solid(64, 32, [200, 0, 0, 255]));
     let options = MapRenderOptions::default().with_center(0, 0);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(0),
@@ -420,47 +519,11 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
     set_tiles(&mut map, LAYER_OVERLAY2, 0, &[(0, 2)]);
     // Stored spec 9 (chest) at (0, 0); the object layer was loaded after the
     // spec rows in the client, so it is not suppressed.
-    map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
-        y: 0,
-        tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 0, tile_spec: 9 }],
-    });
-    map.warp_rows.push(eostudio_core::map::MapWarpRow {
-        y: 1,
-        tiles: vec![eostudio_core::map::MapWarpRowTile {
-            x: 2,
-            warp: eostudio_core::map::MapWarp {
-                destination_map: eostudio_core::record::RefValue::None,
-                destination_x: 0,
-                destination_y: 0,
-                level_required: 0,
-                door: 0,
-            },
-        }],
-    });
-    map.signs.push(MapSign {
-        x: 1,
-        y: 1,
-        title: "t".to_owned(),
-        message: "m".to_owned(),
-        raw: None,
-    });
-    map.items.push(eostudio_core::map::MapItem {
-        x: 2,
-        y: 2,
-        key: 0,
-        chest_slot: 0,
-        item: eostudio_core::record::RefValue::None,
-        spawn_time: 0,
-        amount: 1,
-    });
-    map.npcs.push(eostudio_core::map::MapSpawn {
-        x: 3,
-        y: 3,
-        npc: eostudio_core::record::RefValue::None,
-        spawn_type: 0,
-        spawn_time: 0,
-        amount: 1,
-    });
+    push_spec(&mut map, 0, 0, 9);
+    push_warp(&mut map, 2, 1, RefValue::None);
+    push_sign(&mut map, 1, 1, "t", "m");
+    push_item(&mut map, 2, 2, RefValue::None);
+    push_spawn(&mut map, 3, 3, RefValue::None);
 
     let mut source = MemoryBitmapSource::new();
     source.insert(key(3, 101), solid(64, 32, [1, 1, 1, 255]));
@@ -471,7 +534,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
     let mut hooks = RecordingHook::default();
     let view = IRect::new(0, 0, 1000, 1000);
 
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         view,
         &Clock::from_ticks(0),
@@ -508,7 +571,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
         marker_positions,
         vec![
             (
-                EditorOverlayKind::Chest.marker_id(),
+                EditorOverlayKind::Item.marker_id(),
                 tile_to_view((0, 0), (0, 0))
             ),
             (
@@ -520,7 +583,7 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
                 tile_to_view((0, 0), (2, 1))
             ),
             (
-                EditorOverlayKind::Chest.marker_id(),
+                EditorOverlayKind::Item.marker_id(),
                 tile_to_view((0, 0), (2, 2))
             ),
             (
@@ -549,17 +612,14 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
 fn chest_spec_renders_its_object_layer_art_and_editor_marker() {
     let mut map = empty_map(0, 0, 0);
     set_tiles(&mut map, LAYER_OBJECTS, 0, &[(0, 2)]);
-    map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
-        y: 0,
-        tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 0, tile_spec: 9 }],
-    });
+    push_spec(&mut map, 0, 0, 9);
     let mut source = MemoryBitmapSource::new();
     source.insert(key(4, 102), solid(32, 32, [3, 3, 3, 255]));
     let options = MapRenderOptions::default()
         .with_center(0, 0)
         .with_editor_overlays(true);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(0),
@@ -578,7 +638,7 @@ fn chest_spec_renders_its_object_layer_art_and_editor_marker() {
     // A chest spec tile also gets an editor overlay marker even without a
     // chest item record.
     assert!(scene.sprites.iter().any(|sprite| {
-        sprite.src == EditorOverlayKind::Chest.marker_ref()
+        sprite.src == EditorOverlayKind::Item.marker_ref()
             && sprite.dst == tile_to_view((0, 0), (0, 0))
     }));
 }
@@ -610,51 +670,27 @@ fn stack_layout_offsets_are_deterministic_and_do_not_overlap() {
 #[test]
 fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
     use eostudio_core::keys::Key;
-    use eostudio_core::map::{MapItem, MapSpawn};
-    use eostudio_core::record::RefValue;
 
     let mut map = empty_map(5, 5, 0);
     let spawn_ref = RefValue::Key(Key::new("guard").expect("key"));
     let item_ref = RefValue::Key(Key::new("sword").expect("key"));
     let stack_tile = (2, 1);
     for _ in 0..3 {
-        map.npcs.push(MapSpawn {
-            x: stack_tile.0,
-            y: stack_tile.1,
-            npc: spawn_ref.clone(),
-            spawn_type: 0,
-            spawn_time: 0,
-            amount: 1,
-        });
+        push_spawn(&mut map, stack_tile.0, stack_tile.1, spawn_ref.clone());
     }
     // A single spawn keeps its own marker and gets no connector line.
-    map.npcs.push(MapSpawn {
-        x: 1,
-        y: 2,
-        npc: spawn_ref.clone(),
-        spawn_type: 0,
-        spawn_time: 0,
-        amount: 1,
-    });
+    push_spawn(&mut map, 1, 2, spawn_ref);
     // Two chest items on one tile leaf around one chest marker.
     let item_tile = (3, 1);
     for _ in 0..2 {
-        map.items.push(MapItem {
-            x: item_tile.0,
-            y: item_tile.1,
-            key: 0,
-            chest_slot: 0,
-            item: item_ref.clone(),
-            spawn_time: 0,
-            amount: 1,
-        });
+        push_item(&mut map, item_tile.0, item_tile.1, item_ref.clone());
     }
     let source = MemoryBitmapSource::new();
     let options = MapRenderOptions::default()
         .with_center(0, 0)
         .with_editor_overlays(true);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 1000, 1000),
         &Clock::from_ticks(0),
@@ -681,7 +717,7 @@ fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
     let chest_markers: Vec<_> = scene
         .sprites
         .iter()
-        .filter(|sprite| sprite.src == EditorOverlayKind::Chest.marker_ref())
+        .filter(|sprite| sprite.src == EditorOverlayKind::Item.marker_ref())
         .map(|sprite| sprite.dst)
         .collect();
     assert_eq!(chest_markers, vec![tile_to_view((0, 0), item_tile)]);
@@ -721,7 +757,7 @@ fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
     }
     // Hiding editor overlays hides the markers and connectors.
     let off = options.clone().with_editor_overlays(false);
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 1000, 1000),
         &Clock::from_ticks(0),
@@ -747,13 +783,16 @@ fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
     let kinds = [0i32, 1, 7, 8, 9, 16, 17, 18, 20, 28, 29, 30, 32, 33, 34, 36];
     let tiles: Vec<_> = kinds
         .iter()
-        .map(|&value| eostudio_core::map::MapTileSpecRowTile {
+        .map(|&value| GridTile {
             x: value,
-            tile_spec: value,
+            value: Value::Int(i64::from(value)),
         })
         .collect();
-    map.tile_spec_rows
-        .push(eostudio_core::map::MapTileSpecRow { y: 0, tiles });
+    map.grid_layers
+        .get_mut("specs")
+        .expect("spec layer")
+        .rows
+        .push(GridRow { y: 0, tiles });
     let source = MemoryBitmapSource::new();
     let options = MapRenderOptions::default()
         .with_center(0, 0)
@@ -761,7 +800,7 @@ fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
         .with_editor_overlays(false);
     let mut hooks = RecordingHook::default();
     let view = IRect::new(0, -400, 2400, 1600);
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         view,
         &Clock::from_ticks(0),
@@ -792,7 +831,7 @@ fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
         .with_center(0, 0)
         .with_specs(false)
         .with_editor_overlays(false);
-    let scene = map_scene(&map, view, &Clock::from_ticks(0), &source, &off, &mut hooks);
+    let scene = render_scene(&map, view, &Clock::from_ticks(0), &source, &off, &mut hooks);
     assert!(
         scene
             .sprites
@@ -805,30 +844,12 @@ fn specs_layer_produces_a_marker_for_each_spec_kind_present() {
 fn client_cursor_uses_gfx002_resource_124_and_frame_rects() {
     let mut map = empty_map(2, 0, 0);
     set_tiles(&mut map, LAYER_GROUND, 0, &[(0, 1), (1, 1), (2, 1)]);
-    map.tile_spec_rows.push(eostudio_core::map::MapTileSpecRow {
-        y: 0,
-        tiles: vec![eostudio_core::map::MapTileSpecRowTile { x: 1, tile_spec: 1 }],
-    });
-    map.npcs.push(eostudio_core::map::MapSpawn {
-        x: 1,
-        y: 0,
-        npc: eostudio_core::record::RefValue::None,
-        spawn_type: 0,
-        spawn_time: 0,
-        amount: 1,
-    });
-    map.items.push(eostudio_core::map::MapItem {
-        x: 2,
-        y: 0,
-        key: 0,
-        chest_slot: 0,
-        item: eostudio_core::record::RefValue::None,
-        spawn_time: 0,
-        amount: 1,
-    });
-    assert_eq!(cursor_frame(&map, (0, 0)), 0);
-    assert_eq!(cursor_frame(&map, (1, 0)), 1);
-    assert_eq!(cursor_frame(&map, (2, 0)), 2);
+    push_spec(&mut map, 1, 0, 1);
+    push_spawn(&mut map, 1, 0, RefValue::None);
+    push_item(&mut map, 2, 0, RefValue::None);
+    assert_eq!(cursor_frame(&map, schema(), (0, 0)), 0);
+    assert_eq!(cursor_frame(&map, schema(), (1, 0)), 1);
+    assert_eq!(cursor_frame(&map, schema(), (2, 0)), 2);
     let source = MemoryBitmapSource::new();
     let clock = Clock::from_ticks(0);
     for (tile, frame) in [((0, 0), 0i32), ((1, 0), 1), ((2, 0), 2)] {
@@ -838,7 +859,7 @@ fn client_cursor_uses_gfx002_resource_124_and_frame_rects() {
             .with_specs(false)
             .with_cursor(Some(tile));
         let mut hooks = RecordingHook::default();
-        let scene = map_scene(
+        let scene = render_scene(
             &map,
             IRect::new(0, 0, 620, 300),
             &clock,
@@ -874,7 +895,7 @@ fn iso_grid_lines_follow_every_tile_diamond_edge() {
         .with_iso_grid(true)
         .with_editor_overlays(false);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(200, 100, 200, 100),
         &Clock::from_ticks(0),
@@ -909,7 +930,7 @@ fn view_culling_skips_offscreen_tiles_but_keeps_tall_bitmap_margins() {
     source.insert(key(4, 102), solid(64, 400, [3, 3, 3, 255]));
     let options = MapRenderOptions::default().with_center(20, 20);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         &map,
         IRect::new(0, 0, 620, 300),
         &Clock::from_ticks(0),
@@ -924,7 +945,7 @@ fn view_culling_skips_offscreen_tiles_but_keeps_tall_bitmap_margins() {
     // Only a small set of tiles is visited for a small view on a big map.
     let map_big = empty_map(240, 240, 0);
     let mut small_hooks = RecordingHook::default();
-    let _ = map_scene(
+    let _ = render_scene(
         &map_big,
         IRect::new(300, 140, 20, 20),
         &Clock::from_ticks(0),
@@ -983,7 +1004,7 @@ fn perf_map_scene_rasterises_in_release_budget() {
     let mut sprites = 0usize;
     for _ in 0..3 {
         let start = Instant::now();
-        let scene = map_scene(&map, view, &clock, &source, &options, &mut hooks);
+        let scene = render_scene(&map, view, &clock, &source, &options, &mut hooks);
         best_build = best_build.min(start.elapsed().as_secs_f64() * 1000.0);
         sprites = scene.sprites.len();
         let start = Instant::now();
@@ -1093,7 +1114,7 @@ fn run_real_render(
 ) -> (Rgba8, usize, f64, f64) {
     let project = source.project();
     let map = project
-        .maps
+        .map_documents
         .get(&eostudio_core::keys::Key::new(key).expect("valid map key"))
         .unwrap_or_else(|| panic!("test data map `{key}` is missing"));
     let options = match center {
@@ -1103,7 +1124,7 @@ fn run_real_render(
     let clock = Clock::from_ticks(0);
     let mut hooks = RecordingHook::default();
     let start = Instant::now();
-    let scene = map_scene(map, view, &clock, source, &options, &mut hooks);
+    let scene = render_scene(map, view, &clock, source, &options, &mut hooks);
     let build_ms = start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
     let image = rasterise(
@@ -1151,16 +1172,15 @@ fn real_maps_render_and_match_local_goldens() {
     let map = |key: &str| {
         source
             .project()
-            .maps
+            .map_documents
             .get(&eostudio_core::keys::Key::new(key).expect("key"))
             .unwrap_or_else(|| panic!("missing map {key}"))
     };
-    let count_layer = |map: &ProjectMap, layer: usize| -> usize {
-        map.graphic_layers[layer]
-            .rows
-            .iter()
-            .map(|row| row.tiles.len())
-            .sum()
+    let count_layer = |map: &MapDocument, layer: usize| -> usize {
+        map.graphic_layers
+            .get(&layer_key(layer))
+            .map(|layer| layer.rows.iter().map(|row| row.tiles.len()).sum())
+            .unwrap_or(0)
     };
     // Identified by scanning the test maps' layer data:
     // - limbo_desert: desert port settlement with clustered houses: 109
@@ -1186,19 +1206,31 @@ fn real_maps_render_and_match_local_goldens() {
     let woodlands = map("west_woodlands");
     assert!(count_layer(woodlands, 7) > 0 && count_layer(woodlands, 1) > 0);
     let cave = map("cyclops_cave");
-    assert_eq!(cave.header.fill_tile, 0);
+    assert_eq!(
+        eostudio_core::map_model::layer_fill_tile(
+            cave,
+            &schema().map.as_ref().unwrap().graphic_layers[0]
+        ),
+        0
+    );
     assert!(count_layer(cave, 3) > 0 && count_layer(cave, 4) > 0);
     let meeting = map("meeting_room");
-    let has_animated_ground = meeting.graphic_layers[0]
-        .rows
-        .iter()
-        .flat_map(|row| row.tiles.iter())
-        .filter(|tile| tile.graphic >= 1)
-        .any(|tile| {
-            source
-                .size(key(3, (tile.graphic + 100) as u32))
-                .is_some_and(|(w, _)| Clock::tile_is_animated(w))
-        });
+    let has_animated_ground = meeting
+        .graphic_layers
+        .get(&layer_key(0))
+        .map(|layer| {
+            layer
+                .rows
+                .iter()
+                .flat_map(|row| row.tiles.iter())
+                .filter(|tile| tile.graphic >= 1)
+                .any(|tile| {
+                    source
+                        .size(key(3, (tile.graphic + 100) as u32))
+                        .is_some_and(|(w, _)| Clock::tile_is_animated(w))
+                })
+        })
+        .unwrap_or(false);
     assert!(has_animated_ground, "meeting_room has animated ground");
 
     run_real_render(
@@ -1248,7 +1280,7 @@ fn real_maps_render_and_match_local_goldens() {
         let clock = Clock::from_ticks(0);
         let mut hooks = RecordingHook::default();
         let start = Instant::now();
-        let warm_scene = map_scene(map, view, &clock, &source, &options, &mut hooks);
+        let warm_scene = render_scene(map, view, &clock, &source, &options, &mut hooks);
         let warm_ms = start.elapsed().as_secs_f64() * 1000.0;
         let start = Instant::now();
         let warm_image = rasterise(&warm_scene, &source, 620, 300, Camera::identity());
@@ -1262,12 +1294,14 @@ fn real_maps_render_and_match_local_goldens() {
 
     // Whole-map render of the town: compute a view-space rect covering every
     // tile origin plus generous margins for tall walls/roofs and shadows.
-    let center = (town.header.width.max(0) / 2, town.header.height.max(0) / 2);
+    let town_width = map_width(town, schema());
+    let town_height = map_height(town, schema());
+    let center = (town_width.max(0) / 2, town_height.max(0) / 2);
     let corners = [
         (0, 0),
-        (town.header.width, 0),
-        (0, town.header.height),
-        (town.header.width, town.header.height),
+        (town_width, 0),
+        (0, town_height),
+        (town_width, town_height),
     ];
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
@@ -1287,7 +1321,7 @@ fn real_maps_render_and_match_local_goldens() {
     let full_view = IRect::new(left, top, right - left, bottom - top);
     let map_options = MapRenderOptions::default().with_center(center.0, center.1);
     let mut hooks = RecordingHook::default();
-    let scene = map_scene(
+    let scene = render_scene(
         town,
         full_view,
         &Clock::from_ticks(0),
@@ -1328,14 +1362,14 @@ fn perf_real_maps_render_budget() {
     let view = IRect::new(0, 0, 620, 300);
     let map = source
         .project()
-        .maps
+        .map_documents
         .get(&eostudio_core::keys::Key::new("aeven").expect("key"))
         .expect("aeven map");
     let options = MapRenderOptions::default().with_center(65, 50);
     let clock = Clock::from_ticks(0);
     let mut hooks = RecordingHook::default();
     let start = Instant::now();
-    let scene = map_scene(map, view, &clock, &source, &options, &mut hooks);
+    let scene = render_scene(map, view, &clock, &source, &options, &mut hooks);
     let build_ms = start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
     let _image = rasterise(&scene, &source, 620, 300, Camera::identity());
@@ -1346,4 +1380,133 @@ fn perf_real_maps_render_budget() {
     );
     assert!(!scene.sprites.is_empty(), "aeven view draws sprites");
     perf_budget("real map aeven 620x300 raster", raster_ms, 5.0, true);
+}
+
+fn custom_maps_schema() -> Schema {
+    let source = presets::preset_sources("0.3.x")
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .map(|(_, source)| source)
+        .expect("maps preset");
+    let source = source.replacen(
+        "[[map.entity_layers]]\nkey = \"doors\"",
+        "[[map.entity_layers.fields]]\nname = \"custom_tag\"\ntype = \"int\"\nmin = 0\nmax = 252\ndefault = 0\nlabel = \"Custom tag\"\n\n[[map.entity_layers]]\nkey = \"doors\"",
+        1,
+    );
+    let source = source.replacen(
+        "  { field = \"time\", encoding = \"short\" },\n  { field = \"amount\", encoding = \"char\" },",
+        "  { field = \"time\", encoding = \"short\" },\n  { field = \"custom_tag\", encoding = \"char\" },\n  { field = \"amount\", encoding = \"char\" },",
+        1,
+    );
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"extra\"\nlabel = \"Extra\"\ngfx = \"gfx901\"\nresource_offset = 50\npass = \"row\"\norder = 70\nanchor = \"top_left\"\noffset_x = 6\noffset_y = 4\nanimation = \"tile\"\nanimation_threshold = 40\nanimation_frames = 2\nicon = \"gfx901:101\"\n\n# Grid layers: the tile-spec grid.",
+        1,
+    );
+    let source = source.replacen(
+        "[[layouts.emf.items]]\nlength = \"signs_count\"",
+        "[[layouts.emf.items]]\nfield = \"extra\"\nencoding = \"struct\"\nitems = [\n  { length = \"rows_count\", encoding = \"char\" },\n  { field = \"rows\", encoding = \"array\", count = \"rows_count\", items = [\n    { field = \"y\", encoding = \"char\" },\n    { length = \"tiles_count\", encoding = \"char\" },\n    { field = \"tiles\", encoding = \"array\", count = \"tiles_count\", items = [\n      { field = \"x\", encoding = \"char\" },\n      { field = \"graphic\", encoding = \"short\" },\n    ] },\n  ] },\n]\n\n[[layouts.emf.items]]\nlength = \"signs_count\"",
+        1,
+    );
+    let known: Vec<&str> = presets::TABLE_NAMES.to_vec();
+    Schema::parse("schema/maps.toml", &source, &known).expect("custom maps schema")
+}
+
+#[test]
+fn custom_schema_graphic_layer_renders_with_offsets_and_animation() {
+    let schema = custom_maps_schema();
+    let mut map = MapDocument::empty(&schema);
+    set_map_name(&mut map, &schema, "Custom");
+    set_map_size(&mut map, &schema, 2, 0);
+    map.graphic_layers
+        .get_mut("extra")
+        .expect("custom layer")
+        .rows
+        .push(GraphicRow {
+            y: 0,
+            tiles: vec![GraphicTile { x: 0, graphic: 1 }],
+        });
+    map.entity_layers
+        .get_mut("spawns")
+        .expect("spawns")
+        .push(entity_record(
+            &schema,
+            "spawns",
+            &[
+                ("npc", Value::Ref(RefValue::None)),
+                ("x", Value::Int(0)),
+                ("y", Value::Int(0)),
+                ("custom_tag", Value::Int(42)),
+            ],
+        ));
+
+    let mut source = MemoryBitmapSource::new();
+    source.insert(key(901, 51), solid(128, 32, [255, 0, 255, 255]));
+    let options = MapRenderOptions::default()
+        .with_center(0, 0)
+        .with_animation(true)
+        .with_editor_overlays(false);
+    let origin = tile_to_view((0, 0), (0, 0));
+    for (ticks, frame) in [(0u64, 0i32), (100, 1), (200, 0), (300, 1)] {
+        let mut hooks = RecordingHook::default();
+        let scene = map_scene(
+            &map,
+            &schema,
+            IRect::new(0, 0, 620, 300),
+            &Clock::from_ticks(ticks),
+            &source,
+            &options,
+            &mut hooks,
+        );
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == key(901, 51))
+            .expect("custom layer sprite");
+        assert_eq!(
+            sprite.src_rect,
+            Some(IRect::new(64 * frame, 0, 64, 32)),
+            "custom layer frame at tick {ticks}"
+        );
+        assert_eq!(sprite.dst, (origin.0 + 6, origin.1 + 4));
+        assert!(
+            hooks
+                .calls
+                .iter()
+                .any(|(name, tile, _)| *name == "npcs" && *tile == (0, 0)),
+            "custom spawn record still triggers entity hooks"
+        );
+    }
+    let frozen = options.clone().with_animation(false);
+    let mut hooks = RecordingHook::default();
+    let scene = map_scene(
+        &map,
+        &schema,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(200),
+        &source,
+        &frozen,
+        &mut hooks,
+    );
+    assert_eq!(
+        scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == key(901, 51))
+            .unwrap()
+            .src_rect,
+        Some(IRect::new(0, 0, 64, 32))
+    );
+
+    let text = map.to_toml(&schema);
+    let loaded = MapDocument::from_toml(&schema, &text).expect("custom map TOML loads");
+    assert_eq!(
+        loaded.entity_layers["spawns"][0].get("custom_tag"),
+        Some(&Value::Int(42))
+    );
+    assert_eq!(loaded.graphic_layers["extra"].rows[0].tiles[0].graphic, 1);
+    assert!(text.contains("custom_tag = 42"), "{text}");
+    assert!(text.contains("[layers.extra]"), "{text}");
+    let reparsed = MapDocument::from_toml(&schema, &loaded.to_toml(&schema)).expect("re-serialise");
+    assert_eq!(reparsed, loaded);
 }

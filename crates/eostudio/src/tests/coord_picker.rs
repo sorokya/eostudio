@@ -3,17 +3,19 @@ use crate::msg::CoordPickerMsg;
 
 fn map_key_of(project: &Project, record: &Record, field: &str) -> Option<Key> {
     match record.get(field)? {
-        Value::Ref(RefValue::Key(key)) if project.maps.contains_key(key) => Some(key.clone()),
+        Value::Ref(RefValue::Key(key)) if project.map_documents.contains_key(key) => {
+            Some(key.clone())
+        }
         Value::Int(id) if *id > 0 => u32::try_from(*id)
             .ok()
             .and_then(|id| project.lock.table("maps").and_then(|lock| lock.key_of(id)))
-            .filter(|key| project.maps.contains_key(key.as_str()))
+            .filter(|key| project.map_documents.contains_key(key.as_str()))
             .cloned(),
         Value::Ref(RefValue::Dangling(id)) => project
             .lock
             .table("maps")
             .and_then(|lock| lock.key_of(*id))
-            .filter(|key| project.maps.contains_key(key.as_str()))
+            .filter(|key| project.map_documents.contains_key(key.as_str()))
             .cloned(),
         _ => None,
     }
@@ -25,7 +27,7 @@ fn find_teleport_with_map(project: &Project) -> Key {
         let Some(map_key) = map_key_of(project, record, "spec1") else {
             return false;
         };
-        let Some(map) = project.maps.get(&map_key) else {
+        let Some(map) = project.map_documents.get(&map_key) else {
             return false;
         };
         let (Some(Value::Int(x)), Some(Value::Int(y))) = (record.get("spec2"), record.get("spec3"))
@@ -34,8 +36,8 @@ fn find_teleport_with_map(project: &Project) -> Key {
         };
         *x >= 0
             && *y >= 0
-            && *x <= i64::from(map.header.width)
-            && *y <= i64::from(map.header.height)
+            && *x <= i64::from(map_width(map, project.map_schema().expect("maps schema")))
+            && *y <= i64::from(map_height(map, project.map_schema().expect("maps schema")))
     };
     let keys = m47_v1_sorted_keys(project, "items");
     keys.iter()
@@ -255,9 +257,9 @@ fn m5_e_coordinate_picker_teleport_flow() {
     let target_tile = {
         let picker = h.app().coord_picker.as_ref().unwrap();
         let center = picker.map_view.center;
-        let map = project.maps.get(&switched).expect("switched map");
+        let map = project.map_documents.get(&switched).expect("switched map");
         assert!(
-            picker.tile_allowed(map, center),
+            picker.tile_allowed(map, project.map_schema().expect("maps schema"), center),
             "view centre {center:?} is selectable on {switched}"
         );
         center
@@ -329,13 +331,16 @@ fn m5_e_coordinate_picker_teleport_flow() {
     let outside_tile = {
         let project = &h.app().open.as_ref().unwrap().project;
         let picker = h.app().coord_picker.as_ref().unwrap();
-        let map = project.maps.get(&picker.map_key).unwrap();
-        let candidate = if map.header.width < 249 {
-            (map.header.width + 1, 0)
+        let map = project.map_documents.get(&picker.map_key).unwrap();
+        let map_schema = project.map_schema().expect("maps schema");
+        let width = map_width(map, map_schema);
+        let height = map_height(map, map_schema);
+        let candidate = if width < 249 {
+            (width + 1, 0)
         } else {
-            (0, map.header.height + 1)
+            (0, height + 1)
         };
-        assert!(!picker.tile_allowed(map, candidate));
+        assert!(!picker.tile_allowed(map, project.map_schema().expect("maps schema"), candidate));
         candidate
     };
     h.send(Msg::CoordPicker(CoordPickerMsg::CenterOn {

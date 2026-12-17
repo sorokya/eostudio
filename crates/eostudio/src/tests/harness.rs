@@ -32,6 +32,10 @@ pub(super) use eostudio_core::gfx_lib;
 pub(super) use eostudio_core::gfx_usage::{self, MapUsageCache, MapUsageIndex};
 pub(super) use eostudio_core::index::RefIndex;
 pub(super) use eostudio_core::keys::Key;
+pub(super) use eostudio_core::map_model::{
+    self, entity_coord, entity_coord_triples, entity_first_ref, entity_layer_by_role,
+    entity_layer_records, entity_records, map_display_name, map_height, map_name, map_width,
+};
 pub(super) use eostudio_core::project::{NativeFs, Project};
 pub(super) use eostudio_core::record::{Record, RefValue, Value, record_to_toml};
 pub(super) use eostudio_core::schema::{FieldType, Role, Schema};
@@ -45,7 +49,7 @@ pub(super) use crate::documents::{DocKey, document_title};
 pub(super) use crate::editor::preview::RecordPreview;
 pub(super) use crate::editor::record::FieldBinding;
 pub(super) use crate::editor::ref_field::RefField;
-pub(super) use crate::map_doc::{self, LayerGroup};
+pub(super) use crate::map_doc;
 pub(super) use crate::msg::{
     CommandMsg, DocumentMsg, EditorMsg, FormulaMsg, FormulaPick, GfxMsg, HelpMsg, MapMsg, MenuMsg,
     Msg, PanelKind, PreviewMsg, ProblemAction, ProblemsMsg, RefMsg, SimMsg, TreeAction, TreeMsg,
@@ -343,13 +347,11 @@ pub(super) fn goto_haystacks(project: &Project) -> Vec<Vec<String>> {
         }
     }
     let lock = project.lock.table("maps");
-    for (key, map) in &project.maps {
-        let trimmed = map.header.name.trim();
-        let name = if trimmed.is_empty() {
-            key.as_str().to_owned()
-        } else {
-            trimmed.to_owned()
-        };
+    for (key, map) in &project.map_documents {
+        let name = project
+            .map_schema()
+            .map(|schema| map_display_name(key, map, schema))
+            .unwrap_or_else(|| key.as_str().to_owned());
         let mut haystacks = vec![name.to_lowercase(), key.as_str().to_lowercase()];
         if let Some(id) = lock.as_ref().and_then(|lock| lock.id_of(key)) {
             haystacks.push(id.to_string());
@@ -777,14 +779,26 @@ pub(super) struct PickerTarget {
 // ---------------------------------------------------------------------------
 
 pub(super) fn find_map_with_ground(project: &Project) -> Option<Key> {
+    let schema = project.map_schema()?;
+    let first_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .map(|layer| layer.key.clone())?;
     let mut best: Option<(usize, Key)> = None;
-    for (key, map) in &project.maps {
+    for (key, map) in &project.map_documents {
         let ground = map
             .graphic_layers
-            .first()
+            .get(&first_layer)
             .map(|layer| layer.rows.iter().map(|row| row.tiles.len()).sum::<usize>())
             .unwrap_or(0);
-        let score = ground + map.header.fill_tile.max(0) as usize;
+        let fill = map
+            .header
+            .get("fill_tile")
+            .and_then(map_model::value_i32)
+            .unwrap_or(0)
+            .max(0) as usize;
+        let score = ground + fill;
         if score > 0 && best.as_ref().is_none_or(|(old, _)| score > *old) {
             best = Some((score, key.clone()));
         }
@@ -793,11 +807,15 @@ pub(super) fn find_map_with_ground(project: &Project) -> Option<Key> {
 }
 
 pub(super) fn find_town_map(project: &Project) -> Option<Key> {
+    let schema = project.map_schema()?;
     let mut best: Option<(bool, usize, Key)> = None;
-    for (key, map) in &project.maps {
-        let warps: usize = map.warp_rows.iter().map(|row| row.tiles.len()).sum();
-        let score = warps * 4 + map.signs.len() * 3 + map.npcs.len() + map.items.len();
-        let preferred = map.header.name.trim().eq_ignore_ascii_case("Aeven");
+    for (key, map) in &project.map_documents {
+        let warps = entity_records(map, schema, "warp").len();
+        let signs = entity_records(map, schema, "sign").len();
+        let npcs = entity_records(map, schema, "npc_spawn").len();
+        let items = entity_records(map, schema, "item_spawn").len();
+        let score = warps * 4 + signs * 3 + npcs + items;
+        let preferred = map_name(map, schema).trim().eq_ignore_ascii_case("Aeven");
         if score > 0
             && best
                 .as_ref()
@@ -812,33 +830,42 @@ pub(super) fn find_town_map(project: &Project) -> Option<Key> {
 pub(super) type WarpCandidate = (Key, (i32, i32), Key, (i32, i32));
 
 pub(super) fn find_visible_warp(project: &Project) -> Option<WarpCandidate> {
-    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    let schema = project.map_schema()?;
+    let layer = entity_layer_by_role(schema, "warp")?;
+    let mut keys: Vec<&Key> = project.map_documents.keys().collect();
     keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     let mut fallback = None;
     for key in keys {
-        let map = &project.maps[key];
-        for row in &map.warp_rows {
-            for tile in &row.tiles {
-                let RefValue::Key(dest) = &tile.warp.destination_map else {
-                    continue;
-                };
-                if !project.maps.contains_key(dest) {
-                    continue;
-                }
-                let dest_tile = (tile.warp.destination_x, tile.warp.destination_y);
-                if fallback.is_none() {
-                    fallback = Some((key.clone(), (tile.x, row.y), dest.clone(), dest_tile));
-                }
-                if dest == key {
-                    continue;
-                }
-                let center = eostudio_render::map::default_view_center(map);
-                let (origin_x, origin_y) = eostudio_render::tile_to_view(center, (tile.x, row.y));
-                let sx = origin_x + 32;
-                let sy = origin_y + 16;
-                if (40..580).contains(&sx) && (30..270).contains(&sy) {
-                    return Some((key.clone(), (tile.x, row.y), dest.clone(), dest_tile));
-                }
+        let map = &project.map_documents[key];
+        for record in entity_layer_records(map, &layer.key) {
+            let Some(tile) = entity_coord(&layer.fields, record) else {
+                continue;
+            };
+            let Some(triple) = entity_coord_triples(layer, record)
+                .into_iter()
+                .find(|triple| triple.table.as_deref() == Some("maps"))
+            else {
+                continue;
+            };
+            let RefValue::Key(dest) = &triple.map else {
+                continue;
+            };
+            if !project.map_documents.contains_key(dest) {
+                continue;
+            }
+            let dest_tile = (triple.x, triple.y);
+            if fallback.is_none() {
+                fallback = Some((key.clone(), tile, dest.clone(), dest_tile));
+            }
+            if dest == key {
+                continue;
+            }
+            let center = eostudio_render::map::default_view_center(schema, map);
+            let (origin_x, origin_y) = eostudio_render::tile_to_view(center, tile);
+            let sx = origin_x + 32;
+            let sy = origin_y + 16;
+            if (40..580).contains(&sx) && (30..270).contains(&sy) {
+                return Some((key.clone(), tile, dest.clone(), dest_tile));
             }
         }
     }
@@ -846,27 +873,34 @@ pub(super) fn find_visible_warp(project: &Project) -> Option<WarpCandidate> {
 }
 
 pub(super) fn find_visible_spawn(project: &Project) -> Option<(Key, (i32, i32), Key)> {
-    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    let schema = project.map_schema()?;
+    let layer = entity_layer_by_role(schema, "npc_spawn")?;
+    let mut keys: Vec<&Key> = project.map_documents.keys().collect();
     keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     let mut fallback = None;
     for key in keys {
-        let map = &project.maps[key];
-        for spawn in &map.npcs {
-            let RefValue::Key(npc_key) = &spawn.npc else {
+        let map = &project.map_documents[key];
+        for record in entity_layer_records(map, &layer.key) {
+            let Some(tile) = entity_coord(&layer.fields, record) else {
+                continue;
+            };
+            let Some(reference) = entity_first_ref(layer, record) else {
+                continue;
+            };
+            let RefValue::Key(npc_key) = reference.value else {
                 continue;
             };
             if !project
                 .tables
-                .get("npcs")
+                .get(&reference.table)
                 .is_some_and(|npcs| npcs.contains_key(npc_key))
             {
                 continue;
             }
-            let tile = (spawn.x, spawn.y);
             if fallback.is_none() {
                 fallback = Some((key.clone(), tile, npc_key.clone()));
             }
-            let center = eostudio_render::map::default_view_center(map);
+            let center = eostudio_render::map::default_view_center(schema, map);
             let (origin_x, origin_y) = eostudio_render::tile_to_view(center, tile);
             let sx = origin_x + 32;
             let sy = origin_y + 16;
@@ -987,14 +1021,18 @@ pub(super) fn scan_spell_with_effect(
 }
 
 pub(super) fn find_stacked_spawn_tile(project: &Project) -> Option<(Key, (i32, i32), usize)> {
-    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    let schema = project.map_schema()?;
+    let layer = entity_layer_by_role(schema, "npc_spawn")?;
+    let mut keys: Vec<&Key> = project.map_documents.keys().collect();
     keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     let mut best: Option<(Key, (i32, i32), usize)> = None;
     for key in keys {
-        let map = &project.maps[key];
+        let map = &project.map_documents[key];
         let mut counts: BTreeMap<(i32, i32), usize> = BTreeMap::new();
-        for spawn in &map.npcs {
-            *counts.entry((spawn.x, spawn.y)).or_insert(0) += 1;
+        for record in entity_layer_records(map, &layer.key) {
+            if let Some(tile) = entity_coord(&layer.fields, record) {
+                *counts.entry(tile).or_insert(0) += 1;
+            }
         }
         for (tile, count) in counts {
             if count >= 3 && best.as_ref().is_none_or(|(_, _, old)| count > *old) {
@@ -1006,19 +1044,26 @@ pub(super) fn find_stacked_spawn_tile(project: &Project) -> Option<(Key, (i32, i
 }
 
 pub(super) fn find_chest_object_tile(project: &Project) -> Option<(Key, (i32, i32), i32)> {
-    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    let schema = project.map_schema()?;
+    let map_schema = schema.map.as_ref()?;
+    let spec_def = map_model::spec_grid_def(schema)?;
+    let object_key = map_schema.graphic_layers.get(1)?.key.clone();
+    let mut keys: Vec<&Key> = project.map_documents.keys().collect();
     keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     for key in keys {
-        let map = &project.maps[key];
-        for row in &map.tile_spec_rows {
+        let map = &project.map_documents[key];
+        let Some(grid) = map.grid_layers.get(&spec_def.key) else {
+            continue;
+        };
+        for row in &grid.rows {
             for tile in &row.tiles {
-                if tile.tile_spec != 9 {
+                if map_model::enum_value_i32(schema, &spec_def.enum_name, &tile.value) != 9 {
                     continue;
                 }
-                let graphic = map.graphic_layers[1]
-                    .rows
-                    .iter()
-                    .find(|graphic_row| graphic_row.y == row.y)
+                let graphic = map
+                    .graphic_layers
+                    .get(&object_key)
+                    .and_then(|layer| layer.rows.iter().find(|graphic_row| graphic_row.y == row.y))
                     .and_then(|graphic_row| {
                         graphic_row
                             .tiles
@@ -1525,13 +1570,11 @@ pub(super) fn g2_find_spell_with_graphics(project: &Project) -> Option<(Key, Str
 }
 
 pub(super) fn g2_map_name(project: &Project, key: &Key) -> String {
-    let map = &project.maps[key];
-    let trimmed = map.header.name.trim();
-    if trimmed.is_empty() {
-        key.as_str().to_owned()
-    } else {
-        trimmed.to_owned()
-    }
+    let map = &project.map_documents[key];
+    let Some(schema) = project.map_schema() else {
+        return key.as_str().to_owned();
+    };
+    map_display_name(key, map, schema)
 }
 
 /// Independent scan of the map graphic layers for `resource`: one entry per
@@ -1541,18 +1584,32 @@ pub(super) fn g2_expected_map_usage(
     file: &str,
     resource: u32,
 ) -> Vec<(Key, String, i32, i32)> {
-    let layers = gfx_usage::library_map_layers(file).expect("map library");
-    let mut keys: Vec<&Key> = project.maps.keys().collect();
+    let Some(schema) = project.map_schema() else {
+        return Vec::new();
+    };
+    let layers = gfx_usage::library_map_layers(schema, file).unwrap_or_default();
+    let definitions = schema
+        .map
+        .as_ref()
+        .map(|map| map.graphic_layers.clone())
+        .unwrap_or_default();
+    let mut keys: Vec<&Key> = project.map_documents.keys().collect();
     keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     let mut out = Vec::new();
     for key in keys {
-        let map = &project.maps[key];
+        let map = &project.map_documents[key];
         let mut best: Option<(i32, i32)> = None;
-        for &layer in layers {
-            for row in &map.graphic_layers[layer].rows {
+        for &layer_index in &layers {
+            let Some(def) = definitions.get(layer_index) else {
+                continue;
+            };
+            let Some(layer) = map.graphic_layers.get(&def.key) else {
+                continue;
+            };
+            for row in &layer.rows {
                 for tile in &row.tiles {
                     if tile.graphic < 1
-                        || i64::from(tile.graphic) + gfx_usage::MAP_RESOURCE_OFFSET
+                        || i64::from(tile.graphic) + i64::from(def.resource_offset)
                             != i64::from(resource)
                     {
                         continue;
@@ -1727,7 +1784,7 @@ pub(super) fn u1_find_inn_with_map(project: &Project) -> Option<Key> {
     let inns = project.tables.get("inns")?;
     for (key, record) in inns {
         if let Some(Value::Ref(RefValue::Key(map_key))) = record.get("spawn_map")
-            && project.maps.contains_key(map_key)
+            && project.map_documents.contains_key(map_key)
         {
             return Some(key.clone());
         }

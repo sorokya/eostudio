@@ -851,7 +851,7 @@ fn m48_b2_type_aware_fields_group_help_and_equipment_gender() {
             .expect("map picker entries")
             .len()
     };
-    assert_eq!(map_entries, project.maps.len() + 1);
+    assert_eq!(map_entries, project.map_documents.len() + 1);
     let spec1_before = edit::value_at(
         &project,
         &RecordRef::new("items", teleport_key.clone()),

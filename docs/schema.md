@@ -529,6 +529,7 @@ animation_frames = 4           # Quarter-width frames
 blend_alpha = 0                # 0 = colour-keyed, otherwise alpha
 fill_field = "fill_tile"       # Header field prefilled into this layer
 icon = "gfx003:101"            # Optional palette icon resource
+spec_hidden = true             # Hide this layer on trap/hidden-spike spec tiles
 ```
 
 `anchor = "top_left"` places the sprite at tile origin + offset;
@@ -551,7 +552,12 @@ role = "spec"                  # Optional semantic role (`spec`)
 ```
 
 The enum variants are the stored values; `[enum_attrs.TileSpec.<Variant>]`
-`icon = "gfxNNN:resource"` names the palette icon for each value.
+attributes carry editor and render rules: `icon = "gfxNNN:resource"` is the
+palette icon, `color = "#rrggbb"` and `glyph` style its Specs overlay marker,
+`label` overrides the display name, `cursor = 1` marks a spec that triggers the
+client tile cursor, `trap = 1` / `hidden = 1` hide spec-hidden layers on that
+tile (with `trap_reveal_timer` / player presence), and
+`marker = "item_spawn"` places the item-spawn editor marker on that tile.
 
 ### Entity layers
 

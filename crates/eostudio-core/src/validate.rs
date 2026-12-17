@@ -13,7 +13,10 @@ use crate::drops::effective_drop_rates;
 use crate::edit::RecordRef;
 use crate::index::{FieldPath, RefIndex, Source};
 use crate::keys::Key;
-use crate::map::{LAYER_NAMES, ProjectMap};
+use crate::map_model::{
+    MapDocument, entity_coord, entity_coord_triples, entity_layer_records, entity_refs, map_height,
+    map_width,
+};
 use crate::project::Project;
 use crate::record::owner_field_name;
 use crate::record::refs::target_table;
@@ -488,8 +491,10 @@ pub fn validate_records(project: &Project, refs: &RefIndex, changed: &[RecordRef
 
 fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut Vec<Problem>) {
     if target.table == "maps" {
-        if let Some(map) = project.maps.get(&target.key) {
-            validate_map(project, &target.key, map, problems);
+        if let (Some(map), Some(schema)) =
+            (project.map_documents.get(&target.key), project.map_schema())
+        {
+            validate_map(project, schema, &target.key, map, problems);
         }
         return;
     }
@@ -779,12 +784,15 @@ fn validate_coord_triples(
         let Some(map_key) = resolve_ref_key(project, &table, map_value) else {
             continue;
         };
-        let Some(map) = project.maps.get(&map_key) else {
+        let Some(map) = project.map_documents.get(&map_key) else {
+            continue;
+        };
+        let Some(map_schema) = project.map_schema() else {
             continue;
         };
         let x = record_int(record, &triple.x.name).unwrap_or(0);
         let y = record_int(record, &triple.y.name).unwrap_or(0);
-        if !map_in_bounds(map, x as i32, y as i32) {
+        if !map_in_bounds(map_schema, map, x as i32, y as i32) {
             let path = FieldPath::new(triple.map.name.clone());
             push(
                 problems,
@@ -793,7 +801,8 @@ fn validate_coord_triples(
                 origin.location(&path),
                 format!(
                     "coordinate ({x},{y}) is outside `{map_key}` bounds 0..={}, 0..={}",
-                    map.header.width, map.header.height
+                    map_width(map, map_schema),
+                    map_height(map, map_schema)
                 ),
             );
         }
@@ -923,7 +932,7 @@ fn level_cap_message(number: i64, cap: i64, max_level: i64, capacity: i64) -> St
 
 fn target_exists(project: &Project, table: &str, key: &Key) -> bool {
     match table {
-        "maps" => project.maps.contains_key(key),
+        "maps" => project.map_documents.contains_key(key),
         "quests" => project.quests.contains_key(key),
         _ => project
             .tables
@@ -1105,189 +1114,206 @@ fn validate_type_value(
     }
 }
 
-fn map_in_bounds(map: &ProjectMap, x: i32, y: i32) -> bool {
+fn map_in_bounds(schema: &Schema, map: &MapDocument, x: i32, y: i32) -> bool {
     // The project map header keeps the EMF stored char: the logical map size
     // is width+1 by height+1, so x/y range from 0 through width/height inclusive.
     // eo-verity client `Mapprotection.cpp:534` checks `x <= width && y <= height`;
     // server `Mapcontrol.cpp:879-880` adds one when loading.
-    x >= 0 && y >= 0 && x <= map.header.width && y <= map.header.height
+    x >= 0 && y >= 0 && x <= map_width(map, schema) && y <= map_height(map, schema)
 }
 
 fn validate_maps(project: &Project, problems: &mut Vec<Problem>) {
-    for (map_key, map) in &project.maps {
-        validate_map(project, map_key, map, problems);
+    let Some(schema) = project.map_schema() else {
+        return;
+    };
+    for (map_key, map) in &project.map_documents {
+        validate_map(project, schema, map_key, map, problems);
     }
 }
 
-fn validate_map(project: &Project, map_key: &Key, map: &ProjectMap, problems: &mut Vec<Problem>) {
-    let width = map.header.width;
-    let height = map.header.height;
-
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        let path = FieldPath::new(format!("spawns[{index}]"));
-        let location = map_location(map_key, Some(spawn.x), Some(spawn.y), &path);
-        if !map_in_bounds(map, spawn.x, spawn.y) {
-            push(
-                problems,
-                Severity::Error,
-                SPAWN_OFF_MAP,
-                location,
-                format!(
-                    "spawn ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                    spawn.x, spawn.y
-                ),
-            );
-        }
-        validate_map_ref(
-            project,
-            map_key,
-            spawn.x,
-            spawn.y,
-            &path.field("npc"),
-            "npcs",
-            &spawn.npc,
-            problems,
-        );
+fn entity_path(
+    layer: &crate::schema::EntityLayerDef,
+    index: usize,
+    coord: Option<(i32, i32)>,
+) -> String {
+    if layer.row_grouped
+        && let Some((x, y)) = coord
+    {
+        return format!("{}[{},{}]", layer.key, x, y);
     }
+    format!("{}[{}]", layer.key, index)
+}
 
-    for (index, chest) in map.items.iter().enumerate() {
-        let path = FieldPath::new(format!("chests[{index}]"));
-        let location = map_location(map_key, Some(chest.x), Some(chest.y), &path);
-        if !map_in_bounds(map, chest.x, chest.y) {
-            push(
-                problems,
-                Severity::Error,
-                CHEST_OFF_MAP,
-                location,
-                format!(
-                    "chest ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                    chest.x, chest.y
-                ),
-            );
-        }
-        validate_map_ref(
-            project,
-            map_key,
-            chest.x,
-            chest.y,
-            &path.field("item"),
-            "items",
-            &chest.item,
-            problems,
-        );
-    }
+fn validate_map(
+    project: &Project,
+    schema: &Schema,
+    map_key: &Key,
+    map: &MapDocument,
+    problems: &mut Vec<Problem>,
+) {
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
+    let Some(map_schema) = &schema.map else {
+        return;
+    };
 
-    for row in &map.warp_rows {
-        for tile in &row.tiles {
-            let path = FieldPath::new(format!("warps[{},{}]", tile.x, row.y));
-            let location = map_location(map_key, Some(tile.x), Some(row.y), &path);
+    for layer in &map_schema.entity_layers {
+        let records = entity_layer_records(map, &layer.key);
+        for (index, record) in records.iter().enumerate() {
+            let coord = entity_coord(&layer.fields, record);
+            let base = entity_path(layer, index, coord);
+            let path = FieldPath::new(base.clone());
+            let role = layer.role.as_deref().unwrap_or("");
+            let x = coord.map_or(0, |value| value.0);
+            let y = coord.map_or(0, |value| value.1);
+            let location = map_location(map_key, coord.map(|_| x), coord.map(|_| y), &path);
+            if let Some((x, y)) = coord
+                && !map_in_bounds(schema, map, x, y)
+            {
+                let (code, noun) = match role {
+                    "npc_spawn" => (SPAWN_OFF_MAP, "spawn"),
+                    "item_spawn" => (CHEST_OFF_MAP, "item spawn"),
+                    "warp" => (WARP_OFF_MAP, "warp"),
+                    "sign" => (SIGN_OFF_MAP, "sign"),
+                    _ => (TILE_OFF_MAP, "entity"),
+                };
+                push(
+                    problems,
+                    Severity::Error,
+                    code,
+                    location.clone(),
+                    format!("{noun} ({x},{y}) is outside map bounds 0..={width}, 0..={height}"),
+                );
+            }
+
+            // Level-cap checks on schema fields that hold character levels.
             let max_level = i64::from(project.formulas.max_level);
             let capacity = EO_CHAR_MAX;
             let cap = max_level.min(capacity);
-            let level_required = i64::from(tile.warp.level_required);
-            if level_required > cap {
-                push(
-                    problems,
-                    Severity::Error,
-                    LEVEL_ABOVE_CAP,
-                    map_location(
-                        map_key,
-                        Some(tile.x),
-                        Some(row.y),
-                        &path.field("level_required"),
-                    ),
-                    level_cap_message(level_required, cap, max_level, capacity),
-                );
-            }
-            if !map_in_bounds(map, tile.x, row.y) {
-                push(
-                    problems,
-                    Severity::Error,
-                    WARP_OFF_MAP,
-                    location.clone(),
-                    format!(
-                        "warp ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                        tile.x, row.y
-                    ),
-                );
-            }
-            match &tile.warp.destination_map {
-                RefValue::Dangling(id) => push(
-                    problems,
-                    Severity::Error,
-                    DANGLING_REF,
-                    map_location(map_key, Some(tile.x), Some(row.y), &path.field("to")),
-                    format!("dangling reference id {id} in `maps`"),
-                ),
-                RefValue::Key(destination_key) => match project.maps.get(destination_key) {
-                    None => push(
+            for field in &layer.fields {
+                if !is_level_field(field) {
+                    continue;
+                }
+                let Some(value) = record
+                    .get(&field.name)
+                    .and_then(crate::map_model::value_i32)
+                else {
+                    continue;
+                };
+                let level_required = i64::from(value);
+                if level_required > cap {
+                    push(
                         problems,
                         Severity::Error,
-                        MISSING_REF,
-                        map_location(map_key, Some(tile.x), Some(row.y), &path.field("to")),
-                        format!("`maps` record `{destination_key}` does not exist"),
-                    ),
-                    Some(destination) => {
-                        let destination_x = tile.warp.destination_x;
-                        let destination_y = tile.warp.destination_y;
-                        if !map_in_bounds(destination, destination_x, destination_y) {
-                            push(
-                                problems,
-                                Severity::Error,
-                                WARP_TARGET_OFF_MAP,
-                                location,
-                                format!(
-                                    "warp destination ({destination_x},{destination_y}) is outside `{destination_key}` bounds 0..={}, 0..={}",
-                                    destination.header.width, destination.header.height
-                                ),
-                            );
-                        }
-                    }
-                },
-                RefValue::None => {}
+                        LEVEL_ABOVE_CAP,
+                        map_location(
+                            map_key,
+                            coord.map(|_| x),
+                            coord.map(|_| y),
+                            &path.field(&field.name),
+                        ),
+                        level_cap_message(level_required, cap, max_level, capacity),
+                    );
+                }
             }
-        }
-    }
 
-    for (index, sign) in map.signs.iter().enumerate() {
-        if !map_in_bounds(map, sign.x, sign.y) {
-            let path = FieldPath::new(format!("signs[{index}]"));
-            push(
-                problems,
-                Severity::Error,
-                SIGN_OFF_MAP,
-                map_location(map_key, Some(sign.x), Some(sign.y), &path),
-                format!(
-                    "sign ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                    sign.x, sign.y
-                ),
-            );
-        }
-    }
-
-    for row in &map.tile_spec_rows {
-        for tile in &row.tiles {
-            if !map_in_bounds(map, tile.x, row.y) {
-                let path = FieldPath::new(format!("specs[{},{}]", row.y, tile.x));
-                push(
+            for reference in entity_refs(layer, record) {
+                if reference.table == "maps" {
+                    continue;
+                }
+                validate_map_ref(
+                    project,
+                    map_key,
+                    x,
+                    y,
+                    &FieldPath::new(format!("{base}.{}", reference.path)),
+                    &reference.table,
+                    reference.value,
                     problems,
-                    Severity::Error,
-                    TILE_OFF_MAP,
-                    map_location(map_key, Some(tile.x), Some(row.y), &path),
-                    format!(
-                        "spec tile ({},{}) is outside map bounds 0..={width}, 0..={height}",
-                        tile.x, row.y
-                    ),
                 );
             }
+            for triple in entity_coord_triples(layer, record) {
+                if triple.table.as_deref() != Some("maps") {
+                    continue;
+                }
+                let map_path = FieldPath::new(format!("{base}.{}", triple.path));
+                match &triple.map {
+                    RefValue::Dangling(id) => push(
+                        problems,
+                        Severity::Error,
+                        DANGLING_REF,
+                        map_location(map_key, coord.map(|_| x), coord.map(|_| y), &map_path),
+                        format!("dangling reference id {id} in `maps`"),
+                    ),
+                    RefValue::Key(destination_key) => {
+                        match project.map_documents.get(destination_key) {
+                            None => push(
+                                problems,
+                                Severity::Error,
+                                MISSING_REF,
+                                map_location(
+                                    map_key,
+                                    coord.map(|_| x),
+                                    coord.map(|_| y),
+                                    &map_path,
+                                ),
+                                format!("`maps` record `{destination_key}` does not exist"),
+                            ),
+                            Some(destination) => {
+                                if !map_in_bounds(schema, destination, triple.x, triple.y) {
+                                    push(
+                                        problems,
+                                        Severity::Error,
+                                        WARP_TARGET_OFF_MAP,
+                                        location.clone(),
+                                        format!(
+                                            "warp destination ({},{}) is outside `{destination_key}` bounds 0..={}, 0..={}",
+                                            triple.x,
+                                            triple.y,
+                                            map_width(destination, schema),
+                                            map_height(destination, schema)
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    RefValue::None => {}
+                }
+            }
         }
     }
 
-    for (layer_index, layer) in map.graphic_layers.iter().enumerate() {
-        let layer_name = LAYER_NAMES[layer_index];
+    if let Some(grid_def) = crate::map_model::spec_grid_def(schema)
+        && let Some(grid) = map.grid_layers.get(&grid_def.key)
+    {
+        for row in &grid.rows {
+            for tile in &row.tiles {
+                if !map_in_bounds(schema, map, tile.x, row.y) {
+                    let path = FieldPath::new(format!("{}[{},{}]", grid_def.key, row.y, tile.x));
+                    push(
+                        problems,
+                        Severity::Error,
+                        TILE_OFF_MAP,
+                        map_location(map_key, Some(tile.x), Some(row.y), &path),
+                        format!(
+                            "tile ({},{}) on layer `{}` is outside map bounds 0..={width}, 0..={height}",
+                            tile.x, row.y, grid_def.key
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    for layer_def in &map_schema.graphic_layers {
+        let Some(layer) = map.graphic_layers.get(&layer_def.key) else {
+            continue;
+        };
+        let layer_name = &layer_def.key;
         for row in &layer.rows {
             for tile in &row.tiles {
-                if !map_in_bounds(map, tile.x, row.y) {
+                if !map_in_bounds(schema, map, tile.x, row.y) {
                     let path = FieldPath::new(format!("layers.{layer_name}[{},{}]", row.y, tile.x));
                     push(
                         problems,
@@ -1605,43 +1631,103 @@ fn validate_orphan_standalone_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::{
-        MapGraphicLayer, MapGraphicRow, MapGraphicRowTile, MapHeader, MapItem, MapSign, MapSpawn,
-        MapTileSpecRow, MapTileSpecRowTile, MapWarp, MapWarpRow, MapWarpRowTile,
+    use crate::map_model::{
+        GraphicRow, GraphicTile, GridRow, GridTile, entity_record, set_map_name, set_map_size,
     };
     use crate::project::blank_record;
+    use crate::schema::presets;
 
     fn key(name: &str) -> Key {
         Key::new(name).unwrap()
     }
 
-    fn empty_map(width: i32, height: i32) -> ProjectMap {
-        ProjectMap {
-            header: MapHeader {
-                rid: [0, 0],
-                name: "Test".to_owned(),
-                map_type: 0,
-                timed_effect: 0,
-                music_id: 0,
-                music_control: 0,
-                ambient_sound_id: 0,
-                width,
-                height,
-                fill_tile: 0,
-                map_available: true,
-                can_scroll: true,
-                relog_x: 0,
-                relog_y: 0,
-                reserved_header_byte: 0,
-            },
-            npcs: Vec::new(),
-            legacy_door_keys: Vec::new(),
-            items: Vec::new(),
-            tile_spec_rows: Vec::new(),
-            warp_rows: Vec::new(),
-            graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-            signs: Vec::new(),
-        }
+    fn map_schema() -> Schema {
+        presets::load_table(presets::DEFAULT_PRESET, "maps").unwrap()
+    }
+
+    fn empty_map(width: i32, height: i32) -> MapDocument {
+        let schema = map_schema();
+        let mut document = MapDocument::empty(&schema);
+        set_map_name(&mut document, &schema, "Test");
+        set_map_size(&mut document, &schema, width, height);
+        document
+    }
+
+    fn push_spawn(map: &mut MapDocument, x: i32, y: i32, npc: RefValue) {
+        let schema = map_schema();
+        map.entity_layers
+            .entry("spawns".into())
+            .or_default()
+            .push(entity_record(
+                &schema,
+                "spawns",
+                &[
+                    ("x", Value::Int(i64::from(x))),
+                    ("y", Value::Int(i64::from(y))),
+                    ("npc", Value::Ref(npc)),
+                ],
+            ));
+    }
+
+    fn push_item(map: &mut MapDocument, x: i32, y: i32, item: RefValue) {
+        let schema = map_schema();
+        map.entity_layers
+            .entry("chests".into())
+            .or_default()
+            .push(entity_record(
+                &schema,
+                "chests",
+                &[
+                    ("x", Value::Int(i64::from(x))),
+                    ("y", Value::Int(i64::from(y))),
+                    ("item", Value::Ref(item)),
+                ],
+            ));
+    }
+
+    fn push_warp(
+        map: &mut MapDocument,
+        x: i32,
+        y: i32,
+        destination: RefValue,
+        destination_x: i32,
+        destination_y: i32,
+        level_required: i32,
+    ) {
+        let schema = map_schema();
+        let mut to = Record::new();
+        to.insert("map".into(), Value::Ref(destination));
+        to.insert("x".into(), Value::Int(i64::from(destination_x)));
+        to.insert("y".into(), Value::Int(i64::from(destination_y)));
+        map.entity_layers
+            .entry("warps".into())
+            .or_default()
+            .push(entity_record(
+                &schema,
+                "warps",
+                &[
+                    ("x", Value::Int(i64::from(x))),
+                    ("y", Value::Int(i64::from(y))),
+                    ("to", Value::Struct(to)),
+                    ("level_required", Value::Int(i64::from(level_required))),
+                ],
+            ));
+    }
+
+    fn push_sign(map: &mut MapDocument, x: i32, y: i32, data: &str) {
+        let schema = map_schema();
+        map.entity_layers
+            .entry("signs".into())
+            .or_default()
+            .push(entity_record(
+                &schema,
+                "signs",
+                &[
+                    ("x", Value::Int(i64::from(x))),
+                    ("y", Value::Int(i64::from(y))),
+                    ("string_data", Value::Str(data.to_owned())),
+                ],
+            ));
     }
 
     fn project() -> Project {
@@ -1825,20 +1911,8 @@ mod tests {
     fn warp_off_map_is_an_error() {
         let mut project = project();
         let mut map = empty_map(10, 10);
-        map.warp_rows.push(MapWarpRow {
-            y: 0,
-            tiles: vec![MapWarpRowTile {
-                x: 11,
-                warp: MapWarp {
-                    destination_map: RefValue::None,
-                    destination_x: 0,
-                    destination_y: 0,
-                    level_required: 0,
-                    door: 0,
-                },
-            }],
-        });
-        project.insert_map(key("test_map"), map);
+        push_warp(&mut map, 11, 0, RefValue::None, 0, 0, 0);
+        project.insert_map_document(key("test_map"), map);
         let found = problems(&project);
         let problem = found
             .iter()
@@ -1860,22 +1934,10 @@ mod tests {
     fn warp_target_off_map_is_an_error() {
         let mut project = project();
         let destination = empty_map(5, 5);
-        project.insert_map(key("destination"), destination);
+        project.insert_map_document(key("destination"), destination);
         let mut map = empty_map(10, 10);
-        map.warp_rows.push(MapWarpRow {
-            y: 2,
-            tiles: vec![MapWarpRowTile {
-                x: 3,
-                warp: MapWarp {
-                    destination_map: RefValue::Key(key("destination")),
-                    destination_x: 6,
-                    destination_y: 2,
-                    level_required: 0,
-                    door: 0,
-                },
-            }],
-        });
-        project.insert_map(key("origin"), map);
+        push_warp(&mut map, 3, 2, RefValue::Key(key("destination")), 6, 2, 0);
+        project.insert_map_document(key("origin"), map);
         let found = problems(&project);
         let problem = found
             .iter()
@@ -1889,15 +1951,8 @@ mod tests {
     fn spawn_off_map_is_an_error() {
         let mut project = project();
         let mut map = empty_map(10, 10);
-        map.npcs.push(MapSpawn {
-            x: 11,
-            y: 2,
-            npc: RefValue::None,
-            spawn_type: 0,
-            spawn_time: 0,
-            amount: 1,
-        });
-        project.insert_map(key("test_map"), map);
+        push_spawn(&mut map, 11, 2, RefValue::None);
+        project.insert_map_document(key("test_map"), map);
         let found = problems(&project);
         let problem = found
             .iter()
@@ -1910,14 +1965,8 @@ mod tests {
     fn sign_off_map_is_an_error() {
         let mut project = project();
         let mut map = empty_map(10, 10);
-        map.signs.push(MapSign {
-            x: 2,
-            y: 11,
-            title: "Sign".to_owned(),
-            message: "Message".to_owned(),
-            raw: None,
-        });
-        project.insert_map(key("test_map"), map);
+        push_sign(&mut map, 2, 11, "SignMessage");
+        project.insert_map_document(key("test_map"), map);
         let found = problems(&project);
         let problem = found
             .iter()
@@ -1930,16 +1979,8 @@ mod tests {
     fn chest_off_map_is_an_error() {
         let mut project = project();
         let mut map = empty_map(10, 10);
-        map.items.push(MapItem {
-            x: 2,
-            y: -1,
-            key: 0,
-            chest_slot: 0,
-            item: RefValue::None,
-            spawn_time: 0,
-            amount: 1,
-        });
-        project.insert_map(key("test_map"), map);
+        push_item(&mut map, 2, -1, RefValue::None);
+        project.insert_map_document(key("test_map"), map);
         let found = problems(&project);
         let problem = found
             .iter()
@@ -1952,15 +1993,26 @@ mod tests {
     fn tile_off_map_is_an_error() {
         let mut project = project();
         let mut map = empty_map(10, 10);
-        map.graphic_layers[0].rows.push(MapGraphicRow {
-            y: 3,
-            tiles: vec![MapGraphicRowTile { x: 11, graphic: 5 }],
-        });
-        map.tile_spec_rows.push(MapTileSpecRow {
-            y: 11,
-            tiles: vec![MapTileSpecRowTile { x: 2, tile_spec: 0 }],
-        });
-        project.insert_map(key("test_map"), map);
+        map.graphic_layers
+            .get_mut("ground")
+            .unwrap()
+            .rows
+            .push(GraphicRow {
+                y: 3,
+                tiles: vec![GraphicTile { x: 11, graphic: 5 }],
+            });
+        map.grid_layers
+            .get_mut("specs")
+            .unwrap()
+            .rows
+            .push(GridRow {
+                y: 11,
+                tiles: vec![GridTile {
+                    x: 2,
+                    value: Value::Enum("wall".into()),
+                }],
+            });
+        project.insert_map_document(key("test_map"), map);
         let found = problems(&project);
         let tile_problems: Vec<&Problem> =
             found.iter().filter(|p| p.code == TILE_OFF_MAP).collect();
@@ -2162,42 +2214,15 @@ mod tests {
         for index in 0..3 {
             let mut map = empty_map(10, 10);
             if index == 0 {
-                map.npcs.push(MapSpawn {
-                    x: 11,
-                    y: 1,
-                    npc: RefValue::Key(key("npc_0")),
-                    spawn_type: 0,
-                    spawn_time: 0,
-                    amount: 1,
-                });
+                push_spawn(&mut map, 11, 1, RefValue::Key(key("npc_0")));
             }
             if index == 1 {
-                map.items.push(MapItem {
-                    x: 3,
-                    y: 3,
-                    key: 0,
-                    chest_slot: 0,
-                    item: RefValue::Key(key("item_0")),
-                    spawn_time: 0,
-                    amount: 1,
-                });
+                push_item(&mut map, 3, 3, RefValue::Key(key("item_0")));
             }
             if index == 2 {
-                map.warp_rows.push(MapWarpRow {
-                    y: 2,
-                    tiles: vec![MapWarpRowTile {
-                        x: 2,
-                        warp: MapWarp {
-                            destination_map: RefValue::Key(key("map_0")),
-                            destination_x: 12,
-                            destination_y: 2,
-                            level_required: 0,
-                            door: 0,
-                        },
-                    }],
-                });
+                push_warp(&mut map, 2, 2, RefValue::Key(key("map_0")), 12, 2, 0);
             }
-            project.insert_map(key(&format!("map_{index}")), map);
+            project.insert_map_document(key(&format!("map_{index}")), map);
         }
         project
     }
@@ -2379,83 +2404,81 @@ mod tests {
                     // Edit a map: bounds, spawns, chests or warps.
                     let map_key = map_keys[next(map_keys.len())].clone();
                     let target = RecordRef::new("maps", map_key.clone());
-                    let old = project.maps.get(&map_key).cloned();
+                    let old = project.map_documents.get(&map_key).cloned();
                     if let Some(mut map) = old.clone() {
+                        let schema = map_schema();
                         match next(4) {
                             0 => {
-                                map.header.width = 2 + next(10) as i32;
-                                map.header.height = 2 + next(10) as i32;
+                                set_map_size(
+                                    &mut map,
+                                    &schema,
+                                    2 + next(10) as i32,
+                                    2 + next(10) as i32,
+                                );
                             }
                             1 => {
-                                if map.npcs.len() > 1 {
-                                    map.npcs.remove(next(map.npcs.len()));
+                                let spawns = map.entity_layers.entry("spawns".into()).or_default();
+                                if spawns.len() > 1 {
+                                    spawns.remove(next(spawns.len()));
                                 } else {
-                                    map.npcs.push(MapSpawn {
-                                        x: next(20) as i32 - 2,
-                                        y: next(20) as i32 - 2,
-                                        npc: match next(3) {
+                                    push_spawn(
+                                        &mut map,
+                                        next(20) as i32 - 2,
+                                        next(20) as i32 - 2,
+                                        match next(3) {
                                             0 => RefValue::Key(
                                                 npc_keys[next(npc_keys.len())].clone(),
                                             ),
                                             1 => RefValue::Dangling(5),
                                             _ => RefValue::None,
                                         },
-                                        spawn_type: 0,
-                                        spawn_time: 0,
-                                        amount: 1,
-                                    });
+                                    );
                                 }
                             }
                             2 => {
-                                if map.items.is_empty() {
-                                    map.items.push(MapItem {
-                                        x: next(15) as i32,
-                                        y: next(15) as i32,
-                                        key: 0,
-                                        chest_slot: 0,
-                                        item: RefValue::Key(key("ghost_item")),
-                                        spawn_time: 0,
-                                        amount: 1,
-                                    });
+                                let items = map.entity_layers.entry("chests".into()).or_default();
+                                if items.is_empty() {
+                                    push_item(
+                                        &mut map,
+                                        next(15) as i32,
+                                        next(15) as i32,
+                                        RefValue::Key(key("ghost_item")),
+                                    );
                                 } else {
-                                    map.items.clear();
+                                    items.clear();
                                 }
                             }
                             _ => {
-                                if map.warp_rows.is_empty() {
-                                    map.warp_rows.push(MapWarpRow {
-                                        y: next(15) as i32 - 2,
-                                        tiles: vec![MapWarpRowTile {
-                                            x: next(15) as i32 - 2,
-                                            warp: MapWarp {
-                                                destination_map: RefValue::Key(
-                                                    map_keys[next(map_keys.len())].clone(),
-                                                ),
-                                                destination_x: next(15) as i32 - 2,
-                                                destination_y: next(15) as i32,
-                                                level_required: 0,
-                                                door: 0,
-                                            },
-                                        }],
-                                    });
+                                let warps = map.entity_layers.entry("warps".into()).or_default();
+                                if warps.is_empty() {
+                                    push_warp(
+                                        &mut map,
+                                        next(15) as i32 - 2,
+                                        next(15) as i32 - 2,
+                                        RefValue::Key(map_keys[next(map_keys.len())].clone()),
+                                        next(15) as i32 - 2,
+                                        next(15) as i32,
+                                        0,
+                                    );
                                 } else {
-                                    let row = next(map.warp_rows.len());
-                                    let tile_count = map.warp_rows[row].tiles.len();
-                                    if tile_count > 0 {
-                                        let tile = next(tile_count);
-                                        map.warp_rows[row].tiles[tile].warp.destination_map =
-                                            match next(3) {
+                                    let warp_index = next(warps.len());
+                                    let warp = &mut warps[warp_index];
+                                    if let Some(Value::Struct(to)) = warp.get_mut("to") {
+                                        to.insert(
+                                            "map".into(),
+                                            Value::Ref(match next(3) {
                                                 0 => RefValue::Key(
                                                     map_keys[next(map_keys.len())].clone(),
                                                 ),
                                                 1 => RefValue::Dangling(3),
                                                 _ => RefValue::None,
-                                            };
+                                            }),
+                                        );
                                     }
                                 }
                             }
                         }
-                        project.insert_map(map_key.clone(), map.clone());
+                        project.insert_map_document(map_key.clone(), map.clone());
                         refs.update_map(&map_key, old.as_ref(), Some(&map));
                     }
                     target
@@ -2464,13 +2487,13 @@ mod tests {
                     // Toggle a map's existence; warps pointing at it become missing.
                     let map_key = map_keys[next(map_keys.len())].clone();
                     let target = RecordRef::new("maps", map_key.clone());
-                    let old = project.maps.get(&map_key).cloned();
+                    let old = project.map_documents.get(&map_key).cloned();
                     if let Some(old) = old {
-                        project.remove_map(&map_key);
+                        project.remove_map_document(&map_key);
                         refs.update_map(&map_key, Some(&old), None);
                     } else {
                         let map = empty_map(10, 10);
-                        project.insert_map(map_key.clone(), map.clone());
+                        project.insert_map_document(map_key.clone(), map.clone());
                         refs.update_map(&map_key, None, Some(&map));
                     }
                     target
@@ -2538,20 +2561,8 @@ mod tests {
         fixture.insert_record("shops", key("char_cap"), shop);
 
         let mut map = empty_map(10, 10);
-        map.warp_rows.push(MapWarpRow {
-            y: 1,
-            tiles: vec![MapWarpRowTile {
-                x: 2,
-                warp: MapWarp {
-                    destination_map: RefValue::None,
-                    destination_x: 0,
-                    destination_y: 0,
-                    level_required: 254,
-                    door: 0,
-                },
-            }],
-        });
-        fixture.insert_map(key("test_map"), map);
+        push_warp(&mut map, 2, 1, RefValue::None, 0, 0, 254);
+        fixture.insert_map_document(key("test_map"), map);
 
         let found = problems(&fixture);
         let cap_errors: Vec<_> = found
@@ -2658,7 +2669,7 @@ mod tests {
     #[test]
     fn coordinate_triple_outside_map_bounds_is_a_warning() {
         let mut project = project();
-        project.insert_map(key("test_map"), empty_map(10, 10));
+        project.insert_map_document(key("test_map"), empty_map(10, 10));
 
         let inn_schema = project.schema("inns").unwrap().clone();
         let mut out_of_bounds = blank_record(&inn_schema);

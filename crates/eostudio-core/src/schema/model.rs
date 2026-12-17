@@ -336,7 +336,7 @@ pub struct GraphicLayerDef {
     pub anchor: Anchor,
     pub offset_x: i32,
     pub offset_y: i32,
-    /// Row offset used when reading the tile (`right_wall` reads y + 1).
+    /// Row offset (`dy`) between the visited row and the stored tile row.
     pub cell_offset_y: i32,
     /// Animation rule for this layer.
     pub animation: AnimationRule,
@@ -350,6 +350,8 @@ pub struct GraphicLayerDef {
     pub fill_field: Option<String>,
     /// Optional editor palette icon resource (`gfx003:101`).
     pub icon: Option<String>,
+    /// Hide this layer's tile on trap/hidden-spike specs (client objects rule).
+    pub spec_hidden: bool,
     pub span: Option<Range<usize>>,
 }
 
@@ -566,6 +568,13 @@ pub const ENUM_ATTR_NAMES: &[&str] = &[
     "gender_field",
     "previews",
     "icon",
+    "color",
+    "glyph",
+    "label",
+    "cursor",
+    "trap",
+    "hidden",
+    "marker",
 ];
 /// Accepted values of the `equip_slot` enum attribute.
 pub const EQUIP_SLOT_ATTR_VALUES: &[&str] = &[

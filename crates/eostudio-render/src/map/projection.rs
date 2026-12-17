@@ -4,7 +4,8 @@
 //! `(278, 134)` when idle (`map.md` §2.2, `TMainForm.cpp:1562-1563` and
 //! `Mapprotection.cpp:1206-1207`).
 
-use eostudio_core::map::ProjectMap;
+use eostudio_core::map_model::{MapDocument, map_height, map_width};
+use eostudio_core::schema::Schema;
 
 /// View-space x of tile `(centre, centre)` at idle scroll
 /// (`docs/rendering/map.md` §2.2, `TMainForm.cpp:1562-1563`).
@@ -19,8 +20,11 @@ pub const TILE_HEIGHT: i32 = 32;
 
 /// The default centre tile for a map view: the midpoint of the map's inclusive
 /// tile coordinate range `0..=width` × `0..=height` (`map.md` §1.2, §2.3).
-pub fn default_view_center(map: &ProjectMap) -> (i32, i32) {
-    (map.header.width.max(0) / 2, map.header.height.max(0) / 2)
+pub fn default_view_center(schema: &Schema, map: &MapDocument) -> (i32, i32) {
+    (
+        map_width(map, schema).max(0) / 2,
+        map_height(map, schema).max(0) / 2,
+    )
 }
 
 /// Idle scroll offsets for a view centred on `center`:
@@ -47,8 +51,8 @@ pub fn tile_to_view(center: (i32, i32), tile: (i32, i32)) -> (i32, i32) {
 
 /// View-space top-left pixel of `tile` in `map`'s default view (centred on
 /// [`default_view_center`]).
-pub fn map_view_origin(map: &ProjectMap, tile: (i32, i32)) -> (i32, i32) {
-    tile_to_view(default_view_center(map), tile)
+pub fn map_view_origin(schema: &Schema, map: &MapDocument, tile: (i32, i32)) -> (i32, i32) {
+    tile_to_view(default_view_center(schema, map), tile)
 }
 
 /// Inverse of [`tile_to_view`]: the tile whose 64×32 diamond footprint

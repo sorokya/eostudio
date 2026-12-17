@@ -5557,21 +5557,21 @@ pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
         }
         Source::Map { key, site } => {
             let name = record_display_name(project, "maps", key);
-            let map = project.maps.get(key);
-            let (tile, what) = match site {
-                eostudio_core::index::MapSite::Spawn { index } => {
-                    let tile = map
-                        .and_then(|map| map.npcs.get(*index))
-                        .map(|spawn| (spawn.x, spawn.y));
-                    (tile, "NPC spawn")
-                }
-                eostudio_core::index::MapSite::Warp { x, y } => (Some((*x, *y)), "Warp"),
-                eostudio_core::index::MapSite::Chest { index } => {
-                    let tile = map
-                        .and_then(|map| map.items.get(*index))
-                        .map(|item| (item.x, item.y));
-                    (tile, "Chest item")
-                }
+            let map = project.map_documents.get(key);
+            let schema = project.map_schema();
+            let tile = map.zip(schema).and_then(|(map, schema)| {
+                eostudio_core::map_model::entity_record_coord(map, schema, &site.layer, site.index)
+            });
+            let role = schema
+                .and_then(|schema| schema.entity_layer(&site.layer))
+                .and_then(|layer| layer.role.as_deref());
+            let what = match role {
+                Some("npc_spawn") => "NPC spawn",
+                Some("warp") => "Warp",
+                Some("item_spawn") => "Chest item",
+                Some("sign") => "Sign",
+                Some("door_key") => "Door",
+                _ => "Entity",
             };
             let name = match tile {
                 Some((x, y)) => format!("{name} ({x},{y})"),
@@ -7792,7 +7792,7 @@ fn format_ref_value(project: &Project, table: Option<&str>, value: &Value) -> (S
 
 fn record_exists(project: &Project, table: &str, key: &Key) -> bool {
     match table {
-        "maps" => project.maps.contains_key(key),
+        "maps" => project.map_documents.contains_key(key),
         "quests" => project.quests.contains_key(key),
         _ => project
             .tables
@@ -7804,10 +7804,12 @@ fn record_exists(project: &Project, table: &str, key: &Key) -> bool {
 fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
     match table {
         "maps" => project
-            .maps
+            .map_documents
             .get(key)
-            .map(|map| map.header.name.trim().to_owned())
-            .filter(|name| !name.is_empty())
+            .and_then(|map| {
+                let schema = project.map_schema()?;
+                Some(eostudio_core::map_model::map_display_name(key, map, schema))
+            })
             .unwrap_or_else(|| key.to_string()),
         "quests" => project
             .quests
@@ -8190,7 +8192,7 @@ mod tests {
     use super::*;
     use eostudio_core::index::MapSite;
     use eostudio_core::keys::Key;
-    use eostudio_core::map::{MapGraphicLayer, MapHeader, MapItem, MapSpawn, ProjectMap};
+    use eostudio_core::map_model::{MapDocument, entity_record, set_map_name, set_map_size};
     use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
 
     fn key(name: &str) -> Key {
@@ -8204,35 +8206,6 @@ mod tests {
         record
     }
 
-    fn empty_map(name: &str) -> ProjectMap {
-        ProjectMap {
-            header: MapHeader {
-                rid: [0, 0],
-                name: name.to_owned(),
-                map_type: 0,
-                timed_effect: 0,
-                music_id: 0,
-                music_control: 0,
-                ambient_sound_id: 0,
-                width: 10,
-                height: 10,
-                fill_tile: 0,
-                map_available: true,
-                can_scroll: true,
-                relog_x: 0,
-                relog_y: 0,
-                reserved_header_byte: 0,
-            },
-            npcs: Vec::new(),
-            legacy_door_keys: Vec::new(),
-            items: Vec::new(),
-            tile_spec_rows: Vec::new(),
-            warp_rows: Vec::new(),
-            graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
-            signs: Vec::new(),
-        }
-    }
-
     fn test_project() -> Project {
         let mut project = Project::from_preset("0.3.x", "Format", "0.3.x").expect("preset");
         let npc = named_record(&project, "npcs", "Christmas Doll");
@@ -8241,25 +8214,54 @@ mod tests {
         project.insert_record("items", key("bow"), item);
         let shop = named_record(&project, "shops", "Smith");
         project.insert_record("shops", key("smith"), shop);
-        let mut aeven = empty_map("Aeven");
-        aeven.npcs.push(MapSpawn {
-            x: 12,
-            y: 40,
-            npc: RefValue::None,
-            spawn_type: 0,
-            spawn_time: 0,
-            amount: 1,
-        });
-        aeven.items.push(MapItem {
-            x: 7,
-            y: 9,
-            key: 0,
-            chest_slot: 0,
-            item: RefValue::None,
-            spawn_time: 0,
-            amount: 1,
-        });
-        project.insert_map(key("aeven"), aeven);
+        let map_schema = project.map_schema().expect("maps schema").clone();
+        let mut aeven = MapDocument::empty(&map_schema);
+        set_map_name(&mut aeven, &map_schema, "Aeven");
+        set_map_size(&mut aeven, &map_schema, 10, 10);
+        aeven
+            .entity_layers
+            .get_mut("spawns")
+            .expect("spawns")
+            .push(entity_record(
+                &map_schema,
+                "spawns",
+                &[
+                    ("x", Value::Int(12)),
+                    ("y", Value::Int(40)),
+                    ("npc", Value::Ref(RefValue::None)),
+                ],
+            ));
+        aeven
+            .entity_layers
+            .get_mut("chests")
+            .expect("chests")
+            .push(entity_record(
+                &map_schema,
+                "chests",
+                &[
+                    ("x", Value::Int(7)),
+                    ("y", Value::Int(9)),
+                    ("item", Value::Ref(RefValue::None)),
+                ],
+            ));
+        let mut to = Record::new();
+        to.insert("map".into(), Value::Ref(RefValue::None));
+        to.insert("x".into(), Value::Int(0));
+        to.insert("y".into(), Value::Int(0));
+        aeven
+            .entity_layers
+            .get_mut("warps")
+            .expect("warps")
+            .push(entity_record(
+                &map_schema,
+                "warps",
+                &[
+                    ("x", Value::Int(12)),
+                    ("y", Value::Int(3)),
+                    ("to", Value::Struct(to)),
+                ],
+            ));
+        project.insert_map_document(key("aeven"), aeven);
         project.insert_quest(
             key("tutorial"),
             QuestSource {
@@ -8321,7 +8323,10 @@ mod tests {
         let spawn = RefSite {
             source: Source::Map {
                 key: key("aeven"),
-                site: MapSite::Spawn { index: 0 },
+                site: MapSite {
+                    layer: "spawns".to_owned(),
+                    index: 0,
+                },
             },
             path: FieldPath::new("spawns[0].npc"),
         };
@@ -8332,7 +8337,10 @@ mod tests {
         let warp = RefSite {
             source: Source::Map {
                 key: key("aeven"),
-                site: MapSite::Warp { x: 12, y: 3 },
+                site: MapSite {
+                    layer: "warps".to_owned(),
+                    index: 0,
+                },
             },
             path: FieldPath::new("warps[12,3].to.map"),
         };
@@ -8343,7 +8351,10 @@ mod tests {
         let chest = RefSite {
             source: Source::Map {
                 key: key("aeven"),
-                site: MapSite::Chest { index: 0 },
+                site: MapSite {
+                    layer: "chests".to_owned(),
+                    index: 0,
+                },
             },
             path: FieldPath::new("chests[0].item"),
         };

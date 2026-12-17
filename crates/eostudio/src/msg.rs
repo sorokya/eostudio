@@ -17,7 +17,7 @@ use eostudio_render::{Direction, NpcAction};
 
 use crate::app::OpenProject;
 use crate::documents::DocKey;
-use crate::map_doc::LayerGroup;
+use crate::map_doc::LayerToggle;
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)] // project commands keep full records/maps for revert
@@ -535,7 +535,7 @@ pub enum MapMsg {
     },
     ToggleLayer {
         doc: DocKey,
-        group: LayerGroup,
+        layer: LayerToggle,
         visible: bool,
     },
     ToggleOverlays {
@@ -598,7 +598,7 @@ pub enum CoordPickerMsg {
         since: Duration,
     },
     ToggleLayer {
-        group: LayerGroup,
+        layer: LayerToggle,
         visible: bool,
     },
     ToggleOverlays {

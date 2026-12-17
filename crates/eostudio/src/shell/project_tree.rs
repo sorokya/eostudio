@@ -894,14 +894,13 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     };
 
     let mut maps_entries: Vec<(Option<u32>, String, Row)> = Vec::new();
-    for (key, map) in &project.maps {
+    let map_schema = project.map_schema();
+    for (key, map) in &project.map_documents {
         let id = project.lock.table("maps").and_then(|lock| lock.id_of(key));
-        let trimmed = map.header.name.trim();
-        let name = if trimmed.is_empty() {
-            key.as_str()
-        } else {
-            trimmed
-        };
+        let display = map_schema
+            .map(|schema| eostudio_core::map_model::map_display_name(key, map, schema))
+            .unwrap_or_else(|| key.as_str().to_owned());
+        let name = display.as_str();
         let row = row_from(
             format!("map:{}", key.as_str()),
             name,

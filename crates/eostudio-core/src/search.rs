@@ -19,7 +19,10 @@ use serde::Deserialize;
 
 use crate::edit::FieldPath;
 use crate::keys::Key;
-use crate::map::{MapSign, ProjectMap};
+use crate::map_model::{
+    MapDocument, entity_coord, entity_coord_triples, entity_first_ref, entity_layer_by_role,
+    entity_layer_records, header_field, map_name, sign_text,
+};
 use crate::project::Project;
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Role, Schema};
@@ -233,7 +236,7 @@ impl SearchJob {
                 }
             }
             if scope.maps {
-                let mut keys: Vec<&Key> = project.maps.keys().collect();
+                let mut keys: Vec<&Key> = project.map_documents.keys().collect();
                 keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
                 for key in keys {
                     tasks.push_back(SearchTask::Map { key: key.clone() });
@@ -362,8 +365,10 @@ impl SearchJob {
                 );
             }
             SearchTask::Map { key } => {
-                if let Some(map) = project.maps.get(&key) {
-                    search_map(project, &key, map, &mut out, &self.matcher);
+                if let (Some(map), Some(schema)) =
+                    (project.map_documents.get(&key), project.map_schema())
+                {
+                    search_map(project, schema, &key, map, &mut out, &self.matcher);
                 }
             }
             SearchTask::ClientText { relative } => {
@@ -769,8 +774,9 @@ fn referenced_display_name_from_ref(
 
 fn display_name_for_key(project: &Project, table: &str, key: &Key) -> Option<String> {
     if table == "maps" {
-        let map = project.maps.get(key)?;
-        return Some(map_display_name(key, map));
+        let map = project.map_documents.get(key)?;
+        let schema = project.map_schema()?;
+        return Some(map_display_name(key, map, schema));
     }
     if table == "quests" {
         return project
@@ -795,8 +801,8 @@ fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
     display_name_for_key(project, table, key).unwrap_or_else(|| key.as_str().to_owned())
 }
 
-fn map_display_name(key: &Key, map: &ProjectMap) -> String {
-    let trimmed = map.header.name.trim();
+fn map_display_name(key: &Key, map: &MapDocument, schema: &Schema) -> String {
+    let trimmed = map_name(map, schema).trim();
     if trimmed.is_empty() {
         key.as_str().to_owned()
     } else {
@@ -806,122 +812,129 @@ fn map_display_name(key: &Key, map: &ProjectMap) -> String {
 
 fn search_map(
     project: &Project,
+    schema: &Schema,
     key: &Key,
-    map: &ProjectMap,
+    map: &MapDocument,
     out: &mut Vec<SearchMatch>,
     matcher: &Matcher,
 ) {
-    let map_name = map_display_name(key, map);
-    push_text(
-        out,
-        matcher,
-        SearchLocation::Map {
-            key: key.clone(),
-            x: None,
-            y: None,
-            field: "name".to_owned(),
-        },
-        format!("{map_name} \u{2014} Map name"),
-        &map.header.name,
-    );
-    for (index, sign) in map.signs.iter().enumerate() {
-        search_sign(key, &map_name, index, sign, out, matcher);
+    let map_name = map_display_name(key, map, schema);
+    let name_field = header_field(schema, &Role::Name).or_else(|| schema.field("name"));
+    if let Some(field) = name_field
+        && let Some(Value::Str(name)) = map.header.get(&field.name)
+    {
+        push_text(
+            out,
+            matcher,
+            SearchLocation::Map {
+                key: key.clone(),
+                x: None,
+                y: None,
+                field: field.name.clone(),
+            },
+            format!("{map_name} \u{2014} Map name"),
+            name,
+        );
     }
-    for (row_index, row) in map.warp_rows.iter().enumerate() {
-        for (tile_index, tile) in row.tiles.iter().enumerate() {
-            let Some(destination) = tile.warp.destination_map.as_key() else {
-                continue;
-            };
-            let Some(destination_map) = project.maps.get(destination) else {
-                continue;
-            };
-            let destination_name = map_display_name(destination, destination_map);
-            push_text(
-                out,
-                matcher,
-                SearchLocation::Map {
-                    key: key.clone(),
-                    x: Some(tile.x),
-                    y: Some(row.y),
-                    field: format!("warps[{row_index}][{tile_index}].destination_map"),
-                },
-                format!(
-                    "{map_name} \u{2014} Warp at ({}, {}) to {destination_name}",
-                    tile.x, row.y
-                ),
-                &destination_name,
-            );
-        }
-    }
-    for (index, spawn) in map.npcs.iter().enumerate() {
-        if let Some(name) = referenced_display_name_from_ref(project, "npcs", &spawn.npc) {
-            push_text(
-                out,
-                matcher,
-                SearchLocation::Map {
-                    key: key.clone(),
-                    x: Some(spawn.x),
-                    y: Some(spawn.y),
-                    field: format!("npcs[{index}].npc"),
-                },
-                format!(
-                    "{map_name} \u{2014} NPC spawn at ({}, {})",
-                    spawn.x, spawn.y
-                ),
-                &name,
-            );
-        }
-    }
-    for (index, item) in map.items.iter().enumerate() {
-        if let Some(name) = referenced_display_name_from_ref(project, "items", &item.item) {
-            push_text(
-                out,
-                matcher,
-                SearchLocation::Map {
-                    key: key.clone(),
-                    x: Some(item.x),
-                    y: Some(item.y),
-                    field: format!("items[{index}].item"),
-                },
-                format!("{map_name} \u{2014} Item spawn at ({}, {})", item.x, item.y),
-                &name,
-            );
-        }
-    }
-}
 
-fn search_sign(
-    key: &Key,
-    map_name: &str,
-    index: usize,
-    sign: &MapSign,
-    out: &mut Vec<SearchMatch>,
-    matcher: &Matcher,
-) {
-    push_text(
-        out,
-        matcher,
-        SearchLocation::Map {
-            key: key.clone(),
-            x: Some(sign.x),
-            y: Some(sign.y),
-            field: format!("signs[{index}].title"),
-        },
-        format!("{map_name} \u{2014} Sign title at ({}, {})", sign.x, sign.y),
-        &sign.title,
-    );
-    push_text(
-        out,
-        matcher,
-        SearchLocation::Map {
-            key: key.clone(),
-            x: Some(sign.x),
-            y: Some(sign.y),
-            field: format!("signs[{index}].message"),
-        },
-        format!("{map_name} \u{2014} Sign at ({}, {})", sign.x, sign.y),
-        &sign.message,
-    );
+    if let Some(layer) = entity_layer_by_role(schema, "sign") {
+        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+            let Some((x, y)) = entity_coord(&layer.fields, record) else {
+                continue;
+            };
+            let sign = sign_text(record);
+            push_text(
+                out,
+                matcher,
+                SearchLocation::Map {
+                    key: key.clone(),
+                    x: Some(x),
+                    y: Some(y),
+                    field: format!("{}[{index}].title", layer.key),
+                },
+                format!("{map_name} \u{2014} Sign title at ({x}, {y})"),
+                &sign.title,
+            );
+            push_text(
+                out,
+                matcher,
+                SearchLocation::Map {
+                    key: key.clone(),
+                    x: Some(x),
+                    y: Some(y),
+                    field: format!("{}[{index}].message", layer.key),
+                },
+                format!("{map_name} \u{2014} Sign at ({x}, {y})"),
+                &sign.message,
+            );
+        }
+    }
+
+    if let Some(layer) = entity_layer_by_role(schema, "warp") {
+        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+            let Some((x, y)) = entity_coord(&layer.fields, record) else {
+                continue;
+            };
+            for triple in entity_coord_triples(layer, record) {
+                if triple.table.as_deref() != Some("maps") {
+                    continue;
+                }
+                let Some(destination) = triple.map.as_key() else {
+                    continue;
+                };
+                let Some(destination_map) = project.map_documents.get(destination) else {
+                    continue;
+                };
+                let Some(destination_schema) = project.map_schema() else {
+                    continue;
+                };
+                let destination_name =
+                    map_display_name(destination, destination_map, destination_schema);
+                push_text(
+                    out,
+                    matcher,
+                    SearchLocation::Map {
+                        key: key.clone(),
+                        x: Some(x),
+                        y: Some(y),
+                        field: format!("{}[{index}].{}", layer.key, triple.path),
+                    },
+                    format!("{map_name} \u{2014} Warp at ({x}, {y}) to {destination_name}"),
+                    &destination_name,
+                );
+            }
+        }
+    }
+
+    for (role, label) in [("npc_spawn", "NPC spawn"), ("item_spawn", "Item spawn")] {
+        let Some(layer) = entity_layer_by_role(schema, role) else {
+            continue;
+        };
+        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
+            let Some((x, y)) = entity_coord(&layer.fields, record) else {
+                continue;
+            };
+            let Some(reference) = entity_first_ref(layer, record) else {
+                continue;
+            };
+            if let Some(name) =
+                referenced_display_name_from_ref(project, &reference.table, reference.value)
+            {
+                push_text(
+                    out,
+                    matcher,
+                    SearchLocation::Map {
+                        key: key.clone(),
+                        x: Some(x),
+                        y: Some(y),
+                        field: format!("{}[{index}].{}", layer.key, reference.path),
+                    },
+                    format!("{map_name} \u{2014} {label} at ({x}, {y})"),
+                    &name,
+                );
+            }
+        }
+    }
 }
 
 fn push_text(

@@ -288,13 +288,13 @@ pub fn build_gfx_document(
             | GfxDocKind::Bodies
             | GfxDocKind::Effect
             | GfxDocKind::MapItem
-    ) || gfx_usage::library_map_layers(file).is_some())
+    ) || gfx_usage::is_map_library(project, file))
     .then(|| iso_stage::ground_tile(project, source))
     .flatten();
     let ids = project.gfx_ids(file);
     let body_skins = gfx_preview::body_skins(source);
     let entries = gfx_lib::group_entries_with_body_skins(file, &ids, body_skins);
-    let map_index = gfx_usage::library_map_layers(file).map(|_| map_usage.get(project));
+    let map_index = gfx_usage::is_map_library(project, file).then(|| map_usage.get(project));
     let usage: Vec<Vec<GfxUsage>> = entries
         .iter()
         .map(|entry| records_using_indexed(project, file, entry.id, map_index))
@@ -987,11 +987,12 @@ fn map_layer_selected_animated(document: &GfxDocument, source: &AppBitmapSource)
     let Some((file, width, _height)) = map_layer_selected_bitmap(document, source, entry) else {
         return false;
     };
-    match file.as_str() {
-        "gfx003" => Clock::tile_is_animated(width),
-        "gfx006" => Clock::wall_is_animated(width),
-        _ => false,
-    }
+    let _ = file;
+    let Some(layer) = source.map_layer_for_file(&document.file) else {
+        return false;
+    };
+    layer.animation != eostudio_core::schema::AnimationRule::None
+        && width >= layer.animation_threshold
 }
 
 /// Current `map->tile_frame` for an animated map tile or wall sheet; `(0,
@@ -1000,8 +1001,10 @@ fn map_layer_frame(document: &GfxDocument, source: &AppBitmapSource) -> (u8, boo
     if !map_layer_selected_animated(document, source) {
         return (0, false);
     }
-    let file = document.file.as_str();
-    let frame = if file == "gfx006" {
+    let frame = if source
+        .map_layer_for_file(&document.file)
+        .is_some_and(|layer| layer.animation == eostudio_core::schema::AnimationRule::Wall)
+    {
         document.clock.map_wall_frame()
     } else {
         document.clock.map_tile_frame()
@@ -1517,7 +1520,7 @@ pub fn usage_map(
 ) -> BTreeMap<u32, Vec<GfxUsage>> {
     let ids = project.gfx_ids(file);
     let entries = gfx_lib::group_entries(file, &ids);
-    let map_index = gfx_usage::library_map_layers(file).map(|_| map_usage.get(project));
+    let map_index = gfx_usage::is_map_library(project, file).then(|| map_usage.get(project));
     let mut map = BTreeMap::new();
     for entry in entries {
         let usage = records_using_indexed(project, file, entry.id, map_index);

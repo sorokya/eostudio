@@ -1,6 +1,6 @@
 use super::harness::*;
 use bevel::Edit;
-use eostudio_core::index::{MapSite, RefSite, Source};
+use eostudio_core::index::{RefSite, Source};
 
 fn load_project(h: &mut Harness<App>, project_dir: &Path) {
     let _ = project_dir;
@@ -511,14 +511,15 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
 
     let new_map_key = {
         let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.map_schema().expect("maps schema");
         let (key, map) = open
             .project
-            .maps
+            .map_documents
             .iter()
-            .find(|(_, map)| map.header.name == "New Map")
+            .find(|(_, map)| map_name(map, schema) == "New Map")
             .expect("new map created");
-        assert_eq!(map.header.width, 10);
-        assert_eq!(map.header.height, 8);
+        assert_eq!(map_width(map, schema), 10);
+        assert_eq!(map_height(map, schema), 8);
         key.clone()
     };
     assert_eq!(
@@ -544,14 +545,15 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     let _ = h.render();
     let copy_key = {
         let open = h.app().open.as_ref().unwrap();
+        let schema = open.project.map_schema().expect("maps schema");
         let (key, map) = open
             .project
-            .maps
+            .map_documents
             .iter()
-            .find(|(key, map)| **key != new_map_key && map.header.name == "New Map copy")
+            .find(|(key, map)| **key != new_map_key && map_name(map, schema) == "New Map copy")
             .expect("duplicated map");
-        assert_eq!(map.header.width, 10);
-        assert_eq!(map.header.height, 8);
+        assert_eq!(map_width(map, schema), 10);
+        assert_eq!(map_height(map, schema), 8);
         key.clone()
     };
     assert!(
@@ -579,8 +581,8 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     let _ = h.render();
     {
         let open = h.app().open.as_ref().unwrap();
-        assert!(!open.project.maps.contains_key(&copy_key));
-        assert!(open.project.maps.contains_key(&hero_key("harbor")));
+        assert!(!open.project.map_documents.contains_key(&copy_key));
+        assert!(open.project.map_documents.contains_key(&hero_key("harbor")));
     }
     assert!(
         h.app()
@@ -610,7 +612,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     let _ = h.render();
     {
         let open = h.app().open.as_ref().unwrap();
-        assert!(!open.project.maps.contains_key(&hero_key("harbor")));
+        assert!(!open.project.map_documents.contains_key(&hero_key("harbor")));
     }
     assert!(
         !h.app()
@@ -628,7 +630,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .as_ref()
             .unwrap()
             .project
-            .maps
+            .map_documents
             .contains_key(&hero_key("harbor"))
     );
     h.send(Msg::Menu(MenuMsg::Redo));
@@ -639,7 +641,7 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
             .as_ref()
             .unwrap()
             .project
-            .maps
+            .map_documents
             .contains_key(&hero_key("harbor"))
     );
     h.send(Msg::Menu(MenuMsg::Undo));
@@ -649,12 +651,17 @@ fn m5_a_maps_new_duplicate_rename_and_delete_keyboard_and_dialog() {
     let (warp_target, warp_source_map) = {
         let open = h.app().open.as_ref().unwrap();
         let mut found = None;
-        for key in open.project.maps.keys() {
+        let schema = open.project.map_schema().expect("maps schema");
+        for key in open.project.map_documents.keys() {
             for site in open.refs.refs_to("maps", key) {
                 if let Source::Map {
                     key: source_key,
-                    site: MapSite::Warp { .. },
+                    site: map_site,
                 } = &site.source
+                    && schema
+                        .entity_layer(&map_site.layer)
+                        .and_then(|layer| layer.role.as_deref())
+                        == Some("warp")
                 {
                     found = Some((key.clone(), source_key.clone()));
                     break;

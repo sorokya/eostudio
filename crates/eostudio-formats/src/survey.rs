@@ -11,7 +11,7 @@ use eostudio_core::schema::presets;
 use crate::codec;
 use crate::edf::{self, EdfEncoding, EdfFile};
 use crate::ehf::{self, EhfPage};
-use crate::emf::Emf;
+use crate::emf::{EMF_LAYOUT, decode_map, encode_map};
 use crate::vanilla;
 
 /// A file read by the CLI and handed to a survey function.
@@ -32,18 +32,16 @@ pub struct FirstDiff {
     pub roundtrip: Vec<u8>,
 }
 
-/// Parsed entity counts of one map file.
+/// Parsed summary of one schema-driven map document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapSummary {
     pub name: String,
     pub width: i32,
     pub height: i32,
-    pub npcs: usize,
-    pub door_keys: usize,
-    pub items: usize,
-    pub tile_spec_rows: usize,
-    pub warp_rows: usize,
-    pub signs: usize,
+    /// Entity records per schema entity layer, in schema order: `(label, count)`.
+    pub entities: Vec<(String, usize)>,
+    /// Total rows across the schema grid layers.
+    pub grid_rows: usize,
 }
 
 /// Result of parsing and re-serialising one table or map.
@@ -381,28 +379,60 @@ pub fn survey_server(files: &[InputFile]) -> ServerSurvey {
                 non_numeric_maps.push(path);
                 continue;
             }
+            let Some(map_schema) = schemas.iter().find(|schema| schema.table == "maps") else {
+                unhandled.push(path);
+                continue;
+            };
             let mut survey = probe(
                 &path,
                 "Emf",
                 &file.bytes,
-                Emf::decode,
-                Emf::encode,
-                |_value: &Emf| 1,
+                |bytes| decode_map(map_schema, EMF_LAYOUT, &path, bytes),
+                |map| encode_map(map_schema, EMF_LAYOUT, &path, map),
+                |_value: &eostudio_core::map_model::MapDocument| 1,
                 |_| None,
             );
             if survey.parse_error.is_none()
-                && let Ok(map) = Emf::decode(&file.bytes)
+                && let Ok(map) = decode_map(map_schema, EMF_LAYOUT, &path, &file.bytes)
             {
+                let entities = map_schema
+                    .map
+                    .as_ref()
+                    .map(|schema| {
+                        schema
+                            .entity_layers
+                            .iter()
+                            .map(|layer| {
+                                let count = eostudio_core::map_model::entity_layer_records(
+                                    &map, &layer.key,
+                                )
+                                .len();
+                                (layer.label.clone(), count)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let grid_rows = map_schema
+                    .map
+                    .as_ref()
+                    .map(|schema| {
+                        schema
+                            .grid_layers
+                            .iter()
+                            .map(|layer| {
+                                map.grid_layers
+                                    .get(&layer.key)
+                                    .map_or(0, |grid| grid.rows.len())
+                            })
+                            .sum()
+                    })
+                    .unwrap_or(0);
                 survey.map = Some(MapSummary {
-                    name: map.header.name.clone(),
-                    width: map.header.width,
-                    height: map.header.height,
-                    npcs: map.npcs.len(),
-                    door_keys: map.legacy_door_keys.len(),
-                    items: map.items.len(),
-                    tile_spec_rows: map.tile_spec_rows.len(),
-                    warp_rows: map.warp_rows.len(),
-                    signs: map.signs.len(),
+                    name: eostudio_core::map_model::map_name(&map, map_schema).to_owned(),
+                    width: eostudio_core::map_model::map_width(&map, map_schema),
+                    height: eostudio_core::map_model::map_height(&map, map_schema),
+                    entities,
+                    grid_rows,
                 });
             }
             maps.push(survey);

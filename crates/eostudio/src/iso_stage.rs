@@ -13,17 +13,16 @@
 //! - actor effects: tile origin `+(31, -14)` (`TMainForm.cpp:1768-1773`,
 //!   `docs/rendering/effects.md` §3.4).
 //!
-//! The ground tile is the most common non-zero ground graphic across the
-//! project's maps, mapped to `gfx003` resource `g + 100`
-//! (`Gfx_maptiles.cpp:66`, `docs/rendering/map.md` §3.1). Resource 100 is the
-//! item-slot pillow, never a ground tile, so it is excluded.
+//! The preview ground tile is chosen from the project's schema-driven ground
+//! graphic layer using that layer's `gfx` library and `resource_offset`
+//! (`docs/rendering/map.md` §3.1). The client's item-slot pillow resource is
+//! never a ground tile, so it is excluded.
 
 use eostudio_core::project::Project;
+use eostudio_core::schema::DrawPass;
 use eostudio_render::{BitmapRef, BitmapSource, IRect, Line, Scene, Sprite};
 
-/// The map-tiles graphics library number (`GfxLibrary_MapTiles = 3`).
-pub const MAP_TILES_GFX: u16 = 3;
-/// The item-slot pillow resource in `gfx003` (`TileBitmap_ItemSlot = 100`,
+/// The item-slot pillow resource in the map tile library (`TileBitmap_ItemSlot = 100`,
 /// `Gfxprotection.h:6`); never a ground tile.
 pub const PILLOW_RESOURCE: u32 = 100;
 /// Ground tile bitmap size (`docs/rendering/map.md` §2.2).
@@ -51,14 +50,11 @@ pub struct IsoStage {
 }
 
 /// Whether `tile` is a usable preview ground tile: a single-frame 64×32
-/// `gfx003` bitmap with visible (non-black) pixels. Animated ground tiles are
-/// 256×32 four-frame sheets (`gfx003` resource 555 for map graphic 455, for
-/// example), which must not be drawn whole as one tile; resource 100 is the
-/// item-slot pillow, never ground.
-fn is_usable_ground_tile(source: &dyn BitmapSource, tile: BitmapRef) -> Option<bool> {
-    if tile.gfx != MAP_TILES_GFX
-        || tile.id == PILLOW_RESOURCE
-        || source.size(tile) != Some(GROUND_TILE_SIZE)
+/// bitmap from the ground layer's library with visible (non-black) pixels.
+/// Animated ground sheets must not be drawn whole as one tile; the item-slot
+/// pillow resource is never ground.
+fn is_usable_ground_tile(source: &dyn BitmapSource, tile: BitmapRef, gfx: u16) -> Option<bool> {
+    if tile.gfx != gfx || tile.id == PILLOW_RESOURCE || source.size(tile) != Some(GROUND_TILE_SIZE)
     {
         return None;
     }
@@ -76,21 +72,26 @@ fn is_usable_ground_tile(source: &dyn BitmapSource, tile: BitmapRef) -> Option<b
     visible.then_some(has_black)
 }
 
-/// Picks a real map ground tile for previews: the most common non-zero
-/// ground graphic in the project's maps, mapped to `gfx003` resource `g + 100`
-/// (`docs/rendering/map.md` §3.1), sorted by frequency then graphic id. Only
+/// Picks a real map ground tile for previews from the project's schema-driven
+/// ground graphic layer, sorted by frequency then graphic id. Only
 /// single-frame 64×32 tiles with visible non-black pixels are accepted, never
-/// the item-slot pillow resource 100. Prefers a tile without black pixels when
-/// one exists. Falls back to the project's other `gfx003` tiles (then 101..=110)
-/// when no map has a usable ground tile. Returns `None` if no candidate has a
-/// decoded bitmap.
+/// the item-slot pillow resource. Prefers a tile without black pixels when one
+/// exists. Returns `None` if no candidate has a decoded bitmap.
 pub fn ground_tile(project: &Project, source: &dyn BitmapSource) -> Option<BitmapRef> {
+    let schema = project.map_schema()?;
+    let map_schema = schema.map.as_ref()?;
+    let layer = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.pass == DrawPass::Ground)
+        .or_else(|| map_schema.graphic_layers.first())?;
+    let gfx = layer.gfx.strip_prefix("gfx")?.parse::<u16>().ok()?;
     let mut counts: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
-    for map in project.maps.values() {
-        let Some(layer) = map.graphic_layers.first() else {
+    for map in project.map_documents.values() {
+        let Some(graphic_layer) = map.graphic_layers.get(&layer.key) else {
             continue;
         };
-        for row in &layer.rows {
+        for row in &graphic_layer.rows {
             for tile in &row.tiles {
                 if tile.graphic > 0 {
                     *counts.entry(tile.graphic).or_insert(0) += 1;
@@ -102,11 +103,15 @@ pub fn ground_tile(project: &Project, source: &dyn BitmapSource) -> Option<Bitma
     candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     let mut ids: Vec<u32> = candidates
         .into_iter()
-        .filter_map(|(graphic, _)| u32::try_from(graphic).ok()?.checked_add(100))
+        .filter_map(|(graphic, _)| {
+            u32::try_from(graphic)
+                .ok()?
+                .checked_add(u32::try_from(layer.resource_offset).ok()?)
+        })
         .collect();
     // Fallback candidates from the project store (never the pillow).
     let mut stored: Vec<u32> = project
-        .gfx_ids("gfx003")
+        .gfx_ids(&layer.gfx)
         .into_iter()
         .filter(|id| *id != PILLOW_RESOURCE)
         .collect();
@@ -116,15 +121,10 @@ pub fn ground_tile(project: &Project, source: &dyn BitmapSource) -> Option<Bitma
             ids.push(id);
         }
     }
-    for id in 101..=110u32 {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
     let mut with_black: Option<BitmapRef> = None;
     for id in ids {
-        let reference = BitmapRef::new(MAP_TILES_GFX, id);
-        let Some(has_black) = is_usable_ground_tile(source, reference) else {
+        let reference = BitmapRef::new(gfx, id);
+        let Some(has_black) = is_usable_ground_tile(source, reference, gfx) else {
             continue;
         };
         if !has_black {

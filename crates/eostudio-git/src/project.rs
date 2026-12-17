@@ -216,8 +216,9 @@ pub fn readable_name(project: &Project, path: &str) -> Option<String> {
         }
         PathKind::Map => {
             let key = mapping.record_key()?;
-            let map = project.maps.get(&key)?;
-            let name = map.header.name.trim();
+            let map = project.map_documents.get(&key)?;
+            let schema = project.map_schema()?;
+            let name = eostudio_core::map_model::map_name(map, schema).trim();
             Some(if name.is_empty() {
                 key.to_string()
             } else {

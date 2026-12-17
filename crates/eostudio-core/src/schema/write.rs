@@ -166,6 +166,9 @@ fn write_graphic_layer(out: &mut String, layer: &GraphicLayerDef) {
     if let Some(icon) = &layer.icon {
         key_value(out, "icon", &string(icon));
     }
+    if layer.spec_hidden {
+        key_value(out, "spec_hidden", "true");
+    }
 }
 
 fn write_enum_values(out: &mut String, definition: &EnumDef) {

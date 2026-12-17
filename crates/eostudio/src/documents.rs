@@ -122,9 +122,11 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
             .and_then(|project| record_name(project, table, key))
             .unwrap_or_else(|| key.to_string()),
         DocKey::Map(key) => project
-            .and_then(|project| project.maps.get(key))
-            .map(|map| map.header.name.trim().to_owned())
-            .filter(|name| !name.is_empty())
+            .and_then(|project| {
+                let map = project.map_documents.get(key)?;
+                let schema = project.map_schema()?;
+                Some(eostudio_core::map_model::map_display_name(key, map, schema))
+            })
             .unwrap_or_else(|| key.to_string()),
         DocKey::Quest(key) => key.to_string(),
         DocKey::Gfx(file) => project
@@ -183,9 +185,12 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
         }
         DocKey::Map(key) => {
             let map_name = project
-                .and_then(|project| project.maps.get(key))
-                .map(|map| map.header.name.as_str())
-                .unwrap_or("");
+                .and_then(|project| {
+                    let map = project.map_documents.get(key)?;
+                    let schema = project.map_schema()?;
+                    Some(eostudio_core::map_model::map_name(map, schema).to_owned())
+                })
+                .unwrap_or_default();
             format!("maps/{key}\n{map_name}\n\nThe map view arrives in a later milestone.")
         }
         DocKey::Quest(key) => {

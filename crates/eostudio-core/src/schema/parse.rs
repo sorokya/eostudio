@@ -92,6 +92,8 @@ struct RawGraphicLayer {
     fill_field: Option<Spanned<String>>,
     #[serde(default)]
     icon: Option<Spanned<String>>,
+    #[serde(default)]
+    spec_hidden: Option<Spanned<bool>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1180,6 +1182,11 @@ impl<'a> Validator<'a> {
                     .unwrap_or(0),
                 fill_field,
                 icon: raw.icon.as_ref().map(|value| value.get_ref().clone()),
+                spec_hidden: raw
+                    .spec_hidden
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(false),
                 span: Some(raw.key.span()),
             });
         }

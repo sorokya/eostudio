@@ -8,11 +8,11 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eostudio_core::keys::Key;
-use eostudio_core::map::{
-    MapGraphicLayer, MapGraphicRow, MapGraphicRowTile, MapHeader, MapSpawn, ProjectMap,
+use eostudio_core::map_model::{
+    GraphicRow, GraphicTile, MapDocument, entity_record, set_map_name, set_map_size,
 };
 use eostudio_core::project::{NativeFs, Project, QuestDialect, QuestSource, blank_record};
-use eostudio_core::record::Value;
+use eostudio_core::record::{Record, Value};
 
 use crate::diff::{DiffSide, EditStatus, FileChange, TextLineKind};
 use crate::error::GitError;
@@ -590,46 +590,57 @@ fn semantic_diff_records_fields_with_labels_and_added_deleted() {
     assert_eq!(committed, diff);
 }
 
-fn sample_map() -> ProjectMap {
-    let mut graphic_layers: [MapGraphicLayer; 9] =
-        std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() });
-    graphic_layers[0].rows.push(MapGraphicRow {
-        y: 2,
-        tiles: vec![MapGraphicRowTile { x: 3, graphic: 101 }],
-    });
-    ProjectMap {
-        header: MapHeader {
-            rid: [1, 2],
-            name: "Aeven".to_owned(),
-            map_type: 0,
-            timed_effect: 0,
-            music_id: 4,
-            music_control: 0,
-            ambient_sound_id: 0,
-            width: 20,
-            height: 20,
-            fill_tile: 0,
-            map_available: true,
-            can_scroll: false,
-            relog_x: 5,
-            relog_y: 6,
-            reserved_header_byte: 0,
-        },
-        npcs: vec![MapSpawn {
-            x: 4,
-            y: 5,
-            npc: eostudio_core::record::RefValue::Key(Key::new("guard").expect("key")),
-            spawn_type: 1,
-            spawn_time: 60,
-            amount: 1,
-        }],
-        legacy_door_keys: Vec::new(),
-        items: Vec::new(),
-        tile_spec_rows: Vec::new(),
-        warp_rows: Vec::new(),
-        graphic_layers,
-        signs: Vec::new(),
-    }
+fn sample_map(project: &Project) -> MapDocument {
+    let schema = project.map_schema().expect("maps schema").clone();
+    let mut document = MapDocument::empty(&schema);
+    document.header.insert(
+        "rid".into(),
+        Value::List(vec![Value::Int(1), Value::Int(2)]),
+    );
+    set_map_name(&mut document, &schema, "Aeven");
+    set_map_size(&mut document, &schema, 20, 20);
+    let mut music = Record::new();
+    music.insert("id".into(), Value::Int(4));
+    music.insert(
+        "control".into(),
+        Value::Enum("interrupt_if_different_play_once".into()),
+    );
+    document.header.insert("music".into(), Value::Struct(music));
+    document
+        .header
+        .insert("can_scroll".into(), Value::Bool(false));
+    document.header.insert("relog_x".into(), Value::Int(5));
+    document.header.insert("relog_y".into(), Value::Int(6));
+    document
+        .graphic_layers
+        .get_mut("ground")
+        .unwrap()
+        .rows
+        .push(GraphicRow {
+            y: 2,
+            tiles: vec![GraphicTile { x: 3, graphic: 101 }],
+        });
+    document.entity_layers.insert(
+        "spawns".into(),
+        vec![entity_record(
+            &schema,
+            "spawns",
+            &[
+                ("x", Value::Int(4)),
+                ("y", Value::Int(5)),
+                (
+                    "npc",
+                    Value::Ref(eostudio_core::record::RefValue::Key(
+                        Key::new("guard").expect("key"),
+                    )),
+                ),
+                ("spawn_type", Value::Int(1)),
+                ("time", Value::Int(60)),
+                ("amount", Value::Int(1)),
+            ],
+        )],
+    );
+    document
 }
 
 #[test]
@@ -638,16 +649,19 @@ fn semantic_diff_maps_reports_tile_and_entity_changes() {
     let root = temp.path();
     init_repo(root);
     let mut project = base_project();
-    project.insert_map(Key::new("aeven").expect("key"), sample_map());
+    let map_key = Key::new("aeven").expect("key");
+    let map = sample_map(&project);
+    project.insert_map_document(map_key.clone(), map);
     save_project(&mut project, root);
     git_add_all_commit(root, "base map");
 
-    let map = project
-        .map_mut(&Key::new("aeven").expect("key"))
-        .expect("map exists");
-    map.graphic_layers[0].rows[0].tiles[0].graphic = 202;
-    map.npcs[0].spawn_type = 2;
-    map.header.music_id = 7;
+    let map = project.map_document_mut(&map_key).expect("map exists");
+    map.graphic_layers.get_mut("ground").unwrap().rows[0].tiles[0].graphic = 202;
+    let spawn = &mut map.entity_layers.get_mut("spawns").unwrap()[0];
+    spawn.insert("spawn_type".into(), Value::Int(2));
+    if let Some(Value::Struct(music)) = map.header.get_mut("music") {
+        music.insert("id".into(), Value::Int(7));
+    }
     save_project(&mut project, root);
 
     let repo = GitRepo::open(root).expect("open repo");

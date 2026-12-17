@@ -18,8 +18,8 @@
 use bevel::Image;
 use eostudio_core::gfx_ids;
 use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout, SheetKind};
-use eostudio_core::gfx_usage;
 use eostudio_core::project::Project;
+use eostudio_core::schema::{Anchor, AnimationRule, DrawPass};
 use eostudio_render::effects::{
     EffectAnchor, EffectLayer, effect_flags, effect_sprites, ground_item_sprites,
 };
@@ -322,21 +322,20 @@ pub fn entry_interface_preview(
 /// Besides the interface libraries (`gfx001`/`gfx002`), map layer libraries
 /// address sprites by resource `graphic + 100` with graphic >= 1
 /// (`Gfx_maptiles.cpp:66`, `docs/rendering/map.md` §1.1), so resources below
-/// 101 — the copyright bitmap at resource 1, and the `gfx003` item-slot
-/// pillow at 100 — are not map sprites. A resource whose dimensions cannot
-/// be a sprite of its layer kind (for example a 236×130 bitmap in the 64×32
-/// tile library) is also shown plain.
+/// 101 — the copyright bitmap at resource 1, and the item-slot pillow at
+/// 100 — are not map sprites. A resource whose dimensions cannot be a sprite
+/// of its schema layer's animation and anchor kind is also shown plain.
 pub fn entry_is_plain_bitmap(source: &AppBitmapSource, file: &str, entry: &GfxEntry) -> bool {
     if gfx_lib::is_interface_library(file) {
         return true;
     }
-    if gfx_usage::library_map_layers(file).is_none() {
+    let Some(layer) = source.map_layer_for_file(file) else {
         return false;
-    }
+    };
     let Some(resource) = entry.primary_resource(file) else {
         return true;
     };
-    if resource < 101 {
+    if i64::from(resource) < i64::from(layer.resource_offset) + 1 {
         return true;
     }
     let Some(gfx) = gfx_lib::library_number(file).and_then(|n| u16::try_from(n).ok()) else {
@@ -345,32 +344,43 @@ pub fn entry_is_plain_bitmap(source: &AppBitmapSource, file: &str, entry: &GfxEn
     let Some((width, height)) = source.size(BitmapRef::new(gfx, resource)) else {
         return true;
     };
-    !is_map_layer_sprite(file, width, height)
+    !is_map_layer_sprite(&layer, width, height)
 }
 
-fn is_map_layer_sprite(file: &str, width: u32, height: u32) -> bool {
+fn is_map_layer_sprite(
+    layer: &eostudio_core::schema::GraphicLayerDef,
+    width: u32,
+    height: u32,
+) -> bool {
     if width == 0 || height == 0 {
         return false;
     }
-    match file {
-        // Ground/top tiles are 64×32 bitmaps, or 4-frame strips of 64×32
+    let frames = u32::from(layer.animation_frames.max(1));
+    match layer.animation {
+        // Ground/top tiles are 64×32 bitmaps, or multi-frame strips of 64×32
         // frames (`Gfx_tile.cpp:33-53`, `docs/rendering/map.md` §6.1). The
         // client art has a few 63/65 px tiles, so allow a small margin.
-        "gfx003" => {
+        eostudio_core::schema::AnimationRule::Tile => {
             height == 32
                 && ((60..=100).contains(&width)
-                    || (width > 250
-                        && width.is_multiple_of(4)
-                        && (60..=100).contains(&(width / 4))))
+                    || (width > layer.animation_threshold
+                        && width.is_multiple_of(frames)
+                        && (60..=100).contains(&(width / frames))))
         }
-        // Walls are 32 px wide frames, either single bitmaps or a 4-frame
-        // sheet split at width > 120 (`Gfx_wall.cpp:33-53`).
-        "gfx006" => {
+        // Walls are single bitmaps or a multi-frame sheet of narrow frames
+        // (`Gfx_wall.cpp:33-53`).
+        eostudio_core::schema::AnimationRule::Wall => {
             (20..=80).contains(&width)
-                || (width > 120 && width.is_multiple_of(4) && (20..=80).contains(&(width / 4)))
+                || (width > layer.animation_threshold
+                    && width.is_multiple_of(frames)
+                    && (20..=80).contains(&(width / frames)))
         }
-        // Roof/top tiles are 64 px wide (`docs/rendering/map.md` §3.6).
-        "gfx007" => width == 64 && (8..=64).contains(&height),
+        // Upper tile overlays are 64 px wide (`docs/rendering/map.md` §3.6).
+        eostudio_core::schema::AnimationRule::None
+            if layer.anchor == Anchor::TopLeft && layer.offset_y <= -32 =>
+        {
+            width == 64 && (8..=64).contains(&height)
+        }
         // Objects, masks and shadows vary in size, but a bitmap larger than
         // half a tile viewport is not a map sprite/overlay of that layer.
         _ => width <= 512 && height <= 512,
@@ -674,42 +684,6 @@ pub fn spell_icon_scene(source: &AppBitmapSource, entry: &GfxEntry, hovered: boo
 
 /// `TileResource::GetFrameRect`: four-frame quarter crop when `width > 250`
 /// (`Gfx_tile.cpp:33-53`; `docs/rendering/map.md` §6.1).
-fn tile_frame_rect(width: u32, height: u32, frame: u8) -> Option<IRect> {
-    if width <= 250 {
-        return None;
-    }
-    let frame_width = width / 4;
-    if frame_width == 0 {
-        return None;
-    }
-    let left = frame_width.saturating_mul(u32::from(frame & 3));
-    Some(IRect::new(
-        left as i32,
-        0,
-        frame_width as i32,
-        height as i32,
-    ))
-}
-
-/// `WallResource::GetFrameRect`: four-frame quarter crop when `width > 120`
-/// (`Gfx_wall.cpp:33-53`; `docs/rendering/map.md` §6.1).
-fn wall_frame_rect(width: u32, height: u32, frame: u8) -> Option<IRect> {
-    if width <= 120 {
-        return None;
-    }
-    let frame_width = width / 4;
-    if frame_width == 0 {
-        return None;
-    }
-    let left = frame_width.saturating_mul(u32::from(frame & 3));
-    Some(IRect::new(
-        left as i32,
-        0,
-        frame_width as i32,
-        height as i32,
-    ))
-}
-
 /// Preview for a map graphics library: the selected graphic on the iso stage,
 /// anchored to the centre tile the way the map renderer places that layer
 /// (`docs/rendering/map.md` §1.1, §3).
@@ -720,82 +694,74 @@ fn map_graphic_scene(
     frame: u8,
     iso_ground: Option<BitmapRef>,
 ) -> Option<Scene> {
+    let layer = source.map_layer_for_file(file)?;
     let resource = entry.primary_resource(file)?;
     let gfx = u16::try_from(gfx_lib::library_number(file)?).ok()?;
     let bitmap = BitmapRef::new(gfx, resource);
     let (width, height) = source.size(bitmap)?;
     let width = i32::try_from(width).ok()?;
     let height = i32::try_from(height).ok()?;
-    let keyed = |src_rect| Sprite {
+    let animated_rect = || -> Option<IRect> {
+        if layer.animation == AnimationRule::None
+            || width <= layer.animation_threshold as i32
+            || layer.animation_frames == 0
+            || layer.animation_frames == 1
+        {
+            return None;
+        }
+        let frames = i32::from(layer.animation_frames);
+        let frame_width = width / frames;
+        if frame_width <= 0 {
+            return None;
+        }
+        let frame = i32::from(frame % layer.animation_frames);
+        Some(IRect::new(frame_width * frame, 0, frame_width, height))
+    };
+    let src_rect = animated_rect();
+    let mut sprite = Sprite {
         src: bitmap,
         src_rect,
         dst: (0, 0),
         flip_x: false,
-        blend: Blend::Keyed,
+        blend: if layer.blend_alpha == 0 {
+            Blend::Keyed
+        } else {
+            Blend::Alpha(layer.blend_alpha)
+        },
     };
-    match file {
-        "gfx003" => {
-            // Ground tiles repeat across the whole iso lattice; animated
-            // 4-frame sheets draw the current `map->tile_frame` quarter
-            // (`Gfx_tile.cpp:33-53,69-70`).
-            let src_rect = tile_frame_rect(width as u32, height as u32, frame);
-            let frame_height = src_rect.map_or(height, |rect| rect.height);
-            if frame_height == 32 {
-                let stage =
-                    iso_stage::iso_stage_with_tile(source, Some((bitmap, src_rect)), 220, 200);
-                Some(stage.scene)
-            } else {
-                // Non-grid stray resources in gfx003 are centred on the stage.
-                let stage = build_iso_stage(source, iso_ground, 220, 200);
-                let frame_width = src_rect.map_or(width, |rect| rect.width);
-                let mut sprite = keyed(src_rect);
-                sprite.dst = (
-                    stage.anchor.0 + 32 - frame_width / 2,
-                    stage.anchor.1 + 16 - frame_height / 2,
-                );
-                Some(iso_stage::with_sprites(stage, [sprite]))
-            }
+    if layer.pass == DrawPass::Ground {
+        // Ground tiles repeat across the whole iso lattice.
+        let frame_height = src_rect.map_or(height, |rect| rect.height);
+        if frame_height == 32 {
+            let stage = iso_stage::iso_stage_with_tile(source, Some((bitmap, src_rect)), 220, 200);
+            return Some(stage.scene);
         }
-        "gfx004" | "gfx005" => {
-            // Objects (layer 1) and masks/overlays (layers 2 and 8):
-            // `(screen_x + 30 - w/2, screen_y + 30 - h)` (`map.md` §3.2, §3.3, §3.9).
-            let stage = build_iso_stage(source, iso_ground, 220, 200);
-            let mut sprite = keyed(None);
-            sprite.dst = (
-                stage.anchor.0 + 30 - width / 2,
-                stage.anchor.1 + 30 - height,
-            );
-            Some(iso_stage::with_sprites(stage, [sprite]))
-        }
-        "gfx006" => {
-            // Walls (layers 3/4): down wall `(screen_x, screen_y + 31 - h)`
-            // (`map.md` §3.4); the right wall is the same anchor on the next
-            // tile shifted right by 32 (`map.md` §3.5). Animated wall sheets
-            // split into quarters for `tile_frame` (`Gfx_wall.cpp:33-53,69-70`).
-            let src_rect = wall_frame_rect(width as u32, height as u32, frame);
-            let stage = build_iso_stage(source, iso_ground, 220, 200);
-            let mut sprite = keyed(src_rect);
-            sprite.dst = (stage.anchor.0, stage.anchor.1 + 31 - height);
-            Some(iso_stage::with_sprites(stage, [sprite]))
-        }
-        "gfx007" => {
-            // Roof/tops (layer 5): `(screen_x, screen_y - 64)` (`map.md` §3.6).
-            let stage = build_iso_stage(source, iso_ground, 220, 200);
-            let mut sprite = keyed(None);
-            sprite.dst = (stage.anchor.0, stage.anchor.1 - 64);
-            Some(iso_stage::with_sprites(stage, [sprite]))
-        }
-        "gfx022" => {
-            // Shadows (layer 7): `(shadow_x - 24, shadow_y - 12)` at alpha
-            // 48 over the ground (`map.md` §3.8, `TMainForm.cpp:1605-1606`).
-            let stage = build_iso_stage(source, iso_ground, 220, 200);
-            let mut sprite = keyed(None);
-            sprite.dst = (stage.anchor.0 - 24, stage.anchor.1 - 12);
-            sprite.blend = Blend::Alpha(48);
-            Some(iso_stage::with_sprites(stage, [sprite]))
-        }
-        _ => None,
+        let stage = build_iso_stage(source, iso_ground, 220, 200);
+        let frame_width = src_rect.map_or(width, |rect| rect.width);
+        sprite.dst = (
+            stage.anchor.0 + 32 - frame_width / 2,
+            stage.anchor.1 + 16 - frame_height / 2,
+        );
+        return Some(iso_stage::with_sprites(stage, [sprite]));
     }
+    let stage = build_iso_stage(source, iso_ground, 220, 200);
+    let frame_width = src_rect.map_or(width, |rect| rect.width);
+    let frame_height = src_rect.map_or(height, |rect| rect.height);
+    sprite.dst = match layer.anchor {
+        Anchor::TopLeft => (
+            stage.anchor.0 + layer.offset_x,
+            stage.anchor.1 + layer.offset_y,
+        ),
+        Anchor::BottomCenter => (
+            stage.anchor.0 + layer.offset_x - frame_width / 2,
+            stage.anchor.1 + layer.offset_y - frame_height,
+        ),
+        Anchor::BottomLeft => (
+            stage.anchor.0 + layer.offset_x,
+            stage.anchor.1 + layer.offset_y - frame_height,
+        ),
+    };
+    Some(iso_stage::with_sprites(stage, [sprite]))
 }
 
 /// An entry preview scene for the graphics document's detail pane.
@@ -814,7 +780,7 @@ pub fn entry_preview_scene(
     hovered: bool,
 ) -> Option<Scene> {
     let layout = gfx_lib::library_info(file)?.layout;
-    if gfx_usage::library_map_layers(file).is_some() {
+    if source.is_map_library(file) {
         return map_graphic_scene(source, file, entry, frame, iso_ground);
     }
     match layout {

@@ -1541,7 +1541,7 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     eprintln!(
         "M4.6 G2 map usage index: {} resources from {} maps",
         index.resource_count(),
-        project.maps.len()
+        project.map_documents.len()
     );
 
     // Cached per project revision.
@@ -1552,9 +1552,9 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     assert!(cache.is_cached_for(&project));
     let _ = cache.get(&project);
     let mut changed = (*project).clone();
-    let first_map_key = changed.maps.keys().next().cloned().expect("a map");
+    let first_map_key = changed.map_documents.keys().next().cloned().expect("a map");
     let revision = changed.revision();
-    assert!(changed.map_mut(&first_map_key).is_some());
+    assert!(changed.map_document_mut(&first_map_key).is_some());
     assert!(changed.revision() > revision, "map_mut bumps the revision");
     assert!(!cache.is_cached_for(&changed));
     let _ = cache.get(&changed);
@@ -1569,7 +1569,18 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
             usage.len() >= 2
                 && source.size(BitmapRef::new(3, *resource)) == Some((64, 32))
                 && usage.iter().all(|entry| {
-                    project.maps[&entry.map].header.fill_tile + 100 != *resource as i32
+                    project
+                        .map_documents
+                        .get(&entry.map)
+                        .and_then(|map| {
+                            let schema = project.map_schema()?;
+                            let def = schema.map.as_ref()?.graphic_layers.first()?;
+                            Some(
+                                map_model::layer_fill_tile(map, def) + def.resource_offset
+                                    != *resource as i32,
+                            )
+                        })
+                        .unwrap_or(false)
                 })
         })
         .expect("a gfx003 tile used by several maps");
@@ -1605,27 +1616,42 @@ fn m46_g2_map_usage_index_cache_links_and_screenshot() {
     }
 
     // Fill tiles: a map's header fill tile counts at its first ground cell.
+    let schema = project.map_schema().expect("maps schema");
+    let fill_layer = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .expect("ground layer")
+        .clone();
     let fill_map = {
-        let mut keys: Vec<&Key> = project.maps.keys().collect();
+        let mut keys: Vec<&Key> = project.map_documents.keys().collect();
         keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
         keys.into_iter().find(|key| {
-            let map = &project.maps[*key];
-            map.header.fill_tile >= 1
-                && map.graphic_layers[0]
-                    .rows
-                    .iter()
-                    .all(|row| row.y != 0 || row.tiles.iter().all(|tile| tile.x != 0))
+            let map = &project.map_documents[*key];
+            map_model::layer_fill_tile(map, &fill_layer) >= 1
+                && map
+                    .graphic_layers
+                    .get(&fill_layer.key)
+                    .map(|layer| {
+                        layer
+                            .rows
+                            .iter()
+                            .all(|row| row.y != 0 || row.tiles.iter().all(|tile| tile.x != 0))
+                    })
+                    .unwrap_or(true)
         })
     };
     if let Some(fill_key) = fill_map {
-        let fill_resource = (project.maps[fill_key].header.fill_tile + 100) as u32;
-        let usage = index.usage("gfx003", fill_resource);
+        let map = &project.map_documents[fill_key];
+        let fill = map_model::layer_fill_tile(map, &fill_layer);
+        let fill_resource = (fill + fill_layer.resource_offset) as u32;
+        let usage = index.usage(&fill_layer.gfx, fill_resource);
         assert!(
             usage
                 .iter()
                 .any(|entry| &entry.map == fill_key && entry.x == 0 && entry.y == 0),
             "fill tile of {} maps to ground (0,0): {usage:?}",
-            project.maps[fill_key].header.name
+            map_name(map, schema)
         );
     }
 
@@ -1986,7 +2012,7 @@ fn perf_map_usage_index_build_and_cache() {
     eprintln!(
         "perf map usage index: {} resources from {} maps",
         index.resource_count(),
-        project.maps.len()
+        project.map_documents.len()
     );
     assert!(index.resource_count() > 0, "the real maps use graphics");
     perf_budget(

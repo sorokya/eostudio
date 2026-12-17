@@ -54,11 +54,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     assert!(initial_sprites > 0, "the map scene has sprites");
 
     // A layer toggle hides ground tiles and reduces the scene sprite count.
-    let ground_button = h.app().documents[index].map.as_ref().unwrap().layer_buttons
-        [LayerGroup::ALL
-            .iter()
-            .position(|group| *group == LayerGroup::Ground)
-            .unwrap()];
+    let ground_button = h.app().documents[index].map.as_ref().unwrap().layer_buttons[0];
     h.click_widget(ground_button);
     assert!(!h.ui()[ground_button].is_checked());
     let after_toggle = {
@@ -447,10 +443,12 @@ fn map_document_town_snapshot_with_overlays() {
     let mapdoc = h.app().documents[index].map.as_ref().unwrap();
     assert!(mapdoc.show_editor_overlays, "overlays on for the snapshot");
     let viewport = mapdoc.viewport;
-    let npc_button = mapdoc.layer_buttons[LayerGroup::ALL
+    let npc_button = mapdoc
+        .entity_buttons
         .iter()
-        .position(|group| *group == LayerGroup::Npcs)
-        .unwrap()];
+        .find(|(role, _)| role == "npc_spawn")
+        .map(|(_, button)| *button)
+        .expect("NPC spawn toggle");
     h.focus_widget(viewport);
     h.render();
     let with_spawns = {
@@ -476,18 +474,30 @@ fn map_document_town_snapshot_with_overlays() {
     eprintln!(
         "a9-map.png: map {} ({}) centre {:?}",
         key,
-        project.maps[&key].header.name,
+        map_display_name(
+            &key,
+            &project.map_documents[&key],
+            project.map_schema().unwrap()
+        ),
         h.app().documents[index].map.as_ref().unwrap().center
     );
 
     // MapHooks draws chest item records as ground items (aeven_11 has chests).
     let source = h.app().bitmaps.clone().expect("bitmap source");
-    if let Some((chest_map_key, chest_map)) =
-        project.maps.iter().find(|(_, map)| !map.items.is_empty())
+    let map_schema = project.map_schema().expect("maps schema");
+    if let Some((chest_map_key, chest_map)) = project
+        .map_documents
+        .iter()
+        .find(|(_, map)| !entity_records(map, map_schema, "item_spawn").is_empty())
     {
-        let first_chest = &chest_map.items[0];
+        let item_layer = entity_layer_by_role(map_schema, "item_spawn").expect("item layer");
+        let first_chest = entity_coord(
+            &item_layer.fields,
+            &entity_layer_records(chest_map, &item_layer.key)[0],
+        )
+        .expect("item coord");
         let options = eostudio_render::MapRenderOptions::default()
-            .with_center(first_chest.x, first_chest.y)
+            .with_center(first_chest.0, first_chest.1)
             .with_editor_overlays(false)
             .with_animation(false);
         let clock = Clock::default();
@@ -546,12 +556,11 @@ fn perf_busiest_map_release_timing() {
         crate::bitmap_source::AppBitmapSource::new(fs, project_dir.to_string_lossy().into_owned());
     let clock = Clock::from_ticks(0);
     let mut busiest: Option<(Key, usize)> = None;
-    for (key, map) in &project.maps {
+    let map_schema = project.map_schema().expect("maps schema");
+    for (key, map) in &project.map_documents {
+        let center = eostudio_render::map::default_view_center(map_schema, map);
         let options = eostudio_render::MapRenderOptions::default()
-            .with_center(
-                eostudio_render::map::default_view_center(map).0,
-                eostudio_render::map::default_view_center(map).1,
-            )
+            .with_center(center.0, center.1)
             .with_editor_overlays(true)
             .with_animation(true);
         let (scene, _camera) = map_doc::build_scene_for_map(
@@ -573,8 +582,8 @@ fn perf_busiest_map_release_timing() {
         }
     }
     let (key, expected_count) = busiest.expect("maps in test data");
-    let map = &project.maps[&key];
-    let center = eostudio_render::map::default_view_center(map);
+    let map = &project.map_documents[&key];
+    let center = eostudio_render::map::default_view_center(map_schema, map);
     let options = eostudio_render::MapRenderOptions::default()
         .with_center(center.0, center.1)
         .with_editor_overlays(true)
@@ -614,7 +623,7 @@ fn perf_busiest_map_release_timing() {
     eprintln!(
         "perf busiest map {} ({}): {} sprites in 1024x768; {} build; CPU frame {:.1} fps",
         key,
-        map.header.name,
+        map_name(map, map_schema),
         expected_count,
         if cfg!(debug_assertions) {
             "debug"
@@ -653,7 +662,7 @@ fn f2_map_view_fixes_and_screenshots() {
 
     // 1. 50% zoom screenshot on a busy outdoor map.
     let zoom_key = project
-        .maps
+        .map_documents
         .keys()
         .find(|key| key.as_str() == "limbo_desert")
         .cloned()
@@ -679,7 +688,7 @@ fn f2_map_view_fixes_and_screenshots() {
     // 2. Iso grid + client cursor on the hovered tile (dark cave floor so
     // the orange cursor outline is clearly visible).
     let grid_key = project
-        .maps
+        .map_documents
         .keys()
         .find(|key| key.as_str() == "cyclops_cave")
         .cloned()
@@ -740,11 +749,15 @@ fn f2_map_view_fixes_and_screenshots() {
     h.run_timers_after(Duration::from_secs(2));
     h.render();
     {
-        let map = &project.maps[&stack_key];
+        let map = &project.map_documents[&stack_key];
+        let map_schema = project.map_schema().expect("maps schema");
         let hint = map_doc::hover_text(&project, map, stack_tile);
-        for spawn in map_doc::spawns_at(map, stack_tile) {
-            if let RefValue::Key(key) = &spawn.npc {
-                let name = map_doc::record_display_name(&project, "npcs", key);
+        let layer = entity_layer_by_role(map_schema, "npc_spawn").expect("spawn layer");
+        for spawn in map_doc::spawns_at(map, map_schema, stack_tile) {
+            if let Some(reference) = entity_first_ref(layer, spawn)
+                && let RefValue::Key(key) = reference.value
+            {
+                let name = map_doc::record_display_name(&project, &reference.table, key);
                 assert!(hint.contains(&name), "hint lists {name}: {hint}");
             }
         }
@@ -819,13 +832,13 @@ fn f2_map_view_fixes_and_screenshots() {
 
     // 4. Specs layer with legend.
     let specs_key = project
-        .maps
+        .map_documents
         .keys()
         .find(|key| key.as_str() == "aeven_pub")
         .cloned()
         .or_else(|| {
             project
-                .maps
+                .map_documents
                 .keys()
                 .find(|key| key.as_str() == "meeting_room")
                 .cloned()
@@ -880,7 +893,7 @@ fn f2_map_view_fixes_and_screenshots() {
     let (chest_key, chest_tile, chest_graphic) =
         find_chest_object_tile(&project).expect("a map with chest object art");
     let chest_doc = DocKey::Map(chest_key.clone());
-    let chest_map = project.maps[&chest_key].clone();
+    let chest_map = project.map_documents[&chest_key].clone();
     h.send(Msg::Document(DocumentMsg::Open(chest_doc.clone())));
     h.send(Msg::Map(MapMsg::CenterOn {
         doc: chest_doc.clone(),
@@ -915,25 +928,30 @@ fn f2_map_view_fixes_and_screenshots() {
     );
     assert!(
         chest_scene.sprites.iter().any(|sprite| {
-            sprite.src == eostudio_render::map::EditorOverlayKind::Chest.marker_ref()
+            sprite.src == eostudio_render::map::EditorOverlayKind::Item.marker_ref()
                 && sprite.dst == origin
         }),
         "chest tile has an editor overlay marker"
     );
+    let map_schema = project.map_schema().expect("maps schema");
     assert!(
-        !chest_map.items.is_empty() || chest_graphic > 0,
+        !entity_records(&chest_map, map_schema, "item_spawn").is_empty() || chest_graphic > 0,
         "chest map data exists"
     );
     save_app_screenshot(&mut h, "f2-chests.png");
 
     // 6. More than six entries on one tile get a count badge.
+    let map_schema = project.map_schema().expect("maps schema");
+    let item_layer = entity_layer_by_role(map_schema, "item_spawn").expect("item layer");
     let (badge_key, badge_tile, badge_count) = project
-        .maps
+        .map_documents
         .iter()
         .find_map(|(key, map)| {
             let mut counts: BTreeMap<(i32, i32), usize> = BTreeMap::new();
-            for item in &map.items {
-                *counts.entry((item.x, item.y)).or_insert(0) += 1;
+            for item in entity_layer_records(map, &item_layer.key) {
+                if let Some(tile) = entity_coord(&item_layer.fields, item) {
+                    *counts.entry(tile).or_insert(0) += 1;
+                }
             }
             counts
                 .into_iter()
@@ -941,7 +959,7 @@ fn f2_map_view_fixes_and_screenshots() {
                 .map(|(tile, count)| (key.clone(), tile, count))
         })
         .expect("a map tile with more than six item records");
-    let badge_map = &project.maps[&badge_key];
+    let badge_map = &project.map_documents[&badge_key];
     let options = eostudio_render::MapRenderOptions::default()
         .with_center(badge_tile.0, badge_tile.1)
         .with_editor_overlays(true)
@@ -1068,7 +1086,7 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
 
     // Opening a third map from the Project tree also inherits both toggles.
     let third_key = project
-        .maps
+        .map_documents
         .keys()
         .find(|key| **key != source_key && **key != dest_key)
         .cloned()
@@ -1124,4 +1142,245 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
     let saved = Settings::load();
     assert!(!saved.map_view.show_iso_grid);
     assert!(saved.map_view.show_specs);
+}
+
+// ---------------------------------------------------------------------------
+// M7 A2: schema-driven map rendering, custom layer/field and screenshots
+// ---------------------------------------------------------------------------
+
+fn m7_a2_custom_maps_source(preset: &str) -> String {
+    let source = eostudio_core::schema::presets::preset_sources(preset)
+        .into_iter()
+        .find(|(table, _)| *table == "maps")
+        .map(|(_, source)| source)
+        .expect("maps preset source");
+    let source = source.replacen(
+        "[[map.entity_layers]]\nkey = \"doors\"",
+        "[[map.entity_layers.fields]]\nname = \"custom_tag\"\ntype = \"int\"\nmin = 0\nmax = 252\ndefault = 0\nlabel = \"Custom tag\"\n\n[[map.entity_layers]]\nkey = \"doors\"",
+        1,
+    );
+    let source = source.replacen(
+        "  { field = \"time\", encoding = \"short\" },\n  { field = \"amount\", encoding = \"char\" },",
+        "  { field = \"time\", encoding = \"short\" },\n  { field = \"custom_tag\", encoding = \"char\" },\n  { field = \"amount\", encoding = \"char\" },",
+        1,
+    );
+    let source = source.replacen(
+        "# Grid layers: the tile-spec grid.",
+        "[[map.graphic_layers]]\nkey = \"extra\"\nlabel = \"Extra\"\ngfx = \"gfx901\"\nresource_offset = 50\npass = \"row\"\norder = 70\nanchor = \"top_left\"\noffset_x = 6\noffset_y = 4\nanimation = \"tile\"\nanimation_threshold = 40\nanimation_frames = 2\nicon = \"gfx901:101\"\n\n# Grid layers: the tile-spec grid.",
+        1,
+    );
+    source.replacen(
+        "[[layouts.emf.items]]\nlength = \"signs_count\"",
+        "[[layouts.emf.items]]\nfield = \"extra\"\nencoding = \"struct\"\nitems = [\n  { length = \"rows_count\", encoding = \"char\" },\n  { field = \"rows\", encoding = \"array\", count = \"rows_count\", items = [\n    { field = \"y\", encoding = \"char\" },\n    { length = \"tiles_count\", encoding = \"char\" },\n    { field = \"tiles\", encoding = \"array\", count = \"tiles_count\", items = [\n      { field = \"x\", encoding = \"char\" },\n      { field = \"graphic\", encoding = \"short\" },\n    ] },\n  ] },\n]\n\n[[layouts.emf.items]]\nlength = \"signs_count\"",
+        1,
+    )
+}
+
+fn m7_a2_find_aeven(project: &Project) -> Key {
+    let schema = project.map_schema().expect("maps schema");
+    project
+        .map_documents
+        .iter()
+        .find(|(_, map)| map_name(map, schema).trim().eq_ignore_ascii_case("Aeven"))
+        .map(|(key, _)| key.clone())
+        .or_else(|| find_town_map(project))
+        .expect("an Aeven/town map")
+}
+
+#[test]
+fn m7_a2_aeven_screenshot_stays_vanilla() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 A2 Aeven screenshot: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 A2 Aeven screenshot: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m7-a2-aeven");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = m7_a2_find_aeven(&project);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    h.render();
+    assert!(
+        m47_v1_map_doc(&h, &doc).is_some(),
+        "Aeven map document open"
+    );
+    save_app_screenshot(&mut h, "m7-a2-aeven.png");
+}
+
+#[test]
+fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 A2 custom schema test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 A2 custom schema test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m7-a2-custom");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project_with_client(&server, &client_dir, &project_dir);
+
+    let root = project_dir.to_string_lossy().into_owned();
+    let source = m7_a2_custom_maps_source("0.0.28");
+    fs::write(project_dir.join("schema/maps.toml"), source.as_bytes())
+        .expect("write custom maps schema");
+    let mut project = Project::load(&NativeFs, &root).expect("reload project with custom schema");
+    let map_schema = project.map_schema().expect("maps schema").clone();
+    let map_key = m7_a2_find_aeven(&project);
+    let center = {
+        let map = project.map_documents.get(&map_key).expect("aeven map");
+        eostudio_render::map::default_view_center(&map_schema, map)
+    };
+
+    // A custom library with a two-frame 128x32 sheet: stored graphic 51 with
+    // the layer's resource_offset 50 maps to gfx901 resource 101.
+    let mut pixels = Vec::with_capacity(128 * 32 * 4);
+    for y in 0..32 {
+        for x in 0..128 {
+            let _ = y;
+            if x < 64 {
+                pixels.extend_from_slice(&[230, 40, 200, 255]);
+            } else {
+                pixels.extend_from_slice(&[40, 210, 230, 255]);
+            }
+        }
+    }
+    let image = eostudio_egf::bitmap::Rgba8Image::new(128, 32, pixels).expect("custom sheet");
+    project
+        .gfx_insert_image(
+            "gfx901",
+            101,
+            &image,
+            eostudio_egf::bitmap::BitmapFormat::default_new(),
+        )
+        .expect("insert custom gfx bitmap");
+
+    {
+        let map = project.map_document_mut(&map_key).expect("aeven map");
+        map.graphic_layers
+            .get_mut("extra")
+            .expect("custom layer")
+            .rows
+            .push(map_model::GraphicRow {
+                y: center.1,
+                tiles: vec![map_model::GraphicTile {
+                    x: center.0,
+                    graphic: 51,
+                }],
+            });
+        let spawns = map.entity_layers.get_mut("spawns").expect("spawns");
+        if let Some(spawn) = spawns.first_mut() {
+            spawn.insert("custom_tag".to_owned(), Value::Int(42));
+        } else {
+            spawns.push(map_model::entity_record(
+                &map_schema,
+                "spawns",
+                &[
+                    ("x", Value::Int(i64::from(center.0))),
+                    ("y", Value::Int(i64::from(center.1))),
+                    ("custom_tag", Value::Int(42)),
+                ],
+            ));
+        }
+    }
+    project
+        .save(&NativeFs, &root)
+        .expect("save custom schema project");
+    let saved_map = fs::read_to_string(project_dir.join(format!("maps/{}.toml", map_key.as_str())))
+        .expect("saved custom map TOML");
+    assert!(saved_map.contains("custom_tag = 42"), "{saved_map}");
+    assert!(saved_map.contains("[layers.extra]"), "{saved_map}");
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let open = h.app().open.as_ref().expect("open project");
+    let schema = open
+        .project
+        .map_schema()
+        .expect("loaded custom maps schema")
+        .clone();
+    let definitions = &schema.map.as_ref().expect("map schema").graphic_layers;
+    assert_eq!(definitions.len(), 10);
+    let extra_index = definitions
+        .iter()
+        .position(|layer| layer.key == "extra")
+        .expect("extra layer in schema");
+    assert_eq!(definitions[extra_index].gfx, "gfx901");
+    let loaded_map = open.project.map_documents.get(&map_key).expect("aeven map");
+    let spawns = loaded_map.entity_layers.get("spawns").expect("spawns");
+    assert!(
+        spawns
+            .iter()
+            .any(|record| record.get("custom_tag") == Some(&Value::Int(42))),
+        "custom spawn field round-trips through the project"
+    );
+
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    h.render();
+    let (viewport, extra_button) = {
+        let mapdoc = m47_v1_map_doc(&h, &doc).expect("map document open");
+        assert_eq!(
+            mapdoc.layer_buttons.len(),
+            definitions.len(),
+            "every schema graphic layer has a toggle"
+        );
+        (mapdoc.viewport, mapdoc.layer_buttons[extra_index])
+    };
+    assert_eq!(h.ui()[extra_button].caption(), "Extra");
+    let extra_bitmap = BitmapRef::new(901, 101);
+    let scene_sprites = |h: &mut Harness<App>| -> usize {
+        h.ui()[viewport]
+            .renderer()
+            .scene()
+            .sprites
+            .iter()
+            .filter(|sprite| sprite.src == extra_bitmap)
+            .count()
+    };
+    assert_eq!(
+        scene_sprites(&mut h),
+        1,
+        "custom layer draws its schema bitmap"
+    );
+    {
+        let scene = h.ui()[viewport].renderer().scene();
+        let sprite = scene
+            .sprites
+            .iter()
+            .find(|sprite| sprite.src == extra_bitmap)
+            .expect("custom sprite");
+        assert_eq!(
+            sprite.src_rect,
+            Some(eostudio_render::IRect::new(0, 0, 64, 32)),
+            "custom layer is cropped into two animated frames"
+        );
+    }
+    h.click_widget(extra_button);
+    h.render();
+    assert_eq!(
+        scene_sprites(&mut h),
+        0,
+        "custom layer toggle hides the layer"
+    );
+    h.click_widget(extra_button);
+    h.render();
+    assert_eq!(scene_sprites(&mut h), 1, "custom layer toggle restores it");
+    save_app_screenshot(&mut h, "m7-a2-custom-layer.png");
 }
