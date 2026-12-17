@@ -14,11 +14,11 @@ use eostudio_core::schema::{Role, Schema};
 use eostudio_core::schema_edit::encode_sample;
 
 use super::{
-    DETAIL_EDIT_KEYS, DETAIL_EDIT_LABELS, DETAIL_HELP_LABEL, FIELD_COL_COUNT, SampleRecordRow,
-    SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS, TAB_SAMPLE,
-    flatten_fields, flatten_layout, format_attr_value, format_condition, format_default,
-    format_default_toml, format_field_bounds, format_field_type, format_ref, format_roles,
-    locate_field,
+    DETAIL_EDIT_KEYS, DETAIL_EDIT_LABELS, DETAIL_HELP_LABEL, FIELD_COL_COUNT, FIELD_COL_LABEL,
+    SampleRecordRow, SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS,
+    TAB_SAMPLE, flatten_fields, flatten_layout, format_attr_value, format_condition,
+    format_default, format_default_toml, format_field_bounds, format_field_type, format_ref,
+    format_roles, locate_field,
 };
 use crate::msg::{Msg, SchemaMsg};
 
@@ -139,6 +139,7 @@ pub(super) fn build(
         scrolls[TAB_FIELDS],
         Grid::new()
             .row_select(true)
+            .indicator(false)
             .bounds(0, 0, 600, 300)
             .column(GridColumn::new("Name").width(96))
             .column(GridColumn::new("Type").width(72))
@@ -246,6 +247,7 @@ pub(super) fn build(
         scrolls[TAB_FIELDS],
         Grid::new()
             .row_select(true)
+            .indicator(false)
             .bounds(0, 0, 400, 160)
             .column(GridColumn::new("When").width(125))
             .column(GridColumn::new("Label").width(90))
@@ -1228,8 +1230,12 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
                     .as_ref()
                     .map(|roles| format_roles(roles))
                     .unwrap_or_default(),
-                case.min.map(|value| value.to_string()).unwrap_or_default(),
-                case.max.map(|value| value.to_string()).unwrap_or_default(),
+                case.min
+                    .map(crate::editor::record::format_range_bound)
+                    .unwrap_or_default(),
+                case.max
+                    .map(crate::editor::record::format_range_bound)
+                    .unwrap_or_default(),
             ]
         })
         .collect();
@@ -1774,7 +1780,6 @@ macro_rules! set_bounds {
 }
 
 fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32) {
-    let wide = content_w >= 760;
     let margin = 8;
     let full_w = (content_w - margin * 2).max(240);
     set_bounds!(ui, state.add_field_btn, margin, 4, 88, 22);
@@ -1788,17 +1793,24 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
         (full_w - 252).max(80),
         21,
     );
-    if wide {
-        let detail_w = (content_w * 42 / 100).clamp(340, 560);
-        let grid_w = (content_w - margin * 3 - detail_w).max(360);
+    let desired_detail_w = (content_w * 42 / 100).clamp(340, 680);
+    let desired_grid_w = content_w - margin * 3 - desired_detail_w;
+    // Side by side only when the fields grid keeps enough width for every
+    // column; otherwise stack so the table gets the full document width
+    // instead of clipping roles, labels and headers.
+    let wide = content_w >= 900 && desired_grid_w >= 880;
+    let (grid_w, grid_h, detail_x, detail_y, detail_w) = if wide {
         let grid_h = (h - 70).max(240);
-        set_bounds!(ui, state.fields_grid, margin, 32, grid_w, grid_h);
-        let detail_x = margin * 2 + grid_w;
-        layout_detail(ui, state, detail_x, 32, detail_w, h);
+        let grid_w = desired_grid_w.max(360);
+        (grid_w, grid_h, margin * 2 + grid_w, 32, desired_detail_w)
     } else {
-        set_bounds!(ui, state.fields_grid, margin, 32, full_w, 150);
-        layout_detail(ui, state, margin, 192, full_w, h);
-    }
+        let grid_h = ((h - 180) * 38 / 100).clamp(160, 320);
+        let detail_y = 32 + grid_h + 12;
+        (full_w, grid_h, margin, detail_y, full_w)
+    };
+    set_bounds!(ui, state.fields_grid, margin, 32, grid_w, grid_h);
+    fit_schema_grid_columns(ui, state.fields_grid, grid_w, grid_h, FIELD_COL_LABEL);
+    layout_detail(ui, state, detail_x, detail_y, detail_w, h);
     if let Some(row) = state.selected_field.as_ref().and_then(|selected| {
         state
             .field_rows
@@ -1806,6 +1818,67 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
             .position(|meta| &meta.path == selected)
     }) {
         ui[state.fields_grid].ensure_visible((row, 0));
+    }
+}
+
+/// Sizes a schema grid's columns to their headers and cell text. The chosen
+/// flexible column takes the spare width so the table fills its pane without a
+/// horizontal scrollbar at desktop sizes; narrower panes scroll instead of
+/// truncating cells.
+fn fit_schema_grid_columns(
+    ui: &mut Ui<Msg>,
+    grid: Handle<Grid<Msg>>,
+    grid_w: i32,
+    grid_h: i32,
+    flex_col: usize,
+) {
+    let count = ui[grid].columns().len();
+    if count == 0 || flex_col >= count {
+        return;
+    }
+    let rows = ui[grid].rows();
+    let mut widths = vec![0i32; count];
+    for (col, width) in widths.iter_mut().enumerate() {
+        let caption = ui[grid].columns()[col].caption().to_owned();
+        let header_width = ui.text_size(&caption, false).width + 14;
+        let mut cell_width = 0;
+        for row in 0..rows {
+            let text = ui[grid].cell(row, col);
+            if text.is_empty() {
+                continue;
+            }
+            cell_width = cell_width.max(ui.text_size(&text, false).width + 10);
+        }
+        *width = header_width.max(cell_width).clamp(40, 360);
+    }
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let inner_h = (grid_h - border).max(0);
+    let rows_h = rows as i32 * 24;
+    let vbar = rows_h > (inner_h - 24).max(0);
+    let bar = if vbar {
+        metrics.scrollbar_size.max(0)
+    } else {
+        0
+    };
+    let usable = (grid_w - border - bar).max(120);
+    let fixed: i32 = widths
+        .iter()
+        .enumerate()
+        .filter(|(col, _)| *col != flex_col)
+        .map(|(_, width)| *width)
+        .sum();
+    let spare = usable - fixed;
+    if spare >= 64 {
+        // Grow the flexible column into spare width, or shrink it (down to a
+        // readable minimum) so the grid does not scroll sideways at desktop
+        // sizes.
+        widths[flex_col] = spare;
+    }
+    for (col, width) in widths.into_iter().enumerate() {
+        if ui[grid].columns()[col].get_width() != width {
+            ui[grid].set_column_width(col, width);
+        }
     }
 }
 
@@ -1828,6 +1901,7 @@ fn layout_detail(ui: &mut Ui<Msg>, state: &SchemaDoc, x: i32, y: i32, w: i32, _h
     set_bounds!(ui, state.remove_case_btn, x + 214, cy, 84, 22);
     cy += 26;
     set_bounds!(ui, state.cases_grid, x, cy, w, 210);
+    fit_schema_grid_columns(ui, state.cases_grid, w, 210, 2);
     if let Some(row) = state.selected_case.filter(|row| *row < state.cases.len()) {
         ui[state.cases_grid].select(Some((row, 0)));
         ui[state.cases_grid].ensure_visible((row, 0));
