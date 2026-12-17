@@ -40,6 +40,7 @@ order = 2
 
 [[fields]]
 name = "min_level"
+roles = ["min_level"]
 type = "int"
 min = 0
 max = 252
@@ -54,6 +55,7 @@ tooltip = true
 
 [[fields]]
 name = "max_level"
+roles = ["max_level"]
 type = "int"
 min = 0
 max = 252
@@ -89,6 +91,7 @@ tooltip = true
 # (server/src/tools/world/Reoserv.cpp:27, 794-801).
 [[fields]]
 name = "trades"
+roles = ["trade_list"]
 type = "list"
 min_items = 0
 max_items = 64008
@@ -102,15 +105,16 @@ tab = "Trades"
 # 3546-3551 bans a player who buys or sells more than 100 at once.
 of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item sold or bought by this trade row.", order = 1 },
-  { name = "buy_price", type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", help = "Gold the player pays for one item when buying; 0 hides the item from the buy list. The player pays this times the amount bought; typical 1-100000.", order = 2 },
-  { name = "sell_price", type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", help = "Gold the player receives for one item when selling; 0 hides the item from the sell list. Paid times the amount sold; usually lower than the buy price.", order = 3 },
-  { name = "max_amount", type = "int", min = 0, max = 100, default = 0, label = "Max amount", help = "Maximum quantity the shop window offers in the buy amount box; 0 blocks buying through the window. The standard game does not enforce it and rejects requests over 100, so keep 100 or less.", order = 4 },
+  { name = "buy_price", roles = ["buy_price"], type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", help = "Gold the player pays for one item when buying; 0 hides the item from the buy list. The player pays this times the amount bought; typical 1-100000.", order = 2 },
+  { name = "sell_price", roles = ["sell_price"], type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", help = "Gold the player receives for one item when selling; 0 hides the item from the sell list. Paid times the amount sold; usually lower than the buy price.", order = 3 },
+  { name = "max_amount", roles = ["max_amount"], type = "int", min = 0, max = 100, default = 0, label = "Max amount", help = "Maximum quantity the shop window offers in the buy amount box; 0 blocks buying through the window. The standard game does not enforce it and rejects requests over 100, so keep 100 or less.", order = 4 },
 ] }
 
 # eo-verity server/src/game/Shopvalues.cpp:291-306; Packets.cpp:3408-3478;
 # client/game-0.3.29k/Ctrl_shop.cpp:375-407, Ctrl_crafter.cpp:146-159.
 [[fields]]
 name = "crafts"
+roles = ["craft_list"]
 type = "list"
 min_items = 0
 max_items = 252
@@ -122,7 +126,7 @@ group = "Crafts"
 tab = "Crafts"
 of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Crafted item", help = "Item produced by this recipe; one item is given per craft.", order = 1 },
-  { name = "ingredients", type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", help = "Four ingredient slots. A slot with item 0 or amount 0 is ignored; all active ingredients are consumed to make one result, and at least one active ingredient is required.", of = { type = "struct", fields = [
+  { name = "ingredients", roles = ["ingredient_list"], type = "list", order = 2, min_items = 4, max_items = 4, label = "Ingredients", help = "Four ingredient slots. A slot with item 0 or amount 0 is ignored; all active ingredients are consumed to make one result, and at least one active ingredient is required.", of = { type = "struct", fields = [
     { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Ingredient", help = "Item required by this ingredient slot; 0 means the slot is empty.", order = 1 },
     { name = "amount", type = "int", min = 0, max = 252, default = 0, roles = ["amount"], label = "Amount", help = "Number of this ingredient consumed per craft; 0 means the slot is empty. Typical 1-10.", order = 2 },
   ] } },

@@ -835,6 +835,46 @@ pub enum Role {
     /// A class's combat stat group selector.
     StatGroup,
     Stat(Stat),
+    /// Minimum character level a shop or skill master is meant for.
+    MinLevel,
+    /// Maximum character level a shop or skill master is meant for.
+    MaxLevel,
+    /// Shop trade rows (list of item, buy price, sell price, max amount).
+    TradeList,
+    /// Shop trade buy price.
+    BuyPrice,
+    /// Shop trade sell price.
+    SellPrice,
+    /// Maximum quantity of a trade row or drop row.
+    MaxAmount,
+    /// Shop craft recipes.
+    CraftList,
+    /// A craft recipe's ingredient rows.
+    IngredientList,
+    /// Skill master spell price.
+    Price,
+    /// Skill master taught-spell rows.
+    SkillList,
+    /// Level required to learn a spell.
+    LevelRequirement,
+    /// Four prerequisite spell slots on a skill master row.
+    SkillRequirements,
+    /// Minimum amount of a drop row.
+    MinAmount,
+    /// Inn sleep cost field (stored by some layouts only).
+    SleepCost,
+    /// Character level at which an inn's alternate spawn replaces the normal one.
+    AlternateSpawnLevel,
+    /// Inn citizenship question/answer pairs.
+    QuestionList,
+    /// Citizenship question text.
+    Question,
+    /// Citizenship answer text.
+    Answer,
+    /// NPC ambient talk message rows.
+    TalkMessages,
+    /// One NPC ambient talk message.
+    TalkMessage,
 }
 
 /// The six Endless Online character stats.
@@ -898,6 +938,26 @@ pub const ROLE_NAMES: &[&str] = &[
     "talk_rate",
     "amount",
     "stat_group",
+    "min_level",
+    "max_level",
+    "trade_list",
+    "buy_price",
+    "sell_price",
+    "max_amount",
+    "craft_list",
+    "ingredient_list",
+    "price",
+    "skill_list",
+    "level_requirement",
+    "skill_requirements",
+    "min_amount",
+    "sleep_cost",
+    "alternate_spawn_level",
+    "question_list",
+    "question",
+    "answer",
+    "talk_messages",
+    "talk_message",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -927,6 +987,26 @@ impl Role {
             "talk_rate" => Some(Self::TalkRate),
             "amount" => Some(Self::Amount),
             "stat_group" => Some(Self::StatGroup),
+            "min_level" => Some(Self::MinLevel),
+            "max_level" => Some(Self::MaxLevel),
+            "trade_list" => Some(Self::TradeList),
+            "buy_price" => Some(Self::BuyPrice),
+            "sell_price" => Some(Self::SellPrice),
+            "max_amount" => Some(Self::MaxAmount),
+            "craft_list" => Some(Self::CraftList),
+            "ingredient_list" => Some(Self::IngredientList),
+            "price" => Some(Self::Price),
+            "skill_list" => Some(Self::SkillList),
+            "level_requirement" => Some(Self::LevelRequirement),
+            "skill_requirements" => Some(Self::SkillRequirements),
+            "min_amount" => Some(Self::MinAmount),
+            "sleep_cost" => Some(Self::SleepCost),
+            "alternate_spawn_level" => Some(Self::AlternateSpawnLevel),
+            "question_list" => Some(Self::QuestionList),
+            "question" => Some(Self::Question),
+            "answer" => Some(Self::Answer),
+            "talk_messages" => Some(Self::TalkMessages),
+            "talk_message" => Some(Self::TalkMessage),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -977,6 +1057,26 @@ impl fmt::Display for Role {
             Self::Amount => f.write_str("amount"),
             Self::StatGroup => f.write_str("stat_group"),
             Self::Stat(stat) => write!(f, "stats.{}", stat.as_str()),
+            Self::MinLevel => f.write_str("min_level"),
+            Self::MaxLevel => f.write_str("max_level"),
+            Self::TradeList => f.write_str("trade_list"),
+            Self::BuyPrice => f.write_str("buy_price"),
+            Self::SellPrice => f.write_str("sell_price"),
+            Self::MaxAmount => f.write_str("max_amount"),
+            Self::CraftList => f.write_str("craft_list"),
+            Self::IngredientList => f.write_str("ingredient_list"),
+            Self::Price => f.write_str("price"),
+            Self::SkillList => f.write_str("skill_list"),
+            Self::LevelRequirement => f.write_str("level_requirement"),
+            Self::SkillRequirements => f.write_str("skill_requirements"),
+            Self::MinAmount => f.write_str("min_amount"),
+            Self::SleepCost => f.write_str("sleep_cost"),
+            Self::AlternateSpawnLevel => f.write_str("alternate_spawn_level"),
+            Self::QuestionList => f.write_str("question_list"),
+            Self::Question => f.write_str("question"),
+            Self::Answer => f.write_str("answer"),
+            Self::TalkMessages => f.write_str("talk_messages"),
+            Self::TalkMessage => f.write_str("talk_message"),
         }
     }
 }

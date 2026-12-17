@@ -43,6 +43,7 @@ order = 2
 
 [[fields]]
 name = "sleep_cost"
+roles = ["sleep_cost"]
 type = "int"
 min = 0
 max = 16194276
@@ -147,6 +148,7 @@ order = 9
 
 [[fields]]
 name = "alternate_spawn_level"
+roles = ["alternate_spawn_level"]
 type = "int"
 min = 0
 max = 252
@@ -208,6 +210,7 @@ order = 13
 # client/game-0.3.29k/Packetproces.cpp:2850-2858, Ctrl_inn.cpp:130-141.
 [[fields]]
 name = "questions"
+roles = ["question_list"]
 type = "list"
 min_items = 0
 max_items = 3
@@ -217,8 +220,8 @@ group = "Questions"
 tab = "General"
 help = "Up to three question and answer pairs for citizenship. The player must answer all three correctly to become a citizen of this inn; unused pairs are stored empty. Empty answers can match empty input, so fill them in."
 of = { type = "struct", fields = [
-  { name = "question", type = "string", max_length = 252, default = "", label = "Question", help = "Question shown one at a time in the inn dialog.", order = 1 },
-  { name = "answer", type = "string", max_length = 252, default = "", label = "Answer", help = "Answer compared with what the player types, ignoring upper and lower case.", order = 2 },
+  { name = "question", roles = ["question"], type = "string", max_length = 252, default = "", label = "Question", help = "Question shown one at a time in the inn dialog.", order = 1 },
+  { name = "answer", roles = ["answer"], type = "string", max_length = 252, default = "", label = "Answer", help = "Answer compared with what the player types, ignoring upper and lower case.", order = 2 },
 ] }
 [layouts.vanilla.header]
 magic = "EID"
