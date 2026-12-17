@@ -1390,6 +1390,7 @@ pub fn handle_preview_message(
                 refresh_preview(ui, table, key, preview, project);
             }
         }
+        PreviewMsg::CurveAllocation { .. } | PreviewMsg::CurveHover { .. } => {}
         PreviewMsg::Frame { part, since, .. } => match (part, preview) {
             (PreviewPart::Npc, RecordPreview::Npc(npc)) => {
                 let animate = npc.state.borrow().animate;

@@ -1,3 +1,4 @@
+mod associations;
 mod find;
 mod formulas_sim;
 mod gfx;

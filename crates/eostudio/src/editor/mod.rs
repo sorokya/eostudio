@@ -1,6 +1,8 @@
 //! Schema-driven record editors.
 
+pub mod associations;
 pub mod gfx_picker;
 pub mod preview;
 pub mod record;
 pub mod ref_field;
+pub mod stat_curve;

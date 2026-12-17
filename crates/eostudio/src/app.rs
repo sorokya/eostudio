@@ -27,6 +27,7 @@ use crate::editor::gfx_picker::{GfxDialog, GfxPicker};
 use crate::editor::preview;
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
 use crate::editor::ref_field::{self, RefUi};
+use crate::editor::stat_curve;
 use crate::gfx_doc;
 use crate::map_doc;
 use crate::msg::{
@@ -1264,6 +1265,7 @@ impl App {
                 self.schedule_sim_run(ui, &doc_key);
                 if matches!(doc_key, DocKey::Formulas) {
                     self.schedule_sim_run(ui, &DocKey::Simulator);
+                    self.refresh_open_record_editors(ui);
                 }
                 status::set_message(
                     ui,
@@ -1322,6 +1324,20 @@ impl App {
         };
         if let Some(editor) = document.editor.as_mut() {
             record_editor::refresh_fields(ui, editor, &open.project, self.ref_ui.service());
+        }
+    }
+
+    /// Refreshes every open record editor, for example after a `formulas.toml`
+    /// edit changes the derived-stat curve of an open class record.
+    fn refresh_open_record_editors(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let service = self.ref_ui.service();
+        for document in &mut self.documents {
+            if let Some(editor) = document.editor.as_mut() {
+                record_editor::refresh_record_editor(ui, editor, &open.project, service);
+            }
         }
     }
 
@@ -1393,6 +1409,7 @@ impl App {
         }
         if sets_formula {
             self.schedule_sim_run(ui, &DocKey::Simulator);
+            self.refresh_open_record_editors(ui);
         }
         Ok(())
     }
@@ -2177,8 +2194,20 @@ impl App {
                     owner_key,
                     ..
                 } => self.open_record_ref(ui, &owner_table, &owner_key),
-                Source::Map { key, .. } => {
-                    self.open_map_at(ui, &key, None);
+                Source::Map { key, site } => {
+                    let tile = self.open.as_ref().and_then(|open| {
+                        let map = open.project.maps.get(&key)?;
+                        match site {
+                            eostudio_core::index::MapSite::Spawn { index } => {
+                                map.npcs.get(index).map(|spawn| (spawn.x, spawn.y))
+                            }
+                            eostudio_core::index::MapSite::Warp { x, y } => Some((x, y)),
+                            eostudio_core::index::MapSite::Chest { index } => {
+                                map.items.get(index).map(|item| (item.x, item.y))
+                            }
+                        }
+                    });
+                    self.open_map_at(ui, &key, tile);
                 }
                 Source::Quest { key, .. } => {
                     status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
@@ -2695,6 +2724,18 @@ impl App {
         let Some(editor) = document.editor.as_ref() else {
             return;
         };
+        if let Some(curve) = editor.stat_curve.as_ref()
+            && stat_curve::handle_preview_message(
+                ui,
+                curve,
+                &editor.target.table,
+                &editor.target.key,
+                &open.project,
+                &message,
+            )
+        {
+            return;
+        }
         let Some(preview) = editor.preview.as_ref() else {
             return;
         };

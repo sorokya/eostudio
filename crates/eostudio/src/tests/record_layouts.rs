@@ -392,7 +392,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             shop_key.clone(),
             vec!["General", "Trades", "Crafts"],
         ),
-        ("classes", class_key.clone(), vec![]),
+        ("classes", class_key.clone(), vec!["General", "Stat curve"]),
         ("inns", inn_key.clone(), vec![]),
         ("skill_masters", master_key.clone(), vec![]),
     ];

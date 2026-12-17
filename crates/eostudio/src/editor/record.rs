@@ -41,8 +41,10 @@ use eostudio_render::{BitmapSource, effect_timing};
 
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
+use crate::editor::associations;
 use crate::editor::preview::{self, RecordPreview};
 use crate::editor::ref_field::{self, RefField, RefPath};
+use crate::editor::stat_curve::{self, StatCurve};
 use crate::msg::{EditorMsg, Msg, RefMsg};
 
 pub(crate) const GROUP_X: i32 = 8;
@@ -93,6 +95,7 @@ const SECTION_COLUMN_MIN_WIDTH: i32 = 620;
 const REFERENCES_HEADING_HEIGHT: i32 = 14;
 const REFERENCES_LIST_TOP: i32 = 17;
 const REFERENCES_ROW_HEIGHT: i32 = 20;
+const REFERENCES_GROUP_HEADING_HEIGHT: i32 = 16;
 const REFERENCES_MIN_LIST_HEIGHT: i32 = 84;
 const REFERENCES_MAX_LIST_HEIGHT: i32 = 104;
 const REFERENCES_MIN_HEIGHT: i32 = REFERENCES_LIST_TOP + REFERENCES_MIN_LIST_HEIGHT;
@@ -457,6 +460,20 @@ pub(crate) struct ReferencesWidget {
     pub(crate) links: Vec<Handle<LinkLabel<Msg>>>,
     pub(crate) captions: Vec<String>,
     pub(crate) icon_keys: Vec<(Handle<LinkLabel<Msg>>, ThumbKey)>,
+    /// Group heading labels inside the scroll list, in display order.
+    pub(crate) group_headings: Vec<Handle<Label>>,
+    /// Full group captions including the row count (`Spawns on (2)`).
+    #[allow(dead_code)]
+    pub(crate) group_captions: Vec<String>,
+    /// Row order inside the scroll list: group headings and links.
+    pub(crate) row_kinds: Vec<ReferenceListRow>,
+}
+
+/// One row slot in the grouped references list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReferenceListRow {
+    Heading(usize),
+    Link(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -477,6 +494,8 @@ pub(crate) struct TabLayout {
     pub(crate) disabled_overlay: Option<Handle<Canvas<Msg>>>,
     /// Path of the `widget = "master_detail"` list owning this page, if any.
     pub(crate) master_detail: Option<FieldPath>,
+    /// The class derived-stat curve page (no field sections; a canvas chart).
+    pub(crate) stat_curve: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -506,6 +525,8 @@ pub struct RecordEditor {
     pub help_height: Cell<i32>,
     /// The header Record panel's "Referenced by (N)" list.
     pub references: ReferencesWidget,
+    /// Read-only class derived-stat curve shown on the Stat curve tab.
+    pub(crate) stat_curve: Option<StatCurve>,
     pub fields: BTreeMap<FieldPath, FieldBinding>,
     /// Field paths in the order their widgets were created (schema order, header first).
     pub field_order: Vec<FieldPath>,
@@ -752,6 +773,47 @@ impl RecordEditor {
             let Some(container_rect) = ui.widget_rect(tab.container) else {
                 continue;
             };
+            if tab.stat_curve {
+                if let Some(curve) = self.stat_curve.as_ref() {
+                    audit_control(
+                        ui,
+                        container_rect,
+                        margin,
+                        "Stat curve",
+                        "allocation combo",
+                        curve.allocation_combo,
+                        &mut violations,
+                    );
+                    audit_control(
+                        ui,
+                        container_rect,
+                        margin,
+                        "Stat curve",
+                        "allocation note",
+                        curve.allocation_label,
+                        &mut violations,
+                    );
+                    audit_control(
+                        ui,
+                        container_rect,
+                        margin,
+                        "Stat curve",
+                        "canvas",
+                        curve.canvas,
+                        &mut violations,
+                    );
+                    audit_control(
+                        ui,
+                        container_rect,
+                        margin,
+                        "Stat curve",
+                        "readout",
+                        curve.readout_label,
+                        &mut violations,
+                    );
+                }
+                continue;
+            }
             for section in &tab.sections {
                 if section.collapsed.get() {
                     audit_control(
@@ -1671,6 +1733,7 @@ pub(crate) fn create_page(
         disabled_reason: RefCell::new(String::new()),
         disabled_overlay,
         master_detail: None,
+        stat_curve: false,
     });
     index
 }
@@ -3335,9 +3398,13 @@ pub fn build_record_editor(
         .get(&target.table)
         .and_then(|records| records.get(&target.key))
         .cloned();
-    let uses_tabs = schema_opt
+    let has_class_curve = schema_opt
         .as_ref()
-        .is_some_and(|schema| schema_uses_tabs(project, target, schema));
+        .is_some_and(stat_curve::is_class_curve_schema);
+    let uses_tabs = has_class_curve
+        || schema_opt
+            .as_ref()
+            .is_some_and(|schema| schema_uses_tabs(project, target, schema));
     let pages = if uses_tabs {
         Some(ui.add(
             root,
@@ -3385,6 +3452,7 @@ pub fn build_record_editor(
         help_expanded: Cell::new(true),
         help_height: Cell::new(HELP_STRIP_HEIGHT),
         references,
+        stat_curve: None,
         fields: BTreeMap::new(),
         field_order: Vec::new(),
         grids: BTreeMap::new(),
@@ -3410,8 +3478,7 @@ pub fn build_record_editor(
         master_details: BTreeMap::new(),
         ref_list_modal: None,
     };
-
-    if let (Some(schema), Some(record)) = (schema_opt, record_opt) {
+    if let (Some(schema), Some(record)) = (schema_opt.clone(), record_opt) {
         {
             let ordered = ordered_fields(&schema);
             let header_fields: Vec<Field> = ordered
@@ -3772,6 +3839,24 @@ pub fn build_record_editor(
             .and_then(|schema| schema.description.clone())
             .unwrap_or_default();
         create_page(ui, doc_key, &mut editor, "General", description, true);
+    }
+    if has_class_curve {
+        let max_level = project.formulas.max_level.max(1);
+        let description = format!(
+            "Read-only derived damage, accuracy, evade, armor, HP, TP and SP over levels 1\u{2013}{max_level}, evaluated with the project's formulas."
+        );
+        let page_index = create_page(ui, doc_key, &mut editor, "Stat curve", description, false);
+        editor.tab_layouts[page_index].stat_curve = true;
+        let container = editor.tab_layouts[page_index].container;
+        let curve = stat_curve::build_curve_tab(
+            ui,
+            container,
+            doc_key,
+            &target.table,
+            &target.key,
+            project,
+        );
+        editor.stat_curve = Some(curve);
     }
     if let Some(first) = editor.tab_layouts.first() {
         editor.scroll = first.scroll;
@@ -4400,6 +4485,14 @@ fn layout_tab(
     };
     if let Some(list_path) = &tab.master_detail {
         layout_master_detail(ui, editor, index, list_path, content_width, max_tab_height);
+        return;
+    }
+    if tab.stat_curve {
+        if let Some(curve) = editor.stat_curve.as_ref() {
+            let height = max_tab_height.max(120);
+            ui[tab.container].set_bounds(0, 0, content_width, height);
+            stat_curve::layout_curve_tab(ui, curve, 0, 0, content_width, height);
+        }
         return;
     }
     let available = (content_width - 2 * TAB_MARGIN).max(1);
@@ -5406,8 +5499,8 @@ pub(crate) fn build_references_list(
     key: &Key,
     thumbs: Option<&ThumbService>,
 ) -> ReferencesWidget {
-    let sites = refs.refs_to(table, key);
-    let count = sites.len();
+    let specs = associations::reference_groups(project, refs, table, key);
+    let count: usize = specs.iter().map(|group| group.rows.len()).sum();
     let panel = ui.add(
         parent,
         Panel::new()
@@ -5440,23 +5533,37 @@ pub(crate) fn build_references_list(
     let mut links = Vec::with_capacity(count);
     let mut captions = Vec::with_capacity(count);
     let mut icon_keys = Vec::new();
-    for (row, site) in sites.iter().enumerate() {
-        let caption = format_source_site(project, site);
-        let (image, icon_key) = reference_site_icon(project, site, thumbs);
-        let link = ui.add(
+    let mut group_headings = Vec::with_capacity(specs.len());
+    let mut group_captions = Vec::with_capacity(specs.len());
+    let mut row_kinds = Vec::new();
+    for spec in specs {
+        let group_caption = format!("{} ({})", spec.caption, spec.rows.len());
+        let group_heading = ui.add(
             scroll,
-            LinkLabel::new(caption.clone())
-                .image(image)
-                .hint(caption.clone())
-                .bounds(4, 4 + row as i32 * REFERENCES_ROW_HEIGHT, 10, 15)
-                .on_click(Msg::Editor(EditorMsg::OpenSource {
-                    source: site.source.clone(),
-                })),
+            Label::new(group_caption.clone())
+                .bold(true)
+                .show_accel_char(false)
+                .bounds(4, 2, 232, 14),
         );
-        links.push(link);
-        captions.push(caption);
-        if let Some(key) = icon_key {
-            icon_keys.push((link, key));
+        row_kinds.push(ReferenceListRow::Heading(group_headings.len()));
+        group_headings.push(group_heading);
+        group_captions.push(group_caption);
+        for row in spec.rows {
+            let (image, icon_key) = associations::reference_row_icon(project, &row, thumbs);
+            let link = ui.add(
+                scroll,
+                LinkLabel::new(row.caption.clone())
+                    .image(image)
+                    .hint(row.caption.clone())
+                    .bounds(4, 4, 10, 15)
+                    .on_click(Msg::Editor(EditorMsg::OpenSource { source: row.source })),
+            );
+            row_kinds.push(ReferenceListRow::Link(links.len()));
+            links.push(link);
+            captions.push(row.caption);
+            if let Some(key) = icon_key {
+                icon_keys.push((link, key));
+            }
         }
     }
     ReferencesWidget {
@@ -5467,49 +5574,10 @@ pub(crate) fn build_references_list(
         links,
         captions,
         icon_keys,
+        group_headings,
+        group_captions,
+        row_kinds,
     }
-}
-
-fn reference_site_table(site: &RefSite) -> &str {
-    match &site.source {
-        Source::Record { table, .. } => table.as_str(),
-        Source::Attached { owner_table, .. } => owner_table.as_str(),
-        Source::Map { .. } => "maps",
-        Source::Quest { .. } => "quests",
-    }
-}
-
-fn reference_site_icon(
-    project: &Project,
-    site: &RefSite,
-    thumbs: Option<&ThumbService>,
-) -> (Image, Option<ThumbKey>) {
-    let table = reference_site_table(site);
-    let (record_table, record_key) = match &site.source {
-        Source::Record { table, key } => (Some(table.as_str()), Some(key)),
-        Source::Attached {
-            owner_table,
-            owner_key,
-            ..
-        } => (Some(owner_table.as_str()), Some(owner_key)),
-        Source::Map { .. } | Source::Quest { .. } => (None, None),
-    };
-    let icon_key = record_table.and_then(|table| {
-        let key = record_key?;
-        let record = project
-            .tables
-            .get(table)
-            .and_then(|records| records.get(key))?;
-        record_icon(project, table, record)
-    });
-    let fallback = table_icon(table);
-    let image = match (&icon_key, thumbs) {
-        (Some(key), Some(service)) => service
-            .request(key.clone())
-            .unwrap_or_else(|| fallback.clone()),
-        _ => fallback,
-    };
-    (image, icon_key)
 }
 
 /// Positions a references panel inside `(x, y, width, height)` and sizes its
@@ -5532,16 +5600,30 @@ pub(crate) fn layout_references_list(
     // Leave room for the icon, its gap, link padding and the vertical scroll
     // bar so long captions are ellipsised instead of causing horizontal scroll.
     let max_caption_width = (width - 48).max(20);
-    for (index, link) in widget.links.iter().enumerate() {
-        let caption = widget
-            .captions
-            .get(index)
-            .map(|full| truncate_to_width(ui, full, max_caption_width))
-            .unwrap_or_default();
-        if ui[*link].caption() != caption {
-            ui[*link].set_caption(caption);
+    let mut cursor_y = 2;
+    for row_kind in &widget.row_kinds {
+        match *row_kind {
+            ReferenceListRow::Heading(index) => {
+                if let Some(heading) = widget.group_headings.get(index) {
+                    ui[*heading].set_bounds(4, cursor_y, (width - 8).max(20), 14);
+                }
+                cursor_y += REFERENCES_GROUP_HEADING_HEIGHT;
+            }
+            ReferenceListRow::Link(index) => {
+                if let Some(link) = widget.links.get(index) {
+                    let caption = widget
+                        .captions
+                        .get(index)
+                        .map(|full| truncate_to_width(ui, full, max_caption_width))
+                        .unwrap_or_default();
+                    if ui[*link].caption() != caption {
+                        ui[*link].set_caption(caption);
+                    }
+                    ui[*link].set_bounds(4, cursor_y, 10, 15);
+                }
+                cursor_y += REFERENCES_ROW_HEIGHT;
+            }
         }
-        ui[*link].set_bounds(4, 4 + index as i32 * REFERENCES_ROW_HEIGHT, 10, 15);
     }
 }
 
@@ -6231,6 +6313,9 @@ pub fn refresh_record_editor(
             project,
         );
     }
+    if let Some(curve) = &editor.stat_curve {
+        stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
+    }
     let width = editor.width.get();
     layout_editor(ui, editor, width);
     refresh_help(ui, editor, project);
@@ -6263,6 +6348,9 @@ pub fn refresh_fields(
             preview,
             project,
         );
+    }
+    if let Some(curve) = &editor.stat_curve {
+        stat_curve::refresh_curve(ui, curve, &editor.target.table, &editor.target.key, project);
     }
     let width = editor.width.get();
     layout_editor(ui, editor, width);
