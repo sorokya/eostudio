@@ -16,8 +16,8 @@ pub mod projection;
 mod spec;
 
 pub use markers::{
-    FITTED_MARKER_BASE, fit_within, fitted_marker_image, is_fitted_marker, marker_sprite,
-    scale_nearest,
+    FITTED_MARKER_BASE, GROUP_VISIBLE_LIMIT, fit_within, fitted_marker_image, group_marker_sprite,
+    is_fitted_marker, marker_group_box, marker_sprite, scale_nearest, stack_offset, stack_offsets,
 };
 pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
 
@@ -63,8 +63,9 @@ pub const CURSOR_FRAME_HEIGHT: i32 = 32;
 pub const SPEC_MARKER_BASE: u32 = 200;
 /// Resource id base for synthetic stack count badges (`1000 + count`).
 pub const STACK_BADGE_BASE: u32 = 1000;
-/// Above this many entries on a tile, a stack gets a count badge.
-pub const STACK_BADGE_THRESHOLD: usize = 1;
+/// Above this many entries on a tile, some members are hidden and the stack
+/// gets a count badge.
+pub const STACK_BADGE_THRESHOLD: usize = GROUP_VISIBLE_LIMIT;
 
 /// Row-pass draw order where the client's actor hooks (players, NPCs, map
 /// effects) run between the early row layers (top/objects) and the later ones
@@ -83,18 +84,6 @@ pub fn spec_marker_ref(value: i32) -> BitmapRef {
 pub fn stack_badge_ref(count: usize) -> BitmapRef {
     let count = count.clamp(STACK_BADGE_THRESHOLD + 1, 999) as u32;
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
-}
-
-/// Stacked entities are no longer fanned out around the tile: every entry
-/// anchors at the marker on the tile centre and the stack count is shown by a
-/// badge. Kept for callers that place previews and hit-test stacked tiles.
-pub fn stack_offset(_index: usize, _count: usize) -> (i32, i32) {
-    (0, 0)
-}
-
-/// All stack offsets for `count` entries, in deterministic index order.
-pub fn stack_offsets(count: usize) -> Vec<(i32, i32)> {
-    vec![(0, 0); count]
 }
 
 /// Cursor frame chosen by the client for `tile` (`TMainForm.cpp:1636-1649`):
@@ -128,8 +117,8 @@ fn entity_records_at<'a>(
 }
 
 /// Kinds of synthetic editor overlay markers (warp and sign tiles). Item and
-/// NPC spawn markers draw the real entity graphic fitted inside the tile
-/// diamond (see [`marker_sprite`]).
+/// NPC spawn markers draw the real entity graph: singles at full game scale,
+/// stacks fanned out and scaled down (see [`group_marker_sprite`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EditorOverlayKind {
     Warp,

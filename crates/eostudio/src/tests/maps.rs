@@ -946,15 +946,42 @@ fn f2_map_view_fixes_and_screenshots() {
             .iter()
             .filter(|sprite| eostudio_render::map::is_fitted_marker(sprite.src))
             .collect();
-        assert!(
-            !fitted.is_empty(),
-            "stacked spawns draw a centred fitted marker ({count} entries)"
+        let origin = eostudio_render::map::tile_to_view((0, 0), stack_tile);
+        let tile_center = (origin.0 + 32, origin.1 + 16);
+        let visible = count.min(eostudio_render::map::GROUP_VISIBLE_LIMIT);
+        let near: Vec<_> = fitted
+            .iter()
+            .filter(|sprite| {
+                let (width, height) = source.size(sprite.src).unwrap_or((0, 0));
+                let cx = sprite.dst.0 + width as i32 / 2;
+                let cy = sprite.dst.1 + height as i32 / 2;
+                (cx - tile_center.0).abs() <= 60 && (cy - tile_center.1).abs() <= 60
+            })
+            .collect();
+        assert_eq!(
+            near.len(),
+            visible,
+            "stacked spawns fan one scaled marker per visible member ({count} entries)"
+        );
+        let positions: std::collections::HashSet<_> =
+            near.iter().map(|sprite| sprite.dst).collect();
+        assert_eq!(
+            positions.len(),
+            visible,
+            "fanned members have distinct positions"
         );
         let badge = eostudio_render::map::stack_badge_ref(count);
-        assert!(
-            scene.sprites.iter().any(|sprite| sprite.src == badge),
-            "stacked spawns show a {count} count badge"
-        );
+        if count <= eostudio_render::map::GROUP_VISIBLE_LIMIT {
+            assert!(
+                !scene.sprites.iter().any(|sprite| sprite.src == badge),
+                "no count badge while every member fits in the fan"
+            );
+        } else {
+            assert!(
+                scene.sprites.iter().any(|sprite| sprite.src == badge),
+                "hidden stack members show a count badge"
+            );
+        }
     }
     save_app_screenshot(&mut h, "f2-stacked.png");
 
@@ -1927,7 +1954,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
 }
 
 #[test]
-fn fb2_render_markers_centred_on_tile_diamond_pixel_test() {
+fn fb2_render_markers_single_spawns_use_real_game_placement() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping fb2-render marker centring: test data is missing");
         return;
@@ -2039,9 +2066,63 @@ fn fb2_render_markers_centred_on_tile_diamond_pixel_test() {
         (620, 300),
         100,
     );
+    assert!(
+        !scene
+            .sprites
+            .iter()
+            .any(|sprite| eostudio_render::map::is_fitted_marker(sprite.src)),
+        "single NPC and item spawns draw their real bitmaps at full scale"
+    );
+    // Single NPC: exactly the standing frame the real renderer places.
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn").expect("npc layer");
+    let npc_record = entity_layer_records(&map, &npc_layer.key)[0].clone();
+    let npc_ref = entity_first_ref(npc_layer, &npc_record).expect("npc ref");
+    let npc_graphic =
+        map_doc::npc_graphic_from_ref(&project, &npc_ref.table, npc_ref.value).expect("graphic");
+    let npc_direction = map_model::entity_direction(npc_layer, &npc_record)
+        .and_then(Direction::from_u8)
+        .unwrap_or(Direction::Down);
+    let npc_origin = eostudio_render::map::tile_to_view((0, 0), tiles[2]);
+    let expected_npc = eostudio_render::npc_sprites(
+        npc_graphic,
+        npc_direction,
+        eostudio_render::NpcAction::Stand,
+        0,
+        npc_origin,
+        None,
+        &source,
+    );
+    assert_eq!(expected_npc.len(), 1);
+    assert!(
+        scene.sprites.contains(&expected_npc[0]),
+        "single NPC uses real-game anchoring at full scale"
+    );
+    // Single item: exactly the ground item sprite at the tile centre.
+    let item_layer = entity_layer_by_role(&schema, "item_spawn").expect("item layer");
+    let item_record = entity_layer_records(&map, &item_layer.key)[0].clone();
+    let item_ref = entity_first_ref(item_layer, &item_record).expect("item ref");
+    let (item_graphic, is_gold) =
+        map_doc::item_graphic_from_ref(&project, &item_ref.table, item_ref.value)
+            .expect("item graphic");
+    let item_amount = i64::from(map_model::entity_amount(item_layer, &item_record).max(1));
+    let item_origin = eostudio_render::map::tile_to_view((0, 0), tiles[3]);
+    let expected_item = eostudio_render::effects::ground_item_sprites(
+        &source,
+        item_graphic,
+        item_amount,
+        is_gold,
+        item_origin,
+    );
+    assert_eq!(expected_item.len(), 1);
+    assert!(
+        scene.sprites.contains(&expected_item[0]),
+        "single item uses the real ground-item anchor at full scale"
+    );
+
+    // Warp and sign overlay diamonds remain centred on their tile diamond.
     let image = eostudio_render::rasterise(&scene, &source, 620, 300, camera);
     let zoom = f64::from(camera.zoom_percent()) / 100.0;
-    for (index, tile) in tiles.iter().enumerate() {
+    for (index, tile) in tiles.iter().take(2).enumerate() {
         let origin = eostudio_render::map::tile_to_view((0, 0), *tile);
         let expected_x = (f64::from(origin.0 + 32) - camera.x) * zoom;
         let expected_y = (f64::from(origin.1 + 16) - camera.y) * zoom;
@@ -2075,7 +2156,817 @@ fn fb2_render_markers_centred_on_tile_diamond_pixel_test() {
         let center_y = (f64::from(min_y) + f64::from(max_y + 1)) / 2.0;
         assert!(
             (center_x - expected_x).abs() <= 1.0 && (center_y - expected_y).abs() <= 1.0,
-            "marker {index} at {tile:?}: bbox centre ({center_x}, {center_y}) vs tile centre ({expected_x}, {expected_y})"
+            "overlay marker {index} at {tile:?}: bbox centre ({center_x}, {center_y}) vs tile centre ({expected_x}, {expected_y})"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// fb3-markers: full-scale single spawns, tight fanned scaled-down groups
+// ---------------------------------------------------------------------------
+
+fn fb3_graphic_records(project: &Project, table: &str, gfx_file: &str) -> Vec<(Key, i64)> {
+    let Some(schema) = project.schema(table) else {
+        return Vec::new();
+    };
+    let Some(field) = schema.fields.iter().find(|field| {
+        field
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::Graphic(Some(file)) if file == gfx_file))
+    }) else {
+        return Vec::new();
+    };
+    let Some(records) = project.tables.get(table) else {
+        return Vec::new();
+    };
+    records
+        .iter()
+        .filter_map(|(key, record)| match record.get(&field.name) {
+            Some(Value::Int(graphic)) if *graphic > 0 => Some((key.clone(), *graphic)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fb3_is_gold_item(project: &Project, key: &Key) -> bool {
+    project.lock.table("items").and_then(|lock| lock.id_of(key))
+        == Some(eostudio_core::gfx_ids::GOLD_ITEM_ID as u32)
+}
+
+fn fb3_open_project(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Project)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    Some((temp, hooks, h, project))
+}
+
+#[test]
+fn fb3_markers_single_spawn_pixels_match_real_game_placement() {
+    let Some((_temp, _hooks, h, project)) = fb3_open_project("fb3-single-pixels") else {
+        eprintln!("skipping fb3 single marker pixel test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npcs = fb3_graphic_records(&project, "npcs", "gfx021");
+    let items = fb3_graphic_records(&project, "items", "gfx023");
+    let (npc_key, npc_graphic) = npcs
+        .iter()
+        .find(|(_, graphic)| {
+            source
+                .size(BitmapRef::new(21, 40 * *graphic as u32 + 61))
+                .is_some_and(|(_, height)| height >= 60)
+        })
+        .cloned()
+        .or_else(|| npcs.first().cloned())
+        .expect("an NPC graphic");
+    let (item_key, item_graphic) = items
+        .iter()
+        .find(|(key, graphic)| {
+            !fb3_is_gold_item(&project, key)
+                && source
+                    .size(BitmapRef::new(23, (2 * *graphic + 99) as u32))
+                    .is_some()
+        })
+        .cloned()
+        .or_else(|| items.first().cloned())
+        .expect("an item graphic");
+
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn").expect("npc layer");
+    let item_layer = entity_layer_by_role(&schema, "item_spawn").expect("item layer");
+    let mut map = map_model::MapDocument::empty(&schema);
+    map_model::set_map_name(&mut map, &schema, "fb3 single");
+    map_model::set_map_size(&mut map, &schema, 4, 0);
+    map.header.insert("fill_tile".into(), Value::Int(0));
+    let npc_tile = (1, 0);
+    let item_tile = (3, 0);
+    let mut add = |layer: &eostudio_core::schema::EntityLayerDef,
+                   values: Vec<(&str, Value)>,
+                   tile: (i32, i32)| {
+        let mut values = values;
+        values.push(("x", Value::Int(i64::from(tile.0))));
+        values.push(("y", Value::Int(i64::from(tile.1))));
+        map.entity_layers
+            .entry(layer.key.clone())
+            .or_default()
+            .push(map_model::entity_record(&schema, &layer.key, &values));
+    };
+    add(
+        npc_layer,
+        vec![("npc", Value::Ref(RefValue::Key(npc_key)))],
+        npc_tile,
+    );
+    add(
+        item_layer,
+        vec![("item", Value::Ref(RefValue::Key(item_key)))],
+        item_tile,
+    );
+    map_model::set_map_name(&mut map, &schema, "fb3 single");
+
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(2, 0)
+        .with_editor_overlays(false)
+        .with_specs(false)
+        .with_animation(false);
+    let clock = Clock::default();
+    let (scene, camera) = map_doc::build_scene_for_map(
+        &map,
+        &project,
+        &source,
+        &options,
+        &clock,
+        false,
+        true,
+        true,
+        None,
+        (620, 300),
+        100,
+    );
+    let actual = eostudio_render::rasterise(&scene, &source, 620, 300, camera);
+    // Reference: the same clear background plus the client's own placement of
+    // the NPC standing frame and the item ground graphic, with no editor logic.
+    let (mut reference_scene, reference_camera) = map_doc::build_scene_for_map(
+        &map,
+        &project,
+        &source,
+        &options,
+        &clock,
+        false,
+        false,
+        false,
+        None,
+        (620, 300),
+        100,
+    );
+    let npc_anchor = eostudio_render::map::tile_to_view((0, 0), npc_tile);
+    let npc_sprites = eostudio_render::npc_sprites(
+        npc_graphic,
+        Direction::Down,
+        eostudio_render::NpcAction::Stand,
+        0,
+        npc_anchor,
+        None,
+        &source,
+    );
+    reference_scene.sprites.extend(npc_sprites.clone());
+    let item_anchor = eostudio_render::map::tile_to_view((0, 0), item_tile);
+    let item_sprites =
+        eostudio_render::effects::ground_item_sprites(&source, item_graphic, 1, false, item_anchor);
+    reference_scene.sprites.extend(item_sprites.clone());
+    let expected =
+        eostudio_render::rasterise(&reference_scene, &source, 620, 300, reference_camera);
+    assert_eq!(actual.width, expected.width, "single marker raster width");
+    if actual.pixels != expected.pixels {
+        for y in 0..actual.height {
+            for x in 0..actual.width {
+                let at = ((y * actual.width + x) * 4) as usize;
+                if actual.pixels[at..at + 4] != expected.pixels[at..at + 4] {
+                    panic!(
+                        "first diff at ({x},{y}): actual {:?} expected {:?}\nscene {:?}\nref {:?}",
+                        &actual.pixels[at..at + 4],
+                        &expected.pixels[at..at + 4],
+                        scene.sprites,
+                        reference_scene.sprites
+                    );
+                }
+            }
+        }
+    }
+    assert!(scene.sprites.contains(&npc_sprites[0]));
+    assert!(scene.sprites.contains(&item_sprites[0]));
+}
+
+#[test]
+fn fb3_markers_group_layout_pixels_are_scaled_tight_and_not_overlapping() {
+    let Some((_temp, _hooks, h, project)) = fb3_open_project("fb3-group-pixels") else {
+        eprintln!("skipping fb3 group marker pixel test: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npcs = fb3_graphic_records(&project, "npcs", "gfx021");
+    let items = fb3_graphic_records(&project, "items", "gfx023");
+    let (large_npc_key, large_graphic) = npcs
+        .iter()
+        .find(|(_, graphic)| {
+            source
+                .size(BitmapRef::new(21, 40 * *graphic as u32 + 61))
+                .is_some_and(|(_, height)| height >= 80)
+        })
+        .cloned()
+        .expect("a large NPC graphic");
+    let (small_npc_key, small_graphic) = npcs
+        .iter()
+        .find(|(_, graphic)| *graphic != large_graphic)
+        .cloned()
+        .expect("a second NPC graphic");
+    let (item_key, item_graphic) = items
+        .iter()
+        .find(|(key, graphic)| {
+            !fb3_is_gold_item(&project, key)
+                && source
+                    .size(BitmapRef::new(23, (2 * *graphic + 99) as u32))
+                    .is_some()
+        })
+        .cloned()
+        .expect("an item graphic");
+
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn").expect("npc layer");
+    let item_layer = entity_layer_by_role(&schema, "item_spawn").expect("item layer");
+    let mut map = map_model::MapDocument::empty(&schema);
+    map_model::set_map_name(&mut map, &schema, "fb3 group");
+    map_model::set_map_size(&mut map, &schema, 5, 3);
+    map.header.insert("fill_tile".into(), Value::Int(0));
+    let tile = (2, 1);
+    let add = |map: &mut map_model::MapDocument,
+               layer: &eostudio_core::schema::EntityLayerDef,
+               values: Vec<(&str, Value)>| {
+        let mut values = values;
+        values.push(("x", Value::Int(i64::from(tile.0))));
+        values.push(("y", Value::Int(i64::from(tile.1))));
+        map.entity_layers
+            .entry(layer.key.clone())
+            .or_default()
+            .push(map_model::entity_record(&schema, &layer.key, &values));
+    };
+    add(
+        &mut map,
+        npc_layer,
+        vec![("npc", Value::Ref(RefValue::Key(large_npc_key.clone())))],
+    );
+    add(
+        &mut map,
+        npc_layer,
+        vec![("npc", Value::Ref(RefValue::Key(small_npc_key.clone())))],
+    );
+    add(
+        &mut map,
+        item_layer,
+        vec![("item", Value::Ref(RefValue::Key(item_key.clone())))],
+    );
+
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(2, 1)
+        .with_editor_overlays(false)
+        .with_specs(false)
+        .with_animation(false);
+    let (scene, _camera) = map_doc::build_scene_for_map(
+        &map,
+        &project,
+        &source,
+        &options,
+        &Clock::default(),
+        false,
+        true,
+        true,
+        None,
+        (620, 300),
+        100,
+    );
+    let markers: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| eostudio_render::map::is_fitted_marker(sprite.src))
+        .copied()
+        .collect();
+    assert_eq!(markers.len(), 3, "three fanned group members drawn");
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src != eostudio_render::map::stack_badge_ref(3)),
+        "no count badge while all members fit"
+    );
+
+    let anchor = eostudio_render::map::tile_to_view((0, 0), tile);
+    let tile_center = (f64::from(anchor.0 + 32), f64::from(anchor.1 + 16));
+    let count = 3usize;
+    let box_side = eostudio_render::map::marker_group_box(count).0;
+    let naturals = [
+        (
+            eostudio_render::npc_sprites(
+                large_graphic,
+                Direction::Down,
+                eostudio_render::NpcAction::Stand,
+                0,
+                anchor,
+                None,
+                &source,
+            )[0],
+            0usize,
+        ),
+        (
+            eostudio_render::npc_sprites(
+                small_graphic,
+                Direction::Down,
+                eostudio_render::NpcAction::Stand,
+                0,
+                anchor,
+                None,
+                &source,
+            )[0],
+            1usize,
+        ),
+        (
+            eostudio_render::effects::ground_item_sprites(&source, item_graphic, 1, false, anchor)
+                [0],
+            2usize,
+        ),
+    ];
+    let mut rects = Vec::new();
+    for (natural, position) in naturals {
+        let expected = eostudio_render::map::group_marker_sprite(
+            &source, &natural, anchor, position, count, None,
+        )
+        .expect("group marker");
+        assert!(
+            markers.contains(&expected),
+            "rendered group contains member {position}: expected {expected:?}, markers {markers:?}, natural {natural:?}"
+        );
+        let (nat_w, nat_h) = source.size(natural.src).expect("natural size");
+        let (fit_w, fit_h) = source.size(expected.src).expect("fitted size");
+        assert!(
+            fit_w <= nat_w && fit_h <= nat_h,
+            "member {position} is not scaled up: {fit_w}x{fit_h} vs natural {nat_w}x{nat_h}"
+        );
+        assert!(
+            fit_w <= box_side && fit_h <= box_side,
+            "member {position} fits the group box {box_side}"
+        );
+        let (w, h) = (i64::from(fit_w), i64::from(fit_h));
+        let left = i64::from(expected.dst.0);
+        let top = i64::from(expected.dst.1);
+        let right = left + w;
+        let bottom = top + h;
+        let cx = (left + right) as f64 / 2.0;
+        let cy = (top + bottom) as f64 / 2.0;
+        let distance_sq = (cx - tile_center.0).powi(2) + (cy - tile_center.1).powi(2);
+        assert!(
+            distance_sq <= 52.0 * 52.0,
+            "member {position} centre ({cx}, {cy}) stays in the tight fan radius"
+        );
+        rects.push((left, top, right, bottom));
+    }
+    for (i, &(l1, t1, r1, b1)) in rects.iter().enumerate() {
+        for &(l2, t2, r2, b2) in rects.iter().skip(i + 1) {
+            let overlap_w = r1.min(r2) - l1.max(l2);
+            let overlap_h = b1.min(b2) - t1.max(t2);
+            if overlap_w > 0 && overlap_h > 0 {
+                assert!(
+                    overlap_w <= 2 && overlap_h <= 2,
+                    "group members overlap by {overlap_w}x{overlap_h}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fb3_markers_hover_and_click_fanned_member_selects_entry() {
+    let Some((_temp, _hooks, mut h, project)) = fb3_open_project("fb3-marker-hit") else {
+        eprintln!("skipping fb3 marker hit test: test data is missing");
+        return;
+    };
+    let Some((map_key, tile, count)) = find_stacked_spawn_tile(&project) else {
+        eprintln!("skipping fb3 marker hit test: no stacked spawn tile");
+        return;
+    };
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    h.render();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn").expect("npc layer");
+    let map = project.map_documents.get(&map_key).expect("map");
+    let first_record = entity_layer_records(map, &npc_layer.key)
+        .iter()
+        .find(|record| entity_coord(&npc_layer.fields, record) == Some(tile))
+        .cloned()
+        .expect("first spawn record");
+    let reference = entity_first_ref(npc_layer, &first_record).expect("ref");
+    let RefValue::Key(expected_key) = reference.value.clone() else {
+        panic!("expected key ref");
+    };
+    let offset = eostudio_render::map::stack_offset(0, count);
+    let (local, rect) = {
+        let state = m47_v1_map_doc(&h, &doc).expect("map doc");
+        let rect = h.widget_rect(state.viewport).expect("viewport rect");
+        (state.tile_screen_point(tile), rect)
+    };
+    let point = Point::new(rect.x + local.0 + offset.0, rect.y + local.1 + offset.1);
+    let old_tile = {
+        let state = m47_v1_map_doc(&h, &doc).expect("map doc");
+        state.tile_at_point((local.0 + offset.0, local.1 + offset.1))
+    };
+    h.pointer_move(point);
+    h.render();
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc).and_then(|state| state.hovered_tile()),
+        Some(tile),
+        "hovering a fanned member hits its tile (tile inverse would be {old_tile:?})"
+    );
+    h.double_click(point);
+    h.render();
+    let expected_doc = DocKey::Record {
+        table: reference.table.clone(),
+        key: expected_key,
+    };
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == expected_doc),
+        "clicking a fanned member selects that entry ({expected_doc:?})"
+    );
+}
+
+fn fb3_send_edit(h: &mut Harness<App>, doc: &DocKey, edit: crate::map_edit::MapEditMsg) {
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit,
+    }));
+    let _ = h.render();
+}
+
+fn fb3_click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    h.render();
+    let (local, rect) = {
+        let state = m47_v1_map_doc(h, doc).expect("map doc");
+        let rect = h.widget_rect(state.viewport).expect("viewport rect");
+        (state.tile_screen_point(tile), rect)
+    };
+    h.click(Point::new(rect.x + local.0, rect.y + local.1));
+    h.render();
+}
+
+fn fb3_set_stamp(h: &mut Harness<App>, doc: &DocKey, layer: &str, path: &str, values: &[RefValue]) {
+    let len = m47_v1_map_doc(h, doc)
+        .and_then(|state| state.edit.stamp(layer))
+        .map(|stamp| stamp.records.len())
+        .unwrap_or(1);
+    for index in (1..len).rev() {
+        fb3_send_edit(
+            h,
+            doc,
+            crate::map_edit::MapEditMsg::RemoveStampRecord {
+                layer: layer.to_owned(),
+                index,
+            },
+        );
+    }
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            fb3_send_edit(
+                h,
+                doc,
+                crate::map_edit::MapEditMsg::AddStampRecord {
+                    layer: layer.to_owned(),
+                },
+            );
+        }
+        fb3_send_edit(
+            h,
+            doc,
+            crate::map_edit::MapEditMsg::SelectStamp {
+                layer: layer.to_owned(),
+                index,
+            },
+        );
+        fb3_send_edit(
+            h,
+            doc,
+            crate::map_edit::MapEditMsg::StampRefSet {
+                layer: layer.to_owned(),
+                path: path.to_owned(),
+                value: value.clone(),
+            },
+        );
+    }
+    fb3_send_edit(
+        h,
+        doc,
+        crate::map_edit::MapEditMsg::SelectStamp {
+            layer: layer.to_owned(),
+            index: 0,
+        },
+    );
+}
+
+fn fb3_clear_hover(h: &mut Harness<App>, doc: &DocKey) {
+    h.send(Msg::Map(MapMsg::Mouse {
+        doc: doc.clone(),
+        event: bevel::MouseEvent {
+            kind: bevel::MouseKind::Leave,
+            position: Point::new(0, 0),
+            buttons: bevel::MouseButtons::default(),
+            modifiers: Modifiers::NONE,
+            clicks: 0,
+        },
+    }));
+    h.render();
+}
+
+fn fb3_create_ground_map(
+    h: &mut Harness<App>,
+    existing_doc: &DocKey,
+    source: &dyn BitmapSource,
+    width: i32,
+    height: i32,
+) -> DocKey {
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema").clone();
+    let command = edit::create_map_command(&project, width, height).expect("create map command");
+    let Command::CreateMap { key, .. } = &command else {
+        panic!("create_map_command returns CreateMap");
+    };
+    let map_key = key.clone();
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: existing_doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    h.render();
+    let doc = m47_v1_open_map(h, &map_key);
+    h.render();
+    let ground = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "ground")
+        .or_else(|| map_schema.graphic_layers.first())
+        .expect("ground layer")
+        .clone();
+    let ground_graphic = crate::map_edit::palette::graphic_palette_graphics(&project, &ground)
+        .into_iter()
+        .find(|graphic| {
+            let gfx = ground
+                .gfx
+                .strip_prefix("gfx")
+                .and_then(|digits| digits.parse::<u16>().ok())
+                .unwrap_or(3);
+            let resource = i64::from(*graphic) + i64::from(ground.resource_offset);
+            source
+                .size(BitmapRef::new(gfx, u32::try_from(resource).unwrap_or(0)))
+                .is_some()
+        })
+        .unwrap_or(1);
+    fb3_send_edit(
+        h,
+        &doc,
+        crate::map_edit::MapEditMsg::SetActiveLayer(LayerId::Graphic(ground.key.clone())),
+    );
+    fb3_send_edit(
+        h,
+        &doc,
+        crate::map_edit::MapEditMsg::SelectGraphicTile {
+            layer: ground.key.clone(),
+            graphic: ground_graphic,
+        },
+    );
+    fb3_send_edit(
+        h,
+        &doc,
+        crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+    );
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            if (dx, dy) != (0, 0) {
+                fb3_send_edit(
+                    h,
+                    &doc,
+                    crate::map_edit::MapEditMsg::ToggleShapeCell { dx, dy },
+                );
+            }
+        }
+    }
+    let mut cy = 2;
+    while cy <= height {
+        let mut cx = 2;
+        while cx <= width {
+            fb3_click_tile(h, &doc, (cx, cy));
+            cx += 4;
+        }
+        cy += 4;
+    }
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            if (dx, dy) != (0, 0) {
+                fb3_send_edit(
+                    h,
+                    &doc,
+                    crate::map_edit::MapEditMsg::ToggleShapeCell { dx, dy },
+                );
+            }
+        }
+    }
+    doc
+}
+
+#[test]
+fn fb3_markers_screenshots() {
+    let Some((_temp, _hooks, mut h, project)) = fb3_open_project("fb3-marker-shots") else {
+        eprintln!("skipping fb3 marker screenshots: test data is missing");
+        return;
+    };
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let schema = project.map_schema().expect("maps schema").clone();
+    let base_map = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .expect("a base map");
+    let base_doc = DocKey::Map(base_map.clone());
+    m47_v1_open_map(&mut h, &base_map);
+    h.render();
+
+    let npcs = fb3_graphic_records(&project, "npcs", "gfx021");
+    let items = fb3_graphic_records(&project, "items", "gfx023");
+    let large_npc = npcs
+        .iter()
+        .find(|(_, graphic)| {
+            source
+                .size(BitmapRef::new(21, 40 * *graphic as u32 + 61))
+                .is_some_and(|(_, height)| height >= 80)
+        })
+        .cloned()
+        .expect("large NPC");
+    let small_npc = npcs
+        .iter()
+        .find(|(key, graphic)| {
+            *key != large_npc.0
+                && source
+                    .size(BitmapRef::new(21, 40 * *graphic as u32 + 61))
+                    .is_some_and(|(width, height)| width <= 52 && height <= 64)
+        })
+        .cloned()
+        .expect("small NPC");
+    let other_npc = npcs
+        .iter()
+        .find(|(key, graphic)| {
+            *key != large_npc.0
+                && *key != small_npc.0
+                && source
+                    .size(BitmapRef::new(21, 40 * *graphic as u32 + 61))
+                    .is_some_and(|(width, height)| width <= 52 && height <= 64)
+        })
+        .cloned()
+        .expect("another small NPC");
+    let small_items: Vec<_> = items
+        .iter()
+        .filter(|(key, graphic)| {
+            !fb3_is_gold_item(&project, key)
+                && source
+                    .size(BitmapRef::new(23, (2 * *graphic + 99) as u32))
+                    .is_some_and(|(width, height)| width <= 34 && height <= 34)
+        })
+        .cloned()
+        .collect();
+    let item = small_items.first().cloned().expect("a small item");
+    let item2 = small_items
+        .iter()
+        .find(|(key, _)| *key != item.0)
+        .cloned()
+        .unwrap_or_else(|| item.clone());
+
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn").expect("npc layer");
+    let item_layer = entity_layer_by_role(&schema, "item_spawn").expect("item layer");
+    let set_layer = |h: &mut Harness<App>, doc: &DocKey, layer: LayerId| {
+        fb3_send_edit(h, doc, crate::map_edit::MapEditMsg::SetActiveLayer(layer));
+        fb3_send_edit(
+            h,
+            doc,
+            crate::map_edit::MapEditMsg::SetTool(crate::map_edit::tools::Tool::Brush),
+        );
+    };
+
+    // 1. Single-spawn map: full-scale NPCs (one large) and items.
+    let single_doc = fb3_create_ground_map(&mut h, &base_doc, &source, 15, 10);
+    set_layer(&mut h, &single_doc, LayerId::Entity(npc_layer.key.clone()));
+    for (tile, key) in [
+        ((4, 4), &small_npc.0),
+        ((5, 3), &other_npc.0),
+        ((8, 4), &large_npc.0),
+    ] {
+        fb3_set_stamp(
+            &mut h,
+            &single_doc,
+            &npc_layer.key,
+            "npc",
+            &[RefValue::Key(key.clone())],
+        );
+        fb3_click_tile(&mut h, &single_doc, tile);
+    }
+    set_layer(&mut h, &single_doc, LayerId::Entity(item_layer.key.clone()));
+    for (tile, key) in [((6, 7), &item.0), ((8, 6), &item2.0), ((10, 6), &item.0)] {
+        fb3_set_stamp(
+            &mut h,
+            &single_doc,
+            &item_layer.key,
+            "item",
+            &[RefValue::Key(key.clone())],
+        );
+        fb3_click_tile(&mut h, &single_doc, tile);
+    }
+    for (zoom, suffix) in [(100u16, "100"), (200u16, "200")] {
+        h.send(Msg::Map(MapMsg::SetZoom {
+            doc: single_doc.clone(),
+            zoom,
+        }));
+        h.send(Msg::Map(MapMsg::CenterOn {
+            doc: single_doc.clone(),
+            tile: Some((7, 5)),
+        }));
+        h.render();
+        h.run_timers_after(Duration::from_secs(2));
+        h.render();
+        fb3_clear_hover(&mut h, &single_doc);
+        {
+            let state = m47_v1_map_doc(&h, &single_doc).expect("single map doc");
+            assert!(state.highlight.is_none(), "center highlight expired");
+            assert_eq!(state.hovered_tile(), None, "hover cleared");
+        }
+        save_app_screenshot(&mut h, &format!("fb3-markers-single-{suffix}.png"));
+        if zoom == 100 {
+            save_app_screenshot(&mut h, "fb3-markers-single.png");
+        }
+    }
+
+    // 2. Group map: tight fanned stacks, including one with the large NPC.
+    let group_doc = fb3_create_ground_map(&mut h, &base_doc, &source, 18, 10);
+    set_layer(&mut h, &group_doc, LayerId::Entity(npc_layer.key.clone()));
+    fb3_set_stamp(
+        &mut h,
+        &group_doc,
+        &npc_layer.key,
+        "npc",
+        &[
+            RefValue::Key(small_npc.0.clone()),
+            RefValue::Key(other_npc.0.clone()),
+            RefValue::Key(small_npc.0.clone()),
+        ],
+    );
+    fb3_click_tile(&mut h, &group_doc, (6, 8));
+    fb3_set_stamp(
+        &mut h,
+        &group_doc,
+        &npc_layer.key,
+        "npc",
+        &[
+            RefValue::Key(large_npc.0.clone()),
+            RefValue::Key(small_npc.0.clone()),
+            RefValue::Key(other_npc.0.clone()),
+        ],
+    );
+    fb3_click_tile(&mut h, &group_doc, (9, 5));
+    set_layer(&mut h, &group_doc, LayerId::Entity(item_layer.key.clone()));
+    fb3_set_stamp(
+        &mut h,
+        &group_doc,
+        &item_layer.key,
+        "item",
+        &[
+            RefValue::Key(item.0.clone()),
+            RefValue::Key(item2.0.clone()),
+            RefValue::Key(item.0.clone()),
+            RefValue::Key(item2.0.clone()),
+        ],
+    );
+    fb3_click_tile(&mut h, &group_doc, (12, 2));
+    for (zoom, suffix) in [(100u16, "100"), (200u16, "200")] {
+        h.send(Msg::Map(MapMsg::SetZoom {
+            doc: group_doc.clone(),
+            zoom,
+        }));
+        h.send(Msg::Map(MapMsg::CenterOn {
+            doc: group_doc.clone(),
+            tile: Some((9, 5)),
+        }));
+        h.render();
+        h.run_timers_after(Duration::from_secs(2));
+        h.render();
+        fb3_clear_hover(&mut h, &group_doc);
+        {
+            let state = m47_v1_map_doc(&h, &group_doc).expect("group map doc");
+            assert!(state.highlight.is_none(), "center highlight expired");
+            assert_eq!(state.hovered_tile(), None, "hover cleared");
+        }
+        save_app_screenshot(&mut h, &format!("fb3-markers-group-{suffix}.png"));
+        if zoom == 100 {
+            save_app_screenshot(&mut h, "fb3-markers-group.png");
+        }
     }
 }

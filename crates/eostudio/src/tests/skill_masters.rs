@@ -752,20 +752,19 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         h.ui()[viewport].renderer().scene().clone()
     };
     let item_origin = eostudio_render::map::tile_to_view((0, 0), item_tile);
+    let item_center = (item_origin.0 + 32, item_origin.1 + 16);
     let item_markers: Vec<_> = scene
         .sprites
         .iter()
         .filter(|sprite| {
             eostudio_render::map::is_fitted_marker(sprite.src)
-                && sprite.dst.0 >= item_origin.0
-                && sprite.dst.0 <= item_origin.0 + 32
-                && sprite.dst.1 >= item_origin.1
-                && sprite.dst.1 <= item_origin.1 + 16
+                && (sprite.dst.0 - item_center.0).abs() <= 100
+                && (sprite.dst.1 - item_center.1).abs() <= 100
         })
         .collect();
     assert!(
         !item_markers.is_empty(),
-        "item stack draws fitted item markers centred on the tile"
+        "item stack draws fitted item markers fanned around the tile"
     );
     assert!(scene.lines.is_empty(), "item stack has no connector lines");
     save_app_screenshot(&mut h, "m48-c-item-stack.png");
