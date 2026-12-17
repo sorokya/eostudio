@@ -7,10 +7,17 @@ pub enum Tool {
     Eraser,
     Fill,
     EyeDropper,
+    Select,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Tool::Brush, Tool::Eraser, Tool::Fill, Tool::EyeDropper];
+    pub const ALL: [Tool; 5] = [
+        Tool::Brush,
+        Tool::Eraser,
+        Tool::Fill,
+        Tool::EyeDropper,
+        Tool::Select,
+    ];
 
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
@@ -19,6 +26,7 @@ impl Tool {
             Self::Eraser => "Eraser",
             Self::Fill => "Fill Bucket",
             Self::EyeDropper => "Eye Dropper",
+            Self::Select => "Select",
         }
     }
 
@@ -29,6 +37,7 @@ impl Tool {
             Self::Eraser => "Eraser (E)",
             Self::Fill => "Fill Bucket (G)",
             Self::EyeDropper => "Eye Dropper (I)",
+            Self::Select => "Select (S)",
         }
     }
 
@@ -38,6 +47,7 @@ impl Tool {
             Self::Eraser => 'e',
             Self::Fill => 'g',
             Self::EyeDropper => 'i',
+            Self::Select => 's',
         }
     }
 
@@ -47,6 +57,7 @@ impl Tool {
             Self::Eraser => "Erase the active layer with the brush shape (E)",
             Self::Fill => "Flood-fill contiguous equal cells on the active layer (G)",
             Self::EyeDropper => "Load the tile's palette/stamp into the palette (I)",
+            Self::Select => "Select a rectangle of tiles for copy, cut and paste (S)",
         }
     }
 

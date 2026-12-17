@@ -1,0 +1,809 @@
+use super::harness::*;
+use crate::map_edit::{
+    MapEditMsg, clipboard,
+    layers::LayerId,
+    minimap,
+    select::{self, Selection},
+    tools::Tool,
+};
+
+fn open_fixture(label: &str) -> Option<(TempDir, TestHooks, Harness<App>, Key)> {
+    let server = eostudio_testdata::server()?;
+    let client_dir = eostudio_testdata::client()?;
+    let temp = TempDir::new(label);
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_map_with_ground(&project)
+        .or_else(|| find_town_map(&project))
+        .expect("a map");
+    let hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    m47_v1_open_map(&mut h, &map_key);
+    h.render();
+    Some((temp, hooks, h, map_key))
+}
+
+fn send_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
+    h.send(Msg::Map(MapMsg::Edit {
+        doc: doc.clone(),
+        edit,
+    }));
+    let _ = h.render();
+}
+
+fn send_tool(h: &mut Harness<App>, doc: &DocKey, tool: Tool) {
+    send_edit(h, doc, MapEditMsg::SetTool(tool));
+}
+
+fn map_doc_at<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::map_doc::MapDocument {
+    m47_v1_map_doc(h, doc).expect("map document open")
+}
+
+fn project_map(h: &Harness<App>, key: &Key) -> map_model::MapDocument {
+    h.app()
+        .open
+        .as_ref()
+        .expect("project open")
+        .project
+        .map_documents
+        .get(key)
+        .cloned()
+        .expect("map")
+}
+
+fn send_command(h: &mut Harness<App>, doc: &DocKey, command: Command) {
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command,
+        coalesce: false,
+    }));
+    let _ = h.render();
+}
+
+fn create_small_map(h: &mut Harness<App>, open_doc: &DocKey, width: i32, height: i32) -> Key {
+    let project = h.app().open.as_ref().expect("project open").project.clone();
+    let command = edit::create_map_command(&project, width, height).expect("create map command");
+    let Command::CreateMap { key, .. } = &command else {
+        panic!("create_map_command returns CreateMap");
+    };
+    let key = key.clone();
+    send_command(h, open_doc, command);
+    m47_v1_open_map(h, &key);
+    h.render();
+    key
+}
+
+fn viewport_of(
+    h: &Harness<App>,
+    doc: &DocKey,
+) -> bevel::Handle<bevel::Viewport<Msg, eostudio_render::gpu::SceneViewport>> {
+    map_doc_at(h, doc).viewport
+}
+
+fn activate_doc(h: &mut Harness<App>, doc: &DocKey) {
+    h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn center_on(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(tile),
+    }));
+    let _ = h.render();
+}
+
+fn tile_point(h: &Harness<App>, doc: &DocKey, tile: (i32, i32)) -> (Point, bevel::Rect) {
+    let map = map_doc_at(h, doc);
+    let rect = h.widget_rect(map.viewport).expect("map viewport");
+    let (sx, sy) = map.tile_screen_point(tile);
+    let point = Point::new(rect.x + sx, rect.y + sy);
+    assert!(
+        point.x >= rect.x && point.x < rect.right() && point.y >= rect.y && point.y < rect.bottom(),
+        "tile {tile:?} visible at {point:?} in {rect:?}"
+    );
+    (point, rect)
+}
+
+fn drag_tiles(h: &mut Harness<App>, doc: &DocKey, from: (i32, i32), to: (i32, i32)) {
+    let mid = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+    center_on(h, doc, mid);
+    let (p1, _) = tile_point(h, doc, from);
+    let (p2, _) = tile_point(h, doc, to);
+    h.pointer_move(p1);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(p2);
+    h.mouse_button(MouseButton::Left, false);
+    h.render();
+}
+
+fn focus_view(h: &mut Harness<App>, doc: &DocKey) {
+    let viewport = viewport_of(h, doc);
+    h.focus_widget(viewport);
+    h.render();
+}
+
+fn setup_map_content(
+    h: &mut Harness<App>,
+    doc: &DocKey,
+    map_key: &Key,
+    width: i32,
+    height: i32,
+) -> (String, String, String, Value, Value) {
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("schema").clone();
+    let ground_key = schema.map.as_ref().expect("map schema").graphic_layers[0]
+        .key
+        .clone();
+    let grid_def = schema.map.as_ref().expect("map schema").grid_layers[0].clone();
+    let grid_key = grid_def.key.clone();
+    let grid_value = schema
+        .enum_def(&grid_def.enum_name)
+        .and_then(|def| def.variant(9))
+        .map(|variant| Value::Enum(variant.to_owned()))
+        .unwrap_or(Value::Int(9));
+    let npc_def = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let npc_layer = npc_def.key.clone();
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .next()
+        .cloned()
+        .expect("an NPC");
+
+    let mut commands = Vec::new();
+    for (x, y, graphic) in [(1, 1, 5), (2, 1, 6), (1, 2, 7)] {
+        commands.push(Command::SetMapGraphicTile {
+            key: map_key.clone(),
+            layer: ground_key.clone(),
+            x,
+            y,
+            old: None,
+            new: Some(graphic),
+        });
+    }
+    commands.push(Command::SetMapGridTile {
+        key: map_key.clone(),
+        layer: grid_key.clone(),
+        x: 1,
+        y: 1,
+        old: None,
+        new: Some(grid_value.clone()),
+    });
+    let mut record = map_model::entity_record(
+        &schema,
+        &npc_layer,
+        &[
+            ("npc", Value::Ref(RefValue::Key(npc_key.clone()))),
+            ("amount", Value::Int(2)),
+        ],
+    );
+    map_model::set_entity_coord(&npc_def, &mut record, 1, 2);
+    commands.push(Command::SetMapEntities {
+        key: map_key.clone(),
+        layer: npc_layer.clone(),
+        x: 1,
+        y: 2,
+        old: Vec::new(),
+        new: vec![(0, record)],
+    });
+    let _ = (width, height);
+    send_command(h, doc, Command::Composite(commands));
+    (
+        ground_key,
+        grid_key,
+        npc_layer,
+        grid_value,
+        Value::Ref(RefValue::Key(npc_key)),
+    )
+}
+
+#[test]
+fn m7_d_selection_geometry_and_adjust_drag() {
+    let a = Selection::from_corners((4, 2), (1, 5));
+    assert_eq!((a.x0, a.y0, a.x1, a.y1), (1, 2, 4, 5));
+    assert_eq!((a.width(), a.height()), (4, 4));
+    assert!(a.contains((1, 2)) && a.contains((4, 5)));
+    assert!(!a.contains((0, 2)) && !a.contains((4, 6)));
+    let corners = a.iso_corners();
+    // The iso parallelogram has four distinct corners with top above bottom.
+    assert_eq!(corners[0].0, corners[2].0, "top and bottom share x");
+    assert_eq!(corners[1].1, corners[3].1, "right and left share y");
+    assert!(corners[0].1 < corners[1].1 && corners[1].1 < corners[2].1);
+    assert_eq!(
+        Selection::from_corners((3, 3), (3, 3)).clamp_to(5, 5),
+        Some(Selection {
+            x0: 3,
+            y0: 3,
+            x1: 3,
+            y1: 3
+        })
+    );
+
+    // New drag from one tile to another builds a normalized rectangle.
+    let drag = select::drag_mode_for(None, (4, 1));
+    assert_eq!(
+        select::apply_drag(drag, (2, 3), 5, 5),
+        Some(Selection::from_corners((4, 1), (2, 3)))
+    );
+    // Border/corner drag resizes and keeps the opposite edge fixed.
+    let resize = select::drag_mode_for(Some(a), (1, 2));
+    assert_eq!(
+        select::apply_drag(resize, (0, 1), 5, 5),
+        Some(Selection {
+            x0: 0,
+            y0: 1,
+            x1: 4,
+            y1: 5
+        })
+    );
+    // Interior drag moves the rectangle, clamped to the map.
+    let mov = select::drag_mode_for(Some(a), (2, 3));
+    assert_eq!(
+        select::apply_drag(mov, (4, 5), 5, 5),
+        Some(Selection {
+            x0: 2,
+            y0: 2,
+            x1: 5,
+            y1: 5
+        })
+    );
+}
+
+#[test]
+fn m7_d_select_copy_cut_paste_entities_undo_and_clip() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-clipboard") else {
+        eprintln!("skipping map selection clipboard test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map.clone());
+    let key_a = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc_a = DocKey::Map(key_a.clone());
+    let (ground_key, grid_key, npc_layer, grid_value, npc_ref) =
+        setup_map_content(&mut h, &doc_a, &key_a, 6, 6);
+    h.send(Msg::View(ViewMsg::ToggleMapSpecs));
+    h.render();
+    center_on(&mut h, &doc_a, (3, 3));
+    send_tool(&mut h, &doc_a, Tool::Select);
+
+    // Draw a 2×2 selection by dragging on the map.
+    drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.selection,
+        Some(Selection {
+            x0: 1,
+            y0: 1,
+            x1: 2,
+            y1: 2
+        })
+    );
+    // Adjust the selection by dragging its top-left corner out to (0,0).
+    drag_tiles(&mut h, &doc_a, (1, 1), (0, 0));
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.selection,
+        Some(Selection {
+            x0: 0,
+            y0: 0,
+            x1: 2,
+            y1: 2
+        }),
+        "dragging a selection corner adjusts the rectangle"
+    );
+    // Re-select the original 2×2 region for clipboard checks.
+    send_edit(&mut h, &doc_a, MapEditMsg::ClearSelection);
+    drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
+    assert_eq!(map_doc_at(&h, &doc_a).edit.selection.unwrap().width(), 2);
+
+    focus_view(&mut h, &doc_a);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.render();
+    let copied = h
+        .app()
+        .clipboard
+        .clone()
+        .expect("clipboard has copied cells");
+    assert_eq!((copied.width, copied.height), (2, 2));
+    assert!(copied.layers.len() > 3, "all visible layers are copied");
+    let ground_layer = copied
+        .layers
+        .iter()
+        .find(|layer| matches!(layer, clipboard::ClipboardLayer::Graphic { key, .. } if key == &ground_key))
+        .expect("ground layer copied");
+    let clipboard::ClipboardLayer::Graphic { cells, .. } = ground_layer else {
+        unreachable!()
+    };
+    assert_eq!(cells, &vec![Some(5), Some(6), Some(7), None]);
+    let npc_layer_copy = copied
+        .layers
+        .iter()
+        .find(|layer| matches!(layer, clipboard::ClipboardLayer::Entity { key, .. } if key == &npc_layer))
+        .expect("npc layer copied");
+    let clipboard::ClipboardLayer::Entity { cells, .. } = npc_layer_copy else {
+        unreachable!()
+    };
+    // Entity at (1,2) is copied at row 1 column 0 with its fields and ref.
+    let entity_cell = &cells[2];
+    assert_eq!(entity_cell.len(), 1);
+    assert_eq!(entity_cell[0].get("npc"), Some(&npc_ref));
+    assert_eq!(entity_cell[0].get("amount"), Some(&Value::Int(2)));
+
+    // Paste within the same map at the hovered tile, with a floating preview.
+    let before_paste = project_map(&h, &key_a);
+    let undo_before_paste = doc_index(&h, &doc_a);
+    let undo_len_before = h.app().documents[undo_before_paste].undo.len();
+    focus_view(&mut h, &doc_a);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.render();
+    assert!(map_doc_at(&h, &doc_a).edit.paste_preview.is_some());
+    let (target, _) = tile_point(&h, &doc_a, (5, 4));
+    h.pointer_move(target);
+    h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc_a)
+            .edit
+            .paste_preview
+            .expect("preview")
+            .tile,
+        Some((5, 4))
+    );
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    h.render();
+    assert!(
+        map_doc_at(&h, &doc_a).edit.paste_preview.is_none(),
+        "Esc cancels the floating paste preview"
+    );
+    // Start the paste again (Esc also cleared the selection, so re-select).
+    assert!(map_doc_at(&h, &doc_a).edit.selection.is_none());
+    drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
+    assert!(map_doc_at(&h, &doc_a).edit.selection.is_some());
+    focus_view(&mut h, &doc_a);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.render();
+    let (target, _) = tile_point(&h, &doc_a, (4, 4));
+    h.pointer_move(target);
+    h.render();
+    h.click(target);
+    h.render();
+    assert!(map_doc_at(&h, &doc_a).edit.paste_preview.is_none());
+    let after_paste = project_map(&h, &key_a);
+    assert_eq!(
+        map_model::graphic_cell(&after_paste, &ground_key, 4, 4),
+        Some(5)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&after_paste, &ground_key, 5, 4),
+        Some(6)
+    );
+    assert_eq!(
+        map_model::graphic_cell(&after_paste, &ground_key, 4, 5),
+        Some(7)
+    );
+    assert_eq!(
+        map_model::grid_cell(&after_paste, &grid_key, 4, 4),
+        Some(grid_value.clone())
+    );
+    let schema_snapshot = h
+        .app()
+        .open
+        .as_ref()
+        .unwrap()
+        .project
+        .map_schema()
+        .unwrap()
+        .clone();
+    let entity_def = entity_layer_by_role(&schema_snapshot, "npc_spawn")
+        .unwrap()
+        .clone();
+    let records = map_model::entity_cell_records(&after_paste, &entity_def, 4, 5);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].get("npc"), Some(&npc_ref));
+    assert_eq!(records[0].get("amount"), Some(&Value::Int(2)));
+    assert_eq!(entity_coord(&entity_def.fields, &records[0]), Some((4, 5)));
+    assert_eq!(
+        h.app().documents[undo_before_paste].undo.len(),
+        undo_len_before + 1,
+        "paste is one undo step"
+    );
+
+    // Undo and redo of paste are exact.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.render();
+    assert_eq!(project_map(&h, &key_a), before_paste, "undo paste exact");
+    h.send(Msg::Menu(MenuMsg::Redo));
+    h.render();
+    assert_eq!(project_map(&h, &key_a), after_paste, "redo paste exact");
+
+    // Cut is one undo step and clears every copied layer in the selection.
+    let before_cut = project_map(&h, &key_a);
+    // Selection still covers (1,1)-(2,2).
+    assert!(map_doc_at(&h, &doc_a).edit.selection.is_some());
+    focus_view(&mut h, &doc_a);
+    let undo_len_before_cut = h.app().documents[undo_before_paste].undo.len();
+    h.press_key(BevelKey::Char('x'), Modifiers::CTRL);
+    h.render();
+    let after_cut = project_map(&h, &key_a);
+    assert_eq!(map_model::graphic_cell(&after_cut, &ground_key, 1, 1), None);
+    assert_eq!(map_model::graphic_cell(&after_cut, &ground_key, 2, 1), None);
+    assert_eq!(map_model::grid_cell(&after_cut, &grid_key, 1, 1), None);
+    assert!(
+        map_model::entity_cell_records(&after_cut, &entity_def, 1, 2).is_empty(),
+        "cut clears entity records"
+    );
+    assert_eq!(
+        h.app().documents[undo_before_paste].undo.len(),
+        undo_len_before_cut + 1,
+        "cut is one undo step"
+    );
+    h.send(Msg::Menu(MenuMsg::Undo));
+    h.render();
+    assert_eq!(project_map(&h, &key_a), before_cut, "undo cut exact");
+    h.send(Msg::Menu(MenuMsg::Redo));
+    h.render();
+    assert_eq!(project_map(&h, &key_a), after_cut, "redo cut exact");
+
+    // Cross-map paste: the clipboard is app-owned and works in another map tab.
+    let key_b = create_small_map(&mut h, &doc_a, 6, 6);
+    let doc_b = DocKey::Map(key_b.clone());
+    center_on(&mut h, &doc_b, (3, 3));
+    focus_view(&mut h, &doc_b);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.render();
+    let (target_b, _) = tile_point(&h, &doc_b, (2, 2));
+    h.pointer_move(target_b);
+    h.render();
+    h.click(target_b);
+    h.render();
+    let map_b = project_map(&h, &key_b);
+    assert_eq!(map_model::graphic_cell(&map_b, &ground_key, 2, 2), Some(5));
+    assert_eq!(map_model::graphic_cell(&map_b, &ground_key, 3, 2), Some(6));
+    assert_eq!(map_model::graphic_cell(&map_b, &ground_key, 2, 3), Some(7));
+    let records_b = map_model::entity_cell_records(&map_b, &entity_def, 2, 3);
+    assert_eq!(records_b.len(), 1);
+    assert_eq!(records_b[0].get("npc"), Some(&npc_ref));
+
+    // Clipping at map bounds: pasting the 2×2 clipboard at (6,6) clips the
+    // out-of-bounds cells and reports the count.
+    let (paste_outcome, copied) = {
+        let open = h.app().open.as_ref().expect("open");
+        let clipboard = h.app().clipboard.clone().expect("clipboard");
+        let outcome = clipboard::build_paste_command(&open.project, &key_b, &clipboard, (6, 6));
+        (outcome, clipboard)
+    };
+    assert!(
+        paste_outcome.clipped > 0,
+        "cells outside the map are clipped"
+    );
+    assert!(paste_outcome.placed > 0, "in-bounds cells still paste");
+    let _ = copied;
+    // The UI paste reports the clipped count in the status bar.
+    focus_view(&mut h, &doc_b);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.render();
+    let (edge_point, _) = tile_point(&h, &doc_b, (6, 6));
+    h.pointer_move(edge_point);
+    h.render();
+    h.click(edge_point);
+    h.render();
+    let status = h.app().status;
+    let message = h.ui()[status].text(0).unwrap_or("").to_owned();
+    assert!(
+        message.contains("clipped at map bounds"),
+        "paste reports clipped cells: {message}"
+    );
+
+    // Delete clears selected cells on the copied layers.
+    activate_doc(&mut h, &doc_a);
+    center_on(&mut h, &doc_a, (3, 3));
+    drag_tiles(&mut h, &doc_a, (4, 4), (5, 4));
+    focus_view(&mut h, &doc_a);
+    h.press_key(BevelKey::Delete, Modifiers::NONE);
+    h.render();
+    let after_delete = project_map(&h, &key_a);
+    assert_eq!(
+        map_model::graphic_cell(&after_delete, &ground_key, 4, 4),
+        None
+    );
+    assert_eq!(
+        map_model::graphic_cell(&after_delete, &ground_key, 5, 4),
+        None
+    );
+    // Layer scope toolbar toggle: unchecked ("Active layer") copies just the
+    // active layer.
+    send_edit(
+        &mut h,
+        &doc_a,
+        MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_key.clone())),
+    );
+    let scope_button = map_doc_at(&h, &doc_a)
+        .clipboard_scope_button
+        .expect("editable map has a clipboard scope toggle");
+    h.click_widget(scope_button);
+    h.render();
+    assert_eq!(
+        map_doc_at(&h, &doc_a).edit.clipboard_scope,
+        clipboard::ClipboardScope::ActiveLayer
+    );
+    drag_tiles(&mut h, &doc_a, (1, 1), (2, 2));
+    focus_view(&mut h, &doc_a);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.render();
+    let active_only = h.app().clipboard.clone().expect("clipboard");
+    assert_eq!(
+        active_only.layers.len(),
+        1,
+        "only the active layer is copied"
+    );
+    assert_eq!(
+        active_only.layers[0].layer_id(),
+        LayerId::Graphic(ground_key)
+    );
+}
+
+#[test]
+fn m7_d_minimap_toggle_centres_and_updates_throttled() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-minimap") else {
+        eprintln!("skipping minimap test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(base_map.clone());
+    let map_doc = map_doc_at(&h, &doc);
+    assert!(!map_doc.show_minimap, "minimap starts hidden");
+    let button = map_doc.minimap_button;
+    h.click_widget(button);
+    h.render();
+    assert!(map_doc_at(&h, &doc).show_minimap, "toolbar toggles minimap");
+    let dock = h.app().minimap_dock.as_ref().expect("minimap dock");
+    let panel = dock.panel;
+    let canvas = dock.canvas;
+    let _ = panel;
+    h.run_timers_after(Duration::from_millis(100));
+    h.render();
+    assert!(
+        h.app().minimap_dock.as_ref().unwrap().draw_count > 0,
+        "minimap drew its overview"
+    );
+    // Click in the middle of the minimap: the map view centres on that tile.
+    let rect = h.widget_rect(canvas).expect("minimap canvas visible");
+    let size = h.app().minimap_dock.as_ref().unwrap().size;
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap();
+    let map = project.map_documents.get(&base_map).unwrap();
+    let width = map_width(map, schema);
+    let height = map_height(map, schema);
+    let geometry = minimap::geometry(size, width, height).expect("geometry");
+    let target = (
+        (width / 2 + 1).clamp(0, width),
+        (height / 3).clamp(0, height),
+    );
+    let origin = geometry.tile_origin(target);
+    let click = Point::new(rect.x + origin.0 + 1, rect.y + origin.1 + 1);
+    h.click(click);
+    h.render();
+    let expected =
+        minimap::tile_at_canvas_point(size, map, schema, Point::new(origin.0 + 1, origin.1 + 1))
+            .expect("tile at point");
+    assert_eq!(
+        map_doc_at(&h, &doc).center,
+        expected,
+        "minimap click centres the view on the clicked tile"
+    );
+    let _ = target;
+    let _ = panel;
+
+    // Drag on the minimap centres continuously.
+    let target2 = ((width / 4).clamp(0, width), (height / 4).clamp(0, height));
+    let origin2 = geometry.tile_origin(target2);
+    let p2 = Point::new(rect.x + origin2.0 + 1, rect.y + origin2.1 + 1);
+    h.pointer_move(Point::new(rect.x + 4, rect.y + 4));
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(p2);
+    h.mouse_button(MouseButton::Left, false);
+    h.render();
+    let expected2 =
+        minimap::tile_at_canvas_point(size, map, schema, Point::new(origin2.0 + 1, origin2.1 + 1))
+            .expect("tile at drag point");
+    assert_eq!(map_doc_at(&h, &doc).center, expected2);
+
+    // Edits trigger a throttled minimap redraw.
+    let draws_before = h.app().minimap_dock.as_ref().unwrap().draw_count;
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let schema = project.map_schema().unwrap();
+    let ground_key = schema.map.as_ref().unwrap().graphic_layers[0].key.clone();
+    let map = project.map_documents.get(&base_map).unwrap();
+    let old = map_model::graphic_cell(map, &ground_key, 0, 0);
+    let new = if old == Some(5) { Some(6) } else { Some(5) };
+    send_command(
+        &mut h,
+        &doc,
+        Command::SetMapGraphicTile {
+            key: base_map.clone(),
+            layer: ground_key,
+            x: 0,
+            y: 0,
+            old,
+            new,
+        },
+    );
+    h.run_timers_after(Duration::from_millis(120));
+    h.render();
+    assert!(
+        h.app().minimap_dock.as_ref().unwrap().draw_count > draws_before,
+        "minimap redraws after an edit"
+    );
+
+    // View menu toggles the minimap off again.
+    h.send(Msg::View(ViewMsg::ToggleMapMinimap));
+    h.render();
+    assert!(!map_doc_at(&h, &doc).show_minimap);
+}
+
+#[test]
+fn m7_d_warp_history_back_forward_buttons_keys_and_mouse() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-history") else {
+        eprintln!("skipping warp history test: test data missing");
+        return;
+    };
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let (source_key, warp_tile, dest_key, dest_tile) =
+        find_visible_warp(&project).expect("a warp with an existing destination");
+    assert_ne!(source_key, dest_key, "warp needs another map");
+    let source_doc = DocKey::Map(source_key.clone());
+    if !h.app().documents.iter().any(|doc| doc.key == source_doc) {
+        m47_v1_open_map(&mut h, &source_key);
+    }
+    center_on(&mut h, &source_doc, warp_tile);
+    let source_center = map_doc_at(&h, &source_doc).center;
+    let (warp_point, rect) = tile_point(&h, &source_doc, warp_tile);
+    assert!(rect.width > 0);
+    h.pointer_move(warp_point);
+    h.double_click(warp_point);
+    h.render();
+    let dest_doc = DocKey::Map(dest_key.clone());
+    assert_eq!(
+        map_doc_at(&h, &dest_doc).center,
+        dest_tile,
+        "destination centred on warp target"
+    );
+    let dock = h.app().dock;
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(dest_doc.panel_id().as_str())
+    );
+    assert!(h.app().nav_history.can_back());
+    assert!(!h.app().nav_history.can_forward());
+    // Toolbar Back button returns to the source map.
+    let back_button = map_doc_at(&h, &dest_doc).back_button;
+    h.click_widget(back_button);
+    h.render();
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(source_doc.panel_id().as_str()),
+        "Back button returns to the source map"
+    );
+    assert_eq!(map_doc_at(&h, &source_doc).center, source_center);
+    // Forward returns to the destination at its target tile.
+    let forward_button = map_doc_at(&h, &source_doc).forward_button;
+    h.click_widget(forward_button);
+    h.render();
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(dest_doc.panel_id().as_str())
+    );
+    assert_eq!(map_doc_at(&h, &dest_doc).center, dest_tile);
+
+    // Alt+Left / Alt+Right navigate history from the focused map view.
+    focus_view(&mut h, &dest_doc);
+    h.press_key(BevelKey::Left, Modifiers::ALT);
+    h.render();
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(source_doc.panel_id().as_str())
+    );
+    focus_view(&mut h, &source_doc);
+    h.press_key(BevelKey::Right, Modifiers::ALT);
+    h.render();
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(dest_doc.panel_id().as_str())
+    );
+
+    // Mouse Back/Forward side buttons navigate too.
+    focus_view(&mut h, &dest_doc);
+    let (center_point, _) = tile_point(&h, &dest_doc, map_doc_at(&h, &dest_doc).center);
+    h.pointer_move(center_point);
+    h.mouse_button(MouseButton::Back, true);
+    h.mouse_button(MouseButton::Back, false);
+    h.render();
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(source_doc.panel_id().as_str()),
+        "mouse Back returns to the source map"
+    );
+    h.mouse_button(MouseButton::Forward, true);
+    h.mouse_button(MouseButton::Forward, false);
+    h.render();
+    assert_eq!(
+        h.ui()[dock]
+            .active_document_id()
+            .map(str::to_owned)
+            .as_deref(),
+        Some(dest_doc.panel_id().as_str()),
+        "mouse Forward returns to the destination map"
+    );
+    let _ = base_map;
+}
+
+#[test]
+fn m7_d_screenshots() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("m7-d-shots") else {
+        eprintln!("skipping M7 D screenshots: test data missing");
+        return;
+    };
+    let project = h.app().open.as_ref().unwrap().project.clone();
+    let map_key = find_town_map(&project).unwrap_or(base_map);
+    let doc = DocKey::Map(map_key.clone());
+    m47_v1_open_map(&mut h, &map_key);
+    let center = map_doc_at(&h, &doc).center;
+    center_on(&mut h, &doc, center);
+    w2_settle_thumbs(&mut h);
+    h.render();
+
+    // 1. Isometric selection.
+    send_tool(&mut h, &doc, Tool::Select);
+    let from = (center.0 - 2, center.1 - 2);
+    let to = (center.0 + 1, center.1);
+    drag_tiles(&mut h, &doc, from, to);
+    w2_settle_thumbs(&mut h);
+    h.render();
+    save_app_screenshot(&mut h, "m7-d-iso-selection.png");
+
+    // 2. Floating paste preview at the hovered tile.
+    focus_view(&mut h, &doc);
+    h.press_key(BevelKey::Char('c'), Modifiers::CTRL);
+    h.press_key(BevelKey::Char('v'), Modifiers::CTRL);
+    h.render();
+    center_on(&mut h, &doc, center);
+    let (target, _) = tile_point(&h, &doc, (center.0 + 2, center.1 + 1));
+    h.pointer_move(target);
+    h.render();
+    save_app_screenshot(&mut h, "m7-d-paste-preview.png");
+    h.press_key(BevelKey::Escape, Modifiers::NONE);
+    h.render();
+
+    // 3. Minimap dock with viewport rectangle.
+    let button = map_doc_at(&h, &doc).minimap_button;
+    h.click_widget(button);
+    h.render();
+    h.run_timers_after(Duration::from_millis(100));
+    h.render();
+    save_app_screenshot(&mut h, "m7-d-minimap.png");
+}

@@ -59,6 +59,7 @@ pub mod view {
     pub const ACTUAL_SIZE: usize = 8;
     pub const ISO_GRID: usize = 10;
     pub const SPECS_LAYER: usize = 11;
+    pub const MINIMAP: usize = 12;
 }
 
 /// Project submenu item indices.
@@ -251,6 +252,12 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .checked(false)
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::ToggleMapSpecs)),
+                )
+                .item(
+                    MenuItem::new("&Minimap")
+                        .checked(false)
+                        .enabled(false)
+                        .on_click(Msg::View(ViewMsg::ToggleMapMinimap)),
                 ),
         )
         .submenu(
@@ -559,6 +566,7 @@ pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
             view::ACTUAL_SIZE,
             view::ISO_GRID,
             view::SPECS_LAYER,
+            view::MINIMAP,
         ] {
             if let Some(item) = items.items_mut().get_mut(index) {
                 item.set_enabled(enabled);
@@ -568,7 +576,13 @@ pub fn set_map_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
 }
 
 /// Updates the active map's Iso Grid and Specs Layer check marks.
-pub fn set_map_view_checks(ui: &mut Ui<Msg>, form: FormId, iso_grid: bool, specs: bool) {
+pub fn set_map_view_checks(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    iso_grid: bool,
+    specs: bool,
+    minimap: bool,
+) {
     if let Some(items) = ui
         .menu_mut(form)
         .and_then(|menu| menu.items_mut().get_mut(bar::VIEW))
@@ -579,6 +593,9 @@ pub fn set_map_view_checks(ui: &mut Ui<Msg>, form: FormId, iso_grid: bool, specs
         }
         if let Some(item) = items.items_mut().get_mut(view::SPECS_LAYER) {
             item.set_checked(specs);
+        }
+        if let Some(item) = items.items_mut().get_mut(view::MINIMAP) {
+            item.set_checked(minimap);
         }
     }
 }

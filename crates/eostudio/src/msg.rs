@@ -788,6 +788,16 @@ pub enum MapMsg {
     DoorKeyRemove {
         doc: DocKey,
     },
+    /// Mouse input on the minimap dock canvas (centres the active map view).
+    MinimapMouse {
+        event: MouseEvent,
+    },
+    /// The minimap canvas was laid out at a new size.
+    MinimapResize {
+        size: Size,
+    },
+    /// A throttled minimap redraw timer fired.
+    MinimapTick,
 }
 
 /// Events from the modal map coordinate picker (D19).
@@ -1032,6 +1042,7 @@ pub enum ViewMsg {
     MapZoomActual,
     ToggleMapGrid,
     ToggleMapSpecs,
+    ToggleMapMinimap,
 }
 
 /// Help menu message boxes.

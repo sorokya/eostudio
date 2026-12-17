@@ -2,21 +2,30 @@
 //! dock, the painting tools with their shared 5×5 shape, and per-stroke undo
 //! commands.
 
+pub mod clipboard;
 pub mod context_menu;
 pub mod entity_list;
+pub mod history;
 pub mod layers;
+pub mod minimap;
 pub mod palette;
 pub mod preview;
 pub mod properties;
+pub mod select;
 pub mod stroke;
 pub mod tools;
 
 use std::collections::HashMap;
 
+use bevel::Ui;
+
 use eostudio_core::map_model::entity_record;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldType, Schema};
+
+use crate::app::App;
+use crate::msg::Msg;
 
 use layers::LayerId;
 use tools::{BrushShape, Tool};
@@ -75,6 +84,14 @@ pub struct EditState {
     /// Current stamp records per entity layer.
     pub stamps: HashMap<String, StampState>,
     pub active_stroke: Option<ActiveStroke>,
+    /// Current iso selection (Select tool, M7 D32).
+    pub selection: Option<select::Selection>,
+    /// Live selection drag gesture while the mouse is held.
+    pub selection_drag: Option<select::SelectionDrag>,
+    /// Floating paste preview following the pointer until clicked/Esc.
+    pub paste_preview: Option<clipboard::PastePreview>,
+    /// Copy/cut/delete layer scope (all visible layers by default).
+    pub clipboard_scope: clipboard::ClipboardScope,
 }
 
 impl EditState {
@@ -91,6 +108,10 @@ impl EditState {
             grid_selection: HashMap::new(),
             stamps: HashMap::new(),
             active_stroke: None,
+            selection: None,
+            selection_drag: None,
+            paste_preview: None,
+            clipboard_scope: clipboard::ClipboardScope::AllVisible,
         };
         if let Some(schema) = schema {
             state.init_from_schema(schema);
@@ -295,6 +316,30 @@ pub enum MapEditMsg {
         tile: (i32, i32),
         layer: LayerId,
     },
+    /// Toolbar toggle: copy/cut/delete all visible layers or only the active layer.
+    SetClipboardScope(clipboard::ClipboardScope),
+    /// Copy the current selection to the app clipboard.
+    CopySelection,
+    /// Copy the selection and clear the copied cells (one undo step).
+    CutSelection,
+    /// Start a floating paste preview at the hovered tile.
+    PasteClipboard,
+    /// Cancel the floating paste preview (and clear the selection).
+    #[allow(dead_code)]
+    CancelPaste,
+    /// Clear the selection rectangle.
+    #[allow(dead_code)]
+    ClearSelection,
+    /// Delete the selected cells on the copied layers.
+    #[allow(dead_code)]
+    DeleteSelection,
+    /// Toolbar minimap toggle.
+    SetShowMinimap {
+        visible: bool,
+    },
+    /// Warp history navigation (toolbar buttons).
+    NavigateBack,
+    NavigateForward,
 }
 
 /// Reads a nested field path (`to.map`) from a record.
@@ -406,6 +451,50 @@ pub fn handle_edit(
     };
     if app.documents[index].map.is_none() {
         return;
+    }
+    match &edit_msg {
+        MapEditMsg::CopySelection => {
+            if clipboard::copy_or_cut_selection(app, ui, doc_key, false) {
+                app.refresh_commands(ui);
+            }
+            return;
+        }
+        MapEditMsg::CutSelection => {
+            if clipboard::copy_or_cut_selection(app, ui, doc_key, true) {
+                app.refresh_commands(ui);
+            }
+            return;
+        }
+        MapEditMsg::PasteClipboard => {
+            clipboard::start_paste(app, ui, doc_key);
+            return;
+        }
+        MapEditMsg::CancelPaste => {
+            clipboard::cancel_paste(app, ui, doc_key);
+            return;
+        }
+        MapEditMsg::ClearSelection => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.selection = None;
+                doc.edit.selection_drag = None;
+                doc.edit.paste_preview = None;
+            }
+            refresh_overlay_at(app, ui, index);
+            return;
+        }
+        MapEditMsg::DeleteSelection => {
+            clipboard::delete_selection(app, ui, doc_key);
+            return;
+        }
+        MapEditMsg::NavigateBack => {
+            history::navigate_back(app, ui);
+            return;
+        }
+        MapEditMsg::NavigateForward => {
+            history::navigate_forward(app, ui);
+            return;
+        }
+        _ => {}
     }
     let force = matches!(
         edit_msg,
@@ -568,8 +657,103 @@ pub fn handle_edit(
         MapEditMsg::CopyLayer { tile, layer } => {
             context_menu::copy_layer(app, doc_key, tile, &layer);
         }
+        MapEditMsg::SetClipboardScope(scope) => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.clipboard_scope = scope;
+            }
+        }
+        MapEditMsg::SetShowMinimap { visible } => {
+            let view = app.documents[index].map.as_ref().map(|doc| {
+                let mut view = crate::map_doc::view_state(doc);
+                view.show_minimap = visible;
+                view
+            });
+            if let Some(view) = view {
+                app.apply_map_view_change(ui, view);
+                app.refresh_commands(ui);
+            }
+            return;
+        }
+        MapEditMsg::CopySelection
+        | MapEditMsg::CutSelection
+        | MapEditMsg::PasteClipboard
+        | MapEditMsg::CancelPaste
+        | MapEditMsg::ClearSelection
+        | MapEditMsg::DeleteSelection
+        | MapEditMsg::NavigateBack
+        | MapEditMsg::NavigateForward => return,
     }
     refresh_document_editor(app, ui, index, force);
+}
+
+/// Rebuilds one map view's scene after a selection/paste overlay change.
+pub(crate) fn refresh_overlay_at(app: &mut App, ui: &mut Ui<Msg>, index: usize) {
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(source) = app.bitmaps.as_ref() else {
+        return;
+    };
+    let Some(doc_key) = app.documents.get(index).map(|doc| doc.key.clone()) else {
+        return;
+    };
+    let crate::documents::DocKey::Map(map_key) = doc_key else {
+        return;
+    };
+    let Some(map) = open.project.map_documents.get(&map_key) else {
+        return;
+    };
+    let Some(doc) = app.documents[index].map.as_mut() else {
+        return;
+    };
+    crate::map_doc::refresh_overlay(ui, doc, map, &open.project, source);
+}
+
+/// Routes a viewport mouse event through the paste preview, Select tool and
+/// painting tools. History side buttons are handled first.
+pub fn handle_mouse(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &crate::documents::DocKey,
+    event: bevel::MouseEvent,
+) {
+    match event.kind {
+        bevel::MouseKind::Down(bevel::MouseButton::Back) => {
+            history::navigate_back(app, ui);
+            return;
+        }
+        bevel::MouseKind::Down(bevel::MouseButton::Forward) => {
+            history::navigate_forward(app, ui);
+            return;
+        }
+        _ => {}
+    }
+    if clipboard::handle_mouse(app, ui, doc_key, event) {
+        return;
+    }
+    if let Some(index) = app
+        .documents
+        .iter()
+        .position(|document| &document.key == doc_key)
+        && app.documents[index]
+            .map
+            .as_ref()
+            .is_some_and(|doc| doc.edit.tool == tools::Tool::Select)
+    {
+        select::handle_mouse(app, ui, doc_key, event);
+        return;
+    }
+    stroke::handle_mouse(app, ui, doc_key, event);
+}
+
+/// Routes map editor keys (clipboard, Esc/Delete, Alt+Left/Right).
+pub fn handle_key(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &crate::documents::DocKey,
+    event: &bevel::KeyEvent,
+) -> bool {
+    clipboard::handle_key(app, ui, doc_key, event)
 }
 
 pub(crate) fn refresh_document_editor(
