@@ -25,7 +25,10 @@ use eostudio_core::validate::{self, Problem};
 use crate::art;
 use crate::bitmap_source::AppBitmapSource;
 use crate::dialogs::{self, GfxDialog, GfxFilePick, GfxFolderPick};
-use crate::documents::{DocKey, Document, document_title, placeholder_text};
+use crate::documents::{
+    DocKey, Document, decode_document_key, document_key_available, document_title,
+    encode_document_key, placeholder_text,
+};
 use crate::editor::coord_picker::CoordPicker;
 use crate::editor::gfx_picker::GfxPicker;
 use crate::editor::preview;
@@ -39,7 +42,7 @@ use crate::msg::{
     CommandMsg, DockMsg, DocumentMsg, EditorMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
     PreviewMsg, ProjectMsg, TreeMsg, ViewMsg,
 };
-use crate::settings::Settings;
+use crate::settings::{ProjectWorkspace, Settings};
 use crate::shell::git_panel::{self, GitPanelState};
 use crate::shell::project_tree::{self, ProjectTreeState};
 use crate::shell::{dock, find, goto, menus, problems, status, toolbar, welcome};
@@ -85,6 +88,13 @@ fn edit_project_fields<R>(
     Some(result)
 }
 
+/// Which close action is waiting for the save-project prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingExit {
+    CloseProject,
+    Exit,
+}
+
 /// The application shell state.
 pub struct App {
     pub(crate) form: FormId,
@@ -121,6 +131,8 @@ pub struct App {
     pub(crate) open_file_dialog: Option<bevel::FileDialog<Msg>>,
     /// The Welcome document shown while no project is open.
     pub(crate) welcome_panel: Option<Handle<DockPanel>>,
+    /// Calm placeholder document shown while a project is open and no document is.
+    pub(crate) empty_panel: Option<Handle<DockPanel>>,
     /// M11 project workflow dialogs and background job state.
     pub(crate) new_project_dialog: Option<dialogs::new_project::NewProjectDialog>,
     pub(crate) import_dialog: Option<dialogs::import::ImportDialog>,
@@ -138,6 +150,8 @@ pub struct App {
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
+    /// The close project / exit waiting for the save-project prompt.
+    pending_exit: Option<PendingExit>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -277,6 +291,7 @@ impl Application for App {
             open_dialog_edit: None,
             open_file_dialog: None,
             welcome_panel: None,
+            empty_panel: None,
             new_project_dialog: None,
             import_dialog: None,
             export_dialog: None,
@@ -291,6 +306,7 @@ impl Application for App {
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
             pending_close: None,
+            pending_exit: None,
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -432,11 +448,16 @@ impl App {
             MenuMsg::NewProject => self.open_new_project_dialog(ui),
             MenuMsg::OpenProject => self.show_open_dialog(ui),
             MenuMsg::OpenRecent(path) => self.open_project(ui, path),
-            MenuMsg::Save => {
+            MenuMsg::RemoveRecent(path) => self.remove_recent_project(ui, &path),
+            MenuMsg::Save | MenuMsg::SaveAll => {
                 self.save_project(ui);
             }
-            MenuMsg::CloseProject => self.close_project(ui),
-            MenuMsg::Exit => self.exit(ui),
+            MenuMsg::CloseDocument => self.close_active_document(ui),
+            MenuMsg::ExitPromptResult(result) => self.finish_exit_prompt(ui, result),
+            MenuMsg::NextDocument => self.cycle_document(ui, true),
+            MenuMsg::PreviousDocument => self.cycle_document(ui, false),
+            MenuMsg::CloseProject => self.request_close_project(ui, PendingExit::CloseProject),
+            MenuMsg::Exit => self.request_close_project(ui, PendingExit::Exit),
             MenuMsg::Undo => self.undo_redo(ui, true),
             MenuMsg::Redo => self.undo_redo(ui, false),
             MenuMsg::Cut => {
@@ -537,6 +558,9 @@ impl App {
         match message {
             DockMsg::CloseRequested(id) => self.request_close_panel(ui, &id),
             DockMsg::Activate(id) => {
+                if id == dock::PROBLEMS_ID {
+                    self.restore_problems_height(ui);
+                }
                 if let Some(key) = self
                     .documents
                     .iter()
@@ -598,6 +622,11 @@ impl App {
         };
         if let Some(panel) = panel {
             ui.close_panel(panel);
+            if matches!(id, dock::FIND_ID | dock::GIT_ID)
+                && ui[self.dock].is_panel_active(dock::PROBLEMS_ID) == Some(true)
+            {
+                self.restore_problems_height(ui);
+            }
             self.refresh_view_checks(ui);
             self.persist_layout(ui);
         }
@@ -933,22 +962,8 @@ impl App {
 
     fn handle_help(&mut self, ui: &mut Ui<Msg>, message: HelpMsg) {
         match message {
-            HelpMsg::About => {
-                let text = format!(
-                    "EO Studio {}\nA source-controlled data studio for Endless Online.\n\nLicence: {} (see LICENSE).\n\nBuilt on bevel {}.",
-                    env!("CARGO_PKG_VERSION"),
-                    env!("CARGO_PKG_LICENSE"),
-                    bevel::VERSION
-                );
-                ui.message_box(
-                    self.form,
-                    &text,
-                    "About EO Studio",
-                    MessageIcon::Information,
-                    MessageButtons::Ok,
-                    |_| Msg::Help(HelpMsg::MessageBoxClosed),
-                );
-            }
+            HelpMsg::About => crate::shell::about::show_about_dialog(ui, self.form),
+            HelpMsg::Help => crate::shell::about::show_help_dialog(ui, self.form),
             HelpMsg::MessageBoxClosed => {}
         }
     }
@@ -1009,6 +1024,93 @@ impl App {
         }
     }
 
+    /// Removes a recent project entry from the settings and the start page/File menu.
+    fn remove_recent_project(&mut self, ui: &mut Ui<Msg>, path: &Path) {
+        let key = path.to_string_lossy().into_owned();
+        let before = self.settings.recent_projects.len();
+        self.settings.recent_projects.retain(|entry| entry != &key);
+        if self.settings.recent_projects.len() == before {
+            return;
+        }
+        self.save_settings(ui);
+        self.refresh_recent_menu(ui);
+        if self.open.is_none() && self.welcome_panel.is_some() {
+            self.close_welcome(ui);
+            self.show_welcome(ui);
+        }
+        status::set_message(
+            ui,
+            self.status,
+            format!("Removed {key} from recent projects"),
+        );
+    }
+
+    /// Shows the empty-workspace placeholder when a project is open with no document tab,
+    /// and removes it as soon as any document is open.
+    fn sync_empty_workspace(&mut self, ui: &mut Ui<Msg>) {
+        let want = self.open.is_some() && self.documents.is_empty();
+        if want {
+            if self.empty_panel.is_none() {
+                let panel = welcome::show_empty_workspace(ui, self.dock);
+                self.empty_panel = Some(panel);
+            }
+        } else if let Some(panel) = self.empty_panel.take() {
+            ui.remove_panel(panel);
+        }
+    }
+
+    fn close_active_document(&mut self, ui: &mut Ui<Msg>) {
+        let Some(key) = self.active_document_key(ui) else {
+            status::set_message(ui, self.status, "No active document to close");
+            return;
+        };
+        let id = key.panel_id();
+        self.request_close_panel(ui, &id);
+    }
+
+    /// Ctrl+Tab / Ctrl+Shift+Tab: walks the open documents in tab order.
+    fn cycle_document(&mut self, ui: &mut Ui<Msg>, forward: bool) {
+        let order: Vec<String> = ui[self.dock]
+            .document_order()
+            .into_iter()
+            .map(str::to_owned)
+            .filter(|id| {
+                self.documents
+                    .iter()
+                    .any(|document| document.open && document.key.panel_id() == *id)
+            })
+            .collect();
+        if order.len() < 2 {
+            return;
+        }
+        let active = ui[self.dock].active_document_id().map(str::to_owned);
+        let index = active
+            .as_deref()
+            .and_then(|id| order.iter().position(|entry| entry == id))
+            .unwrap_or(0);
+        let next = if forward {
+            (index + 1) % order.len()
+        } else {
+            (index + order.len() - 1) % order.len()
+        };
+        let id = &order[next];
+        if let Some(document) = self
+            .documents
+            .iter()
+            .find(|document| document.key.panel_id() == *id)
+        {
+            let panel = document.panel;
+            let key = document.key.clone();
+            ui.activate_panel(panel);
+            if let DocKey::Map(map_key) = &key {
+                self.last_map_key = Some(map_key.clone());
+            }
+            self.focus_document(ui, &key);
+            self.refresh_commands(ui);
+            self.persist_layout(ui);
+        }
+    }
+
     pub(crate) fn open_project(&mut self, ui: &mut Ui<Msg>, path: PathBuf) {
         let path = if path.is_absolute() {
             path
@@ -1062,6 +1164,7 @@ impl App {
     }
 
     pub(crate) fn finish_open_project(&mut self, ui: &mut Ui<Msg>, open: OpenProject) {
+        self.capture_workspace(ui);
         self.close_welcome(ui);
         self.watch.detach();
         self.discard_documents(ui);
@@ -1071,6 +1174,7 @@ impl App {
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
         let project_key = Settings::project_key(&open.path);
+        let workspace = self.settings.workspace_for(&project_key);
         let music_result = properties::MusicNames::load(&open.path);
         self.retire_map_docks(ui);
         self.music_names = match music_result {
@@ -1090,15 +1194,28 @@ impl App {
         self.remembered_tabs = self.settings.tabs_for(&project_key);
         self.activate_palette_tab = false;
         self.restore_project_layout(ui, &project_key);
-        if let Some(widths) = self
-            .settings
-            .project_columns
-            .get(&project_key)
-            .and_then(|columns| columns.get("git"))
-        {
-            let list = self.git.widgets.list;
-            for (index, width) in widths.iter().enumerate() {
-                ui[list].set_column_width(index, *width);
+        self.problem_state.custom_widths = false;
+        self.find.custom_widths = false;
+        if let Some(columns) = self.settings.project_columns.get(&project_key).cloned() {
+            if let Some(widths) = columns.get("git") {
+                let list = self.git.widgets.list;
+                for (index, width) in widths.iter().enumerate() {
+                    ui[list].set_column_width(index, *width);
+                }
+            }
+            if let Some(widths) = columns.get("problems") {
+                let list = self.problem_state.list;
+                for (index, width) in widths.iter().enumerate() {
+                    ui[list].set_column_width(index, *width);
+                }
+                self.problem_state.custom_widths = true;
+            }
+            if let Some(widths) = columns.get("find") {
+                let list = self.find.widgets.list;
+                for (index, width) in widths.iter().enumerate() {
+                    ui[list].set_column_width(index, *width);
+                }
+                self.find.custom_widths = true;
             }
         }
         let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), path.clone());
@@ -1121,10 +1238,14 @@ impl App {
         self.ref_project_loaded(ui);
 
         self.tree_project_loaded(ui);
+        self.tree
+            .restore_expanded(ui, &mut self.project_tree, &workspace.tree_expanded);
         self.goto_project_loaded(ui);
         self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
         self.load_problems(ui, problems, validate_ms);
+        self.restore_workspace_documents(ui, &workspace);
+        self.refresh_window_menu(ui);
         let loaded = format!("Loaded project in {load_ms} ms");
         status::set_message(ui, self.status, loaded.clone());
         self.log_output(ui, loaded);
@@ -1208,8 +1329,57 @@ impl App {
         }
     }
 
+    /// Asks before discarding unsaved project or document edits when closing the
+    /// project or the application.
+    fn request_close_project(&mut self, ui: &mut Ui<Msg>, kind: PendingExit) {
+        let Some(open) = self.open.as_ref() else {
+            if kind == PendingExit::Exit {
+                self.exit(ui);
+            }
+            return;
+        };
+        let dirty = open.project.is_dirty() || self.documents.iter().any(|doc| doc.dirty);
+        if !dirty {
+            self.complete_exit(ui, kind);
+            return;
+        }
+        let name = open.project.manifest.name.clone();
+        self.pending_exit = Some(kind);
+        ui.message_box(
+            self.form,
+            &format!("Save changes to {name} before closing?"),
+            "EO Studio",
+            MessageIcon::Question,
+            MessageButtons::YesNoCancel,
+            |result| Msg::Menu(MenuMsg::ExitPromptResult(result)),
+        );
+    }
+
+    fn finish_exit_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(kind) = self.pending_exit.take() else {
+            return;
+        };
+        match result {
+            ModalResult::Yes => {
+                if self.save_project(ui) {
+                    self.complete_exit(ui, kind);
+                }
+            }
+            ModalResult::No => self.complete_exit(ui, kind),
+            _ => {}
+        }
+    }
+
+    fn complete_exit(&mut self, ui: &mut Ui<Msg>, kind: PendingExit) {
+        match kind {
+            PendingExit::CloseProject => self.close_project(ui),
+            PendingExit::Exit => self.exit(ui),
+        }
+    }
+
     fn close_project(&mut self, ui: &mut Ui<Msg>) {
         self.save_panel_columns(ui);
+        self.capture_workspace(ui);
         if let Some(key) = self.current_project_key.clone() {
             let tabs = self.remembered_tabs.clone();
             self.settings.set_tabs(&key, tabs);
@@ -4836,11 +5006,23 @@ impl App {
         status::set_message(ui, self.status, "Layout reset");
     }
 
+    /// Restores the remembered Problems dock height after a taller Find or Git
+    /// panel was shown in the same bottom zone.
+    fn restore_problems_height(&mut self, ui: &mut Ui<Msg>) {
+        if self.problem_state.collapsed || self.open.is_none() {
+            return;
+        }
+        let height = self
+            .settings
+            .problems_dock_height
+            .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+        dock::set_bottom_height(ui, self.dock, height);
+    }
+
     pub(crate) fn persist_layout(&mut self, ui: &mut Ui<Msg>) {
         if !self.problem_state.collapsed
-            && let Some(layout) = self.current_layout_with_deferred(ui)
+            && let Some(layout) = self.saved_layout_normalized(ui)
         {
-            self.settings.problems_dock_height = Some(layout.sizes.bottom);
             let key = self.current_project_key.clone();
             self.settings
                 .set_layout(key.as_deref(), Some(layout.save()));
@@ -4849,38 +5031,115 @@ impl App {
         self.save_settings(ui);
     }
 
-    /// Remembers user-resized list column widths for this project (Git panel;
-    /// Problems and Find columns are width-derived and restored with the dock).
+    /// The current layout ready for saving: the Problems height is tracked only while
+    /// Problems is the active bottom tab, so a temporary taller Find/Git panel never
+    /// becomes the saved Problems height.
+    fn saved_layout_normalized(&mut self, ui: &Ui<Msg>) -> Option<DockLayout> {
+        let mut layout = self.current_layout_with_deferred(ui)?;
+        let problems_active = ui[self.dock].is_panel_active(dock::PROBLEMS_ID) == Some(true);
+        let problems_closed = ui[self.dock].is_panel_closed(dock::PROBLEMS_ID) == Some(true);
+        if problems_active {
+            self.settings.problems_dock_height = Some(layout.sizes.bottom);
+        } else if !problems_closed {
+            layout.sizes.bottom = self
+                .settings
+                .problems_dock_height
+                .unwrap_or(crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT);
+        }
+        Some(layout)
+    }
+
+    /// Remembers user list column widths for this project: Git, Problems and Find.
     fn save_panel_columns(&mut self, ui: &mut Ui<Msg>) {
         let Some(key) = self.current_project_key.clone() else {
             return;
         };
-        let list = self.git.widgets.list;
-        let widths: Vec<i32> = ui[list]
-            .columns()
-            .iter()
-            .map(|column| column.get_width())
-            .collect();
-        if widths.is_empty() {
-            return;
-        }
         let mut columns = self
             .settings
             .project_columns
             .get(&key)
             .cloned()
             .unwrap_or_default();
-        if columns.get("git") == Some(&widths) {
-            return;
+        let mut changed = false;
+        for (panel, list) in [
+            ("git", self.git.widgets.list),
+            ("problems", self.problem_state.list),
+            ("find", self.find.widgets.list),
+        ] {
+            let widths: Vec<i32> = ui[list]
+                .columns()
+                .iter()
+                .map(|column| column.get_width())
+                .collect();
+            if widths.is_empty() || columns.get(panel) == Some(&widths) {
+                continue;
+            }
+            columns.insert(panel.to_owned(), widths);
+            changed = true;
         }
-        columns.insert("git".to_owned(), widths);
-        self.settings.set_columns(&key, columns);
+        if changed {
+            self.settings.set_columns(&key, columns);
+        }
+    }
+
+    /// Saves the current project's open documents, active tab and expanded tree
+    /// sections in the in-memory settings (written by the normal settings saves).
+    pub(crate) fn capture_workspace(&mut self, ui: &mut Ui<Msg>) {
+        let Some(key) = self.current_project_key.clone() else {
+            return;
+        };
+        let documents: Vec<String> = self
+            .documents
+            .iter()
+            .filter(|document| document.open)
+            .map(|document| encode_document_key(&document.key))
+            .collect();
+        let active_id = ui[self.dock].active_document_id().map(str::to_owned);
+        let active = active_id
+            .and_then(|id| {
+                self.documents
+                    .iter()
+                    .find(|document| document.open && document.key.panel_id() == id)
+            })
+            .map(|document| encode_document_key(&document.key));
+        let workspace = ProjectWorkspace {
+            documents,
+            active,
+            tree_expanded: self.tree.expanded_sections(),
+        };
+        self.settings.set_workspace(&key, workspace);
+    }
+
+    fn restore_workspace_documents(&mut self, ui: &mut Ui<Msg>, workspace: &ProjectWorkspace) {
+        let project = self.open.as_ref().map(|open| open.project.clone());
+        let mut activate = None;
+        for encoded in &workspace.documents {
+            let Some(key) = decode_document_key(encoded) else {
+                continue;
+            };
+            let available = project
+                .as_ref()
+                .is_some_and(|project| document_key_available(project, &key));
+            if !available {
+                continue;
+            }
+            self.open_document(key.clone(), ui);
+            if workspace.active.as_deref() == Some(encoded.as_str()) {
+                activate = Some(key.clone());
+            }
+        }
+        if let Some(key) = activate {
+            self.activate_document(ui, &key);
+        }
     }
 
     /// The live dock layout plus saved entries for lazily created panels (the
     /// map editor's docks) that are not currently registered on the host.
     fn current_layout_with_deferred(&self, ui: &Ui<Msg>) -> Option<DockLayout> {
         let mut layout = ui.dock_layout(self.dock)?;
+        layout
+            .panels
+            .retain(|panel| panel.id != welcome::EMPTY_WORKSPACE_ID);
         const DEFERRED: [&str; 3] = [
             crate::map_edit::palette::PALETTE_PANEL_ID,
             crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
@@ -4958,10 +5217,10 @@ impl App {
     }
 
     fn exit(&mut self, ui: &mut Ui<Msg>) {
+        self.capture_workspace(ui);
         if !self.problem_state.collapsed
-            && let Some(layout) = self.current_layout_with_deferred(ui)
+            && let Some(layout) = self.saved_layout_normalized(ui)
         {
-            self.settings.problems_dock_height = Some(layout.sizes.bottom);
             let key = self.current_project_key.clone();
             self.settings
                 .set_layout(key.as_deref(), Some(layout.save()));
@@ -4987,7 +5246,7 @@ impl App {
         menus::update_recent_menu(ui, self.form, &self.settings.recent_projects);
     }
 
-    pub(crate) fn refresh_window_menu(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_window_menu(&mut self, ui: &mut Ui<Msg>) {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let documents: Vec<(DocKey, String)> = self
             .documents
@@ -4996,10 +5255,14 @@ impl App {
             .map(|document| (document.key.clone(), document_title(project, &document.key)))
             .collect();
         menus::update_window_menu(ui, self.form, &documents);
+        let count = documents.len();
+        menus::set_document_commands(ui, self.form, count);
+        self.sync_empty_workspace(ui);
     }
 
     pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
         let has_project = self.open.is_some();
+        menus::set_new_project_shortcut(ui, self.form, !has_project);
         menus::set_project_commands(ui, self.form, has_project);
         menus::set_git_commands(ui, self.form, has_project, self.git.repo_root.is_some());
         let targets: Vec<String> = self

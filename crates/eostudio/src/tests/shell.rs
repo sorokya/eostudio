@@ -62,10 +62,12 @@ fn opens_imported_project_lists_problems_and_opens_document() {
         .map(|column| column.caption().to_owned())
         .collect();
     assert_eq!(columns, ["Severity", "Code", "Location", "Message"]);
+    let grouped_total: usize = h.app().problem_state.view.iter().map(|row| row.count).sum();
     assert_eq!(
-        list_len, expected_len,
-        "Problems lists one row per validate() finding"
+        grouped_total, expected_len,
+        "Problems groups duplicate findings without losing any"
     );
+    assert!(list_len <= expected_len, "grouping collapses repeated rows");
 
     let status = h.app().status;
     let expected_status = format!("Loaded project in {load_ms} ms");
@@ -111,7 +113,11 @@ fn opens_imported_project_lists_problems_and_opens_document() {
         h.app().documents.is_empty(),
         "closed documents are removed, not hidden"
     );
-    assert!(h.ui()[dock].document_order().is_empty());
+    assert_eq!(
+        h.ui()[dock].document_order(),
+        vec![crate::shell::welcome::EMPTY_WORKSPACE_ID],
+        "the calm empty-workspace placeholder replaces the closed tabs"
+    );
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     assert_eq!(h.app().documents.len(), 1);
     assert!(h.app().documents[0].open);
@@ -533,7 +539,9 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         assert_eq!(app.problems_list, app.problem_state.list);
     }
     let list = h.app().problems_list;
-    assert_eq!(h.ui()[list].len(), expected.len());
+    let grouped_total: usize = h.app().problem_state.view.iter().map(|row| row.count).sum();
+    assert_eq!(grouped_total, expected.len());
+    assert!(h.ui()[list].len() <= expected.len());
     let columns: Vec<String> = h.ui()[list]
         .columns()
         .iter()
@@ -587,7 +595,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .iter()
         .position(|entry| matches!(entry.problem.location, Location::Map { .. }))
         .expect("a map problem in the imported test project");
-    let map_message = h.app().problem_state.view[map_row].problem.message.clone();
+    let map_message = h.app().problem_state.view[map_row].message.clone();
     let map_location = h.app().problem_state.view[map_row].problem.location.clone();
     h.send(Msg::Problems(ProblemsMsg::Activate(map_row)));
     let Location::Map {
@@ -1026,7 +1034,10 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
         !h.app().documents.iter().any(|document| document.key == doc),
         "No closes the document"
     );
-    assert!(h.ui()[dock].document_order().is_empty());
+    assert!(
+        !h.ui()[dock].document_order().contains(&doc_id.as_str()),
+        "No closes the document tab"
+    );
     assert_eq!(
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &name_path).unwrap(),
         Value::Str(old_name.clone()),
@@ -1054,7 +1065,10 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
         !h.app().documents.iter().any(|document| document.key == doc),
         "Yes closes the document"
     );
-    assert!(h.ui()[dock].document_order().is_empty());
+    assert!(
+        !h.ui()[dock].document_order().contains(&doc_id.as_str()),
+        "Yes closes the document tab"
+    );
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
         .expect("read saved NPC file");
@@ -1814,4 +1828,745 @@ fn m11_final_problems_selection_highlight_when_unfocused_and_focused() {
         focused_highlight > after_highlight + 1000,
         "focused Problems selection paints the active highlight: {after_highlight} -> {focused_highlight}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// UX shell review: start page, empty workspace, editor/Problems layout at
+// 1024x768 and 1920x1080.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_shell_review_layouts_and_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_shell_review_layouts_and_screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_shell_review_layouts_and_screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-shell-review");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let item_key = first_record_with_name(&project).1;
+    let missing = temp.path.join("missing_project");
+    fs::write(
+        config.join("settings.toml"),
+        format!(
+            "recent_projects = [\"{}\", \"{}\"]\n",
+            project_dir.to_string_lossy(),
+            missing.to_string_lossy()
+        ),
+    )
+    .expect("seed recent projects");
+
+    // Welcome start page at the review sizes.
+    for (width, height) in [(1024, 768), (1366, 768), (1920, 1080)] {
+        let hooks = TestHooks::set(Some(config.clone()), None);
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-shell-welcome-{width}.png"));
+        assert!(h.app().welcome_panel.is_some());
+        drop(h);
+        drop(hooks);
+    }
+
+    // Project open with no documents: calm placeholder and default dock sizes.
+    for (width, height) in [(1024, 768), (1366, 768), (1920, 1080)] {
+        let size_config = temp.path.join(format!("config-{width}"));
+        fs::create_dir_all(&size_config).expect("create size config dir");
+        fs::write(
+            size_config.join("settings.toml"),
+            format!(
+                "recent_projects = [\"{}\"]\n",
+                project_dir.to_string_lossy()
+            ),
+        )
+        .expect("seed size recent projects");
+        let hooks = TestHooks::set(Some(size_config), Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().open.is_none() {
+            assert!(Instant::now() < deadline, "project load timed out");
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-shell-empty-{width}.png"));
+        assert!(h.app().empty_panel.is_some(), "empty workspace placeholder");
+        if width == 1024 {
+            h.send(Msg::Help(HelpMsg::About));
+            let _ = h.render();
+            let _ = h.render();
+            save_app_screenshot(&mut h, "ux-shell-about-1024.png");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+            assert!(
+                h.find::<Button<Msg>>("OK").is_none(),
+                "About closes with Esc"
+            );
+            h.send(Msg::Help(HelpMsg::Help));
+            let _ = h.render();
+            let _ = h.render();
+            save_app_screenshot(&mut h, "ux-shell-help-1024.png");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+            assert!(
+                h.find::<Button<Msg>>("Close").is_none(),
+                "Help closes with Esc"
+            );
+        }
+        let dock = h.app().dock;
+        let layout = h.ui().dock_layout(dock).expect("dock layout");
+        let dock_rect = h.widget_rect(dock).expect("dock rect");
+        let problems_list = h.app().problems_list;
+        let problems_rect = h.widget_rect(problems_list).expect("problems rect");
+        eprintln!(
+            "ux-shell {width}x{height}: dock={dock_rect:?} bottom={} problems_list={problems_rect:?}",
+            layout.sizes.bottom
+        );
+
+        // Open a record editor: the document area gets the bulk of the height.
+        let doc = m47_v1_open_record(&mut h, "items", &item_key);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-shell-editor-{width}.png"));
+        let editor_root = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .map(|editor| editor.root)
+            .expect("item editor");
+        let editor_rect = h.widget_rect(editor_root).expect("editor visible");
+        eprintln!("ux-shell {width}x{height}: editor={editor_rect:?}");
+        assert!(
+            editor_rect.height > 320,
+            "editor has room at {width}x{height}: {editor_rect:?}"
+        );
+
+        // Problems panel with grouped duplicates and plain messages.
+        let problems_panel = h.app().problems_panel;
+        h.ui().activate_panel(problems_panel);
+        let _ = h.render();
+        let list = h.app().problems_list;
+        let count = h.ui()[list].len();
+        h.ui()[list].select(Some(0));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-shell-problems-{width}.png"));
+        let view = h.app().problem_state.view.clone();
+        let raw = h.app().problem_state.all.len();
+        assert!(
+            count <= raw,
+            "Problems groups duplicate findings: {count} rows of {raw}"
+        );
+        assert!(
+            view.iter().any(|row| row.count > 1),
+            "the sample project has a grouped duplicate row"
+        );
+        if width == 1024 {
+            // Find results use plain text in the Match column and restore the
+            // Problems height when the bottom dock returns to Problems.
+            let bottom_before = h.ui().dock_layout(dock).expect("layout").sizes.bottom;
+            h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+            let _ = h.render();
+            h.run_timers();
+            h.type_text("wraith");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while h.app().find.is_searching()
+                || !h.app().find.finished
+                || h.app().find.results.is_empty()
+            {
+                assert!(Instant::now() < deadline, "find search timed out");
+                h.run_timers();
+            }
+            let _ = h.render();
+            let find_list = h.app().find.widgets.list;
+            let rows = h.ui()[find_list].len();
+            assert!(rows > 0, "wraith results appear");
+            for row in 0..rows.min(12) {
+                let item = h.ui()[find_list].item(row);
+                let text = item.text(1);
+                assert!(
+                    !text.contains('[') && !text.contains(']'),
+                    "Find Match column has no brackets: {text:?}"
+                );
+            }
+            save_app_screenshot(&mut h, "ux-shell-find-1024.png");
+            h.send(Msg::Dock(crate::msg::DockMsg::CloseRequested(
+                crate::shell::dock::FIND_ID.to_owned(),
+            )));
+            let problems_panel = h.app().problems_panel;
+            h.ui().activate_panel(problems_panel);
+            let _ = h.render();
+            assert_eq!(
+                h.ui().dock_layout(dock).expect("layout").sizes.bottom,
+                bottom_before,
+                "returning to Problems restores its height instead of keeping Find's taller dock"
+            );
+        }
+        drop(h);
+        drop(hooks);
+    }
+}
+
+#[test]
+fn ux_shell_problems_grouping_plain_messages_and_navigation() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_shell_problems_grouping_plain_messages: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-shell-problems");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    let view = h.app().problem_state.view.clone();
+    let raw = h.app().problem_state.all.clone();
+    assert_eq!(
+        view.iter().map(|row| row.count).sum::<usize>(),
+        raw.len(),
+        "grouping keeps every validation finding"
+    );
+    let list = h.app().problems_list;
+    assert_eq!(h.ui()[list].len(), view.len());
+    for row in view.iter() {
+        assert!(!row.message.is_empty());
+        assert!(
+            !row.message.contains('`'),
+            "no raw backticks in Problems messages: {}",
+            row.message
+        );
+        assert!(
+            !row.message.contains("..="),
+            "ranges read with an en dash, not ..=: {}",
+            row.message
+        );
+        assert!(
+            row.message
+                .chars()
+                .next()
+                .is_some_and(|ch| !ch.is_lowercase()),
+            "messages start with a capital letter or number: {}",
+            row.message
+        );
+        if row.count > 1 {
+            assert!(
+                row.location.contains("places"),
+                "grouped rows show their count: {}",
+                row.location
+            );
+            assert_eq!(row.places.len(), row.count);
+        }
+    }
+    let grouped_index = view
+        .iter()
+        .position(|row| {
+            row.problem.code == "warp-target-off-map"
+                && row.count > 1
+                && matches!(
+                    &row.problem.location,
+                    Location::Map { key, .. } if key.as_str() == "castle_maze"
+                )
+        })
+        .expect("the Castle maze warp duplicates are grouped");
+    let grouped = view[grouped_index].clone();
+    let raw_same: Vec<&Problem> = raw
+        .iter()
+        .filter(|problem| {
+            problem.code == grouped.problem.code
+                && matches!(
+                    &problem.location,
+                    Location::Map { key, .. } if key.as_str() == "castle_maze"
+                )
+        })
+        .collect();
+    assert_eq!(
+        raw_same.len(),
+        grouped.count,
+        "one row replaces all of the repeated findings"
+    );
+    assert!(
+        grouped.count >= 2,
+        "the sample has several repeated warp diagnostics"
+    );
+    assert!(
+        grouped.location.starts_with("Castle maze"),
+        "location uses the map name: {}",
+        grouped.location
+    );
+    assert!(
+        grouped.message.contains("Castle maze"),
+        "message uses the map name, not the raw key: {}",
+        grouped.message
+    );
+    assert!(
+        grouped.message.contains('\u{2013}'),
+        "message formats bounds with an en dash: {}",
+        grouped.message
+    );
+    assert!(
+        !grouped.message.contains("castle_maze"),
+        "raw key is gone: {}",
+        grouped.message
+    );
+
+    // Double-click/Enter activation still opens the map at the first problem tile.
+    let Location::Map {
+        key: map_key,
+        x: Some(x),
+        y: Some(y),
+        ..
+    } = &grouped.problem.location
+    else {
+        panic!("grouped warp problem has a map location");
+    };
+    h.send(Msg::Problems(ProblemsMsg::Activate(grouped_index)));
+    let _ = h.render();
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == DocKey::Map(map_key.clone()))
+        .expect("activating a grouped row opens its map");
+    let map_state = document.map.as_ref().expect("map document state");
+    assert_eq!(
+        map_state.highlight,
+        Some((*x, *y)),
+        "the first grouped place is highlighted on the map"
+    );
+
+    // Copy message copies the natural message shown in the panel.
+    h.send(Msg::Problems(ProblemsMsg::ContextAction {
+        row: grouped_index,
+        action: ProblemAction::CopyMessage,
+    }));
+    assert_eq!(h.clipboard(), grouped.message);
+}
+
+#[test]
+fn ux_shell_welcome_actions_missing_recent_remove_and_placeholder() {
+    let temp = TempDir::new("ux-shell-welcome");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("harbor_project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let mut project =
+        Project::from_preset("0.3.x", "Harbor World", "0.3.x").expect("create preset");
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save project");
+    let missing = temp.path.join("gone_project");
+    fs::write(
+        config.join("settings.toml"),
+        format!(
+            "recent_projects = [\"{}\", \"{}\"]\n",
+            missing.to_string_lossy(),
+            project_dir.to_string_lossy()
+        ),
+    )
+    .expect("seed settings");
+    let _hooks = TestHooks::set(Some(config.clone()), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let form = h.app().form;
+    h.ui().set_form_size(form, 1024, 768);
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_some());
+
+    // The three start actions exist, are enabled and carry icons.
+    let buttons: Vec<Handle<Button<Msg>>> = h.widgets::<Button<Msg>>();
+    let mut visible_buttons: Vec<String> = Vec::new();
+    for button in &buttons {
+        if h.ui()[*button].is_enabled() {
+            visible_buttons.push(h.ui()[*button].caption().replace('&', ""));
+        }
+    }
+    for expected in [
+        "New Project\u{2026}",
+        "Open Project\u{2026}",
+        "Import\u{2026}",
+    ] {
+        assert!(
+            visible_buttons.iter().any(|caption| caption == expected),
+            "start page has {expected}: {visible_buttons:?}"
+        );
+    }
+    for button in &buttons {
+        let caption = h.ui()[*button].caption().replace('&', "");
+        if matches!(
+            caption.as_str(),
+            "New Project\u{2026}" | "Open Project\u{2026}" | "Import\u{2026}"
+        ) {
+            let hint = h.ui()[*button].hint_text().to_owned();
+            assert!(
+                hint.contains("project") || hint.contains("Import") || hint.contains("server"),
+                "start action has a plain tooltip: {hint:?}"
+            );
+        }
+    }
+
+    // Recent list shows the project name and path, and greys the missing entry.
+    let links: Vec<Handle<bevel::LinkLabel<Msg>>> = h.widgets::<bevel::LinkLabel<Msg>>();
+    let project_link = links
+        .iter()
+        .copied()
+        .find(|link| h.ui()[*link].caption().contains("Harbor World"))
+        .expect("recent link shows the project name");
+    assert!(h.ui()[project_link].is_enabled());
+    assert!(h.ui()[project_link].caption().contains("harbor_project"));
+    let missing_link = links
+        .iter()
+        .copied()
+        .find(|link| h.ui()[*link].caption().contains("gone_project"))
+        .expect("missing recent is listed");
+    assert!(!h.ui()[missing_link].is_enabled());
+    assert!(h.ui()[missing_link].caption().contains("(missing)"));
+    let remove_link = links
+        .iter()
+        .copied()
+        .find(|link| h.ui()[*link].caption() == "Remove")
+        .expect("missing recent has a Remove link");
+    h.click_widget(remove_link);
+    let _ = h.render();
+    let loaded = Settings::load();
+    assert!(
+        !loaded
+            .recent_projects
+            .iter()
+            .any(|entry| entry.contains("gone_project")),
+        "Remove drops the missing recent project"
+    );
+    let links_after: Vec<String> = h
+        .widgets::<bevel::LinkLabel<Msg>>()
+        .iter()
+        .map(|link| h.ui()[*link].caption().to_owned())
+        .collect();
+    assert!(
+        !links_after
+            .iter()
+            .any(|caption| caption.contains("gone_project")),
+        "the refreshed start page no longer lists it: {links_after:?}"
+    );
+
+    // Opening the real recent project shows the calm empty-workspace placeholder.
+    let recent_link = h
+        .widgets::<bevel::LinkLabel<Msg>>()
+        .into_iter()
+        .find(|link| h.ui()[*link].caption().contains("Harbor World"))
+        .expect("project recent link");
+    h.click_widget(recent_link);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project did not open");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+    assert!(h.app().welcome_panel.is_none());
+    assert!(
+        h.app().empty_panel.is_some(),
+        "placeholder shows with no documents"
+    );
+}
+
+#[test]
+fn ux_shell_about_help_shortcuts_and_dirty_caption() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_shell_about_help_shortcuts: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-shell-menus");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+
+    // About has the app icon, version, description, licence and credits.
+    h.send(Msg::Help(HelpMsg::About));
+    let _ = h.render();
+    let _ = h.render();
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|text| text == &format!("EO Studio {}", env!("CARGO_PKG_VERSION")))
+    );
+    assert!(labels.iter().any(|text| text.starts_with("Version ")));
+    assert!(labels.iter().any(|text| text.contains("Licence: MIT")));
+    assert!(labels.iter().any(|text| text.contains("bevel UI toolkit")));
+    assert!(labels.iter().any(|text| text.contains("Endless Online")));
+    assert!(h.find::<Button<Msg>>("OK").is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.find::<Button<Msg>>("OK").is_none(), "Esc closes About");
+
+    // F1 opens the Help summary; Esc closes it.
+    h.press_key(InputKey::F(1), Modifiers::NONE);
+    let _ = h.render();
+    let labels: Vec<String> = h
+        .widgets::<Label>()
+        .iter()
+        .map(|label| h.ui()[*label].caption().to_owned())
+        .collect();
+    assert!(labels.iter().any(|text| text == "Keyboard shortcuts"));
+    assert!(labels.iter().any(|text| text.contains("Ctrl+Tab")));
+    assert!(h.find::<Button<Msg>>("Close").is_some());
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.find::<Button<Msg>>("Close").is_none(), "Esc closes Help");
+
+    // Ctrl+Shift+S saves the project (File > Save All).
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let item_key = project
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let doc = m47_v1_open_record(&mut h, "items", &item_key);
+    let _ = h.render();
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Gold UX".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let form = h.app().form;
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        caption.ends_with(" *"),
+        "window title marks unsaved changes: {caption}"
+    );
+    // Closing the project with unsaved edits asks first; Cancel keeps everything.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    let _ = h.render();
+    assert!(
+        h.find::<Button<Msg>>("Yes").is_some(),
+        "closing a dirty project asks whether to save"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().open.is_some(), "Cancel keeps the project open");
+    assert!(h.app().documents.iter().any(|open| open.key == doc));
+    h.press_key(InputKey::Char('s'), Modifiers::CTRL);
+    let _ = h.render();
+    let caption = h.ui().form_caption(form).expect("caption").to_owned();
+    assert!(
+        !caption.ends_with(" *"),
+        "saving clears the window title dirty marker: {caption}"
+    );
+    // Ctrl+Shift+S saves the whole project too.
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Gold UX 2".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    assert!(
+        h.ui().form_caption(form).expect("caption").ends_with(" *"),
+        "second edit dirties the title again"
+    );
+    h.press_key(
+        InputKey::Char('s'),
+        Modifiers {
+            shift: true,
+            ..Modifiers::CTRL
+        },
+    );
+    let _ = h.render();
+    assert!(
+        !h.ui().form_caption(form).expect("caption").ends_with(" *"),
+        "Ctrl+Shift+S saves all"
+    );
+    assert!(
+        project
+            .tables
+            .get("items")
+            .and_then(|items| items.get(&item_key))
+            .is_some(),
+        "project handle remains valid"
+    );
+
+    // Ctrl+W closes the active document and brings the placeholder back.
+    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        h.app().documents.is_empty(),
+        "Ctrl+W closes the active document"
+    );
+    assert!(h.app().empty_panel.is_some());
+
+    // Ctrl+N, Ctrl+O and Ctrl+W in the File menu: with no project the first two
+    // open their dialogs; Close Document is disabled when nothing is open.
+    h.press_key(InputKey::Char('f'), Modifiers::ALT);
+    let file_items = h.menu_items();
+    assert!(
+        file_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").starts_with("New Project"))
+    );
+    assert!(
+        file_items
+            .iter()
+            .any(|(caption, _)| caption.replace('&', "").starts_with("Open Project"))
+    );
+    assert!(
+        file_items
+            .iter()
+            .any(|(caption, enabled)| caption.replace('&', "") == "Close Document" && !*enabled),
+        "Close Document is disabled without an open document: {file_items:?}"
+    );
+    m47_v1_close_menus(&mut h);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.press_key(InputKey::Char('w'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(h.app().documents.is_empty());
+
+    // With no project open, Ctrl+O and Ctrl+N open their dialogs.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.app().open.is_none());
+    h.press_key(InputKey::Char('o'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(h.app().open_dialog, "Ctrl+O opens Open Project");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(!h.app().open_dialog);
+    h.press_key(InputKey::Char('n'), Modifiers::CTRL);
+    let _ = h.render();
+    assert!(
+        h.app().new_project_dialog.is_some(),
+        "Ctrl+N opens New Project when no project is open"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+}
+
+#[test]
+fn ux_shell_header_strips_use_plain_language() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_shell_header_strips: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_shell_header_strips: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-shell-headers");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    let _ = h.render();
+
+    // Client strings: plain details, no "encoding plain · trailing newline".
+    let strings_key = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(strings_key.clone())));
+    let _ = h.render();
+    let info = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_key)
+        .and_then(|document| document.strings.as_ref())
+        .map(|doc| doc.info)
+        .expect("strings document");
+    let detail = h.ui()[info].caption().to_owned();
+    assert!(
+        detail.contains("Plain text"),
+        "plain encoding detail: {detail}"
+    );
+    assert!(
+        !detail.contains("encoding") && !detail.contains("trailing newline"),
+        "internal jargon is gone: {detail}"
+    );
+    save_app_screenshot(&mut h, "ux-shell-strings-1024.png");
+
+    // Help page: bold title plus a plain subtitle.
+    let help_file = project
+        .client_files
+        .keys()
+        .find(|file| file.starts_with("help/") && file.ends_with(".txt") && !file.contains("_meta"))
+        .cloned()
+        .expect("a help page");
+    let help_key = DocKey::Text(help_file);
+    h.send(Msg::Document(DocumentMsg::Open(help_key.clone())));
+    let _ = h.render();
+    let (help_title, help_info) = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == help_key)
+        .and_then(|document| document.help.as_ref())
+        .map(|help| (help.title_label, help.info))
+        .expect("help document");
+    assert!(!h.ui()[help_title].caption().is_empty());
+    let detail = h.ui()[help_info].caption().to_owned();
+    assert!(
+        detail.contains("preview matches the game window"),
+        "help header explains the editor in plain words: {detail}"
+    );
+    assert!(
+        !detail.contains("EHF source and 0.3.29K"),
+        "help header drops internal jargon: {detail}"
+    );
+    save_app_screenshot(&mut h, "ux-shell-help-page-1024.png");
+
+    // Quest editor: bold title and plain format detail.
+    if let Some(key) = project.quests.keys().next().cloned() {
+        let doc_key = DocKey::Quest(key);
+        h.send(Msg::Document(DocumentMsg::Open(doc_key.clone())));
+        let _ = h.render();
+        let (quest_title, quest_dialect) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc_key)
+            .and_then(|document| document.quest.as_ref())
+            .map(|quest| (quest.title_label, quest.dialect_label))
+            .expect("quest document");
+        assert!(!h.ui()[quest_title].caption().is_empty());
+        let detail = h.ui()[quest_dialect].caption().to_owned();
+        assert!(
+            detail.contains("quest format"),
+            "quest header spells out the format: {detail}"
+        );
+        save_app_screenshot(&mut h, "ux-shell-quest-1024.png");
+    }
 }

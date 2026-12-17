@@ -733,20 +733,19 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
 
     let alpha_doc = open_quest(&mut h, &alpha);
     {
-        let (label, title, notes, translate) = {
+        let (label, heading, title, notes, translate) = {
             let quest = quest_doc_state(&h, &alpha_doc);
             assert_eq!(quest.current, alpha_source);
             (
                 quest.dialect_label,
+                quest.title_label,
                 quest.title_edit,
                 quest.notes_edit,
                 quest.translate_button,
             )
         };
-        assert_eq!(
-            h.ui()[label].caption(),
-            "Alpha Title (m8_d_alpha) \u{00b7} Original (.oqf)"
-        );
+        assert_eq!(h.ui()[label].caption(), "Original quest format (.oqf)");
+        assert_eq!(h.ui()[heading].caption(), "Alpha Title (m8_d_alpha)");
         assert_eq!(h.ui()[title].text(), "Alpha Title");
         assert_eq!(h.ui()[notes].text(), "Original notes");
         assert_eq!(h.ui()[translate].caption(), "Translate to EO+\u{2026}");
@@ -1511,8 +1510,10 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
     let dialect_label = quest_doc_state(&h, &doc).dialect_label;
     assert_eq!(
         h.ui()[dialect_label].caption(),
-        "Final Tour (m11_display) · Original (.oqf)"
+        "Original quest format (.oqf)"
     );
+    let title_label = quest_doc_state(&h, &doc).title_label;
+    assert_eq!(h.ui()[title_label].caption(), "Final Tour (m11_display)");
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0).map(str::to_owned),
@@ -1554,8 +1555,10 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
     let dialect_label = quest_doc_state(&h, &doc_meta).dialect_label;
     assert_eq!(
         h.ui()[dialect_label].caption(),
-        "Meta Title (m11_meta) · Original (.oqf)"
+        "Original quest format (.oqf)"
     );
+    let title_label = quest_doc_state(&h, &doc_meta).title_label;
+    assert_eq!(h.ui()[title_label].caption(), "Meta Title (m11_meta)");
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0).map(str::to_owned),

@@ -515,6 +515,7 @@ pub struct HelpDoc {
     #[allow(dead_code)] // kept for scrolling the preview in tests/scripted use
     pub scroll: Handle<ScrollBox>,
     pub info: Handle<Label>,
+    pub title_label: Handle<Label>,
     pub preview: Vec<PreviewLine>,
     /// Text of the link that opened this page, shown on `<title>` lines.
     pub title_text: Option<String>,
@@ -599,16 +600,19 @@ pub fn build_help_document(
     };
     let stem = help_stem(file).unwrap_or(file).to_owned();
     let source_text = load_help_source(project, file).unwrap_or_default();
-    let info = ui.add(
+    let display_title = title_text
+        .clone()
+        .unwrap_or_else(|| format!("{} ({})", stem, file));
+    let header = crate::shell::doc_header::build_default(
+        ui,
         root,
-        Label::new(format!(
-            "{file} \u{00b7} EHF source and 0.3.29K help window preview \u{00b7} links open the target page"
-        ))
-        .auto_size(false)
-        .show_accel_char(false)
-        .align(Align::Top)
-        .bounds(0, 0, 0, 22),
+        display_title,
+        format!(
+            "{file} \u{00b7} Edit the page source on the left; the preview matches the game window."
+        ),
     );
+    let info = header.detail;
+    let title_label = header.title;
     let body = ui.add(
         root,
         Panel::new()
@@ -618,7 +622,7 @@ pub fn build_help_document(
     );
     let source_group = ui.add(
         body,
-        GroupBox::new("EHF source")
+        GroupBox::new("Help page source")
             .align(Align::Left)
             .bounds(0, 0, 360, 0),
     );
@@ -644,7 +648,7 @@ pub fn build_help_document(
     ui.add(body, Splitter::new().align(Align::Left).min_size(160));
     let preview_group = ui.add(
         body,
-        GroupBox::new("Preview (0.3.29K help window)")
+        GroupBox::new("Preview (game help window)")
             .align(Align::Client)
             .bounds(0, 0, 0, 0),
     );
@@ -678,6 +682,7 @@ pub fn build_help_document(
         canvas,
         scroll,
         info,
+        title_label,
         preview: Vec::new(),
         title_text,
         icon: load_help_icon(source),
@@ -748,8 +753,12 @@ pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
         .title_text
         .clone()
         .unwrap_or_else(|| format!("{} ({})", doc.stem, doc.file));
+    if ui[doc.title_label].caption() != display {
+        ui[doc.title_label].set_caption(display);
+    }
     ui[doc.info].set_caption(format!(
-        "{display} \u{00b7} EHF source and 0.3.29K help window preview \u{00b7} links open the target page"
+        "{} \u{00b7} Edit the page source on the left; the preview matches the game window.",
+        doc.file
     ));
 }
 

@@ -14,6 +14,7 @@ use bevel::{
 use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
+use eostudio_core::schema::Role;
 use eostudio_core::validate::{self, Location, Problem, Severity};
 
 use crate::app::App;
@@ -38,14 +39,24 @@ pub struct ProblemsWidgets {
     pub collapse_button: Handle<Button<Msg>>,
 }
 
-/// One displayed problem row with its formatted location.
+/// One displayed problem row (grouped duplicates share one row) with its formatted
+/// location and plain-language message.
 #[derive(Debug, Clone)]
 pub struct ProblemRow {
+    /// The first problem in the group, used for navigation to the record/map/tile.
     pub problem: Problem,
     /// Short display name plus position, shown in the Location column.
     pub location: String,
     /// Full raw location (table path, field path, coordinates), shown in the row tooltip.
     pub detail: String,
+    /// Plain-language message shown in the Message column and copied by the menu.
+    pub message: String,
+    /// How many validation findings this row represents (always at least 1).
+    pub count: usize,
+    /// Display location of each grouped finding (maps show `(x,y)`), for the tooltip.
+    pub places: Vec<String>,
+    /// Every grouped finding in this row, in display order, for place navigation.
+    pub members: Vec<Problem>,
 }
 
 impl ProblemRow {
@@ -54,7 +65,17 @@ impl ProblemRow {
         if self.detail != self.location && !self.detail.is_empty() {
             text.push_str(&format!("\nPath: {}", self.detail));
         }
-        text.push_str(&format!("\nMessage: {}", self.problem.message));
+        text.push_str(&format!("\nMessage: {}", self.message));
+        if self.count > 1 {
+            text.push_str(&format!("\n{} places:", self.count));
+            let mut shown = self.places.iter().take(24);
+            for place in &mut shown {
+                text.push_str(&format!("\n  {place}"));
+            }
+            if self.places.len() > 24 {
+                text.push_str(&format!("\n  ... and {} more", self.places.len() - 24));
+            }
+        }
         text
     }
 }
@@ -74,6 +95,9 @@ pub struct ProblemsState {
     collapsed_output_open: bool,
     /// Last laid-out body width in logical pixels, updated by the resize probe.
     pub panel_width: i32,
+    /// Whether the columns use user-resized widths from the project settings
+    /// rather than the panel-width-derived defaults.
+    pub custom_widths: bool,
     /// Every current problem before severity filtering or column sorting.
     pub all: Vec<Problem>,
     /// The filtered, sorted rows currently shown in the virtual list.
@@ -105,6 +129,7 @@ impl ProblemsState {
             collapsed: false,
             collapsed_output_open: false,
             panel_width: 0,
+            custom_widths: false,
             all: Vec::new(),
             view: Arc::new(Vec::new()),
             show_error: true,
@@ -190,7 +215,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 26),
+            .bounds(0, 0, 0, 24),
     );
     let collapsed_row = ui.add(
         body,
@@ -212,7 +237,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .image(severity_image(Severity::Error))
             .toggle(true)
             .checked(true)
-            .bounds(4, 1, 140, 23)
+            .bounds(4, 1, 140, 21)
             .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Error, on))),
     );
     let warning_button = ui.add(
@@ -221,7 +246,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .image(severity_image(Severity::Warning))
             .toggle(true)
             .checked(true)
-            .bounds(148, 1, 140, 23)
+            .bounds(148, 1, 140, 21)
             .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Warning, on))),
     );
     let info_button = ui.add(
@@ -230,13 +255,13 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .image(severity_image(Severity::Info))
             .toggle(true)
             .checked(true)
-            .bounds(292, 1, 120, 23)
+            .bounds(292, 1, 120, 21)
             .on_toggle(|on| Msg::Problems(ProblemsMsg::SetSeverity(Severity::Info, on))),
     );
     let collapse_button = ui.add(
         row,
         Button::new("Collapse")
-            .bounds(416, 1, 84, 23)
+            .bounds(416, 1, 84, 21)
             .on_click(Msg::Problems(ProblemsMsg::ToggleCollapsed)),
     );
     // A transparent resize probe under the report list reports body width changes so the
@@ -288,7 +313,7 @@ fn problem_column_widths(total: i32) -> [i32; 4] {
     } else {
         158
     };
-    let location = ((available * 27) / 100).clamp(130, 240);
+    let location = ((available * 22) / 100).clamp(130, 220);
     let message = (available - severity - code - location).max(140);
     [severity, code, location, message]
 }
@@ -317,6 +342,204 @@ fn location_text(project: Option<&Project>, problem: &Problem) -> String {
         }
         Location::File { path } => path.clone(),
     }
+}
+
+/// A readable table label for messages that mention a table by its internal name.
+fn table_display(table: &str) -> String {
+    match table {
+        "items" => "Items".to_owned(),
+        "npcs" => "NPCs".to_owned(),
+        "spells" => "Spells".to_owned(),
+        "classes" => "Classes".to_owned(),
+        "shops" => "Shops".to_owned(),
+        "inns" => "Inns".to_owned(),
+        "skill_masters" => "Skill Masters".to_owned(),
+        "drops" => "Drops".to_owned(),
+        "talk" => "Talk".to_owned(),
+        "maps" => "Maps".to_owned(),
+        "quests" => "Quests".to_owned(),
+        "client_strings" | "strings" => "Client Strings".to_owned(),
+        "help" | "help_pages" => "Help Pages".to_owned(),
+        other => other.replace('_', " "),
+    }
+}
+
+/// Resolves a backticked identifier in a validation message to a user-facing name:
+/// map keys become map names, table names get their display titles, and keys that
+/// match a project record get that record's name.
+fn resolve_message_token(project: Option<&Project>, token: &str) -> String {
+    let Some(project) = project else {
+        return token.replace('_', " ");
+    };
+    if let Ok(key) = Key::new(token) {
+        if project.map_documents.contains_key(&key) {
+            let name = crate::tooltips::display_name(project, "maps", &key);
+            if !name.trim().is_empty() {
+                return name;
+            }
+        }
+        // A record key used in a phrase such as "record `foo` does not exist".
+        let mut found: Option<String> = None;
+        for (table, records) in &project.tables {
+            if records.contains_key(&key)
+                && let Some(schema) = project.schema(table)
+                && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
+                && let Some(record) = records.get(&key)
+                && let Some(eostudio_core::record::Value::Str(name)) = record.get(&field.name)
+                && !name.trim().is_empty()
+            {
+                if found.is_some() {
+                    found = None;
+                    break;
+                }
+                found = Some(name.clone());
+            }
+        }
+        if let Some(name) = found {
+            return name;
+        }
+        if project.schema(token).is_some() {
+            return table_display(token);
+        }
+    } else if project.schema(token).is_some() {
+        return table_display(token);
+    }
+    match token {
+        "maps" | "items" | "npcs" | "spells" | "classes" | "shops" | "inns" | "drops" | "talk"
+        | "quests" | "strings" | "help" | "schemas" => table_display(token),
+        _ => token.replace('_', " "),
+    }
+}
+
+/// Formats a validation message for the Problems panel without internal syntax: no
+/// backticked keys, no `a..=b` ranges, and a capitalised first letter.
+fn display_message(project: Option<&Project>, problem: &Problem) -> String {
+    let raw = &problem.message;
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    let mut first = true;
+    while let Some(ch) = chars.next() {
+        if ch == '`' {
+            let mut token = String::new();
+            let mut closed = false;
+            for next in chars.by_ref() {
+                if next == '`' {
+                    closed = true;
+                    break;
+                }
+                token.push(next);
+            }
+            if closed {
+                let resolved = resolve_message_token(project, &token);
+                if first {
+                    let mut resolved_chars = resolved.chars();
+                    if let Some(ch) = resolved_chars.next() {
+                        out.extend(ch.to_uppercase());
+                        out.push_str(resolved_chars.as_str());
+                    }
+                    first = false;
+                } else {
+                    out.push_str(&resolved);
+                }
+                continue;
+            }
+            out.push('`');
+            out.push_str(&token);
+            continue;
+        }
+        if ch == '.' && chars.peek() == Some(&'.') {
+            let mut look = chars.clone();
+            look.next();
+            if look.peek() == Some(&'=') {
+                chars.next();
+                chars.next();
+                out.push('\u{2013}');
+                continue;
+            }
+        }
+        if first {
+            out.extend(ch.to_uppercase());
+            first = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Stable identity of the record a problem belongs to: findings for the same code,
+/// record and message are grouped into one expandable row.
+fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
+    let identity = match &problem.location {
+        Location::Record { table, key, .. } => format!("record:{table}:{key}"),
+        Location::Attached {
+            owner_table,
+            owner_key,
+            ..
+        } => format!("record:{owner_table}:{owner_key}"),
+        Location::Map { key, .. } => format!("map:{key}"),
+        Location::File { path } => {
+            let base = path
+                .rsplit_once(':')
+                .filter(|(_, line)| line.chars().all(|ch| ch.is_ascii_digit()))
+                .map_or(path.as_str(), |(file, _)| file);
+            format!("file:{base}")
+        }
+    };
+    let message = display_message(project, problem);
+    format!("{}|{}|{message}", problem.code, identity)
+}
+
+/// Display location of one grouped member (short coordinates for map lists).
+fn place_text(project: Option<&Project>, problem: &Problem) -> String {
+    match &problem.location {
+        Location::Map {
+            x: Some(x),
+            y: Some(y),
+            ..
+        } => format!("({x},{y})"),
+        _ => location_text(project, problem),
+    }
+}
+
+/// Builds the grouped, formatted rows for `problems` (already filtered by severity).
+fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<ProblemRow> {
+    let mut groups: Vec<(String, Vec<Problem>)> = Vec::new();
+    for problem in problems {
+        let key = problem_group_key(project, problem);
+        if let Some((_, members)) = groups.iter_mut().find(|(existing, _)| *existing == key) {
+            members.push(problem.clone());
+        } else {
+            groups.push((key, vec![problem.clone()]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(_, members)| {
+            let first = members[0].clone();
+            let count = members.len();
+            let message = display_message(project, &first);
+            let places: Vec<String> = members.iter().map(|p| place_text(project, p)).collect();
+            let location = if count == 1 {
+                location_text(project, &first)
+            } else if let Location::Map { key, .. } = &first.location {
+                let name =
+                    record_display_name(project, "maps", key).unwrap_or_else(|| key.to_string());
+                format!("{name} ({count} places)")
+            } else {
+                format!("{} ({count} places)", location_text(project, &first))
+            };
+            ProblemRow {
+                problem: first.clone(),
+                location,
+                detail: first.location.to_string(),
+                message,
+                count,
+                places,
+                members,
+            }
+        })
+        .collect()
 }
 
 fn counts(problems: &[Problem]) -> (usize, usize, usize) {
@@ -477,17 +700,24 @@ impl App {
                 };
                 match action {
                     ProblemAction::GoTo => self.activate_problem(ui, &entry.problem),
+                    ProblemAction::GoToPlace(place) => {
+                        if let Some(problem) = entry.members.get(place) {
+                            self.activate_problem(ui, problem);
+                        }
+                    }
                     ProblemAction::CopyMessage => {
-                        ui.set_clipboard_text(entry.problem.message.clone());
+                        ui.set_clipboard_text(entry.message.clone());
                         status::set_message(ui, self.status, "Copied problem message");
                     }
                 }
             }
             ProblemsMsg::PanelResized(width) => {
                 self.problem_state.panel_width = width;
-                let list = self.problem_state.list;
-                for (index, width) in problem_column_widths(width).into_iter().enumerate() {
-                    ui[list].set_column_width(index, width);
+                if !self.problem_state.custom_widths {
+                    let list = self.problem_state.list;
+                    for (index, width) in problem_column_widths(width).into_iter().enumerate() {
+                        ui[list].set_column_width(index, width);
+                    }
                 }
             }
             ProblemsMsg::ToggleCollapsed => self.toggle_problems_collapsed(ui),
@@ -589,17 +819,14 @@ impl App {
 
     fn refresh_problems_view(&mut self, ui: &mut Ui<Msg>) {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
-        let mut rows: Vec<ProblemRow> = self
+        let filtered: Vec<Problem> = self
             .problem_state
             .all
             .iter()
             .filter(|problem| self.problem_state.severity_enabled(problem.severity))
-            .map(|problem| ProblemRow {
-                problem: problem.clone(),
-                location: location_text(project, problem),
-                detail: problem.location.to_string(),
-            })
+            .cloned()
             .collect();
+        let mut rows = build_problem_rows(project, &filtered);
         sort_rows(
             &mut rows,
             self.problem_state.sort_column,
@@ -612,8 +839,10 @@ impl App {
         } else {
             ui.widget_rect(list).map_or(600, |rect| rect.width)
         };
-        for (index, width) in problem_column_widths(width).into_iter().enumerate() {
-            ui[list].set_column_width(index, width);
+        if !self.problem_state.custom_widths {
+            for (index, width) in problem_column_widths(width).into_iter().enumerate() {
+                ui[list].set_column_width(index, width);
+            }
         }
         let closure_view = view.clone();
         ui[list].set_virtual_rows(view.len(), move |row| {
@@ -624,7 +853,7 @@ impl App {
                 .image(severity_index(entry.problem.severity))
                 .subitem(entry.problem.code)
                 .subitem(entry.location.clone())
-                .subitem(entry.problem.message.clone())
+                .subitem(entry.message.clone())
                 .tooltip(Tooltip::new(entry.tooltip_text()))
         });
         ui[list].set_sort_indicator(Some((
@@ -709,19 +938,31 @@ impl App {
         };
         let client = Point::new(rect.x - origin.x + point.x, rect.y - origin.y + point.y);
         ui[list].select(Some(row));
-        let menu = Menu::new()
-            .item(
-                MenuItem::new("&Go to").on_click(Msg::Problems(ProblemsMsg::ContextAction {
-                    row,
-                    action: ProblemAction::GoTo,
-                })),
-            )
-            .item(MenuItem::new("&Copy message").on_click(Msg::Problems(
-                ProblemsMsg::ContextAction {
-                    row,
-                    action: ProblemAction::CopyMessage,
-                },
-            )));
+        let entry = self.problem_state.view[row].clone();
+        let mut menu = Menu::new().item(MenuItem::new("&Go to").on_click(Msg::Problems(
+            ProblemsMsg::ContextAction {
+                row,
+                action: ProblemAction::GoTo,
+            },
+        )));
+        if entry.count > 1 {
+            let mut places = Menu::new();
+            for (index, place) in entry.places.iter().enumerate() {
+                places = places.item(MenuItem::new(format!("{index}. {place}")).on_click(
+                    Msg::Problems(ProblemsMsg::ContextAction {
+                        row,
+                        action: ProblemAction::GoToPlace(index),
+                    }),
+                ));
+            }
+            menu = menu.submenu(format!("Go to &Place ({})", entry.count), places);
+        }
+        menu = menu.item(MenuItem::new("&Copy message").on_click(Msg::Problems(
+            ProblemsMsg::ContextAction {
+                row,
+                action: ProblemAction::CopyMessage,
+            },
+        )));
         ui.popup_menu(self.form, menu, client);
     }
 

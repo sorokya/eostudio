@@ -184,6 +184,75 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
     }
 }
 
+/// Encodes a document key as a compact tab-separated string for the per-project
+/// workspace state in the user's settings file.
+pub fn encode_document_key(key: &DocKey) -> String {
+    match key {
+        DocKey::Record { table, key } => format!("record\t{table}\t{key}"),
+        DocKey::Map(key) => format!("map\t{key}"),
+        DocKey::Quest(key) => format!("quest\t{key}"),
+        DocKey::Gfx(file) => format!("gfx\t{file}"),
+        DocKey::Text(file) => format!("text\t{file}"),
+        DocKey::Formulas => "formulas".to_owned(),
+        DocKey::Simulator => "simulator".to_owned(),
+        DocKey::Schema(table) => format!("schema\t{table}"),
+        DocKey::GitDiff { path, from, to } => format!(
+            "gitdiff\t{path}\t{}\t{}",
+            from.as_deref().unwrap_or(""),
+            to.as_deref().unwrap_or("")
+        ),
+        DocKey::GitHistory { path } => format!("githistory\t{}", path.as_deref().unwrap_or("")),
+        DocKey::LossReport => "loss-report".to_owned(),
+    }
+}
+
+/// Decodes a string written by [`encode_document_key`]. Unknown or malformed
+/// entries return `None` and are skipped when reopening a workspace.
+pub fn decode_document_key(text: &str) -> Option<DocKey> {
+    let parts: Vec<&str> = text.split('\t').collect();
+    match parts.first().copied()? {
+        "record" if parts.len() == 3 => Some(DocKey::Record {
+            table: parts[1].to_owned(),
+            key: Key::new(parts[2]).ok()?,
+        }),
+        "map" if parts.len() == 2 => Some(DocKey::Map(Key::new(parts[1]).ok()?)),
+        "quest" if parts.len() == 2 => Some(DocKey::Quest(Key::new(parts[1]).ok()?)),
+        "gfx" if parts.len() == 2 => Some(DocKey::Gfx(parts[1].to_owned())),
+        "text" if parts.len() == 2 => Some(DocKey::Text(parts[1].to_owned())),
+        "formulas" if parts.len() == 1 => Some(DocKey::Formulas),
+        "simulator" if parts.len() == 1 => Some(DocKey::Simulator),
+        "schema" if parts.len() == 2 => Some(DocKey::Schema(parts[1].to_owned())),
+        "gitdiff" if parts.len() == 4 => Some(DocKey::GitDiff {
+            path: parts[1].to_owned(),
+            from: (!parts[2].is_empty()).then(|| parts[2].to_owned()),
+            to: (!parts[3].is_empty()).then(|| parts[3].to_owned()),
+        }),
+        "githistory" if parts.len() == 2 => Some(DocKey::GitHistory {
+            path: (!parts[1].is_empty()).then(|| parts[1].to_owned()),
+        }),
+        "loss-report" if parts.len() == 1 => Some(DocKey::LossReport),
+        _ => None,
+    }
+}
+
+/// Whether `key` still refers to something that exists in `project`, so a
+/// restored workspace does not reopen tabs for deleted files or records.
+pub fn document_key_available(project: &Project, key: &DocKey) -> bool {
+    match key {
+        DocKey::Record { table, key } => project
+            .tables
+            .get(table)
+            .is_some_and(|records| records.contains_key(key)),
+        DocKey::Map(key) => project.map_documents.contains_key(key),
+        DocKey::Quest(key) => project.quests.contains_key(key),
+        DocKey::Gfx(file) => project.graphics.files.contains_key(file),
+        DocKey::Text(file) => project.client_files.contains_key(file),
+        DocKey::Formulas | DocKey::Simulator => true,
+        DocKey::Schema(table) => project.schemas.contains_key(table),
+        DocKey::GitDiff { .. } | DocKey::GitHistory { .. } | DocKey::LossReport => false,
+    }
+}
+
 /// The tab title for a client data document key.
 pub fn client_document_title(file: &str) -> String {
     if let Some(rest) = file.strip_prefix("strings/")

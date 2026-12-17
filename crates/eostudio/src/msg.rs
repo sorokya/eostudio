@@ -949,7 +949,13 @@ pub enum MenuMsg {
     NewProject,
     OpenProject,
     OpenRecent(PathBuf),
+    RemoveRecent(PathBuf),
     Save,
+    SaveAll,
+    CloseDocument,
+    ExitPromptResult(ModalResult),
+    NextDocument,
+    PreviousDocument,
     CloseProject,
     Exit,
     Undo,
@@ -1056,6 +1062,7 @@ pub enum ViewMsg {
 #[derive(Debug, Clone, Copy)]
 pub enum HelpMsg {
     About,
+    Help,
     MessageBoxClosed,
 }
 
@@ -1384,6 +1391,7 @@ pub enum ProblemsMsg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProblemAction {
     GoTo,
+    GoToPlace(usize),
     CopyMessage,
 }
 

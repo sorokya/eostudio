@@ -557,6 +557,36 @@ impl ProjectTreeState {
         }
     }
 
+    /// The expanded Project tree section ids, sorted for canonical settings.
+    pub(crate) fn expanded_sections(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.expanded.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    /// Restores the expanded sections after `load` (which clears expansion).
+    pub(crate) fn restore_expanded(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        tree_handle: &mut Handle<TreeView<Msg>>,
+        sections: &[String],
+    ) {
+        let known: HashSet<&str> = self
+            .model
+            .sections
+            .iter()
+            .map(|section| section.id)
+            .collect();
+        self.expanded = sections
+            .iter()
+            .filter(|id| known.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if !self.expanded.is_empty() {
+            self.refresh_tree(ui, tree_handle);
+        }
+    }
+
     /// Replaces the app-side model (for example after a library rename)
     /// without dropping expansion or filter state.
     pub(crate) fn update_model(
