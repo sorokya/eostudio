@@ -222,7 +222,13 @@ pub enum WorkMsg {
 
     // Loss report tab.
     LossSort(usize),
+    /// A loss-report row was selected; show its text in the detail pane.
+    LossSelect(usize),
     LossActivate(usize),
+    /// The loss report document was resized; lay out its header rows.
+    LossResize {
+        width: i32,
+    },
     LossExportJson,
     LossFileDialogAction(FileDialogAction),
     LossFileDialogResult(FileDialogResult),

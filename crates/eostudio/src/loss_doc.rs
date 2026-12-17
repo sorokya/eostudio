@@ -3,8 +3,9 @@
 //! "Export JSON" button.
 
 use bevel::{
-    Align, Anchors, Bevel, Button, Column, FileDialog, FileDialogOptions, FileDialogResult,
-    FileFilter, FileView, Handle, Label, LinkLabel, ListItem, ListView, ListViewStyle, Panel, Ui,
+    Align, Anchors, Bevel, Button, Canvas, Column, FileDialog, FileDialogOptions, FileDialogResult,
+    FileFilter, FileView, Handle, Label, LinkLabel, ListGroup, ListItem, ListView, ListViewStyle,
+    Panel, Ui,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -17,40 +18,117 @@ use crate::documents::{DocKey, Document};
 use crate::msg::Msg;
 use crate::shell::status;
 
-/// One row of the loss list: a bold group heading or an entry.
+/// One row of the loss list. Entries are the only selectable rows; file/table
+/// headings are native list groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LossRowData {
-    Group { label: String, count: usize },
-    Entry { entry: usize },
+    #[allow(dead_code)] // kept for tests/callers that inspect the row model
+    Group {
+        label: String,
+        count: usize,
+    },
+    Entry {
+        entry: usize,
+    },
+}
+
+/// A sortable column of the loss table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LossColumn {
+    Severity,
+    Action,
+    Code,
+    Record,
+    Field,
+    Detail,
+}
+
+impl LossColumn {
+    fn caption(self) -> &'static str {
+        match self {
+            Self::Severity => "Severity",
+            Self::Action => "Action",
+            Self::Code => "Code",
+            Self::Record => "Record",
+            Self::Field => "Field",
+            Self::Detail => "Detail",
+        }
+    }
+
+    fn width(self, with_severity: bool) -> i32 {
+        match self {
+            Self::Severity => 72,
+            Self::Action => {
+                if with_severity {
+                    108
+                } else {
+                    112
+                }
+            }
+            Self::Code => {
+                if with_severity {
+                    132
+                } else {
+                    148
+                }
+            }
+            Self::Record => {
+                if with_severity {
+                    200
+                } else {
+                    222
+                }
+            }
+            Self::Field => {
+                if with_severity {
+                    92
+                } else {
+                    100
+                }
+            }
+            Self::Detail => {
+                if with_severity {
+                    220
+                } else {
+                    258
+                }
+            }
+        }
+    }
+}
+
+/// One header label whose width follows the document width.
+#[derive(Debug, Clone, Copy)]
+pub struct HeaderLabel {
+    pub handle: Handle<Label>,
+    pub x: i32,
+    pub y: i32,
+    pub height: i32,
+    pub right_pad: i32,
 }
 
 /// Widgets and state of the Loss report document.
 #[derive(Debug)]
 pub struct LossDoc {
     pub list: Handle<ListView<Msg>>,
-    #[allow(dead_code)] // kept for tests and future summary updates
     pub summary: Handle<Label>,
-    #[allow(dead_code)] // kept for tests and keyboard shortcuts
     pub export_button: Handle<Button<Msg>>,
-    #[allow(dead_code)] // kept for tests and layout refresh
     pub migration_links: Vec<Handle<LinkLabel<Msg>>>,
+    pub migration_link_ys: Vec<i32>,
+    pub header_labels: Vec<HeaderLabel>,
+    pub detail_label: Handle<Label>,
     pub content: LossContent,
     pub rows: Vec<LossRowData>,
+    /// Native group headings: `(title, entry count)` in display order.
+    pub groups: Vec<(String, usize)>,
+    /// Columns shown, in order. Severity is hidden when every entry has the same severity.
+    pub columns: Vec<LossColumn>,
     /// Display labels for each report issue's Record column.
     pub record_labels: Vec<String>,
     pub sort_column: usize,
     pub sort_ascending: bool,
     pub exported_json: Option<String>,
 }
-
-const LOSS_COLUMNS: [(&str, i32); 6] = [
-    ("Severity", 90),
-    ("Action", 96),
-    ("Code", 130),
-    ("Record", 200),
-    ("Field", 90),
-    ("Detail", 225),
-];
 
 fn group_key(entry: &LossEntry) -> String {
     if !entry.file.trim().is_empty() {
@@ -80,23 +158,51 @@ fn severity_label(severity: LossSeverity) -> &'static str {
     }
 }
 
+fn columns_for(report: &LossReport) -> Vec<LossColumn> {
+    let mixed = report.issues.first().is_some_and(|first| {
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.severity != first.severity)
+    });
+    let mut columns = Vec::new();
+    if mixed {
+        columns.push(LossColumn::Severity);
+    }
+    columns.extend([
+        LossColumn::Action,
+        LossColumn::Code,
+        LossColumn::Record,
+        LossColumn::Field,
+        LossColumn::Detail,
+    ]);
+    columns
+}
+
 fn sort_entries(
     report: &LossReport,
     groups: &mut [(String, Vec<usize>)],
-    column: usize,
+    columns: &[LossColumn],
+    column_index: usize,
     ascending: bool,
 ) {
+    let column = columns
+        .get(column_index)
+        .copied()
+        .unwrap_or(LossColumn::Action);
     for (_, indices) in groups.iter_mut() {
         indices.sort_by(|left, right| {
             let left_entry = &report.issues[*left];
             let right_entry = &report.issues[*right];
             let order = match column {
-                0 => severity_rank(left_entry.severity).cmp(&severity_rank(right_entry.severity)),
-                1 => left_entry.action.as_str().cmp(right_entry.action.as_str()),
-                2 => left_entry.code.cmp(&right_entry.code),
-                3 => left_entry.record.cmp(&right_entry.record),
-                4 => left_entry.field.cmp(&right_entry.field),
-                _ => left_entry.detail.cmp(&right_entry.detail),
+                LossColumn::Severity => {
+                    severity_rank(left_entry.severity).cmp(&severity_rank(right_entry.severity))
+                }
+                LossColumn::Action => left_entry.action.as_str().cmp(right_entry.action.as_str()),
+                LossColumn::Code => left_entry.code.cmp(&right_entry.code),
+                LossColumn::Record => left_entry.record.cmp(&right_entry.record),
+                LossColumn::Field => left_entry.field.cmp(&right_entry.field),
+                LossColumn::Detail => left_entry.detail.cmp(&right_entry.detail),
             };
             let order = order.then_with(|| left.cmp(right));
             if ascending { order } else { order.reverse() }
@@ -118,83 +224,176 @@ impl LossDoc {
         sort_entries(
             &self.content.report,
             &mut groups,
+            &self.columns,
             self.sort_column,
             self.sort_ascending,
         );
         let mut rows = Vec::new();
+        let mut headings = Vec::new();
         for (label, entries) in groups {
-            rows.push(LossRowData::Group {
-                label,
-                count: entries.len(),
-            });
+            headings.push((format!("{label} ({})", entries.len()), entries.len()));
             for entry in entries {
                 rows.push(LossRowData::Entry { entry });
             }
         }
         self.rows = rows;
+        self.groups = headings;
+    }
+
+    fn record_cell(&self, entry: usize, issue: &LossEntry) -> String {
+        let record_label = self
+            .record_labels
+            .get(entry)
+            .cloned()
+            .unwrap_or_else(|| issue.record.clone());
+        match issue.line {
+            Some(line) if !issue.record.is_empty() => format!("{record_label} (line {line})"),
+            Some(line) => format!("line {line}"),
+            None => record_label,
+        }
+    }
+
+    fn cell_text(&self, entry: usize, issue: &LossEntry, column: LossColumn) -> String {
+        match column {
+            LossColumn::Severity => severity_label(issue.severity).to_owned(),
+            LossColumn::Action => issue.action.as_str().to_owned(),
+            LossColumn::Code => issue.code.clone(),
+            LossColumn::Record => self.record_cell(entry, issue),
+            LossColumn::Field => issue.field.clone(),
+            LossColumn::Detail => issue.detail.clone(),
+        }
     }
 
     fn item_for(&self, row: &LossRowData) -> ListItem {
-        match row {
-            LossRowData::Group { label, count } => {
-                let mut item = ListItem::new(format!("{label} ({count})"))
-                    .hint(format!("{label}: {count} loss entries"));
-                for _ in 1..LOSS_COLUMNS.len() {
-                    item = item.subitem(String::new());
-                }
-                item
-            }
-            LossRowData::Entry { entry } => {
-                let Some(issue) = self.content.report.issues.get(*entry) else {
-                    return ListItem::new("");
-                };
-                let record_label = self
-                    .record_labels
-                    .get(*entry)
-                    .cloned()
-                    .unwrap_or_else(|| issue.record.clone());
-                let record = match issue.line {
-                    Some(line) if !issue.record.is_empty() => {
-                        format!("{record_label} (line {line})")
-                    }
-                    Some(line) => format!("line {line}"),
-                    None => record_label,
-                };
-                ListItem::new(severity_label(issue.severity))
-                    .subitem(issue.action.as_str())
-                    .subitem(issue.code.clone())
-                    .subitem(record)
-                    .subitem(issue.field.clone())
-                    .subitem(issue.detail.clone())
-                    .hint(format!(
-                        "{}{}{}\n{}{}",
-                        group_key(issue),
-                        if issue.table.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" [{}]", issue.table)
-                        },
-                        if issue.record.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" / {}", issue.record)
-                        },
-                        issue.detail,
-                        if issue.old.is_empty() && issue.new.is_empty() {
-                            String::new()
-                        } else {
-                            format!("\n{} -> {}", issue.old, issue.new)
-                        }
-                    ))
-            }
+        let LossRowData::Entry { entry } = row else {
+            return ListItem::new("");
+        };
+        let Some(issue) = self.content.report.issues.get(*entry) else {
+            return ListItem::new("");
+        };
+        let cells: Vec<String> = self
+            .columns
+            .iter()
+            .map(|column| self.cell_text(*entry, issue, *column))
+            .collect();
+        let mut item = ListItem::new(cells.first().cloned().unwrap_or_default());
+        for cell in cells.into_iter().skip(1) {
+            item = item.subitem(cell);
         }
+        item.hint(self.detail_text(*entry))
+    }
+
+    /// Full, readable text for one entry, shown in the detail pane and tooltip.
+    pub fn detail_text(&self, entry: usize) -> String {
+        let Some(issue) = self.content.report.issues.get(entry) else {
+            return String::new();
+        };
+        let mut text = String::new();
+        text.push_str(&format!(
+            "File: {}",
+            if issue.file.is_empty() {
+                "(none)"
+            } else {
+                &issue.file
+            }
+        ));
+        if !issue.table.is_empty() {
+            text.push_str(&format!("   Table: {}", issue.table));
+        }
+        if !issue.record.is_empty() {
+            text.push_str(&format!(
+                "   Record: {}",
+                self.record_labels
+                    .get(entry)
+                    .map(String::as_str)
+                    .unwrap_or(&issue.record)
+            ));
+        }
+        text.push('\n');
+        if !issue.field.is_empty() {
+            text.push_str(&format!("Field: {}   ", issue.field));
+        }
+        text.push_str(&format!(
+            "{} ({})   Severity: {}\n",
+            issue.action.as_str(),
+            issue.code,
+            severity_label(issue.severity)
+        ));
+        text.push_str(&issue.detail);
+        if !issue.old.is_empty() || !issue.new.is_empty() {
+            text.push_str(&format!("\nBefore: {}   After: {}", issue.old, issue.new));
+        }
+        text
+    }
+
+    fn refresh_detail(&self, ui: &mut Ui<Msg>, selected: Option<usize>) {
+        let text = match selected.and_then(|row| self.rows.get(row)) {
+            Some(LossRowData::Entry { entry }) => self.detail_text(*entry),
+            _ => "Select an entry to see its full details.".to_owned(),
+        };
+        ui[self.detail_label].set_caption(text);
     }
 
     fn refresh_list(&mut self, ui: &mut Ui<Msg>) {
         self.rebuild_rows();
         let items: Vec<ListItem> = self.rows.iter().map(|row| self.item_for(row)).collect();
         ui[self.list].set_items(items);
+        let groups: Vec<ListGroup> = self
+            .groups
+            .iter()
+            .map(|(title, count)| ListGroup::new(title.clone()).items(*count))
+            .collect();
+        ui[self.list].set_groups(groups);
         ui[self.list].set_sort_indicator(Some((self.sort_column, self.sort_ascending)));
+        let selected = ui[self.list].selection();
+        self.refresh_detail(ui, selected);
+    }
+
+    /// Lays out the header widgets and stretches the Detail column for the current width.
+    pub(crate) fn apply_width(&mut self, ui: &mut Ui<Msg>, width: i32) {
+        let width = width.max(320);
+        let export_w = 146;
+        let export_x = width - 14 - export_w;
+        ui[self.export_button].set_bounds(export_x, 8, export_w, 23);
+        let summary_w = (export_x - 10 - 12).max(80);
+        ui[self.summary].set_bounds(10, 6, summary_w, 32);
+        for label in &self.header_labels {
+            let label_w = (width - label.right_pad - label.x).max(60);
+            ui[label.handle].set_bounds(label.x, label.y, label_w, label.height);
+        }
+        for (link, y) in self
+            .migration_links
+            .iter()
+            .zip(self.migration_link_ys.iter())
+        {
+            ui[*link].set_bounds(width - 14 - 120, *y, 120, 16);
+        }
+        ui[self.detail_label].set_bounds(10, 6, (width - 20).max(100), 78);
+        let mut fixed = 0;
+        for (index, column) in self.columns.iter().enumerate() {
+            let w = match column {
+                LossColumn::Severity => 72,
+                LossColumn::Action => 112,
+                LossColumn::Code => 142,
+                LossColumn::Record => 200,
+                LossColumn::Field => 92,
+                LossColumn::Detail => 0,
+            };
+            if *column != LossColumn::Detail {
+                fixed += w;
+                ui[self.list].set_column_width(index, w);
+            }
+        }
+        if let Some(index) = self
+            .columns
+            .iter()
+            .position(|column| *column == LossColumn::Detail)
+        {
+            // Reserve border and vertical scrollbar room so a long report does
+            // not show a horizontal scrollbar.
+            let detail_w = (width - 22 - fixed).max(150);
+            ui[self.list].set_column_width(index, detail_w);
+        }
     }
 }
 
@@ -299,7 +498,8 @@ pub fn build_loss_document(
         Label::new(summary_text)
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(10, 6, 660, 32),
+            .bounds(10, 6, 670, 32)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
     let export_button = ui.add(
         header,
@@ -309,9 +509,10 @@ pub fn build_loss_document(
             .on_click(Msg::Work(WorkMsg::LossExportJson)),
     );
     let mut y = 40;
+    let mut header_labels = Vec::new();
     if !notes.is_empty() {
         let notes_text = notes.join("\n");
-        ui.add(
+        let label = ui.add(
             header,
             Label::new(notes_text)
                 .show_accel_char(false)
@@ -319,24 +520,39 @@ pub fn build_loss_document(
                 .bounds(10, y, 840, notes_height)
                 .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
+        header_labels.push(HeaderLabel {
+            handle: label,
+            x: 10,
+            y,
+            height: notes_height,
+            right_pad: 10,
+        });
         y += notes_height;
     }
     let mut migration_links = Vec::new();
+    let mut migration_link_ys = Vec::new();
     if !migrations.is_empty() {
-        ui.add(
+        let heading = ui.add(
             header,
             Label::new("Migration scripts:")
                 .show_accel_char(false)
                 .bold(true)
                 .bounds(10, y, 300, 14),
         );
+        header_labels.push(HeaderLabel {
+            handle: heading,
+            x: 10,
+            y,
+            height: 14,
+            right_pad: 10,
+        });
         y += 16;
         for migration in &migrations {
             let label = format!(
                 "{} ({}, {})",
                 migration.path, migration.schema, migration.engine
             );
-            ui.add(
+            let label_handle = ui.add(
                 header,
                 Label::new(label.clone())
                     .show_accel_char(false)
@@ -344,6 +560,13 @@ pub fn build_loss_document(
                     .hint(label)
                     .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
             );
+            header_labels.push(HeaderLabel {
+                handle: label_handle,
+                x: 18,
+                y,
+                height: 16,
+                right_pad: 148,
+            });
             let link = ui.add(
                 header,
                 LinkLabel::new("Open folder")
@@ -355,19 +578,47 @@ pub fn build_loss_document(
                     ))),
             );
             migration_links.push(link);
+            migration_link_ys.push(y);
             y += 20;
         }
     }
+    let detail_panel = ui.add(
+        root,
+        Panel::new()
+            .bevel_outer(Bevel::Lowered)
+            .align(Align::Bottom)
+            .bounds(0, 0, 860, 92),
+    );
+    let detail_label = ui.add(
+        detail_panel,
+        Label::new("Select an entry to see its full details.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(10, 6, 840, 78)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
+    );
+    // A transparent resize probe reports the document width so the header
+    // follows dock and window resizes.
+    ui.add(
+        root,
+        Canvas::new()
+            .align(Align::Client)
+            .on_resize(|size| Msg::Work(WorkMsg::LossResize { width: size.width })),
+    );
+    let columns = columns_for(&report);
+    let with_severity = columns.contains(&LossColumn::Severity);
     let mut list_view = ListView::new()
         .style(ListViewStyle::Report)
         .row_select(true)
         .show_header(true)
         .align(Align::Client)
         .bounds(0, 0, 0, 0)
+        .on_change(|row| Msg::Work(WorkMsg::LossSelect(row.unwrap_or(usize::MAX))))
         .on_activate(|row| Msg::Work(WorkMsg::LossActivate(row)))
         .on_column_click(|column| Msg::Work(WorkMsg::LossSort(column)));
-    for (caption, width) in LOSS_COLUMNS {
-        list_view = list_view.column(Column::new(caption).width(width));
+    for column in &columns {
+        list_view =
+            list_view.column(Column::new(column.caption()).width(column.width(with_severity)));
     }
     let list = ui.add(root, list_view);
     let record_labels = content
@@ -381,13 +632,19 @@ pub fn build_loss_document(
         summary,
         export_button,
         migration_links,
+        migration_link_ys,
+        header_labels,
+        detail_label,
         content,
         rows: Vec::new(),
+        groups: Vec::new(),
+        columns,
         record_labels,
         sort_column: 0,
         sort_ascending: true,
         exported_json: None,
     };
+    doc.apply_width(ui, 860);
     doc.refresh_list(ui);
     // The summary label is kept for tests and headers; the document key is
     // unused after construction but ties the layout to the panel id.
@@ -451,10 +708,23 @@ impl App {
                 if loss.sort_column == column {
                     loss.sort_ascending = !loss.sort_ascending;
                 } else {
-                    loss.sort_column = column.min(LOSS_COLUMNS.len() - 1);
+                    loss.sort_column = column.min(loss.columns.len().saturating_sub(1));
                     loss.sort_ascending = true;
                 }
                 loss.refresh_list(ui);
+            }
+            WorkMsg::LossSelect(row) => {
+                let Some(loss) = self.loss_doc_mut() else {
+                    return;
+                };
+                let selected = (row < loss.rows.len()).then_some(row);
+                loss.refresh_detail(ui, selected);
+            }
+            WorkMsg::LossResize { width } => {
+                let Some(loss) = self.loss_doc_mut() else {
+                    return;
+                };
+                loss.apply_width(ui, width);
             }
             WorkMsg::LossActivate(row) => self.activate_loss_row(ui, row),
             WorkMsg::LossExportJson => self.open_loss_export_dialog(ui),
@@ -683,10 +953,11 @@ pub fn content_from_build(
     label: &str,
     result: &eostudio_formats::build::BuildResult,
 ) -> LossContent {
+    let format = crate::dialogs::build::target_format_label(result.format);
     let heading = if label == "export" {
-        format!("Export ({})", result.format)
+        format!("Export ({format})")
     } else {
-        format!("Build {label} ({})", result.format)
+        format!("Build {label} ({format})")
     };
     let mut content = LossContent::new(result.losses.clone(), heading);
     content.output_dir = Some(result.output_dir.clone());
@@ -715,7 +986,10 @@ pub fn content_from_build_all(
     let mut labels = Vec::new();
     for (label, result) in results {
         combined.extend(result.losses.clone());
-        labels.push(format!("{label} ({})", result.format));
+        labels.push(format!(
+            "{label} ({})",
+            crate::dialogs::build::target_format_label(result.format)
+        ));
         for note in &result.notes {
             if !notes.contains(note) {
                 notes.push(note.clone());

@@ -376,6 +376,7 @@ fn apply_report(app: &mut App, ui: &mut Ui<Msg>, report: ReloadReport, _root: &s
     }
     if report.lock_repaired {
         crate::shell::status::set_message(ui, app.status, "Repaired conflicted ids.lock.toml");
+        app.notify_lock_repaired(ui);
     }
 
     let mut effects = Vec::new();

@@ -43,7 +43,7 @@ pub fn show_settings_dialog(
     settings: &Settings,
 ) -> SettingsDialog {
     let width = 640;
-    let height = 476;
+    let height = 500;
     let mut form = ui
         .form()
         .caption("Options")
@@ -53,11 +53,12 @@ pub fn show_settings_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::SettingsResult(result)));
 
-    let folders = form.add(GroupBox::new("Default folders").bounds(12, 10, width - 24, 142));
+    let folders = form.add(GroupBox::new("Default folders").bounds(12, 10, width - 24, 160));
     form.add_to(folders, Label::new("&Projects:").bounds(12, 28, 80, 14));
     let projects_edit = form.add_to(
         folders,
         Edit::new(settings.default_projects_folder.clone())
+            .hint("Leave blank to use the current folder")
             .bounds(98, 24, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsProjectsFolder(text))),
     );
@@ -73,6 +74,7 @@ pub fn show_settings_dialog(
     let import_edit = form.add_to(
         folders,
         Edit::new(settings.default_import_folder.clone())
+            .hint("Leave blank to use the open project folder (or its parent)")
             .bounds(98, 58, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsImportFolder(text))),
     );
@@ -88,6 +90,7 @@ pub fn show_settings_dialog(
     let export_edit = form.add_to(
         folders,
         Edit::new(settings.default_export_folder.clone())
+            .hint("Leave blank to use build inside the project folder")
             .bounds(98, 92, 380, 21)
             .on_change(|text| Msg::Work(WorkMsg::SettingsExportFolder(text))),
     );
@@ -101,20 +104,23 @@ pub fn show_settings_dialog(
     );
     form.add_to(
         folders,
-        Label::new("Folders offered by the New Project, Import and Export dialogs.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .text_color(bevel::ColorRole::GrayText)
-            .bounds(98, 118, 480, 16),
+        Label::new(
+            "Leave a folder blank to use the default: the current folder for projects, \
+             the project folder for imports, and build inside the project for exports.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .text_color(bevel::ColorRole::GrayText)
+        .bounds(98, 120, 480, 32),
     );
 
-    let recent_group = form.add(GroupBox::new("Recent projects").bounds(12, 160, width - 24, 174));
+    let recent_group = form.add(GroupBox::new("Recent projects").bounds(12, 178, width - 24, 174));
     let recent_list = form.add_to(
         recent_group,
         ListView::new()
             .row_select(true)
             .show_header(false)
-            .column(Column::new("Project").width(440))
+            .column(Column::new("Project").width(492))
             .items(recent_items(&settings.recent_projects))
             .bounds(12, 24, 500, 116),
     );
@@ -132,7 +138,7 @@ pub fn show_settings_dialog(
             .bounds(12, 144, 400, 14),
     );
 
-    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 342, width - 24, 76));
+    let layout_group = form.add(GroupBox::new("Layout").bounds(12, 360, width - 24, 76));
     form.add_to(
         layout_group,
         Button::new("&Reset layout")
@@ -141,7 +147,7 @@ pub fn show_settings_dialog(
     );
     let layout_label = form.add_to(
         layout_group,
-        Label::new("Restore the default dock arrangement when you click OK.")
+        Label::new("Restore the default dock arrangement.")
             .show_accel_char(false)
             .word_wrap(true)
             .bounds(144, 22, 460, 32),
@@ -159,6 +165,10 @@ pub fn show_settings_dialog(
             .modal_result(bevel::ModalResult::Cancel)
             .bounds(width - 12 - 78, height - 53, 78, 23),
     );
+    form.ui()[projects_edit].select(0, 0);
+    form.ui()[import_edit].select(0, 0);
+    form.ui()[export_edit].select(0, 0);
+    form.ui().focus(projects_edit);
     SettingsDialog {
         form: form.id(),
         projects_edit,
@@ -196,7 +206,7 @@ impl App {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.reset_layout = true;
                     ui[dialog.layout_label]
-                        .set_caption("The dock layout will be reset when you click OK.");
+                        .set_caption("Layout reset is pending. Click OK to apply.");
                 }
             }
             WorkMsg::SettingsClearRecent => {

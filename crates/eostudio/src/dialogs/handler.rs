@@ -69,7 +69,9 @@ impl App {
             | WorkMsg::SettingsClearRecent
             | WorkMsg::SettingsResult(_) => self.handle_settings_message(ui, message),
             WorkMsg::LossSort(_)
+            | WorkMsg::LossSelect(_)
             | WorkMsg::LossActivate(_)
+            | WorkMsg::LossResize { .. }
             | WorkMsg::LossExportJson
             | WorkMsg::LossFileDialogAction(_)
             | WorkMsg::LossFileDialogResult(_)
@@ -81,7 +83,7 @@ impl App {
         if self.new_project_dialog.is_some() {
             return;
         }
-        let initial_folder = if !self.settings.default_projects_folder.trim().is_empty() {
+        let base = if !self.settings.default_projects_folder.trim().is_empty() {
             self.settings.default_projects_folder.clone()
         } else if let Some(open) = self.open.as_ref() {
             open.path
@@ -92,6 +94,16 @@ impl App {
             std::env::current_dir()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default()
+        };
+        // The default projects folder is the parent; offer a fresh (usually
+        // absent) project folder inside it so the dialog opens ready to create.
+        let initial_folder = if base.trim().is_empty() {
+            String::new()
+        } else {
+            std::path::Path::new(base.trim())
+                .join("New Project")
+                .to_string_lossy()
+                .into_owned()
         };
         let preset = self
             .open

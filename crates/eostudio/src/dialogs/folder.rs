@@ -122,6 +122,7 @@ impl App {
                 if let Some(dialog) = self.new_project_dialog.as_mut() {
                     dialog.folder = path.clone();
                     ui[dialog.folder_edit].set_text(path.clone());
+                    ui[dialog.folder_edit].select(0, 0);
                     if dialog.name.trim().is_empty() {
                         let leaf = Path::new(&path)
                             .file_name()
@@ -137,6 +138,7 @@ impl App {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.source = path.clone();
                     ui[dialog.source_edit].set_text(path);
+                    ui[dialog.source_edit].select(0, 0);
                     crate::dialogs::import::update_dialog(ui, dialog);
                 }
             }
@@ -144,6 +146,7 @@ impl App {
                 if let Some(dialog) = self.import_dialog.as_mut() {
                     dialog.target = path.clone();
                     ui[dialog.target_edit].set_text(path);
+                    ui[dialog.target_edit].select(0, 0);
                     crate::dialogs::import::update_dialog(ui, dialog);
                 }
             }
@@ -151,6 +154,7 @@ impl App {
                 if let Some(dialog) = self.export_dialog.as_mut() {
                     dialog.output = path.clone();
                     ui[dialog.output_edit].set_text(path);
+                    ui[dialog.output_edit].select(0, 0);
                     crate::dialogs::export::update_dialog(ui, dialog);
                 }
             }
@@ -158,6 +162,7 @@ impl App {
                 if let Some(dialog) = self.targets_dialog.as_mut() {
                     dialog.output = path.clone();
                     ui[dialog.output_edit].set_text(path);
+                    ui[dialog.output_edit].select(0, 0);
                     crate::dialogs::targets::update_dialog(ui, dialog);
                 }
             }
@@ -165,18 +170,21 @@ impl App {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.projects_folder = path.clone();
                     ui[dialog.projects_edit].set_text(path);
+                    ui[dialog.projects_edit].select(0, 0);
                 }
             }
             FolderTarget::SettingsImport => {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.import_folder = path.clone();
                     ui[dialog.import_edit].set_text(path);
+                    ui[dialog.import_edit].select(0, 0);
                 }
             }
             FolderTarget::SettingsExport => {
                 if let Some(dialog) = self.settings_dialog.as_mut() {
                     dialog.export_folder = path.clone();
                     ui[dialog.export_edit].set_text(path);
+                    ui[dialog.export_edit].select(0, 0);
                 }
             }
         }

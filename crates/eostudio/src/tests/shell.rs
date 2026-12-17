@@ -1000,16 +1000,17 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
     // Cancel keeps the dirty document open.
     h.press_key(InputKey::F(4), Modifiers::CTRL);
     assert!(
-        h.find::<Button<Msg>>("Yes").is_some(),
+        h.find::<Button<Msg>>("Save").is_some(),
         "closing a dirty document asks whether to save"
     );
+    assert!(h.find::<Button<Msg>>("Don't Save").is_some());
     let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(scratch).expect("create scratch directory");
     h.render()
         .save_png(&scratch.join("a8-close.png"))
         .expect("save the close prompt snapshot");
     h.press_key(InputKey::Escape, Modifiers::NONE);
-    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(h.find::<Button<Msg>>("Save").is_none());
     assert!(h.app().documents.iter().any(|document| document.key == doc));
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
     assert_eq!(
@@ -1017,26 +1018,29 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
         Value::Str(new_name.clone())
     );
 
-    // No reverts the unsaved edits and destroys the document panel.
+    // Don't Save reverts the unsaved edits and destroys the document panel.
     h.press_key(InputKey::F(4), Modifiers::CTRL);
-    assert!(h.find::<Button<Msg>>("Yes").is_some());
+    assert!(h.find::<Button<Msg>>("Save").is_some());
     h.press_key(InputKey::Char('n'), Modifiers::NONE);
-    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(h.find::<Button<Msg>>("Save").is_none());
     assert!(
         !h.app().documents.iter().any(|document| document.key == doc),
-        "No closes the document"
+        "Don't Save closes the document"
     );
     assert!(h.ui()[dock].document_order().is_empty());
     assert_eq!(
         edit::value_at(&h.app().open.as_ref().unwrap().project, &target, &name_path).unwrap(),
         Value::Str(old_name.clone()),
-        "No reverts the document's unsaved edits"
+        "Don't Save reverts the document's unsaved edits"
     );
     let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
         .expect("read saved NPC file");
-    assert!(!text.contains(&new_name), "No does not write the file");
+    assert!(
+        !text.contains(&new_name),
+        "Don't Save does not write the file"
+    );
 
-    // Reopening builds the document fresh; Yes saves and destroys the panel.
+    // Reopening builds the document fresh; Save (the default) saves and destroys the panel.
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     assert!(h.app().documents.iter().any(|document| document.key == doc));
     h.send(Msg::Editor(EditorMsg::Str {
@@ -1047,18 +1051,18 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
     }));
     assert_eq!(h.ui()[dock].is_panel_dirty(&doc_id), Some(true));
     h.press_key(InputKey::F(4), Modifiers::CTRL);
-    assert!(h.find::<Button<Msg>>("Yes").is_some());
+    assert!(h.find::<Button<Msg>>("Save").is_some());
     h.press_key(InputKey::Enter, Modifiers::NONE);
-    assert!(h.find::<Button<Msg>>("Yes").is_none());
+    assert!(h.find::<Button<Msg>>("Save").is_none());
     assert!(
         !h.app().documents.iter().any(|document| document.key == doc),
-        "Yes closes the document"
+        "Save closes the document"
     );
     assert!(h.ui()[dock].document_order().is_empty());
     assert!(!h.app().open.as_ref().unwrap().project.is_dirty());
     let text = fs::read_to_string(project_dir.join(format!("npcs/{npc_key}.toml")))
         .expect("read saved NPC file");
-    assert!(text.contains(&new_name), "Yes saves the project: {text}");
+    assert!(text.contains(&new_name), "Save saves the project: {text}");
 }
 
 // ---------------------------------------------------------------------------

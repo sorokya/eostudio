@@ -64,13 +64,27 @@ pub fn show_import_dialog(
     initial_target: &str,
     project_open: bool,
 ) -> ImportDialog {
-    let width = 620;
+    let width = 760;
     let compact = project_open;
-    let conflict_y = if compact { 116 } else { 144 };
+    let label_x = 14;
+    let field_x = 128;
+    let field_w = width - field_x - 14 - 96 - 8;
+    let format_y = 44;
+    let schema_y = format_y + 30;
+    let source_y = schema_y + 30;
+    let mut y = source_y + 30;
+    let target_y = y;
+    if !compact {
+        y += 30;
+    }
+    let conflict_y = y;
     let progress_y = conflict_y + 34;
-    let status_y = progress_y + 22;
-    let help_y = status_y + 60;
-    let height = help_y + 94;
+    let status_y = progress_y + 28;
+    let status_h = 48;
+    let help_y = status_y + status_h + 6;
+    let help_h = 30;
+    let buttons_y = help_y + help_h + 10;
+    let height = buttons_y + 23 + 32;
     let format_index = initial_format.min(ImportFormat::ALL.len() - 1);
     let current_format = ImportFormat::from_index(format_index);
     let mut form = ui
@@ -82,122 +96,121 @@ pub fn show_import_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::ImportResult(result)));
     form.add(
-        Label::new(
-            "Import Vanilla server or client data, an EOSERV/etheos folder, or a Deep \
-             (EoPub serv_*.epf) data folder exported by the official EoPub editor. When a \
-             project is open the import goes into that project; otherwise the project is \
-             created if the folder is missing or empty.",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(12, 10, width - 24, 32),
+        Label::new("Import data into the open project or into a new folder.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(label_x, 12, width - 28, 18),
     );
-    form.add(Label::new("&Format:").bounds(12, 52, 86, 14));
+    form.add(Label::new("&Format:").bounds(label_x, format_y + 4, 110, 14));
     let format_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(ImportFormat::ALL.iter().map(|f| f.label()))
             .selected(format_index)
-            .bounds(100, 48, 240, 21)
+            .bounds(field_x, format_y, 280, 21)
             .on_change(|row| Msg::Work(WorkMsg::ImportFormat(row.unwrap_or(0)))),
     );
-    form.add(Label::new("S&chema:").bounds(356, 52, 62, 14));
+    form.add(Label::new("S&chema:").bounds(label_x, schema_y + 4, 110, 14));
     let preset_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(preset_items(current_format.supports_detect()))
             .selected(0)
-            .bounds(420, 48, 188, 21)
+            .bounds(field_x, schema_y, 280, 21)
             .on_change(|row| Msg::Work(WorkMsg::ImportPreset(row.unwrap_or(0)))),
     );
 
-    form.add(Label::new("&Source folder:").bounds(12, 84, 86, 14));
+    form.add(Label::new("&Source folder:").bounds(label_x, source_y + 4, 110, 14));
     let source_edit = form.add(
         Edit::new(initial_source)
-            .bounds(100, 80, 410, 21)
+            .bounds(field_x, source_y, field_w, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportSource(text))),
     );
     form.add(
         Button::new("&Browse\u{2026}")
-            .bounds(516, 79, 92, 23)
+            .bounds(width - 14 - 92, source_y - 1, 92, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ImportSource))),
     );
 
-    let target_label = form.add(
-        Label::new("New project &folder:")
-            .visible(!compact)
-            .bounds(12, 114, 100, 14),
-    );
+    let target_label = form.add(Label::new("&Project folder:").visible(!compact).bounds(
+        label_x,
+        target_y + 4,
+        110,
+        14,
+    ));
     let target_edit = form.add(
         Edit::new(if compact { "" } else { initial_target })
             .visible(!compact)
-            .bounds(112, 110, 398, 21)
+            .bounds(field_x, target_y, field_w, 21)
             .on_change(|text| Msg::Work(WorkMsg::ImportTarget(text))),
     );
     let target_browse = form.add(
         Button::new("B&rowse\u{2026}")
             .visible(!compact)
-            .bounds(516, 109, 92, 23)
+            .bounds(width - 14 - 92, target_y - 1, 92, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::ImportTarget))),
     );
 
-    form.add(
-        Label::new("When data already exists:")
-            .show_accel_char(false)
-            .bounds(12, conflict_y + 1, 150, 14),
-    );
+    form.add(Label::new("If data exists:").show_accel_char(false).bounds(
+        label_x,
+        conflict_y + 1,
+        110,
+        14,
+    ));
     let skip_radio = form.add(
-        RadioButton::new("&Skip")
+        RadioButton::new("&Skip (keep existing)")
             .checked(true)
-            .bounds(168, conflict_y, 76, 17)
+            .bounds(field_x, conflict_y, 150, 17)
             .on_select(Msg::Work(WorkMsg::ImportConflict(false))),
     );
     let overwrite_radio = form.add(
-        RadioButton::new("&Overwrite")
-            .bounds(250, conflict_y, 110, 17)
+        RadioButton::new("&Overwrite (replace existing)")
+            .bounds(field_x + 156, conflict_y, 190, 17)
             .on_select(Msg::Work(WorkMsg::ImportConflict(true))),
     );
 
-    form.add(
-        Label::new("Progress:")
-            .show_accel_char(false)
-            .bounds(12, progress_y + 2, 64, 14),
-    );
+    form.add(Label::new("Progress:").show_accel_char(false).bounds(
+        label_x,
+        progress_y + 2,
+        110,
+        14,
+    ));
     let progress = form.add(ProgressBar::horizontal().range(0, 100).position(0).bounds(
-        80,
+        field_x,
         progress_y,
-        width - 92,
+        width - field_x - 14,
         16,
     ));
     let status_label = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, status_y, width - 24, 54),
+            .bounds(label_x, status_y, width - 28, status_h),
     );
     form.add(
         Label::new(
-            "Detection failures report the file and byte offset where parsing failed. \
-             Skip keeps existing records and files; Overwrite replaces records by key and \
-             files by path. The loss report opens in a tab when the import completes.",
+            "Skip keeps existing records and files; Overwrite replaces them. The loss \
+             report opens in a tab when the import finishes.",
         )
         .show_accel_char(false)
         .word_wrap(true)
         .text_color(bevel::ColorRole::GrayText)
-        .bounds(12, help_y, width - 24, 32),
+        .bounds(label_x, help_y, width - 28, help_h),
     );
     let ok = form.add(
         Button::new("&Import")
             .default(true)
-            .bounds(width - 12 - 82 - 8 - 78, height - 53, 82, 23)
+            .bounds(width - 14 - 82 - 8 - 78, buttons_y, 82, 23)
             .on_click(Msg::Work(WorkMsg::ImportStart)),
     );
     let cancel = form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, buttons_y, 78, 23),
     );
+    form.ui()[source_edit].select(0, 0);
+    form.ui()[target_edit].select(0, 0);
     form.ui().focus(source_edit);
     let dialog = ImportDialog {
         form: form.id(),
@@ -231,38 +244,67 @@ pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &ImportDialog) {
     ui[dialog.target_label].set_visible(!dialog.project_open);
     ui[dialog.target_edit].set_visible(!dialog.project_open);
     ui[dialog.target_browse].set_visible(!dialog.project_open);
-    let has_source = !dialog.source.trim().is_empty();
-    let has_target = dialog.project_open || !dialog.target.trim().is_empty();
-    ui[dialog.ok].set_enabled(has_source && has_target && !dialog.running);
+    let source_text = dialog.source.trim().to_owned();
+    let target_text = dialog.target.trim().to_owned();
+    ui[dialog.source_edit].set_hint(if source_text.is_empty() {
+        "Source folder".to_owned()
+    } else {
+        source_text.clone()
+    });
+    ui[dialog.target_edit].set_hint(if target_text.is_empty() {
+        "New project folder".to_owned()
+    } else {
+        target_text.clone()
+    });
+    if !ui.has_focus(dialog.source_edit) {
+        ui[dialog.source_edit].select(0, 0);
+    }
+    if !ui.has_focus(dialog.target_edit) {
+        ui[dialog.target_edit].select(0, 0);
+    }
     ui[dialog.cancel].set_enabled(!dialog.running);
     if dialog.running {
+        ui[dialog.ok].set_enabled(false);
         return;
     }
     let format = ImportFormat::from_index(dialog.format_index);
     let preset_count = preset_items(format.supports_detect()).len();
     let preset_index = dialog.preset_index.min(preset_count.saturating_sub(1));
-    let message = if dialog.source.trim().is_empty() {
+    let message = if source_text.is_empty() {
+        ui[dialog.ok].set_enabled(false);
         "Choose the source folder to import from.".to_owned()
-    } else if !dialog.project_open && dialog.target.trim().is_empty() {
-        "Choose a folder for the new project (it may be new or empty).".to_owned()
+    } else if !std::path::Path::new(&source_text).is_dir() {
+        ui[dialog.ok].set_enabled(false);
+        "The source folder does not exist. Choose an existing folder.".to_owned()
+    } else if !dialog.project_open && target_text.is_empty() {
+        ui[dialog.ok].set_enabled(false);
+        "Choose a folder for the new project (new or empty).".to_owned()
+    } else if !dialog.project_open
+        && std::path::Path::new(&target_text).exists()
+        && !std::path::Path::new(&target_text).is_dir()
+    {
+        ui[dialog.ok].set_enabled(false);
+        "The project path is not a folder. Choose a folder.".to_owned()
     } else if format.supports_detect() && preset_index >= presets::preset_names().len() {
+        ui[dialog.ok].set_enabled(true);
         format!(
-            "{}: the schema preset will be detected from the source files.",
+            "{} \u{2014} schema preset detected from the source files.",
             format.label()
         )
     } else {
+        ui[dialog.ok].set_enabled(true);
         let preset = presets::preset_names()
             .get(preset_index)
             .copied()
             .unwrap_or(presets::DEFAULT_PRESET);
         if dialog.project_open {
             format!(
-                "{} into the open project with preset {preset} (existing data: {}).",
+                "{} \u{2014} schema {preset} \u{2014} existing data: {}.",
                 format.label(),
                 dialog.conflict_policy.label()
             )
         } else {
-            format!("{}: import with preset {preset}.", format.label())
+            format!("{} \u{2014} schema {preset}.", format.label())
         }
     };
     ui[dialog.status_label].set_caption(message);
@@ -435,11 +477,16 @@ impl App {
         } else {
             self.settings.default_import_folder.clone()
         };
-        let initial_target = self
-            .open
-            .as_ref()
-            .map(|open| open.path.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.settings.default_projects_folder.clone());
+        let initial_target = if let Some(open) = self.open.as_ref() {
+            open.path.to_string_lossy().into_owned()
+        } else if !self.settings.default_projects_folder.trim().is_empty() {
+            std::path::Path::new(self.settings.default_projects_folder.trim())
+                .join("Imported Project")
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            String::new()
+        };
         let dialog = show_import_dialog(
             ui,
             self.form,

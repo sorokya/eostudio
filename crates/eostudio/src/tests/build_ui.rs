@@ -193,6 +193,7 @@ fn export_via_dialog(
     h.send(Msg::Work(WorkMsg::ExportOutput(
         out_dir.to_string_lossy().into_owned(),
     )));
+    h.ui()[output_edit].select(0, 0);
     let _ = h.render();
     if let Some(name) = screenshot {
         save_app_screenshot(h, name);
@@ -202,7 +203,7 @@ fn export_via_dialog(
     // the project validates cleanly the export finishes without a prompt.
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        if let Some(yes) = dialog_button(h, "Yes") {
+        if let Some(yes) = dialog_button(h, "Build Anyway") {
             h.click_widget(yes);
             let _ = h.render();
             break;
@@ -547,11 +548,23 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         let list = open_loss_doc(&h).list;
         let report = open_loss_doc(&h).content.report.clone();
         let labels = open_loss_doc(&h).record_labels.clone();
-        let action_width = h.ui()[list].columns()[1].get_width();
+        let action_index = h.ui()[list]
+            .columns()
+            .iter()
+            .position(|column| column.caption() == "Action")
+            .expect("Action column is shown");
+        let action_width = h.ui()[list].columns()[action_index].get_width();
         let needed = h.ui().text_size("approximated", false).width + 8;
         assert!(
             action_width >= needed,
             "Action column fits 'approximated' by default: {action_width} < {needed}"
+        );
+        assert!(
+            h.ui()[list]
+                .columns()
+                .iter()
+                .all(|column| column.caption() != "Severity"),
+            "uniform Loss severity column is hidden"
         );
         let mut checked_drop = false;
         for (index, issue) in report.issues.iter().enumerate() {
@@ -571,8 +584,46 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         assert!(checked_drop, "the EOSERV export reports drop losses");
     }
     save_app_screenshot(&mut h, "m11-b-loss-report.png");
+    {
+        let list = open_loss_doc(&h).list;
+        let groups = h.ui()[list].group_list().to_vec();
+        assert!(!groups.is_empty(), "loss entries use native group headings");
+        assert!(
+            groups.iter().all(|group| group.title().contains(" (")),
+            "group headings carry entry counts: {groups:?}"
+        );
+    }
+    {
+        h.send(Msg::Work(WorkMsg::LossSelect(0)));
+        let _ = h.render();
+        let detail = open_loss_doc(&h).detail_label;
+        let caption = h.ui()[detail].caption().to_owned();
+        let entry = open_loss_doc(&h)
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                LossRowData::Entry { entry } => Some(*entry),
+                LossRowData::Group { .. } => None,
+            })
+            .expect("a loss entry row");
+        let issue = open_loss_doc(&h).content.report.issues[entry].clone();
+        assert!(
+            caption.contains("File:") && caption.contains(&issue.detail),
+            "detail pane shows the full detail: {caption}"
+        );
+    }
+    assert!(
+        open_loss_doc(&h)
+            .content
+            .heading
+            .contains("EOSERV / etheos"),
+        "loss heading uses friendly format name"
+    );
 
     // Sorting and link activation on the loss tab.
+    h.send(Msg::Work(WorkMsg::LossSort(2)));
+    let _ = h.render();
+    assert_eq!(open_loss_doc(&h).sort_column, 2);
     let (row, link) = {
         let app = h.app();
         let project = app.open.as_ref().unwrap().project.as_ref();
@@ -590,9 +641,6 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
         }
         found.expect("at least one loss entry links to a project item")
     };
-    h.send(Msg::Work(WorkMsg::LossSort(2)));
-    let _ = h.render();
-    assert_eq!(open_loss_doc(&h).sort_column, 2);
     h.send(Msg::Work(WorkMsg::LossActivate(row)));
     let _ = h.render();
     let expected_doc = match link {
@@ -853,7 +901,7 @@ fn m11_b_build_dialog_targets_target_menu_override_and_migrations() {
     let build_ok = h.app().build_dialog.as_ref().unwrap().ok;
     save_app_screenshot(&mut h, "m11-b-build.png");
     h.click_widget(build_ok);
-    let yes = wait_for_visible_button(&mut h, "Yes");
+    let yes = wait_for_visible_button(&mut h, "Build Anyway");
     assert!(
         h.app()
             .output_lines
@@ -956,7 +1004,7 @@ fn m11_b_build_without_validation_errors() {
         h.app().build_state.pending_override.is_none(),
         "no override was needed"
     );
-    assert!(dialog_button(&mut h, "Yes").is_none());
+    assert!(dialog_button(&mut h, "Build Anyway").is_none());
     assert!(project_dir.join("build/local").is_dir());
     let loss = open_loss_doc(&h);
     assert!(loss.content.heading.contains("Build local"));
@@ -1174,4 +1222,628 @@ fn fb_import_open_project_conflict_skip_and_overwrite() {
             "open-project import reports the reload"
         );
     }
+}
+
+#[test]
+#[ignore = "UX dialogs screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+fn ux_dialogs_screenshot_tour() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_dialogs_screenshot_tour: server test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-dialogs-shots");
+
+    for (width, height, label) in [(1024, 768, "1024"), (1920, 1080, "1920")] {
+        let project_dir = temp.path.join(format!("project-{label}"));
+        import_test_project(&server, &project_dir);
+        let config = temp.path.join(format!("config-{label}"));
+        fs::create_dir_all(&config).expect("create config dir");
+        let _hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        let shot = |h: &mut Harness<App>, name: &str| {
+            save_app_screenshot(h, &format!("ux-dialogs-{label}-{name}.png"));
+        };
+
+        // New Project, Import and Open Project before any project is open.
+        h.send(Msg::Menu(MenuMsg::NewProject));
+        let _ = h.render();
+        shot(&mut h, "new-project");
+        // Validation state with an existing non-empty folder and empty name.
+        if let Some(dialog) = h.app().new_project_dialog.as_ref() {
+            let (folder_edit, name_edit) = (dialog.folder_edit, dialog.name_edit);
+            set_edit_text(&mut h, folder_edit, &project_dir.to_string_lossy());
+            h.send(Msg::Work(WorkMsg::NewProjectFolder(
+                project_dir.to_string_lossy().into_owned(),
+            )));
+            set_edit_text(&mut h, name_edit, "");
+            h.send(Msg::Work(WorkMsg::NewProjectName(String::new())));
+            let _ = h.render();
+            shot(&mut h, "new-project-validation");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+        }
+        h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+        let _ = h.render();
+        if let Some(dialog) = h.app().import_dialog.as_ref() {
+            let (source_edit, target_edit) = (dialog.source_edit, dialog.target_edit);
+            let source = server.to_string_lossy().into_owned();
+            let target = temp.path.join("import_target");
+            set_edit_text(&mut h, source_edit, &source);
+            h.send(Msg::Work(WorkMsg::ImportSource(source)));
+            set_edit_text(&mut h, target_edit, &target.to_string_lossy());
+            h.send(Msg::Work(WorkMsg::ImportTarget(
+                target.to_string_lossy().into_owned(),
+            )));
+            h.ui()[source_edit].select(0, 0);
+            h.ui()[target_edit].select(0, 0);
+            let _ = h.render();
+        }
+        shot(&mut h, "import");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::OpenProject));
+        let _ = h.render();
+        shot(&mut h, "open-project");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Open the imported project (not a git repository).
+        h.send(Msg::Menu(MenuMsg::OpenRecent(project_dir.clone())));
+        wait_for_open(&mut h);
+        let git_panel = h.app().git_panel;
+        h.ui().activate_panel(git_panel);
+        let _ = h.render();
+        let _ = h.render();
+        shot(&mut h, "git-no-repo");
+
+        let item_key = h
+            .app()
+            .open
+            .as_ref()
+            .and_then(|open| {
+                open.project.tables.get("items").and_then(|items| {
+                    items
+                        .keys()
+                        .find(|key| !open.refs.refs_to("items", key).is_empty())
+                        .cloned()
+                })
+            })
+            .or_else(|| {
+                h.app()
+                    .open
+                    .as_ref()?
+                    .project
+                    .tables
+                    .get("items")?
+                    .keys()
+                    .next()
+                    .cloned()
+            })
+            .expect("an item to reference in dialogs");
+
+        // Delete-with-references and Rename dialogs.
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::Delete,
+            node_key: format!("record:items:{item_key}"),
+        }));
+        let _ = h.render();
+        shot(&mut h, "delete-dialog");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.send(Msg::Tree(TreeMsg::ContextAction {
+            action: TreeAction::RenameKey,
+            node_key: format!("record:items:{item_key}"),
+        }));
+        let _ = h.render();
+        shot(&mut h, "rename-dialog");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // New Map / Quest / Help dialogs.
+        for (node, name) in [
+            ("table:maps", "new-map"),
+            ("table:quests", "new-quest"),
+            ("table:help", "new-help"),
+        ] {
+            h.send(Msg::Tree(TreeMsg::ContextAction {
+                action: TreeAction::New,
+                node_key: node.to_owned(),
+            }));
+            let _ = h.render();
+            shot(&mut h, name);
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+        }
+
+        // Schema update from preset.
+        h.send(Msg::Menu(MenuMsg::UpdateSchemas));
+        let _ = h.render();
+        h.send(Msg::Work(WorkMsg::SchemaUpdatePreset(0)));
+        let _ = h.render();
+        shot(&mut h, "schema-update");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Build target, Manage Targets, Build dialog and validation prompt.
+        let version_index = if h
+            .app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.manifest.target_game_version == "0.0.28")
+        {
+            1
+        } else {
+            0
+        };
+        add_target_via_dialog(
+            &mut h,
+            "eoserv_release",
+            1,
+            version_index,
+            "build/eoserv",
+            0,
+            2,
+        );
+        h.send(Msg::Menu(MenuMsg::ManageTargets));
+        let _ = h.render();
+        shot(&mut h, "targets");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::BuildProject));
+        let _ = h.render();
+        shot(&mut h, "build");
+        if let Some(build) = h.app().build_dialog.as_ref().map(|dialog| dialog.ok) {
+            h.click_widget(build);
+            let _ = h.render();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while dialog_button(&mut h, "Build Anyway").is_none() && Instant::now() < deadline {
+                let _ = h.wait_for_message(Duration::from_millis(50));
+            }
+            let _ = h.render();
+            shot(&mut h, "build-blocked");
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+        }
+
+        // Export dialog and the loss report tab.
+        let out_dir = temp.path.join(format!("out_{label}"));
+        export_via_dialog(
+            &mut h,
+            format_export_index(),
+            &out_dir,
+            Some(&format!("ux-dialogs-{label}-export.png")),
+        );
+        wait_until(&mut h, "loss report tab", |app| {
+            app.documents
+                .iter()
+                .any(|document| document.key == DocKey::LossReport && document.loss.is_some())
+        });
+        if let Some(list) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::LossReport)
+            .and_then(|document| document.loss.as_ref())
+            .map(|loss| loss.list)
+        {
+            h.ui()[list].select(Some(0));
+            h.send(Msg::Work(WorkMsg::LossSelect(0)));
+        }
+        let _ = h.render();
+        let _ = h.render();
+        shot(&mut h, "loss-report");
+
+        // Options dialog.
+        h.send(Msg::Menu(MenuMsg::Options));
+        let _ = h.render();
+        shot(&mut h, "settings");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+
+        // Unsaved document, Close Project and Exit prompts.
+        let doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: item_key.clone(),
+        };
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        h.send(Msg::Editor(EditorMsg::Str {
+            doc: doc.clone(),
+            path: FieldPath::new("name"),
+            value: "Unsaved Item".to_owned(),
+            coalesce: false,
+        }));
+        let _ = h.render();
+        h.press_key(InputKey::F(4), Modifiers::CTRL);
+        let _ = h.render();
+        shot(&mut h, "unsaved-document");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::CloseProject));
+        let _ = h.render();
+        shot(&mut h, "unsaved-close-project");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+        h.send(Msg::Menu(MenuMsg::Exit));
+        let _ = h.render();
+        shot(&mut h, "unsaved-exit");
+        h.press_key(InputKey::Escape, Modifiers::NONE);
+        let _ = h.render();
+    }
+}
+
+fn format_export_index() -> usize {
+    // EOSERV / etheos export (ExportFormat::ALL order: Vanilla, Client, Eoserv, Deep).
+    2
+}
+
+#[test]
+fn ux_dialogs_unsaved_prompts_and_default_buttons() {
+    let temp = TempDir::new("ux-dialogs-unsaved");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let project_dir = new_empty_project(&temp, "project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+
+    // New record through the tree creates and opens an item document.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::New,
+        node_key: "table:items".to_owned(),
+    }));
+    let _ = h.render();
+    let key = h
+        .app()
+        .open
+        .as_ref()
+        .and_then(|open| open.project.tables.get("items"))
+        .and_then(|items| items.keys().next().cloned())
+        .expect("new item record");
+    let doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: key.clone(),
+    };
+    h.send(Msg::Editor(EditorMsg::Str {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: "Unsaved Sword".to_owned(),
+        coalesce: false,
+    }));
+    let _ = h.render();
+
+    // Delete dialog: Enter is the safe default (Cancel), not Delete.
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::Delete,
+        node_key: format!("record:items:{key}"),
+    }));
+    let _ = h.render();
+    assert!(h.app().delete_dialog.is_some(), "delete dialog opens");
+    assert!(h.find::<Button<Msg>>("Delete").is_some());
+    assert!(h.find::<Button<Msg>>("Cancel").is_some());
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().delete_dialog.is_none(),
+        "Enter cancels the delete dialog"
+    );
+    assert!(
+        h.app()
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.tables["items"].contains_key(&key)),
+        "Enter did not delete the record"
+    );
+
+    // Close Project prompt lists the unsaved document and offers Save / Don't Save / Cancel.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    assert!(h.find::<Button<Msg>>("Save").is_some());
+    assert!(h.find::<Button<Msg>>("Don't Save").is_some());
+    assert!(h.find::<Button<Msg>>("Cancel").is_some());
+    let visible: Vec<_> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = visible
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|caption| caption.contains("Unsaved Sword")),
+        "prompt lists the unsaved document: {labels:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().open.is_some(), "Escape keeps the project open");
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == doc && document.dirty),
+        "Escape keeps the document dirty"
+    );
+
+    // Exit prompt has the same choices and Escape cancels.
+    h.send(Msg::Menu(MenuMsg::Exit));
+    let _ = h.render();
+    assert!(h.find::<Button<Msg>>("Save").is_some());
+    let visible: Vec<_> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let labels: Vec<String> = visible
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|caption| caption.contains("exiting EO Studio")),
+        "exit prompt wording: {labels:?}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().open.is_some(), "Escape keeps the app open");
+
+    // Don't Save closes the project without saving the dirty document.
+    h.send(Msg::Menu(MenuMsg::CloseProject));
+    let _ = h.render();
+    h.press_key(InputKey::Char('n'), Modifiers::NONE);
+    let _ = h.render();
+    assert!(h.app().open.is_none(), "Don't Save closes the project");
+    let saved =
+        fs::read_to_string(project_dir.join(format!("items/{key}.toml"))).unwrap_or_default();
+    assert!(
+        !saved.contains("Unsaved Sword"),
+        "Don't Save did not write the dirty document"
+    );
+}
+
+#[test]
+fn ux_new_project_uses_settings_folder_and_short_validation() {
+    let temp = TempDir::new("ux-dialogs-new-project");
+    let config = temp.path.join("config");
+    let projects_root = temp.path.join("projects");
+    fs::create_dir_all(&config).expect("create config dir");
+    fs::create_dir_all(&projects_root).expect("create projects root");
+    let _hooks = TestHooks::set(Some(config), None);
+    let settings = Settings {
+        default_projects_folder: projects_root.to_string_lossy().into_owned(),
+        ..Settings::default()
+    };
+    settings.save().expect("save settings");
+    let non_empty = temp.path.join("non_empty");
+    fs::create_dir_all(&non_empty).expect("create non-empty dir");
+    fs::write(non_empty.join("existing.txt"), "x").expect("write file");
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::NewProject));
+    let _ = h.render();
+    let dialog = h
+        .app()
+        .new_project_dialog
+        .as_ref()
+        .expect("New Project opens");
+    let folder_edit = dialog.folder_edit;
+    let name_edit = dialog.name_edit;
+    let validation = dialog.validation;
+    let ok = dialog.ok;
+    let expected_folder = projects_root.join("New Project");
+    assert_eq!(
+        h.ui()[folder_edit].text(),
+        expected_folder.to_string_lossy(),
+        "default folder from Options is the parent with a fresh project name"
+    );
+    assert!(h.ui()[ok].is_enabled());
+    assert!(
+        h.ui()[validation].caption().contains("Folder is available"),
+        "{}",
+        h.ui()[validation].caption()
+    );
+
+    set_edit_text(&mut h, folder_edit, &non_empty.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::NewProjectFolder(
+        non_empty.to_string_lossy().into_owned(),
+    )));
+    let _ = h.render();
+    assert!(!h.ui()[ok].is_enabled());
+    assert!(
+        h.ui()[validation].caption().contains("not empty")
+            && h.ui()[validation]
+                .caption()
+                .contains("Choose a new or empty folder"),
+        "{}",
+        h.ui()[validation].caption()
+    );
+    set_edit_text(&mut h, name_edit, "");
+    h.send(Msg::Work(WorkMsg::NewProjectName(String::new())));
+    let _ = h.render();
+    assert!(
+        h.ui()[validation].caption().contains("project name"),
+        "{}",
+        h.ui()[validation].caption()
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        h.app().new_project_dialog.is_none(),
+        "Esc closes New Project"
+    );
+}
+
+#[test]
+fn ux_import_build_targets_settings_copy_and_states() {
+    let temp = TempDir::new("ux-dialogs-copy");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config dir");
+    let _hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::ImportProject(0)));
+    let _ = h.render();
+    let (source_edit, target_edit, ok, status) = {
+        let dialog = h.app().import_dialog.as_ref().expect("Import opens");
+        (
+            dialog.source_edit,
+            dialog.target_edit,
+            dialog.ok,
+            dialog.status_label,
+        )
+    };
+    let captions: Vec<String> = h
+        .widgets::<bevel::RadioButton<Msg>>()
+        .into_iter()
+        .map(|button| h.ui()[button].caption().replace('&', ""))
+        .collect();
+    assert!(
+        captions
+            .iter()
+            .any(|caption| caption.contains("Skip (keep existing)")),
+        "{captions:?}"
+    );
+    assert!(
+        captions
+            .iter()
+            .any(|caption| caption.contains("Overwrite (replace existing)")),
+        "{captions:?}"
+    );
+    for label in crate::dialogs::messages::ImportFormat::ALL
+        .iter()
+        .map(|f| f.label())
+    {
+        assert!(
+            !label.contains("REOSERV"),
+            "Deep is not called REOSERV: {label}"
+        );
+    }
+    assert!(
+        crate::dialogs::messages::ImportFormat::Deep
+            .label()
+            .contains("EoPub serv_*.epf")
+    );
+
+    // Missing source folder is reported and disables Import.
+    let missing = temp.path.join("does_not_exist");
+    let target = temp.path.join("new_project");
+    set_edit_text(&mut h, source_edit, &missing.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportSource(
+        missing.to_string_lossy().into_owned(),
+    )));
+    set_edit_text(&mut h, target_edit, &target.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportTarget(
+        target.to_string_lossy().into_owned(),
+    )));
+    let _ = h.render();
+    assert!(!h.ui()[ok].is_enabled());
+    assert!(
+        h.ui()[status].caption().contains("does not exist"),
+        "{}",
+        h.ui()[status].caption()
+    );
+    // A real source folder enables Import and the status names format and schema.
+    let source = temp.path.join("source");
+    fs::create_dir_all(&source).expect("create source dir");
+    set_edit_text(&mut h, source_edit, &source.to_string_lossy());
+    h.send(Msg::Work(WorkMsg::ImportSource(
+        source.to_string_lossy().into_owned(),
+    )));
+    let _ = h.render();
+    assert!(h.ui()[ok].is_enabled());
+    assert!(
+        h.ui()[status].caption().contains("Vanilla server"),
+        "{}",
+        h.ui()[status].caption()
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // Build dialog is compact and explains IDs in plain words.
+    drop(h);
+    let project_dir = new_empty_project(&temp, "project");
+    let manifest_path = project_dir.join("eostudio.toml");
+    let mut manifest_text = fs::read_to_string(&manifest_path).expect("read manifest");
+    manifest_text.push_str(
+        "\n[targets.release]\nformat = \"eoserv\"\ntarget_game_version = \"0.0.28\"\noutput = \"build/eoserv\"\nid_policy = \"stable\"\n",
+    );
+    fs::write(&manifest_path, manifest_text).expect("write manifest");
+    let _hooks = TestHooks::set(Some(temp.path.join("config2")), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_for_open(&mut h);
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    let (form, list, summary, ok) = {
+        let dialog = h.app().build_dialog.as_ref().expect("Build dialog opens");
+        (dialog.form, dialog.list, dialog.summary, dialog.ok)
+    };
+    assert!(
+        h.form_rect(form).is_some_and(|rect| rect.height < 260),
+        "Build dialog is compact for one target"
+    );
+    let summary_text = h.ui()[summary].caption().to_owned();
+    assert!(
+        summary_text.contains("Existing numeric IDs are kept")
+            && !summary_text.contains("id policy"),
+        "summary explains IDs plainly: {summary_text}"
+    );
+    let columns: Vec<String> = h.ui()[list]
+        .columns()
+        .iter()
+        .map(|column| column.caption().to_owned())
+        .collect();
+    assert!(
+        !columns.iter().any(|caption| caption == "Id policy"),
+        "no jargon Id policy column: {columns:?}"
+    );
+    assert!(dialog_button(&mut h, "Manage Targets\u{2026}").is_some());
+    assert!(h.ui()[ok].is_enabled());
+
+    // Settings has visible default hints and pending reset wording.
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    h.send(Msg::Menu(MenuMsg::Options));
+    let _ = h.render();
+    let visible: Vec<_> = h
+        .widgets::<Label>()
+        .into_iter()
+        .filter(|label| h.widget_rect(*label).is_some())
+        .collect();
+    let label_texts: Vec<String> = visible
+        .into_iter()
+        .map(|label| h.ui()[label].caption().to_owned())
+        .collect();
+    assert!(
+        label_texts
+            .iter()
+            .any(|caption| caption.contains("Leave a folder blank to use the default")),
+        "{label_texts:?}"
+    );
+    assert!(
+        label_texts
+            .iter()
+            .any(|caption| caption.contains("Restore the default dock arrangement")),
+        "{label_texts:?}"
+    );
+    h.send(Msg::Work(WorkMsg::SettingsResetLayout));
+    let _ = h.render();
+    let layout_label = h.app().settings_dialog.as_ref().unwrap().layout_label;
+    let caption = h.ui()[layout_label].caption().to_owned();
+    assert!(
+        caption.contains("pending") && !caption.contains("when you click OK"),
+        "reset wording: {caption}"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
 }

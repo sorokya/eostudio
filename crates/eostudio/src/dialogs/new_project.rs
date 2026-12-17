@@ -41,8 +41,8 @@ pub fn show_new_project_dialog(
     initial_folder: &str,
     default_preset_index: usize,
 ) -> NewProjectDialog {
-    let width = 560;
-    let height = 334;
+    let width = 720;
+    let height = 304;
     let presets = presets::preset_names();
     let preset_index = default_preset_index.min(presets.len().saturating_sub(1));
     let mut form = ui
@@ -54,73 +54,70 @@ pub fn show_new_project_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::NewProjectResult(result)));
     form.add(
-        Label::new(
-            "Create a project folder with eostudio.toml, schema files copied from a preset, \
-             .gitignore and .gitattributes (including the id-lock merge driver).",
-        )
-        .show_accel_char(false)
-        .word_wrap(true)
-        .bounds(12, 12, width - 24, 30),
+        Label::new("Create a project folder with a manifest, schema files and Git setup files.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(14, 12, width - 28, 20),
     );
-    form.add(Label::new("&Folder:").bounds(12, 54, 72, 14));
+    form.add(Label::new("&Folder:").bounds(14, 52, 72, 14));
     let folder_edit = form.add(
         Edit::new(initial_folder)
-            .bounds(88, 50, 360, 21)
+            .hint(initial_folder)
+            .bounds(90, 48, width - 90 - 14 - 96 - 8, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectFolder(text))),
     );
     form.add(
         Button::new("&Browse\u{2026}")
-            .bounds(456, 49, 92, 23)
+            .bounds(width - 14 - 92, 47, 92, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(
                 FolderTarget::NewProjectFolder,
             ))),
     );
-    form.add(Label::new("&Name:").bounds(12, 84, 72, 14));
+    form.add(Label::new("&Name:").bounds(14, 84, 72, 14));
     let name_edit = form.add(
         Edit::new("")
-            .bounds(88, 80, 360, 21)
+            .bounds(90, 80, width - 90 - 14, 21)
             .on_change(|text| Msg::Work(WorkMsg::NewProjectName(text))),
     );
-    form.add(Label::new("&Preset:").bounds(12, 114, 72, 14));
+    form.add(Label::new("&Preset:").bounds(14, 116, 72, 14));
     let preset_combo = form.add(
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(presets.iter().copied())
             .selected(preset_index)
-            .bounds(88, 110, 180, 21)
+            .bounds(90, 112, 180, 21)
             .on_change(|row| Msg::Work(WorkMsg::NewProjectPreset(row.unwrap_or(0)))),
     );
     let lfs_check = form.add(
-        CheckBox::new("Use Git &LFS for graphics PNGs (gfx/**/*.png)")
+        CheckBox::new("Store graphics PNGs with Git &LFS")
             .checked(false)
-            .bounds(88, 140, 420, 17)
+            .bounds(90, 144, 420, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectLfs(checked))),
     );
     let git_check = form.add(
-        CheckBox::new("Run &git init and configure the id-lock merge driver")
+        CheckBox::new("Initialize a Git repository and configure the ID-lock merge driver")
             .checked(true)
-            .bounds(88, 162, 440, 17)
+            .bounds(90, 166, 520, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),
     );
     let validation = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 194, width - 24, 70),
+            .bounds(14, 198, width - 28, 44),
     );
     let ok = form.add(
         Button::new("&Create")
             .default(true)
             .modal_result(bevel::ModalResult::Ok)
-            .bounds(width - 12 - 75 - 8 - 78, height - 53, 75, 23),
+            .bounds(width - 14 - 75 - 8 - 78, height - 53, 75, 23),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, height - 53, 78, 23),
     );
-    form.ui().focus(folder_edit);
     let name = if initial_folder.trim().is_empty() {
         String::new()
     } else {
@@ -129,6 +126,15 @@ pub fn show_new_project_dialog(
     let form_id = form.id();
     if !name.is_empty() {
         form.ui()[name_edit].set_text(name.clone());
+    }
+    // Show the start of the folder path rather than its tail, and start on the
+    // name (selected) when a folder is already filled in.
+    form.ui()[folder_edit].select(0, 0);
+    if initial_folder.trim().is_empty() {
+        form.ui().focus(folder_edit);
+    } else {
+        form.ui().focus(name_edit);
+        form.ui()[name_edit].select_all();
     }
     let dialog = NewProjectDialog {
         form: form_id,
@@ -180,22 +186,30 @@ pub fn validate_new_project(
     let folder = PathBuf::from(trimmed_folder);
     if folder.exists() {
         if !folder.is_dir() {
-            return Err(format!("{} is not a folder.", folder.display()));
+            return Err("The project path is not a folder. Choose a folder.".to_owned());
         }
         let mut entries = std::fs::read_dir(&folder)
-            .map_err(|error| format!("Could not read {}: {error}", folder.display()))?;
+            .map_err(|error| format!("Could not read the project folder: {error}"))?;
         if entries.next().is_some() {
-            return Err(format!("{} is not empty.", folder.display()));
+            return Err(
+                "The project folder is not empty. Choose a new or empty folder.".to_owned(),
+            );
         }
     }
     Ok((folder, trimmed_name.to_owned(), preset.to_owned()))
 }
 
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &NewProjectDialog) {
+    let folder = dialog.folder.trim();
+    ui[dialog.folder_edit].set_hint(if folder.is_empty() {
+        "Project folder path".to_owned()
+    } else {
+        folder.to_owned()
+    });
     match validate_new_project(&dialog.folder, &dialog.name, dialog.preset_index) {
         Ok((folder, _, preset)) => {
             ui[dialog.validation].set_caption(format!(
-                "Project folder is available. Preset {preset} will write schema/ files."
+                "Folder is available. Preset {preset} will copy the schema files."
             ));
             ui[dialog.ok].set_enabled(!folder.as_os_str().is_empty());
         }
@@ -304,12 +318,12 @@ impl App {
         let manifest = Manifest::new(name.clone(), preset.clone(), preset.clone());
         let root = folder.to_string_lossy().into_owned();
         if let Err(error) = create_project_files_with_lfs(&NativeFs, &root, &manifest, dialog.lfs) {
-            let text = format!("Could not create project in {}: {error}", folder.display());
-            self.log_output(ui, text.clone());
+            let detail = format!("Could not create project in {}: {error}", folder.display());
+            self.log_output(ui, detail);
             status::set_message(ui, self.status, "New project failed");
             ui.message_box(
                 self.form,
-                &text,
+                "Could not create the project folder.\n\nCheck that the folder is writable, then try again.",
                 "New Project",
                 bevel::MessageIcon::Error,
                 bevel::MessageButtons::Ok,

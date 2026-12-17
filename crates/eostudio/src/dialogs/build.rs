@@ -1,11 +1,14 @@
 //! Build dialog (M11 C): choose one export target or Build All.
 
-use bevel::{BorderStyle, Button, Column, FormId, Handle, Label, ListItem, ListView, Ui};
-use eostudio_core::project::Target;
+use bevel::{
+    Anchors, BorderStyle, Button, Column, FormId, Handle, Label, ListItem, ListView, ModalResult,
+    Ui,
+};
+use eostudio_core::project::{Target, TargetFormat};
 
 use crate::app::App;
 use crate::dialogs::messages::WorkMsg;
-use crate::msg::Msg;
+use crate::msg::{MenuMsg, Msg};
 
 pub struct BuildDialog {
     pub form: FormId,
@@ -27,79 +30,123 @@ impl BuildDialog {
     }
 }
 
+pub(crate) fn target_format_label(format: TargetFormat) -> &'static str {
+    match format {
+        TargetFormat::Vanilla => "Vanilla server",
+        TargetFormat::Client => "Vanilla client",
+        TargetFormat::Eoserv => "EOSERV / etheos",
+        TargetFormat::Deep => "Deep (EoPub serv_*.epf)",
+    }
+}
+
+pub(crate) fn target_summary(name: &str, target: &Target) -> String {
+    let ids = match target.id_policy {
+        eostudio_core::idlock::IdPolicy::Stable => "Existing numeric IDs are kept",
+        eostudio_core::idlock::IdPolicy::Compact => "Numeric IDs are renumbered in key order",
+    };
+    let migrations = target
+        .server_schema
+        .map(|schema| format!(" Writes SQL migration scripts for {}.", schema.as_str()))
+        .unwrap_or_default();
+    format!(
+        "{name}: {} to {}, game version {}. {ids}.{migrations}",
+        target_format_label(target.format),
+        target.output,
+        target.target_game_version
+    )
+}
+
 pub fn show_build_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
     targets: &[(String, Target)],
 ) -> BuildDialog {
-    let width = 640;
-    let height = 340;
+    let width = 700;
+    let list_width = width - 24;
+    let usable = list_width - 4;
+    let list_height = (28 + targets.len() as i32 * 22).clamp(52, 196);
+    let summary_y = 48 + list_height + 8;
+    let summary_height = 48;
+    let buttons_y = summary_y + summary_height + 10;
+    let height = buttons_y + 23 + 32;
     let mut form = ui
         .form()
         .caption("Build Project")
         .size(width, height)
-        .border(BorderStyle::Dialog)
+        .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::BuildResult(result)));
     form.add(
         Label::new(
-            "Build one named export target or every target in order. Progress is written to Output; \
-             validation errors ask before overriding, and the loss report opens in a tab.",
+            "Choose a target to build, or build every target in order. Details are written to Output.",
         )
         .show_accel_char(false)
         .word_wrap(true)
-        .bounds(12, 10, width - 24, 32),
+        .bounds(14, 12, width - 28, 30)
+        .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
     let items: Vec<ListItem> = targets
         .iter()
         .map(|(name, target)| {
+            let summary = target_summary(name, target);
             ListItem::new(name.clone())
-                .subitem(target.format.as_str())
+                .subitem(target_format_label(target.format))
                 .subitem(target.output.clone())
-                .subitem(target.id_policy.as_str())
+                .hint(summary)
         })
         .collect();
     let list = form.add(
         ListView::new()
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(120))
-            .column(Column::new("Format").width(80))
-            .column(Column::new("Output").width(270))
-            .column(Column::new("Id policy").width(100))
+            .column(Column::new("Target").width(150))
+            .column(Column::new("Format").width(170))
+            .column(Column::new("Output").width(usable - 150 - 170))
             .items(items)
-            .bounds(12, 48, width - 24, 202)
+            .bounds(12, 48, list_width, list_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Work(WorkMsg::BuildSelect(row.unwrap_or(0)))),
     );
     if !targets.is_empty() {
         form.ui()[list].select(Some(0));
+        form.ui().focus(list);
     }
     let summary = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 254, width - 24, 30),
+            .bounds(14, summary_y, width - 28, summary_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
     );
     let has_targets = !targets.is_empty();
+    form.add(
+        Button::new("&Manage Targets\u{2026}")
+            .bounds(14, buttons_y, 124, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
+            .on_click(Msg::Menu(MenuMsg::ManageTargets)),
+    );
     let all = form.add(
         Button::new("Build &All")
             .enabled(has_targets)
-            .bounds(12, height - 53, 92, 23)
+            .bounds(146, buttons_y, 92, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::BuildStartAll)),
     );
     let ok = form.add(
         Button::new("&Build")
             .default(true)
             .enabled(has_targets)
-            .bounds(width - 12 - 82 - 8 - 78, height - 53, 82, 23)
+            .bounds(width - 14 - 82 - 8 - 78, buttons_y, 82, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::BuildStart)),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(bevel::ModalResult::Cancel)
-            .bounds(width - 12 - 78, height - 53, 78, 23),
+            .bounds(width - 14 - 78, buttons_y, 78, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     let dialog = BuildDialog {
         form: form.id(),
@@ -117,29 +164,55 @@ pub fn show_build_dialog(
 
 fn refresh_summary(ui: &mut Ui<Msg>, dialog: &BuildDialog) {
     let text = if dialog.targets.is_empty() {
-        "No build targets. Use Build > Manage targets… to add one.".to_owned()
+        "No build targets yet. Choose Manage Targets to add one.".to_owned()
     } else if let Some(target) = dialog.targets.get(dialog.selected) {
-        let schema = target
-            .server_schema
-            .map(|schema| format!(", migrations for {schema}"))
-            .unwrap_or_default();
-        format!(
-            "Target {}: format {}, output {}, id policy {}, target game version {}{}.",
-            dialog
-                .names
-                .get(dialog.selected)
-                .map(String::as_str)
-                .unwrap_or(""),
-            target.format,
-            target.output,
-            target.id_policy,
-            target.target_game_version,
-            schema
-        )
+        let name = dialog
+            .names
+            .get(dialog.selected)
+            .map(String::as_str)
+            .unwrap_or("");
+        target_summary(name, target)
     } else {
         String::new()
     };
     ui[dialog.summary].set_caption(text);
+}
+
+/// Confirmation shown when validation errors block a build: Build Anyway / Cancel.
+pub fn show_build_blocked_dialog(ui: &mut Ui<Msg>, owner: FormId, text: &str) -> FormId {
+    let width = 560;
+    let line_count = text.lines().count().max(1) as i32;
+    let body_height = (line_count * 16 + 10).clamp(56, 220);
+    let buttons_y = 16 + body_height + 14;
+    let height = buttons_y + 23 + 32;
+    let mut form = ui
+        .form()
+        .caption("Validation Errors")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Work(WorkMsg::BuildOverrideResult(result)));
+    form.add(
+        Label::new(text)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(16, 16, width - 32, body_height),
+    );
+    form.add(
+        Button::new("&Build Anyway")
+            .modal_result(ModalResult::Yes)
+            .bounds(width - 16 - 110 - 8 - 78, buttons_y, 110, 23),
+    );
+    let cancel = form.add(
+        Button::new("Cancel")
+            .default(true)
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 16 - 78, buttons_y, 78, 23),
+    );
+    form.ui().focus(cancel);
+    form.id()
 }
 
 impl App {

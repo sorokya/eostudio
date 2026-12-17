@@ -586,10 +586,25 @@ fn git_panel_hidden_without_repo_and_initialize_repository() {
     let dock = h.app().dock;
     assert_eq!(
         h.ui()[dock].is_panel_closed(git_id),
-        Some(true),
-        "Git panel is hidden outside a repository"
+        Some(false),
+        "Git panel stays visible outside a repository and explains why"
     );
     assert!(h.app().git.repo_root.is_none());
+    let notice = h.app().git.widgets.notice_label;
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("No Git repository") && caption.contains("Initialize Repository"),
+        "panel explains the missing repository: {caption}"
+    );
+    let commit = h.app().git.widgets.commit_button;
+    let stage = h.app().git.widgets.stage_all_button;
+    assert!(!h.ui()[commit].is_enabled());
+    assert!(!h.ui()[stage].is_enabled());
+    assert!(
+        h.ui()[commit].hint_text().contains("No Git repository"),
+        "disabled button explains itself: {}",
+        h.ui()[commit].hint_text()
+    );
 
     // Git menu offers Initialize Repository and disables repository commands.
     h.press_key(BevelKey::Char('g'), Modifiers::ALT);
@@ -1411,4 +1426,191 @@ fn polish1_screenshots_record_diff_and_map_diff() {
     let _ = h.render();
     let _ = h.render();
     save_app_screenshot(&mut h, "polish1-map-diff.png");
+}
+
+fn start_app_sized(
+    project_dir: &Path,
+    config: &Path,
+    width: u32,
+    height: u32,
+) -> (TestHooks, Harness<App>) {
+    fs::create_dir_all(config).expect("create test config dir");
+    let hooks = TestHooks::set(Some(config.to_path_buf()), Some(project_dir.to_path_buf()));
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, width as i32, height as i32);
+    wait_project(&mut h, project_dir);
+    (hooks, h)
+}
+
+#[test]
+fn git_panel_states_explain_and_disable_actions() {
+    let temp = TempDir::new("git-ui-states");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = seed_project(&repo);
+    git_commit_all(&repo, "base project");
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let widgets = &h.app().git.widgets;
+    let (commit, stage, unstage, pull, push, fetch, details) = (
+        widgets.commit_button,
+        widgets.stage_all_button,
+        widgets.unstage_all_button,
+        widgets.pull_button,
+        widgets.push_button,
+        widgets.fetch_button,
+        widgets.details_link,
+    );
+    let notice = widgets.notice_label;
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("Nothing to commit") && caption.contains("No remote configured"),
+        "clean repository with no remote says so: {caption}"
+    );
+    assert!(!h.ui()[commit].is_enabled());
+    assert_eq!(h.ui()[commit].hint_text(), "Nothing to commit.");
+    assert!(!h.ui()[stage].is_enabled());
+    assert_eq!(h.ui()[stage].hint_text(), "No unstaged changes.");
+    assert!(!h.ui()[unstage].is_enabled());
+    assert_eq!(h.ui()[unstage].hint_text(), "No staged changes.");
+    assert!(!h.ui()[pull].is_enabled());
+    assert_eq!(
+        h.ui()[pull].hint_text(),
+        "No remote repository is configured."
+    );
+    assert!(!h.ui()[push].is_enabled());
+    assert!(!h.ui()[fetch].is_enabled());
+    assert!(!h.ui()[details].is_visible());
+
+    // Unstaged changes: Commit stays disabled with a reason; staging enables Unstage All.
+    edit_working_tree(&mut project);
+    save_project(&mut project, &repo);
+    h.send(Msg::Git(GitMsg::Refresh));
+    wait_git_idle(&mut h);
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(caption.contains("stage changes to commit"), "{caption}");
+    assert!(!h.ui()[commit].is_enabled());
+    assert_eq!(
+        h.ui()[commit].hint_text(),
+        "Stage changes before committing."
+    );
+    h.send(Msg::Git(GitMsg::StageAll));
+    wait_until(&mut h, "all staged", |app| {
+        app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.staged.is_some())
+    });
+    assert!(h.ui()[unstage].is_enabled());
+    assert!(!h.ui()[commit].is_enabled());
+    assert_eq!(h.ui()[commit].hint_text(), "Enter a commit message.");
+    h.send(Msg::Git(GitMsg::CommitMessage("All changes".to_owned())));
+    assert!(h.ui()[commit].is_enabled());
+    h.send(Msg::Git(GitMsg::UnstageAll));
+    wait_until(&mut h, "all unstaged", |app| {
+        app.git.status_task.is_none() && app.git.status.iter().all(|entry| entry.staged.is_none())
+    });
+    assert!(!h.ui()[unstage].is_enabled());
+    assert_eq!(h.ui()[unstage].hint_text(), "No staged changes.");
+
+    // Network operations without a remote give a plain reason and Output details link.
+    h.send(Msg::Git(GitMsg::Push));
+    let _ = h.render();
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("no remote repository is configured"),
+        "plain push error: {caption}"
+    );
+    assert!(h.ui()[details].is_visible());
+    assert!(h.app().git.notice_error);
+
+    // Git missing disables pull/push/fetch and says so plainly.
+    h.send(Msg::Git(GitMsg::TestGitAvailable(false)));
+    let _ = h.render();
+    let caption = h.ui()[notice].caption().to_owned();
+    assert!(
+        caption.contains("Git is not installed"),
+        "missing git notice: {caption}"
+    );
+    assert!(!h.ui()[pull].is_enabled());
+    assert_eq!(
+        h.ui()[pull].hint_text(),
+        "Git is not installed; pull, push and fetch are unavailable."
+    );
+}
+
+#[test]
+#[ignore = "UX dialogs Git state screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+fn ux_dialogs_git_state_screens() {
+    let temp = TempDir::new("ux-dialogs-git");
+    for (width, height, label) in [(1024u32, 768u32, "1024"), (1920, 1080, "1920")] {
+        // Clean repository with changes and no remote.
+        let config = temp.path.join(format!("config-{label}"));
+        let repo = temp.path.join(format!("repo-{label}"));
+        init_repo(&repo);
+        let mut project = seed_project(&repo);
+        git_commit_all(&repo, "base project");
+        let (_hooks, mut h) = start_app_sized(&repo, &config, width, height);
+        let panel = h.app().git_panel;
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-clean.png"));
+
+        edit_working_tree(&mut project);
+        save_project(&mut project, &repo);
+        h.send(Msg::Git(GitMsg::Refresh));
+        wait_git_idle(&mut h);
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-changes.png"));
+
+        h.send(Msg::Git(GitMsg::StageAll));
+        wait_until(&mut h, "all staged", |app| {
+            app.git.status_task.is_none()
+                && app.git.status.iter().all(|entry| entry.staged.is_some())
+        });
+        h.send(Msg::Git(GitMsg::CommitMessage(
+            "Update project data".to_owned(),
+        )));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-ready.png"));
+
+        h.send(Msg::Git(GitMsg::TestGitAvailable(false)));
+        let _ = h.render();
+        save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-missing.png"));
+
+        // Conflict state.
+        let config = temp.path.join(format!("config-conflict-{label}"));
+        let repo = temp.path.join(format!("repo-conflict-{label}"));
+        init_repo(&repo);
+        let _project = seed_project(&repo);
+        let conflict_path = repo.join("conflict.txt");
+        fs::write(&conflict_path, "base\n").expect("write conflict base");
+        git_commit_all(&repo, "base project");
+        git_ok(Some(&repo), &["checkout", "-b", "feature"]);
+        fs::write(&conflict_path, "feature\n").expect("write feature side");
+        git_commit_all(&repo, "feature change");
+        git_ok(Some(&repo), &["checkout", "main"]);
+        fs::write(&conflict_path, "main\n").expect("write main side");
+        git_commit_all(&repo, "main change");
+        let merge = git_output(Some(&repo), &["merge", "feature"]);
+        assert!(!merge.status.success(), "merge should conflict");
+        let (_hooks, mut h) = start_app_sized(&repo, &config, width, height);
+        let panel = h.app().git_panel;
+        h.ui().activate_panel(panel);
+        let _ = h.render();
+        let _ = h.render();
+        let notice = h.app().git.widgets.notice_label;
+        let caption = h.ui()[notice].caption().to_owned();
+        assert!(caption.contains("Merge conflict"), "{caption}");
+        let commit = h.app().git.widgets.commit_button;
+        assert!(!h.ui()[commit].is_enabled());
+        assert!(
+            h.ui()[commit]
+                .hint_text()
+                .contains("Resolve merge conflicts"),
+            "{}",
+            h.ui()[commit].hint_text()
+        );
+        save_app_screenshot(&mut h, &format!("ux-dialogs-{label}-git-conflict.png"));
+    }
 }

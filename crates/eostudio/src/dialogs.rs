@@ -11,14 +11,15 @@ pub mod new_project;
 pub mod schema_update;
 pub mod settings;
 pub mod targets;
+pub mod unsaved;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bevel::{
-    BorderStyle, Button, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions, FileFilter,
-    FileView, FolderDialog, FolderDialogOptions, FormId, Handle, Image, Label, LinkLabel, ListItem,
-    ListView, ModalResult, ScrollBox, Ui,
+    Anchors, BorderStyle, Button, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions,
+    FileFilter, FileView, FolderDialog, FolderDialogOptions, FormId, Handle, Image, Label,
+    LinkLabel, ListItem, ListView, ModalResult, ScrollBox, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
@@ -51,11 +52,13 @@ pub fn show_open_project_dialog(
     initial_path: &str,
     recent_projects: &[String],
 ) -> OpenProjectDialog {
+    let width = 580;
+    let height = 340;
     let mut form = ui
         .form()
         .caption("Open Project")
-        .size(580, 340)
-        .border(BorderStyle::Dialog)
+        .size(width, height)
+        .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Project(ProjectMsg::OpenDialogResult(result)));
@@ -66,12 +69,15 @@ pub fn show_open_project_dialog(
     );
     let edit = form.add(
         Edit::new(initial_path)
+            .hint(initial_path)
             .bounds(12, 30, 456, 21)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .on_change(|text| Msg::Project(ProjectMsg::OpenDialogPath(text))),
     );
     form.add(
         Button::new("&Browse\u{2026}")
             .bounds(476, 29, 92, 23)
+            .anchors(Anchors::RIGHT | Anchors::TOP)
             .on_click(Msg::Project(ProjectMsg::OpenDialogBrowse)),
     );
     form.add(
@@ -84,16 +90,17 @@ pub fn show_open_project_dialog(
     } else {
         recent_projects
             .iter()
-            .map(|path| ListItem::new(path.clone()))
+            .map(|path| ListItem::new(path.clone()).hint(path))
             .collect()
     };
     form.add(
         ListView::new()
             .row_select(!recent_projects.is_empty())
             .show_header(false)
-            .column(bevel::Column::new("Project").width(540))
+            .column(bevel::Column::new("Project").width(520))
             .items(recent_items)
             .bounds(12, 79, 556, 180)
+            .anchors(Anchors::ALL)
             .on_change(|row| Msg::Project(ProjectMsg::OpenDialogRecent(row.unwrap_or(usize::MAX))))
             .on_activate(|row| Msg::Project(ProjectMsg::OpenDialogRecentActivate(row))),
     );
@@ -101,14 +108,17 @@ pub fn show_open_project_dialog(
         Button::new("&OK")
             .default(true)
             .modal_result(ModalResult::Ok)
-            .bounds(406, 282, 75, 23),
+            .bounds(width - 12 - 75 - 8 - 78, height - 58, 75, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
     form.add(
         Button::new("Cancel")
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(490, 282, 78, 23),
+            .bounds(width - 12 - 78, height - 58, 78, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
+    form.ui()[edit].select(0, 0);
     form.ui().focus(edit);
     OpenProjectDialog {
         form: form.id(),
@@ -453,26 +463,30 @@ pub fn show_delete_dialog(
     } else {
         sites.len()
     };
-    let width = 620;
+    let width = 640;
     let scroll_height = if count == 0 {
         24
     } else {
         (count as i32 * 24 + 8).clamp(84, 280)
     };
-    let buttons_y = 88 + scroll_height + 10;
+    let buttons_y = 92 + scroll_height + 10;
     let height = buttons_y + 23 + 32;
     let mut form = ui
         .form()
         .caption(format!("Delete {}", name))
         .size(width, height)
-        .border(BorderStyle::Dialog)
+        .border(BorderStyle::ResizableDialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::DeleteResult(result)));
     form.add(
-        Label::new(format!("Delete {}?", name))
-            .show_accel_char(false)
-            .bounds(12, 12, width - 24, 16),
+        Label::new(if help_file.is_some() {
+            format!("This will delete the help page {name}.")
+        } else {
+            format!("This will delete {name}.")
+        })
+        .show_accel_char(false)
+        .bounds(14, 12, width - 28, 16),
     );
     let detail = if help_file.is_some() {
         match count {
@@ -488,7 +502,7 @@ pub fn show_delete_dialog(
         }
     } else {
         match count {
-            0 => format!("Nothing references {name}."),
+            0 => format!("Nothing else references {name}."),
             1 => format!(
                 "{name} is referenced once. Nothing else is deleted; this reference \
                  becomes dangling and shows in Problems."
@@ -503,7 +517,7 @@ pub fn show_delete_dialog(
         Label::new(detail)
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 32, width - 24, 36),
+            .bounds(14, 34, width - 28, 36),
     );
     form.add(
         Label::new(if help_file.is_some() {
@@ -512,15 +526,20 @@ pub fn show_delete_dialog(
             format!("References ({count})")
         })
         .show_accel_char(false)
-        .bounds(12, 68, width - 24, 14),
+        .bounds(14, 72, width - 28, 14),
     );
-    let scroll = form.add(ScrollBox::new().bounds(12, 86, width - 24, scroll_height));
+    let scroll = form.add(
+        ScrollBox::new()
+            .bounds(14, 90, width - 28, scroll_height)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
+    );
     if count == 0 {
         form.add_to(
             scroll,
             Label::new("No references.")
                 .show_accel_char(false)
-                .bounds(4, 4, width - 40, 14),
+                .bounds(4, 4, width - 44, 14)
+                .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
         );
     } else if help_file.is_some() {
         let image = table_icon("");
@@ -532,7 +551,8 @@ pub fn show_delete_dialog(
                 LinkLabel::new(caption.clone())
                     .image(image.clone())
                     .hint(caption)
-                    .bounds(4, 4 + row as i32 * 24, width - 44, 18)
+                    .bounds(4, 4 + row as i32 * 24, width - 48, 18)
+                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                     .on_click(Msg::Tree(TreeMsg::DeleteOpenHelp {
                         file: link.file.clone(),
                         line: link.line,
@@ -554,7 +574,8 @@ pub fn show_delete_dialog(
                 LinkLabel::new(caption.clone())
                     .image(image)
                     .hint(caption)
-                    .bounds(4, 4 + row as i32 * 24, width - 44, 18)
+                    .bounds(4, 4 + row as i32 * 24, width - 48, 18)
+                    .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                     .on_click(Msg::Tree(TreeMsg::DeleteOpenSource {
                         source: site.source.clone(),
                         tile: site_tile(project, &site.source),
@@ -563,18 +584,21 @@ pub fn show_delete_dialog(
             );
         }
     }
-    form.add(Button::new("&Delete").modal_result(ModalResult::Ok).bounds(
-        width - 12 - 75 - 8 - 78,
-        buttons_y,
-        75,
-        23,
-    ));
     form.add(
+        Button::new("&Delete")
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 14 - 75 - 8 - 78, buttons_y, 75, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
+    );
+    let cancel = form.add(
         Button::new("Cancel")
+            .default(true)
             .cancel(true)
             .modal_result(ModalResult::Cancel)
-            .bounds(width - 12 - 78, buttons_y, 78, 23),
+            .bounds(width - 14 - 78, buttons_y, 78, 23)
+            .anchors(Anchors::RIGHT | Anchors::BOTTOM),
     );
+    form.ui().focus(cancel);
     DeleteDialog {
         form: form.id(),
         target,
@@ -722,6 +746,7 @@ pub fn show_rename_key_dialog(
             .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
     );
     form.ui().focus(edit);
+    form.ui()[edit].select_all();
     let dialog = RenameKeyDialog {
         form: form.id(),
         target,
@@ -808,6 +833,7 @@ pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) 
             .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
     );
     form.ui().focus(edit);
+    form.ui()[edit].select_all();
     let dialog = NewHelpDialog {
         form: form.id(),
         edit,
@@ -843,7 +869,7 @@ pub fn update_new_map_dialog(
     match (width, height) {
         (Ok(width), Ok(height)) => {
             ui[dialog.validation].set_caption(format!(
-                "Map size: {} x {} tiles (stored header values).",
+                "Map size: {} x {} tiles.",
                 width + 1,
                 height + 1
             ));
@@ -873,10 +899,10 @@ pub fn show_new_quest_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewQuestDialog 
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::NewQuestResult(result)));
     form.add(
-        Label::new("Create a new quest with a minimal valid template and a unique key.")
+        Label::new("Create a new quest from a minimal template.")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 12, width - 24, 30),
+            .bounds(12, 12, width - 24, 20),
     );
     form.add(
         Label::new("Dialect:")
@@ -930,10 +956,10 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::NewMapResult(result)));
     form.add(
-        Label::new("Create an empty map. Width and height are stored header values.")
+        Label::new("Create an empty map. Width and height are in tiles.")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 12, width - 24, 30),
+            .bounds(12, 12, width - 24, 20),
     );
     form.add(
         Label::new("Width:")
@@ -959,11 +985,11 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     );
     form.add(
         Label::new(format!(
-            "Both must be whole numbers from 0 to {EO_CHAR_MAX} (the stored EMF width/height)."
+            "Choose a width and height from 0 to {EO_CHAR_MAX}."
         ))
         .show_accel_char(false)
         .word_wrap(true)
-        .bounds(12, 78, width - 24, 30),
+        .bounds(12, 78, width - 24, 18),
     );
     let validation = form.add(
         Label::new(format!(
@@ -987,6 +1013,7 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
             .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
     );
     form.ui().focus(width_edit);
+    form.ui()[width_edit].select_all();
     let dialog = NewMapDialog {
         form: form.id(),
         width_edit,

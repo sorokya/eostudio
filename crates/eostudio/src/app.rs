@@ -85,6 +85,12 @@ fn edit_project_fields<R>(
     Some(result)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingAppClose {
+    Project,
+    Exit,
+}
+
 /// The application shell state.
 pub struct App {
     pub(crate) form: FormId,
@@ -138,6 +144,10 @@ pub struct App {
     pub(crate) bitmaps: Option<AppBitmapSource>,
     /// The document waiting for the answer to its "Save changes?" prompt.
     pub(crate) pending_close: Option<DocKey>,
+    /// Whether a pending unsaved-changes prompt is for closing the project or exiting.
+    pending_app_close: Option<PendingAppClose>,
+    /// The visible "ID Lock Repaired" prompt, replaced if another repair happens.
+    lock_repair_prompt: Option<FormId>,
     /// Reusable chooser for a tile with several stacked spawns/items.
     pub(crate) map_pick: Handle<PickList<Msg>>,
     pub(crate) map_pick_targets: Vec<map_doc::TileTarget>,
@@ -291,6 +301,8 @@ impl Application for App {
             ref_ui: RefUi::new(ref_picker),
             bitmaps: None,
             pending_close: None,
+            pending_app_close: None,
+            lock_repair_prompt: None,
             map_pick,
             map_pick_targets: Vec::new(),
             map_pick_from: None,
@@ -435,8 +447,8 @@ impl App {
             MenuMsg::Save => {
                 self.save_project(ui);
             }
-            MenuMsg::CloseProject => self.close_project(ui),
-            MenuMsg::Exit => self.exit(ui),
+            MenuMsg::CloseProject => self.request_close_project(ui),
+            MenuMsg::Exit => self.request_exit(ui),
             MenuMsg::Undo => self.undo_redo(ui, true),
             MenuMsg::Redo => self.undo_redo(ui, false),
             MenuMsg::Cut => {
@@ -575,13 +587,12 @@ impl App {
                 let title =
                     document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
                 self.pending_close = Some(key);
-                ui.message_box(
+                dialogs::unsaved::show_unsaved_dialog(
+                    ui,
                     self.form,
-                    &format!("Save changes to {title}?"),
-                    "EO Studio",
-                    MessageIcon::Question,
-                    MessageButtons::YesNoCancel,
-                    |result| Msg::Document(DocumentMsg::ClosePromptResult(result)),
+                    "Save changes before closing this document?",
+                    &[title],
+                    dialogs::unsaved::UnsavedAction::Document,
                 );
             } else {
                 self.close_document_now(ui, &key);
@@ -638,6 +649,90 @@ impl App {
                 self.close_document_now(ui, &key);
             }
             _ => {}
+        }
+    }
+
+    /// Whether closing the project or exiting would lose unsaved edits.
+    fn has_unsaved_changes(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.project.is_dirty())
+            || self.documents.iter().any(|document| document.dirty)
+    }
+
+    /// Human-readable list of what would be lost on close or exit.
+    fn unsaved_items(&self) -> Vec<String> {
+        let project = self.open.as_ref().map(|open| open.project.as_ref());
+        let mut items: Vec<String> = self
+            .documents
+            .iter()
+            .filter(|document| document.dirty)
+            .map(|document| document_title(project, &document.key))
+            .collect();
+        if items.is_empty() && project.is_some_and(Project::is_dirty) {
+            items.push("Project edits (records added, removed or renamed, or settings)".to_owned());
+        }
+        if items.is_empty() {
+            items.push("Project changes".to_owned());
+        }
+        items
+    }
+
+    fn request_close_project(&mut self, ui: &mut Ui<Msg>) {
+        if !self.has_unsaved_changes() {
+            self.close_project_now(ui);
+            return;
+        }
+        let items = self.unsaved_items();
+        self.pending_app_close = Some(PendingAppClose::Project);
+        dialogs::unsaved::show_unsaved_dialog(
+            ui,
+            self.form,
+            "Save changes before closing the project?",
+            &items,
+            dialogs::unsaved::UnsavedAction::ProjectClose,
+        );
+    }
+
+    fn request_exit(&mut self, ui: &mut Ui<Msg>) {
+        if !self.has_unsaved_changes() {
+            self.exit_now(ui);
+            return;
+        }
+        let items = self.unsaved_items();
+        self.pending_app_close = Some(PendingAppClose::Exit);
+        dialogs::unsaved::show_unsaved_dialog(
+            ui,
+            self.form,
+            "Save changes before exiting EO Studio?",
+            &items,
+            dialogs::unsaved::UnsavedAction::Exit,
+        );
+    }
+
+    fn finish_app_close_prompt(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(action) = self.pending_app_close.take() else {
+            return;
+        };
+        match action {
+            PendingAppClose::Project => match result {
+                ModalResult::Yes => {
+                    if self.save_project(ui) {
+                        self.close_project_now(ui);
+                    }
+                }
+                ModalResult::No => self.close_project_now(ui),
+                _ => {}
+            },
+            PendingAppClose::Exit => match result {
+                ModalResult::Yes => {
+                    if self.save_project(ui) {
+                        self.exit_now(ui);
+                    }
+                }
+                ModalResult::No => self.exit_now(ui),
+                _ => {}
+            },
         }
     }
 
@@ -795,6 +890,8 @@ impl App {
             DocumentMsg::Activate(key) => self.activate_document(ui, &key),
             DocumentMsg::CloseAll => self.close_all_documents(ui),
             DocumentMsg::ClosePromptResult(result) => self.finish_close_prompt(ui, result),
+            DocumentMsg::ProjectClosePromptResult(result)
+            | DocumentMsg::ExitPromptResult(result) => self.finish_app_close_prompt(ui, result),
         }
     }
 
@@ -949,8 +1046,26 @@ impl App {
                     |_| Msg::Help(HelpMsg::MessageBoxClosed),
                 );
             }
-            HelpMsg::MessageBoxClosed => {}
+            HelpMsg::MessageBoxClosed => {
+                self.lock_repair_prompt = None;
+            }
         }
+    }
+
+    /// Tells the user that a conflicted `ids.lock.toml` was repaired.
+    pub(crate) fn notify_lock_repaired(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(form) = self.lock_repair_prompt.take() {
+            ui.close(form);
+        }
+        let form = ui.message_box(
+            self.form,
+            "The ID lock file had merge conflicts and was repaired automatically.\n\nReview the merged IDs, then save the project to keep them.",
+            "ID Lock Repaired",
+            MessageIcon::Information,
+            MessageButtons::Ok,
+            |_| Msg::Help(HelpMsg::MessageBoxClosed),
+        );
+        self.lock_repair_prompt = Some(form);
     }
 
     fn show_open_dialog(&mut self, ui: &mut Ui<Msg>) {
@@ -1090,6 +1205,7 @@ impl App {
         self.remembered_tabs = self.settings.tabs_for(&project_key);
         self.activate_palette_tab = false;
         self.restore_project_layout(ui, &project_key);
+        self.git.custom_columns = false;
         if let Some(widths) = self
             .settings
             .project_columns
@@ -1100,6 +1216,7 @@ impl App {
             for (index, width) in widths.iter().enumerate() {
                 ui[list].set_column_width(index, *width);
             }
+            self.git.custom_columns = true;
         }
         let bitmaps = AppBitmapSource::new(Arc::new(NativeFs), path.clone());
         if let Some(schema) = self
@@ -1128,7 +1245,11 @@ impl App {
         let loaded = format!("Loaded project in {load_ms} ms");
         status::set_message(ui, self.status, loaded.clone());
         self.log_output(ui, loaded);
+        let mut repaired_lock = false;
         for note in notes {
+            if note.contains("Repaired conflicted ids.lock.toml") {
+                repaired_lock = true;
+            }
             self.log_output(ui, note);
         }
 
@@ -1143,13 +1264,19 @@ impl App {
         if let Some(content) = self.pending_loss_after_open.take() {
             crate::loss_doc::open_loss_report(self, ui, content);
         }
+        if repaired_lock {
+            self.notify_lock_repaired(ui);
+        }
     }
 
     fn report_open_error(&mut self, ui: &mut Ui<Msg>, path: &Path, error: &str) {
         self.show_welcome(ui);
         status::set_message(ui, self.status, "Failed to open project");
         self.log_output(ui, format!("Failed to open {}: {error}", path.display()));
-        let text = format!("Could not open project:\n{}\n\n{error}", path.display());
+        let text = format!(
+            "Could not open the project:\n{}\n\nCheck that the folder contains eostudio.toml and can be read.",
+            path.display()
+        );
         ui.message_box(
             self.form,
             &text,
@@ -1194,10 +1321,10 @@ impl App {
             Err(error) => {
                 status::set_message(ui, self.status, "Save failed");
                 self.log_output(ui, format!("Save failed: {error}"));
-                let text = format!("Could not save project:\n\n{error}");
+                let text = "Could not save the project.\n\nYour changes are still open. Check that the project folder is writable and has free disk space, then try File > Save again.";
                 ui.message_box(
                     self.form,
-                    &text,
+                    text,
                     "Save Project",
                     MessageIcon::Error,
                     MessageButtons::Ok,
@@ -1208,7 +1335,8 @@ impl App {
         }
     }
 
-    fn close_project(&mut self, ui: &mut Ui<Msg>) {
+    fn close_project_now(&mut self, ui: &mut Ui<Msg>) {
+        self.pending_app_close = None;
         self.save_panel_columns(ui);
         if let Some(key) = self.current_project_key.clone() {
             let tabs = self.remembered_tabs.clone();
@@ -1564,6 +1692,7 @@ impl App {
 
     fn discard_documents(&mut self, ui: &mut Ui<Msg>) {
         self.pending_close = None;
+        self.pending_app_close = None;
         let mut documents = std::mem::take(&mut self.documents);
         for document in &mut documents {
             if let Some(map) = document.map.as_mut() {
@@ -4974,7 +5103,8 @@ impl App {
         }
     }
 
-    fn exit(&mut self, ui: &mut Ui<Msg>) {
+    fn exit_now(&mut self, ui: &mut Ui<Msg>) {
+        self.pending_app_close = None;
         if !self.problem_state.collapsed
             && let Some(layout) = self.current_layout_with_deferred(ui)
         {
