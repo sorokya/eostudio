@@ -1,3 +1,4 @@
+mod find;
 mod formulas_sim;
 mod gfx;
 mod harness;

@@ -18,5 +18,6 @@ pub mod project;
 pub mod record;
 pub mod schema;
 pub mod schema_edit;
+pub mod search;
 pub mod text;
 pub mod validate;

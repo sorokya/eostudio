@@ -1,0 +1,1121 @@
+//! Project-wide Find: the query bar, scope options, timer-driven search
+//! slices and the grouped Find results panel (M5 task B, DESIGN.md §6.1).
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bevel::{
+    Align, Bevel, Canvas, CheckBox, Column, Edit, Handle, Image, ImageList, Label, ListGroup,
+    ListItem, ListView, ListViewStyle, Panel, TimerId, Ui,
+};
+use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbReady, ThumbService, record_icon};
+use eostudio_core::edit::FieldPath;
+use eostudio_core::project::{Fs, NativeFs, Project};
+use eostudio_core::search::{
+    SearchGroup, SearchJob, SearchLocation, SearchMatch, SearchQuery, SearchScope,
+};
+
+use crate::app::App;
+use crate::documents::DocKey;
+use crate::editor::record as record_editor;
+use crate::msg::{FindMsg, Msg};
+use crate::shell::{dock, status};
+
+/// Search slice interval: the UI advances one short slice per timer tick.
+pub const FIND_TICK: Duration = Duration::from_millis(10);
+/// Time budget for one slice, leaving the event loop responsive on large projects.
+pub const FIND_SLICE_BUDGET: Duration = Duration::from_millis(6);
+
+/// Handles to the Find results panel's widgets.
+pub struct FindWidgets {
+    pub query: Handle<Edit<Msg>>,
+    pub match_case: Handle<CheckBox<Msg>>,
+    pub whole_word: Handle<CheckBox<Msg>>,
+    pub tables: Handle<CheckBox<Msg>>,
+    pub maps: Handle<CheckBox<Msg>>,
+    pub client_text: Handle<CheckBox<Msg>>,
+    pub help: Handle<CheckBox<Msg>>,
+    pub status: Handle<Label>,
+    pub list: Handle<ListView<Msg>>,
+}
+
+/// Generic table icons always present at the start of the results image list.
+#[derive(Clone, Copy)]
+struct GenericIcons {
+    items: usize,
+    npcs: usize,
+    spells: usize,
+    classes: usize,
+    shops: usize,
+    inns: usize,
+    skill_masters: usize,
+    drops: usize,
+    talk: usize,
+    maps: usize,
+    quests: usize,
+    graphics: usize,
+    default: usize,
+}
+
+impl GenericIcons {
+    fn index(self, table: &str) -> usize {
+        match table {
+            "items" => self.items,
+            "npcs" => self.npcs,
+            "spells" => self.spells,
+            "classes" => self.classes,
+            "shops" => self.shops,
+            "inns" => self.inns,
+            "skill_masters" => self.skill_masters,
+            "drops" => self.drops,
+            "talk" => self.talk,
+            "maps" => self.maps,
+            "quests" => self.quests,
+            "graphics" | "gfx" => self.graphics,
+            _ => self.default,
+        }
+    }
+}
+
+fn base_images() -> (ImageList, GenericIcons) {
+    let mut images = ImageList::new(16, 16);
+    let mut add = |table: &str| images.add(&eostudio::table_icons::table_icon(table));
+    let items = add("items");
+    let npcs = add("npcs");
+    let spells = add("spells");
+    let classes = add("classes");
+    let shops = add("shops");
+    let inns = add("inns");
+    let skill_masters = add("skill_masters");
+    let drops = add("drops");
+    let talk = add("talk");
+    let maps = add("maps");
+    let quests = add("quests");
+    let graphics = add("graphics");
+    let default = add("");
+    (
+        images,
+        GenericIcons {
+            items,
+            npcs,
+            spells,
+            classes,
+            shops,
+            inns,
+            skill_masters,
+            drops,
+            talk,
+            maps,
+            quests,
+            graphics,
+            default,
+        },
+    )
+}
+
+#[derive(Debug, Clone)]
+struct FindRow {
+    icon: usize,
+    caption: String,
+    match_text: String,
+    tooltip: String,
+}
+
+/// App-side state of the Find results panel.
+pub(crate) struct FindState {
+    pub(crate) widgets: FindWidgets,
+    pub(crate) query: String,
+    pub(crate) match_case: bool,
+    pub(crate) whole_word: bool,
+    pub(crate) include_tables: bool,
+    pub(crate) include_maps: bool,
+    pub(crate) include_client_text: bool,
+    pub(crate) include_help: bool,
+    pub(crate) job: Option<SearchJob>,
+    pub(crate) timer: Option<TimerId>,
+    focus_timer: Option<TimerId>,
+    pub(crate) results: Vec<SearchMatch>,
+    /// Item row index (after grouping) to result index.
+    pub(crate) view_rows: Vec<usize>,
+    pub(crate) current: Option<usize>,
+    pub(crate) finished: bool,
+    pub(crate) last_ms: u64,
+    pub(crate) searched_revision: u64,
+    search_started: Option<Instant>,
+    pub(crate) images: ImageList,
+    generics: GenericIcons,
+    pub(crate) thumb_indices: HashMap<ThumbKey, usize>,
+    pub(crate) pending: HashSet<ThumbKey>,
+    service: Option<ThumbService>,
+    group_count: usize,
+    panel_width: i32,
+}
+
+impl FindState {
+    pub(crate) fn new(widgets: FindWidgets) -> Self {
+        let (images, generics) = base_images();
+        Self {
+            widgets,
+            query: String::new(),
+            match_case: false,
+            whole_word: false,
+            include_tables: true,
+            include_maps: true,
+            include_client_text: true,
+            include_help: true,
+            job: None,
+            timer: None,
+            focus_timer: None,
+            results: Vec::new(),
+            view_rows: Vec::new(),
+            current: None,
+            finished: true,
+            last_ms: 0,
+            searched_revision: 0,
+            search_started: None,
+            images,
+            generics,
+            thumb_indices: HashMap::new(),
+            pending: HashSet::new(),
+            service: None,
+            group_count: 0,
+            panel_width: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_searching(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Resets the panel's state when a project is loaded or closed.
+    fn reset(&mut self, ui: &mut Ui<Msg>, service: Option<ThumbService>) {
+        let (images, generics) = base_images();
+        self.images = images;
+        self.generics = generics;
+        self.thumb_indices.clear();
+        self.pending.clear();
+        self.service = service;
+        self.query.clear();
+        self.match_case = false;
+        self.whole_word = false;
+        self.include_tables = true;
+        self.include_maps = true;
+        self.include_client_text = true;
+        self.include_help = true;
+        self.job = None;
+        if let Some(timer) = self.focus_timer.take() {
+            ui.kill_timer(timer);
+        }
+        self.results.clear();
+        self.view_rows.clear();
+        self.current = None;
+        self.finished = true;
+        self.last_ms = 0;
+        self.searched_revision = 0;
+        self.search_started = None;
+        self.group_count = 0;
+        self.panel_width = 0;
+        let widgets = &self.widgets;
+        ui[widgets.query].set_text("");
+        ui[widgets.match_case].set_checked(false);
+        ui[widgets.whole_word].set_checked(false);
+        ui[widgets.tables].set_checked(true);
+        ui[widgets.maps].set_checked(true);
+        ui[widgets.client_text].set_checked(true);
+        ui[widgets.help].set_checked(true);
+        self.refresh_results(ui, None);
+    }
+
+    fn add_thumbnail(&mut self, key: ThumbKey, image: Image) {
+        if self.thumb_indices.contains_key(&key) {
+            return;
+        }
+        let index = self.images.push(image);
+        self.thumb_indices.insert(key, index);
+    }
+
+    fn thumb_index(&mut self, key: ThumbKey) -> Option<usize> {
+        if let Some(&index) = self.thumb_indices.get(&key) {
+            return Some(index);
+        }
+        if let Some(service) = &self.service {
+            if let Some(image) = service.request(key.clone()) {
+                let index = self.images.push(image);
+                self.thumb_indices.insert(key, index);
+                return Some(index);
+            }
+            self.pending.insert(key);
+        }
+        None
+    }
+
+    fn icon_for(&mut self, project: &Project, m: &SearchMatch) -> usize {
+        match &m.location {
+            SearchLocation::Record { table, key, .. } => {
+                let record = project
+                    .tables
+                    .get(table)
+                    .and_then(|records| records.get(key));
+                if let Some(record) = record
+                    && let Some(mut thumb) = record_icon(project, table, record)
+                    && project
+                        .graphics
+                        .files
+                        .get(&thumb.gfx_file)
+                        .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
+                {
+                    thumb.size = eostudio::thumbs::ThumbSize::Small16;
+                    if let Some(index) = self.thumb_index(thumb) {
+                        return index;
+                    }
+                }
+                self.generics.index(table)
+            }
+            SearchLocation::Attached {
+                table,
+                owner_key,
+                index,
+                ..
+            } => {
+                let record = project
+                    .attached
+                    .get(table)
+                    .and_then(|by_owner| by_owner.get(owner_key))
+                    .and_then(|records| records.get(*index));
+                if let Some(record) = record
+                    && let Some(mut thumb) = record_icon(project, table, record)
+                    && project
+                        .graphics
+                        .files
+                        .get(&thumb.gfx_file)
+                        .is_some_and(|gfx| gfx.bitmaps.contains_key(&thumb.resource_id))
+                {
+                    thumb.size = eostudio::thumbs::ThumbSize::Small16;
+                    if let Some(index) = self.thumb_index(thumb) {
+                        return index;
+                    }
+                }
+                self.generics.index(table)
+            }
+            SearchLocation::Map { .. } => self.generics.maps,
+            SearchLocation::ClientText { .. } | SearchLocation::HelpPage { .. } => {
+                self.generics.default
+            }
+            SearchLocation::Quest { .. } => self.generics.quests,
+        }
+    }
+
+    /// Rebuilds the grouped result rows and status label from `self.results`.
+    pub(crate) fn refresh_results(&mut self, ui: &mut Ui<Msg>, project: Option<&Project>) {
+        let list = self.widgets.list;
+        let width = if self.panel_width > 0 {
+            self.panel_width
+        } else {
+            ui.widget_rect(list).map_or(842, |rect| rect.width)
+        };
+        for (index, width) in find_column_widths(width).into_iter().enumerate() {
+            ui[list].set_column_width(index, width);
+        }
+        let Some(project) = project else {
+            self.view_rows.clear();
+            self.group_count = 0;
+            ui[list].set_virtual_rows(0, |_| ListItem::new(""));
+            ui[list].set_groups([]);
+            self.update_status(ui);
+            return;
+        };
+        let mut grouped: Vec<(SearchGroup, Vec<usize>)> = Vec::new();
+        for (index, m) in self.results.iter().enumerate() {
+            let group = m.group();
+            if let Some((_, indices)) = grouped.iter_mut().find(|(g, _)| *g == group) {
+                indices.push(index);
+            } else {
+                grouped.push((group, vec![index]));
+            }
+        }
+        let mut rows: Vec<FindRow> = Vec::with_capacity(self.results.len());
+        let mut view_rows: Vec<usize> = Vec::with_capacity(self.results.len());
+        let mut groups: Vec<ListGroup> = Vec::new();
+        for (group, indices) in grouped {
+            let count = indices.len();
+            for result_index in indices {
+                let m = self.results[result_index].clone();
+                let icon = self.icon_for(project, &m);
+                rows.push(FindRow {
+                    icon,
+                    caption: m.caption.clone(),
+                    match_text: highlight_snippet(&m.text, &m.ranges),
+                    tooltip: format!(
+                        "{}\n{}\n{}",
+                        m.caption,
+                        m.text,
+                        location_detail(&m.location)
+                    ),
+                });
+                view_rows.push(result_index);
+            }
+            groups.push(ListGroup::new(format!("{} ({count})", group_title(&group))).items(count));
+        }
+        self.group_count = groups.len();
+        self.view_rows = view_rows;
+        let count = rows.len();
+        let rows = Arc::new(rows);
+        let closure_rows = rows.clone();
+        ui[list].set_images(self.images.clone());
+        ui[list].set_virtual_rows(count, move |row| {
+            let Some(entry) = closure_rows.get(row) else {
+                return ListItem::new("");
+            };
+            ListItem::new(entry.caption.clone())
+                .image(entry.icon)
+                .subitem(entry.match_text.clone())
+                .hint(entry.tooltip.clone())
+        });
+        ui[list].set_groups(groups);
+        if let Some(current) = self.current.filter(|row| *row < count) {
+            ui[list].select(Some(current));
+        } else if count > 0 {
+            ui[list].select(Some(0));
+        } else {
+            ui[list].select(None);
+        }
+        self.update_status(ui);
+    }
+
+    fn update_status(&self, ui: &mut Ui<Msg>) {
+        let label = self.widgets.status;
+        let text = if self.query.is_empty() {
+            "Type to search records, maps, client text and help".to_owned()
+        } else if !self.finished {
+            let total = self.results.len();
+            format!(
+                "Searching\u{2026} {total} result{}",
+                if total == 1 { "" } else { "s" }
+            )
+        } else if self.results.is_empty() {
+            "No results".to_owned()
+        } else {
+            let total = self.results.len();
+            let groups = self.group_count;
+            format!(
+                "{total} result{} in {groups} group{}, {} ms",
+                if total == 1 { "" } else { "s" },
+                if groups == 1 { "" } else { "s" },
+                self.last_ms
+            )
+        };
+        ui[label].set_caption(text);
+    }
+}
+
+/// Builds the Find results panel body: a query/options bar above the results
+/// report list.
+pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
+    let row = ui.add(
+        body,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 0, 0, 29),
+    );
+    ui.add(
+        row,
+        Label::new("Find:")
+            .bounds(6, 7, 30, 16)
+            .show_accel_char(false),
+    );
+    let query = ui.add(
+        row,
+        Edit::new("")
+            .bounds(36, 3, 180, 22)
+            .on_change(|text| Msg::Find(FindMsg::QueryChanged(text))),
+    );
+    let match_case = ui.add(
+        row,
+        CheckBox::new("Match &case")
+            .bounds(222, 7, 86, 17)
+            .on_change(|on| Msg::Find(FindMsg::SetMatchCase(on))),
+    );
+    let whole_word = ui.add(
+        row,
+        CheckBox::new("&Whole word")
+            .bounds(310, 7, 92, 17)
+            .on_change(|on| Msg::Find(FindMsg::SetWholeWord(on))),
+    );
+    let tables = ui.add(
+        row,
+        CheckBox::new("&Tables")
+            .bounds(408, 7, 62, 17)
+            .checked(true)
+            .on_change(|on| Msg::Find(FindMsg::SetTables(on))),
+    );
+    let maps = ui.add(
+        row,
+        CheckBox::new("&Maps")
+            .bounds(472, 7, 54, 17)
+            .checked(true)
+            .on_change(|on| Msg::Find(FindMsg::SetMaps(on))),
+    );
+    let client_text = ui.add(
+        row,
+        CheckBox::new("&Strings")
+            .bounds(528, 7, 64, 17)
+            .checked(true)
+            .on_change(|on| Msg::Find(FindMsg::SetClientText(on))),
+    );
+    let help = ui.add(
+        row,
+        CheckBox::new("&Help")
+            .bounds(594, 7, 48, 17)
+            .checked(true)
+            .on_change(|on| Msg::Find(FindMsg::SetHelp(on))),
+    );
+    let status = ui.add(
+        row,
+        Label::new("Type to search records, maps, text")
+            .bounds(648, 7, 190, 16)
+            .show_accel_char(false),
+    );
+    ui.add(
+        body,
+        Canvas::new()
+            .align(Align::Client)
+            .on_resize(|size| Msg::Find(FindMsg::PanelResized(size.width))),
+    );
+    let (initial_images, _) = base_images();
+    let list = ui.add(
+        body,
+        ListView::new()
+            .style(ListViewStyle::Report)
+            .images(initial_images)
+            .row_select(true)
+            .hide_selection(false)
+            .show_header(true)
+            .align(Align::Client)
+            .column(Column::new("Result").width(340))
+            .column(Column::new("Match").width(480))
+            .virtual_rows(0, |_| ListItem::new(""))
+            .on_activate(|row| Msg::Find(FindMsg::Activate(row))),
+    );
+    FindWidgets {
+        query,
+        match_case,
+        whole_word,
+        tables,
+        maps,
+        client_text,
+        help,
+        status,
+        list,
+    }
+}
+
+/// The text shown by a client text document tab (EDF lines or EHF source
+/// lines from the project model).
+pub(crate) fn text_document(project: &Project, relative: &str) -> String {
+    eostudio_core::search::client_document_lines(project, relative)
+        .map(|lines| lines.join("\n"))
+        .unwrap_or_default()
+}
+
+fn find_column_widths(total: i32) -> [i32; 2] {
+    let available = (total - 24).max(260);
+    let result = ((available * 42) / 100).clamp(190, 380);
+    let matched = (available - result).max(160);
+    [result, matched]
+}
+
+fn group_title(group: &SearchGroup) -> String {
+    match group {
+        SearchGroup::Table(table) => table_title(table),
+        SearchGroup::Map => "Maps".to_owned(),
+        SearchGroup::ClientText => "Client Strings".to_owned(),
+        SearchGroup::Help => "Help Pages".to_owned(),
+        SearchGroup::Quest => "Quests".to_owned(),
+    }
+}
+
+fn table_title(table: &str) -> String {
+    match table {
+        "items" => "Items".to_owned(),
+        "npcs" => "NPCs".to_owned(),
+        "spells" => "Spells".to_owned(),
+        "classes" => "Classes".to_owned(),
+        "shops" => "Shops".to_owned(),
+        "inns" => "Inns".to_owned(),
+        "skill_masters" => "Skill Masters".to_owned(),
+        "drops" => "Drops".to_owned(),
+        "talk" => "Talk".to_owned(),
+        "maps" => "Maps".to_owned(),
+        "quests" => "Quests".to_owned(),
+        other => {
+            let mut out = String::new();
+            let mut capitalize = true;
+            for ch in other.chars() {
+                if ch == '_' || ch == '-' {
+                    out.push(' ');
+                    capitalize = true;
+                } else if capitalize {
+                    out.extend(ch.to_uppercase());
+                    capitalize = false;
+                } else {
+                    out.push(ch);
+                }
+            }
+            out
+        }
+    }
+}
+
+fn location_detail(location: &SearchLocation) -> String {
+    match location {
+        SearchLocation::Record { table, key, path } => match path {
+            Some(path) if !path.as_str().is_empty() => format!("{table}/{key}.{path}"),
+            _ => format!("{table}/{key}"),
+        },
+        SearchLocation::Attached {
+            owner_table,
+            owner_key,
+            table,
+            index,
+            path,
+        } => match path {
+            Some(path) if !path.as_str().is_empty() => {
+                format!("{owner_table}/{owner_key}/{table}[{index}].{path}")
+            }
+            _ => format!("{owner_table}/{owner_key}/{table}[{index}]"),
+        },
+        SearchLocation::Map { key, x, y, field } => match (x, y) {
+            (Some(x), Some(y)) => format!("maps/{key} ({x},{y}) {field}"),
+            _ => format!("maps/{key} {field}"),
+        },
+        SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {
+            format!("{file}:{line}")
+        }
+        SearchLocation::Quest { key, line } => format!("quests/{key}:{line}"),
+    }
+}
+
+/// A short snippet around the first match with every match wrapped in `[` `]`.
+fn highlight_snippet(text: &str, ranges: &[Range<usize>]) -> String {
+    let Some(first) = ranges.first() else {
+        return text.replace('\n', " ");
+    };
+    let last = ranges.last().unwrap_or(first);
+    let window_start = clamp_start(text, first.start, 36);
+    let window_end = clamp_end(text, last.end, 90);
+    let mut out = String::new();
+    if window_start > 0 {
+        out.push('\u{2026}');
+    }
+    let mut cursor = window_start;
+    for range in ranges {
+        let start = range.start.max(window_start).max(cursor);
+        let end = range.end.min(window_end);
+        if start >= end {
+            continue;
+        }
+        if start > cursor {
+            out.push_str(&text[cursor..start]);
+        }
+        out.push('[');
+        out.push_str(&text[start..end]);
+        out.push(']');
+        cursor = end;
+    }
+    if cursor < window_end {
+        out.push_str(&text[cursor..window_end]);
+    }
+    if window_end < text.len() {
+        out.push('\u{2026}');
+    }
+    out.replace('\n', " ")
+}
+
+fn clamp_start(text: &str, byte: usize, chars_back: usize) -> usize {
+    let mut pos = byte.min(text.len());
+    for _ in 0..chars_back {
+        if pos == 0 {
+            break;
+        }
+        pos -= 1;
+        while pos > 0 && !text.is_char_boundary(pos) {
+            pos -= 1;
+        }
+    }
+    pos
+}
+
+fn clamp_end(text: &str, byte: usize, chars_forward: usize) -> usize {
+    let mut pos = byte.min(text.len());
+    while pos < text.len() && !text.is_char_boundary(pos) {
+        pos += 1;
+    }
+    for _ in 0..chars_forward {
+        if pos >= text.len() {
+            break;
+        }
+        match text[pos..].chars().next() {
+            Some(ch) => pos += ch.len_utf8(),
+            None => break,
+        }
+    }
+    pos
+}
+
+fn line_char_range(text: &str, line: u32) -> (usize, usize) {
+    let target = line.max(1) as usize;
+    let mut current = 1usize;
+    let mut line_start = 0usize;
+    let mut char_index = 0usize;
+    for ch in text.chars() {
+        if ch == '\n' {
+            if current == target {
+                return (line_start, char_index);
+            }
+            current += 1;
+            line_start = char_index + 1;
+        }
+        char_index += 1;
+    }
+    if current == target {
+        (line_start, char_index)
+    } else {
+        (char_index, char_index)
+    }
+}
+
+impl App {
+    /// Creates a fresh thumbnail service for the loaded project and clears the
+    /// previous project's results.
+    pub(crate) fn find_project_loaded(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let root = open.path.to_string_lossy().into_owned();
+        let fs: Arc<dyn Fs> = Arc::new(NativeFs);
+        let source = Arc::new(GfxFsSource::new(fs, root));
+        let service = ThumbService::new(
+            source,
+            ui.sender(),
+            |ready| Msg::Find(FindMsg::ThumbReady(ready)),
+            ThumbConfig::default(),
+        )
+        .ok();
+        self.stop_find_timer(ui);
+        if let Some(job) = self.find.job.as_mut() {
+            job.cancel();
+        }
+        self.find.reset(ui, service);
+    }
+
+    /// Clears the Find panel when the project closes.
+    pub(crate) fn find_project_closed(&mut self, ui: &mut Ui<Msg>) {
+        self.stop_find_timer(ui);
+        if let Some(job) = self.find.job.as_mut() {
+            job.cancel();
+        }
+        self.find.reset(ui, None);
+    }
+
+    fn stop_find_timer(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.find.timer.take() {
+            ui.kill_timer(timer);
+        }
+        self.find.job = None;
+    }
+
+    /// Opens (or reveals) the Find results panel and focuses the query box.
+    pub(crate) fn open_find(&mut self, ui: &mut Ui<Msg>) {
+        if self.open.is_none() {
+            status::set_message(ui, self.status, "Open a project to find");
+            return;
+        }
+        ui.show_panel(self.find_panel);
+        ui.activate_panel(self.find_panel);
+        if ui
+            .dock_layout(self.dock)
+            .is_some_and(|layout| layout.sizes.bottom < 230)
+        {
+            dock::set_bottom_height(ui, self.dock, 230);
+        }
+        let query = self.find.widgets.query;
+        if let Some(timer) = self.find.focus_timer.take() {
+            ui.kill_timer(timer);
+        }
+        ui.focus(query);
+        if ui.focused() == Some(query.id()) {
+            ui[query].select_all();
+        } else {
+            // The dock host applies active-tab visibility on its next layout, so
+            // retry on the next timer tick (after that frame) to focus the query
+            // box without leaving it hidden behind the other bottom tabs.
+            self.find.focus_timer =
+                Some(ui.set_timer(Duration::from_millis(10), Msg::Find(FindMsg::FocusQuery)));
+        }
+        self.persist_layout(ui);
+    }
+
+    /// Goes to the next (or previous) Find result, wrapping around.
+    pub(crate) fn find_next(&mut self, ui: &mut Ui<Msg>, forward: bool) {
+        let count = self.find.results.len();
+        if count == 0 {
+            status::set_message(
+                ui,
+                self.status,
+                if self.open.is_none() {
+                    "Open a project to find"
+                } else {
+                    "No find results"
+                },
+            );
+            return;
+        }
+        let target = match (self.find.current, forward) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(current), true) => (current + 1) % count,
+            (Some(current), false) => (current + count - 1) % count,
+        };
+        self.activate_find_row(ui, target);
+    }
+
+    pub(crate) fn handle_find(&mut self, ui: &mut Ui<Msg>, message: FindMsg) {
+        match message {
+            FindMsg::QueryChanged(text) => {
+                self.find.query = text;
+                self.restart_find(ui);
+            }
+            FindMsg::SetMatchCase(on) => {
+                self.find.match_case = on;
+                self.restart_find(ui);
+            }
+            FindMsg::SetWholeWord(on) => {
+                self.find.whole_word = on;
+                self.restart_find(ui);
+            }
+            FindMsg::SetTables(on) => {
+                self.find.include_tables = on;
+                self.restart_find(ui);
+            }
+            FindMsg::SetMaps(on) => {
+                self.find.include_maps = on;
+                self.restart_find(ui);
+            }
+            FindMsg::SetClientText(on) => {
+                self.find.include_client_text = on;
+                self.restart_find(ui);
+            }
+            FindMsg::SetHelp(on) => {
+                self.find.include_help = on;
+                self.restart_find(ui);
+            }
+            FindMsg::Slice => self.find_slice(ui),
+            FindMsg::FocusQuery => self.focus_find_query(ui),
+            FindMsg::PanelResized(width) => {
+                self.find.panel_width = width;
+                let list = self.find.widgets.list;
+                for (index, width) in find_column_widths(width).into_iter().enumerate() {
+                    ui[list].set_column_width(index, width);
+                }
+            }
+            FindMsg::Activate(row) => self.activate_find_row(ui, row),
+            FindMsg::ThumbReady(ready) => self.find_thumb_ready(ui, ready),
+        }
+    }
+
+    fn focus_find_query(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(timer) = self.find.focus_timer.take() {
+            ui.kill_timer(timer);
+        }
+        let query = self.find.widgets.query;
+        ui.activate_panel(self.find_panel);
+        ui.focus(query);
+        ui[query].select_all();
+    }
+
+    fn restart_find(&mut self, ui: &mut Ui<Msg>) {
+        self.stop_find_timer(ui);
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            self.find.refresh_results(ui, None);
+            return;
+        };
+        let mut scope = SearchScope {
+            tables: Default::default(),
+            maps: self.find.include_maps,
+            client_text: self.find.include_client_text,
+            help: self.find.include_help,
+        };
+        if self.find.include_tables {
+            scope.tables = project.schemas.keys().cloned().collect();
+        }
+        let query = SearchQuery {
+            text: self.find.query.clone(),
+            match_case: self.find.match_case,
+            whole_word: self.find.whole_word,
+            scope,
+        };
+        self.find.results.clear();
+        self.find.view_rows.clear();
+        self.find.current = None;
+        self.find.last_ms = 0;
+        self.find.job = None;
+        if query.text.is_empty() || query.scope.is_empty() {
+            self.find.finished = true;
+            self.find.refresh_results(ui, Some(&project));
+            return;
+        }
+        self.find.finished = false;
+        self.find.search_started = Some(Instant::now());
+        self.find.searched_revision = project.revision();
+        self.find.job = Some(SearchJob::new(&project, query));
+        self.find.refresh_results(ui, Some(&project));
+        self.find.timer = Some(ui.set_timer(FIND_TICK, Msg::Find(FindMsg::Slice)));
+    }
+
+    fn find_slice(&mut self, ui: &mut Ui<Msg>) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            self.stop_find_timer(ui);
+            self.find.finished = true;
+            self.find.refresh_results(ui, None);
+            return;
+        };
+        if self.find.searched_revision != 0 && project.revision() != self.find.searched_revision {
+            self.restart_find(ui);
+            return;
+        }
+        let start = Instant::now();
+        let mut done = false;
+        let mut added = false;
+        let mut job = self.find.job.take();
+        if let Some(job_ref) = job.as_mut() {
+            loop {
+                if job_ref.is_done() {
+                    done = true;
+                    break;
+                }
+                match job_ref.step(&project) {
+                    Some(matches) => {
+                        if !matches.is_empty() {
+                            added = true;
+                            self.find.results.extend(matches);
+                        }
+                    }
+                    None => {
+                        done = true;
+                        break;
+                    }
+                }
+                if job_ref.is_done() {
+                    done = true;
+                    break;
+                }
+                if start.elapsed() >= FIND_SLICE_BUDGET {
+                    break;
+                }
+            }
+        } else {
+            done = true;
+        }
+        if done {
+            self.find.job = None;
+            self.find.finished = true;
+            self.find.last_ms = self.find.search_started.map_or(0, |started| {
+                started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
+            });
+            self.stop_find_timer(ui);
+        } else {
+            self.find.job = job;
+        }
+        if added || done {
+            self.find.refresh_results(ui, Some(&project));
+        }
+    }
+
+    fn find_thumb_ready(&mut self, ui: &mut Ui<Msg>, ready: ThumbReady) {
+        let key = ready.into_key();
+        if !self.find.pending.remove(&key) {
+            return;
+        }
+        let image = self
+            .find
+            .service
+            .as_ref()
+            .and_then(|service| service.get(&key));
+        let Some(image) = image else {
+            return;
+        };
+        self.find.add_thumbnail(key, image);
+        if let Some(project) = self.open.as_ref().map(|open| open.project.clone()) {
+            self.find.refresh_results(ui, Some(&project));
+        }
+    }
+
+    fn activate_find_row(&mut self, ui: &mut Ui<Msg>, item_row: usize) {
+        let Some(result_index) = self.find.view_rows.get(item_row).copied() else {
+            return;
+        };
+        let Some(search_match) = self.find.results.get(result_index).cloned() else {
+            return;
+        };
+        self.find.current = Some(item_row);
+        let list = self.find.widgets.list;
+        ui[list].select(Some(item_row));
+        self.activate_search_match(ui, &search_match);
+    }
+
+    fn activate_search_match(&mut self, ui: &mut Ui<Msg>, search_match: &SearchMatch) {
+        match &search_match.location {
+            SearchLocation::Record { table, key, path } => {
+                let doc = DocKey::Record {
+                    table: table.clone(),
+                    key: key.clone(),
+                };
+                self.open_document(doc.clone(), ui);
+                if let Some(path) = path {
+                    self.focus_find_field(ui, &doc, path);
+                }
+            }
+            SearchLocation::Attached {
+                owner_table,
+                owner_key,
+                table,
+                index,
+                path,
+            } => {
+                let doc = DocKey::Record {
+                    table: owner_table.clone(),
+                    key: owner_key.clone(),
+                };
+                self.open_document(doc.clone(), ui);
+                let full = if let Some(path) = path {
+                    if path.as_str().is_empty() {
+                        format!("{table}[{index}]")
+                    } else {
+                        format!("{table}[{index}].{}", path.as_str())
+                    }
+                } else {
+                    format!("{table}[{index}]")
+                };
+                self.focus_find_field(ui, &doc, &FieldPath::new(full));
+            }
+            SearchLocation::Map { key, x, y, .. } => {
+                let tile = match (x, y) {
+                    (Some(x), Some(y)) => Some((*x, *y)),
+                    _ => None,
+                };
+                let key = key.clone();
+                self.open_map_at(ui, &key, tile);
+            }
+            SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {
+                self.open_text_at(ui, file, *line);
+            }
+            SearchLocation::Quest { key, .. } => {
+                status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
+            }
+        }
+    }
+
+    fn focus_find_field(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == doc)
+        else {
+            return;
+        };
+        let Some(editor) = self.documents[index].editor.as_mut() else {
+            return;
+        };
+        if record_editor::focus_field(ui, editor, &project, path) {
+            if let DocKey::Record { table, .. } = doc {
+                self.remembered_tabs
+                    .insert(table.clone(), editor.active_tab_caption());
+            }
+            match editor.fields.get(path) {
+                Some(crate::editor::record::FieldBinding::Str { widget }) => {
+                    ui[*widget].select_all();
+                }
+                Some(crate::editor::record::FieldBinding::IntEdit { widget }) => {
+                    ui[*widget].select_all();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn open_text_at(&mut self, ui: &mut Ui<Msg>, file: &str, line: u32) {
+        let doc = DocKey::Text(file.to_owned());
+        let index = if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == doc)
+        {
+            ui.activate_panel(self.documents[index].panel);
+            index
+        } else {
+            self.open_document(doc.clone(), ui);
+            let Some(index) = self
+                .documents
+                .iter()
+                .position(|document| document.key == doc)
+            else {
+                return;
+            };
+            index
+        };
+        let Some(memo) = self.documents[index].text else {
+            return;
+        };
+        let text = ui[memo].text().to_owned();
+        let (start, end) = line_char_range(&text, line);
+        ui[memo].set_caret(start);
+        ui[memo].select(start, end);
+        ui.focus(memo);
+    }
+
+    /// Opens a client text document (strings/*.toml or help/*.txt) as a tab.
+    pub(crate) fn open_text_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
+        let DocKey::Text(file) = key else {
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let title = crate::documents::document_title(Some(&project), key);
+        let id = key.panel_id();
+        let text = text_document(&project, file);
+        let memo = bevel::Memo::new(text)
+            .read_only(true)
+            .word_wrap(false)
+            .scroll_bars(bevel::ScrollBars::Both)
+            .line_numbers(true);
+        let (panel, memo) = ui.dock_document(
+            self.dock,
+            bevel::DockPanel::new(title.as_str()).id(id),
+            memo,
+        );
+        let mut document = crate::documents::Document::new(key.clone(), panel, None, None, None);
+        document.text = Some(memo);
+        self.documents.push(document);
+        ui.activate_panel(panel);
+        self.focus_document(ui, key);
+        self.refresh_window_menu(ui);
+        self.refresh_commands(ui);
+        self.sync_caption(ui);
+        let message = format!("Opened {title}");
+        self.log_output(ui, message.clone());
+        status::set_message(ui, self.status, message);
+    }
+}

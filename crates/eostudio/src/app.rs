@@ -35,7 +35,7 @@ use crate::msg::{
 };
 use crate::settings::Settings;
 use crate::shell::project_tree::{self, ProjectTreeState};
-use crate::shell::{dock, goto, menus, problems, status, toolbar, welcome};
+use crate::shell::{dock, find, goto, menus, problems, status, toolbar, welcome};
 use crate::sim_panel::SimState;
 
 const FONT: &[u8] = include_bytes!("../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
@@ -85,6 +85,8 @@ pub struct App {
     pub(crate) project_panel: Handle<DockPanel>,
     pub(crate) problems_panel: Handle<DockPanel>,
     pub(crate) output_panel: Handle<DockPanel>,
+    pub(crate) find_panel: Handle<DockPanel>,
+    pub(crate) find: find::FindState,
     pub(crate) project_tree: Handle<TreeView<Msg>>,
     pub(crate) tree: ProjectTreeState,
     #[allow(dead_code)]
@@ -166,6 +168,7 @@ impl Application for App {
         let tree = ProjectTreeState::new(chrome.project_filter, chrome.tree_tooltip_context);
         let problems_list = chrome.problems_list;
         let problem_state = problems::ProblemsState::new(chrome.problems_widgets);
+        let find_state = find::FindState::new(chrome.find_widgets);
         let goto_pick = form.add(goto::build_pick_list());
         let goto_state = goto::GotoState::new(goto_pick);
         let map_pick = form.add(map_doc::activation_picker());
@@ -176,6 +179,8 @@ impl Application for App {
             project_panel: chrome.project_panel,
             problems_panel: chrome.problems_panel,
             output_panel: chrome.output_panel,
+            find_panel: chrome.find_panel,
+            find: find_state,
             project_tree: chrome.project_tree,
             tree,
             problems_list,
@@ -268,6 +273,7 @@ impl App {
             Msg::Ref(message) => self.handle_ref_message(ui, message),
             Msg::Problems(message) => self.handle_problems(ui, message),
             Msg::Goto(message) => self.handle_goto_message(ui, message),
+            Msg::Find(message) => self.handle_find(ui, message),
             Msg::Command(message) => self.handle_command_message(ui, message),
             Msg::Map(message) => self.handle_map_message(ui, message),
             Msg::Preview(message) => self.handle_preview_message(ui, message),
@@ -294,7 +300,9 @@ impl App {
             MenuMsg::Cut => status::set_message(ui, self.status, "Cut is not available yet"),
             MenuMsg::Copy => status::set_message(ui, self.status, "Copy is not available yet"),
             MenuMsg::Paste => status::set_message(ui, self.status, "Paste is not available yet"),
-            MenuMsg::Find => status::set_message(ui, self.status, "Find is not available yet"),
+            MenuMsg::Find => self.open_find(ui),
+            MenuMsg::FindNext => self.find_next(ui, true),
+            MenuMsg::FindPrevious => self.find_next(ui, false),
             MenuMsg::GoTo => self.open_go_to(ui),
             MenuMsg::Validate => self.validate_project(ui),
             MenuMsg::CombatSimulator => self.open_document(DocKey::Simulator, ui),
@@ -359,6 +367,7 @@ impl App {
             dock::PROJECT_ID => Some(self.project_panel),
             dock::PROBLEMS_ID => Some(self.problems_panel),
             dock::OUTPUT_ID => Some(self.output_panel),
+            dock::FIND_ID => Some(self.find_panel),
             _ => None,
         };
         if let Some(panel) = panel {
@@ -794,6 +803,7 @@ impl App {
 
         self.tree_project_loaded(ui);
         self.goto_project_loaded(ui);
+        self.find_project_loaded(ui);
         status::set_project(ui, self.status, name);
         self.load_problems(ui, problems, validate_ms);
         let loaded = format!("Loaded project in {load_ms} ms");
@@ -884,6 +894,7 @@ impl App {
         self.bitmaps = None;
         self.tree_project_closed(ui);
         self.clear_goto_project(ui);
+        self.find_project_closed(ui);
         self.clear_problems(ui);
         status::set_project(ui, self.status, "No project");
         status::set_message(ui, self.status, "Closed project");
@@ -994,6 +1005,11 @@ impl App {
             return;
         }
 
+        if let DocKey::Text(_) = &key {
+            self.open_text_document(ui, &key);
+            return;
+        }
+
         let title = document_title(self.open.as_ref().map(|open| open.project.as_ref()), &key);
         let id = key.panel_id();
         let target = self
@@ -1095,6 +1111,8 @@ impl App {
             ui.focus(sim_doc.sim.class_button);
         } else if let Some(gfx) = document.gfx.as_ref() {
             ui.focus(gfx.list);
+        } else if let Some(memo) = document.text.as_ref() {
+            ui.focus(*memo);
         }
     }
 
@@ -2786,7 +2804,7 @@ impl App {
         menus::update_recent_menu(ui, self.form, &self.settings.recent_projects);
     }
 
-    fn refresh_window_menu(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_window_menu(&self, ui: &mut Ui<Msg>) {
         let project = self.open.as_ref().map(|open| open.project.as_ref());
         let documents: Vec<(DocKey, String)> = self
             .documents
@@ -2797,7 +2815,7 @@ impl App {
         menus::update_window_menu(ui, self.form, &documents);
     }
 
-    fn refresh_commands(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn refresh_commands(&self, ui: &mut Ui<Msg>) {
         let has_project = self.open.is_some();
         menus::set_project_commands(ui, self.form, has_project);
         toolbar::set_enabled(ui, self.toolbar, has_project);
@@ -2834,7 +2852,7 @@ impl App {
         }
     }
 
-    fn sync_caption(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn sync_caption(&self, ui: &mut Ui<Msg>) {
         let mut caption = String::from("EO Studio");
         if let Some(open) = &self.open {
             caption.push_str(" \u{2014} ");

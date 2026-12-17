@@ -10,12 +10,14 @@ use bevel::{
 
 use crate::msg::{DockMsg, Msg, TreeMsg};
 use crate::settings::PROBLEMS_DOCK_DEFAULT_HEIGHT;
+use crate::shell::find::{self, FindWidgets};
 use crate::shell::problems::{self, ProblemsWidgets};
 use crate::shell::project_tree;
 
 pub const PROJECT_ID: &str = "project";
 pub const PROBLEMS_ID: &str = "problems";
 pub const OUTPUT_ID: &str = "output";
+pub const FIND_ID: &str = "find";
 
 /// Handles to the shell's docked widgets plus the layout at startup.
 pub struct DockChrome {
@@ -23,6 +25,8 @@ pub struct DockChrome {
     pub project_panel: Handle<DockPanel>,
     pub problems_panel: Handle<DockPanel>,
     pub output_panel: Handle<DockPanel>,
+    pub find_panel: Handle<DockPanel>,
+    pub find_widgets: FindWidgets,
     pub project_filter: Handle<Edit<Msg>>,
     pub project_tree: Handle<TreeView<Msg>>,
     pub tree_tooltip_context: Arc<Mutex<project_tree::TreeTooltipContext>>,
@@ -99,6 +103,15 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         output,
     );
 
+    let find_body = Panel::new().bevel_outer(bevel::Bevel::None);
+    let (find_panel, find_body) = form.ui().dock_tool(
+        host,
+        DockPanel::new("Find results").id(FIND_ID),
+        DockSide::Bottom,
+        find_body,
+    );
+    let find_widgets = find::build_panel(form.ui(), find_body);
+
     form.ui().activate_panel(project_panel);
     form.ui().activate_panel(problems_panel);
     let default_layout = form.ui().dock_layout(host);
@@ -108,6 +121,8 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
         project_panel,
         problems_panel,
         output_panel,
+        find_panel,
+        find_widgets,
         project_filter,
         project_tree,
         tree_tooltip_context,
