@@ -8158,6 +8158,7 @@ pub(crate) fn open_ref_list_modal(
     );
     let pick_list = form.add(
         PickList::new()
+            .placeholder("Filter items\u{2026}")
             .visible_rows(10)
             .width(380)
             .on_pick({

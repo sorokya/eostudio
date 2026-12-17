@@ -133,6 +133,7 @@ pub fn build_strings_document(
     let search = ui.add(
         toolbar,
         Edit::new("")
+            .placeholder("Filter items\u{2026}")
             .hint("Filter by text or line number")
             .bounds(46, 7, 150, 21)
             .on_change({

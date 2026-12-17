@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Align, ColorRole, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit,
-    FormBuilder, Handle, Label, ListView, Memo, Panel, ScrollBars, TextColor, TreeView, Ui,
+    Align, DirtyMarker, DockHost, DockLayout, DockPanel, DockSide, DockSizes, Edit, FormBuilder,
+    Handle, ListView, Memo, Panel, ScrollBars, TreeView, Ui,
 };
 
 use crate::msg::{DockMsg, Msg, TreeMsg};
@@ -75,21 +75,12 @@ pub fn build(form: &mut FormBuilder<'_, Msg>) -> DockChrome {
     let project_filter = form.add_to(
         project_body,
         Edit::new("")
+            .placeholder("Filter")
             .hint("Filter records, maps and files")
             .align(Align::Top)
             .bounds(0, 0, 0, 21)
             .on_change(|text| Msg::Tree(TreeMsg::FilterChanged(text)))
             .on_escape(Msg::Tree(TreeMsg::Escape)),
-    );
-    // bevel's Edit hint is only a tooltip; show the same hint as a quiet
-    // caption under the filter box so the empty box says what it filters.
-    form.add_to(
-        project_body,
-        Label::new("Filter records, maps and files")
-            .show_accel_char(false)
-            .text_color(TextColor::Role(ColorRole::GrayText))
-            .align(Align::Top)
-            .bounds(0, 0, 0, 14),
     );
     let tree_tooltip_context = Arc::new(Mutex::new(project_tree::TreeTooltipContext::default()));
     let project_tree = form.add_to(

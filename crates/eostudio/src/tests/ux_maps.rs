@@ -893,6 +893,20 @@ fn ux_fix2_fill_tile_has_thumbnail_picker_undo_and_browse() {
                 .collect::<Vec<_>>()
         })
         .expect("ground layer palette");
+    let picker_filter = h
+        .app()
+        .gfx_picker
+        .as_ref()
+        .expect("picker open")
+        .filter_edit;
+    assert_eq!(
+        h.ui()[picker_filter].placeholder_text(),
+        "Filter items\u{2026}"
+    );
+    assert_eq!(
+        h.ui()[picker_filter].hint_text(),
+        "Filter by id or by a record using it"
+    );
     let (entries, list) = {
         let picker = h.app().gfx_picker.as_ref().expect("picker open");
         assert_eq!(picker.doc, DocKey::Map(town_key.clone()));
