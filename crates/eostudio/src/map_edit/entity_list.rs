@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevel::{
-    Align, Bevel, DockHost, DockPanel, DockSide, Edit, Handle, ImageList, NodeId, Panel, TreeNode,
-    TreeView, Ui,
+    Align, Bevel, DockHost, DockPanel, DockSide, Edit, Handle, Image, ImageList, NodeId, Panel,
+    TreeNode, TreeView, Ui,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
@@ -25,7 +25,9 @@ use crate::documents::DocKey;
 use crate::map_doc::record_display_name;
 use crate::map_edit::properties::presentation_label;
 use eostudio::table_icons::table_icon;
+use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
 
+use crate::app::App;
 use crate::msg::{MapMsg, Msg};
 
 /// Stable dock panel id for the Entity List.
@@ -42,6 +44,8 @@ pub struct EntityMember {
     pub description: String,
     /// Icon table (for the generic table icon).
     pub icon_table: String,
+    /// Real record thumbnail (async; generic table icon while loading).
+    pub icon_key: Option<ThumbKey>,
 }
 
 /// One Entity List row (a single entity or an expandable stack on one tile).
@@ -60,6 +64,8 @@ pub struct EntityRow {
     pub key: String,
     /// Icon table (generic table icon).
     pub icon_table: String,
+    /// Real record thumbnail (async; generic table icon while loading).
+    pub icon_key: Option<ThumbKey>,
 }
 
 impl EntityRow {
@@ -90,9 +96,16 @@ pub struct EntityListDock {
     pub targets: HashMap<String, (i32, i32)>,
     pub selected_key: Option<String>,
     pub revision: u64,
+    /// Image list currently attached to the tree (generic + loaded thumbs).
+    images: ImageList,
+    /// Loaded thumbnail image index by key.
+    pub thumb_indices: HashMap<ThumbKey, usize>,
+    /// Thumbnail key each tree node's current image resolves to.
+    pub node_thumbs: HashMap<String, ThumbKey>,
 }
 
 /// Builds the Entity List dock on the right side of `dock` and fills it for `map`.
+#[allow(clippy::too_many_arguments)]
 pub fn build_dock(
     ui: &mut Ui<Msg>,
     dock: Handle<DockHost<Msg>>,
@@ -101,6 +114,7 @@ pub fn build_dock(
     project: &Project,
     map: &MapDocument,
     schema: &Schema,
+    thumbs: Option<&ThumbService>,
 ) -> EntityListDock {
     let body = Panel::new().bevel_outer(Bevel::None);
     let (panel, body) = ui.dock_tool(
@@ -131,6 +145,7 @@ pub fn build_dock(
             .align(Align::Client)
             .show_lines(true)
             .show_buttons(true)
+            .hide_selection(false)
             .on_change({
                 let doc = doc.clone();
                 move |node| {
@@ -179,8 +194,11 @@ pub fn build_dock(
         targets: HashMap::new(),
         selected_key: None,
         revision: 0,
+        images: ImageList::new(16, 16),
+        thumb_indices: HashMap::new(),
+        node_thumbs: HashMap::new(),
     };
-    refresh(ui, &mut state, project, map, schema);
+    refresh(ui, &mut state, project, map, schema, thumbs);
     state.revision = project.revision();
     state
 }
@@ -193,6 +211,7 @@ pub fn refresh(
     project: &Project,
     map: &MapDocument,
     schema: &Schema,
+    thumbs: Option<&ThumbService>,
 ) {
     let rows = collect_entities(project, map, schema);
     dock.rows = rows.clone();
@@ -244,13 +263,45 @@ pub fn refresh(
         let index = images.add(&table_icon(&table));
         tables.insert(table, index);
     }
-    ui[tree].set_images(images);
+    let mut thumb_indices: HashMap<ThumbKey, usize> = HashMap::new();
+    let mut node_thumbs: HashMap<String, ThumbKey> = HashMap::new();
+    let mut node_images: HashMap<String, usize> = HashMap::new();
+    for (row, parent_key, members) in &visible {
+        let image = resolve_node_image(
+            row.icon_key.as_ref(),
+            &row.icon_table,
+            &tables,
+            &mut images,
+            &mut thumb_indices,
+            &mut node_thumbs,
+            parent_key,
+            thumbs,
+        );
+        node_images.insert(parent_key.clone(), image);
+        for member in members {
+            let image = resolve_node_image(
+                member.icon_key.as_ref(),
+                &member.icon_table,
+                &tables,
+                &mut images,
+                &mut thumb_indices,
+                &mut node_thumbs,
+                &member.key,
+                thumbs,
+            );
+            node_images.insert(member.key.clone(), image);
+        }
+    }
+    dock.images = images;
+    dock.thumb_indices = thumb_indices;
+    dock.node_thumbs = node_thumbs;
+    ui[tree].set_images(dock.images.clone());
     ui[tree].clear();
     dock.targets.clear();
 
     let mut selected: Option<NodeId> = None;
     for (row, parent_key, members) in visible {
-        let image = tables.get(&row.icon_table).copied().unwrap_or(0);
+        let image = node_images.get(&parent_key).copied().unwrap_or(0);
         let node = TreeNode::new(row.description.clone())
             .detail(row.detail())
             .key(parent_key.clone())
@@ -264,7 +315,7 @@ pub fn refresh(
         }
         if !row.members.is_empty() {
             for member in members {
-                let member_image = tables.get(&member.icon_table).copied().unwrap_or(0);
+                let member_image = node_images.get(&member.key).copied().unwrap_or(0);
                 let detail = format!(
                     "{} · {} · #{}",
                     row.coord
@@ -299,6 +350,69 @@ pub fn refresh(
     }
     if let Some(node) = selected {
         ui[tree].select(Some(node));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_node_image(
+    icon_key: Option<&ThumbKey>,
+    icon_table: &str,
+    tables: &BTreeMap<String, usize>,
+    images: &mut ImageList,
+    thumb_indices: &mut HashMap<ThumbKey, usize>,
+    node_thumbs: &mut HashMap<String, ThumbKey>,
+    node_key: &str,
+    thumbs: Option<&ThumbService>,
+) -> usize {
+    if let Some(key) = icon_key {
+        node_thumbs.insert(node_key.to_owned(), key.clone());
+        if let Some(index) = thumb_indices.get(key).copied() {
+            return index;
+        }
+        if let Some(thumbs) = thumbs {
+            let image = thumbs.get(key).or_else(|| thumbs.request(key.clone()));
+            if let Some(image) = image {
+                let index = images.push(image);
+                thumb_indices.insert(key.clone(), index);
+                return index;
+            }
+        }
+    }
+    tables.get(icon_table).copied().unwrap_or(0)
+}
+
+/// Applies an arrived record thumbnail to the Entity List tree rows showing
+/// that record.
+pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, key: &ThumbKey, image: &Image) {
+    if key.size != ThumbSize::Small16 {
+        return;
+    }
+    let Some(dock) = app.entity_list_dock.as_mut() else {
+        return;
+    };
+    if !dock.node_thumbs.values().any(|value| value == key) {
+        return;
+    }
+    let index = match dock.thumb_indices.get(key).copied() {
+        Some(index) => index,
+        None => {
+            let index = dock.images.push(image.clone());
+            dock.thumb_indices.insert(key.clone(), index);
+            index
+        }
+    };
+    let tree = dock.tree;
+    ui[tree].set_images(dock.images.clone());
+    let keys: Vec<String> = dock
+        .node_thumbs
+        .iter()
+        .filter(|(_, node_thumb)| *node_thumb == key)
+        .map(|(node_key, _)| node_key.clone())
+        .collect();
+    for node_key in keys {
+        if let Some(node) = ui[tree].find(&node_key) {
+            ui[tree].set_node_image(node, Some(index));
+        }
     }
 }
 
@@ -352,10 +466,12 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                         key: format!("member:{}:{}", layer.key, index),
                         description: describe_entity(project, schema, layer, record),
                         icon_table: icon_table_for(layer, record),
+                        icon_key: entity_icon_key(project, layer, record),
                     });
                 }
                 let first_description = members[0].description.clone();
                 let icon_table = members[0].icon_table.clone();
+                let icon_key = members[0].icon_key.clone();
                 let is_stack = entries.len() > 1;
                 let description = if is_stack {
                     format!("{first_description} +{} more", entries.len() - 1)
@@ -378,6 +494,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     members,
                     key,
                     icon_table,
+                    icon_key,
                 });
             }
         } else {
@@ -393,6 +510,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     members: Vec::new(),
                     key: format!("row:{}:{}", layer.key, index),
                     icon_table,
+                    icon_key: entity_icon_key(project, layer, record),
                 });
             }
         }
@@ -408,6 +526,7 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 members: Vec::new(),
                 key: format!("row:{}:{}", layer.key, index),
                 icon_table,
+                icon_key: entity_icon_key(project, layer, record),
             });
         }
     }
@@ -676,6 +795,15 @@ fn display_value(value: &Value) -> Option<String> {
         Value::Enum(label) => Some(label.clone()),
         _ => None,
     }
+}
+
+fn entity_icon_key(project: &Project, layer: &EntityLayerDef, record: &Record) -> Option<ThumbKey> {
+    let reference = entity_first_ref(layer, record)?;
+    let RefValue::Key(key) = &reference.value else {
+        return None;
+    };
+    let record = project.tables.get(&reference.table)?.get(key)?;
+    eostudio::thumbs::record_icon(project, &reference.table, record)
 }
 
 fn icon_table_for(layer: &EntityLayerDef, record: &Record) -> String {

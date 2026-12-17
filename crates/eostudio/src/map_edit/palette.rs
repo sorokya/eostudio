@@ -4,7 +4,7 @@
 //! from the layer's schema fields (stack layers get a compact entry list with
 //! Add/Remove).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use bevel::{
@@ -19,8 +19,8 @@ use eostudio_core::map_model::sign_text;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{
-    EntityLayerDef, Field, FieldPresentation, FieldRef, FieldType, GraphicLayerDef, GridLayerDef,
-    Role, Schema,
+    EntityLayerDef, Field, FieldLookup, FieldPresentation, FieldRef, FieldType, GraphicLayerDef,
+    GridLayerDef, Role, Schema,
 };
 use eostudio_render::{BitmapRef, BitmapSource};
 
@@ -110,6 +110,27 @@ struct StampRow {
 }
 
 #[derive(Debug)]
+struct HelpEntry {
+    widgets: Vec<bevel::WidgetId>,
+    title: String,
+    body: String,
+}
+
+#[derive(Debug)]
+struct NumericBinding {
+    record: Option<usize>,
+    path: String,
+    handle: Handle<SpinEdit<Msg>>,
+}
+
+#[derive(Debug)]
+struct TextBinding {
+    record: Option<usize>,
+    path: String,
+    handle: Handle<Edit<Msg>>,
+}
+
+#[derive(Debug)]
 pub struct PaletteUi {
     pub panel: Handle<DockPanel>,
     pub body: Handle<Panel>,
@@ -119,6 +140,8 @@ pub struct PaletteUi {
     pub canvas: Option<Handle<Canvas<Msg>>>,
     pub scroll: Option<Handle<ScrollBox>>,
     pub ref_links: HashMap<String, Handle<LinkLabel<Msg>>>,
+    /// Key/lookup picker links by `layer|path` (icons + click to open record).
+    pub stamp_lookup_links: HashMap<String, Handle<LinkLabel<Msg>>>,
     /// Generated stamp field widgets by path (forms and tests).
     pub stamp_combos: HashMap<String, Handle<ComboBox<Msg>>>,
     pub stamp_checks: HashMap<String, Handle<CheckBox<Msg>>>,
@@ -129,13 +152,21 @@ pub struct PaletteUi {
     pub stamp_lookup_labels: HashMap<String, Vec<String>>,
     /// Coordinate picker button for a stamp coordinate triple, when present.
     pub stamp_coord_pick: Option<Handle<Button<Msg>>>,
+    /// Embedded help strip labels for the active entity form.
+    pub help_title: Option<Handle<Label>>,
+    pub help_body: Option<Handle<Label>>,
     build_key: Option<BuildKey>,
     grid: Option<Arc<Mutex<GraphicGridState>>>,
     grid_selected: i32,
     grid_layer: Option<String>,
     stamp_rows: Vec<StampRow>,
     images: ImageList,
-    thumb_indices: HashMap<ThumbKey, usize>,
+    pub(crate) thumb_indices: HashMap<ThumbKey, usize>,
+    pub(crate) icon_links: HashMap<ThumbKey, Vec<Handle<LinkLabel<Msg>>>>,
+    help_entries: Vec<HelpEntry>,
+    help_default: (String, String),
+    int_bindings: Vec<NumericBinding>,
+    text_bindings: Vec<TextBinding>,
     gfx_file: Option<String>,
     graphic_entries: Vec<(i32, u32)>,
     grid_entries: Vec<(i32, String)>,
@@ -187,6 +218,7 @@ pub fn build_dock(
         canvas: None,
         scroll: None,
         ref_links: HashMap::new(),
+        stamp_lookup_links: HashMap::new(),
         stamp_combos: HashMap::new(),
         stamp_checks: HashMap::new(),
         stamp_ints: HashMap::new(),
@@ -194,6 +226,8 @@ pub fn build_dock(
         stamp_lookup_values: HashMap::new(),
         stamp_lookup_labels: HashMap::new(),
         stamp_coord_pick: None,
+        help_title: None,
+        help_body: None,
         build_key: None,
         grid: None,
         grid_selected: 0,
@@ -201,6 +235,11 @@ pub fn build_dock(
         stamp_rows: Vec::new(),
         images: ImageList::new(16, 16),
         thumb_indices: HashMap::new(),
+        icon_links: HashMap::new(),
+        help_entries: Vec::new(),
+        help_default: (String::new(), String::new()),
+        int_bindings: Vec::new(),
+        text_bindings: Vec::new(),
         gfx_file: None,
         graphic_entries: Vec::new(),
         grid_entries: Vec::new(),
@@ -252,6 +291,9 @@ pub fn refresh(
     } else {
         refresh_dynamic(ui, palette, edit, &active, clock, schema, source);
     }
+    if matches!(active, LayerId::Entity(_)) {
+        update_help_strip(ui, palette);
+    }
 }
 
 fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
@@ -262,6 +304,7 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
     palette.canvas = None;
     palette.scroll = None;
     palette.ref_links.clear();
+    palette.stamp_lookup_links.clear();
     palette.stamp_combos.clear();
     palette.stamp_checks.clear();
     palette.stamp_ints.clear();
@@ -269,10 +312,17 @@ fn new_content(ui: &mut Ui<Msg>, palette: &mut PaletteUi) -> Handle<Panel> {
     palette.stamp_lookup_values.clear();
     palette.stamp_lookup_labels.clear();
     palette.stamp_coord_pick = None;
+    palette.help_title = None;
+    palette.help_body = None;
     palette.grid = None;
     palette.stamp_rows.clear();
     palette.images = ImageList::new(16, 16);
     palette.thumb_indices.clear();
+    palette.icon_links.clear();
+    palette.help_entries.clear();
+    palette.help_default = (String::new(), String::new());
+    palette.int_bindings.clear();
+    palette.text_bindings.clear();
     palette.gfx_file = None;
     palette.graphic_entries.clear();
     palette.grid_entries.clear();
@@ -696,6 +746,515 @@ fn parse_icon_ref(text: &str) -> Option<BitmapRef> {
     Some(BitmapRef::new(gfx, id))
 }
 
+const FORM_WIDTH: i32 = PALETTE_WIDTH - 24;
+const FORM_LABEL_X: i32 = 6;
+const FORM_LABEL_WIDTH: i32 = 94;
+const FORM_CONTROL_X: i32 = 102;
+const FORM_CONTROL_WIDTH: i32 = FORM_WIDTH - FORM_CONTROL_X - 4;
+const HELP_STRIP_HEIGHT: i32 = 64;
+
+#[derive(Debug)]
+struct ChestFields<'a> {
+    key: Option<&'a Field>,
+    slot: &'a Field,
+    item: &'a Field,
+    amount: &'a Field,
+    time: &'a Field,
+}
+
+fn chest_fields<'a>(def: &'a EntityLayerDef, record: &Record) -> Option<ChestFields<'a>> {
+    let mut key = None;
+    let mut slot = None;
+    let mut item = None;
+    let mut amount = None;
+    let mut time = None;
+    for field in &def.fields {
+        if field.reserved || !field.applies_to(record) {
+            continue;
+        }
+        let presentation = field.presentation_for(record);
+        if presentation
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::CoordX(_) | Role::CoordY(_) | Role::CoordMap(_)))
+        {
+            continue;
+        }
+        if presentation.lookup.is_some() && presentation.reference.is_none() {
+            if key.is_none() {
+                key = Some(field);
+            }
+            continue;
+        }
+        if matches!(field.ty, FieldType::Int { .. }) && field.reference.is_some() {
+            if item.is_none() {
+                item = Some(field);
+            }
+            continue;
+        }
+        if field.role(&Role::Amount) {
+            if amount.is_none() {
+                amount = Some(field);
+            }
+            continue;
+        }
+        if presentation
+            .widget
+            .as_deref()
+            .is_some_and(|widget| widget == "slot" || widget.starts_with("slot:"))
+        {
+            if slot.is_none() {
+                slot = Some(field);
+            }
+            continue;
+        }
+        if presentation
+            .unit
+            .as_deref()
+            .is_some_and(|unit| !unit.trim().is_empty())
+            && time.is_none()
+        {
+            time = Some(field);
+        }
+    }
+    Some(ChestFields {
+        key,
+        slot: slot?,
+        item: item?,
+        amount: amount?,
+        time: time?,
+    })
+}
+
+fn layer_help_default(def: &EntityLayerDef) -> (String, String) {
+    match def.role.as_deref() {
+        Some("npc_spawn") => (
+            def.label.clone(),
+            "Spawns copies of the chosen NPC here. Behaviour controls movement; Static NPCs use Direction."
+                .to_owned(),
+        ),
+        Some("item_spawn") => (
+            def.label.clone(),
+            "One key unlocks the whole chest; each slot refills with a random pick."
+                .to_owned(),
+        ),
+        Some("warp") => (
+            def.label.clone(),
+            "Walking onto this tile warps to the destination. Pick a map and tile, then set the level or door."
+                .to_owned(),
+        ),
+        Some("sign") => (
+            def.label.clone(),
+            "Title and message appear in the sign window when a player clicks the sign."
+                .to_owned(),
+        ),
+        Some("door_key") => (
+            def.label.clone(),
+            "Key needed to open a legacy door on this tile; (none) means no key."
+                .to_owned(),
+        ),
+        _ => (def.label.clone(), String::new()),
+    }
+}
+
+fn install_help_strip(
+    ui: &mut Ui<Msg>,
+    content: Handle<Panel>,
+    palette: &mut PaletteUi,
+    title: &str,
+    body: &str,
+) {
+    let pane = ui.add(
+        content,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Bottom)
+            .bounds(0, 0, PALETTE_WIDTH, HELP_STRIP_HEIGHT),
+    );
+    let window = ui.scheme().window;
+    let shadow = ui.scheme().button_shadow;
+    let width = PALETTE_WIDTH;
+    let background = ui.add(
+        pane,
+        Canvas::new()
+            .align(Align::Client)
+            .color(window)
+            .bounds(0, 0, width, HELP_STRIP_HEIGHT),
+    );
+    ui[background].draw(move |drawing| {
+        drawing.line(Point::new(4, 0), Point::new(width - 4, 0), shadow);
+    });
+    let title_label = ui.add(
+        pane,
+        Label::new(title)
+            .bold(true)
+            .auto_size(false)
+            .show_accel_char(false)
+            .bounds(8, 4, PALETTE_WIDTH - 16, 14),
+    );
+    let body_label = ui.add(
+        pane,
+        Label::new(body)
+            .auto_size(false)
+            .word_wrap(true)
+            .show_accel_char(false)
+            .bounds(8, 20, PALETTE_WIDTH - 16, (HELP_STRIP_HEIGHT - 24).max(10)),
+    );
+    palette.help_title = Some(title_label);
+    palette.help_body = Some(body_label);
+    palette.help_default = (title.to_owned(), body.to_owned());
+}
+
+fn add_help_entry(
+    palette: &mut PaletteUi,
+    title: impl Into<String>,
+    body: impl Into<String>,
+    widgets: &[bevel::WidgetId],
+) {
+    if widgets.is_empty() {
+        return;
+    }
+    palette.help_entries.push(HelpEntry {
+        widgets: widgets.to_vec(),
+        title: title.into(),
+        body: body.into(),
+    });
+}
+
+fn update_help_strip(ui: &mut Ui<Msg>, palette: &PaletteUi) {
+    let (Some(title_label), Some(body_label)) = (palette.help_title, palette.help_body) else {
+        return;
+    };
+    let find = |id: bevel::WidgetId| {
+        palette
+            .help_entries
+            .iter()
+            .find(|entry| entry.widgets.contains(&id))
+    };
+    let entry = ui
+        .focused()
+        .and_then(find)
+        .or_else(|| ui.hovered().and_then(find));
+    let (title, body) = match entry {
+        Some(entry) => (entry.title.clone(), entry.body.clone()),
+        None => palette.help_default.clone(),
+    };
+    if ui[title_label].caption() != title {
+        ui[title_label].set_caption(&title);
+    }
+    ui[title_label].set_visible(!title.is_empty());
+    if ui[body_label].caption() != body {
+        ui[body_label].set_caption(&body);
+    }
+    ui[body_label].set_visible(!body.is_empty());
+}
+
+fn lookup_icon(
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+    table: &str,
+    key: Option<&Key>,
+) -> (Image, Option<ThumbKey>) {
+    let fallback = eostudio::table_icons::table_icon(table);
+    let icon_key = key.and_then(|key| {
+        let record = project.tables.get(table)?.get(key)?;
+        eostudio::thumbs::record_icon(project, table, record)
+    });
+    let image = match (&icon_key, thumbs) {
+        (Some(key), Some(service)) => service
+            .get(key)
+            .or_else(|| service.request(key.clone()))
+            .unwrap_or_else(|| fallback.clone()),
+        _ => fallback,
+    };
+    (image, icon_key)
+}
+
+fn bind_link_icon(
+    palette: &mut PaletteUi,
+    link: Handle<LinkLabel<Msg>>,
+    icon_key: Option<ThumbKey>,
+) {
+    if let Some(key) = icon_key {
+        palette.icon_links.entry(key).or_default().push(link);
+    }
+}
+
+fn ref_target(
+    project: &Project,
+    table: &str,
+    value: Option<&Value>,
+) -> (String, Option<Key>, bool) {
+    match value {
+        Some(Value::Ref(RefValue::Key(key))) => (
+            crate::map_doc::record_display_name(project, table, key),
+            Some(key.clone()),
+            false,
+        ),
+        Some(Value::Ref(RefValue::Dangling(id))) => (format!("#{id}"), None, true),
+        Some(Value::Int(number)) if *number > 0 => {
+            let key = project
+                .lock
+                .table(table)
+                .and_then(|lock| lock.key_of(*number as u32));
+            match key {
+                Some(key) => (
+                    crate::map_doc::record_display_name(project, table, key),
+                    Some(key.clone()),
+                    false,
+                ),
+                None => (format!("#{number}"), None, true),
+            }
+        }
+        _ => ("(none)".to_owned(), None, false),
+    }
+}
+
+fn lookup_display(
+    project: &Project,
+    lookup: &FieldLookup,
+    current: Option<i64>,
+) -> (String, Option<Key>, bool, Vec<Option<i64>>, Vec<String>) {
+    let entries = lookup_choices(project, lookup);
+    let mut labels = vec!["(none)".to_owned()];
+    let mut values = vec![None];
+    for entry in &entries {
+        labels.push(entry.label.clone());
+        values.push(Some(entry.value));
+    }
+    let raw = current.unwrap_or(0);
+    if raw == 0 {
+        return ("(none)".to_owned(), None, false, values, labels);
+    }
+    match entries.iter().find(|entry| entry.value == raw) {
+        Some(entry) => (
+            entry.label.clone(),
+            Some(entry.key.clone()),
+            false,
+            values,
+            labels,
+        ),
+        None => (format!("#{raw}"), None, true, values, labels),
+    }
+}
+
+fn int_bounds_for(field: &Field, presentation: &FieldPresentation) -> (i64, i64) {
+    presentation
+        .int_bounds()
+        .unwrap_or_else(|| int_field_bounds(field))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_numeric_control(
+    ui: &mut Ui<Msg>,
+    palette: &mut PaletteUi,
+    parent: Handle<Panel>,
+    doc_key: &DocKey,
+    layer_key: &str,
+    path: &str,
+    map_key: &str,
+    field: &Field,
+    presentation: &FieldPresentation,
+    value: Option<&Value>,
+    record_index: Option<usize>,
+    help: &str,
+    x: i32,
+    y: i32,
+    width: i32,
+) -> Vec<bevel::WidgetId> {
+    let number = match value {
+        Some(Value::Int(number)) => *number,
+        _ => 0,
+    };
+    let (min_bound, max_bound) = int_bounds_for(field, presentation);
+    let min_i32 = i32::try_from(min_bound).unwrap_or(i32::MIN / 2);
+    let max_i32 = i32::try_from(max_bound).unwrap_or(i32::MAX / 2);
+    let number_i32 =
+        i32::try_from(number.clamp(i64::from(min_i32), i64::from(max_i32))).unwrap_or(min_i32);
+    let unit = presentation
+        .unit
+        .clone()
+        .filter(|unit| !unit.trim().is_empty());
+    let range_text = crate::editor::record::field_range_label(field, Some((min_bound, max_bound)));
+    let range_hint = crate::editor::record::field_range_hint(field, Some((min_bound, max_bound)));
+
+    let mut remaining = width;
+    let mut unit_width = 0;
+    if let Some(unit) = &unit {
+        unit_width = (ui.text_size(unit, false).width + 2).max(1);
+        remaining -= unit_width + 4;
+    }
+    let mut range_width = 0;
+    if let Some(range) = &range_text {
+        range_width = (ui.text_size(range, false).width + 2).max(1);
+        remaining -= range_width + 4;
+    }
+    let spin_width = remaining.max(54);
+    let spin = ui.add(
+        parent,
+        SpinEdit::new()
+            .range(min_i32, max_i32)
+            .value(number_i32)
+            .hint(help.to_owned())
+            .bounds(x, y, spin_width, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                let layer = layer_key.to_owned();
+                let path = path.to_owned();
+                move |value| {
+                    let value = i64::from(value);
+                    let edit = match record_index {
+                        Some(index) => MapEditMsg::StampIntAt {
+                            layer: layer.clone(),
+                            path: path.clone(),
+                            value,
+                            index,
+                        },
+                        None => MapEditMsg::StampInt {
+                            layer: layer.clone(),
+                            path: path.clone(),
+                            value,
+                        },
+                    };
+                    Msg::Map(MapMsg::Edit {
+                        doc: doc.clone(),
+                        edit,
+                    })
+                }
+            }),
+    );
+    palette.int_bindings.push(NumericBinding {
+        record: record_index,
+        path: path.to_owned(),
+        handle: spin,
+    });
+    palette.stamp_ints.insert(map_key.to_owned(), spin);
+    let mut widgets = vec![spin.id()];
+    let mut cursor_x = x + spin_width + 4;
+    if let Some(unit) = unit {
+        let label = ui.add(
+            parent,
+            Label::new(unit)
+                .show_accel_char(false)
+                .hint(help.to_owned())
+                .bounds(cursor_x, y + 4, unit_width, 14),
+        );
+        widgets.push(label.id());
+        cursor_x += unit_width + 4;
+    }
+    if let Some(range) = range_text {
+        let label = ui.add(
+            parent,
+            Label::new(range)
+                .show_accel_char(false)
+                .text_color(ColorRole::GrayText)
+                .hint(range_hint)
+                .bounds(cursor_x, y + 4, range_width, 14),
+        );
+        widgets.push(label.id());
+    }
+    widgets
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_lookup_control(
+    ui: &mut Ui<Msg>,
+    palette: &mut PaletteUi,
+    parent: Handle<Panel>,
+    doc_key: &DocKey,
+    layer_key: &str,
+    field_path: &str,
+    lookup: &FieldLookup,
+    current: Option<&Value>,
+    x: i32,
+    y: i32,
+    width: i32,
+    help: &str,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+) -> (Handle<LinkLabel<Msg>>, Handle<Button<Msg>>) {
+    let raw = match current {
+        Some(Value::Int(number)) => Some(*number),
+        _ => None,
+    };
+    let (caption, item_key, broken, values, labels) = lookup_display(project, lookup, raw);
+    let (image, icon_key) = lookup_icon(project, thumbs, &lookup.table, item_key.as_ref());
+    let pick_msg = MapEditMsg::StampLookupPick {
+        layer: layer_key.to_owned(),
+        path: field_path.to_owned(),
+        lookup: lookup.clone(),
+    };
+    let click_msg = match &item_key {
+        Some(key) => Msg::Map(MapMsg::Edit {
+            doc: doc_key.clone(),
+            edit: MapEditMsg::OpenRecord {
+                table: lookup.table.clone(),
+                key: key.clone(),
+            },
+        }),
+        None => Msg::Map(MapMsg::Edit {
+            doc: doc_key.clone(),
+            edit: pick_msg.clone(),
+        }),
+    };
+    let mut link = LinkLabel::new(caption)
+        .image(image)
+        .hint(help.to_owned())
+        .bounds(x, y + 1, (width - 24).max(40), 18)
+        .on_click(click_msg);
+    if broken {
+        link = link.text_color(ColorRole::ErrorText);
+    }
+    let link = ui.add(parent, link);
+    let drop = ui.add(
+        parent,
+        Button::new("")
+            .image(crate::art::drop_arrow())
+            .hint("Choose a key item")
+            .bounds(x + width - 22, y, 22, 21)
+            .on_click(Msg::Map(MapMsg::Edit {
+                doc: doc_key.clone(),
+                edit: pick_msg,
+            })),
+    );
+    palette
+        .stamp_lookup_links
+        .insert(format!("{layer_key}|{field_path}"), link);
+    palette
+        .stamp_lookup_values
+        .insert(field_path.to_owned(), values);
+    palette
+        .stamp_lookup_labels
+        .insert(field_path.to_owned(), labels);
+    bind_link_icon(palette, link, icon_key);
+    (link, drop)
+}
+
+/// Chest slot limit from the schema's `widget = "slot:<n>"` presentation
+/// hint. The original server, EOSERV and REOSERV all default to five slots
+/// (0-based 0-4 in EMF); the hint lets a project schema override it.
+fn chest_slot_limit(presentation: &FieldPresentation) -> usize {
+    presentation
+        .widget
+        .as_deref()
+        .and_then(|widget| {
+            widget
+                .strip_prefix("slot")
+                .and_then(|rest| rest.strip_prefix(':'))
+        })
+        .and_then(|limit| limit.trim().parse::<usize>().ok())
+        .unwrap_or(5)
+        .clamp(1, 252)
+}
+
+fn stamp_map_key(path: &str, record_index: usize, multi: bool) -> String {
+    if multi && record_index > 0 {
+        format!("{path}#{record_index}")
+    } else {
+        path.to_owned()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_entity_palette(
     ui: &mut Ui<Msg>,
@@ -712,104 +1271,46 @@ fn build_entity_palette(
         return;
     };
     let selected_index = stamp.selected.min(stamp.records.len().saturating_sub(1));
-    if def.stack {
-        let list_panel = ui.add(
+    let chest_spec = if def.role.as_deref() == Some("item_spawn") {
+        stamp
+            .records
+            .first()
+            .and_then(|record| chest_fields(def, record))
+    } else {
+        None
+    };
+    if def.stack && chest_spec.is_none() {
+        build_stack_list(
+            ui,
+            palette,
             content,
-            Panel::new()
-                .bevel_outer(Bevel::None)
-                .align(Align::Top)
-                .bounds(0, 0, 0, 78),
+            doc_key,
+            def,
+            stamp,
+            selected_index,
+            project,
+            thumbs,
+            schema,
         );
-        let rows_records = stamp.records.clone();
-        let mut images = ImageList::new(16, 16);
-        let mut table_fallbacks: HashMap<String, usize> = HashMap::new();
-        let mut stamp_rows = Vec::with_capacity(rows_records.len());
-        for (index, record) in rows_records.iter().enumerate() {
-            let (caption, icon_key, table) = stamp_entry(def, record, project, index);
-            let fallback_image = *table_fallbacks
-                .entry(table.clone())
-                .or_insert_with(|| images.push(eostudio::table_icons::table_icon(&table)));
-            if let Some(key) = &icon_key
-                && !palette.thumb_indices.contains_key(key)
-                && let Some(thumbs) = thumbs
-                && let Some(image) = thumbs.get(key).or_else(|| thumbs.request(key.clone()))
-            {
-                let image_index = images.push(image);
-                palette.thumb_indices.insert(key.clone(), image_index);
-            }
-            stamp_rows.push(StampRow {
-                caption,
-                icon_key,
-                fallback_image,
-            });
-        }
-        palette.images = images;
-        palette.stamp_rows = stamp_rows;
-        let list = ui.add(
-            list_panel,
-            ListView::new()
-                .style(ListViewStyle::List)
-                .show_header(false)
-                .images(palette.images.clone())
-                .bounds(8, 2, PALETTE_WIDTH - 16, 48)
-                .on_change({
-                    let doc = doc_key.clone();
-                    let layer = def.key.clone();
-                    move |row| {
-                        Msg::Map(MapMsg::Edit {
-                            doc: doc.clone(),
-                            edit: MapEditMsg::SelectStamp {
-                                layer: layer.clone(),
-                                index: row.unwrap_or(0),
-                            },
-                        })
-                    }
-                }),
+    }
+    if def.role.as_deref() == Some("sign") {
+        let Some(record) = stamp.selected_record() else {
+            return;
+        };
+        build_sign_form(ui, palette, content, doc_key, def, record, schema);
+        return;
+    }
+    if let Some(spec) = &chest_spec {
+        build_chest_form(
+            ui, palette, content, doc_key, def, spec, stamp, project, thumbs,
         );
-        ui[list].set_items(stamp_list_items(palette));
-        ui[list].set_images(palette.images.clone());
-        ui[list].select(Some(selected_index));
-        palette.list = Some(list);
-        let add_caption = add_caption(def);
-        ui.add(
-            list_panel,
-            Button::new(add_caption.as_str())
-                .hint("Add another entry to this stack")
-                .bounds(8, 54, 92, 20)
-                .on_click({
-                    let doc = doc_key.clone();
-                    let layer = def.key.clone();
-                    Msg::Map(MapMsg::Edit {
-                        doc,
-                        edit: MapEditMsg::AddStampRecord { layer },
-                    })
-                }),
-        );
-        ui.add(
-            list_panel,
-            Button::new("Remove")
-                .hint("Remove the selected entry")
-                .bounds(104, 54, 76, 20)
-                .on_click({
-                    let doc = doc_key.clone();
-                    let layer = def.key.clone();
-                    Msg::Map(MapMsg::Edit {
-                        doc,
-                        edit: MapEditMsg::RemoveStampRecord {
-                            layer,
-                            index: selected_index,
-                        },
-                    })
-                }),
-        );
+        return;
     }
     let Some(record) = stamp.selected_record() else {
         return;
     };
-    if def.role.as_deref() == Some("sign") {
-        build_sign_form(ui, palette, content, doc_key, def, record);
-        return;
-    }
+    let (default_title, default_body) = layer_help_default(def);
+    install_help_strip(ui, content, palette, &default_title, &default_body);
     let scroll = ui.add(
         content,
         ScrollBox::new()
@@ -819,38 +1320,23 @@ fn build_entity_palette(
     palette.scroll = Some(scroll);
     let mut fields = Vec::new();
     collect_stamp_fields(&def.fields, "", "", record, &mut fields, true);
-    let form_width = PALETTE_WIDTH - 24;
-    let total_rows: i32 = fields
-        .iter()
-        .map(|stamp_field| {
-            let presentation = stamp_field.field.presentation_for(record);
-            let mut rows = 1;
-            if presentation.widget.as_deref() == Some("door") {
-                rows += 1;
-            }
-            if stamp_field.coord.is_some() {
-                rows += 1;
-            }
-            rows
-        })
-        .sum();
-    let height = 4 + total_rows * 24;
     let form = ui.add(
         scroll,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .bounds(0, 0, form_width, height.max(48)),
+            .bounds(0, 0, FORM_WIDTH, 48),
     );
     let mut y = 4;
     for stamp_field in fields {
         let presentation = stamp_field.field.presentation_for(record);
         let label_text = format!("{}:", stamp_field.label);
-        ui.add(
+        let help = presentation_help(&presentation);
+        let label = ui.add(
             form,
             Label::new(label_text.as_str())
                 .show_accel_char(false)
-                .hint(presentation_help(&presentation))
-                .bounds(6, y + 3, 98, 14),
+                .hint(help.clone())
+                .bounds(FORM_LABEL_X, y + 3, FORM_LABEL_WIDTH, 14),
         );
         let value = record_value_path(record, &stamp_field.path).cloned();
         let extra = build_stamp_field(
@@ -865,9 +1351,466 @@ fn build_entity_palette(
             y,
             schema,
             project,
+            thumbs,
+            label,
+            &help,
         );
         y += 24 * (1 + extra);
     }
+    ui[form].set_bounds(0, 0, FORM_WIDTH, (y + 4).max(48));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_stack_list(
+    ui: &mut Ui<Msg>,
+    palette: &mut PaletteUi,
+    content: Handle<Panel>,
+    doc_key: &DocKey,
+    def: &EntityLayerDef,
+    stamp: &crate::map_edit::StampState,
+    selected_index: usize,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+    _schema: &Schema,
+) {
+    let stamp_panel = ui.add(
+        content,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .align(Align::Top)
+            .bounds(0, 22, PALETTE_WIDTH, 78),
+    );
+    let rows_records = stamp.records.clone();
+    let mut images = ImageList::new(16, 16);
+    let mut table_fallbacks: HashMap<String, usize> = HashMap::new();
+    let mut stamp_rows = Vec::with_capacity(rows_records.len());
+    for (index, record) in rows_records.iter().enumerate() {
+        let (caption, icon_key, table) = stamp_entry(def, record, project, index);
+        let fallback_image = *table_fallbacks
+            .entry(table.clone())
+            .or_insert_with(|| images.push(eostudio::table_icons::table_icon(&table)));
+        if let Some(key) = &icon_key
+            && !palette.thumb_indices.contains_key(key)
+            && let Some(thumbs) = thumbs
+            && let Some(image) = thumbs.get(key).or_else(|| thumbs.request(key.clone()))
+        {
+            let image_index = images.push(image);
+            palette.thumb_indices.insert(key.clone(), image_index);
+        }
+        stamp_rows.push(StampRow {
+            caption,
+            icon_key,
+            fallback_image,
+        });
+    }
+    palette.images = images;
+    palette.stamp_rows = stamp_rows;
+    let list = ui.add(
+        stamp_panel,
+        ListView::new()
+            .style(ListViewStyle::List)
+            .show_header(false)
+            .row_select(true)
+            .hide_selection(false)
+            .images(palette.images.clone())
+            .bounds(8, 2, PALETTE_WIDTH - 16, 48)
+            .on_change({
+                let doc = doc_key.clone();
+                let layer = def.key.clone();
+                move |row| {
+                    Msg::Map(MapMsg::Edit {
+                        doc: doc.clone(),
+                        edit: MapEditMsg::SelectStamp {
+                            layer: layer.clone(),
+                            index: row.unwrap_or(0),
+                        },
+                    })
+                }
+            }),
+    );
+    ui[list].set_items(stamp_list_items(palette));
+    ui[list].set_images(palette.images.clone());
+    ui[list].select(Some(selected_index));
+    palette.list = Some(list);
+    let add_caption = add_caption(def);
+    ui.add(
+        stamp_panel,
+        Button::new(add_caption.as_str())
+            .hint("Add another entry to this stack")
+            .bounds(8, 54, 92, 20)
+            .on_click(Msg::Map(MapMsg::Edit {
+                doc: doc_key.clone(),
+                edit: MapEditMsg::AddStampRecord {
+                    layer: def.key.clone(),
+                },
+            })),
+    );
+    ui.add(
+        stamp_panel,
+        Button::new("Remove")
+            .hint("Remove the selected entry")
+            .bounds(104, 54, 76, 20)
+            .on_click(Msg::Map(MapMsg::Edit {
+                doc: doc_key.clone(),
+                edit: MapEditMsg::RemoveStampRecord {
+                    layer: def.key.clone(),
+                    index: selected_index,
+                },
+            })),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_chest_form(
+    ui: &mut Ui<Msg>,
+    palette: &mut PaletteUi,
+    content: Handle<Panel>,
+    doc_key: &DocKey,
+    def: &EntityLayerDef,
+    spec: &ChestFields<'_>,
+    stamp: &crate::map_edit::StampState,
+    project: &Project,
+    thumbs: Option<&ThumbService>,
+) {
+    let (default_title, default_body) = layer_help_default(def);
+    install_help_strip(ui, content, palette, &default_title, &default_body);
+    let scroll = ui.add(
+        content,
+        ScrollBox::new()
+            .align(Align::Client)
+            .bounds(0, 0, PALETTE_WIDTH, 0),
+    );
+    palette.scroll = Some(scroll);
+    let form = ui.add(
+        scroll,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, FORM_WIDTH, 48),
+    );
+    let first = stamp.records.first().cloned().unwrap_or_default();
+    let mut y = 4;
+
+    // One Key picker for the whole chest; it writes every record.
+    if let Some(key_field) = spec.key {
+        let key_pres = key_field.presentation_for(&first);
+        let key_help = presentation_help(&key_pres);
+        let key_label_text = presentation_label(key_field, &key_pres);
+        let label = ui.add(
+            form,
+            Label::new(format!("{key_label_text}:"))
+                .show_accel_char(false)
+                .hint(key_help.clone())
+                .bounds(FORM_LABEL_X, y + 3, FORM_LABEL_WIDTH, 14),
+        );
+        if let Some(lookup) = &key_pres.lookup {
+            let current = first.get(&key_field.name);
+            let (link, drop) = add_lookup_control(
+                ui,
+                palette,
+                form,
+                doc_key,
+                &def.key,
+                &key_field.name,
+                lookup,
+                current,
+                FORM_CONTROL_X,
+                y,
+                FORM_CONTROL_WIDTH,
+                &key_help,
+                project,
+                thumbs,
+            );
+            add_help_entry(
+                palette,
+                key_label_text,
+                key_help,
+                &[label.id(), link.id(), drop.id()],
+            );
+        }
+        y += 26;
+    }
+
+    let slot_pres = spec.slot.presentation_for(&first);
+    let slot_min = match &spec.slot.ty {
+        FieldType::Int { min, .. } => *min,
+        _ => 0,
+    };
+    let slot_limit = chest_slot_limit(&slot_pres);
+    let slot_max = slot_min + slot_limit as i64 - 1;
+    let slot_title = presentation_label(spec.slot, &slot_pres);
+    let slot_help = presentation_help(&slot_pres);
+    let slots_label = ui.add(
+        form,
+        Label::new("Slots")
+            .bold(true)
+            .show_accel_char(false)
+            .hint(slot_help.clone())
+            .bounds(FORM_LABEL_X, y + 2, 60, 14),
+    );
+    let max_label = ui.add(
+        form,
+        Label::new(format!("max {slot_limit} slots"))
+            .show_accel_char(false)
+            .text_color(ColorRole::GrayText)
+            .hint("Server slot limit (default 5; EOSERV and REOSERV can configure it); slots are stored 0-based and shown 1-based")
+            .bounds(FORM_WIDTH - 6 - 84, y + 3, 84, 14),
+    );
+    add_help_entry(
+        palette,
+        format!("{slot_title}s"),
+        slot_help.clone(),
+        &[slots_label.id(), max_label.id()],
+    );
+    y += 18;
+    let rng_label = ui.add(
+        form,
+        Label::new(
+            "When a slot refills, the server picks one of its items at random (original: up to 4; EOSERV/REOSERV: any due item).",
+        )
+            .show_accel_char(false)
+            .word_wrap(true)
+            .auto_size(false)
+            .text_color(ColorRole::GrayText)
+            .bounds(FORM_LABEL_X, y, FORM_WIDTH - 12, 42),
+    );
+    add_help_entry(
+        palette,
+        format!("{slot_title}s"),
+        "When an empty slot's refill time is up, the server picks one of its items at random. Original server: up to 4 items per slot; EOSERV/REOSERV: any due item.",
+        &[rng_label.id()],
+    );
+    y += 46;
+
+    let mut slots: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+    for (index, record) in stamp.records.iter().enumerate() {
+        let slot_value = crate::map_edit::record_value_path(record, &spec.slot.name)
+            .and_then(eostudio_core::map_model::value_i32)
+            .map(i64::from)
+            .unwrap_or(slot_min);
+        slots.entry(slot_value).or_default().push(index);
+    }
+    if slots.is_empty() {
+        slots.insert(slot_min, Vec::new());
+    }
+    let card_x = 10;
+    let card_w = FORM_WIDTH - card_x - 4;
+    let item_label_width = 34;
+    for (slot_value, records) in &slots {
+        let slot_heading = format!("{} {}", slot_title, slot_value + 1);
+        let slot_label = ui.add(
+            form,
+            Label::new(slot_heading)
+                .bold(true)
+                .show_accel_char(false)
+                .hint(slot_help.clone())
+                .bounds(card_x, y + 2, 110, 14),
+        );
+        let add_item = ui.add(
+            form,
+            Button::new("+ Add item")
+                .hint("Add another alternative item to this slot")
+                .bounds(FORM_WIDTH - 8 - 72, y, 72, 19)
+                .on_click(Msg::Map(MapMsg::Edit {
+                    doc: doc_key.clone(),
+                    edit: MapEditMsg::AddStampCandidate {
+                        layer: def.key.clone(),
+                        path: spec.slot.name.clone(),
+                        value: *slot_value,
+                    },
+                })),
+        );
+        add_help_entry(
+            palette,
+            slot_title.clone(),
+            slot_help.clone(),
+            &[slot_label.id(), add_item.id()],
+        );
+        y += 20;
+        for record_index in records {
+            let record = &stamp.records[*record_index];
+            let item_pres = spec.item.presentation_for(record);
+            let item_help = presentation_help(&item_pres);
+            let item_title = presentation_label(spec.item, &item_pres);
+            let table = match &item_pres.reference {
+                Some(FieldRef::Table(table)) => table.clone(),
+                _ => String::new(),
+            };
+            let (caption, item_key, broken) =
+                ref_target(project, &table, record.get(&spec.item.name));
+            let (image, icon_key) = lookup_icon(project, thumbs, &table, item_key.as_ref());
+            let pick_msg = MapEditMsg::StampRefPickAt {
+                layer: def.key.clone(),
+                path: spec.item.name.clone(),
+                table: table.clone(),
+                filter: None,
+                index: *record_index,
+            };
+            let click_msg = match &item_key {
+                Some(key) => Msg::Map(MapMsg::Edit {
+                    doc: doc_key.clone(),
+                    edit: MapEditMsg::OpenRecord {
+                        table: table.clone(),
+                        key: key.clone(),
+                    },
+                }),
+                None => Msg::Map(MapMsg::Edit {
+                    doc: doc_key.clone(),
+                    edit: pick_msg.clone(),
+                }),
+            };
+            let item_label = ui.add(
+                form,
+                Label::new(format!("{item_title}:"))
+                    .show_accel_char(false)
+                    .hint(item_help.clone())
+                    .bounds(card_x, y + 3, item_label_width, 14),
+            );
+            let link_x = card_x + item_label_width + 2;
+            let remove_x = card_x + card_w - 18;
+            let drop_width = 22;
+            let gap = 3;
+            let link_width = (remove_x - gap - drop_width - gap - link_x).max(40);
+            let drop_x = link_x + link_width + gap;
+            let mut link = LinkLabel::new(caption)
+                .image(image)
+                .hint(item_help.clone())
+                .bounds(link_x, y + 2, link_width, 16)
+                .on_click(click_msg);
+            if broken {
+                link = link.text_color(ColorRole::ErrorText);
+            }
+            let link = ui.add(form, link);
+            let drop = ui.add(
+                form,
+                Button::new("")
+                    .image(crate::art::drop_arrow())
+                    .hint("Choose an item")
+                    .bounds(drop_x, y, drop_width, 21)
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: pick_msg,
+                    })),
+            );
+            let remove = ui.add(
+                form,
+                Button::new("x")
+                    .hint("Remove this item from the slot")
+                    .enabled(stamp.records.len() > 1)
+                    .bounds(remove_x, y + 1, 18, 19)
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: MapEditMsg::RemoveStampRecord {
+                            layer: def.key.clone(),
+                            index: *record_index,
+                        },
+                    })),
+            );
+            let link_handle_key = if *record_index == 0 {
+                format!("{}|{}", def.key, spec.item.name)
+            } else {
+                format!("{}|{}#{}", def.key, spec.item.name, record_index)
+            };
+            palette.ref_links.insert(link_handle_key, link);
+            bind_link_icon(palette, link, icon_key);
+            add_help_entry(
+                palette,
+                item_title.clone(),
+                item_help.clone(),
+                &[item_label.id(), link.id(), drop.id(), remove.id()],
+            );
+            y += 22;
+
+            let amount_pres = spec.amount.presentation_for(record);
+            let amount_help = presentation_help(&amount_pres);
+            let amount_title = presentation_label(spec.amount, &amount_pres);
+            let amount_label_text = format!("{amount_title}:");
+            let amount_lw = (ui.text_size(&amount_label_text, false).width + 4).clamp(40, 84);
+            let amount_label = ui.add(
+                form,
+                Label::new(amount_label_text)
+                    .show_accel_char(false)
+                    .hint(amount_help.clone())
+                    .bounds(card_x, y + 3, amount_lw, 14),
+            );
+            let amount_map_key =
+                stamp_map_key(&spec.amount.name, *record_index, stamp.records.len() > 1);
+            let mut ids = vec![amount_label.id()];
+            ids.extend(add_numeric_control(
+                ui,
+                palette,
+                form,
+                doc_key,
+                &def.key,
+                &spec.amount.name,
+                &amount_map_key,
+                spec.amount,
+                &amount_pres,
+                record.get(&spec.amount.name),
+                Some(*record_index),
+                &amount_help,
+                card_x + amount_lw + 2,
+                y,
+                card_w - amount_lw - 2,
+            ));
+            add_help_entry(palette, amount_title, amount_help, &ids);
+            y += 23;
+
+            let time_pres = spec.time.presentation_for(record);
+            let time_help = presentation_help(&time_pres);
+            let time_title = presentation_label(spec.time, &time_pres);
+            let time_label_text = format!("{time_title}:");
+            let time_lw = (ui.text_size(&time_label_text, false).width + 4).clamp(40, 84);
+            let time_label = ui.add(
+                form,
+                Label::new(time_label_text)
+                    .show_accel_char(false)
+                    .hint(time_help.clone())
+                    .bounds(card_x, y + 3, time_lw, 14),
+            );
+            let time_map_key =
+                stamp_map_key(&spec.time.name, *record_index, stamp.records.len() > 1);
+            let mut ids = vec![time_label.id()];
+            ids.extend(add_numeric_control(
+                ui,
+                palette,
+                form,
+                doc_key,
+                &def.key,
+                &spec.time.name,
+                &time_map_key,
+                spec.time,
+                &time_pres,
+                record.get(&spec.time.name),
+                Some(*record_index),
+                &time_help,
+                card_x + time_lw + 2,
+                y,
+                card_w - time_lw - 2,
+            ));
+            add_help_entry(palette, time_title, time_help, &ids);
+            y += 26;
+        }
+        y += 2;
+    }
+
+    if let Some(next_slot) = (slot_min..=slot_max).find(|value| !slots.contains_key(value)) {
+        ui.add(
+            form,
+            Button::new("+ Add slot")
+                .hint("Add another slot to this chest")
+                .bounds(FORM_LABEL_X, y, 88, 21)
+                .on_click(Msg::Map(MapMsg::Edit {
+                    doc: doc_key.clone(),
+                    edit: MapEditMsg::AddStampCandidate {
+                        layer: def.key.clone(),
+                        path: spec.slot.name.clone(),
+                        value: next_slot,
+                    },
+                })),
+        );
+        y += 26;
+    }
+    ui[form].set_bounds(0, 0, FORM_WIDTH, (y + 4).max(48));
 }
 
 fn add_caption(def: &EntityLayerDef) -> String {
@@ -1081,10 +2024,16 @@ fn build_sign_form(
     doc_key: &DocKey,
     def: &EntityLayerDef,
     record: &Record,
+    _schema: &Schema,
 ) {
     let text = sign_text(record);
-    // Content sits under the 24-px section heading; keep the form controls in
-    // a scrollable body so taller sign forms (or a shorter pane) stay reachable.
+    install_help_strip(
+        ui,
+        content,
+        palette,
+        &def.label,
+        "Title and message appear in the sign window when a player clicks the sign.",
+    );
     let scroll = ui.add(
         content,
         ScrollBox::new()
@@ -1092,22 +2041,25 @@ fn build_sign_form(
             .bounds(0, 0, PALETTE_WIDTH, 0),
     );
     palette.scroll = Some(scroll);
-    let form_width = PALETTE_WIDTH - 24;
     let form = ui.add(
         scroll,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .bounds(0, 0, form_width, 224),
+            .bounds(0, 0, FORM_WIDTH, 210),
     );
-    ui.add(
+    let title_help = "Heading shown at the top of the sign window.";
+    let message_help = "Text shown in the sign window; long lines wrap.";
+    let title_label = ui.add(
         form,
         Label::new("Title:")
             .show_accel_char(false)
-            .bounds(6, 4, 240, 14),
+            .hint(title_help)
+            .bounds(FORM_LABEL_X, 4, 240, 14),
     );
-    ui.add(
+    let title_edit = ui.add(
         form,
         Edit::new(text.title)
+            .hint(title_help)
             .on_change({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -1121,19 +2073,21 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(6, 20, form_width - 12, 21),
+            .bounds(FORM_LABEL_X, 20, FORM_WIDTH - 12, 21),
     );
-    ui.add(
+    let message_label = ui.add(
         form,
         Label::new("Message:")
             .show_accel_char(false)
-            .bounds(6, 48, 240, 14),
+            .hint(message_help)
+            .bounds(FORM_LABEL_X, 48, 240, 14),
     );
-    ui.add(
+    let message_memo = ui.add(
         form,
         bevel::Memo::new(text.message)
             .word_wrap(true)
             .scroll_bars(bevel::ScrollBars::Vertical)
+            .hint(message_help)
             .on_change({
                 let doc = doc_key.clone();
                 let layer = def.key.clone();
@@ -1147,7 +2101,19 @@ fn build_sign_form(
                     })
                 }
             })
-            .bounds(6, 64, form_width - 12, 152),
+            .bounds(FORM_LABEL_X, 64, FORM_WIDTH - 12, 142),
+    );
+    add_help_entry(
+        palette,
+        "Title",
+        title_help,
+        &[title_label.id(), title_edit.id()],
+    );
+    add_help_entry(
+        palette,
+        "Message",
+        message_help,
+        &[message_label.id(), message_memo.id()],
     );
 }
 
@@ -1164,117 +2130,93 @@ fn build_stamp_field(
     y: i32,
     schema: &Schema,
     project: &Project,
+    thumbs: Option<&ThumbService>,
+    label: Handle<Label>,
+    help: &str,
 ) -> i32 {
-    let x = 108;
-    let width = PALETTE_WIDTH - 24 - x - 6;
+    let x = FORM_CONTROL_X;
+    let width = FORM_CONTROL_WIDTH;
     let path = stamp_field.path.clone();
     let field = &stamp_field.field;
-    let help = presentation_help(presentation);
+    let title = stamp_field.label.clone();
     let table_ref = match &presentation.reference {
         Some(FieldRef::Table(table)) => Some(table.clone()),
         _ => None,
     };
     if let Some(table) = table_ref {
-        let current = value;
-        let (caption, broken) = match current {
-            Some(Value::Ref(RefValue::Key(key))) => (
-                crate::map_doc::record_display_name(project, table.as_str(), key),
-                false,
-            ),
-            Some(Value::Ref(RefValue::Dangling(id))) => (format!("#{id}"), true),
-            Some(Value::Int(number)) if *number > 0 => {
-                let key = project
-                    .lock
-                    .table(&table)
-                    .and_then(|lock| lock.key_of(*number as u32));
-                match key {
-                    Some(key) => (
-                        crate::map_doc::record_display_name(project, table.as_str(), key),
-                        false,
-                    ),
-                    None => (format!("#{number}"), true),
-                }
-            }
-            _ => ("(none)".to_owned(), false),
+        let (caption, key, broken) = ref_target(project, &table, value);
+        let (image, icon_key) = lookup_icon(project, thumbs, &table, key.as_ref());
+        let pick_msg = MapEditMsg::StampRefPick {
+            layer: def.key.clone(),
+            path: path.clone(),
+            table: table.clone(),
+            filter: None,
+        };
+        let click_msg = match &key {
+            Some(key) => Msg::Map(MapMsg::Edit {
+                doc: doc_key.clone(),
+                edit: MapEditMsg::OpenRecord {
+                    table: table.clone(),
+                    key: key.clone(),
+                },
+            }),
+            None => Msg::Map(MapMsg::Edit {
+                doc: doc_key.clone(),
+                edit: pick_msg.clone(),
+            }),
         };
         let mut link = LinkLabel::new(caption)
-            .image(eostudio::table_icons::table_icon(&table))
-            .hint(help.clone())
+            .image(image)
+            .hint(help.to_owned())
             .bounds(x, y + 2, width - 24, 16)
-            .on_click({
-                let doc = doc_key.clone();
-                let layer = def.key.clone();
-                let path = path.clone();
-                let table = table.clone();
-                Msg::Map(MapMsg::Edit {
-                    doc,
-                    edit: MapEditMsg::StampRefPick {
-                        layer,
-                        path,
-                        table,
-                        filter: None,
-                    },
-                })
-            });
+            .on_click(click_msg);
         if broken {
             link = link.text_color(ColorRole::ErrorText);
         }
         let link = ui.add(form, link);
-        palette
-            .ref_links
-            .insert(format!("{}|{}", def.key, path), link);
-        ui.add(
+        let drop = ui.add(
             form,
             Button::new("")
                 .image(crate::art::drop_arrow())
                 .hint("Choose a record")
                 .bounds(x + width - 22, y, 22, 21)
-                .on_click({
-                    let doc = doc_key.clone();
-                    let layer = def.key.clone();
-                    let path = path.clone();
-                    let table = table.clone();
-                    Msg::Map(MapMsg::Edit {
-                        doc,
-                        edit: MapEditMsg::StampRefPick {
-                            layer,
-                            path,
-                            table,
-                            filter: None,
-                        },
-                    })
-                }),
+                .on_click(Msg::Map(MapMsg::Edit {
+                    doc: doc_key.clone(),
+                    edit: pick_msg,
+                })),
         );
+        palette
+            .ref_links
+            .insert(format!("{}|{}", def.key, path), link);
+        bind_link_icon(palette, link, icon_key);
         if let Some(coord) = &stamp_field.coord {
             let pick = ui.add(
                 form,
                 Button::new("Pick on map\u{2026}")
                     .hint("Choose the destination map, X and Y on the map")
                     .bounds(x, y + 24, width, 21)
-                    .on_click({
-                        let doc = doc_key.clone();
-                        let layer = def.key.clone();
-                        let map_path = coord.map_path.clone();
-                        let x_path = coord.x_path.clone();
-                        let y_path = coord.y_path.clone();
-                        let x_bounds = coord.x_bounds;
-                        let y_bounds = coord.y_bounds;
-                        Msg::Map(MapMsg::Edit {
-                            doc,
-                            edit: MapEditMsg::StampPickCoord {
-                                layer,
-                                map_path,
-                                x_path,
-                                y_path,
-                                x_bounds,
-                                y_bounds,
-                            },
-                        })
-                    }),
+                    .on_click(Msg::Map(MapMsg::Edit {
+                        doc: doc_key.clone(),
+                        edit: MapEditMsg::StampPickCoord {
+                            layer: def.key.clone(),
+                            map_path: coord.map_path.clone(),
+                            x_path: coord.x_path.clone(),
+                            y_path: coord.y_path.clone(),
+                            x_bounds: coord.x_bounds,
+                            y_bounds: coord.y_bounds,
+                        },
+                    })),
             );
             palette.stamp_coord_pick = Some(pick);
+            add_help_entry(
+                palette,
+                title,
+                help,
+                &[label.id(), link.id(), drop.id(), pick.id()],
+            );
             return 1;
         }
+        add_help_entry(palette, title, help, &[label.id(), link.id(), drop.id()]);
         return 0;
     }
     if presentation.widget.as_deref() == Some("door") {
@@ -1287,7 +2229,7 @@ fn build_stamp_field(
             form,
             CheckBox::new("")
                 .checked(checked)
-                .hint(help.clone())
+                .hint(help.to_owned())
                 .bounds(x, y + 2, width, 17)
                 .on_change({
                     let doc = doc_key.clone();
@@ -1306,107 +2248,47 @@ fn build_stamp_field(
                 }),
         );
         palette.stamp_checks.insert(path.clone(), check);
-        ui.add(
+        let key_label = ui.add(
             form,
             Label::new("Key:")
                 .show_accel_char(false)
-                .bounds(6, y + 24 + 3, 98, 14),
+                .hint(help.to_owned())
+                .bounds(FORM_LABEL_X, y + 24 + 3, FORM_LABEL_WIDTH, 14),
         );
+        let mut ids = vec![label.id(), check.id(), key_label.id()];
         if let Some(lookup) = &presentation.lookup {
-            let entries = lookup_choices(project, lookup);
-            let mut items = vec!["(none)".to_owned()];
-            let mut values: Vec<Option<i64>> = vec![None];
-            for entry in entries {
-                items.push(entry.label);
-                values.push(Some(entry.value));
-            }
-            let selected = current_key
-                .and_then(|key| values.iter().position(|value| *value == Some(key)))
-                .unwrap_or(0);
-            let combo_values = values.clone();
-            let combo_items = items.clone();
-            let combo = ui.add(
+            let lookup_value = current_key.map(Value::Int);
+            let (link, drop) = add_lookup_control(
+                ui,
+                palette,
                 form,
-                ComboBox::new()
-                    .style(ComboStyle::DropDownList)
-                    .items(items)
-                    .selected(selected)
-                    .hint(help.clone())
-                    .bounds(x, y + 24, width, 21)
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let layer = def.key.clone();
-                        let path = path.clone();
-                        move |row| {
-                            let key = row.and_then(|row| combo_values.get(row).copied().flatten());
-                            Msg::Map(MapMsg::Edit {
-                                doc: doc.clone(),
-                                edit: MapEditMsg::StampDoorKey {
-                                    layer: layer.clone(),
-                                    path: path.clone(),
-                                    key,
-                                },
-                            })
-                        }
-                    }),
+                doc_key,
+                &def.key,
+                &path,
+                lookup,
+                lookup_value.as_ref(),
+                x,
+                y + 24,
+                width,
+                help,
+                project,
+                thumbs,
             );
-            palette.stamp_combos.insert(path.clone(), combo);
-            palette.stamp_lookup_values.insert(path.clone(), values);
-            palette
-                .stamp_lookup_labels
-                .insert(path.clone(), combo_items);
+            ids.push(link.id());
+            ids.push(drop.id());
         }
+        add_help_entry(palette, title, help, &ids);
         return 1;
     }
     if let Some(lookup) = &presentation.lookup {
-        let entries = lookup_choices(project, lookup);
-        let mut items = vec!["(none)".to_owned()];
-        let mut values: Vec<Option<i64>> = vec![None];
-        for entry in entries {
-            items.push(entry.label);
-            values.push(Some(entry.value));
-        }
-        let current = match value {
-            Some(Value::Int(number)) if *number != 0 => Some(*number),
-            _ => None,
-        };
-        let selected = current
-            .and_then(|current| values.iter().position(|value| *value == Some(current)))
-            .unwrap_or(0);
-        let combo_values = values.clone();
-        let combo_items = items.clone();
-        let combo = ui.add(
-            form,
-            ComboBox::new()
-                .style(ComboStyle::DropDownList)
-                .items(items)
-                .selected(selected)
-                .hint(help.clone())
-                .bounds(x, y, width, 21)
-                .on_change({
-                    let doc = doc_key.clone();
-                    let layer = def.key.clone();
-                    let path = path.clone();
-                    move |row| {
-                        let value = row.and_then(|row| combo_values.get(row).copied().flatten());
-                        Msg::Map(MapMsg::Edit {
-                            doc: doc.clone(),
-                            edit: MapEditMsg::StampLookup {
-                                layer: layer.clone(),
-                                path: path.clone(),
-                                value,
-                            },
-                        })
-                    }
-                }),
+        let (link, drop) = add_lookup_control(
+            ui, palette, form, doc_key, &def.key, &path, lookup, value, x, y, width, help, project,
+            thumbs,
         );
-        palette.stamp_combos.insert(path.clone(), combo);
-        palette.stamp_lookup_values.insert(path.clone(), values);
-        palette
-            .stamp_lookup_labels
-            .insert(path.clone(), combo_items);
+        add_help_entry(palette, title, help, &[label.id(), link.id(), drop.id()]);
         return 0;
     }
+    let mut ids = vec![label.id()];
     match &field.ty {
         FieldType::Int { min, max } => {
             if presentation.widget.as_deref() == Some("choice") && !presentation.labels.is_empty() {
@@ -1425,7 +2307,7 @@ fn build_stamp_field(
                 let mut combo = ComboBox::new()
                     .style(ComboStyle::DropDownList)
                     .items(labels)
-                    .hint(help.clone())
+                    .hint(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -1447,59 +2329,29 @@ fn build_stamp_field(
                 }
                 let combo = ui.add(form, combo);
                 palette.stamp_combos.insert(path.clone(), combo);
+                ids.push(combo.id());
+                add_help_entry(palette, title, help, &ids);
                 return 0;
             }
-            let number = match value {
-                Some(Value::Int(number)) => *number,
-                _ => 0,
-            };
-            let (min_bound, max_bound) = presentation.int_bounds().unwrap_or((*min, *max));
-            let min_i32 = i32::try_from(min_bound).unwrap_or(i32::MIN / 2);
-            let max_i32 = i32::try_from(max_bound).unwrap_or(i32::MAX / 2);
-            let number_i32 = i32::try_from(number.clamp(i64::from(min_i32), i64::from(max_i32)))
-                .unwrap_or(min_i32);
-            let unit = presentation
-                .unit
-                .clone()
-                .filter(|unit| !unit.trim().is_empty());
-            let input_width = if unit.is_some() {
-                (width - 56).max(64)
-            } else {
-                width
-            };
-            let spin = ui.add(
+            let _ = (min, max);
+            let map_key = stamp_map_key(&path, 0, false);
+            ids.extend(add_numeric_control(
+                ui,
+                palette,
                 form,
-                SpinEdit::new()
-                    .range(min_i32, max_i32)
-                    .value(number_i32)
-                    .hint(help.clone())
-                    .bounds(x, y, input_width, 21)
-                    .on_change({
-                        let doc = doc_key.clone();
-                        let layer = def.key.clone();
-                        let path = path.clone();
-                        move |value| {
-                            Msg::Map(MapMsg::Edit {
-                                doc: doc.clone(),
-                                edit: MapEditMsg::StampInt {
-                                    layer: layer.clone(),
-                                    path: path.clone(),
-                                    value: i64::from(value),
-                                },
-                            })
-                        }
-                    }),
-            );
-            palette.stamp_ints.insert(path.clone(), spin);
-            if let Some(unit) = unit {
-                ui.add(
-                    form,
-                    Label::new(unit.as_str())
-                        .show_accel_char(false)
-                        .hint(help.clone())
-                        .bounds(x + input_width + 4, y + 4, width - input_width - 4, 14),
-                );
-            }
+                doc_key,
+                &def.key,
+                &path,
+                &map_key,
+                field,
+                presentation,
+                value,
+                None,
+                help,
+                x,
+                y,
+                width,
+            ));
         }
         FieldType::String { .. } => {
             let text = match value {
@@ -1509,7 +2361,7 @@ fn build_stamp_field(
             let edit = ui.add(
                 form,
                 Edit::new(text)
-                    .hint(help.clone())
+                    .hint(help.to_owned())
                     .bounds(x, y, width, 21)
                     .on_change({
                         let doc = doc_key.clone();
@@ -1528,6 +2380,12 @@ fn build_stamp_field(
                     }),
             );
             palette.stamp_texts.insert(path.clone(), edit);
+            palette.text_bindings.push(TextBinding {
+                record: None,
+                path: path.clone(),
+                handle: edit,
+            });
+            ids.push(edit.id());
         }
         FieldType::Bool => {
             let checked = matches!(value, Some(Value::Bool(true)));
@@ -1535,7 +2393,7 @@ fn build_stamp_field(
                 form,
                 CheckBox::new("")
                     .checked(checked)
-                    .hint(help.clone())
+                    .hint(help.to_owned())
                     .bounds(x, y + 2, width, 17)
                     .on_change({
                         let doc = doc_key.clone();
@@ -1554,6 +2412,7 @@ fn build_stamp_field(
                     }),
             );
             palette.stamp_checks.insert(path.clone(), check);
+            ids.push(check.id());
         }
         FieldType::Enum { name } => {
             let definition = schema.enum_def(name);
@@ -1582,7 +2441,7 @@ fn build_stamp_field(
             let mut combo = ComboBox::new()
                 .style(ComboStyle::DropDownList)
                 .items(labels)
-                .hint(help.clone())
+                .hint(help.to_owned())
                 .bounds(x, y, width, 21)
                 .on_change({
                     let doc = doc_key.clone();
@@ -1607,9 +2466,11 @@ fn build_stamp_field(
             }
             let combo = ui.add(form, combo);
             palette.stamp_combos.insert(path.clone(), combo);
+            ids.push(combo.id());
         }
         _ => {}
     }
+    add_help_entry(palette, title, help, &ids);
     0
 }
 
@@ -1666,25 +2527,40 @@ fn refresh_dynamic(
             }
         }
         LayerId::Entity(key) => {
-            if let Some(record) = edit.stamp(key).and_then(|stamp| stamp.selected_record()) {
-                for (path, handle) in &palette.stamp_ints {
-                    let Some(Value::Int(number)) = record_value_path(record, path) else {
+            if let Some(stamp) = edit.stamp(key) {
+                for binding in &palette.int_bindings {
+                    let record = match binding.record {
+                        Some(index) => stamp.records.get(index),
+                        None => stamp.selected_record(),
+                    };
+                    let Some(record) = record else {
+                        continue;
+                    };
+                    let Some(Value::Int(number)) = record_value_path(record, &binding.path) else {
                         continue;
                     };
                     let value = i32::try_from(*number).unwrap_or(0);
-                    if ui[*handle].get_value() != value {
-                        ui[*handle].set_value(value);
+                    if ui[binding.handle].get_value() != value {
+                        ui[binding.handle].set_value(value);
                     }
                 }
-                for (path, handle) in &palette.stamp_texts {
-                    let Some(Value::Str(text)) = record_value_path(record, path) else {
+                for binding in &palette.text_bindings {
+                    let record = match binding.record {
+                        Some(index) => stamp.records.get(index),
+                        None => stamp.selected_record(),
+                    };
+                    let Some(record) = record else {
                         continue;
                     };
-                    if ui[*handle].text() != text.as_str() {
-                        ui[*handle].set_text(text.clone());
+                    let Some(Value::Str(text)) = record_value_path(record, &binding.path) else {
+                        continue;
+                    };
+                    if ui[binding.handle].text() != text.as_str() {
+                        ui[binding.handle].set_text(text.clone());
                     }
                 }
             }
+            update_help_strip(ui, palette);
         }
     }
 }
@@ -1756,12 +2632,27 @@ pub fn update_animation(
     }
 }
 
-/// Applies an arrived thumbnail to the map palette waiting for it.
+/// Applies an arrived thumbnail to the map palette and Entity List waiting
+/// for it.
 pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, key: &ThumbKey, image: &Image) {
-    let Some(palette) = app.palette_dock.as_mut() else {
-        return;
-    };
+    if let Some(palette) = app.palette_dock.as_mut() {
+        apply_palette_thumb_ready(ui, palette, key, image);
+    }
+    crate::map_edit::entity_list::apply_thumb_ready(app, ui, key, image);
+}
+
+fn apply_palette_thumb_ready(
+    ui: &mut Ui<Msg>,
+    palette: &mut PaletteUi,
+    key: &ThumbKey,
+    image: &Image,
+) {
     if key.size == ThumbSize::Small16 {
+        if let Some(links) = palette.icon_links.get(key) {
+            for link in links {
+                ui[*link].set_image(Some(image.clone()));
+            }
+        }
         if palette.stamp_rows.is_empty()
             || palette.thumb_indices.contains_key(key)
             || !palette
@@ -1804,6 +2695,90 @@ pub fn apply_thumb_ready(app: &mut App, ui: &mut Ui<Msg>, key: &ThumbKey, image:
         state.thumbs.insert(graphic, image.clone());
     }
     draw_graphic_canvas(ui, palette);
+}
+
+/// Opens the shared picker for a filtered lookup (chest/warp/legacy door
+/// key), showing item icons. A chest key edits every candidate record.
+pub fn open_stamp_lookup_picker(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    layer: &str,
+    path: &str,
+    lookup: &FieldLookup,
+) {
+    let DocKey::Map(map_key) = doc_key else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let Some(schema) = open.project.map_schema() else {
+        return;
+    };
+    let Some(entity) = schema.entity_layer(layer) else {
+        return;
+    };
+    let current = {
+        let Some(doc) = app.documents.iter().find(|d| &d.key == doc_key) else {
+            return;
+        };
+        let Some(map_doc) = doc.map.as_ref() else {
+            return;
+        };
+        let Some(stamp) = map_doc.edit.stamp(layer) else {
+            return;
+        };
+        let Some(record) = stamp.selected_record() else {
+            return;
+        };
+        match record_value_path(record, path) {
+            Some(Value::Int(number)) => Some(*number),
+            _ => None,
+        }
+    };
+    if !entity
+        .fields
+        .iter()
+        .any(|field| field.name == path.split('.').next().unwrap_or(""))
+    {
+        return;
+    }
+    let anchor = {
+        let key = format!("{layer}|{path}");
+        let handle = app
+            .palette_dock
+            .as_ref()
+            .and_then(|palette| palette.stamp_lookup_links.get(&key))
+            .copied();
+        let Some(handle) = handle else {
+            return;
+        };
+        let Some(rect) = ui.widget_rect(handle) else {
+            return;
+        };
+        let Some(origin) = ui.form_client_origin(app.form) else {
+            return;
+        };
+        rect.translate(Point::new(-origin.x, -origin.y))
+    };
+    let apply_all = entity.role.as_deref() == Some("item_spawn");
+    let field_path = FieldPath::new(format!("{layer}.{path}"));
+    let picker = &mut app.ref_ui.picker;
+    let service = app.ref_ui.service.as_ref();
+    picker.open_lookup(
+        ui,
+        &open.project,
+        service,
+        doc_key.clone(),
+        field_path,
+        lookup,
+        current,
+        anchor,
+        None,
+        apply_all,
+    );
+    let _ = map_key;
 }
 
 /// Opens the shared record picker for a map entity reference field.
@@ -1851,10 +2826,25 @@ pub fn open_stamp_picker(
         return;
     }
     let anchor = {
+        let selected_index = app
+            .documents
+            .iter()
+            .find(|document| &document.key == doc_key)
+            .and_then(|document| document.map.as_ref())
+            .and_then(|map| map.edit.stamp(layer))
+            .map(|stamp| stamp.selected)
+            .unwrap_or(0);
+        let indexed = format!("{layer}|{path}#{selected_index}");
+        let plain = format!("{layer}|{path}");
         let handle = app
             .palette_dock
             .as_ref()
-            .and_then(|palette| palette.ref_links.get(&format!("{layer}|{path}")))
+            .and_then(|palette| {
+                palette
+                    .ref_links
+                    .get(&indexed)
+                    .or_else(|| palette.ref_links.get(&plain))
+            })
             .copied();
         let Some(handle) = handle else {
             return;

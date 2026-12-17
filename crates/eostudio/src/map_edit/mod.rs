@@ -18,10 +18,11 @@ use std::collections::HashMap;
 
 use bevel::Ui;
 
+use eostudio_core::keys::Key;
 use eostudio_core::map_model::entity_record;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
-use eostudio_core::schema::{Field, FieldType, Schema};
+use eostudio_core::schema::{Field, FieldLookup, FieldType, Schema};
 
 use crate::app::App;
 use crate::msg::Msg;
@@ -296,6 +297,47 @@ pub enum MapEditMsg {
         path: String,
         value: Option<i64>,
     },
+    /// Open the shared picker for a filtered lookup field (for example a chest
+    /// or warp key), showing item icons.
+    StampLookupPick {
+        layer: String,
+        path: String,
+        lookup: FieldLookup,
+    },
+    /// Set a filtered lookup value on every record of the stamp stack (a
+    /// chest key applies to every slot).
+    StampLookupAll {
+        layer: String,
+        path: String,
+        value: Option<i64>,
+    },
+    /// Set one record in the stamp stack at `index` without changing which
+    /// entry is selected (chest slot forms show every candidate at once).
+    StampIntAt {
+        layer: String,
+        path: String,
+        value: i64,
+        index: usize,
+    },
+    /// Open the record picker for a reference field on the record at `index`.
+    StampRefPickAt {
+        layer: String,
+        path: String,
+        table: String,
+        filter: Option<String>,
+        index: usize,
+    },
+    /// Add a stack record with one path preset (a new chest slot/item).
+    AddStampCandidate {
+        layer: String,
+        path: String,
+        value: i64,
+    },
+    /// Open another record's editor (key/reference link click).
+    OpenRecord {
+        table: String,
+        key: Key,
+    },
     /// Door checkbox toggled on a warp's door field.
     StampDoorState {
         layer: String,
@@ -537,6 +579,8 @@ pub fn handle_edit(
             | MapEditMsg::StampRefSet { .. }
             | MapEditMsg::StampEnum { .. }
             | MapEditMsg::StampLookup { .. }
+            | MapEditMsg::StampLookupAll { .. }
+            | MapEditMsg::AddStampCandidate { .. }
             | MapEditMsg::StampDoorState { .. }
             | MapEditMsg::StampDoorKey { .. }
             | MapEditMsg::StampCoordSet { .. }
@@ -701,6 +745,88 @@ pub fn handle_edit(
                     Value::Int(value.unwrap_or(0)),
                 );
             }
+        }
+        MapEditMsg::StampLookupPick {
+            layer,
+            path,
+            lookup,
+        } => {
+            palette::open_stamp_lookup_picker(app, ui, doc_key, &layer, &path, &lookup);
+            return;
+        }
+        MapEditMsg::StampLookupAll { layer, path, value } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut())
+                && let Some(layer_def) = schema.entity_layer(&layer)
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+            {
+                for record in &mut stamp.records {
+                    set_record_value_path(
+                        record,
+                        &layer_def.fields,
+                        &path,
+                        Value::Int(value.unwrap_or(0)),
+                    );
+                }
+            }
+        }
+        MapEditMsg::StampIntAt {
+            layer,
+            path,
+            value,
+            index: record_index,
+        } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut())
+                && let Some(layer_def) = schema.entity_layer(&layer)
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+                && let Some(record) = stamp.records.get_mut(record_index)
+            {
+                set_record_value_path(record, &layer_def.fields, &path, Value::Int(value));
+            }
+        }
+        MapEditMsg::StampRefPickAt {
+            layer,
+            path,
+            table,
+            filter,
+            index: record_index,
+        } => {
+            if let Some(doc) = app.documents[index].map.as_mut()
+                && let Some(stamp) = doc.edit.stamp_mut(&layer)
+                && record_index < stamp.records.len()
+            {
+                stamp.selected = record_index;
+            }
+            palette::open_stamp_picker(app, ui, doc_key, &layer, &path, &table, filter.clone());
+            return;
+        }
+        MapEditMsg::AddStampCandidate { layer, path, value } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
+            if let (Some(schema), Some(doc)) = (schema, app.documents[index].map.as_mut())
+                && let Some(layer_def) = schema.entity_layer(&layer)
+                && layer_def.stack
+            {
+                let mut record = entity_record(&schema, &layer, &[]);
+                set_record_value_path(&mut record, &layer_def.fields, &path, Value::Int(value));
+                if let Some(stamp) = doc.edit.stamp_mut(&layer) {
+                    stamp.records.push(record);
+                    stamp.selected = stamp.records.len().saturating_sub(1);
+                }
+            }
+        }
+        MapEditMsg::OpenRecord { table, key } => {
+            app.open_record_ref(ui, &table, &key);
+            return;
         }
         MapEditMsg::StampDoorState {
             layer,
@@ -921,6 +1047,70 @@ pub fn apply_stamp_pick(
         layer: layer.to_owned(),
         path: field_path.to_owned(),
         value,
+    };
+    handle_edit(app, ui, doc_key, edit);
+}
+
+/// Applies a picked filtered-lookup value to the map stamp. Door widgets
+/// encode the key through `StampDoorKey`; item-spawn layer key fields apply to
+/// every record of the chest stack; other lookup fields edit the selected
+/// record.
+pub fn apply_stamp_lookup(
+    app: &mut crate::app::App,
+    ui: &mut bevel::Ui<crate::msg::Msg>,
+    doc_key: &crate::documents::DocKey,
+    path: &eostudio_core::edit::FieldPath,
+    value: Option<i64>,
+    apply_all: bool,
+) {
+    let source = path.as_str();
+    let Some((layer, field_path)) = source.split_once('.') else {
+        return;
+    };
+    let Some(schema) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.map_schema().cloned())
+    else {
+        return;
+    };
+    let Some(layer_def) = schema.entity_layer(layer) else {
+        return;
+    };
+    let field_name = field_path.split('.').next().unwrap_or("");
+    let selected_record = app
+        .documents
+        .iter()
+        .find(|document| &document.key == doc_key)
+        .and_then(|document| document.map.as_ref())
+        .and_then(|map| map.edit.stamp(layer))
+        .and_then(|stamp| stamp.selected_record())
+        .cloned();
+    let empty = Record::new();
+    let condition_record = selected_record.as_ref().unwrap_or(&empty);
+    let widget = layer_def
+        .fields
+        .iter()
+        .find(|candidate| candidate.name == field_name)
+        .and_then(|candidate| candidate.presentation_for(condition_record).widget);
+    let edit = if widget.as_deref() == Some("door") {
+        MapEditMsg::StampDoorKey {
+            layer: layer.to_owned(),
+            path: field_path.to_owned(),
+            key: value,
+        }
+    } else if layer_def.role.as_deref() == Some("item_spawn") || apply_all {
+        MapEditMsg::StampLookupAll {
+            layer: layer.to_owned(),
+            path: field_path.to_owned(),
+            value,
+        }
+    } else {
+        MapEditMsg::StampLookup {
+            layer: layer.to_owned(),
+            path: field_path.to_owned(),
+            value,
+        }
     };
     handle_edit(app, ui, doc_key, edit);
 }

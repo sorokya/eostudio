@@ -1969,8 +1969,17 @@ impl App {
             built_any = true;
         }
         if self.entity_list_dock.is_none() {
-            let built =
-                entity_list::build_dock(ui, dock_host, &map_key, &doc, &open.project, map, schema);
+            let thumbs = self.ref_ui.service();
+            let built = entity_list::build_dock(
+                ui,
+                dock_host,
+                &map_key,
+                &doc,
+                &open.project,
+                map,
+                schema,
+                thumbs,
+            );
             self.entity_list_dock = Some(built);
             built_any = true;
         }
@@ -2150,7 +2159,8 @@ impl App {
                     dock.selected_key = None;
                 }
                 if switched || dock.revision != revision {
-                    entity_list::refresh(ui, dock, &open.project, map, schema);
+                    let thumbs = ref_ui.service();
+                    entity_list::refresh(ui, dock, &open.project, map, schema, thumbs);
                     dock.revision = revision;
                 }
             }
@@ -4343,7 +4353,8 @@ impl App {
         }
         dock.filter_text = text;
         dock.selected_key = None;
-        entity_list::refresh(ui, dock, &open.project, map, schema);
+        let thumbs = self.ref_ui.service();
+        entity_list::refresh(ui, dock, &open.project, map, schema, thumbs);
     }
 
     fn map_entity_activate(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: Option<bevel::NodeId>) {
@@ -4432,8 +4443,9 @@ impl App {
         let Some(map) = open.project.map_documents.get(map_key) else {
             return;
         };
+        let thumbs = self.ref_ui.service();
         if let Some(dock) = self.entity_list_dock.as_mut() {
-            entity_list::refresh(ui, dock, &open.project, map, schema);
+            entity_list::refresh(ui, dock, &open.project, map, schema, thumbs);
         }
     }
 
