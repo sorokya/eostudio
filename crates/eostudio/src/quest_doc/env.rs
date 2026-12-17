@@ -1,20 +1,18 @@
-//! Project lookups for the quest editor's `QuestEnv` (M8 C).
+//! Project lookups for the quest editor's `QuestEnv` (M8 C + B).
 //!
-//! This is the small adapter over the loaded `Project` that the language core's `QuestEnv`
-//! trait expects: symbolic references resolve through the id lock, display names come from
-//! the schema's `name` role or a map header, and candidates include one icon per record
-//! (decoded thumbnail when ready, the generic table icon otherwise). Task B's full
-//! project-backed environment can replace [`build_snapshot`] later.
+//! The editor resolves references, lists candidates, displays names and uses the
+//! merged signature catalogue through B's [`ProjectQuestEnv`], so completion and
+//! validation share the same rules (`schema/quests.toml` override included). This
+//! module only adds the editor's icon cache on top of it.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use bevel::Image;
 use eostudio::table_icons::table_icon;
-use eostudio::thumbs::{ThumbService, record_icon};
-use eostudio_core::keys::Key;
+use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
 use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
-use eostudio_core::record::Value;
-use eostudio_core::schema::Role;
+use eostudio_core::quest::ProjectQuestEnv;
 use eostudio_quest::{Catalog, Dialect, QuestEnv, RefCandidate, RefKind, SymbolicRef};
 
 /// Maps a project quest source dialect to the language core's dialect.
@@ -36,69 +34,65 @@ pub fn table_for_kind(kind: RefKind) -> &'static str {
     }
 }
 
-fn map_display_name(project: &Project, key: &Key) -> Option<String> {
-    let map = project.map_documents.get(key)?;
-    let schema = project.map_schema()?;
-    let name = eostudio_core::map_model::map_name(map, schema).trim();
-    Some(if name.is_empty() {
-        key.as_str().to_owned()
-    } else {
-        name.to_owned()
-    })
-}
-
-fn record_display_name(project: &Project, table: &str, key: &Key) -> Option<String> {
-    let record = project.tables.get(table)?.get(key)?;
-    if let Some(schema) = project.schema(table)
-        && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-        && let Some(Value::Str(name)) = record.get(&field.name)
-        && !name.trim().is_empty()
-    {
-        return Some(name.clone());
-    }
-    Some(key.as_str().to_owned())
-}
-
-/// A display name for one key of a reference table, or `None` when the key is missing.
-pub fn display_name_for_key(project: &Project, kind: RefKind, key: &Key) -> Option<String> {
-    match kind {
-        RefKind::Map => map_display_name(project, key),
-        other => record_display_name(project, table_for_kind(other), key),
-    }
-}
-
-/// A self-contained snapshot of the project lookups the quest editor needs while the
-/// document is open. Rebuilt when the project model changes.
+/// Project lookups plus the quest editor's decoded reference icons. Rebuilt when
+/// the project model changes; matching the project's revision keeps it in sync.
 #[derive(Debug, Clone)]
-pub struct QuestSnapshot {
-    pub catalog: Catalog,
-    candidates: BTreeMap<RefKind, Vec<RefCandidate>>,
-    displays: BTreeMap<(RefKind, String), String>,
-    ids: BTreeMap<(RefKind, String), u32>,
-    keys_by_id: BTreeMap<(RefKind, u32), String>,
+pub struct QuestEnvData {
+    project: Arc<Project>,
     icons: BTreeMap<(RefKind, String), Image>,
-    thumb_by_ref: BTreeMap<(RefKind, String), eostudio::thumbs::ThumbKey>,
+    thumb_by_ref: BTreeMap<(RefKind, String), ThumbKey>,
     generic: BTreeMap<RefKind, Image>,
 }
 
-impl QuestSnapshot {
-    /// The icon for a reference: the decoded record icon when available, otherwise the
-    /// generic table icon for its kind.
-    pub fn icon(&self, kind: RefKind, key: &str) -> Image {
-        self.icons
-            .get(&(kind, key.to_owned()))
-            .cloned()
-            .unwrap_or_else(|| {
-                self.generic
-                    .get(&kind)
-                    .cloned()
-                    .unwrap_or_else(|| table_icon(table_for_kind(kind)))
-            })
+impl QuestEnvData {
+    /// Builds the lookup data for `project`, requesting visible reference icons from
+    /// `service` when one is available.
+    pub fn new(project: Arc<Project>, service: Option<&ThumbService>) -> Self {
+        let mut icons = BTreeMap::new();
+        let mut thumb_by_ref = BTreeMap::new();
+        let mut generic = BTreeMap::new();
+        for kind in RefKind::ALL {
+            let table = table_for_kind(kind);
+            generic.insert(kind, table_icon(table));
+            if kind == RefKind::Map {
+                continue;
+            }
+            let Some(records) = project.tables.get(table) else {
+                continue;
+            };
+            for (key, record) in records {
+                let Some(mut thumb) = record_icon(&project, table, record) else {
+                    continue;
+                };
+                thumb.size = ThumbSize::Small16;
+                let name = key.as_str().to_owned();
+                thumb_by_ref.insert((kind, name.clone()), thumb.clone());
+                if let Some(service) = service
+                    && let Some(image) = service.request(thumb)
+                {
+                    icons.insert((kind, name), image);
+                }
+            }
+        }
+        Self {
+            project,
+            icons,
+            thumb_by_ref,
+            generic,
+        }
     }
 
-    /// Records a decoded thumbnail when it belongs to one of this snapshot's references.
-    /// Returns whether an icon was added.
-    pub fn apply_thumb(&mut self, thumb: &eostudio::thumbs::ThumbKey, image: Image) -> bool {
+    /// The `QuestEnv` view over this project data, including icon helpers.
+    pub fn env(&self) -> QuestEnvView<'_> {
+        QuestEnvView {
+            env: self.project.quest_env(),
+            data: self,
+        }
+    }
+
+    /// Records a decoded thumbnail when it belongs to one of this environment's
+    /// references. Returns whether an icon was added.
+    pub fn apply_thumb(&mut self, thumb: &ThumbKey, image: Image) -> bool {
         let Some((kind, key)) = self
             .thumb_by_ref
             .iter()
@@ -111,135 +105,62 @@ impl QuestSnapshot {
         true
     }
 
-    /// The display name for a reference in the snapshot, falling back to its key.
-    pub fn display(&self, kind: RefKind, key: &str) -> String {
-        self.displays
+    fn icon(&self, kind: RefKind, key: &str) -> Image {
+        self.icons
             .get(&(kind, key.to_owned()))
             .cloned()
+            .unwrap_or_else(|| {
+                self.generic
+                    .get(&kind)
+                    .cloned()
+                    .unwrap_or_else(|| table_icon(table_for_kind(kind)))
+            })
+    }
+}
+
+/// The editor's view over B's [`ProjectQuestEnv`] plus the icon cache.
+pub struct QuestEnvView<'a> {
+    env: ProjectQuestEnv<'a>,
+    data: &'a QuestEnvData,
+}
+
+impl QuestEnvView<'_> {
+    /// The icon for a reference: the decoded record icon when available, otherwise
+    /// the generic table icon for its kind.
+    pub fn icon(&self, kind: RefKind, key: &str) -> Image {
+        self.data.icon(kind, key)
+    }
+
+    /// The display name for a reference, falling back to its key.
+    pub fn display(&self, kind: RefKind, key: &str) -> String {
+        self.display_name(&SymbolicRef::new(kind, key))
             .unwrap_or_else(|| key.to_owned())
     }
 
-    /// The catalogue used by this snapshot.
+    /// The merged catalogue used by this project.
     pub fn catalog(&self) -> &Catalog {
-        &self.catalog
+        QuestEnv::catalog(&self.env)
     }
 }
 
-/// Builds the project lookup snapshot. `catalog` is the merged catalogue to use.
-pub fn build_snapshot(
-    project: &Project,
-    catalog: Catalog,
-    service: Option<&ThumbService>,
-) -> QuestSnapshot {
-    let mut candidates = BTreeMap::new();
-    let mut displays = BTreeMap::new();
-    let mut ids = BTreeMap::new();
-    let mut keys_by_id = BTreeMap::new();
-    let mut icons = BTreeMap::new();
-    let mut thumb_by_ref = BTreeMap::new();
-    let mut generic = BTreeMap::new();
-    for kind in RefKind::ALL {
-        let table = table_for_kind(kind);
-        generic.insert(kind, table_icon(table));
-        let mut list: Vec<(Key, String)> = Vec::new();
-        if kind == RefKind::Map {
-            for key in project.map_documents.keys() {
-                let display = display_name_for_key(project, kind, key)
-                    .unwrap_or_else(|| key.as_str().to_owned());
-                list.push((key.clone(), display));
-            }
-        } else if let Some(records) = project.tables.get(table) {
-            for key in records.keys() {
-                let display = display_name_for_key(project, kind, key)
-                    .unwrap_or_else(|| key.as_str().to_owned());
-                list.push((key.clone(), display));
-            }
-        }
-        list.sort_by(|left, right| left.0.cmp(&right.0));
-        let lock = project.lock.table(table);
-        let mut ref_candidates = Vec::with_capacity(list.len());
-        for (key, display) in list {
-            if let Some(lock) = lock
-                && let Some(id) = lock.id_of(&key)
-            {
-                ids.insert((kind, key.as_str().to_owned()), id);
-                keys_by_id.insert((kind, id), key.as_str().to_owned());
-            }
-            displays.insert((kind, key.as_str().to_owned()), display.clone());
-            if kind != RefKind::Map
-                && let Some(record) = project
-                    .tables
-                    .get(table)
-                    .and_then(|records| records.get(&key))
-                && let Some(mut thumb) = record_icon(project, table, record)
-            {
-                thumb.size = eostudio::thumbs::ThumbSize::Small16;
-                thumb_by_ref.insert((kind, key.as_str().to_owned()), thumb.clone());
-                if let Some(service) = service
-                    && let Some(image) = service.request(thumb)
-                {
-                    icons.insert((kind, key.as_str().to_owned()), image);
-                }
-            }
-            ref_candidates.push(RefCandidate::new(key.as_str().to_owned(), Some(display)));
-        }
-        candidates.insert(kind, ref_candidates);
-    }
-    QuestSnapshot {
-        catalog,
-        candidates,
-        displays,
-        ids,
-        keys_by_id,
-        icons,
-        thumb_by_ref,
-        generic,
-    }
-}
-
-/// The `QuestEnv` view over a [`QuestSnapshot`].
-pub struct SnapshotEnv<'a> {
-    pub snapshot: &'a QuestSnapshot,
-}
-
-impl QuestEnv for SnapshotEnv<'_> {
+impl QuestEnv for QuestEnvView<'_> {
     fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
-        self.snapshot
-            .ids
-            .get(&(reference.kind, reference.key.clone()))
-            .map(|id| i64::from(*id))
+        self.env.resolve_ref(reference)
     }
 
     fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
-        let id = u32::try_from(id).ok()?;
-        self.snapshot
-            .keys_by_id
-            .get(&(kind, id))
-            .map(|key| SymbolicRef::new(kind, key.clone()))
+        self.env.format_ref(kind, id)
     }
 
     fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
-        self.snapshot
-            .candidates
-            .get(&kind)
-            .cloned()
-            .unwrap_or_default()
+        self.env.list_keys(kind)
     }
 
     fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
-        self.snapshot
-            .displays
-            .get(&(reference.kind, reference.key.clone()))
-            .cloned()
+        self.env.display_name(reference)
     }
 
     fn catalog(&self) -> &Catalog {
-        &self.snapshot.catalog
+        QuestEnv::catalog(&self.env)
     }
-}
-
-/// The small adapter Task C uses until Task B's Project-backed environment lands: one
-/// function to replace with B's environment.
-pub fn project_env_snapshot(project: &Project, service: Option<&ThumbService>) -> QuestSnapshot {
-    build_snapshot(project, Catalog::default_catalog(), service)
 }

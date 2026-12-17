@@ -524,3 +524,95 @@ fn m8_c_quest_editor_coordinate_picker_inserts_map_x_y() {
     assert_eq!(quest_current(&h, &doc), source);
     assert_eq!(h.ui()[memo].text(), source);
 }
+
+#[test]
+fn m8_quest_editor_edits_update_refs_problems_and_key_rename() {
+    let Some((mut h, _temp, _hooks, _project, (source, key, item_key))) =
+        load_fixture("m8-int-refs", |project| {
+            let (source, item, _npc, _map) = sample_quest_source(project);
+            let key = insert_quest(project, "m8_int_refs", &source);
+            (source, key, item)
+        })
+    else {
+        eprintln!(
+            "skipping m8_quest_editor_edits_update_refs_problems_and_key_rename: test data is missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+
+    let refs_to_item = |h: &Harness<App>, target: &Key| {
+        h.app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .refs
+            .refs_to("items", target)
+            .iter()
+            .any(|site| matches!(&site.source, eostudio_core::index::Source::Quest { key: quest_key } if quest_key == &key))
+    };
+    assert!(refs_to_item(&h, &item_key), "quest reference is indexed");
+
+    // Editing the quest updates RefIndex and Problems live.
+    let missing = Key::new("definitely_missing_item").expect("key");
+    let edited = source.replace(
+        &format!("@item:{}", item_key.as_str()),
+        &format!("@item:{}", missing.as_str()),
+    );
+    assert_ne!(edited, source);
+    h.send(Msg::Quest(QuestMsg::TextChanged {
+        doc: doc.clone(),
+        text: edited.clone(),
+    }));
+    let _ = h.render();
+    assert!(!refs_to_item(&h, &item_key), "old quest edge removed");
+    assert!(refs_to_item(&h, &missing), "new quest edge indexed");
+    h.run_timers_after(Duration::from_millis(300));
+    let _ = h.render();
+    assert!(
+        h.app().problem_state.all.iter().any(|problem| {
+            problem.code == eostudio_core::validate::MISSING_REF
+                && problem.message.contains(missing.as_str())
+                && matches!(
+                    &problem.location,
+                    eostudio_core::validate::Location::File { path }
+                        if path.starts_with("quests/m8_int_refs.oqf:")
+                )
+        }),
+        "Problems reports the missing quest reference live"
+    );
+
+    // Rename key of a referenced record rewrites the open quest editor source.
+    h.send(Msg::Quest(QuestMsg::TextChanged {
+        doc: doc.clone(),
+        text: source.clone(),
+    }));
+    let _ = h.render();
+    assert!(refs_to_item(&h, &item_key), "original quest edge restored");
+    let new_key_text = format!("{}_renamed", item_key.as_str());
+    let new_item = Key::new(&new_key_text).expect("valid new key");
+    h.send(Msg::Tree(TreeMsg::ContextAction {
+        action: TreeAction::RenameKey,
+        node_key: format!("record:items:{}", item_key.as_str()),
+    }));
+    let _ = h.render();
+    h.send(Msg::Tree(TreeMsg::RenameKeyText(new_key_text.clone())));
+    let _ = h.render();
+    h.send(Msg::Tree(TreeMsg::RenameKeyResult(bevel::ModalResult::Ok)));
+    let _ = h.render();
+    let expected = source.replace(
+        &format!("@item:{}", item_key.as_str()),
+        &format!("@item:{}", new_item.as_str()),
+    );
+    assert_eq!(
+        quest_current(&h, &doc),
+        expected,
+        "editor text follows rename"
+    );
+    assert_eq!(h.ui()[memo].text(), expected, "memo follows rename");
+    assert!(
+        refs_to_item(&h, &new_item),
+        "renamed quest edge points at the new key"
+    );
+}

@@ -1316,7 +1316,11 @@ impl App {
                 }
                 self.open_text_at(ui, &file, line);
             }
-            TreeMsg::DeleteOpenSource { source, tile } => {
+            TreeMsg::DeleteOpenSource {
+                source,
+                tile,
+                state,
+            } => {
                 if let Some(dialog) = self.delete_dialog.take() {
                     ui.close(dialog.form);
                 }
@@ -1335,7 +1339,7 @@ impl App {
                         self.open_map_at(ui, &key, tile);
                     }
                     eostudio_core::index::Source::Quest { key } => {
-                        self.open_quest_at(ui, &key, None);
+                        self.open_quest_at(ui, &key, None, state.as_deref());
                     }
                 }
             }

@@ -704,21 +704,34 @@ fn find_quest_result_opens_quest_at_the_matched_line() {
     let _ = h.render();
     let quest_doc = DocKey::Quest(quest_key.clone());
     let index = doc_index(&h, &quest_doc);
-    let memo = h.app().documents[index]
-        .text
-        .expect("quest document has a memo");
+    assert_eq!(
+        h.app().documents[index].key,
+        quest_doc,
+        "find opens the quest editor document key"
+    );
+    let quest = h.app().documents[index]
+        .quest
+        .as_ref()
+        .expect("quest editor document is open");
+    let memo = quest.memo;
     assert!(h.has_focus(memo), "quest document focuses its memo");
     let expected_text = h
         .app()
         .open
         .as_ref()
         .and_then(|open| open.project.quests.get(&quest_key))
-        .map(|source| source.text.clone())
+        .map(|source| source.text.replace("\r\n", "\n"))
         .expect("quest source exists");
     let memo_text = h.ui()[memo].text().to_owned();
-    assert_eq!(memo_text, expected_text.replace("\r\n", "\n"));
-    let (start, end) = h.ui()[memo].selection();
-    let (expected_start, expected_end) = crate::shell::find::line_char_range(&memo_text, line);
-    assert_eq!((start, end), (expected_start, expected_end));
-    assert!(start < end, "the matched quest line is selected");
+    assert_eq!(memo_text, expected_text);
+    let caret_byte = h.ui()[memo].caret_byte();
+    let caret_line = 1 + memo_text
+        .as_bytes()
+        .iter()
+        .take(caret_byte)
+        .filter(|byte| **byte == b'\n')
+        .count() as u32;
+    assert_eq!(caret_line, line, "the matched quest line is the caret line");
+    let expected_start = crate::shell::find::line_char_range(&memo_text, line).0;
+    assert_eq!(h.ui()[memo].caret(), expected_start);
 }

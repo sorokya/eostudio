@@ -31,6 +31,8 @@ use crate::editor::record::format_source_site;
 pub(crate) struct ReferenceRowSpec {
     pub(crate) caption: String,
     pub(crate) source: Source,
+    /// For a quest source, the state the reference occurs in.
+    pub(crate) state: Option<String>,
     /// Table used for the generic fallback icon.
     pub(crate) icon_table: String,
     /// Record whose thumbnail (when it has a graphic role) is preferred.
@@ -217,6 +219,7 @@ pub(crate) fn reference_groups(
                     map_display_name(project, &map_key)
                 ),
                 source: Source::Map { key: map_key, site },
+                state: None,
                 icon_table: "maps".to_owned(),
                 icon_record: None,
             })
@@ -249,6 +252,7 @@ pub(crate) fn reference_groups(
                     table: source_table.clone(),
                     key: source_key.clone(),
                 },
+                state: None,
                 icon_table: source_table.clone(),
                 icon_record: Some((source_table, source_key)),
             },
@@ -268,9 +272,16 @@ pub(crate) fn reference_groups(
             continue;
         }
         let (icon_table, icon_record) = source_icon_target(&site.source);
+        let state = match &site.source {
+            Source::Quest { .. } if !site.path.as_str().is_empty() => {
+                Some(site.path.as_str().to_owned())
+            }
+            _ => None,
+        };
         used.push(ReferenceRowSpec {
             caption: format_source_site(project, site),
             source: site.source.clone(),
+            state,
             icon_table,
             icon_record,
         });

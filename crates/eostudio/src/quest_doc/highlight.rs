@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bevel::{Chip, Color, Decoration, DecorationStyle, Image, Span};
 use eostudio_quest::{Analysis, Diagnostic, Dialect, Severity, Token, TokenKind, lex};
 
-use super::env::QuestSnapshot;
+use super::env::QuestEnvView;
 
 const KEYWORD: Color = Color::rgb(0x00_00_80);
 const STATE: Color = Color::rgb(0x00_70_70);
@@ -74,7 +74,7 @@ fn keyword_list(dialect: Dialect) -> &'static [&'static str] {
 /// Builds the per-line highlighter for a parsed quest. The memo calls it with one line at a
 /// time; quest lexical constructs (comments, strings, numbers, references) do not cross
 /// lines, and identifiers are classified with the file's state names and the catalogue.
-pub fn highlighter(analysis: &Analysis, snapshot: &QuestSnapshot) -> bevel::Highlighter {
+pub fn highlighter(analysis: &Analysis, snapshot: &QuestEnvView<'_>) -> bevel::Highlighter {
     let dialect = analysis.dialect();
     let mut states = HashSet::new();
     for state in &analysis.ast().states {
@@ -253,7 +253,7 @@ fn diagnostic_decorations(
 }
 
 /// Builds the chips for symbolic references in the source.
-pub fn chips(analysis: &Analysis, snapshot: &QuestSnapshot) -> Vec<Chip> {
+pub fn chips(analysis: &Analysis, snapshot: &QuestEnvView<'_>) -> Vec<Chip> {
     let source = analysis.source();
     let starts = line_starts(source);
     let mut out = Vec::new();

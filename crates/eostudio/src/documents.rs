@@ -196,9 +196,7 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
                 .unwrap_or_default();
             format!("maps/{key}\n{map_name}\n\nThe map view arrives in a later milestone.")
         }
-        DocKey::Quest(key) => {
-            format!("quests/{key}\n\nQuest editing arrives in a later milestone.")
-        }
+        DocKey::Quest(key) => format!("quests/{key}"),
         DocKey::Gfx(file) => {
             let name = project
                 .map(|project| project.gfx_display_name(file))

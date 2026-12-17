@@ -1124,7 +1124,6 @@ impl App {
             .open
             .as_ref()
             .and_then(|open| record_target(&open.project, &key));
-        let mut placeholder_memo = None;
         let (panel, editor) = if let Some(target) = target {
             let root = Panel::new().bevel_outer(Bevel::None);
             let (panel, root) =
@@ -1155,15 +1154,11 @@ impl App {
                 .read_only(true)
                 .word_wrap(false)
                 .scroll_bars(ScrollBars::Both);
-            let (panel, memo) =
+            let (panel, _memo) =
                 ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), body);
-            if matches!(key, DocKey::Quest(_)) {
-                placeholder_memo = Some(memo);
-            }
             (panel, None)
         };
-        let mut document = Document::new(key.clone(), panel, editor, None, None);
-        document.text = placeholder_memo;
+        let document = Document::new(key.clone(), panel, editor, None, None);
         self.documents.push(document);
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
@@ -2367,7 +2362,7 @@ impl App {
             }
             "quests" => {
                 let key = key.clone();
-                self.open_quest_at(ui, &key, None);
+                self.open_quest_at(ui, &key, None, None);
             }
             _ => self.open_document(
                 DocKey::Record {
@@ -2881,7 +2876,7 @@ impl App {
                     }
                 }
             }
-            EditorMsg::OpenSource { source } => match source {
+            EditorMsg::OpenSource { source, state } => match source {
                 Source::Record { table, key } => self.open_record_ref(ui, &table, &key),
                 Source::Attached {
                     owner_table,
@@ -2902,7 +2897,7 @@ impl App {
                     self.open_map_at(ui, &key, tile);
                 }
                 Source::Quest { key, .. } => {
-                    self.open_quest_at(ui, &key, None);
+                    self.open_quest_at(ui, &key, None, state.as_deref());
                 }
             },
         }

@@ -951,8 +951,11 @@ pub enum EditorMsg {
     },
     /// Open the record a reference field points at.
     OpenRef { doc: DocKey, path: FieldPath },
-    /// Open the source record of a "Used by" row.
-    OpenSource { source: Source },
+    /// Open the source record of a "Used by" row, optionally at a quest state.
+    OpenSource {
+        source: Source,
+        state: Option<String>,
+    },
     /// Open the smart graphic picker for a graphic/doll graphic field.
     OpenGfxPicker { doc: DocKey, path: FieldPath },
     /// A grid cell selection moved; nested grids under `path` follow `row`.
@@ -1060,6 +1063,7 @@ pub enum TreeMsg {
     DeleteOpenSource {
         source: Source,
         tile: Option<(i32, i32)>,
+        state: Option<String>,
     },
     /// A help page link in the delete dialog was clicked.
     DeleteOpenHelp {

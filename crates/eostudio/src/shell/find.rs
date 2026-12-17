@@ -12,7 +12,6 @@ use bevel::{
 };
 use eostudio::thumbs::{GfxFsSource, ThumbConfig, ThumbKey, ThumbReady, ThumbService, record_icon};
 use eostudio_core::edit::FieldPath;
-use eostudio_core::keys::Key;
 use eostudio_core::project::{Fs, NativeFs, Project};
 use eostudio_core::search::{
     SearchGroup, SearchJob, SearchLocation, SearchMatch, SearchQuery, SearchScope,
@@ -1014,7 +1013,7 @@ impl App {
             }
             SearchLocation::Quest { key, line } => {
                 let key = key.clone();
-                self.open_quest_at(ui, &key, Some(*line));
+                self.open_quest_at(ui, &key, Some(*line), None);
             }
         }
     }
@@ -1082,52 +1081,6 @@ impl App {
         ui[memo].set_caret(start);
         ui[memo].select(start, end);
         ui.focus(memo);
-    }
-
-    /// Opens (or reactivates) a quest document and selects `line` when given.
-    pub(crate) fn open_quest_at(&mut self, ui: &mut Ui<Msg>, key: &Key, line: Option<u32>) {
-        let Some(source_text) = self
-            .open
-            .as_ref()
-            .and_then(|open| open.project.quests.get(key))
-            .map(|source| source.text.clone())
-        else {
-            status::set_message(ui, self.status, format!("Quest not found: {key}"));
-            return;
-        };
-        let doc = DocKey::Quest(key.clone());
-        let index = if let Some(index) = self
-            .documents
-            .iter()
-            .position(|document| document.key == doc)
-        {
-            ui.activate_panel(self.documents[index].panel);
-            index
-        } else {
-            self.open_document(doc.clone(), ui);
-            let Some(index) = self
-                .documents
-                .iter()
-                .position(|document| document.key == doc)
-            else {
-                return;
-            };
-            index
-        };
-        let Some(memo) = self.documents[index].text else {
-            return;
-        };
-        if ui[memo].text() != source_text {
-            ui[memo].set_text(source_text);
-        }
-        if let Some(line) = line {
-            let text = ui[memo].text().to_owned();
-            let (start, end) = line_char_range(&text, line);
-            ui[memo].set_caret(start);
-            ui[memo].select(start, end);
-        }
-        ui.focus(memo);
-        status::set_message(ui, self.status, format!("Opened Quest {key}"));
     }
 
     /// Opens a client data document (EDF table or EHF help page) as an

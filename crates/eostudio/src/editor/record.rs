@@ -5676,7 +5676,10 @@ pub(crate) fn build_references_list(
                     .image(image)
                     .hint(row.caption.clone())
                     .bounds(4, 4, 10, 15)
-                    .on_click(Msg::Editor(EditorMsg::OpenSource { source: row.source })),
+                    .on_click(Msg::Editor(EditorMsg::OpenSource {
+                        source: row.source,
+                        state: row.state,
+                    })),
             );
             row_kinds.push(ReferenceListRow::Link(links.len()));
             links.push(link);
@@ -5753,7 +5756,10 @@ pub fn refresh_references(
                     .image(image)
                     .hint(row.caption.clone())
                     .bounds(4, 4, 10, 15)
-                    .on_click(Msg::Editor(EditorMsg::OpenSource { source: row.source })),
+                    .on_click(Msg::Editor(EditorMsg::OpenSource {
+                        source: row.source,
+                        state: row.state,
+                    })),
             );
             widget
                 .row_kinds
