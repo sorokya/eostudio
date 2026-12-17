@@ -619,3 +619,321 @@ fn ux_maps_review_screenshots() {
         ux_map_diff_shot(width, height, suffix);
     }
 }
+
+// ---------------------------------------------------------------------------
+// UX fix 2: quest state graph human labels/layout and Map Properties fill tile
+// ---------------------------------------------------------------------------
+
+fn ux_fix2_quest<'a>(h: &'a Harness<App>, doc: &DocKey) -> &'a crate::quest_doc::QuestDoc {
+    h.app()
+        .documents
+        .iter()
+        .find(|document| &document.key == doc)
+        .and_then(|document| document.quest.as_ref())
+        .expect("quest document open")
+}
+
+fn ux_fix2_shot(h: &mut Harness<App>, name: &str) {
+    save_app_screenshot(h, &format!("ux-fix2-{name}.png"));
+}
+
+fn ux_fix2_find_quest(project: &Project, needle: &str) -> Option<Key> {
+    project
+        .quests
+        .iter()
+        .find(|(_, source)| source.text.contains(needle))
+        .map(|(key, _)| key.clone())
+}
+
+fn ux_fix2_wait_graph(h: &mut Harness<App>, doc: &DocKey) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = h.render();
+        let ready = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.quest.as_ref())
+            .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 400);
+        if ready || Instant::now() >= deadline {
+            break;
+        }
+        let _ = h.wait_for_message(Duration::from_millis(20));
+    }
+    let _ = h.render();
+}
+
+fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
+    let project = app.project.clone();
+    let suffix = app.suffix.clone();
+    let h = &mut app.h;
+
+    // Quest state graph: Ayla's Quest (branches) at both sizes.
+    if let Some(key) = ux_fix2_find_quest(&project, "Ayla's Quest") {
+        let doc = DocKey::Quest(key);
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        h.send(Msg::Quest(QuestMsg::TabSelected {
+            doc: doc.clone(),
+            index: 1,
+        }));
+        ux_fix2_wait_graph(h, &doc);
+        ux_fix2_shot(h, &format!("quest-ayla-fit-{suffix}"));
+
+        // Hover an edge to show its highlight + raw-rule tooltip.
+        let canvas = ux_fix2_quest(h, &doc).graph_canvas;
+        let pan = ux_fix2_quest(h, &doc).graph_pan;
+        let zoom = ux_fix2_quest(h, &doc).graph_zoom;
+        let rect = h.widget_rect(canvas).expect("graph canvas visible");
+        let mut hit = None;
+        'search: for y in (6..rect.height - 6).step_by(4) {
+            for x in (6..rect.width - 6).step_by(4) {
+                let local = Point::new(x, y);
+                if ux_fix2_quest(h, &doc)
+                    .graph
+                    .edge_at(pan, zoom, local)
+                    .is_some()
+                {
+                    hit = Some(local);
+                    break 'search;
+                }
+            }
+        }
+        if let Some(local) = hit {
+            let point = Point::new(rect.x + local.x, rect.y + local.y);
+            h.pointer_move(point);
+            let _ = h.render();
+            h.pointer_move(point);
+            let _ = h.render();
+            h.run_timers_after(Duration::from_millis(800));
+            let _ = h.render();
+            ux_fix2_shot(h, &format!("quest-ayla-hover-{suffix}"));
+            h.pointer_leave();
+            let _ = h.render();
+        }
+    }
+
+    // A dense branching quest with many edges: labels must still be readable.
+    if let Some(key) = ux_fix2_find_quest(&project, "state Quiz1") {
+        let doc = DocKey::Quest(key);
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        h.send(Msg::Quest(QuestMsg::TabSelected {
+            doc: doc.clone(),
+            index: 1,
+        }));
+        ux_fix2_wait_graph(h, &doc);
+        ux_fix2_shot(h, &format!("quest-quiz-fit-{suffix}"));
+    }
+
+    // Deepest quest (Truth Quest): fit-to-view overview and zoom/pan detail.
+    if let Some(key) = ux_fix2_find_quest(&project, "Truth Quest") {
+        let doc = DocKey::Quest(key);
+        h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+        let _ = h.render();
+        h.send(Msg::Quest(QuestMsg::TabSelected {
+            doc: doc.clone(),
+            index: 1,
+        }));
+        ux_fix2_wait_graph(h, &doc);
+        ux_fix2_shot(h, &format!("quest-truth-fit-{suffix}"));
+        let canvas = ux_fix2_quest(h, &doc).graph_canvas;
+        if let Some(rect) = h.widget_rect(canvas) {
+            let center = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            h.pointer_move(center);
+            for _ in 0..4 {
+                h.send(Msg::Quest(QuestMsg::GraphMouse {
+                    doc: doc.clone(),
+                    event: bevel::MouseEvent {
+                        kind: bevel::MouseKind::Wheel(2),
+                        position: Point::new(rect.width / 2, rect.height / 2),
+                        buttons: Default::default(),
+                        modifiers: bevel::Modifiers::NONE,
+                        clicks: 0,
+                    },
+                }));
+                let _ = h.render();
+            }
+            ux_fix2_shot(h, &format!("quest-truth-zoom-{suffix}"));
+        }
+    }
+}
+
+#[test]
+#[ignore = "UX fix 2 review screenshots (writes ux-fix2-*.png to the scratchpad)"]
+fn ux_fix2_review_screenshots() {
+    for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
+        if let Some(mut app) = ux_open_width(width, height, suffix) {
+            ux_fix2_shots(&mut app, width, height);
+        }
+    }
+}
+
+
+
+#[test]
+fn ux_fix2_all_real_quest_graphs_fit_at_1024_and_zoom_pan() {
+    let Some(mut app) = ux_open_width(1024, 768, "allquests") else {
+        eprintln!("skipping ux_fix2_all_real_quest test: test data is missing");
+        return;
+    };
+    use eostudio_quest::QuestEnv;
+    let project = app.project.clone();
+    assert!(project.quests.len() >= 30, "all real quests imported");
+    let env = project.quest_env();
+
+    // Use the actual graph canvas size at 1024x768 from an open quest.
+    let first_key = project
+        .quests
+        .iter()
+        .find(|(_, source)| source.text.contains("Ayla's Quest"))
+        .map(|(key, _)| key.clone())
+        .or_else(|| project.quests.keys().next().cloned())
+        .expect("a quest");
+    let first_doc = DocKey::Quest(first_key);
+    app.h.send(Msg::Document(DocumentMsg::Open(first_doc.clone())));
+    let _ = app.h.render();
+    app.h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: first_doc.clone(),
+        index: 1,
+    }));
+    ux_fix2_wait_graph(&mut app.h, &first_doc);
+    let (canvas_w, canvas_h) = ux_fix2_quest(&app.h, &first_doc).graph_size;
+    assert!(
+        canvas_w > 400 && canvas_h > 300,
+        "graph canvas at 1024x768 is {canvas_w}x{canvas_h}"
+    );
+
+    for (key, source) in &project.quests {
+        let dialect = match source.dialect {
+            eostudio_core::project::QuestDialect::Original => eostudio_quest::Dialect::Original,
+            eostudio_core::project::QuestDialect::EoPlus => eostudio_quest::Dialect::EoPlus,
+        };
+        let analysis =
+            eostudio_quest::analyze(&source.text, dialect, env.catalog(), Some(&env));
+        let graph = {
+            let ui = app.h.ui();
+            let measure = |text: &str| ui.text_size(text, false).width;
+            crate::quest_doc::graph::QuestGraph::build(
+                &source.text,
+                dialect,
+                &analysis,
+                Some(&project),
+                Some(&env),
+                &measure,
+            )
+        };
+        assert!(!graph.nodes.is_empty(), "{} has states", key.as_str());
+        let (pan, zoom) =
+            crate::quest_doc::graph::fit_view(&graph, canvas_w, canvas_h);
+        assert!(
+            zoom >= 0.18,
+            "{} fits readably at 1024x768: zoom {zoom}, size {:?}",
+            key.as_str(),
+            (graph.width, graph.height)
+        );
+        assert!(
+            pan.0 >= -0.5
+                && pan.1 >= -0.5
+                && pan.0 + graph.width * zoom <= canvas_w as f32 + 0.5
+                && pan.1 + graph.height * zoom <= canvas_h as f32 + 0.5,
+            "{} fit-to-view stays inside the canvas: pan {pan:?}, zoom {zoom}",
+            key.as_str()
+        );
+        let paint = {
+            let ui = app.h.ui();
+            let measure = |text: &str, bold: bool| ui.text_size(text, bold).width;
+            crate::quest_doc::graph::prepare(
+                &graph,
+                pan,
+                zoom,
+                None,
+                None,
+                None,
+                (canvas_w, canvas_h),
+                &measure,
+            )
+        };
+        assert!(
+            !paint.labels.is_empty(),
+            "{} drawable labels are prepared: {:?}",
+            key.as_str(),
+            paint.labels.len()
+        );
+        for label in &paint.labels {
+            assert!(
+                !label.lines.is_empty() && label.lines.len() <= 2,
+                "{} edge labels wrap to at most two lines: {:?}",
+                key.as_str(),
+                label.lines
+            );
+            assert!(
+                label.lines.iter().all(|line| !line.trim().is_empty()),
+                "{} has no empty label line",
+                key.as_str()
+            );
+            assert!(
+                label.rect.x >= 2
+                    && label.rect.y >= 2
+                    && label.rect.right() <= canvas_w - 2
+                    && label.rect.bottom() <= canvas_h - 2,
+                "{} label stays inside the canvas: {:?} in {canvas_w}x{canvas_h}",
+                key.as_str(),
+                label.rect
+            );
+        }
+        for (index, a) in paint.labels.iter().enumerate() {
+            for b in &paint.labels[index + 1..] {
+                assert!(
+                    !(a.rect.x < b.rect.x + b.rect.width
+                        && b.rect.x < a.rect.x + a.rect.width
+                        && a.rect.y < b.rect.y + b.rect.height
+                        && b.rect.y < a.rect.y + a.rect.height),
+                    "{} labels do not overlap: {:?} / {:?} ({:?} / {:?})",
+                    key.as_str(),
+                    a.lines,
+                    b.lines,
+                    a.rect,
+                    b.rect
+                );
+            }
+        }
+        for edge in &graph.edges {
+            assert!(!edge.label.is_empty());
+            assert!(
+                !edge.label.contains('@'),
+                "{} edge labels resolve references: {}",
+                key.as_str(),
+                edge.label
+            );
+        }
+        for (index, a) in graph.nodes.iter().enumerate() {
+            for b in &graph.nodes[index + 1..] {
+                let overlap = a.x < b.x + b.width
+                    && b.x < a.x + a.width
+                    && a.y < b.y + b.height
+                    && b.y < a.y + a.height;
+                assert!(
+                    !overlap,
+                    "{} state boxes do not overlap: {} / {}",
+                    key.as_str(),
+                    a.state,
+                    b.state
+                );
+            }
+        }
+        // Zoom keeps the world point under the anchor fixed; pan translates.
+        let anchor = Point::new(canvas_w / 2, canvas_h / 2);
+        let (zoom_pan, zoomed) =
+            crate::quest_doc::graph::zoom_around(pan, zoom, anchor, 1.25);
+        assert!(zoomed > zoom && zoomed <= 3.0);
+        let before = crate::quest_doc::graph::world_at(pan, zoom, anchor);
+        let after = crate::quest_doc::graph::world_at(zoom_pan, zoomed, anchor);
+        assert!(
+            (before.0 - after.0).abs() < 0.5 && (before.1 - after.1).abs() < 0.5,
+            "{} zoom stays anchored on the pointer: {before:?} -> {after:?}",
+            key.as_str()
+        );
+    }
+}

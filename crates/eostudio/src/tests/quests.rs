@@ -1244,8 +1244,8 @@ fn m8_d_state_graph_layout_pan_zoom_click_and_real_quest_screenshot() {
                 .graph
                 .edges
                 .iter()
-                .any(|edge| edge.label.contains("InputNpc(1)")),
-            "rule labels the edge: {:?}",
+                .any(|edge| edge.label == "Choose answer 1" && edge.raw.contains("InputNpc(1)")),
+            "the rule label is plain text and keeps the raw rule: {:?}",
             quest.graph.edges
         );
     }
@@ -1583,7 +1583,7 @@ fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
         index: 1,
     }));
     wait_graph_ready(&mut h, &doc);
-    let (canvas, pan, zoom, label) = {
+    let (canvas, pan, zoom, label, raw) = {
         let quest = quest_doc_state(&h, &doc);
         let edge = quest.graph.edges.first().expect("transition edge");
         (
@@ -1591,11 +1591,20 @@ fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
             quest.graph_pan,
             quest.graph_zoom,
             edge.label.clone(),
+            edge.raw.clone(),
         )
     };
+    assert!(
+        label.starts_with("Kill 20 \u{00d7} "),
+        "the edge label is a plain-language phrase: {label:?}"
+    );
+    assert!(
+        !label.contains("KilledNpcs"),
+        "the edge label is not raw rule text: {label:?}"
+    );
     assert_eq!(
-        label, "KilledNpcs(@npc:aeven_guard, 20)",
-        "the edge model keeps the full rule text"
+        raw, "KilledNpcs(@npc:aeven_guard, 20)",
+        "the edge model keeps the full raw rule for its tooltip"
     );
     let rect = h.widget_rect(canvas).expect("graph canvas visible");
     let mut hit = None;
@@ -1624,7 +1633,16 @@ fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
         h.ui().has_tooltip(),
         "hovering an edge shows its rule tooltip"
     );
-    assert_eq!(h.ui().tooltip_text(), Some(label.as_str()));
+    assert_eq!(
+        h.ui().tooltip_text(),
+        Some(raw.as_str()),
+        "the edge tooltip shows the raw rule, not the display label"
+    );
+    assert_eq!(
+        quest_doc_state(&h, &doc).hover_edge,
+        Some(0),
+        "hovering an edge marks it as highlighted"
+    );
     h.pointer_leave();
     let _ = h.render();
 }

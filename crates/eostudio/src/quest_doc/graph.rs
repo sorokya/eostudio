@@ -2,24 +2,48 @@
 //!
 //! States become boxes with their description; transitions come from rule
 //! `goto`s and actions that change state (`SetState`, plus `End`/`Reset`/
-//! `ResetDaily` when they target declared states). Edges are labelled by the
-//! rule call. Layout is automatic layered left-to-right from the quest's root
-//! state; unreachable states are marked in red and placed in a final column.
+//! `ResetDaily` when they target declared states). Edges are labelled with a
+//! short plain-language phrase for the rule/action, using resolved record
+//! names, and keep the raw source call for the hover tooltip. Layout is
+//! automatic layered left-to-right from the quest's root state, wrapping into
+//! bands of columns when a quest is very deep so large quests still fit a
+//! 1024×768 window; unreachable states are marked in red and placed in a final
+//! column.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bevel::{Color, Drawing, Point, Rect};
-use eostudio_quest::{Analysis, ArgValue, Dialect, Quest, RuleAction, Span, State};
+use eostudio_core::project::Project;
+use eostudio_quest::{
+    Analysis, ArgValue, Call, Dialect, Quest, QuestEnv, RefKind, RuleAction, Span, State,
+    SymbolicRef,
+};
 
 pub const NODE_WIDTH: f32 = 184.0;
-pub const NODE_HEIGHT: f32 = 48.0;
-/// Horizontal gap between two layers: enough room to draw the rule labels
-/// between the state boxes instead of on top of them.
-const GAP_X: f32 = 150.0;
-const GAP_Y: f32 = 28.0;
+/// Tall enough that at the usual fit-to-view zoom the state name and two
+/// description lines are readable without clipping.
+pub const NODE_HEIGHT: f32 = 92.0;
+/// Minimum horizontal gap between two layer columns. Wider labels grow the gap
+/// further so their wrapped lines fit instead of being cut mid-word.
+const MIN_GAP_X: f32 = 200.0;
+const GAP_Y: f32 = 16.0;
+/// Vertical room between wrapped column bands: enough for a cross-band edge
+/// and its label without touching the boxes above or below.
+const BAND_GAP_Y: f32 = 52.0;
 const MARGIN: f32 = 20.0;
-const FIT_PADDING: f32 = 8.0;
+const FIT_PADDING: f32 = 4.0;
 const UNREACHABLE_GAP_X: f32 = 40.0;
+/// Seven columns is the Ayla's Quest layer count and keeps node boxes readable
+/// in a 1024×768 fit-to-view graph. Deeper quests wrap into bands of this many
+/// columns instead of shrinking into an unreadable strip.
+const MAX_COLUMNS_PER_BAND: usize = 7;
+/// Padding on each side of an edge label's text.
+const LABEL_PAD_X: f32 = 4.0;
+const LABEL_LINE_HEIGHT: i32 = 13;
+/// Maximum measured width of one wrapped label line. Longer labels wrap to
+/// two lines; only a genuinely huge label ellipsizes its last line.
+const LABEL_MAX_LINE_WIDTH: f32 = 210.0;
+const MIN_ZOOM: f32 = 0.05;
 
 pub const BACKGROUND: Color = Color::rgb(0xf7_f8_f5);
 const NODE_FILL: Color = Color::rgb(0xf2_f6_fb);
@@ -34,6 +58,8 @@ const UNREACHABLE_BORDER: Color = Color::rgb(0xb0_20_20);
 const UNREACHABLE_TEXT: Color = Color::rgb(0xb0_20_20);
 const EDGE: Color = Color::rgb(0x48_5c_74);
 const EDGE_LABEL: Color = Color::rgb(0x28_3e_58);
+const EDGE_HOVER: Color = Color::rgb(0x18_5a_c8);
+const EDGE_LABEL_HOVER: Color = Color::rgb(0xdc_e9_ff);
 
 #[derive(Debug, Clone)]
 pub struct GraphNode {
@@ -48,14 +74,33 @@ pub struct GraphNode {
     pub height: f32,
 }
 
-type EdgePolyline = (Vec<(f32, f32)>, Option<(f32, f32)>);
-type GraphLabel = (String, Point, Option<(i32, i32)>);
+#[derive(Clone, Copy)]
+struct LabelSpace {
+    min_x: f32,
+    max_x: f32,
+    center_x: f32,
+    y: f32,
+    /// Fixed screen wrap width (back/self edges); `None` uses the gap width.
+    max_wrap_px: Option<f32>,
+    /// For forward edges, the two node boxes bounding the column gap.
+    gap_nodes: Option<(usize, usize)>,
+}
+
+struct EdgePolyline {
+    points: Vec<(f32, f32)>,
+    label: Option<LabelSpace>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphEdge {
     pub from: usize,
     pub to: usize,
+    /// Plain-language phrase shown on the edge (resolved record names).
     pub label: String,
+    /// Raw rule/action source text shown in the hover tooltip.
+    pub raw: String,
+    /// Measured width of the wrapped label lines in logical pixels.
+    label_width: i32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -68,11 +113,29 @@ pub struct QuestGraph {
     layers: Vec<Vec<usize>>,
     /// Whether each layer is past the reachable layers (given extra gap).
     layer_unreachable: Vec<bool>,
+    /// Layer column index for each node.
+    node_layers: Vec<usize>,
+    /// Horizontal gap between layer columns `i` and `i + 1` inside a band.
+    layer_gaps: Vec<f32>,
+    /// Number of columns placed in each horizontal band.
+    per_band: usize,
+    /// Top y and height of each horizontal band.
+    band_tops: Vec<f32>,
+    band_heights: Vec<f32>,
 }
 
 impl QuestGraph {
     /// Builds the graph and automatic layered layout from a parsed analysis.
-    pub fn build(source: &str, dialect: Dialect, analysis: &Analysis) -> Self {
+    /// `env` resolves symbolic references to record display names; `measure`
+    /// returns the rendered width of a string in logical pixels.
+    pub fn build(
+        source: &str,
+        dialect: Dialect,
+        analysis: &Analysis,
+        project: Option<&Project>,
+        env: Option<&dyn QuestEnv>,
+        measure: &dyn Fn(&str) -> i32,
+    ) -> Self {
         let ast = analysis.ast();
         let mut nodes = Vec::with_capacity(ast.states.len());
         for state in &ast.states {
@@ -102,19 +165,23 @@ impl QuestGraph {
 
         let mut edges: Vec<GraphEdge> = Vec::new();
         for (from, state) in ast.states.iter().enumerate() {
-            for target in state_transitions(source, dialect, ast, state) {
+            for target in state_transitions(source, dialect, ast, state, project, env) {
                 let Some(to) = ast.state_index(dialect, &target.target) else {
                     continue;
                 };
+                let label_width = measured_label_width(&target.label, measure);
                 let edge = GraphEdge {
                     from,
                     to,
                     label: target.label,
+                    raw: target.raw,
+                    label_width,
                 };
                 if !edges.iter().any(|existing| {
                     existing.from == edge.from
                         && existing.to == edge.to
                         && existing.label == edge.label
+                        && existing.raw == edge.raw
                 }) {
                     edges.push(edge);
                 }
@@ -146,6 +213,10 @@ impl QuestGraph {
         }
         let max_layer = layers.iter().filter_map(|layer| *layer).max();
         let unreachable_layer = max_layer.map_or(0, |layer| layer + 1);
+        let node_layers: Vec<usize> = layers
+            .iter()
+            .map(|layer| layer.unwrap_or(unreachable_layer))
+            .collect();
         let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (index, layer) in layers.iter().enumerate() {
             columns
@@ -165,21 +236,68 @@ impl QuestGraph {
             height: 0.0,
             layers: layer_rows,
             layer_unreachable,
+            node_layers,
+            layer_gaps: Vec::new(),
+            per_band: MAX_COLUMNS_PER_BAND,
+            band_tops: Vec::new(),
+            band_heights: Vec::new(),
         };
         graph.apply_layout();
         graph
     }
 
-    /// Places the BFS layers left to right as columns, nodes stacked top to
-    /// bottom inside each column, with a generous gap for edge labels.
+    /// Places the BFS layers left to right as columns (wrapping deep quests
+    /// into bands of columns), nodes stacked top to bottom inside each column,
+    /// with per-boundary gaps sized to the widest edge label crossing them.
     fn apply_layout(&mut self) {
         if self.nodes.is_empty() {
             self.width = NODE_WIDTH + MARGIN * 2.0;
             self.height = NODE_HEIGHT + MARGIN * 2.0;
             return;
         }
-        let layers = self.layers.clone();
-        let column_heights: Vec<f32> = layers
+        let columns = self.layers.len();
+        let per_band = if columns <= MAX_COLUMNS_PER_BAND {
+            columns.max(1)
+        } else {
+            MAX_COLUMNS_PER_BAND
+        };
+        self.per_band = per_band;
+
+        // Gap for boundary i (between columns i and i+1), sized to the widest
+        // wrapped label of any edge crossing that boundary inside a band.
+        let mut layer_gaps = vec![MIN_GAP_X; columns.saturating_sub(1)];
+        for edge in &self.edges {
+            let from_layer = self.node_layers[edge.from];
+            let to_layer = self.node_layers[edge.to];
+            if to_layer == from_layer + 1 && from_layer < layer_gaps.len() {
+                // Cross-band edges route through the margin channels, not a
+                // column gap, so only same-band forward edges size the gap.
+                if from_layer / per_band == to_layer / per_band {
+                    let needed = edge.label_width as f32 + LABEL_PAD_X * 2.0 + 4.0;
+                    layer_gaps[from_layer] = layer_gaps[from_layer].max(needed);
+                }
+            }
+        }
+        for (index, gap) in layer_gaps.iter_mut().enumerate() {
+            // The extra gap before an unreachable column keeps that group clear.
+            let unreachable = self
+                .layer_unreachable
+                .get(index + 1)
+                .copied()
+                .unwrap_or(false)
+                && !self
+                    .layer_unreachable
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false);
+            if unreachable {
+                *gap += UNREACHABLE_GAP_X;
+            }
+        }
+        self.layer_gaps = layer_gaps;
+
+        let column_heights: Vec<f32> = self
+            .layers
             .iter()
             .map(|layer| {
                 let count = layer.len().max(1) as f32;
@@ -187,42 +305,73 @@ impl QuestGraph {
                     .max(NODE_HEIGHT)
             })
             .collect();
-        let max_height = column_heights.iter().copied().fold(0.0_f32, f32::max);
-        let mut cursor_x = MARGIN;
-        let mut previous_unreachable = false;
-        for (column_index, layer) in layers.iter().enumerate() {
-            let unreachable = self
-                .layer_unreachable
-                .get(column_index)
+
+        let band_count = columns.div_ceil(per_band);
+        let mut band_tops = Vec::with_capacity(band_count);
+        let mut band_heights = Vec::with_capacity(band_count);
+        let mut band_widths = Vec::with_capacity(band_count);
+        let mut cursor_y = MARGIN;
+        for band in 0..band_count {
+            let first = band * per_band;
+            let last = (first + per_band).min(columns);
+            let height = column_heights[first..last]
+                .iter()
                 .copied()
-                .unwrap_or(false);
-            if column_index > 0 {
-                cursor_x += NODE_WIDTH
-                    + GAP_X
-                    + if unreachable && !previous_unreachable {
-                        UNREACHABLE_GAP_X
-                    } else {
-                        0.0
-                    };
+                .fold(0.0_f32, f32::max);
+            let mut width = 0.0_f32;
+            for layer in first..last {
+                let mut x = 0.0_f32;
+                for column in first..layer {
+                    x += NODE_WIDTH
+                        + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
+                }
+                width = width.max(x + NODE_WIDTH);
             }
-            previous_unreachable = unreachable;
-            let height = column_heights[column_index];
-            let mut y = MARGIN + (max_height - height) / 2.0;
-            for &index in layer {
-                let node = &mut self.nodes[index];
-                node.x = cursor_x;
-                node.y = y;
-                node.width = NODE_WIDTH;
-                node.height = NODE_HEIGHT;
-                y += NODE_HEIGHT + GAP_Y;
+            band_tops.push(cursor_y);
+            band_heights.push(height);
+            band_widths.push(width);
+            cursor_y += height;
+            if band + 1 < band_count {
+                cursor_y += BAND_GAP_Y;
             }
         }
-        self.width = cursor_x + NODE_WIDTH + MARGIN;
-        self.height = max_height + MARGIN * 2.0;
+        let total_height = cursor_y + MARGIN;
+        let total_width = band_widths
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max)
+            + MARGIN * 2.0;
+
+        for band in 0..band_count {
+            let first = band * per_band;
+            let last = (first + per_band).min(columns);
+            let max_height = band_heights[band];
+            for layer in first..last {
+                let mut cursor_x = MARGIN;
+                for column in first..layer {
+                    cursor_x += NODE_WIDTH
+                        + self.layer_gaps.get(column).copied().unwrap_or(MIN_GAP_X);
+                }
+                let height = column_heights[layer];
+                let mut y = band_tops[band] + (max_height - height) / 2.0;
+                for &index in &self.layers[layer] {
+                    let node = &mut self.nodes[index];
+                    node.x = cursor_x;
+                    node.y = y;
+                    node.width = NODE_WIDTH;
+                    node.height = NODE_HEIGHT;
+                    y += NODE_HEIGHT + GAP_Y;
+                }
+            }
+        }
+        self.width = total_width;
+        self.height = total_height;
+        self.band_tops = band_tops;
+        self.band_heights = band_heights;
     }
 
-    /// Lays the graph out for an available canvas. The layered left-to-right
-    /// layout is fixed; the canvas scales and centres it with [`fit_view`].
+    /// Lays the graph out for an available canvas. The layered layout is
+    /// fixed; the canvas scales and centres it with [`fit_view`].
     pub fn layout_for_canvas(&mut self, _width: i32, _height: i32) {
         if self.nodes.is_empty() {
             return;
@@ -250,55 +399,143 @@ impl QuestGraph {
         (seen as f32 - (total - 1) as f32 / 2.0) * 9.0
     }
 
+    fn outer_channels(&self) -> (f32, f32, f32) {
+        let right = self.width - MARGIN / 2.0;
+        let left = MARGIN / 2.0;
+        let bottom = self.height - MARGIN / 2.0;
+        (left, right, bottom)
+    }
+
     /// World-space polyline for an edge between distinct nodes, plus the
-    /// horizontal gap available for its label when the edge goes to a later
-    /// layer.
+    /// preferred region for its label (column gap, band channel or local side).
     fn edge_world_polyline(&self, edge_index: usize) -> EdgePolyline {
         let edge = &self.edges[edge_index];
         let from = &self.nodes[edge.from];
         let to = &self.nodes[edge.to];
         let offset = self.edge_parallel_offset(edge_index);
-        if to.x > from.x + from.width + 1.0 {
-            let y1 = (from.y + from.height / 2.0 + offset)
-                .clamp(from.y + 7.0, from.y + from.height - 7.0);
-            let y2 = (to.y + to.height / 2.0 + offset).clamp(to.y + 7.0, to.y + to.height - 7.0);
-            let start = (from.x + from.width, y1);
-            let end = (to.x, y2);
-            return (vec![start, end], Some((start.0, end.0)));
+        let from_layer = self.node_layers.get(edge.from).copied().unwrap_or(0);
+        let to_layer = self.node_layers.get(edge.to).copied().unwrap_or(0);
+        let y1 = (from.y + from.height / 2.0 + offset)
+            .clamp(from.y + 7.0, from.y + from.height - 7.0);
+        let y2 =
+            (to.y + to.height / 2.0 + offset).clamp(to.y + 7.0, to.y + to.height - 7.0);
+        let (left, right, bottom) = self.outer_channels();
+        if to_layer == from_layer + 1 {
+            if from_layer / self.per_band.max(1) == to_layer / self.per_band.max(1)
+                && to.x > from.x + from.width * 0.5
+            {
+                // Normal forward edge between adjacent columns in one band.
+                let start = (from.x + from.width, y1);
+                let end = (to.x, y2);
+                return EdgePolyline {
+                    points: vec![start, end],
+                    label: Some(LabelSpace {
+                        min_x: start.0,
+                        max_x: end.0,
+                        center_x: (start.0 + end.0) / 2.0,
+                        y: (start.1 + end.1) / 2.0,
+                        max_wrap_px: None,
+                        gap_nodes: Some((edge.from, edge.to)),
+                    }),
+                };
+            }
+            // Layer wrap to the next band: go out to the right margin, down
+            // to the band channel, across to the left margin, then into the
+            // target's left edge. This never crosses a state box.
+            let from_band = from_layer / self.per_band.max(1);
+            let channel_y = self.band_channel_y(from_band, to_layer / self.per_band.max(1));
+            return EdgePolyline {
+                points: vec![
+                    (from.x + from.width, y1),
+                    (right, y1),
+                    (right, channel_y),
+                    (left, channel_y),
+                    (left, y2),
+                    (to.x, y2),
+                ],
+                label: Some(LabelSpace {
+                    min_x: left,
+                    max_x: right,
+                    center_x: (left + right) / 2.0,
+                    y: channel_y,
+                    max_wrap_px: Some(210.0),
+                    gap_nodes: None,
+                }),
+            };
+        }
+        if to_layer < from_layer {
+            // Back edge: route around the outer right, bottom and left
+            // margins so it never strikes a column of state boxes.
+            let from_cx = from.x + from.width / 2.0;
+            let to_cx = to.x + to.width / 2.0;
+            let preferred_x = ((from_cx + to_cx) / 2.0).clamp(left + 80.0, right - 80.0);
+            return EdgePolyline {
+                points: vec![
+                    (from.x + from.width, y1),
+                    (right, y1),
+                    (right, bottom),
+                    (left, bottom),
+                    (left, y2),
+                    (to.x, y2),
+                ],
+                label: Some(LabelSpace {
+                    min_x: left,
+                    max_x: right,
+                    center_x: preferred_x,
+                    y: bottom,
+                    max_wrap_px: Some(160.0),
+                    gap_nodes: None,
+                }),
+            };
         }
         if (to.x - from.x).abs() <= 1.0 {
             // Same column: route out to the right of the column.
             let route_x = from.x + from.width + 26.0;
-            let y1 = from.y + from.height / 2.0 + offset;
-            let y2 = to.y + to.height / 2.0 + offset;
-            return (
-                vec![
+            let mid_y = (y1 + y2) / 2.0;
+            return EdgePolyline {
+                points: vec![
                     (from.x + from.width, y1),
                     (route_x, y1),
                     (route_x, y2),
-                    (to.x + to.width, y2),
+                    (from.x + from.width, y2),
                 ],
-                None,
-            );
+                label: Some(LabelSpace {
+                    min_x: left,
+                    max_x: right,
+                    center_x: route_x,
+                    y: mid_y,
+                    max_wrap_px: Some(140.0),
+                    gap_nodes: None,
+                }),
+            };
         }
-        // Back edge to an earlier column: route along the bottom channel.
-        let bottom = self.height - MARGIN * 0.55;
-        let x1 = from.x + from.width / 2.0 + offset;
-        let x2 = to.x + to.width / 2.0 + offset;
-        (
-            vec![
-                (x1, from.y + from.height),
-                (x1, bottom),
-                (x2, bottom),
-                (x2, to.y + to.height),
-            ],
-            None,
-        )
+        // Fallback forward edge (e.g. across an unreachable gap).
+        let start = (from.x + from.width, y1);
+        let end = (to.x, y2);
+        EdgePolyline {
+            points: vec![start, end],
+            label: Some(LabelSpace {
+                min_x: start.0,
+                max_x: end.0,
+                center_x: (start.0 + end.0) / 2.0,
+                y: (start.1 + end.1) / 2.0,
+                max_wrap_px: None,
+                gap_nodes: Some((edge.from, edge.to)),
+            }),
+        }
+    }
+
+    /// Mid-y of the gap between band `from_band` and the next band for a
+    /// cross-band edge. Bands are contiguous and only wrap to the next one.
+    fn band_channel_y(&self, from_band: usize, _to_band: usize) -> f32 {
+        let top = self.band_tops.get(from_band).copied().unwrap_or(MARGIN);
+        let height = self.band_heights.get(from_band).copied().unwrap_or(NODE_HEIGHT);
+        top + height + BAND_GAP_Y / 2.0
     }
 
     fn edge_screen_polyline(&self, pan: (f32, f32), zoom: f32, edge_index: usize) -> Vec<Point> {
         self.edge_world_polyline(edge_index)
-            .0
+            .points
             .into_iter()
             .map(|(x, y)| screen_point(pan, zoom, x, y))
             .collect()
@@ -367,6 +604,7 @@ impl QuestGraph {
 struct Transition {
     target: String,
     label: String,
+    raw: String,
 }
 
 fn span_text(source: &str, span: Span) -> String {
@@ -386,13 +624,345 @@ fn span_text(source: &str, span: Span) -> String {
         .join(" ")
 }
 
-fn entry_label(source: &str, entry: &eostudio_quest::Entry) -> String {
+fn entry_raw(source: &str, entry: &eostudio_quest::Entry) -> String {
     if let Some(condition) = &entry.condition {
         return span_text(source, condition.span);
     }
     match &entry.action {
-        RuleAction::Goto { .. } => "goto".to_owned(),
+        RuleAction::Goto { target, .. } => format!("goto {}", target.value),
         RuleAction::Call(call) => span_text(source, call.span),
+    }
+}
+
+fn entry_label(
+    entry: &eostudio_quest::Entry,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
+) -> String {
+    if let Some(condition) = &entry.condition {
+        return rule_label_with_project(condition, project, env);
+    }
+    match &entry.action {
+        RuleAction::Goto { .. } => "Continue".to_owned(),
+        RuleAction::Call(call) => action_label(call, env),
+    }
+}
+
+/// Short plain-language label for an action that is itself a state transition.
+fn action_label(call: &Call, env: Option<&dyn QuestEnv>) -> String {
+    match call.name.as_str() {
+        "setstate" => "Continue".to_owned(),
+        "end" => "End quest".to_owned(),
+        "reset" => "Reset quest".to_owned(),
+        // etheos src/quest.cpp:470-485: ResetDaily records today's completion
+        // and moves the quest to the "done" state.
+        "resetdaily" | "donedaily" => "Complete daily".to_owned(),
+        _ => raw_call(call, env),
+    }
+}
+
+fn raw_call(call: &Call, _env: Option<&dyn QuestEnv>) -> String {
+    let name = call.display_name();
+    let args: Vec<String> = call.args.iter().map(arg_display).collect();
+    if args.is_empty() {
+        format!("{name}()")
+    } else {
+        format!("{name}({})", args.join(", "))
+    }
+}
+
+fn arg_display(arg: &eostudio_quest::Arg) -> String {
+    match &arg.value {
+        ArgValue::String(value) => format!("\"{}\"", value.value),
+        ArgValue::Int(value) => value.to_string(),
+        ArgValue::Ref(reference) => reference.text(),
+        ArgValue::Bool(value) => value.to_string(),
+        ArgValue::Invalid(text) => text.clone(),
+    }
+}
+
+fn arg(call: &Call, index: usize) -> Option<&eostudio_quest::Arg> {
+    call.args.get(index)
+}
+
+fn int_arg(call: &Call, index: usize, default: i64) -> i64 {
+    match arg(call, index).map(|arg| &arg.value) {
+        Some(ArgValue::Int(value)) => *value,
+        Some(ArgValue::String(value)) => value.value.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+fn optional_int_arg(call: &Call, index: usize) -> Option<i64> {
+    match arg(call, index).map(|arg| &arg.value) {
+        Some(ArgValue::Int(value)) => Some(*value),
+        Some(ArgValue::String(value)) => value.value.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn string_arg(call: &Call, index: usize) -> String {
+    match arg(call, index).map(|arg| &arg.value) {
+        Some(ArgValue::String(value)) => value.value.clone(),
+        Some(ArgValue::Int(value)) => value.to_string(),
+        Some(ArgValue::Ref(reference)) => reference.key.clone(),
+        Some(ArgValue::Bool(value)) => value.to_string(),
+        Some(ArgValue::Invalid(text)) => text.clone(),
+        None => String::new(),
+    }
+}
+
+fn display_ref(reference: &SymbolicRef, env: Option<&dyn QuestEnv>) -> String {
+    env.and_then(|env| env.display_name(reference))
+        .unwrap_or_else(|| reference.key.clone())
+}
+
+/// Resolves a typed argument at `index` to a record display name. Symbolic
+/// references are looked up in the project; raw numeric ids are converted via
+/// the project's id lock when possible.
+fn resolve_npc_record_id(
+    id: i64,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
+) -> Option<String> {
+    let project = project?;
+    let id = u32::try_from(id).ok()?;
+    let lock = project.lock.table("npcs")?;
+    let key = lock.key_of(id)?;
+    if let Some(env) = env {
+        let reference = SymbolicRef::new(RefKind::Npc, key.as_str());
+        if let Some(name) = env.display_name(&reference) {
+            return Some(name);
+        }
+    }
+    if let Some(record) = project.tables.get("npcs").and_then(|records| records.get(key))
+        && let Some(eostudio_core::record::Value::Str(name)) =
+            record.get("name")
+        && !name.trim().is_empty()
+    {
+        return Some(name.clone());
+    }
+    Some(key.as_str().to_owned())
+}
+
+fn typed_arg(
+    call: &Call,
+    index: usize,
+    kind: RefKind,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
+) -> Option<String> {
+    let value = &arg(call, index)?.value;
+    match value {
+        ArgValue::Ref(reference) => Some(display_ref(reference, env)),
+        ArgValue::Int(id) => {
+            let resolved = env.and_then(|env| {
+                let reference = env.format_ref(kind, *id)?;
+                env.display_name(&reference)
+            });
+            if resolved.is_none() && kind == RefKind::Npc {
+                return Some(
+                    resolve_npc_record_id(*id, project, env)
+                        .unwrap_or_else(|| format!("#{id}")),
+                );
+            }
+            Some(resolved.unwrap_or_else(|| format!("#{id}")))
+        }
+        ArgValue::String(value) => Some(value.value.clone()),
+        ArgValue::Bool(value) => Some(value.to_string()),
+        ArgValue::Invalid(text) => Some(text.clone()),
+    }
+}
+
+fn amount_phrase(verb: &str, item: &str, amount: i64) -> String {
+    if amount <= 1 {
+        format!("{verb} {item}")
+    } else {
+        format!("{verb} {amount} \u{00d7} {item}")
+    }
+}
+
+fn count_phrase(amount: i64, singular: &str, plural: &str) -> String {
+    if amount == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{amount} {plural}")
+    }
+}
+
+fn stat_display_name(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "str" | "base_str" | "adj_str" => "STR".to_owned(),
+        "int" | "intl" | "base_int" | "adj_int" => "INT".to_owned(),
+        "wis" | "base_wis" | "adj_wis" => "WIS".to_owned(),
+        "agi" | "base_agi" | "adj_agi" => "AGI".to_owned(),
+        "con" | "base_con" | "adj_con" => "CON".to_owned(),
+        "cha" | "base_cha" | "adj_cha" => "CHA".to_owned(),
+        "level" => "Level".to_owned(),
+        "exp" | "experience" => "EXP".to_owned(),
+        "hp" => "HP".to_owned(),
+        "tp" => "TP".to_owned(),
+        "karma" => "Karma".to_owned(),
+        "statpoints" => "Stat points".to_owned(),
+        "skillpoints" => "Skill points".to_owned(),
+        "class" => "Class".to_owned(),
+        "gender" => "Gender".to_owned(),
+        "race" => "Race".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => other.to_owned(),
+            }
+        }
+    }
+}
+
+/// Maps every quest-language rule kind to a short plain-language phrase,
+/// resolving `@item:`/`@npc:`/`@map:`/`@class:`/`@spell:` references (and raw
+/// numeric ids) through the project. The rule semantics are taken from
+/// etheos `src/quest.cpp:779-904` (EO+) and eo-verity
+/// `server/src/game/Questengine.cpp` (original).
+#[allow(dead_code)] // public helper for callers without a project snapshot
+pub fn rule_label(call: &Call, env: Option<&dyn QuestEnv>) -> String {
+    rule_label_with_project(call, None, env)
+}
+
+fn rule_label_with_project(
+    call: &Call,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
+) -> String {
+    let amount = int_arg(call, 1, 1);
+    match call.name.as_str() {
+        "talkedtonpc" => typed_arg(call, 0, RefKind::Npc, project, env)
+            .map(|npc| format!("Talk to {npc}"))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "inputnpc" => format!("Choose answer {}", int_arg(call, 0, 0)),
+        "gotitems" => typed_arg(call, 0, RefKind::Item, project, env)
+            .map(|item| amount_phrase("Have", &item, amount))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "lostitems" => typed_arg(call, 0, RefKind::Item, project, env)
+            .map(|item| amount_phrase("Lose", &item, amount))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "die" => "Die".to_owned(),
+        "disconnect" => "Disconnect".to_owned(),
+        "timeelapsed" => {
+            let seconds = int_arg(call, 0, 0);
+            format!("After {}", count_phrase(seconds, "second", "seconds"))
+        }
+        "killednpcs" => typed_arg(call, 0, RefKind::Npc, project, env)
+            .map(|npc| amount_phrase("Kill", &npc, amount))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "killedplayers" => {
+            let players = int_arg(call, 0, 1);
+            format!("Kill {}", count_phrase(players, "player", "players"))
+        }
+        "entercoord" => {
+            let map = typed_arg(call, 0, RefKind::Map, project, env)
+                .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
+            format!(
+                "Enter {map} at ({}, {})",
+                int_arg(call, 1, 0),
+                int_arg(call, 2, 0)
+            )
+        }
+        "entermap" => {
+            let map = typed_arg(call, 0, RefKind::Map, project, env)
+                .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
+            format!("Enter {map}")
+        }
+        "leavemap" => {
+            let map = typed_arg(call, 0, RefKind::Map, project, env)
+                .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
+            format!("Leave {map}")
+        }
+        "always" => "Always".to_owned(),
+        "donedaily" => {
+            let count = int_arg(call, 0, 1);
+            if count <= 1 {
+                "Complete once today".to_owned()
+            } else {
+                format!("Complete {count} times today")
+            }
+        }
+        "leavecoord" => {
+            let map = typed_arg(call, 0, RefKind::Map, project, env)
+                .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
+            format!(
+                "Leave {map} at ({}, {})",
+                int_arg(call, 1, 0),
+                int_arg(call, 2, 0)
+            )
+        }
+        "useditem" => typed_arg(call, 0, RefKind::Item, project, env)
+            .map(|item| amount_phrase("Use", &item, amount))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "isgender" => match int_arg(call, 0, 0) {
+            0 => "Be female".to_owned(),
+            1 => "Be male".to_owned(),
+            value => format!("Be gender {value}"),
+        },
+        "isclass" => typed_arg(call, 0, RefKind::Class, project, env)
+            .map(|class| format!("Be {class}"))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "israce" => format!("Be race {}", int_arg(call, 0, 0)),
+        "iswearing" => typed_arg(call, 0, RefKind::Item, project, env)
+            .map(|item| format!("Wear {item}"))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "gotspell" => {
+            let spell = typed_arg(call, 0, RefKind::Spell, project, env)
+                .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
+            match optional_int_arg(call, 1) {
+                Some(level) => format!("Know {spell} at level {level}+"),
+                None => format!("Know {spell}"),
+            }
+        }
+        "lostspell" => typed_arg(call, 0, RefKind::Spell, project, env)
+            .map(|spell| format!("Don't know {spell}"))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "usedspell" => typed_arg(call, 0, RefKind::Spell, project, env)
+            .map(|spell| amount_phrase("Cast", &spell, amount))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "citizenof" => format!("Be citizen of {}", string_arg(call, 0)),
+        "rolled" => match optional_int_arg(call, 1) {
+            Some(max) => format!("Roll {} to {max}", int_arg(call, 0, 0)),
+            None => format!("Roll {}", int_arg(call, 0, 0)),
+        },
+        "statis" => format!(
+            "{} is {}",
+            stat_display_name(&string_arg(call, 0)),
+            int_arg(call, 1, 0)
+        ),
+        "statnot" => format!(
+            "{} is not {}",
+            stat_display_name(&string_arg(call, 0)),
+            int_arg(call, 1, 0)
+        ),
+        "statgreater" => format!(
+            "{} > {}",
+            stat_display_name(&string_arg(call, 0)),
+            int_arg(call, 1, 0)
+        ),
+        "statless" => format!(
+            "{} < {}",
+            stat_display_name(&string_arg(call, 0)),
+            int_arg(call, 1, 0)
+        ),
+        "statbetween" => format!(
+            "{} between {} and {}",
+            stat_display_name(&string_arg(call, 0)),
+            int_arg(call, 1, 0),
+            int_arg(call, 2, 0)
+        ),
+        "statrpn" => format!("Formula: {}", string_arg(call, 0)),
+        "equippeditem" => typed_arg(call, 0, RefKind::Item, project, env)
+            .map(|item| format!("Equip {item}"))
+            .unwrap_or_else(|| raw_call(call, env)),
+        "unequippeditem" => typed_arg(call, 0, RefKind::Item, project, env)
+            .map(|item| format!("Unequip {item}"))
+            .unwrap_or_else(|| raw_call(call, env)),
+        _ => raw_call(call, env),
     }
 }
 
@@ -401,32 +971,45 @@ fn state_transitions(
     dialect: Dialect,
     ast: &Quest,
     state: &State,
+    project: Option<&Project>,
+    env: Option<&dyn QuestEnv>,
 ) -> Vec<Transition> {
     let mut out = Vec::new();
     for entry in &state.entries {
-        let label = entry_label(source, entry);
+        let label = entry_label(entry, project, env);
+        let raw = entry_raw(source, entry);
         match &entry.action {
             RuleAction::Goto { target, .. } => out.push(Transition {
                 target: target.value.clone(),
-                label,
+                label: label.clone(),
+                raw: raw.clone(),
             }),
             RuleAction::Call(call) => match call.name.as_str() {
                 "setstate" => {
                     if let Some(ArgValue::String(target)) = call.args.first().map(|a| &a.value) {
                         out.push(Transition {
                             target: target.value.clone(),
-                            label,
+                            label: label.clone(),
+                            raw: raw.clone(),
                         });
                     }
                 }
                 "end" => {
                     if let Some(target) = declared_state(ast, dialect, "end") {
-                        out.push(Transition { target, label });
+                        out.push(Transition {
+                            target,
+                            label: label.clone(),
+                            raw: raw.clone(),
+                        });
                     }
                 }
                 "reset" | "resetdaily" | "donedaily" => {
                     if let Some(target) = declared_state(ast, dialect, "done") {
-                        out.push(Transition { target, label });
+                        out.push(Transition {
+                            target,
+                            label: label.clone(),
+                            raw: raw.clone(),
+                        });
                     }
                 }
                 _ => {}
@@ -498,76 +1081,260 @@ fn screen_point(pan: (f32, f32), zoom: f32, x: f32, y: f32) -> Point {
     )
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    let max = max.max(1);
-    let mut chars = text.chars();
-    let head: String = chars.by_ref().take(max).collect();
-    if chars.next().is_some() && max > 1 {
-        let mut prefix: String = head.chars().take(max - 1).collect();
-        prefix.push('\u{2026}');
-        prefix
-    } else {
-        head
+fn truncate_measured(
+    text: &str,
+    max_width: i32,
+    measure: &dyn Fn(&str) -> i32,
+) -> String {
+    if measure(text) <= max_width {
+        return text.to_owned();
     }
+    let max_width = max_width.max(1);
+    let ellipsis = "\u{2026}";
+    let ellipsis_width = measure(ellipsis);
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        if measure(&candidate) + ellipsis_width > max_width {
+            break;
+        }
+        out = candidate;
+    }
+    if out.is_empty() {
+        if ellipsis_width <= max_width {
+            return ellipsis.to_owned();
+        }
+        return String::new();
+    }
+    out.push('\u{2026}');
+    out
 }
 
-fn wrap_text(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
-    let max_chars = max_chars.max(4);
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        let word_len = word.chars().count();
-        let current_len = current.chars().count();
-        let needed = if current.is_empty() {
-            word_len
-        } else {
-            current_len + 1 + word_len
-        };
-        if needed <= max_chars {
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        } else {
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-                if lines.len() == max_lines {
-                    break;
-                }
-            }
-            if word_len > max_chars {
-                let chunk = truncate_chars(word, max_chars);
-                lines.push(chunk);
-                if lines.len() == max_lines {
-                    break;
-                }
+/// Wraps `text` to at most `max_lines` lines within `max_width` measured
+/// logical pixels. Words are never split; an ellipsis at a word boundary is
+/// added only when the full text genuinely does not fit. A single over-long
+/// word is the only case truncated inside the word.
+fn wrap_measured(
+    text: &str,
+    max_width: i32,
+    max_lines: usize,
+    measure: &dyn Fn(&str) -> i32,
+) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let max_width = max_width.max(8);
+    let max_lines = max_lines.max(1);
+    let joined = words.join(" ");
+    if measure(&joined) <= max_width {
+        return vec![joined];
+    }
+    if max_lines == 1 {
+        let mut line = String::new();
+        let mut used = 0;
+        for (index, word) in words.iter().enumerate() {
+            let candidate = if line.is_empty() {
+                (*word).to_owned()
             } else {
-                current.push_str(word);
+                format!("{line} {word}")
+            };
+            let has_more = index + 1 < words.len();
+            let width = if has_more {
+                measure(&format!("{candidate}\u{2026}"))
+            } else {
+                measure(&candidate)
+            };
+            if width <= max_width {
+                line = candidate;
+                used = index + 1;
+            } else {
+                break;
             }
         }
+        if line.is_empty() {
+            return vec![truncate_measured(words[0], max_width, measure)];
+        }
+        if used < words.len() {
+            line.push('\u{2026}');
+        }
+        return vec![line];
     }
-    if !current.is_empty() && lines.len() < max_lines {
-        lines.push(current);
+    // Prefer a balanced split that keeps every word.
+    let mut best: Option<(i32, usize)> = None;
+    for split in 1..words.len() {
+        let first = measure(&words[..split].join(" "));
+        let second = measure(&words[split..].join(" "));
+        if first <= max_width
+            && second <= max_width
+            && best.is_none_or(|(score, _)| first.max(second) < score)
+        {
+            best = Some((first.max(second), split));
+        }
+    }
+    if let Some((_, pick)) = best {
+        return vec![words[..pick].join(" "), words[pick..].join(" ")];
+    }
+    // Overflow: fill greedily and put the ellipsis at the last word boundary.
+    let mut lines = Vec::new();
+    let mut index = 0;
+    while index < words.len() && lines.len() < max_lines {
+        let last = lines.len() + 1 == max_lines;
+        if last {
+            let remaining = &words[index..];
+            let mut count = 0;
+            while count < remaining.len() {
+                let candidate = remaining[..=count].join(" ");
+                let has_more = index + count + 1 < words.len();
+                let width = if has_more {
+                    measure(&format!("{candidate}\u{2026}"))
+                } else {
+                    measure(&candidate)
+                };
+                if width <= max_width {
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            if count == 0 {
+                lines.push(truncate_measured(remaining[0], max_width, measure));
+                return lines;
+            }
+            let mut line = remaining[..count].join(" ");
+            if index + count < words.len() {
+                line.push('\u{2026}');
+            }
+            lines.push(line);
+            return lines;
+        }
+        let mut count = 0;
+        while index + count < words.len() {
+            let candidate = words[index..=index + count].join(" ");
+            if measure(&candidate) <= max_width {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        if count == 0 {
+            lines.push(truncate_measured(words[index], max_width, measure));
+            index += 1;
+        } else {
+            lines.push(words[index..index + count].join(" "));
+            index += count;
+        }
     }
     lines.truncate(max_lines);
     lines
 }
 
-/// Draws the graph in canvas logical pixels. `pan` and `zoom` map world
-/// coordinates to the canvas.
-pub fn draw(
+/// Wraps a label measured with the UI font into at most two lines and returns
+/// the widest line's pixel width (used to size layer gaps).
+fn measured_label_width(text: &str, measure: &dyn Fn(&str) -> i32) -> i32 {
+    let lines = wrap_measured(text, LABEL_MAX_LINE_WIDTH as i32, 2, measure);
+    lines
+        .iter()
+        .map(|line| measure(line))
+        .max()
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn draw_line_segment(
     drawing: &mut Drawing,
+    from: Point,
+    to: Point,
+    color: Color,
+    thick: bool,
+) {
+    if !thick {
+        drawing.line(from, to, color);
+        return;
+    }
+    let dx = (to.x - from.x) as f32;
+    let dy = (to.y - from.y) as f32;
+    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+    let nx = (-dy / len).round() as i32;
+    let ny = (dx / len).round() as i32;
+    for offset in [-1, 0, 1] {
+        let ox = nx * offset;
+        let oy = ny * offset;
+        drawing.line(
+            Point::new(from.x + ox, from.y + oy),
+            Point::new(to.x + ox, to.y + oy),
+            color,
+        );
+    }
+}
+
+enum EdgeShape {
+    SelfLoop {
+        start: Point,
+        p1: Point,
+        p2: Point,
+        p3: Point,
+        end: Point,
+    },
+    Polyline {
+        points: Vec<Point>,
+    },
+}
+
+struct EdgePaint {
+    shape: EdgeShape,
+    highlighted: bool,
+}
+
+pub(crate) struct LabelPaint {
+    pub(crate) rect: Rect,
+    pub(crate) lines: Vec<String>,
+    pub(crate) highlighted: bool,
+}
+
+struct NodePaint {
+    rect: Rect,
+    fill: Color,
+    border: Color,
+    selected: bool,
+    pad: i32,
+    title: String,
+    title_bold: bool,
+    lines: Vec<(i32, String, Color)>,
+}
+
+/// Screen-space layout of the whole graph, measured with the real UI font
+/// before painting (Canvas drawing itself has no font measurement API).
+pub struct PreparedGraph {
+    empty: bool,
+    edges: Vec<EdgePaint>,
+    pub(crate) labels: Vec<LabelPaint>,
+    nodes: Vec<NodePaint>,
+}
+
+/// Measures and places every node line and edge label for the current pan,
+/// zoom and hover state. `measure(text, bold)` returns the rendered text width
+/// in logical pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare(
     graph: &QuestGraph,
     pan: (f32, f32),
     zoom: f32,
     selected: Option<usize>,
     hover: Option<usize>,
+    hover_edge: Option<usize>,
     canvas_size: (i32, i32),
-) {
+    measure: &dyn Fn(&str, bool) -> i32,
+) -> PreparedGraph {
     let (canvas_width, canvas_height) = canvas_size;
     if graph.nodes.is_empty() {
-        drawing.text(Point::new(12, 12), "This quest has no states.", NODE_DESC);
-        return;
+        return PreparedGraph {
+            empty: true,
+            edges: Vec::new(),
+            labels: Vec::new(),
+            nodes: Vec::new(),
+        };
     }
     let node_rect = |node: &GraphNode| -> Rect {
         let x = pan.0 + node.x * zoom;
@@ -580,10 +1347,10 @@ pub fn draw(
         )
     };
     let node_rects: Vec<Rect> = graph.nodes.iter().map(node_rect).collect();
+    let regular = |text: &str| measure(text, false);
 
-    // Edges first, then state boxes, then labels on top of both so a label is
-    // never hidden by a box or struck through by an edge.
-    let mut labels: Vec<GraphLabel> = Vec::new();
+    let mut edge_shapes: Vec<EdgeShape> = Vec::with_capacity(graph.edges.len());
+    let mut labels: Vec<(usize, String, Option<LabelSpace>)> = Vec::new();
     for (index, edge) in graph.edges.iter().enumerate() {
         let from = &graph.nodes[edge.from];
         let (fx, fy, fw) = (
@@ -607,59 +1374,41 @@ pub fn draw(
             );
             let p3 = Point::new((cx + half).round() as i32, top.round() as i32);
             let end = Point::new((cx + half * 0.5).round() as i32, top.round() as i32);
-            drawing
-                .line(start, p1, EDGE)
-                .line(p1, p2, EDGE)
-                .line(p2, p3, EDGE)
-                .line(p3, end, EDGE);
-            arrow_head(drawing, p3, end, EDGE);
+            edge_shapes.push(EdgeShape::SelfLoop {
+                start,
+                p1,
+                p2,
+                p3,
+                end,
+            });
+            let loop_cx = from.x + from.width / 2.0;
+            let (outer_left, outer_right, _) = graph.outer_channels();
             labels.push((
+                index,
                 edge.label.clone(),
-                Point::new(cx.round() as i32, (top - loop_h - 10.0).round() as i32),
-                None,
+                Some(LabelSpace {
+                    min_x: outer_left,
+                    max_x: outer_right,
+                    center_x: loop_cx,
+                    y: from.y - (loop_h + 10.0) / zoom.max(0.01),
+                    max_wrap_px: Some(150.0),
+                    gap_nodes: None,
+                }),
             ));
             continue;
         }
-        let (world_points, gap_world) = graph.edge_world_polyline(index);
-        let points: Vec<Point> = world_points
+        let route = graph.edge_world_polyline(index);
+        let points: Vec<Point> = route
+            .points
             .iter()
             .map(|(x, y)| screen_point(pan, zoom, *x, *y))
             .collect();
-        for (segment_index, pair) in points.windows(2).enumerate() {
-            let start = pair[0];
-            let end = pair[1];
-            if segment_index + 1 == points.len() - 1 {
-                let ex = end.x - start.x;
-                let ey = end.y - start.y;
-                let elen = ((ex * ex + ey * ey) as f32).sqrt().max(1.0);
-                let arrow = 8.0_f32;
-                let base = Point::new(
-                    (end.x as f32 - ex as f32 / elen * arrow).round() as i32,
-                    (end.y as f32 - ey as f32 / elen * arrow).round() as i32,
-                );
-                drawing.line(start, base, EDGE);
-                arrow_head(drawing, base, end, EDGE);
-            } else {
-                drawing.line(start, end, EDGE);
-            }
-        }
-        let anchor = if let Some((gap_left, gap_right)) = gap_world {
-            let left = (pan.0 + gap_left * zoom).round() as i32;
-            let right = (pan.0 + gap_right * zoom).round() as i32;
-            let mid_y = ((points[0].y + points[points.len() - 1].y) / 2).max(4);
-            (Point::new((left + right) / 2, mid_y), Some((left, right)))
-        } else {
-            let start = points.first().copied().unwrap_or(Point::new(0, 0));
-            let next = points.get(1).copied().unwrap_or(start);
-            (
-                Point::new((start.x + next.x) / 2, (start.y + next.y) / 2),
-                None,
-            )
-        };
-        labels.push((edge.label.clone(), anchor.0, anchor.1));
+        let label_space = route.label;
+        edge_shapes.push(EdgeShape::Polyline { points });
+        labels.push((index, edge.label.clone(), label_space));
     }
 
-    // State boxes.
+    let mut nodes = Vec::with_capacity(graph.nodes.len());
     for (index, node) in graph.nodes.iter().enumerate() {
         let rect = node_rects[index];
         let fill = if node.unreachable {
@@ -680,69 +1429,61 @@ pub fn draw(
         } else {
             NODE_BORDER
         };
-        drawing.fill_rect(rect, fill);
-        drawing.frame_rect(rect, border);
-        if selected == Some(index) {
-            drawing.frame_rect(
-                Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2),
-                NODE_BORDER,
-            );
-        }
-        drawing.push_clip(rect);
-        let pad = (8.0 * zoom).max(3.0).round() as i32;
-        let max_chars = (((rect.width - pad * 2) as f32 / 6.0).round().max(4.0)) as usize;
-        let title = truncate_chars(&node.state, max_chars);
-        drawing.bold_text(Point::new(rect.x + pad, rect.y + 3), title, NODE_TITLE);
+        let pad = ((4.0 * zoom).round().max(1.0)) as i32;
+        let inner = (rect.width - pad * 2).max(8);
+        let title_bold = measure(&node.state, true) <= inner;
+        let title = if measure(&node.state, title_bold) <= inner {
+            node.state.clone()
+        } else {
+            truncate_measured(&node.state, inner, &regular)
+        };
+        let mut lines = Vec::new();
+        let two_lines = rect.height >= 40;
+        let one_line = rect.height >= 27;
         if node.unreachable {
-            if rect.height >= 42 {
-                let lines = wrap_text(&node.desc, max_chars, 1);
-                if let Some(line) = lines.first() {
-                    drawing.text(Point::new(rect.x + pad, rect.y + 17), line, NODE_DESC);
+            if two_lines && !node.desc.is_empty() {
+                let desc = wrap_measured(&node.desc, inner, 1, &regular);
+                if let Some(line) = desc.first() {
+                    lines.push((14, line.clone(), NODE_DESC));
                 }
-                drawing.text(
-                    Point::new(rect.x + pad, rect.y + 31),
-                    "unreachable",
-                    UNREACHABLE_TEXT,
-                );
-            } else if rect.height >= 26 {
-                drawing.text(
-                    Point::new(rect.x + pad, rect.y + 17),
-                    "unreachable",
-                    UNREACHABLE_TEXT,
-                );
+                lines.push((27, "unreachable".to_owned(), UNREACHABLE_TEXT));
+            } else if one_line {
+                lines.push((14, "unreachable".to_owned(), UNREACHABLE_TEXT));
             }
         } else {
-            let desc_lines = if rect.height >= 42 {
+            let max_desc_lines = if two_lines {
                 2
-            } else if rect.height >= 26 {
+            } else if one_line {
                 1
             } else {
                 0
             };
-            if desc_lines > 0 {
-                let lines = wrap_text(&node.desc, max_chars, desc_lines);
-                if lines.is_empty() {
-                    drawing.text(
-                        Point::new(rect.x + pad, rect.y + 17),
-                        "(no description)",
+            if max_desc_lines > 0 && !node.desc.is_empty() {
+                for (line_index, line) in
+                    wrap_measured(&node.desc, inner, max_desc_lines, &regular)
+                        .iter()
+                        .enumerate()
+                {
+                    lines.push((
+                        14 + line_index as i32 * 13,
+                        line.clone(),
                         NODE_DESC,
-                    );
-                } else {
-                    for (line_index, line) in lines.iter().enumerate() {
-                        drawing.text(
-                            Point::new(rect.x + pad, rect.y + 17 + line_index as i32 * 13),
-                            line,
-                            NODE_DESC,
-                        );
-                    }
+                    ));
                 }
             }
         }
-        drawing.pop_clip();
+        nodes.push(NodePaint {
+            rect,
+            fill,
+            border,
+            selected: selected == Some(index),
+            pad,
+            title,
+            title_bold,
+            lines,
+        });
     }
 
-    // Edge labels, wrapped into the gap between columns and moved off any
-    // other label or state box.
     let max_x = if canvas_width > 1 {
         canvas_width - 2
     } else {
@@ -762,101 +1503,314 @@ pub fn draw(
             || placed.iter().any(|other| rects_overlap(rect, *other))
             || node_rects.iter().any(|other| rects_overlap(rect, *other))
     };
-    for (label, at, gap) in labels {
-        if zoom < 0.35 {
+    let mut label_paints = Vec::new();
+    for (edge_index, label, space) in labels {
+        if zoom < 0.18 {
             continue;
         }
-        let (max_chars, max_lines) = match gap {
-            Some((left, right)) => {
-                let width = ((right - left - 8) / 6).clamp(8, 46) as usize;
-                (width, 3)
-            }
-            None => (26usize, 2),
+        let Some(space) = space else {
+            continue;
         };
-        let mut lines = wrap_text(&label, max_chars, max_lines);
+        let (left, right) = match space.gap_nodes {
+            Some((from_index, to_index)) => {
+                let from_rect = node_rects
+                    .get(from_index)
+                    .copied()
+                    .unwrap_or(Rect::new(0, 0, 0, 0));
+                let to_rect = node_rects
+                    .get(to_index)
+                    .copied()
+                    .unwrap_or(Rect::new(0, 0, 0, 0));
+                (from_rect.right(), to_rect.x)
+            }
+            None => (
+                (pan.0 + space.min_x * zoom).round() as i32,
+                (pan.0 + space.max_x * zoom).round() as i32,
+            ),
+        };
+        let preferred_center = (pan.0 + space.center_x * zoom).round() as i32;
+        let anchor_y = (pan.1 + space.y * zoom).round() as i32;
+        let gap_width = (right - left).max(8);
+        let wrap_width = match space.max_wrap_px {
+            Some(px) => (px as i32).min(gap_width.saturating_sub(LABEL_PAD_X as i32).max(8)),
+            None => gap_width.saturating_sub(LABEL_PAD_X as i32).max(8),
+        };
+        let lines = wrap_measured(&label, wrap_width, 2, &regular);
         if lines.is_empty() {
             continue;
         }
-        // Mark truncation when the label did not fit in the wrapped lines.
-        let full: String = label.split_whitespace().collect::<Vec<_>>().join(" ");
-        let shown = lines.join(" ");
-        if shown != full
-            && let Some(last) = lines.last_mut()
-            && !last.ends_with('\u{2026}')
-        {
-            let mut chars = last.chars().collect::<Vec<_>>();
-            if chars.len() > 1 {
-                chars.pop();
-                chars.push('\u{2026}');
-            }
-            *last = chars.into_iter().collect();
-        }
-        let width = lines
+        let text_width = lines
             .iter()
-            .map(|line| line.chars().count() as i32)
+            .map(|line| measure(line, false))
             .max()
             .unwrap_or(1)
-            * 6
-            + 8;
-        let height = lines.len() as i32 * 13 + 2;
+            .max(1);
+        let rect_width = text_width + LABEL_PAD_X as i32;
+        let height = lines.len() as i32 * LABEL_LINE_HEIGHT + 2;
+        let base_x = (preferred_center - rect_width / 2)
+            .clamp(left, (right - rect_width).max(left));
+        let base_y = anchor_y - height / 2;
+        let mut dx_steps: Vec<i32> = vec![0];
+        let mut step = 16;
+        let max_dx = canvas_width.max(160);
+        while step <= max_dx {
+            dx_steps.push(step);
+            dx_steps.push(-step);
+            step += 16;
+        }
+        let mut dy_steps: Vec<i32> = vec![0];
+        let mut step = 14;
+        let max_dy = canvas_height.max(120);
+        while step <= max_dy {
+            dy_steps.push(step);
+            dy_steps.push(-step);
+            step += 14;
+        }
+        let mut candidates: Vec<(i32, i32)> = Vec::with_capacity(dx_steps.len() * dy_steps.len());
+        for &dy in &dy_steps {
+            for &dx in &dx_steps {
+                candidates.push((dx, dy));
+            }
+        }
+        candidates.sort_by_key(|(dx, dy)| dx * dx + dy * dy);
         let mut chosen: Option<Rect> = None;
-        if let Some((left, right)) = gap {
-            let center_x = (left + right) / 2;
-            let x = (center_x - width / 2).clamp(left + 2, (right - width - 2).max(left + 2));
-            let base_y = at.y - height / 2;
-            let mut offsets: Vec<i32> = vec![0];
-            let mut step = 14;
-            while step <= canvas_height.max(120) {
-                offsets.push(-step);
-                offsets.push(step);
-                step += 14;
+        for (dx, dy) in candidates {
+            let x = (base_x + dx).clamp(left, (right - rect_width).max(left));
+            let y = base_y + dy;
+            let rect = Rect::new(x, y, rect_width, height);
+            if !collides(rect, &placed_labels) {
+                chosen = Some(rect);
+                break;
             }
-            for dy in offsets {
-                let rect = Rect::new(x, base_y + dy, width, height);
-                if !collides(rect, &placed_labels) {
-                    chosen = Some(rect);
-                    break;
+        }
+        // A crowded column gap may not have vertical room for every label
+        // across wrapped bands; search the gap finely, then the whole canvas
+        // for the nearest free space before giving up.
+        if chosen.is_none() {
+            let min_left = (right - rect_width).max(left);
+            let max_top = (max_y - height).max(2);
+            let mut best: Option<(i64, Rect)> = None;
+            let mut y = 2;
+            while y <= max_top {
+                let mut x = left;
+                while x <= min_left {
+                    let rect = Rect::new(x, y, rect_width, height);
+                    if !collides(rect, &placed_labels) {
+                        let dx = i64::from(x - base_x);
+                        let dy = i64::from(y - base_y);
+                        let dist = dx * dx + dy * dy;
+                        if best.is_none_or(|(old, _)| dist < old) {
+                            best = Some((dist, rect));
+                        }
+                    }
+                    x += 2;
                 }
+                y += 2;
             }
-        } else {
-            let base_x = at.x - width / 2;
-            let base_y = at.y - height / 2;
-            let mut offsets: Vec<(i32, i32)> = vec![(0, 0)];
-            let mut step = 16;
-            while step <= canvas_width.max(240) {
-                offsets.push((-step, 0));
-                offsets.push((step, 0));
-                step += 16;
+            chosen = best.map(|(_, rect)| rect);
+        }
+        if chosen.is_none() {
+            let max_left = (max_x - rect_width).max(2);
+            let max_top = (max_y - height).max(2);
+            let mut best: Option<(i64, Rect)> = None;
+            let anchor_x = base_x.clamp(2, max_left);
+            let mut y = 2;
+            while y <= max_top {
+                let mut x = 2;
+                while x <= max_left {
+                    let rect = Rect::new(x, y, rect_width, height);
+                    if !collides(rect, &placed_labels) {
+                        let dx = i64::from(x - anchor_x);
+                        let dy = i64::from(y - base_y);
+                        let dist = dx * dx + dy * dy;
+                        if best.is_none_or(|(old, _)| dist < old) {
+                            best = Some((dist, rect));
+                        }
+                        if dist == 0 {
+                            break;
+                        }
+                    }
+                    x += 4;
+                }
+                y += 4;
             }
-            let mut y_step = 14;
-            while y_step <= canvas_height.max(120) {
-                offsets.push((0, -y_step));
-                offsets.push((0, y_step));
-                y_step += 14;
+            chosen = best.map(|(_, rect)| rect);
+        }
+        let rect = chosen.unwrap_or_else(|| {
+            let x = base_x.clamp(2, (max_x - rect_width).max(2));
+            let y = base_y.clamp(2, (max_y - height).max(2));
+            Rect::new(x, y, rect_width, height)
+        });
+        placed_labels.push(rect);
+        label_paints.push(LabelPaint {
+            rect,
+            lines,
+            highlighted: hover_edge == Some(edge_index),
+        });
+    }
+
+    PreparedGraph {
+        empty: false,
+        edges: edge_shapes
+            .into_iter()
+            .enumerate()
+            .map(|(index, shape)| EdgePaint {
+                shape,
+                highlighted: hover_edge == Some(index),
+            })
+            .collect(),
+        labels: label_paints,
+        nodes,
+    }
+}
+
+/// Paints a graph previously laid out with [`prepare`].
+pub fn draw_prepared(drawing: &mut Drawing, paint: &PreparedGraph) {
+    if paint.empty {
+        drawing.text(Point::new(12, 12), "This quest has no states.", NODE_DESC);
+        return;
+    }
+    let draw_shape = |drawing: &mut Drawing, shape: &EdgeShape, color: Color, thick: bool| {
+        match shape {
+            EdgeShape::SelfLoop {
+                start,
+                p1,
+                p2,
+                p3,
+                end,
+            } => {
+                draw_line_segment(drawing, *start, *p1, color, thick);
+                draw_line_segment(drawing, *p1, *p2, color, thick);
+                draw_line_segment(drawing, *p2, *p3, color, thick);
+                draw_line_segment(drawing, *p3, *end, color, thick);
+                arrow_head(drawing, *p3, *end, color);
             }
-            for (dx, dy) in offsets {
-                let rect = Rect::new(base_x + dx, base_y + dy, width, height);
-                if !collides(rect, &placed_labels) {
-                    chosen = Some(rect);
-                    break;
+            EdgeShape::Polyline { points } => {
+                for (segment_index, pair) in points.windows(2).enumerate() {
+                    let start = pair[0];
+                    let end = pair[1];
+                    if segment_index + 1 == points.len() - 1 {
+                        let ex = end.x - start.x;
+                        let ey = end.y - start.y;
+                        let elen = ((ex * ex + ey * ey) as f32).sqrt().max(1.0);
+                        let arrow = 8.0_f32;
+                        let base = Point::new(
+                            (end.x as f32 - ex as f32 / elen * arrow).round() as i32,
+                            (end.y as f32 - ey as f32 / elen * arrow).round() as i32,
+                        );
+                        draw_line_segment(drawing, start, base, color, thick);
+                        arrow_head(drawing, base, end, color);
+                    } else {
+                        draw_line_segment(drawing, start, end, color, thick);
+                    }
                 }
             }
         }
-        let rect = chosen.unwrap_or_else(|| {
-            let x = (at.x - width / 2).clamp(2, (max_x - width).max(2));
-            let y = (at.y - height / 2).clamp(2, (max_y - height).max(2));
-            Rect::new(x, y, width, height)
-        });
-        placed_labels.push(rect);
-        drawing.fill_rect(rect, BACKGROUND);
-        for (line_index, line) in lines.iter().enumerate() {
+    };
+    for edge in &paint.edges {
+        if !edge.highlighted {
+            draw_shape(drawing, &edge.shape, EDGE, false);
+        }
+    }
+    for edge in &paint.edges {
+        if edge.highlighted {
+            draw_shape(drawing, &edge.shape, EDGE_HOVER, true);
+        }
+    }
+    for node in &paint.nodes {
+        drawing.fill_rect(node.rect, node.fill);
+        drawing.frame_rect(node.rect, node.border);
+        if node.selected {
+            drawing.frame_rect(
+                Rect::new(
+                    node.rect.x + 1,
+                    node.rect.y + 1,
+                    node.rect.width - 2,
+                    node.rect.height - 2,
+                ),
+                NODE_BORDER,
+            );
+        }
+        drawing.push_clip(node.rect);
+        if node.title_bold {
+            drawing.bold_text(
+                Point::new(node.rect.x + node.pad, node.rect.y + 2),
+                node.title.clone(),
+                NODE_TITLE,
+            );
+        } else {
             drawing.text(
-                Point::new(rect.x + 4, rect.y + 2 + line_index as i32 * 13),
-                line,
-                EDGE_LABEL,
+                Point::new(node.rect.x + node.pad, node.rect.y + 2),
+                node.title.clone(),
+                NODE_TITLE,
+            );
+        }
+        for (offset, line, color) in &node.lines {
+            drawing.text(
+                Point::new(node.rect.x + node.pad, node.rect.y + *offset),
+                line.clone(),
+                *color,
+            );
+        }
+        drawing.pop_clip();
+    }
+    for label in &paint.labels {
+        drawing.fill_rect(
+            label.rect,
+            if label.highlighted {
+                EDGE_LABEL_HOVER
+            } else {
+                BACKGROUND
+            },
+        );
+        if label.highlighted {
+            drawing.frame_rect(label.rect, EDGE_HOVER);
+        }
+        for (line_index, line) in label.lines.iter().enumerate() {
+            drawing.text(
+                Point::new(
+                    label.rect.x + 2,
+                    label.rect.y + 1 + line_index as i32 * LABEL_LINE_HEIGHT,
+                ),
+                line.clone(),
+                if label.highlighted {
+                    EDGE_HOVER
+                } else {
+                    EDGE_LABEL
+                },
             );
         }
     }
+}
+
+/// Draws the graph in canvas logical pixels. `pan` and `zoom` map world
+/// coordinates to the canvas. Kept for callers without a UI measurement
+/// source; the app measures text with [`prepare`] and [`draw_prepared`].
+#[allow(dead_code, clippy::too_many_arguments)]
+pub fn draw(
+    drawing: &mut Drawing,
+    graph: &QuestGraph,
+    pan: (f32, f32),
+    zoom: f32,
+    selected: Option<usize>,
+    hover: Option<usize>,
+    hover_edge: Option<usize>,
+    canvas_size: (i32, i32),
+) {
+    let approx = |text: &str, bold: bool| -> i32 {
+        (text.chars().count() as f32 * if bold { 6.5 } else { 5.2 }).ceil() as i32
+    };
+    let paint = prepare(
+        graph,
+        pan,
+        zoom,
+        selected,
+        hover,
+        hover_edge,
+        canvas_size,
+        &approx,
+    );
+    draw_prepared(drawing, &paint);
 }
 
 fn rects_overlap(a: Rect, b: Rect) -> bool {
@@ -892,7 +1846,7 @@ pub fn fit_view(graph: &QuestGraph, width: i32, height: i32) -> ((f32, f32), f32
     let avail_h = (h - FIT_PADDING * 2.0).max(40.0);
     let zoom = (avail_w / graph.width.max(1.0))
         .min(avail_h / graph.height.max(1.0))
-        .clamp(0.25, 1.0);
+        .clamp(MIN_ZOOM, 1.0);
     let pan = (
         (w - graph.width * zoom) / 2.0,
         (h - graph.height * zoom) / 2.0,
@@ -910,7 +1864,7 @@ pub fn world_at(pan: (f32, f32), zoom: f32, point: Point) -> (f32, f32) {
 
 /// Zooms around `anchor` (canvas pixels), keeping the world point under it fixed.
 pub fn zoom_around(pan: (f32, f32), zoom: f32, anchor: Point, factor: f32) -> ((f32, f32), f32) {
-    let new_zoom = (zoom * factor).clamp(0.35, 3.0);
+    let new_zoom = (zoom * factor).clamp(MIN_ZOOM, 3.0);
     let ax = anchor.x as f32;
     let ay = anchor.y as f32;
     let pan = (
@@ -918,4 +1872,236 @@ pub fn zoom_around(pan: (f32, f32), zoom: f32, anchor: Point, factor: f32) -> ((
         ay - (ay - pan.1) * (new_zoom / zoom.max(0.01)),
     );
     (pan, new_zoom)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_quest::{analyze, parse, Catalog, RefCandidate};
+
+    struct MockEnv {
+        catalog: Catalog,
+    }
+
+    impl MockEnv {
+        fn new() -> Self {
+            Self {
+                catalog: Catalog::default_catalog(),
+            }
+        }
+    }
+
+    impl QuestEnv for MockEnv {
+        fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
+            match (reference.kind, reference.key.as_str()) {
+                (RefKind::Item, "terror") => Some(296),
+                (RefKind::Item, "love") => Some(292),
+                (RefKind::Item, "sword") => Some(42),
+                (RefKind::Npc, "rat") => Some(2),
+                (RefKind::Npc, "ayla") => Some(3),
+                (RefKind::Map, "aeven") => Some(5),
+                (RefKind::Class, "priest") => Some(2),
+                (RefKind::Spell, "heal") => Some(3),
+                _ => None,
+            }
+        }
+
+        fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
+            match (kind, id) {
+                (RefKind::Item, 296) => Some(SymbolicRef::new(RefKind::Item, "terror")),
+                (RefKind::Item, 292) => Some(SymbolicRef::new(RefKind::Item, "love")),
+                (RefKind::Npc, 2) => Some(SymbolicRef::new(RefKind::Npc, "rat")),
+                (RefKind::Npc, 3) => Some(SymbolicRef::new(RefKind::Npc, "ayla")),
+                (RefKind::Map, 5) => Some(SymbolicRef::new(RefKind::Map, "aeven")),
+                (RefKind::Class, 2) => Some(SymbolicRef::new(RefKind::Class, "priest")),
+                (RefKind::Spell, 3) => Some(SymbolicRef::new(RefKind::Spell, "heal")),
+                _ => None,
+            }
+        }
+
+        fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
+            match kind {
+                RefKind::Item => vec![
+                    RefCandidate::new("terror", Some("Potion of Terror".to_owned())),
+                    RefCandidate::new("love", Some("Potion of Love".to_owned())),
+                ],
+                RefKind::Npc => vec![RefCandidate::new("rat", Some("Ayla's Rat".to_owned()))],
+                RefKind::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
+                RefKind::Class => vec![RefCandidate::new("priest", Some("Priest".to_owned()))],
+                RefKind::Spell => vec![RefCandidate::new("heal", Some("Heal".to_owned()))],
+            }
+        }
+
+        fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
+            self.resolve_ref(reference)?;
+            match (reference.kind, reference.key.as_str()) {
+                (RefKind::Item, "terror") => Some("Potion of Terror".to_owned()),
+                (RefKind::Item, "love") => Some("Potion of Love".to_owned()),
+                (RefKind::Item, "sword") => Some("Wooden Sword".to_owned()),
+                (RefKind::Npc, "rat") => Some("Ayla's Rat".to_owned()),
+                (RefKind::Npc, "ayla") => Some("Ayla".to_owned()),
+                (RefKind::Map, "aeven") => Some("Aeven".to_owned()),
+                (RefKind::Class, "priest") => Some("Priest".to_owned()),
+                (RefKind::Spell, "heal") => Some("Heal".to_owned()),
+                _ => Some(reference.key.clone()),
+            }
+        }
+
+        fn catalog(&self) -> &Catalog {
+            &self.catalog
+        }
+    }
+
+    fn phrase(rule: &str) -> String {
+        let source = format!("state begin {{ rule {rule} action End() }}\n");
+        let parsed = parse(&source, Dialect::EoPlus);
+        let call = parsed.ast.states[0].entries[0]
+            .condition
+            .as_ref()
+            .unwrap_or_else(|| panic!("rule condition in {source}"));
+        let env = MockEnv::new();
+        rule_label(call, Some(&env))
+    }
+
+    #[test]
+    fn rule_labels_are_plain_language_with_resolved_names() {
+        assert_eq!(phrase("TalkedToNpc(@npc:ayla)"), "Talk to Ayla");
+        assert_eq!(phrase("InputNpc(1)"), "Choose answer 1");
+        assert_eq!(phrase("GotItems(@item:terror, 1)"), "Have Potion of Terror");
+        assert_eq!(
+            phrase("GotItems(@item:terror, 20)"),
+            "Have 20 \u{00d7} Potion of Terror"
+        );
+        assert_eq!(phrase("LostItems(@item:love, 1)"), "Lose Potion of Love");
+        assert_eq!(
+            phrase("KilledNpcs(@npc:rat, 20)"),
+            "Kill 20 \u{00d7} Ayla's Rat"
+        );
+        assert_eq!(phrase("KilledNpcs(@npc:rat)"), "Kill Ayla's Rat");
+        assert_eq!(phrase("KilledPlayers(3)"), "Kill 3 players");
+        assert_eq!(phrase("Die()"), "Die");
+        assert_eq!(phrase("Disconnect()"), "Disconnect");
+        assert_eq!(phrase("TimeElapsed(30)"), "After 30 seconds");
+        assert_eq!(
+            phrase("EnterCoord(@map:aeven, 4, 5)"),
+            "Enter Aeven at (4, 5)"
+        );
+        assert_eq!(phrase("EnterMap(@map:aeven)"), "Enter Aeven");
+        assert_eq!(phrase("LeaveMap(@map:aeven)"), "Leave Aeven");
+        assert_eq!(phrase("LeaveCoord(@map:aeven, 4, 5)"), "Leave Aeven at (4, 5)");
+        assert_eq!(phrase("Always()"), "Always");
+        assert_eq!(phrase("DoneDaily(3)"), "Complete 3 times today");
+        assert_eq!(phrase("UsedItem(@item:terror, 2)"), "Use 2 \u{00d7} Potion of Terror");
+        assert_eq!(phrase("IsGender(1)"), "Be male");
+        assert_eq!(phrase("IsClass(@class:priest)"), "Be Priest");
+        assert_eq!(phrase("IsRace(2)"), "Be race 2");
+        assert_eq!(phrase("IsWearing(@item:sword)"), "Wear Wooden Sword");
+        assert_eq!(phrase("GotSpell(@spell:heal)"), "Know Heal");
+        assert_eq!(phrase("GotSpell(@spell:heal, 4)"), "Know Heal at level 4+");
+        assert_eq!(phrase("LostSpell(@spell:heal)"), "Don't know Heal");
+        assert_eq!(phrase("UsedSpell(@spell:heal, 2)"), "Cast 2 \u{00d7} Heal");
+        assert_eq!(phrase("CitizenOf(\"Aeven\")"), "Be citizen of Aeven");
+        assert_eq!(phrase("Rolled(1, 6)"), "Roll 1 to 6");
+        assert_eq!(phrase("StatIs(\"str\", 10)"), "STR is 10");
+        assert_eq!(phrase("StatNot(\"int\", 5)"), "INT is not 5");
+        assert_eq!(phrase("StatGreater(\"level\", 12)"), "Level > 12");
+        assert_eq!(phrase("StatLess(\"agi\", 8)"), "AGI < 8");
+        assert_eq!(
+            phrase("StatBetween(\"con\", 5, 10)"),
+            "CON between 5 and 10"
+        );
+        assert_eq!(phrase("StatRpn(\"level > 5\")"), "Formula: level > 5");
+        assert_eq!(phrase("EquippedItem(@item:sword)"), "Equip Wooden Sword");
+        assert_eq!(phrase("UnequippedItem(@item:sword)"), "Unequip Wooden Sword");
+    }
+
+    #[test]
+    fn rule_labels_resolve_raw_numeric_ids() {
+        assert_eq!(phrase("KilledNpcs(2, 20)"), "Kill 20 \u{00d7} Ayla's Rat");
+        assert_eq!(phrase("GotItems(296, 1)"), "Have Potion of Terror");
+        assert_eq!(phrase("EnterMap(5)"), "Enter Aeven");
+        assert_eq!(phrase("IsClass(2)"), "Be Priest");
+    }
+
+    fn measure_chars(text: &str) -> i32 {
+        text.chars().count() as i32 * 5
+    }
+
+    #[test]
+    fn wrap_keeps_two_lines_and_ellipsizes_only_when_needed() {
+        let measure = |text: &str| measure_chars(text);
+        let lines = wrap_measured("Kill 20 \u{00d7} Ayla's Rat", 60, 2, &measure);
+        assert_eq!(lines, vec!["Kill 20 \u{00d7}", "Ayla's Rat"]);
+        assert!(lines.len() <= 2);
+        let long = wrap_measured(
+            "Talk to Extremely Long Named Quest Character",
+            80,
+            2,
+            &measure,
+        );
+        assert!(long.len() <= 2, "{long:?}");
+        assert!(long.last().is_some_and(|line| line.ends_with('\u{2026}')));
+        assert!(long[..long.len() - 1].iter().all(|line| !line.ends_with('\u{2026}')));
+    }
+
+    #[test]
+    fn ayla_graph_labels_use_names_and_lay_out_with_room() {
+        let source = "Main\n{\n\tquestname \"Ayla's Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Kill 20 rats\"\n\trule InputNpc(1) goto Reset\n\trule KilledNpcs(@npc:rat, 20) goto Talk1\n}\n\nstate Reset\n{\n\tdesc \"Give up\"\n\taction End()\n}\n\nstate Talk1\n{\n\tdesc \"Talk to Ayla\"\n\trule TalkedToNpc(@npc:ayla) goto Give\n}\n\nstate Give\n{\n\tdesc \"Give the potion\"\n\trule GotItems(@item:terror, 1) goto Done\n}\n\nstate Done\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
+        let env = MockEnv::new();
+        let analysis = analyze(source, Dialect::Original, env.catalog(), Some(&env));
+        let measure = |text: &str| measure_chars(text);
+        let graph = QuestGraph::build(
+            source,
+            Dialect::Original,
+            &analysis,
+            None,
+            Some(&env),
+            &measure,
+        );
+        let labels: Vec<&str> = graph.edges.iter().map(|edge| edge.label.as_str()).collect();
+        assert!(labels.contains(&"Choose answer 1"), "{labels:?}");
+        assert!(labels.contains(&"Kill 20 \u{00d7} Ayla's Rat"), "{labels:?}");
+        assert!(labels.contains(&"Talk to Ayla"), "{labels:?}");
+        assert!(labels.contains(&"Have Potion of Terror"), "{labels:?}");
+        assert!(
+            labels.iter().all(|label| !label.contains("Npcs(") && !label.contains('@')),
+            "no raw rules or references in labels: {labels:?}"
+        );
+        // Columns leave at least the minimum gap, and wider labels grow it.
+        let mut xs: Vec<f32> = graph.nodes.iter().map(|node| node.x).collect();
+        xs.sort_by(|a, b| a.total_cmp(b));
+        xs.dedup();
+        assert!(xs.len() >= 2);
+        for pair in xs.windows(2) {
+            assert!(
+                pair[1] - pair[0] >= NODE_WIDTH + MIN_GAP_X - 0.1,
+                "column gap {} is at least the minimum",
+                pair[1] - pair[0] - NODE_WIDTH
+            );
+        }
+        // Prepared labels stay inside their gaps and wrap to at most 2 lines.
+        let canvas = (1024, 480);
+        let (pan, zoom) = fit_view(&graph, canvas.0, canvas.1);
+        let measure_ui = |text: &str, bold: bool| {
+            (text.chars().count() as f32 * if bold { 6.4 } else { 5.0 }).ceil() as i32
+        };
+        let prepared = prepare(
+            &graph,
+            pan,
+            zoom,
+            None,
+            None,
+            None,
+            canvas,
+            &measure_ui,
+        );
+        assert!(prepared.labels.iter().all(|label| label.lines.len() <= 2));
+        assert!(prepared.labels.iter().all(|label| {
+            label.lines.iter().all(|line| {
+                !line.trim().is_empty()
+                    && !line.ends_with("\u{2026} ")
+            })
+        }));
+    }
 }

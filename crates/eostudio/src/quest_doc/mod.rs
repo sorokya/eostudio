@@ -7,7 +7,7 @@
 //! [`eostudio_core::quest::ProjectQuestEnv`] via the small icon-carrying wrapper in [`env`].
 
 mod env;
-mod graph;
+pub(crate) mod graph;
 mod highlight;
 pub(crate) mod translate;
 
@@ -237,7 +237,17 @@ fn refresh_presentation(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
 }
 
 fn rebuild_graph(ui: &mut Ui<Msg>, doc: &mut QuestDoc) {
-    doc.graph = QuestGraph::build(&doc.current, doc.dialect, &doc.analysis);
+    let snapshot = doc.snapshot();
+    let env = snapshot.env();
+    let measure = |text: &str| ui.text_size(text, false).width;
+    doc.graph = QuestGraph::build(
+        &doc.current,
+        doc.dialect,
+        &doc.analysis,
+        Some(snapshot.project()),
+        Some(&env),
+        &measure,
+    );
     if let Some(selected) = doc.selected_state
         && selected >= doc.graph.nodes.len()
     {
@@ -271,9 +281,21 @@ fn redraw_graph(ui: &mut Ui<Msg>, doc: &QuestDoc) {
     let zoom = doc.graph_zoom;
     let selected = doc.selected_state;
     let hover = doc.hover_state;
+    let hover_edge = doc.hover_edge;
     let canvas_size = doc.graph_size;
+    let measure = |text: &str, bold: bool| ui.text_size(text, bold).width;
+    let paint = graph::prepare(
+        graph,
+        pan,
+        zoom,
+        selected,
+        hover,
+        hover_edge,
+        canvas_size,
+        &measure,
+    );
     ui[canvas].draw(move |drawing| {
-        graph::draw(drawing, graph, pan, zoom, selected, hover, canvas_size);
+        graph::draw_prepared(drawing, &paint);
     });
 }
 
@@ -656,11 +678,20 @@ pub fn open_quest_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             }),
     );
 
-    let analysis = {
+    let (analysis, graph) = {
         let env = snapshot.env();
-        analyze(&text, dialect, env.catalog(), Some(&env))
+        let analysis = analyze(&text, dialect, env.catalog(), Some(&env));
+        let measure = |label: &str| ui.text_size(label, false).width;
+        let graph = QuestGraph::build(
+            &text,
+            dialect,
+            &analysis,
+            Some(snapshot.project()),
+            Some(&env),
+            &measure,
+        );
+        (analysis, graph)
     };
-    let graph = QuestGraph::build(&text, dialect, &analysis);
     let mut doc = QuestDoc {
         key: quest_key.clone(),
         dialect,
@@ -1862,7 +1893,7 @@ fn handle_graph_mouse(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey, event: beve
                     let canvas = quest.graph_canvas;
                     let hint = edge
                         .and_then(|index| quest.graph.edges.get(index))
-                        .map(|edge| edge.label.clone())
+                        .map(|edge| edge.raw.clone())
                         .unwrap_or_default();
                     ui[canvas].set_hint(hint);
                 }
