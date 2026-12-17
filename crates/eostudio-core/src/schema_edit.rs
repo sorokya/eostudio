@@ -29,8 +29,8 @@ use crate::record::toml::type_default;
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{
     ArrayCount, Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue, EnumDef, Field,
-    FieldCase, FieldRef, FieldType, GroupHints, LayoutItem, LengthPrefix, Role, ScalarEncoding,
-    Schema, SchemaErrors, StringLength,
+    FieldCase, FieldRef, FieldType, GroupHints, HeaderItem, LayoutItem, LengthPrefix, Role,
+    ScalarEncoding, Schema, SchemaErrors, StringLength,
 };
 use crate::text::encode_cp1252;
 
@@ -308,6 +308,17 @@ enum SchemaOperation {
         min: i64,
         max: i64,
     },
+    SetDefault {
+        path: SchemaFieldPath,
+        default: Option<DefaultValue>,
+    },
+    SetFieldReserved {
+        path: SchemaFieldPath,
+        reserved: bool,
+    },
+    SetDescription {
+        description: Option<String>,
+    },
     SetHints {
         path: SchemaFieldPath,
         hints: HintPatch,
@@ -397,6 +408,29 @@ enum SchemaOperation {
         format: String,
         path: Vec<usize>,
         encoding: Encoding,
+    },
+    SetLayoutItemField {
+        format: String,
+        path: Vec<usize>,
+        field: Option<String>,
+    },
+    SetLayoutHeaderMagic {
+        format: String,
+        magic: Option<String>,
+    },
+    InsertLayoutHeaderItem {
+        format: String,
+        index: usize,
+        item: HeaderItem,
+    },
+    RemoveLayoutHeaderItem {
+        format: String,
+        index: usize,
+    },
+    ChangeLayoutHeaderItem {
+        format: String,
+        index: usize,
+        item: HeaderItem,
     },
 }
 
@@ -562,6 +596,50 @@ impl SchemaCommand {
                 min,
                 max,
             },
+        )
+    }
+
+    pub fn set_default(
+        project: &Project,
+        table: &str,
+        path: impl Into<SchemaFieldPath>,
+        default: Option<DefaultValue>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetDefault {
+                path: path.into(),
+                default,
+            },
+        )
+    }
+
+    pub fn set_field_reserved(
+        project: &Project,
+        table: &str,
+        path: impl Into<SchemaFieldPath>,
+        reserved: bool,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetFieldReserved {
+                path: path.into(),
+                reserved,
+            },
+        )
+    }
+
+    pub fn set_description(
+        project: &Project,
+        table: &str,
+        description: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetDescription { description },
         )
     }
 
@@ -902,6 +980,285 @@ impl SchemaCommand {
             },
         )
     }
+
+    pub fn set_layout_item_field(
+        project: &Project,
+        table: &str,
+        format: impl Into<String>,
+        path: Vec<usize>,
+        field: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetLayoutItemField {
+                format: format.into(),
+                path,
+                field,
+            },
+        )
+    }
+
+    /// Sets the `reserved` flag of the field bound to a layout item.
+    pub fn set_layout_item_reserved(
+        project: &Project,
+        table: &str,
+        format: &str,
+        path: Vec<usize>,
+        reserved: bool,
+    ) -> Result<Self, SchemaEditError> {
+        let schema = project
+            .schemas
+            .get(table)
+            .ok_or_else(|| SchemaEditError::UnknownTable(table.to_owned()))?;
+        let field_path = layout_item_field_path(schema, format, &path).ok_or_else(|| {
+            SchemaEditError::UnknownLayoutItem {
+                format: format.to_owned(),
+                path,
+            }
+        })?;
+        Self::set_field_reserved(project, table, field_path, reserved)
+    }
+
+    pub fn set_layout_header_magic(
+        project: &Project,
+        table: &str,
+        format: impl Into<String>,
+        magic: Option<String>,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::SetLayoutHeaderMagic {
+                format: format.into(),
+                magic: magic.filter(|text| !text.is_empty()),
+            },
+        )
+    }
+
+    pub fn insert_layout_header_item(
+        project: &Project,
+        table: &str,
+        format: impl Into<String>,
+        index: usize,
+        item: HeaderItem,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::InsertLayoutHeaderItem {
+                format: format.into(),
+                index,
+                item,
+            },
+        )
+    }
+
+    pub fn remove_layout_header_item(
+        project: &Project,
+        table: &str,
+        format: impl Into<String>,
+        index: usize,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::RemoveLayoutHeaderItem {
+                format: format.into(),
+                index,
+            },
+        )
+    }
+
+    pub fn change_layout_header_item(
+        project: &Project,
+        table: &str,
+        format: impl Into<String>,
+        index: usize,
+        item: HeaderItem,
+    ) -> Result<Self, SchemaEditError> {
+        Self::from_operation(
+            project,
+            table,
+            SchemaOperation::ChangeLayoutHeaderItem {
+                format: format.into(),
+                index,
+                item,
+            },
+        )
+    }
+
+    /// A human-readable caption for Edit > Undo/Redo.
+    pub fn label(&self) -> String {
+        let field = |path: &SchemaFieldPath| path.to_string();
+        match &self.operation {
+            SchemaOperation::AddField {
+                parent, field: new, ..
+            } => {
+                let mut path = parent.segments().to_vec();
+                path.push(new.name.clone());
+                format!("Add field {}", path.join("."))
+            }
+            SchemaOperation::RenameField { path, new_name } => {
+                let mut old = path.segments().to_vec();
+                old.pop();
+                old.push(new_name.clone());
+                format!("Rename field {} to {}", field(path), old.join("."))
+            }
+            SchemaOperation::RemoveField { path } => format!("Remove field {}", field(path)),
+            SchemaOperation::ChangeType { path, .. } => {
+                format!("Change type of {}", field(path))
+            }
+            SchemaOperation::ChangeBounds { path, .. } => {
+                format!("Change bounds of {}", field(path))
+            }
+            SchemaOperation::SetDefault { path, .. } => {
+                format!("Change default of {}", field(path))
+            }
+            SchemaOperation::SetFieldReserved { path, reserved } => {
+                if *reserved {
+                    format!("Mark {} reserved", field(path))
+                } else {
+                    format!("Unmark {} reserved", field(path))
+                }
+            }
+            SchemaOperation::SetDescription { .. } => "Edit schema description".to_owned(),
+            SchemaOperation::SetHints { path, .. } => format!("Edit hints of {}", field(path)),
+            SchemaOperation::SetRoles { path, .. } => format!("Edit roles of {}", field(path)),
+            SchemaOperation::SetRef { path, .. } => format!("Edit reference of {}", field(path)),
+            SchemaOperation::SetApplies { path, .. } => {
+                format!("Edit applies of {}", field(path))
+            }
+            SchemaOperation::SetCases { path, .. } => format!("Edit cases of {}", field(path)),
+            SchemaOperation::SetGroup { name, hints } => {
+                if hints.is_some() {
+                    format!("Edit group {name}")
+                } else {
+                    format!("Remove group {name}")
+                }
+            }
+            SchemaOperation::RenameGroup { old, new } => format!("Rename group {old} to {new}"),
+            SchemaOperation::AddEnum { name, .. } => format!("Add enum {name}"),
+            SchemaOperation::RemoveEnum { name } => format!("Remove enum {name}"),
+            SchemaOperation::RenameEnum { old, new } => format!("Rename enum {old} to {new}"),
+            SchemaOperation::AddEnumValue {
+                enum_name, label, ..
+            } => format!("Add {enum_name}.{label}"),
+            SchemaOperation::RenameEnumValue {
+                enum_name,
+                old_label,
+                new_label,
+            } => format!("Rename {enum_name}.{old_label} to {new_label}"),
+            SchemaOperation::RemoveEnumValue {
+                enum_name, label, ..
+            } => format!("Remove {enum_name}.{label}"),
+            SchemaOperation::SetEnumValue {
+                enum_name, label, ..
+            } => format!("Change value of {enum_name}.{label}"),
+            SchemaOperation::SetEnumFlag {
+                enum_name,
+                flag,
+                labels,
+            } => {
+                if labels.is_some() {
+                    format!("Edit flag {enum_name}.{flag}")
+                } else {
+                    format!("Remove flag {enum_name}.{flag}")
+                }
+            }
+            SchemaOperation::SetEnumAttr {
+                enum_name,
+                label,
+                attr,
+                value,
+            } => {
+                if value.is_some() {
+                    format!("Edit {enum_name}.{label}.{attr}")
+                } else {
+                    format!("Remove {enum_name}.{label}.{attr}")
+                }
+            }
+            SchemaOperation::InsertLayoutItem { format, .. } => {
+                format!("Insert layout item in {format}")
+            }
+            SchemaOperation::RemoveLayoutItem { format, .. } => {
+                format!("Remove layout item from {format}")
+            }
+            SchemaOperation::MoveLayoutItem { format, .. } => {
+                format!("Move layout item in {format}")
+            }
+            SchemaOperation::ChangeLayoutEncoding { format, path, .. } => {
+                format!(
+                    "Change encoding of layout item {} in {format}",
+                    format_path(path)
+                )
+            }
+            SchemaOperation::SetLayoutItemField {
+                format,
+                path,
+                field,
+            } => match field {
+                Some(name) => format!(
+                    "Bind layout item {} to {name} in {format}",
+                    format_path(path)
+                ),
+                None => format!("Unbind layout item {} in {format}", format_path(path)),
+            },
+            SchemaOperation::SetLayoutHeaderMagic { format, .. } => {
+                format!("Edit header magic of {format}")
+            }
+            SchemaOperation::InsertLayoutHeaderItem { format, index, .. } => {
+                format!("Insert header item {index} in {format}")
+            }
+            SchemaOperation::RemoveLayoutHeaderItem { format, index } => {
+                format!("Remove header item {index} in {format}")
+            }
+            SchemaOperation::ChangeLayoutHeaderItem { format, index, .. } => {
+                format!("Edit header item {index} in {format}")
+            }
+        }
+    }
+
+    /// Record field paths whose values or bindings this command touches.
+    /// Open record-editor undo entries referring to these paths must be dropped
+    /// when the schema change is applied or undone.
+    pub fn touched_fields(&self) -> Vec<SchemaFieldPath> {
+        let mut out = Vec::new();
+        match &self.operation {
+            SchemaOperation::AddField {
+                parent, field: new, ..
+            } => {
+                let mut path = parent.segments().to_vec();
+                path.push(new.name.clone());
+                out.push(SchemaFieldPath(path));
+            }
+            SchemaOperation::RenameField { path, new_name } => {
+                out.push(path.clone());
+                let mut renamed = path.segments().to_vec();
+                if let Some(last) = renamed.last_mut() {
+                    *last = new_name.clone();
+                }
+                out.push(SchemaFieldPath(renamed));
+            }
+            SchemaOperation::RemoveField { path }
+            | SchemaOperation::ChangeType { path, .. }
+            | SchemaOperation::ChangeBounds { path, .. }
+            | SchemaOperation::SetDefault { path, .. }
+            | SchemaOperation::SetFieldReserved { path, .. }
+            | SchemaOperation::SetHints { path, .. }
+            | SchemaOperation::SetRoles { path, .. }
+            | SchemaOperation::SetRef { path, .. }
+            | SchemaOperation::SetApplies { path, .. }
+            | SchemaOperation::SetCases { path, .. } => out.push(path.clone()),
+            SchemaOperation::RenameEnumValue { enum_name, .. }
+            | SchemaOperation::RenameEnum { old: enum_name, .. }
+            | SchemaOperation::RemoveEnumValue { enum_name, .. } => {
+                collect_enum_field_paths(&self.before_schema.fields, enum_name, &[], &mut out);
+            }
+            _ => {}
+        }
+        out
+    }
 }
 
 impl SchemaCommand {
@@ -1003,6 +1360,29 @@ impl SchemaCommand {
                 };
                 *old_min = *min;
                 *old_max = *max;
+            }
+            SchemaOperation::SetDefault { path, default } => {
+                let field =
+                    locate_field_mut(&mut candidate.fields, path.segments()).ok_or_else(|| {
+                        SchemaEditError::UnknownField {
+                            table: self.table.clone(),
+                            path: path.to_string(),
+                        }
+                    })?;
+                field.default = default.clone();
+            }
+            SchemaOperation::SetFieldReserved { path, reserved } => {
+                let field =
+                    locate_field_mut(&mut candidate.fields, path.segments()).ok_or_else(|| {
+                        SchemaEditError::UnknownField {
+                            table: self.table.clone(),
+                            path: path.to_string(),
+                        }
+                    })?;
+                field.reserved = *reserved;
+            }
+            SchemaOperation::SetDescription { description } => {
+                candidate.description = description.clone();
             }
             SchemaOperation::SetHints { path, hints } => {
                 let field =
@@ -1341,6 +1721,96 @@ impl SchemaCommand {
                     }
                 })?;
                 item.encoding = encoding.clone();
+            }
+            SchemaOperation::SetLayoutItemField {
+                format,
+                path,
+                field,
+            } => {
+                let layout = candidate.layouts.get_mut(format).ok_or_else(|| {
+                    SchemaEditError::UnknownLayout {
+                        table: self.table.clone(),
+                        format: format.clone(),
+                    }
+                })?;
+                let item = layout_item_mut(&mut layout.items, path).ok_or_else(|| {
+                    SchemaEditError::UnknownLayoutItem {
+                        format: format.clone(),
+                        path: path.clone(),
+                    }
+                })?;
+                if matches!(item.encoding, Encoding::Length { .. }) {
+                    return Err(SchemaEditError::UnknownLayoutItem {
+                        format: format.clone(),
+                        path: path.clone(),
+                    });
+                }
+                item.field = field.clone();
+            }
+            SchemaOperation::SetLayoutHeaderMagic { format, magic } => {
+                let layout = candidate.layouts.get_mut(format).ok_or_else(|| {
+                    SchemaEditError::UnknownLayout {
+                        table: self.table.clone(),
+                        format: format.clone(),
+                    }
+                })?;
+                layout.header.magic = magic.clone();
+            }
+            SchemaOperation::InsertLayoutHeaderItem {
+                format,
+                index,
+                item,
+            } => {
+                let layout = candidate.layouts.get_mut(format).ok_or_else(|| {
+                    SchemaEditError::UnknownLayout {
+                        table: self.table.clone(),
+                        format: format.clone(),
+                    }
+                })?;
+                if *index > layout.header.items.len() {
+                    return Err(SchemaEditError::InvalidLayoutPosition {
+                        format: format.clone(),
+                        index: *index,
+                        len: layout.header.items.len(),
+                    });
+                }
+                layout.header.items.insert(*index, item.clone());
+            }
+            SchemaOperation::RemoveLayoutHeaderItem { format, index } => {
+                let layout = candidate.layouts.get_mut(format).ok_or_else(|| {
+                    SchemaEditError::UnknownLayout {
+                        table: self.table.clone(),
+                        format: format.clone(),
+                    }
+                })?;
+                if *index >= layout.header.items.len() {
+                    return Err(SchemaEditError::InvalidLayoutPosition {
+                        format: format.clone(),
+                        index: *index,
+                        len: layout.header.items.len(),
+                    });
+                }
+                layout.header.items.remove(*index);
+            }
+            SchemaOperation::ChangeLayoutHeaderItem {
+                format,
+                index,
+                item,
+            } => {
+                let layout = candidate.layouts.get_mut(format).ok_or_else(|| {
+                    SchemaEditError::UnknownLayout {
+                        table: self.table.clone(),
+                        format: format.clone(),
+                    }
+                })?;
+                let Some(slot) = layout.header.items.get_mut(*index) else {
+                    return Err(SchemaEditError::InvalidLayoutPosition {
+                        format: format.clone(),
+                        index: *index,
+                        len: layout.header.items.len(),
+                    });
+                };
+                *slot = item.clone();
             }
         }
 
@@ -2375,6 +2845,89 @@ fn rewrite_value_enums(
     }
 }
 
+fn format_path(path: &[usize]) -> String {
+    path.iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn collect_enum_field_paths(
+    fields: &[Field],
+    enum_name: &str,
+    prefix: &[String],
+    out: &mut Vec<SchemaFieldPath>,
+) {
+    for field in fields {
+        let mut path = prefix.to_vec();
+        path.push(field.name.clone());
+        match &field.ty {
+            FieldType::Enum { name } if name == enum_name => {
+                out.push(SchemaFieldPath(path.clone()));
+            }
+            FieldType::Struct(subfields) => {
+                collect_enum_field_paths(subfields, enum_name, &path, out);
+            }
+            FieldType::List { item, .. } => {
+                if let FieldType::Struct(subfields) = item.as_ref() {
+                    collect_enum_field_paths(subfields, enum_name, &path, out);
+                } else if let FieldType::Enum { name } = item.as_ref()
+                    && name == enum_name
+                {
+                    out.push(SchemaFieldPath(path));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Resolves the dotted schema field path bound to a layout item.
+fn layout_item_field_path(
+    schema: &Schema,
+    format: &str,
+    path: &[usize],
+) -> Option<SchemaFieldPath> {
+    let layout = schema.layout(format)?;
+    let mut items: &[LayoutItem] = &layout.items;
+    let mut fields: &[Field] = &schema.fields;
+    let mut field_path: Vec<String> = Vec::new();
+    let mut bound: Option<String> = None;
+    for (index, &step) in path.iter().enumerate() {
+        let item = items.get(step)?;
+        let is_last = index + 1 == path.len();
+        let current_name = item.field.clone();
+        if is_last {
+            bound = current_name;
+            break;
+        }
+        if let Some(name) = current_name.as_deref() {
+            field_path.push(name.to_owned());
+            let next_fields: Option<&[Field]> = fields
+                .iter()
+                .find(|field| field.name == name)
+                .and_then(|field| match &field.ty {
+                    FieldType::Struct(sub) => Some(sub.as_slice()),
+                    FieldType::List { item: element, .. } => match element.as_ref() {
+                        FieldType::Struct(sub) => Some(sub.as_slice()),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+            if let Some(next) = next_fields {
+                fields = next;
+            }
+        }
+        items = match &item.encoding {
+            Encoding::Array { items, .. } | Encoding::Struct { items } => items.as_slice(),
+            _ => return None,
+        };
+    }
+    let name = bound?;
+    field_path.push(name);
+    Some(SchemaFieldPath(field_path))
+}
+
 fn layout_children_mut(item: &mut LayoutItem) -> Option<&mut Vec<LayoutItem>> {
     match &mut item.encoding {
         Encoding::Array { items, .. } => Some(items),
@@ -3276,14 +3829,47 @@ fn encode_record_items_sample(
                 );
             }
             _ => {
-                let field_name = item
-                    .field
-                    .as_deref()
-                    .ok_or_else(|| SchemaEditError::Encode {
-                        offset: encoder.offset,
-                        field: field_prefix.to_owned(),
-                        message: "layout item has no field binding".to_owned(),
-                    })?;
+                let Some(field_name) = item.field.as_deref() else {
+                    let path = if field_prefix.is_empty() {
+                        "#reserved".to_owned()
+                    } else {
+                        format!("{field_prefix}.#reserved")
+                    };
+                    match &item.encoding {
+                        Encoding::Char
+                        | Encoding::Short
+                        | Encoding::Three
+                        | Encoding::Int
+                        | Encoding::Byte => {
+                            let scalar = match &item.encoding {
+                                Encoding::Char => ScalarEncoding::Char,
+                                Encoding::Short => ScalarEncoding::Short,
+                                Encoding::Three => ScalarEncoding::Three,
+                                Encoding::Int => ScalarEncoding::Int,
+                                Encoding::Byte => ScalarEncoding::Byte,
+                                _ => unreachable!(),
+                            };
+                            encoder.add_scalar(scalar, 0, &path)?;
+                        }
+                        Encoding::Scaled { encoding, .. } => {
+                            encoder.add_scalar(*encoding, 0, &path)?;
+                        }
+                        Encoding::FixedString { length, pad } => {
+                            let bytes = vec![*pad; *length as usize];
+                            encoder.add_bytes(&bytes);
+                        }
+                        _ => {
+                            return Err(SchemaEditError::Encode {
+                                offset: encoder.offset,
+                                field: field_prefix.to_owned(),
+                                message: "layout item has no field binding".to_owned(),
+                            });
+                        }
+                    }
+                    let end = encoder.offset;
+                    encoder.push_item(&item_path, None, None, &path, start..end);
+                    continue;
+                };
                 let field = fields
                     .iter()
                     .find(|field| field.name == field_name)
@@ -4468,5 +5054,218 @@ mod tests {
             "{errors:?}"
         );
         assert_eq!(before, snapshot(&project));
+    }
+    #[test]
+    fn layout_binding_reserved_headers_and_list_struct_defaults_round_trip() {
+        let mut project = item_project();
+        let mut refs = RefIndex::build(&project);
+        let schema = project.schema("items").unwrap().clone();
+        let special_index = schema
+            .layout("vanilla")
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.field.as_deref() == Some("special"))
+            .expect("special layout item");
+
+        // Rebind the encoding item to another compatible field.
+        let rebind = SchemaCommand::set_layout_item_field(
+            &project,
+            "items",
+            "vanilla",
+            vec![special_index],
+            Some("weight".to_owned()),
+        )
+        .unwrap();
+        assert!(rebind.label().contains("Bind layout item"));
+        let before = snapshot(&project);
+        rebind.apply(&mut project, &mut refs).unwrap();
+        assert!(
+            project
+                .schema("items")
+                .unwrap()
+                .layout("vanilla")
+                .unwrap()
+                .items[special_index]
+                .field
+                .as_deref()
+                == Some("weight")
+        );
+        let record = project.tables["items"][&key("sword")].clone();
+        encode_sample(project.schema("items").unwrap(), "vanilla", &record).unwrap();
+        rebind.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(before, snapshot(&project));
+
+        // Unbind to a reserved/raw item; sample encoding still works (zero bytes).
+        let unbind = SchemaCommand::set_layout_item_field(
+            &project,
+            "items",
+            "vanilla",
+            vec![special_index],
+            None,
+        )
+        .unwrap();
+        unbind.apply(&mut project, &mut refs).unwrap();
+        let schema = project.schema("items").unwrap().clone();
+        let item = &schema.layout("vanilla").unwrap().items[special_index];
+        assert!(item.field.is_none());
+        let sample = encode_sample(&schema, "vanilla", &record).unwrap();
+        assert!(!sample.bytes.is_empty());
+        unbind.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(before, snapshot(&project));
+
+        // Toggle the bound field's reserved flag through the layout item helper.
+        let reserved = SchemaCommand::set_layout_item_reserved(
+            &project,
+            "items",
+            "vanilla",
+            vec![special_index],
+            true,
+        )
+        .unwrap();
+        reserved.apply(&mut project, &mut refs).unwrap();
+        assert!(
+            project
+                .schema("items")
+                .unwrap()
+                .field("special")
+                .unwrap()
+                .reserved
+        );
+        reserved.revert(&mut project, &mut refs).unwrap();
+        assert!(
+            !project
+                .schema("items")
+                .unwrap()
+                .field("special")
+                .unwrap()
+                .reserved
+        );
+
+        // Schema description and layout header magic/items round-trip.
+        let description =
+            SchemaCommand::set_description(&project, "items", Some("M5 description".to_owned()))
+                .unwrap();
+        assert_round_trip(&mut project, &description);
+        let magic = SchemaCommand::set_layout_header_magic(
+            &project,
+            "items",
+            "vanilla",
+            Some("EIX".to_owned()),
+        )
+        .unwrap();
+        assert_round_trip(&mut project, &magic);
+
+        let header = HeaderItem {
+            name: Some("rid".to_owned()),
+            role: crate::schema::HeaderRole::Checksum,
+            encoding: ScalarEncoding::Short,
+        };
+        let insert = SchemaCommand::insert_layout_header_item(
+            &project,
+            "items",
+            "vanilla",
+            0,
+            header.clone(),
+        )
+        .unwrap();
+        assert_round_trip(&mut project, &insert);
+        let changed = HeaderItem {
+            name: Some("version".to_owned()),
+            role: crate::schema::HeaderRole::Version,
+            encoding: ScalarEncoding::Char,
+        };
+        let change =
+            SchemaCommand::change_layout_header_item(&project, "items", "vanilla", 0, changed)
+                .unwrap();
+        assert_round_trip(&mut project, &change);
+        let remove =
+            SchemaCommand::remove_layout_header_item(&project, "items", "vanilla", 0).unwrap();
+        assert_round_trip(&mut project, &remove);
+
+        // List default and struct default edits.
+        let mut shops = Project::from_preset("0.3.x", "Defaults", "0.3.x").unwrap();
+        let mut refs = RefIndex::build(&shops);
+        let mut row = IndexMap::new();
+        row.insert("item_id".to_owned(), DefaultValue::Int(0));
+        row.insert("buy_price".to_owned(), DefaultValue::Int(1));
+        row.insert("sell_price".to_owned(), DefaultValue::Int(2));
+        row.insert("max_amount".to_owned(), DefaultValue::Int(3));
+        let list_default = Some(DefaultValue::List(vec![DefaultValue::Struct(row)]));
+        let set_list =
+            SchemaCommand::set_default(&shops, "shops", "trades", list_default.clone()).unwrap();
+        let before = snapshot(&shops);
+        set_list.apply(&mut shops, &mut refs).unwrap();
+        assert_eq!(
+            shops
+                .schema("shops")
+                .unwrap()
+                .field("trades")
+                .unwrap()
+                .default,
+            list_default
+        );
+        set_list.revert(&mut shops, &mut refs).unwrap();
+        assert_eq!(before, snapshot(&shops));
+
+        let struct_field = Field {
+            name: "m5_struct".to_owned(),
+            ty: FieldType::Struct(vec![Field {
+                name: "x".to_owned(),
+                ty: FieldType::Int { min: 0, max: 252 },
+                reserved: false,
+                roles: Vec::new(),
+                reference: None,
+                element_reference: None,
+                hints: crate::schema::EditorHints::default(),
+                default: None,
+                span: None,
+            }]),
+            reserved: false,
+            roles: Vec::new(),
+            reference: None,
+            element_reference: None,
+            hints: crate::schema::EditorHints::default(),
+            default: None,
+            span: None,
+        };
+        let mut struct_value = IndexMap::new();
+        struct_value.insert("x".to_owned(), DefaultValue::Int(1));
+        let add_struct = SchemaCommand::add_field(
+            &shops,
+            "shops",
+            "",
+            0,
+            struct_field,
+            Some(DefaultValue::Struct(struct_value)),
+        )
+        .unwrap();
+        add_struct.apply(&mut shops, &mut refs).unwrap();
+        let mut later = IndexMap::new();
+        later.insert("x".to_owned(), DefaultValue::Int(7));
+        let set_struct = SchemaCommand::set_default(
+            &shops,
+            "shops",
+            "m5_struct",
+            Some(DefaultValue::Struct(later)),
+        )
+        .unwrap();
+        let before_struct = snapshot(&shops);
+        set_struct.apply(&mut shops, &mut refs).unwrap();
+        assert_eq!(
+            shops
+                .schema("shops")
+                .unwrap()
+                .field("m5_struct")
+                .unwrap()
+                .default,
+            Some(DefaultValue::Struct({
+                let mut value = IndexMap::new();
+                value.insert("x".to_owned(), DefaultValue::Int(7));
+                value
+            }))
+        );
+        set_struct.revert(&mut shops, &mut refs).unwrap();
+        assert_eq!(before_struct, snapshot(&shops));
     }
 }

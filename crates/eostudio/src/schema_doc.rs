@@ -2,8 +2,8 @@
 //!
 //! Each `schema/<table>.toml` opens as a document with Fields, Groups, Enums,
 //! Layouts and Sample tabs. Every edit is a [`SchemaCommand`] from
-//! `eostudio_core::schema_edit`, kept on this document's undo stack (the
-//! project-wide undo stack from M5 A is not merged in this worktree). Destructive
+//! `eostudio_core::schema_edit`, wrapped in a project [`Command::Schema`] and
+//! kept on the shared project undo stack (M5 shared decisions). Destructive
 //! edits confirm first, type/bounds changes list failing records with links and
 //! refuse, and schema validation errors land in Problems with file and line.
 
@@ -18,20 +18,22 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService};
+use eostudio_core::edit::Command;
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{
     Condition, ConditionValue, DefaultValue, Encoding, EnumAttrValue, EnumDef, Field, FieldCase,
-    FieldRef, FieldType, GroupHints, LayoutItem, Role, Schema, SchemaError,
+    FieldRef, FieldType, GroupHints, HeaderItem, HeaderRole, LayoutItem, Role, ScalarEncoding,
+    Schema, SchemaError,
 };
 use eostudio_core::schema_edit::{
     EnumValueUser, SchemaCommand, SchemaEditError, SchemaFieldPath, SchemaValueFailure,
 };
 use eostudio_core::validate::{Location, Problem, Severity};
 
-use crate::app::App;
-use crate::documents::{DocKey, document_title};
+use crate::app::{App, ProjectEffect};
+use crate::documents::DocKey;
 use crate::editor::record as record_editor;
 use crate::msg::{Msg, SchemaDetailKey, SchemaMsg};
 use crate::shell::status;
@@ -53,15 +55,36 @@ pub(crate) const DETAIL_SHORT_LABEL: usize = 2;
 pub(crate) const DETAIL_COLUMNS: usize = 3;
 #[allow(dead_code)]
 pub(crate) const DETAIL_APPLIES: usize = 4;
-pub(crate) const DETAIL_KEYS: [SchemaDetailKey; 5] = [
+#[allow(dead_code)]
+pub(crate) const DETAIL_TAB: usize = 5;
+#[allow(dead_code)]
+pub(crate) const DETAIL_ORDER: usize = 6;
+#[allow(dead_code)]
+pub(crate) const DETAIL_LABELS_FIELD: usize = 7;
+#[allow(dead_code)]
+pub(crate) const DETAIL_DEFAULT: usize = 8;
+pub(crate) const DETAIL_KEYS: [SchemaDetailKey; 9] = [
     SchemaDetailKey::Help,
     SchemaDetailKey::Unit,
     SchemaDetailKey::ShortLabel,
     SchemaDetailKey::Columns,
     SchemaDetailKey::Applies,
+    SchemaDetailKey::Tab,
+    SchemaDetailKey::Order,
+    SchemaDetailKey::Labels,
+    SchemaDetailKey::Default,
 ];
-pub(crate) const DETAIL_LABELS: [&str; 5] =
-    ["Help:", "Unit:", "Short label:", "Columns:", "Applies:"];
+pub(crate) const DETAIL_LABELS: [&str; 9] = [
+    "Help:",
+    "Unit:",
+    "Short label:",
+    "Columns:",
+    "Applies:",
+    "Tab:",
+    "Order:",
+    "Labels:",
+    "Default:",
+];
 
 pub(crate) const FIELD_COL_NAME: usize = 0;
 pub(crate) const FIELD_COL_TYPE: usize = 1;
@@ -73,6 +96,8 @@ pub(crate) const FIELD_COL_ROLES: usize = 6;
 pub(crate) const FIELD_COL_REF: usize = 7;
 pub(crate) const FIELD_COL_TOOLTIP: usize = 8;
 pub(crate) const FIELD_COL_WIDGET: usize = 9;
+pub(crate) const FIELD_COL_RESERVED: usize = 10;
+pub(crate) const FIELD_COL_COUNT: usize = 11;
 
 pub(crate) const CASE_COL_WHEN: usize = 0;
 pub(crate) const CASE_COL_LABEL: usize = 1;
@@ -93,11 +118,11 @@ pub(crate) const GROUP_COL_DETAIL_HELP: usize = 4;
 
 #[allow(dead_code)]
 pub(crate) const LAYOUT_COL_ITEM: usize = 0;
-pub(crate) const LAYOUT_COL_ENCODING: usize = 1;
+pub(crate) const LAYOUT_COL_FIELD: usize = 1;
+pub(crate) const LAYOUT_COL_ENCODING: usize = 2;
 #[allow(dead_code)]
-pub(crate) const LAYOUT_COL_LENGTH: usize = 2;
-#[allow(dead_code)]
-pub(crate) const LAYOUT_COL_RESERVED: usize = 3;
+pub(crate) const LAYOUT_COL_LENGTH: usize = 3;
+pub(crate) const LAYOUT_COL_RESERVED: usize = 4;
 
 /// One flattened field row of the Fields grid (nested struct/list fields use
 /// dotted paths and are indented).
@@ -121,6 +146,10 @@ pub(crate) struct LayoutRowMeta {
     pub encoding: String,
     pub length_count: String,
     pub reserved: bool,
+    /// Unbound non-element item: a raw/reserved byte sequence.
+    pub raw: bool,
+    /// Dotted schema path of the bound field, for the reserved toggle.
+    pub bound_field_path: Option<String>,
 }
 
 /// One record choice in the Sample tab's icon+name picker.
@@ -130,59 +159,6 @@ pub(crate) struct SampleRecordRow {
     pub name: String,
     pub thumb: Option<ThumbKey>,
     pub icon: usize,
-}
-
-/// Per-document schema history. Kept per document until M5 A's project undo
-/// stack lands on the branch.
-#[derive(Debug, Default)]
-pub struct SchemaUndo {
-    entries: Vec<SchemaUndoEntry>,
-    cursor: usize,
-}
-
-#[derive(Debug)]
-pub(crate) struct SchemaUndoEntry {
-    pub command: SchemaCommand,
-    pub label: &'static str,
-    #[allow(dead_code)]
-    pub backup_path: Option<String>,
-}
-
-impl SchemaUndo {
-    pub(crate) fn push(
-        &mut self,
-        command: SchemaCommand,
-        label: &'static str,
-        backup: Option<String>,
-    ) {
-        self.entries.truncate(self.cursor);
-        self.entries.push(SchemaUndoEntry {
-            command,
-            label,
-            backup_path: backup,
-        });
-        self.cursor = self.entries.len();
-    }
-
-    pub(crate) fn undo_target(&self) -> Option<&SchemaUndoEntry> {
-        self.cursor
-            .checked_sub(1)
-            .and_then(|index| self.entries.get(index))
-    }
-
-    pub(crate) fn redo_target(&self) -> Option<&SchemaUndoEntry> {
-        self.entries.get(self.cursor)
-    }
-
-    pub(crate) fn finish_undo(&mut self) {
-        self.cursor = self.cursor.saturating_sub(1);
-    }
-
-    pub(crate) fn finish_redo(&mut self) {
-        if self.cursor < self.entries.len() {
-            self.cursor += 1;
-        }
-    }
 }
 
 /// A command waiting for the user's answer in a modal confirmation dialog.
@@ -205,15 +181,15 @@ pub struct SchemaDoc {
     pub width: i32,
     pub height: i32,
     pub active_tab: usize,
-    pub undo: SchemaUndo,
 
     // Fields tab.
     pub fields_grid: Handle<Grid<Msg>>,
     pub field_rows: Vec<FieldRowMeta>,
     pub selected_field: Option<SchemaFieldPath>,
     pub detail_title: Handle<Label>,
-    pub detail_labels: [Handle<Label>; 5],
-    pub detail_edits: [Handle<Edit<Msg>>; 5],
+    pub detail_labels: [Handle<Label>; 9],
+    pub detail_edits: [Handle<Edit<Msg>>; 9],
+    pub description_edit: Handle<Edit<Msg>>,
     pub cases_label: Handle<Label>,
     pub cases_grid: Handle<Grid<Msg>>,
     pub cases: Vec<FieldCase>,
@@ -277,6 +253,10 @@ pub struct SchemaDoc {
     pub layout_down_btn: Handle<Button<Msg>>,
     pub layout_insert_btn: Handle<Button<Msg>>,
     pub layout_remove_btn: Handle<Button<Msg>>,
+    pub layout_header_magic_edit: Handle<Edit<Msg>>,
+    pub layout_header_add_btn: Handle<Button<Msg>>,
+    pub layout_header_remove_btn: Handle<Button<Msg>>,
+    pub layout_header_grid: Handle<Grid<Msg>>,
 
     // Sample tab.
     pub sample_records: Handle<ListView<Msg>>,
@@ -417,13 +397,39 @@ pub(crate) fn flatten_layout(
     depth: usize,
     out: &mut Vec<LayoutRowMeta>,
 ) {
+    flatten_layout_items(items, fields, prefix, depth, out, &[], false);
+}
+
+fn flatten_layout_items(
+    items: &[LayoutItem],
+    fields: &[Field],
+    prefix: &[usize],
+    depth: usize,
+    out: &mut Vec<LayoutRowMeta>,
+    field_prefix: &[String],
+    element_list: bool,
+) {
     for (index, item) in items.iter().enumerate() {
         let mut path = prefix.to_vec();
         path.push(index);
-        let reserved = item
+        let field_def = item
             .field
             .as_deref()
-            .is_some_and(|name| field_is_reserved(fields, name));
+            .and_then(|name| fields.iter().find(|field| field.name == name));
+        let is_length = matches!(item.encoding, Encoding::Length { .. });
+        let raw = item.field.is_none() && !is_length && !element_list;
+        let reserved = field_def.map(|field| field.reserved).unwrap_or(raw);
+        let mut bound_segments = field_prefix.to_vec();
+        if let Some(name) = item.field.as_deref()
+            && field_def.is_some()
+        {
+            bound_segments.push(name.to_owned());
+        }
+        let bound_field_path = if field_def.is_some() {
+            Some(bound_segments.join("."))
+        } else {
+            None
+        };
         let length_count = match &item.encoding {
             Encoding::Length { name, .. } => format!("length {name}"),
             Encoding::String { length } => match length {
@@ -460,39 +466,52 @@ pub(crate) fn flatten_layout(
             encoding: item.encoding.name(),
             length_count,
             reserved,
+            raw,
+            bound_field_path,
         });
         match &item.encoding {
-            Encoding::Array { items, .. } | Encoding::Struct { items } => {
-                flatten_layout(items, fields, &path, depth + 1, out);
+            Encoding::Array {
+                items: children, ..
+            } => {
+                let child_fields = field_def
+                    .and_then(|field| match &field.ty {
+                        FieldType::List { item, .. } => match item.as_ref() {
+                            FieldType::Struct(subfields) => Some(subfields.as_slice()),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .unwrap_or(fields);
+                flatten_layout_items(
+                    children,
+                    child_fields,
+                    &path,
+                    depth + 1,
+                    out,
+                    &bound_segments,
+                    true,
+                );
+            }
+            Encoding::Struct { items: children } => {
+                let child_fields = field_def
+                    .and_then(|field| match &field.ty {
+                        FieldType::Struct(subfields) => Some(subfields.as_slice()),
+                        _ => None,
+                    })
+                    .unwrap_or(fields);
+                flatten_layout_items(
+                    children,
+                    child_fields,
+                    &path,
+                    depth + 1,
+                    out,
+                    &bound_segments,
+                    false,
+                );
             }
             _ => {}
         }
     }
-}
-
-fn field_is_reserved(fields: &[Field], name: &str) -> bool {
-    let mut segments = name.split('.').peekable();
-    let Some(first) = segments.next() else {
-        return false;
-    };
-    let Some(mut field) = fields.iter().find(|field| field.name == first) else {
-        return false;
-    };
-    for segment in segments {
-        let next = match &field.ty {
-            FieldType::Struct(fields) => fields.iter().find(|f| f.name == segment),
-            FieldType::List { item, .. } => match item.as_ref() {
-                FieldType::Struct(fields) => fields.iter().find(|f| f.name == segment),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(next) = next else {
-            return false;
-        };
-        field = next;
-    }
-    field.reserved
 }
 
 pub(crate) fn format_field_type(field: &Field) -> String {
@@ -727,9 +746,110 @@ pub(crate) fn parse_default(field: &Field, text: &str) -> Result<Option<DefaultV
             "false" | "no" | "0" | "off" => Ok(Some(DefaultValue::Bool(false))),
             _ => Err(format!("`{trimmed}` is not true or false")),
         },
-        FieldType::Enum { .. } => Ok(Some(DefaultValue::Enum(trimmed.to_owned()))),
-        _ => Err("List and struct defaults are not editable here".to_owned()),
+        FieldType::Enum { .. } => {
+            let value = trimmed
+                .strip_prefix('"')
+                .and_then(|text| text.strip_suffix('"'))
+                .unwrap_or(trimmed);
+            Ok(Some(DefaultValue::Enum(value.to_owned())))
+        }
+        FieldType::List { .. } | FieldType::Struct(_) => {
+            let document = format!("value = {trimmed}");
+            let table: toml::Table = toml::from_str(&document)
+                .map_err(|error| format!("Invalid TOML default: {error}"))?;
+            let value = table
+                .get("value")
+                .ok_or_else(|| "Invalid TOML default".to_owned())?;
+            default_from_toml(&field.ty, value).map(Some)
+        }
     }
+}
+
+fn default_from_toml(ty: &FieldType, value: &toml::Value) -> Result<DefaultValue, String> {
+    match ty {
+        FieldType::Int { min, max } => match value {
+            toml::Value::Integer(number) if number >= min && number <= max => {
+                Ok(DefaultValue::Int(*number))
+            }
+            toml::Value::Integer(number) => Err(format!("{number} is outside {min}..={max}")),
+            _ => Err("Expected an integer".to_owned()),
+        },
+        FieldType::String { max_length } => match value {
+            toml::Value::String(text) if text.len() <= *max_length as usize => {
+                Ok(DefaultValue::String(text.clone()))
+            }
+            toml::Value::String(text) => Err(format!(
+                "String length {} exceeds max_length {max_length}",
+                text.len()
+            )),
+            _ => Err("Expected a string".to_owned()),
+        },
+        FieldType::Bool => match value {
+            toml::Value::Boolean(flag) => Ok(DefaultValue::Bool(*flag)),
+            _ => Err("Expected true or false".to_owned()),
+        },
+        FieldType::Enum { .. } => match value {
+            toml::Value::String(label) => Ok(DefaultValue::Enum(label.clone())),
+            _ => Err("Expected an enum variant name string".to_owned()),
+        },
+        FieldType::List { item, .. } => match value {
+            toml::Value::Array(values) => values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    default_from_toml(item, value).map_err(|error| format!("Item {index}: {error}"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(DefaultValue::List),
+            _ => Err("Expected an array".to_owned()),
+        },
+        FieldType::Struct(fields) => match value {
+            toml::Value::Table(table) => {
+                let mut out = indexmap::IndexMap::new();
+                for (key, value) in table {
+                    let Some(field) = fields.iter().find(|field| field.name == *key) else {
+                        return Err(format!("Unknown struct field `{key}`"));
+                    };
+                    out.insert(
+                        key.clone(),
+                        default_from_toml(&field.ty, value)
+                            .map_err(|error| format!("Field `{key}`: {error}"))?,
+                    );
+                }
+                for field in fields {
+                    if !table.contains_key(&field.name) {
+                        return Err(format!("Missing struct field `{}`", field.name));
+                    }
+                }
+                Ok(DefaultValue::Struct(out))
+            }
+            _ => Err("Expected a table like { field = value, ... }".to_owned()),
+        },
+    }
+}
+
+/// Formats a list or struct default as full TOML text for the detail editor.
+pub(crate) fn format_default_toml(default: Option<&DefaultValue>) -> String {
+    fn render(value: &DefaultValue) -> String {
+        match value {
+            DefaultValue::Int(number) => number.to_string(),
+            DefaultValue::String(text) => format!("{text:?}"),
+            DefaultValue::Enum(label) => format!("{label:?}"),
+            DefaultValue::Bool(flag) => flag.to_string(),
+            DefaultValue::List(values) => {
+                let rendered: Vec<String> = values.iter().map(render).collect();
+                format!("[{}]", rendered.join(", "))
+            }
+            DefaultValue::Struct(fields) => {
+                let rendered: Vec<String> = fields
+                    .iter()
+                    .map(|(name, value)| format!("{name} = {}", render(value)))
+                    .collect();
+                format!("{{ {} }}", rendered.join(", "))
+            }
+        }
+    }
+    default.map(render).unwrap_or_default()
 }
 
 pub(crate) fn parse_check(text: &str) -> bool {
@@ -802,9 +922,76 @@ pub(crate) fn parse_encoding(current: &Encoding, text: &str) -> Result<Encoding,
                 ));
             }
         },
+        _ if trimmed.starts_with("fixed_string") => parse_fixed_string_encoding(trimmed)?,
+        _ if trimmed.contains("scaled") => parse_scaled_encoding(trimmed)?,
         _ => return Err(format!("Unknown encoding `{trimmed}`")),
     };
     Ok(encoding)
+}
+
+fn parse_fixed_string_encoding(text: &str) -> Result<Encoding, String> {
+    let inner = text
+        .trim()
+        .strip_prefix("fixed_string")
+        .unwrap_or(text)
+        .trim();
+    let inner = inner
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .or_else(|| inner.strip_prefix(':').map(str::trim))
+        .ok_or_else(|| "Use fixed_string(length) or fixed_string(length, pad)".to_owned())?;
+    let mut parts = inner.split(',');
+    let length = parts
+        .next()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .ok_or_else(|| "fixed_string needs a length".to_owned())?
+        .parse::<u32>()
+        .map_err(|_| "fixed_string length must be a whole number".to_owned())?;
+    let pad = match parts.next().map(str::trim).filter(|part| !part.is_empty()) {
+        Some(text) => text
+            .parse::<u8>()
+            .map_err(|_| "fixed_string pad must be 0..255".to_owned())?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return Err("fixed_string takes at most length and pad".to_owned());
+    }
+    Ok(Encoding::FixedString { length, pad })
+}
+
+fn parse_scaled_encoding(text: &str) -> Result<Encoding, String> {
+    let trimmed = text.trim();
+    let (left, right) = trimmed
+        .split_once('/')
+        .ok_or_else(|| "Scaled encoding must look like `char scaled 5/32`".to_owned())?;
+    let left = left.trim();
+    let denominator = right
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| "Scaled denominator must be a whole number".to_owned())?;
+    let (scalar_name, numerator) = match left.split_once("scaled") {
+        Some((scalar, numerator)) => (scalar.trim(), numerator.trim()),
+        None => {
+            let (numerator, scalar) = left
+                .split_once(' ')
+                .ok_or_else(|| "Scaled encoding must look like `char scaled 5/32`".to_owned())?;
+            (scalar.trim(), numerator.trim())
+        }
+    };
+    let encoding = ScalarEncoding::parse(scalar_name)
+        .ok_or_else(|| format!("Unknown scalar encoding `{scalar_name}`"))?;
+    let numerator = numerator
+        .parse::<i64>()
+        .map_err(|_| "Scaled numerator must be a whole number".to_owned())?;
+    if numerator <= 0 || denominator <= 0 {
+        return Err("Scaled numerator and denominator must be positive".to_owned());
+    }
+    Ok(Encoding::Scaled {
+        encoding,
+        numerator,
+        denominator,
+    })
 }
 
 pub(crate) fn parse_type_change(
@@ -941,6 +1128,9 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         }
         SchemaMsg::FieldDetail { doc, key, text } => {
             field_detail_edit(app, ui, &doc, key, &text);
+        }
+        SchemaMsg::Description { doc, text } => {
+            description_edit(app, ui, &doc, &text);
         }
         SchemaMsg::FieldCell {
             doc,
@@ -1122,6 +1312,23 @@ pub(crate) fn handle_message(app: &mut App, ui: &mut Ui<Msg>, message: SchemaMsg
         SchemaMsg::LayoutRemove { doc } => {
             layout_remove(app, ui, &doc);
         }
+        SchemaMsg::LayoutHeaderMagic { doc, text } => {
+            layout_header_magic_edit(app, ui, &doc, &text);
+        }
+        SchemaMsg::HeaderAdd { doc } => {
+            layout_header_add(app, ui, &doc);
+        }
+        SchemaMsg::HeaderRemove { doc } => {
+            layout_header_remove(app, ui, &doc);
+        }
+        SchemaMsg::HeaderCell {
+            doc,
+            row,
+            col,
+            text,
+        } => {
+            layout_header_cell_edit(app, ui, &doc, row, col, &text);
+        }
         SchemaMsg::SelectSampleRecord { doc, row } => {
             if let Some(state) = schema_doc_mut(app, &doc) {
                 state.sample_record = state
@@ -1176,93 +1383,6 @@ pub(crate) fn refresh_schema_doc(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) 
     ui::layout_schema_doc(ui, state, state.width, state.height);
 }
 
-pub(crate) fn undo_redo(app: &mut App, ui: &mut Ui<Msg>, index: usize, undo: bool) {
-    let Some(key) = app
-        .documents
-        .get(index)
-        .map(|document| document.key.clone())
-    else {
-        return;
-    };
-    let Some(table) = (match &key {
-        DocKey::Schema(table) => Some(table.clone()),
-        _ => None,
-    }) else {
-        return;
-    };
-    let Some(state) = app.documents[index].schema_doc.as_mut() else {
-        return;
-    };
-    let target = if undo {
-        state
-            .undo
-            .undo_target()
-            .map(|entry| (entry.command.clone(), entry.label))
-    } else {
-        state
-            .undo
-            .redo_target()
-            .map(|entry| (entry.command.clone(), entry.label))
-    };
-    let (command, label) = match target {
-        Some((command, label)) => (command, label),
-        None => {
-            status::set_message(
-                ui,
-                app.status,
-                if undo {
-                    "Nothing to undo"
-                } else {
-                    "Nothing to redo"
-                },
-            );
-            return;
-        }
-    };
-    let result = app.edit_project(|project, refs| {
-        if undo {
-            command.revert(project, refs)
-        } else {
-            command.apply(project, refs).map(|_| ())
-        }
-    });
-    let Some(result) = result else {
-        return;
-    };
-    match result {
-        Ok(()) => {
-            if let Some(state) = app.documents[index].schema_doc.as_mut() {
-                if undo {
-                    state.undo.finish_undo();
-                } else {
-                    state.undo.finish_redo();
-                }
-                state.schema_errors.clear();
-                state.error_fields.clear();
-                state.error_layouts.clear();
-                state.error_groups.clear();
-            }
-            clear_schema_problems(app, ui, &table);
-            refresh_schema_doc(app, ui, &key);
-            after_schema_change(app, ui, &table);
-            app.refresh_commands(ui);
-            app.sync_caption(ui);
-            status::set_message(
-                ui,
-                app.status,
-                if undo {
-                    format!("Undid schema edit: {label}")
-                } else {
-                    format!("Redid schema edit: {label}")
-                },
-            );
-        }
-        Err(error) => {
-            status::set_message(ui, app.status, format!("Schema undo failed: {error}"));
-        }
-    }
-}
-
 pub(crate) fn apply_thumb_ready(
     app: &mut App,
     ui: &mut Ui<Msg>,
@@ -1313,22 +1433,35 @@ fn run_command(
     label: &'static str,
     before_apply: impl FnOnce(&mut SchemaDoc),
 ) -> bool {
+    let touched = command.touched_fields();
     let result = app.edit_project(|project, refs| command.apply(project, refs));
     let Some(result) = result else {
         return false;
     };
     match result {
         Ok(applied) => {
+            let effect_table = table.to_owned();
+            app.project_undo
+                .push(Command::Schema(Box::new(command)), false);
             if let Some(state) = schema_doc_mut(app, doc_key) {
                 before_apply(state);
-                state.undo.push(command, label, applied.backup_path.clone());
                 state.schema_errors.clear();
                 state.error_fields.clear();
                 state.error_layouts.clear();
                 state.error_groups.clear();
             }
             clear_schema_problems(app, ui, table);
-            if let Some(backup) = &applied.backup_path {
+            let notice = app.apply_project_effects(
+                ui,
+                &[ProjectEffect::SchemaChanged {
+                    table: effect_table,
+                    fields: touched,
+                }],
+            );
+            if let Some(notice) = notice {
+                app.log_output(ui, notice.clone());
+                status::set_message(ui, app.status, notice);
+            } else if let Some(backup) = &applied.backup_path {
                 let message = format!(
                     "Removed values backed up to .eostudio/backup/{backup} (kept until the next commit)"
                 );
@@ -1337,10 +1470,6 @@ fn run_command(
             } else {
                 status::set_message(ui, app.status, format!("Schema edit applied: {label}"));
             }
-            refresh_schema_doc(app, ui, doc_key);
-            after_schema_change(app, ui, table);
-            app.refresh_commands(ui);
-            app.sync_caption(ui);
             true
         }
         Err(error) => {
@@ -1468,92 +1597,6 @@ fn record_error_marker(state: &mut SchemaDoc, error: &SchemaError) {
     }
 }
 
-fn after_schema_change(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
-    let mut affected = vec![table.to_owned()];
-    if let Some(schema) = app
-        .open
-        .as_ref()
-        .and_then(|open| open.project.schema(table))
-    {
-        if let Some(attachment) = &schema.attach_to {
-            affected.push(attachment.table.clone());
-        }
-        let attached: Vec<String> = app
-            .open
-            .as_ref()
-            .map(|open| {
-                open.project
-                    .schemas
-                    .values()
-                    .filter(|candidate| {
-                        candidate
-                            .attach_to
-                            .as_ref()
-                            .is_some_and(|attachment| attachment.table == table)
-                    })
-                    .map(|candidate| candidate.table.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        affected.extend(attached);
-    }
-    rebuild_record_editors(app, ui, &affected);
-    app.schedule_validation(ui, None, true);
-}
-
-fn rebuild_record_editors(app: &mut App, ui: &mut Ui<Msg>, tables: &[String]) {
-    let targets: Vec<(usize, DocKey, eostudio_core::edit::RecordRef)> = app
-        .documents
-        .iter()
-        .enumerate()
-        .filter_map(|(index, document)| match &document.key {
-            DocKey::Record { table, key } if tables.iter().any(|name| name == table) => Some((
-                index,
-                document.key.clone(),
-                eostudio_core::edit::RecordRef::new(table.clone(), key.clone()),
-            )),
-            _ => None,
-        })
-        .collect();
-    if targets.is_empty() {
-        return;
-    }
-    for (index, key, target) in targets {
-        let Some((project, refs)) = app
-            .open
-            .as_ref()
-            .map(|open| (open.project.clone(), open.refs.clone()))
-        else {
-            return;
-        };
-        let title = document_title(Some(project.as_ref()), &key);
-        let id = key.panel_id();
-        let old_panel = app.documents[index].panel;
-        ui.remove_panel(old_panel);
-        let root = Panel::new().bevel_outer(bevel::Bevel::None);
-        let (panel, root) =
-            ui.dock_document(app.dock, bevel::DockPanel::new(title.as_str()).id(id), root);
-        let editor = record_editor::build_record_editor(
-            ui,
-            root,
-            &key,
-            &target,
-            &project,
-            &refs,
-            app.ref_ui.service(),
-            app.bitmaps.as_ref(),
-        );
-        let document = &mut app.documents[index];
-        document.panel = panel;
-        document.editor = Some(editor);
-        document.undo = eostudio_core::edit::UndoStack::new();
-        document.save_point = document.undo.save_point();
-        document.save_cursor = 0;
-        document.dirty = false;
-        ui.set_panel_dirty(panel, false);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Fields tab edits
 // ---------------------------------------------------------------------------
@@ -1584,6 +1627,34 @@ fn field_detail_edit(
                 SchemaCommand::set_applies(&open.project, &table, path.clone(), condition)
             })
         }
+        SchemaDetailKey::Default => {
+            let Some(field) = open
+                .project
+                .schema(&table)
+                .and_then(|schema| locate_field(&schema.fields, path.segments()))
+                .cloned()
+            else {
+                return;
+            };
+            parse_default(&field, text).map(|default| {
+                SchemaCommand::set_default(&open.project, &table, path.clone(), default)
+            })
+        }
+        SchemaDetailKey::Order => match parse_optional_i64(text) {
+            Ok(order) => {
+                let patch = eostudio_core::schema_edit::HintPatch {
+                    order: Some(order),
+                    ..Default::default()
+                };
+                Ok(SchemaCommand::set_hints(
+                    &open.project,
+                    &table,
+                    path.clone(),
+                    patch,
+                ))
+            }
+            Err(error) => Err(error),
+        },
         _ => {
             let mut patch = eostudio_core::schema_edit::HintPatch::default();
             let value = if text.trim().is_empty() {
@@ -1596,7 +1667,11 @@ fn field_detail_edit(
                 SchemaDetailKey::Unit => patch.unit = Some(value),
                 SchemaDetailKey::ShortLabel => patch.short_label = Some(value),
                 SchemaDetailKey::Columns => patch.columns = Some(split_list(text)),
-                SchemaDetailKey::Applies => unreachable!(),
+                SchemaDetailKey::Tab => patch.tab = Some(value),
+                SchemaDetailKey::Labels => patch.labels = Some(split_list(text)),
+                SchemaDetailKey::Applies | SchemaDetailKey::Default | SchemaDetailKey::Order => {
+                    unreachable!()
+                }
             }
             Ok(SchemaCommand::set_hints(
                 &open.project,
@@ -1623,9 +1698,52 @@ fn field_detail_edit(
             refresh_schema_doc(app, ui, doc_key);
         }
         Err(error) => {
-            status::set_message(ui, app.status, format!("Invalid condition: {error}"));
+            let prefix = if key == SchemaDetailKey::Applies {
+                "Invalid condition"
+            } else {
+                "Invalid value"
+            };
+            status::set_message(ui, app.status, format!("{prefix}: {error}"));
             refresh_schema_doc(app, ui, doc_key);
         }
+    }
+}
+
+fn description_edit(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, text: &str) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(open) = app.open.as_ref() else {
+        return;
+    };
+    let current = open
+        .project
+        .schema(&table)
+        .and_then(|schema| schema.description.clone());
+    let description = if text.trim().is_empty() {
+        None
+    } else {
+        Some(text.trim().to_owned())
+    };
+    if current == description {
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_description(project, table, description.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit schema description",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
     }
 }
 
@@ -1735,13 +1853,7 @@ fn field_cell_edit(
         }
         FIELD_COL_DEFAULT => match parse_default(&field, text) {
             Ok(default) => with_project_command(app, &table, |project, table| {
-                SchemaCommand::change_type(
-                    project,
-                    table,
-                    path.clone(),
-                    field.ty.clone(),
-                    default.clone(),
-                )
+                SchemaCommand::set_default(project, table, path.clone(), default.clone())
             }),
             Err(error) => {
                 status::set_message(ui, app.status, format!("Invalid default: {error}"));
@@ -1749,6 +1861,12 @@ fn field_cell_edit(
                 return;
             }
         },
+        FIELD_COL_RESERVED => {
+            let reserved = parse_check(text);
+            with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_field_reserved(project, table, path.clone(), reserved)
+            })
+        }
         FIELD_COL_LABEL | FIELD_COL_GROUP | FIELD_COL_WIDGET => {
             let value = if text.trim().is_empty() {
                 None
@@ -1809,6 +1927,7 @@ fn field_cell_edit(
         FIELD_COL_REF => "edit field reference",
         FIELD_COL_TOOLTIP => "edit field tooltip",
         FIELD_COL_WIDGET => "edit field widget",
+        FIELD_COL_RESERVED => "edit field reserved",
         _ => "edit field",
     };
     match command {
@@ -1870,7 +1989,24 @@ fn add_field(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, name: Option<Str
         };
         state.selected_field.as_ref().and_then(|path| {
             let meta = state.field_rows.iter().find(|meta| &meta.path == path)?;
-            Some((meta.parent.clone(), meta.index + 1))
+            let owns_children =
+                locate_field(&schema.fields, path.segments()).is_some_and(|field| {
+                    match &field.ty {
+                        FieldType::Struct(_) => true,
+                        FieldType::List { item, .. } => {
+                            matches!(item.as_ref(), FieldType::Struct(_))
+                        }
+                        _ => false,
+                    }
+                });
+            if owns_children {
+                let len = locate_field_list(&schema.fields, path.segments())
+                    .map(Vec::len)
+                    .unwrap_or(0);
+                Some((path.segments().to_vec(), len))
+            } else {
+                Some((meta.parent.clone(), meta.index + 1))
+            }
         })
     };
     let (parent, position) = match selected_parent {
@@ -3111,6 +3247,222 @@ fn remove_enum_attr(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
 // Layouts edits
 // ---------------------------------------------------------------------------
 
+fn parse_header_role(text: &str) -> Result<HeaderRole, String> {
+    match text.trim() {
+        "checksum" => Ok(HeaderRole::Checksum),
+        "record_count" => Ok(HeaderRole::RecordCount),
+        "version" => Ok(HeaderRole::Version),
+        other => Err(format!(
+            "Header role must be checksum, record_count or version (got `{other}`)"
+        )),
+    }
+}
+
+fn layout_header_magic_edit(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey, text: &str) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some((format, current)) = ({
+        let format = schema_doc_mut(app, doc_key)
+            .and_then(|state| state.selected_layout_name().map(str::to_owned));
+        format.and_then(|format| {
+            let current = app
+                .open
+                .as_ref()?
+                .project
+                .schema(&table)?
+                .layout(&format)?
+                .header
+                .magic
+                .clone();
+            Some((format, current))
+        })
+    }) else {
+        return;
+    };
+    let magic = if text.trim().is_empty() {
+        None
+    } else {
+        Some(text.trim().to_owned())
+    };
+    if magic == current {
+        return;
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::set_layout_header_magic(project, table, &format, magic.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit layout header magic",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_header_add(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(format) = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.selected_layout_name().map(str::to_owned))
+    else {
+        return;
+    };
+    let Some(len) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .and_then(|schema| schema.layout(&format))
+        .map(|layout| layout.header.items.len())
+    else {
+        return;
+    };
+    let index = schema_doc_mut(app, doc_key)
+        .and_then(|state| ui[state.layout_header_grid].caret())
+        .map(|(row, _)| (row + 1).min(len))
+        .unwrap_or(len);
+    let item = HeaderItem {
+        name: None,
+        role: HeaderRole::Checksum,
+        encoding: ScalarEncoding::Char,
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::insert_layout_header_item(project, table, &format, index, item.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "add layout header item",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_header_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(format) = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.selected_layout_name().map(str::to_owned))
+    else {
+        return;
+    };
+    let Some(index) = schema_doc_mut(app, doc_key)
+        .and_then(|state| ui[state.layout_header_grid].caret())
+        .map(|(row, _)| row)
+    else {
+        status::set_message(ui, app.status, "Select a header item to remove");
+        return;
+    };
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::remove_layout_header_item(project, table, &format, index)
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "remove layout header item",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
+fn layout_header_cell_edit(
+    app: &mut App,
+    ui: &mut Ui<Msg>,
+    doc_key: &DocKey,
+    row: usize,
+    col: usize,
+    text: &str,
+) {
+    let Some(table) = schema_table(doc_key) else {
+        return;
+    };
+    let Some(format) = schema_doc_mut(app, doc_key)
+        .and_then(|state| state.selected_layout_name().map(str::to_owned))
+    else {
+        return;
+    };
+    let Some(mut item) = app
+        .open
+        .as_ref()
+        .and_then(|open| open.project.schema(&table))
+        .and_then(|schema| schema.layout(&format))
+        .and_then(|layout| layout.header.items.get(row))
+        .cloned()
+    else {
+        return;
+    };
+    match col {
+        0 => match parse_header_role(text) {
+            Ok(role) => item.role = role,
+            Err(error) => {
+                status::set_message(ui, app.status, error);
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        1 => match ScalarEncoding::parse(text.trim()) {
+            Some(encoding) => item.encoding = encoding,
+            None => {
+                status::set_message(
+                    ui,
+                    app.status,
+                    "Encoding must be char, short, three, int or byte",
+                );
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+        },
+        2 => {
+            item.name = if text.trim().is_empty() {
+                None
+            } else {
+                Some(text.trim().to_owned())
+            };
+        }
+        _ => return,
+    }
+    let command = with_project_command(app, &table, |project, table| {
+        SchemaCommand::change_layout_header_item(project, table, &format, row, item.clone())
+    });
+    match command {
+        Ok(command) => {
+            run_command(
+                app,
+                ui,
+                doc_key,
+                &table,
+                command,
+                "edit layout header item",
+                |_| {},
+            );
+        }
+        Err(error) => status::set_message(ui, app.status, error),
+    }
+}
+
 fn layout_cell_edit(
     app: &mut App,
     ui: &mut Ui<Msg>,
@@ -3130,14 +3482,14 @@ fn layout_cell_edit(
     else {
         return;
     };
-    let (format, path, current) = {
+    let Some((format, meta, current)) = ({
         let Some(state) = schema_doc_mut(app, doc_key) else {
             return;
         };
         let Some(format) = state.selected_layout_name().map(str::to_owned) else {
             return;
         };
-        let Some(meta) = state.layout_rows.get(row) else {
+        let Some(meta) = state.layout_rows.get(row).cloned() else {
             return;
         };
         let Some(item) = layout_item_at(
@@ -3149,42 +3501,121 @@ fn layout_cell_edit(
         ) else {
             return;
         };
-        (format, meta.path.clone(), item.encoding.clone())
-    };
-    if col != LAYOUT_COL_ENCODING {
-        refresh_schema_doc(app, ui, doc_key);
+        Some((format, meta, item.encoding.clone()))
+    }) else {
         return;
-    }
-    let encoding = match parse_encoding(&current, text) {
-        Ok(encoding) => encoding,
-        Err(error) => {
-            status::set_message(ui, app.status, format!("Invalid encoding: {error}"));
-            refresh_schema_doc(app, ui, doc_key);
-            return;
-        }
     };
-    let command = with_project_command(app, &table, |project, table| {
-        SchemaCommand::change_layout_encoding(
-            project,
-            table,
-            &format,
-            path.clone(),
-            encoding.clone(),
-        )
-    });
-    match command {
-        Ok(command) => {
-            run_command(
-                app,
-                ui,
-                doc_key,
-                &table,
-                command,
-                "change layout encoding",
-                |_| {},
-            );
+    match col {
+        LAYOUT_COL_FIELD => {
+            if meta.length.is_some() {
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+            let field = {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                }
+            };
+            if field == meta.field {
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            }
+            let command = with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_layout_item_field(
+                    project,
+                    table,
+                    &format,
+                    meta.path.clone(),
+                    field.clone(),
+                )
+            });
+            match command {
+                Ok(command) => {
+                    run_command(
+                        app,
+                        ui,
+                        doc_key,
+                        &table,
+                        command,
+                        "bind layout item field",
+                        |_| {},
+                    );
+                }
+                Err(error) => {
+                    status::set_message(ui, app.status, error);
+                    refresh_schema_doc(app, ui, doc_key);
+                }
+            }
         }
-        Err(error) => status::set_message(ui, app.status, error),
+        LAYOUT_COL_RESERVED => {
+            let Some(field_path) = meta.bound_field_path.clone() else {
+                status::set_message(
+                    ui,
+                    app.status,
+                    "An unbound item is already a reserved/raw item",
+                );
+                refresh_schema_doc(app, ui, doc_key);
+                return;
+            };
+            let reserved = parse_check(text);
+            let command = with_project_command(app, &table, |project, table| {
+                SchemaCommand::set_field_reserved(project, table, field_path.clone(), reserved)
+            });
+            match command {
+                Ok(command) => {
+                    run_command(
+                        app,
+                        ui,
+                        doc_key,
+                        &table,
+                        command,
+                        "edit field reserved",
+                        |_| {},
+                    );
+                }
+                Err(error) => {
+                    status::set_message(ui, app.status, error);
+                    refresh_schema_doc(app, ui, doc_key);
+                }
+            }
+        }
+        LAYOUT_COL_ENCODING => {
+            let encoding = match parse_encoding(&current, text) {
+                Ok(encoding) => encoding,
+                Err(error) => {
+                    status::set_message(ui, app.status, format!("Invalid encoding: {error}"));
+                    refresh_schema_doc(app, ui, doc_key);
+                    return;
+                }
+            };
+            let command = with_project_command(app, &table, |project, table| {
+                SchemaCommand::change_layout_encoding(
+                    project,
+                    table,
+                    &format,
+                    meta.path.clone(),
+                    encoding.clone(),
+                )
+            });
+            match command {
+                Ok(command) => {
+                    run_command(
+                        app,
+                        ui,
+                        doc_key,
+                        &table,
+                        command,
+                        "change layout encoding",
+                        |_| {},
+                    );
+                }
+                Err(error) => status::set_message(ui, app.status, error),
+            }
+        }
+        _ => refresh_schema_doc(app, ui, doc_key),
     }
 }
 
@@ -3424,7 +3855,7 @@ fn layout_remove(app: &mut App, ui: &mut Ui<Msg>, doc_key: &DocKey) {
 // Schema errors in Problems
 // ---------------------------------------------------------------------------
 
-fn clear_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
+pub(crate) fn clear_schema_problems(app: &mut App, ui: &mut Ui<Msg>, table: &str) {
     let prefix = format!("schema/{table}.toml");
     app.problem_state.all.retain(|problem| {
         !(problem.code == "schema-error"

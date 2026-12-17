@@ -19,6 +19,7 @@ use crate::project::Project;
 use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
 use crate::schema::{EO_CHAR_MAX, Field, FieldType, Schema};
+use crate::schema_edit::SchemaCommand;
 
 /// A record addressed by its table and stable key.
 ///
@@ -121,6 +122,8 @@ pub enum Command {
     },
     /// Rename a map key and rewrite every reference to it.
     RenameMapKey { old: Key, new: Key },
+    /// A schema edit (M5 C1); applies/reverts through `SchemaCommand`.
+    Schema(Box<SchemaCommand>),
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
 }
@@ -141,7 +144,8 @@ impl Command {
             | Self::CreateMap { .. }
             | Self::DuplicateMap { .. }
             | Self::DeleteMap { .. }
-            | Self::RenameMapKey { .. } => None,
+            | Self::RenameMapKey { .. }
+            | Self::Schema(_) => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
         }
     }
@@ -169,6 +173,7 @@ impl Command {
             Self::DuplicateMap { key, .. } => format!("Duplicate map {key}"),
             Self::DeleteMap { key, .. } => format!("Delete map {key}"),
             Self::RenameMapKey { old, .. } => format!("Rename key {old}"),
+            Self::Schema(command) => command.label(),
             Self::Composite(commands) => commands
                 .first()
                 .map(Self::label)
@@ -339,6 +344,7 @@ impl Command {
                 }
             }
             Self::RenameMapKey { old, new } => validate_rename_map(project, old, new),
+            Self::Schema(_) => Ok(()),
             Self::Composite(commands) => {
                 for command in commands {
                     command.validate(project)?;
@@ -428,6 +434,10 @@ impl Command {
             }
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
+            Self::Schema(command) => command
+                .apply(project, refs)
+                .map(|_| ())
+                .map_err(|error| EditError::Schema(error.to_string())),
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
@@ -536,6 +546,9 @@ impl Command {
                 lock_id,
             } => revert_delete_map(project, refs, key, map, *index, *lock_id),
             Self::RenameMapKey { old, new } => revert_rename_map_key(project, refs, old, new),
+            Self::Schema(command) => command
+                .revert(project, refs)
+                .map_err(|error| EditError::Schema(error.to_string())),
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {
@@ -1474,6 +1487,24 @@ fn replace_map_ref(map: &mut ProjectMap, site: MapSite, old: &Key, new: &Key) {
     }
 }
 
+fn rewrite_manifest_order(project: &mut Project, old: &Key, new: &Key) {
+    let mut changed = false;
+    for meta in project.manifest.files.values_mut() {
+        let Some(order) = meta.order.as_mut() else {
+            continue;
+        };
+        for key in order.iter_mut() {
+            if key == old {
+                *key = new.clone();
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        project.mark_manifest_dirty();
+    }
+}
+
 fn apply_rename_key(
     project: &mut Project,
     refs: &mut RefIndex,
@@ -1526,6 +1557,7 @@ fn apply_rename_key(
     for (attached_table, records) in &attached {
         refs.update_attached(attached_table, new, &[], records);
     }
+    rewrite_manifest_order(project, old, new);
     if project.lock.rename(table, old, new) {
         project.mark_lock_dirty();
     }
@@ -1569,6 +1601,7 @@ fn revert_rename_key(
         refs.update_attached(attached_table, old, &[], records);
     }
     rewrite_references(project, refs, table, new, old)?;
+    rewrite_manifest_order(project, new, old);
     if project.lock.rename(table, new, old) {
         project.mark_lock_dirty();
     }
@@ -1604,6 +1637,7 @@ fn apply_rename_map_key(
     refs.update_map(old, Some(&removed), None);
     project.insert_map_at(new.clone(), index, removed.clone());
     refs.update_map(new, None, Some(&removed));
+    rewrite_manifest_order(project, old, new);
     if project.lock.rename("maps", old, new) {
         project.mark_lock_dirty();
     }
@@ -1633,6 +1667,7 @@ fn revert_rename_map_key(
     project.insert_map_at(old.clone(), index, removed.clone());
     refs.update_map(old, None, Some(&removed));
     rewrite_references(project, refs, "maps", new, old)?;
+    rewrite_manifest_order(project, new, old);
     if project.lock.rename("maps", new, old) {
         project.mark_lock_dirty();
     }
@@ -1642,6 +1677,8 @@ fn revert_rename_map_key(
 /// Errors from resolving paths, validating values and applying commands.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EditError {
+    #[error("schema edit failed: {0}")]
+    Schema(String),
     #[error("invalid field path `{path}`: {reason}")]
     BadPath { path: String, reason: String },
     #[error("unknown table `{0}`")]
@@ -2675,6 +2712,55 @@ impl UndoStack {
         }
         removed
     }
+
+    /// Drops history entries targeting fields whose dotted schema path starts
+    /// with one of `prefixes` in `table`. Used when a schema edit changes the
+    /// affected fields and open record editors are rebuilt.
+    pub fn drop_schema_fields(
+        &mut self,
+        table: &str,
+        prefixes: &[Vec<String>],
+        save_point: &mut SavePoint,
+        save_cursor: &mut usize,
+    ) -> usize {
+        if prefixes.is_empty() {
+            return 0;
+        }
+        let old_cursor = self.cursor;
+        let old_save = *save_cursor;
+        let mut kept = Vec::with_capacity(self.entries.len());
+        let mut removed = 0usize;
+        let mut before_cursor = 0usize;
+        let mut before_save = 0usize;
+        for (index, entry) in self.entries.drain(..).enumerate() {
+            if command_targets_schema_field(&entry.command, table, prefixes) {
+                removed += 1;
+                if index < old_cursor {
+                    before_cursor += 1;
+                }
+                if index < old_save {
+                    before_save += 1;
+                }
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.entries = kept;
+        if removed == 0 {
+            return 0;
+        }
+        self.cursor = old_cursor
+            .saturating_sub(before_cursor)
+            .min(self.entries.len());
+        if before_save > 0 {
+            *save_cursor = old_save.saturating_sub(before_save);
+            *save_point = SavePoint {
+                cursor: usize::MAX,
+                fingerprint: 0,
+            };
+        }
+        removed
+    }
 }
 
 fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key) {
@@ -2706,6 +2792,42 @@ fn command_targets_record(command: &Command, table: &str, key: &Key) -> bool {
         Command::Composite(commands) => commands
             .iter()
             .any(|command| command_targets_record(command, table, key)),
+        _ => false,
+    }
+}
+
+fn path_segments(path: &str) -> Vec<&str> {
+    path.split('.')
+        .filter_map(|part| {
+            let name = part.split('[').next().unwrap_or(part);
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
+}
+
+fn path_has_prefix(path: &str, prefix: &[String]) -> bool {
+    let segments = path_segments(path);
+    segments.len() >= prefix.len()
+        && segments
+            .iter()
+            .zip(prefix.iter())
+            .all(|(segment, expected)| *segment == expected.as_str())
+}
+
+fn command_targets_schema_field(command: &Command, table: &str, prefixes: &[Vec<String>]) -> bool {
+    match command {
+        Command::SetValue { target, path, .. }
+        | Command::InsertListItem { target, path, .. }
+        | Command::RemoveListItem { target, path, .. }
+        | Command::MoveListItem { target, path, .. } => {
+            target.table == table
+                && prefixes
+                    .iter()
+                    .any(|prefix| path_has_prefix(path.as_str(), prefix))
+        }
+        Command::Composite(commands) => commands
+            .iter()
+            .any(|command| command_targets_schema_field(command, table, prefixes)),
         _ => false,
     }
 }
@@ -3804,5 +3926,80 @@ mod tests {
         );
         assert!(stack.is_empty());
         assert!(!stack.can_undo());
+    }
+    #[test]
+    fn rename_rewrites_manifest_order_and_schema_command_wraps() {
+        let mut project = crud_project();
+        project.manifest.files.insert(
+            "pub/dat001.eif".to_owned(),
+            crate::project::BinaryFileMeta {
+                order: Some(vec![key("gold_sword"), key("teleport_scroll")]),
+                ..Default::default()
+            },
+        );
+        project.manifest.files.insert(
+            "pub/maps.order".to_owned(),
+            crate::project::BinaryFileMeta {
+                order: Some(vec![key("home"), key("target_map")]),
+                ..Default::default()
+            },
+        );
+        project.mark_manifest_dirty();
+        let fs = crate::project::MemoryFs::new();
+        project.save(&fs, "proj").unwrap();
+        let baseline = fs.snapshot();
+        let mut refs = RefIndex::build(&project);
+
+        let rename =
+            rename_key_command(&project, "items", &key("gold_sword"), &key("dark_sword")).unwrap();
+        rename.apply(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.manifest.files["pub/dat001.eif"].order,
+            Some(vec![key("dark_sword"), key("teleport_scroll")])
+        );
+        project.save(&fs, "proj").unwrap();
+        let after_rename = fs.snapshot();
+        let manifest = String::from_utf8(after_rename["proj/eostudio.toml"].clone()).unwrap();
+        assert!(manifest.contains("\"dark_sword\""), "{manifest}");
+        assert!(!manifest.contains("\"gold_sword\""), "{manifest}");
+        rename.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.manifest.files["pub/dat001.eif"].order,
+            Some(vec![key("gold_sword"), key("teleport_scroll")])
+        );
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+
+        let map_rename =
+            rename_map_key_command(&project, &key("target_map"), &key("new_target")).unwrap();
+        map_rename.apply(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.manifest.files["pub/maps.order"].order,
+            Some(vec![key("home"), key("new_target")])
+        );
+        map_rename.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.manifest.files["pub/maps.order"].order,
+            Some(vec![key("home"), key("target_map")])
+        );
+
+        // A schema command applies and reverts through the shared Command enum.
+        let schema = SchemaCommand::set_description(
+            &project,
+            "items",
+            Some("Wrapped schema edit".to_owned()),
+        )
+        .unwrap();
+        let wrapped = Command::Schema(Box::new(schema));
+        assert_eq!(wrapped.label(), "Edit schema description");
+        wrapped.validate(&project).unwrap();
+        let before = project.schema("items").unwrap().description.clone();
+        wrapped.apply(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.schema("items").unwrap().description.as_deref(),
+            Some("Wrapped schema edit")
+        );
+        wrapped.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(project.schema("items").unwrap().description, before);
     }
 }

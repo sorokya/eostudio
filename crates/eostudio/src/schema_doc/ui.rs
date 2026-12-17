@@ -14,10 +14,10 @@ use eostudio_core::schema::{Role, Schema};
 use eostudio_core::schema_edit::encode_sample;
 
 use super::{
-    DETAIL_KEYS, DETAIL_LABELS, SampleRecordRow, SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS,
-    TAB_GROUPS, TAB_LAYOUTS, TAB_SAMPLE, flatten_fields, flatten_layout, format_attr_value,
-    format_condition, format_default, format_field_bounds, format_field_type, format_ref,
-    format_roles, locate_field,
+    DETAIL_KEYS, DETAIL_LABELS, FIELD_COL_COUNT, SampleRecordRow, SchemaDoc, TAB_CAPTIONS,
+    TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS, TAB_SAMPLE, flatten_fields, flatten_layout,
+    format_attr_value, format_condition, format_default, format_default_toml, format_field_bounds,
+    format_field_type, format_ref, format_roles, locate_field,
 };
 use crate::msg::{Msg, SchemaMsg};
 
@@ -115,21 +115,37 @@ pub(super) fn build(
             },
         ),
     );
+    let description_edit = ui.add(
+        scrolls[TAB_FIELDS],
+        Edit::new("")
+            .hint("Schema description (shown in empty record editors)")
+            .bounds(0, 0, 200, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::Description {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
+    );
     let fields_grid = ui.add(
         scrolls[TAB_FIELDS],
         Grid::new()
             .row_select(true)
             .bounds(0, 0, 600, 300)
-            .column(GridColumn::new("Name").width(100))
-            .column(GridColumn::new("Type").width(78))
-            .column(GridColumn::new("Min/Max").width(72))
-            .column(GridColumn::new("Default").width(56))
-            .column(GridColumn::new("Label").width(100))
-            .column(GridColumn::new("Group").width(78))
-            .column(GridColumn::new("Roles").width(110))
-            .column(GridColumn::new("Ref").width(78))
-            .column(GridColumn::new("Tooltip").width(46).check())
-            .column(GridColumn::new("Widget").width(60))
+            .column(GridColumn::new("Name").width(96))
+            .column(GridColumn::new("Type").width(72))
+            .column(GridColumn::new("Min/Max").width(68))
+            .column(GridColumn::new("Default").width(52))
+            .column(GridColumn::new("Label").width(92))
+            .column(GridColumn::new("Group").width(72))
+            .column(GridColumn::new("Roles").width(100))
+            .column(GridColumn::new("Ref").width(70))
+            .column(GridColumn::new("Tooltip").width(42).check())
+            .column(GridColumn::new("Widget").width(56))
+            .column(GridColumn::new("Reserved").width(56).check())
             .on_select({
                 let doc = doc_key.clone();
                 move |row, _col| {
@@ -181,8 +197,8 @@ pub(super) fn build(
             )
         })
         .collect();
-    let detail_labels: [Handle<Label>; 5] = detail_label_handles.try_into().expect("five labels");
-    let detail_edits: [Handle<Edit<Msg>>; 5] = detail_edit_handles.try_into().expect("five edits");
+    let detail_labels: [Handle<Label>; 9] = detail_label_handles.try_into().expect("nine labels");
+    let detail_edits: [Handle<Edit<Msg>>; 9] = detail_edit_handles.try_into().expect("nine edits");
     let cases_label = ui.add(
         scrolls[TAB_FIELDS],
         label("Cases", true).bounds(0, 0, 100, 14),
@@ -569,9 +585,10 @@ pub(super) fn build(
         Grid::new()
             .row_select(true)
             .bounds(0, 0, 500, 320)
-            .column(GridColumn::new("Item").width(170).read_only())
-            .column(GridColumn::new("Encoding").width(150))
-            .column(GridColumn::new("Length/Count").width(130).read_only())
+            .column(GridColumn::new("Item").width(130).read_only())
+            .column(GridColumn::new("Field").width(110))
+            .column(GridColumn::new("Encoding").width(120))
+            .column(GridColumn::new("Length/Count").width(110).read_only())
             .column(GridColumn::new("Reserved").width(68).check())
             .on_select({
                 let doc = doc_key.clone();
@@ -586,6 +603,58 @@ pub(super) fn build(
                 let doc = doc_key.clone();
                 move |row, col, text| {
                     Msg::Schema(SchemaMsg::LayoutCell {
+                        doc: doc.clone(),
+                        row,
+                        col,
+                        text,
+                    })
+                }
+            }),
+    );
+
+    let layout_header_magic_edit = ui.add(
+        scrolls[TAB_LAYOUTS],
+        Edit::new("")
+            .hint("Header magic, e.g. EIF")
+            .bounds(0, 0, 120, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::LayoutHeaderMagic {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
+    );
+    let layout_header_add_btn = ui.add(
+        scrolls[TAB_LAYOUTS],
+        Button::new("Add")
+            .bounds(0, 0, 50, 22)
+            .on_click(Msg::Schema(SchemaMsg::HeaderAdd {
+                doc: doc_key.clone(),
+            })),
+    );
+    let layout_header_remove_btn = ui.add(
+        scrolls[TAB_LAYOUTS],
+        Button::new("Remove")
+            .bounds(0, 0, 64, 22)
+            .on_click(Msg::Schema(SchemaMsg::HeaderRemove {
+                doc: doc_key.clone(),
+            })),
+    );
+    let layout_header_grid = ui.add(
+        scrolls[TAB_LAYOUTS],
+        Grid::new()
+            .row_select(true)
+            .bounds(0, 0, 400, 90)
+            .column(GridColumn::new("Role").width(110))
+            .column(GridColumn::new("Encoding").width(90))
+            .column(GridColumn::new("Name").width(180))
+            .on_edit({
+                let doc = doc_key.clone();
+                move |row, col, text| {
+                    Msg::Schema(SchemaMsg::HeaderCell {
                         doc: doc.clone(),
                         row,
                         col,
@@ -680,13 +749,13 @@ pub(super) fn build(
         width: 900,
         height: 600,
         active_tab: 0,
-        undo: super::SchemaUndo::default(),
         fields_grid,
         field_rows: Vec::new(),
         selected_field: None,
         detail_title,
         detail_labels,
         detail_edits,
+        description_edit,
         cases_label,
         cases_grid,
         cases: Vec::new(),
@@ -744,6 +813,10 @@ pub(super) fn build(
         layout_down_btn,
         layout_insert_btn,
         layout_remove_btn,
+        layout_header_magic_edit,
+        layout_header_add_btn,
+        layout_header_remove_btn,
+        layout_header_grid,
         sample_records,
         sample_images,
         sample_thumb_indices: std::collections::HashMap::new(),
@@ -919,7 +992,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         .iter()
         .map(|meta| {
             let Some(field) = locate_field(&schema.fields, meta.path.segments()) else {
-                return vec![String::new(); 10];
+                return vec![String::new(); FIELD_COL_COUNT];
             };
             let indent = if meta.depth == 0 {
                 String::new()
@@ -937,6 +1010,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
                 format_ref(field.reference.as_ref()),
                 field.hints.tooltip.to_string(),
                 field.hints.widget.clone().unwrap_or_default(),
+                field.reserved.to_string(),
             ]
         })
         .collect();
@@ -961,7 +1035,7 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
             .iter()
             .any(|field| field == first || meta.path.to_string().starts_with(field))
         {
-            for col in 0..10 {
+            for col in 0..FIELD_COL_COUNT {
                 ui[state.fields_grid].set_cell_color(
                     row,
                     col,
@@ -996,6 +1070,14 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
                 .as_ref()
                 .map(format_condition)
                 .unwrap_or_default(),
+            field.hints.tab.clone().unwrap_or_default(),
+            field
+                .hints
+                .order
+                .map(|order| order.to_string())
+                .unwrap_or_default(),
+            field.hints.labels.join(", "),
+            format_default_toml(field.default.as_ref()),
         ];
         for (index, value) in values.into_iter().enumerate() {
             let edit = state.detail_edits[index];
@@ -1019,6 +1101,12 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
     for label in state.detail_labels {
         ui[label].set_enabled(field.is_some());
     }
+    let description = schema.description.clone().unwrap_or_default();
+    if ui[state.description_edit].text() != description {
+        ui[state.description_edit].set_text(description);
+        ui[state.description_edit].select(0, 0);
+    }
+    ui[state.description_edit].set_enabled(true);
     let cases = field
         .as_ref()
         .map(|field| field.hints.cases.clone())
@@ -1261,8 +1349,37 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         state.layout_rows.clear();
         ui[state.layout_grid].set_cells(Vec::<Vec<String>>::new());
         ui[state.layout_summary].set_caption("No layouts");
+        ui[state.layout_header_magic_edit].set_text("");
+        ui[state.layout_header_grid].set_cells(Vec::<Vec<String>>::new());
+        ui[state.layout_header_add_btn].set_enabled(false);
+        ui[state.layout_header_remove_btn].set_enabled(false);
         return;
     };
+    let magic = layout.header.magic.clone().unwrap_or_default();
+    if ui[state.layout_header_magic_edit].text() != magic {
+        ui[state.layout_header_magic_edit].set_text(magic);
+        ui[state.layout_header_magic_edit].select(0, 0);
+    }
+    let header_cells: Vec<Vec<String>> = layout
+        .header
+        .items
+        .iter()
+        .map(|item| {
+            vec![
+                match item.role {
+                    eostudio_core::schema::HeaderRole::Checksum => "checksum",
+                    eostudio_core::schema::HeaderRole::RecordCount => "record_count",
+                    eostudio_core::schema::HeaderRole::Version => "version",
+                }
+                .to_owned(),
+                item.encoding.name().to_owned(),
+                item.name.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    ui[state.layout_header_grid].set_cells(header_cells);
+    ui[state.layout_header_add_btn].set_enabled(true);
+    ui[state.layout_header_remove_btn].set_enabled(!layout.header.items.is_empty());
     let mut rows = Vec::new();
     flatten_layout(&layout.items, &schema.fields, &[], 0, &mut rows);
     state.layout_rows = rows;
@@ -1284,9 +1401,16 @@ fn refresh_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
                 .field
                 .clone()
                 .or_else(|| meta.length.clone())
-                .unwrap_or_else(|| "(element)".to_owned());
+                .unwrap_or_else(|| {
+                    if meta.raw {
+                        "(reserved)".to_owned()
+                    } else {
+                        "(element)".to_owned()
+                    }
+                });
             vec![
                 format!("{indent}{name}"),
+                meta.field.clone().unwrap_or_default(),
                 meta.encoding.clone(),
                 meta.length_count.clone(),
                 meta.reserved.to_string(),
@@ -1554,6 +1678,14 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
     let full_w = (content_w - margin * 2).max(240);
     set_bounds!(ui, state.add_field_btn, margin, 4, 88, 22);
     set_bounds!(ui, state.remove_field_btn, margin + 92, 4, 78, 22);
+    set_bounds!(
+        ui,
+        state.description_edit,
+        margin + 176,
+        5,
+        (full_w - 176).max(80),
+        21,
+    );
     if wide {
         let grid_w = (content_w - margin * 3 - 300).clamp(360, 800);
         let grid_h = (h - 70).max(240);
@@ -1579,7 +1711,7 @@ fn layout_detail(ui: &mut Ui<Msg>, state: &SchemaDoc, x: i32, y: i32, w: i32, _h
     set_bounds!(ui, state.detail_title, x, y, w, 16);
     let mut cy = y + 22;
     let label_w = if w < 320 { 72 } else { 84 };
-    for index in 0..5 {
+    for index in 0..9 {
         set_bounds!(ui, state.detail_labels[index], x, cy + 3, label_w, 14);
         set_bounds!(
             ui,
@@ -1723,7 +1855,42 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     set_bounds!(ui, state.layout_down_btn, bx + 58, by, 58, 22);
     set_bounds!(ui, state.layout_insert_btn, bx + 120, by, 58, 22);
     set_bounds!(ui, state.layout_remove_btn, bx + 182, by, 66, 22);
-    set_bounds!(ui, state.layout_grid, margin, 62, full_w, (h - 90).max(200),);
+    let header_h = 112;
+    let grid_h = (h - 90 - header_h).max(160);
+    set_bounds!(ui, state.layout_grid, margin, 62, full_w, grid_h);
+    let header_y = 62 + grid_h + 6;
+    set_bounds!(
+        ui,
+        state.layout_header_magic_edit,
+        margin,
+        header_y,
+        110,
+        21,
+    );
+    set_bounds!(
+        ui,
+        state.layout_header_add_btn,
+        margin + 114,
+        header_y,
+        50,
+        22,
+    );
+    set_bounds!(
+        ui,
+        state.layout_header_remove_btn,
+        margin + 168,
+        header_y,
+        64,
+        22,
+    );
+    set_bounds!(
+        ui,
+        state.layout_header_grid,
+        margin,
+        header_y + 26,
+        full_w,
+        (h - header_y - 30).clamp(54, 90),
+    );
     if let Some(row) = state.selected_layout_item.as_ref().and_then(|selected| {
         state
             .layout_rows

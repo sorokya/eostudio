@@ -53,6 +53,10 @@ pub enum SchemaDetailKey {
     ShortLabel,
     Columns,
     Applies,
+    Tab,
+    Order,
+    Labels,
+    Default,
 }
 
 /// Events from a schema document (`schema/<table>.toml`, M5 C2).
@@ -74,6 +78,10 @@ pub enum SchemaMsg {
     FieldDetail {
         doc: DocKey,
         key: SchemaDetailKey,
+        text: String,
+    },
+    Description {
+        doc: DocKey,
         text: String,
     },
     FieldCell {
@@ -216,6 +224,22 @@ pub enum SchemaMsg {
     },
     LayoutRemove {
         doc: DocKey,
+    },
+    LayoutHeaderMagic {
+        doc: DocKey,
+        text: String,
+    },
+    HeaderAdd {
+        doc: DocKey,
+    },
+    HeaderRemove {
+        doc: DocKey,
+    },
+    HeaderCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
     },
     SelectSampleRecord {
         doc: DocKey,

@@ -18,6 +18,7 @@ use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
+use eostudio_core::schema_edit::SchemaFieldPath;
 use eostudio_core::validate::{self, Problem};
 
 use crate::art;
@@ -308,6 +309,7 @@ impl App {
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
             Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
         }
+        self.refresh_live_references(ui);
     }
 
     fn handle_menu(&mut self, ui: &mut Ui<Msg>, message: MenuMsg) {
@@ -1243,20 +1245,17 @@ impl App {
                     .position(|document| document.open && document.key.panel_id() == active)
             });
         let tree_focus = self.tree_or_filter_focused(ui);
-        if !tree_focus
-            && let Some(index) = active_index
-            && matches!(self.documents[index].key, DocKey::Schema(_))
-        {
-            crate::schema_doc::undo_redo(self, ui, index, undo);
-            return;
-        }
         let use_project = match active_index {
             None => true,
             Some(index) => {
                 tree_focus
                     || matches!(
                         self.documents[index].key,
-                        DocKey::Gfx(_) | DocKey::Map(_) | DocKey::Quest(_) | DocKey::Simulator
+                        DocKey::Gfx(_)
+                            | DocKey::Map(_)
+                            | DocKey::Quest(_)
+                            | DocKey::Simulator
+                            | DocKey::Schema(_)
                     )
             }
         };
@@ -1301,15 +1300,18 @@ impl App {
                     if tree_focus {
                         self.tree_focused.store(true, Ordering::Relaxed);
                     }
+                    let schema_label = match &command {
+                        Command::Schema(schema) => Some(schema.label()),
+                        _ => None,
+                    };
                     status::set_message(
                         ui,
                         self.status,
-                        notice.unwrap_or_else(|| {
-                            if undo {
-                                "Undid edit".to_owned()
-                            } else {
-                                "Redid edit".to_owned()
-                            }
+                        notice.unwrap_or_else(|| match schema_label {
+                            Some(label) if undo => format!("Undid schema edit: {label}"),
+                            Some(label) => format!("Redid schema edit: {label}"),
+                            None if undo => "Undid edit".to_owned(),
+                            None => "Redid edit".to_owned(),
                         }),
                     );
                 }
@@ -1449,6 +1451,29 @@ impl App {
             if let Some(editor) = document.editor.as_mut() {
                 record_editor::refresh_record_editor(ui, editor, &open.project, service);
             }
+        }
+    }
+
+    /// Rebuilds the grouped Referenced-by lists of every open record editor
+    /// whose project revision is stale (after any edit, rename, undo/redo or
+    /// schema change).
+    fn refresh_live_references(&mut self, ui: &mut Ui<Msg>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let revision = open.project.revision();
+        let project = Arc::clone(&open.project);
+        let refs = Arc::clone(&open.refs);
+        let service = self.ref_ui.service();
+        for document in &mut self.documents {
+            let Some(editor) = document.editor.as_mut() else {
+                continue;
+            };
+            if editor.references_revision == revision {
+                continue;
+            }
+            record_editor::refresh_references(ui, editor, &project, &refs, service);
+            editor.references_revision = revision;
         }
     }
 
@@ -1858,6 +1883,73 @@ impl App {
                         } else {
                             index += 1;
                         }
+                    }
+                }
+                ProjectEffect::SchemaChanged { table, fields } => {
+                    let affected = self
+                        .open
+                        .as_ref()
+                        .map(|open| schema_affected_tables(&open.project, table))
+                        .unwrap_or_else(|| vec![table.clone()]);
+                    let mut dropped_total = 0usize;
+                    for document in &mut self.documents {
+                        let Some(editor) = document.editor.as_ref() else {
+                            continue;
+                        };
+                        let target_table = editor.target.table.clone();
+                        if !affected.iter().any(|name| name == &target_table) {
+                            continue;
+                        }
+                        let prefixes: Vec<Vec<String>> = if target_table == *table {
+                            fields.iter().map(|path| path.segments().to_vec()).collect()
+                        } else {
+                            fields
+                                .iter()
+                                .map(|path| {
+                                    let mut segments = vec![table.clone()];
+                                    segments.extend(path.segments().iter().cloned());
+                                    segments
+                                })
+                                .collect()
+                        };
+                        let dropped = document.undo.drop_schema_fields(
+                            &target_table,
+                            &prefixes,
+                            &mut document.save_point,
+                            &mut document.save_cursor,
+                        );
+                        if dropped > 0 {
+                            dropped_total += dropped;
+                            document.dirty = !document.undo.is_clean_at(document.save_point);
+                            ui.set_panel_dirty(document.panel, document.dirty);
+                        }
+                    }
+                    if dropped_total > 0 {
+                        let message = format!(
+                            "Dropped {dropped_total} undo step(s) touching changed schema fields in {table}"
+                        );
+                        notice = Some(message);
+                    }
+                    crate::schema_doc::clear_schema_problems(self, ui, table);
+                    let schema_keys: Vec<DocKey> = self
+                        .documents
+                        .iter()
+                        .filter(|document| document.key == DocKey::Schema(table.clone()))
+                        .map(|document| document.key.clone())
+                        .collect();
+                    for key in schema_keys {
+                        if let Some(state) = self
+                            .documents
+                            .iter_mut()
+                            .find(|document| document.key == key)
+                            .and_then(|document| document.schema_doc.as_mut())
+                        {
+                            state.schema_errors.clear();
+                            state.error_fields.clear();
+                            state.error_layouts.clear();
+                            state.error_groups.clear();
+                        }
+                        crate::schema_doc::refresh_schema_doc(self, ui, &key);
                     }
                 }
             }
@@ -3339,7 +3431,11 @@ impl App {
                 tree_focus
                     || matches!(
                         document.key,
-                        DocKey::Gfx(_) | DocKey::Map(_) | DocKey::Quest(_) | DocKey::Simulator
+                        DocKey::Gfx(_)
+                            | DocKey::Map(_)
+                            | DocKey::Quest(_)
+                            | DocKey::Simulator
+                            | DocKey::Schema(_)
                     )
             }
         };
@@ -3347,19 +3443,6 @@ impl App {
             (
                 self.project_undo.undo_command().map(Command::label),
                 self.project_undo.redo_command().map(Command::label),
-            )
-        } else if let Some(schema) =
-            active_document.and_then(|document| document.schema_doc.as_ref())
-        {
-            (
-                schema
-                    .undo
-                    .undo_target()
-                    .map(|entry| entry.label.to_owned()),
-                schema
-                    .undo
-                    .redo_target()
-                    .map(|entry| entry.label.to_owned()),
             )
         } else if let Some(document) = active_document {
             (
@@ -3499,10 +3582,47 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProjectEffect {
-    RecordRenamed { table: String, old: Key, new: Key },
-    RecordDeleted { table: String, key: Key },
-    MapRenamed { old: Key, new: Key },
-    MapDeleted { key: Key },
+    RecordRenamed {
+        table: String,
+        old: Key,
+        new: Key,
+    },
+    RecordDeleted {
+        table: String,
+        key: Key,
+    },
+    MapRenamed {
+        old: Key,
+        new: Key,
+    },
+    MapDeleted {
+        key: Key,
+    },
+    SchemaChanged {
+        table: String,
+        fields: Vec<SchemaFieldPath>,
+    },
+}
+
+pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<String> {
+    let mut affected = vec![table.to_owned()];
+    if let Some(schema) = project.schema(table) {
+        if let Some(attachment) = &schema.attach_to {
+            affected.push(attachment.table.clone());
+        }
+        for candidate in project.schemas.values() {
+            if candidate
+                .attach_to
+                .as_ref()
+                .is_some_and(|attachment| attachment.table == table)
+            {
+                affected.push(candidate.table.clone());
+            }
+        }
+    }
+    affected.sort();
+    affected.dedup();
+    affected
 }
 
 fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
@@ -3556,6 +3676,10 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
                 new: to.clone(),
             }]
         }
+        Command::Schema(command) => vec![ProjectEffect::SchemaChanged {
+            table: command.table().to_owned(),
+            fields: command.touched_fields(),
+        }],
         Command::Composite(commands) => {
             let mut effects = Vec::new();
             if applying {
