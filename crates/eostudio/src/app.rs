@@ -27,6 +27,7 @@ use crate::editor::gfx_picker::{GfxDialog, GfxPicker};
 use crate::editor::preview;
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
 use crate::editor::ref_field::{self, RefUi};
+use crate::editor::stat_curve;
 use crate::gfx_doc;
 use crate::map_doc;
 use crate::msg::{
@@ -2705,6 +2706,18 @@ impl App {
         let Some(editor) = document.editor.as_ref() else {
             return;
         };
+        if let Some(curve) = editor.stat_curve.as_ref()
+            && stat_curve::handle_preview_message(
+                ui,
+                curve,
+                &editor.target.table,
+                &editor.target.key,
+                &open.project,
+                &message,
+            )
+        {
+            return;
+        }
         let Some(preview) = editor.preview.as_ref() else {
             return;
         };

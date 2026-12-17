@@ -1,4 +1,4 @@
-//! Read-only class derived-stat curve preview (M5 D).
+//! Read-only class derived-stat curve tab (M5 D).
 //!
 //! The class schema is found by roles (`stat_group` and `stats.*`), never by
 //! table or field names (DESIGN.md D37). For each level the curve evaluates the
@@ -13,12 +13,13 @@
 //! The four class-derived values come from the stat group's `damage`,
 //! `accuracy`, `evade` and `armor` expressions; `hp`, `tp` and `sp` come from
 //! the named formulas when the project defines them. The chart is drawn on a
-//! bevel [`Canvas`] in the classic white-plot style with axes, grid, legend
-//! and a hover readout.
+//! bevel [`Canvas`] with a left axis for the derived stats and a right axis for
+//! HP/TP/SP; the hover readout is a label below the chart so it can never
+//! overlap the axis labels.
 
 use std::cell::{Cell, RefCell};
 
-use bevel::{Canvas, Color, ComboBox, ComboStyle, Drawing, GroupBox, Handle, Point, Rect, Ui};
+use bevel::{Canvas, Color, ComboBox, ComboStyle, Drawing, Handle, Label, Point, Rect, Ui};
 use eostudio_core::combat::{Character, CharacterInput, ClassInfo, Stats};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -28,24 +29,13 @@ use eostudio_core::schema::{Role, Schema, Stat};
 use crate::documents::DocKey;
 use crate::msg::{Msg, PreviewMsg};
 
-/// Width of the curve group box inside the record header preview host.
-pub const CURVE_GROUP_WIDTH: i32 = 392;
-/// Height of the curve group box (compact enough that the field page keeps
-/// usable height at 900x700).
-pub const CURVE_GROUP_HEIGHT: i32 = 186;
-const CANVAS_X: i32 = 8;
-const CANVAS_Y: i32 = 26;
-const CANVAS_WIDTH: i32 = CURVE_GROUP_WIDTH - 2 * CANVAS_X;
-const CANVAS_HEIGHT: i32 = CURVE_GROUP_HEIGHT - CANVAS_Y - 8;
-
-const LEFT_PLOT_LEFT: i32 = 34;
-const LEFT_PLOT_RIGHT: i32 = 230;
-const RIGHT_PLOT_LEFT: i32 = 264;
-const RIGHT_PLOT_RIGHT: i32 = CANVAS_WIDTH - 8;
-const PLOT_TOP: i32 = 44;
-const PLOT_BOTTOM: i32 = CANVAS_HEIGHT - 15;
-
 const ALLOCATION_LABELS: [&str; 2] = ["Unspent", "Even (main stats)"];
+const LEFT_MARGIN: i32 = 54;
+const RIGHT_MARGIN: i32 = 64;
+const PLOT_TOP: i32 = 36;
+const PLOT_BOTTOM_MARGIN: i32 = 18;
+const INITIAL_CANVAS_WIDTH: i32 = 600;
+const INITIAL_CANVAS_HEIGHT: i32 = 260;
 
 /// Which default stat-point allocation the curve assumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,30 +93,20 @@ impl CurveSeries {
         }
         self.points.get((level - 1) as usize)
     }
-
-    fn value(&self, level: i32, series: Series) -> Option<i32> {
-        let point = self.point(level)?;
-        match series {
-            Series::Damage => Some(point.damage),
-            Series::Accuracy => Some(point.accuracy),
-            Series::Evade => Some(point.evade),
-            Series::Armor => Some(point.armor),
-            Series::Hp => point.hp,
-            Series::Tp => point.tp,
-            Series::Sp => point.sp,
-        }
-    }
 }
 
-/// The preview state for one class record.
+/// The state and widgets of the Stat curve tab.
 #[derive(Debug, Clone)]
 pub struct StatCurve {
-    pub group: Handle<GroupBox>,
-    pub canvas: Handle<Canvas<Msg>>,
     pub allocation_combo: Handle<ComboBox<Msg>>,
+    pub allocation_label: Handle<Label>,
+    pub canvas: Handle<Canvas<Msg>>,
+    pub readout_label: Handle<Label>,
     pub allocation: Cell<CurveAllocation>,
     pub hover_level: Cell<Option<i32>>,
     pub series: RefCell<CurveSeries>,
+    pub canvas_width: Cell<i32>,
+    pub canvas_height: Cell<i32>,
 }
 
 /// Whether this schema describes a class-like record: it selects a stat group
@@ -322,28 +302,30 @@ pub fn compute_curve(
     series
 }
 
-/// Builds the curve group box in the record preview host.
-pub fn build_curve(
+/// Builds the Stat curve tab content inside the page container.
+pub fn build_curve_tab(
     ui: &mut Ui<Msg>,
-    parent: Handle<bevel::ScrollBox>,
+    parent: Handle<bevel::Panel>,
     doc_key: &DocKey,
     table: &str,
     key: &Key,
     project: &Project,
 ) -> StatCurve {
-    let group = ui.add(
+    ui.add(
         parent,
-        GroupBox::new("Derived stats").bounds(8, 0, CURVE_GROUP_WIDTH, CURVE_GROUP_HEIGHT),
+        Label::new("Stat points:")
+            .show_accel_char(false)
+            .bounds(8, 8, 72, 14),
     );
     let allocation = CurveAllocation::default();
     let combo = ui.add(
-        group,
+        parent,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
             .items(ALLOCATION_LABELS)
             .selected(allocation.row())
             .hint("Stat points assumed for the curve")
-            .bounds(206, 4, 176, 21)
+            .bounds(84, 4, 190, 21)
             .on_change({
                 let doc = doc_key.clone();
                 move |row| {
@@ -354,12 +336,19 @@ pub fn build_curve(
                 }
             }),
     );
+    let allocation_label = ui.add(
+        parent,
+        Label::new("")
+            .show_accel_char(false)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(286, 8, 300, 14),
+    );
     let mouse_doc = doc_key.clone();
     let canvas = ui.add(
-        group,
+        parent,
         Canvas::new()
             .color(Color::rgb(0xffffff))
-            .bounds(CANVAS_X, CANVAS_Y, CANVAS_WIDTH, CANVAS_HEIGHT)
+            .bounds(8, 32, INITIAL_CANVAS_WIDTH, INITIAL_CANVAS_HEIGHT)
             .on_mouse(move |event| {
                 let doc = mouse_doc.clone();
                 match event.kind {
@@ -376,16 +365,53 @@ pub fn build_curve(
                 }
             }),
     );
+    let readout_label = ui.add(
+        parent,
+        Label::new("")
+            .show_accel_char(false)
+            .bounds(8, 316, INITIAL_CANVAS_WIDTH, 16),
+    );
     let curve = StatCurve {
-        group,
-        canvas,
         allocation_combo: combo,
+        allocation_label,
+        canvas,
+        readout_label,
         allocation: Cell::new(allocation),
         hover_level: Cell::new(None),
         series: RefCell::new(CurveSeries::default()),
+        canvas_width: Cell::new(INITIAL_CANVAS_WIDTH),
+        canvas_height: Cell::new(INITIAL_CANVAS_HEIGHT),
     };
     refresh_curve(ui, &curve, table, key, project);
     curve
+}
+
+/// Positions the curve tab controls and chart inside the page container.
+pub fn layout_curve_tab(
+    ui: &mut Ui<Msg>,
+    curve: &StatCurve,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    let width = width.max(260);
+    let height = height.max(140);
+    ui[curve.allocation_combo].set_bounds(x + 84, y + 4, 190, 21);
+    let alloc_x = x + 286;
+    ui[curve.allocation_label].set_bounds(alloc_x, y + 8, (width - alloc_x + x - 8).max(80), 14);
+    let canvas_y = y + 32;
+    let readout_h = 18;
+    let canvas_h = (height - 32 - readout_h - 6).max(80);
+    let canvas_w = (width - 16).max(160);
+    ui[curve.canvas].set_bounds(x + 8, canvas_y, canvas_w, canvas_h);
+    ui[curve.readout_label].set_bounds(x + 8, canvas_y + canvas_h + 3, canvas_w, readout_h);
+    let previous = (curve.canvas_width.get(), curve.canvas_height.get());
+    curve.canvas_width.set(canvas_w);
+    curve.canvas_height.set(canvas_h);
+    if previous != (canvas_w, canvas_h) {
+        redraw(ui, curve);
+    }
 }
 
 /// Recomputes the series from the project model and redraws the chart.
@@ -397,6 +423,8 @@ pub fn refresh_curve(
     project: &Project,
 ) {
     let series = compute_curve(project, table, key, curve.allocation.get());
+    let note = allocation_note(&series, curve.allocation.get());
+    ui[curve.allocation_label].set_caption(note);
     *curve.series.borrow_mut() = series;
     let hover = curve.hover_level.get();
     if let Some(level) = hover {
@@ -406,6 +434,7 @@ pub fn refresh_curve(
         }
     }
     redraw(ui, curve);
+    update_readout(ui, curve);
 }
 
 /// Changes the assumed stat-point allocation and recomputes the curve.
@@ -427,19 +456,73 @@ pub fn set_allocation(
 
 /// Updates the hovered level from a canvas-local x position and redraws.
 pub fn set_hover_x(ui: &mut Ui<Msg>, curve: &StatCurve, x: Option<i32>) {
+    let width = curve.canvas_width.get();
+    let plot_left = LEFT_MARGIN;
+    let plot_right = (width - RIGHT_MARGIN).max(plot_left + 20);
     let next = x.and_then(|x| {
-        if !(LEFT_PLOT_LEFT..=LEFT_PLOT_RIGHT).contains(&x) {
+        if !(plot_left..=plot_right).contains(&x) {
             return None;
         }
         let max_level = curve.series.borrow().max_level.max(1);
-        let fraction =
-            f64::from(x - LEFT_PLOT_LEFT) / f64::from((LEFT_PLOT_RIGHT - LEFT_PLOT_LEFT).max(1));
+        let fraction = f64::from(x - plot_left) / f64::from((plot_right - plot_left).max(1));
         let level = 1 + (fraction * f64::from(max_level - 1)).round() as i32;
         Some(level.clamp(1, max_level))
     });
     if curve.hover_level.get() != next {
         curve.hover_level.set(next);
         redraw(ui, curve);
+        update_readout(ui, curve);
+    }
+}
+
+/// Handles the curve's preview messages; returns whether it consumed one.
+pub fn handle_preview_message(
+    ui: &mut Ui<Msg>,
+    curve: &StatCurve,
+    table: &str,
+    key: &Key,
+    project: &Project,
+    message: &PreviewMsg,
+) -> bool {
+    match message {
+        PreviewMsg::CurveAllocation { row, .. } => {
+            set_allocation(ui, curve, table, key, project, *row);
+            true
+        }
+        PreviewMsg::CurveHover { x, .. } => {
+            set_hover_x(ui, curve, *x);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn update_readout(ui: &mut Ui<Msg>, curve: &StatCurve) {
+    let series = curve.series.borrow();
+    let caption = if let Some(error) = &series.error {
+        error.clone()
+    } else if let Some(level) = curve.hover_level.get()
+        && let Some(point) = series.point(level)
+    {
+        let mut out = format!(
+            "Lv {level}: Dmg {}  Acc {}  Eva {}  Arm {}",
+            point.damage, point.accuracy, point.evade, point.armor
+        );
+        if let Some(hp) = point.hp {
+            out.push_str(&format!("  |  HP {hp}"));
+        }
+        if let Some(tp) = point.tp {
+            out.push_str(&format!("  TP {tp}"));
+        }
+        if let Some(sp) = point.sp {
+            out.push_str(&format!("  SP {sp}"));
+        }
+        out
+    } else {
+        "Hover the chart for a level readout.".to_owned()
+    };
+    if ui[curve.readout_label].caption() != caption {
+        ui[curve.readout_label].set_caption(caption);
     }
 }
 
@@ -479,6 +562,22 @@ impl Series {
             Self::Hp => Color::rgb(0xc03030),
             Self::Tp => Color::rgb(0x168a8a),
             Self::Sp => Color::rgb(0x555555),
+        }
+    }
+
+    fn is_resource(self) -> bool {
+        Self::RESOURCES.contains(&self)
+    }
+
+    fn value(self, point: &CurvePoint) -> Option<i32> {
+        match self {
+            Self::Damage => Some(point.damage),
+            Self::Accuracy => Some(point.accuracy),
+            Self::Evade => Some(point.evade),
+            Self::Armor => Some(point.armor),
+            Self::Hp => point.hp,
+            Self::Tp => point.tp,
+            Self::Sp => point.sp,
         }
     }
 }
@@ -558,232 +657,231 @@ fn plot_y(value: i32, max: i32, top: i32, bottom: i32) -> i32 {
     bottom - (fraction * f64::from(bottom - top)).round() as i32
 }
 
-fn draw_axes(d: &mut Drawing, left: i32, right: i32, max: i32, max_level: i32) {
-    let axis = Color::rgb(0x777777);
-    let grid = Color::rgb(0xdddddd);
-    let label_color = Color::rgb(0x444444);
-    d.line(
-        Point::new(left, PLOT_TOP),
-        Point::new(left, PLOT_BOTTOM),
-        axis,
-    );
-    d.line(
-        Point::new(left, PLOT_BOTTOM),
-        Point::new(right, PLOT_BOTTOM),
-        axis,
-    );
-    for step in 0..=4 {
-        let fraction = step as f64 / 4.0;
-        let y = PLOT_BOTTOM - (fraction * f64::from(PLOT_BOTTOM - PLOT_TOP)).round() as i32;
-        if step > 0 {
-            d.line(Point::new(left, y), Point::new(right, y), grid);
-        }
-        let value = f64::from(max) * fraction;
-        let text = if max < 10 {
-            format!("{value:.1}")
-        } else {
-            format!("{value:.0}")
-        };
-        d.text(Point::new(left - 32, y - 6), text, label_color);
-    }
-    for &level in &[1, max_level.max(1)] {
-        let x = plot_x(level, max_level.max(1), left, right);
-        let label = level.to_string();
-        let tx = if level == 1 { x - 2 } else { x - 18 };
-        d.text(Point::new(tx, PLOT_BOTTOM + 3), label, label_color);
-    }
-}
-
-fn parseable_max(series: &CurveSeries, series_list: &[Series]) -> i32 {
-    let max = series_list
+fn parseable_max(series: &CurveSeries, kinds: &[Series]) -> i32 {
+    let max = kinds
         .iter()
         .flat_map(|kind| {
-            series.points.iter().filter_map(move |point| match kind {
-                Series::Damage => Some(point.damage),
-                Series::Accuracy => Some(point.accuracy),
-                Series::Evade => Some(point.evade),
-                Series::Armor => Some(point.armor),
-                Series::Hp => point.hp,
-                Series::Tp => point.tp,
-                Series::Sp => point.sp,
-            })
+            series
+                .points
+                .iter()
+                .filter_map(move |point| kind.value(point))
         })
         .max()
         .unwrap_or(1);
     nice_max(max)
 }
 
+fn format_axis_value(value: f64, max: i32) -> String {
+    if max < 10 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_axes(
+    d: &mut Drawing,
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+    left_max: i32,
+    right_max: i32,
+    show_right: bool,
+    max_level: i32,
+) {
+    let axis = Color::rgb(0x777777);
+    let grid = Color::rgb(0xdddddd);
+    let label_color = Color::rgb(0x444444);
+    d.line(Point::new(left, top), Point::new(left, bottom), axis);
+    d.line(Point::new(right, top), Point::new(right, bottom), axis);
+    d.line(Point::new(left, bottom), Point::new(right, bottom), axis);
+    for step in 0..=4 {
+        let fraction = step as f64 / 4.0;
+        let y = bottom - (fraction * f64::from(bottom - top)).round() as i32;
+        if step > 0 {
+            d.line(Point::new(left, y), Point::new(right, y), grid);
+        }
+        let left_text = format_axis_value(f64::from(left_max) * fraction, left_max);
+        let lx = (left - 8 - left_text.len() as i32 * 7).max(2);
+        d.text(Point::new(lx, y - 6), left_text, label_color);
+        if show_right {
+            let right_text = format_axis_value(f64::from(right_max) * fraction, right_max);
+            d.text(Point::new(right + 6, y - 6), right_text, label_color);
+        }
+    }
+    let mut ticks = vec![1];
+    for candidate in [100, 200] {
+        if candidate < max_level {
+            ticks.push(candidate);
+        }
+    }
+    if max_level > 1 {
+        ticks.push(max_level);
+    }
+    for &level in &ticks {
+        let x = plot_x(level, max_level, left, right);
+        if level != 1 && level != max_level {
+            d.line(Point::new(x, top), Point::new(x, bottom), grid);
+        }
+        let label = level.to_string();
+        let width = label.len() as i32 * 7;
+        let tx = if level == max_level {
+            x - width - 1
+        } else if level == 1 {
+            x + 1
+        } else {
+            x - width / 2
+        };
+        d.text(Point::new(tx, bottom + 4), label, label_color);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_plot(
     d: &mut Drawing,
     series: &CurveSeries,
     kinds: &[Series],
     left: i32,
     right: i32,
-    max: i32,
+    top: i32,
+    bottom: i32,
+    left_max: i32,
+    right_max: i32,
     hover: Option<i32>,
 ) {
     for &kind in kinds {
+        let max = if kind.is_resource() {
+            right_max
+        } else {
+            left_max
+        };
         let mut previous: Option<(i32, i32)> = None;
         for point in &series.points {
-            let value = match kind {
-                Series::Damage => Some(point.damage),
-                Series::Accuracy => Some(point.accuracy),
-                Series::Evade => Some(point.evade),
-                Series::Armor => Some(point.armor),
-                Series::Hp => point.hp,
-                Series::Tp => point.tp,
-                Series::Sp => point.sp,
-            };
-            let Some(value) = value else {
+            let Some(value) = kind.value(point) else {
                 previous = None;
                 continue;
             };
             let x = plot_x(point.level, series.max_level, left, right);
-            let y = plot_y(value, max, PLOT_TOP, PLOT_BOTTOM);
+            let y = plot_y(value, max, top, bottom);
             if let Some((px, py)) = previous {
                 d.line(Point::new(px, py), Point::new(x, y), kind.color());
             }
             previous = Some((x, y));
         }
     }
-    // Hover crosshair and point markers.
     if let Some(level) = hover {
         let x = plot_x(level, series.max_level, left, right);
         d.line(
-            Point::new(x, PLOT_TOP),
-            Point::new(x, PLOT_BOTTOM),
+            Point::new(x, top),
+            Point::new(x, bottom),
             Color::rgb(0x888888),
         );
         for &kind in kinds {
-            let Some(value) = series.value(level, kind) else {
+            let Some(value) = series.point(level).and_then(|point| kind.value(point)) else {
                 continue;
             };
-            let y = plot_y(value, max, PLOT_TOP, PLOT_BOTTOM);
+            let max = if kind.is_resource() {
+                right_max
+            } else {
+                left_max
+            };
+            let y = plot_y(value, max, top, bottom);
             d.fill_rect(Rect::new(x - 1, y - 1, 3, 3), kind.color());
         }
     }
 }
 
-fn draw_canvas(
-    d: &mut Drawing,
-    series: &CurveSeries,
-    allocation: CurveAllocation,
-    hover: Option<i32>,
-) {
-    d.fill_rect(
-        Rect::new(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT),
-        Color::rgb(0xffffff),
-    );
+fn draw_canvas(d: &mut Drawing, series: &CurveSeries, width: i32, height: i32, hover: Option<i32>) {
+    let width = width.max(120);
+    let height = height.max(80);
+    d.fill_rect(Rect::new(0, 0, width, height), Color::rgb(0xffffff));
     let kinds = visible_series(series);
-    // Legend.
-    let mut legend_x = 4;
+    let mut legend_x = 8;
     for &kind in &kinds {
-        d.fill_rect(Rect::new(legend_x, 5, 8, 6), kind.color());
+        d.fill_rect(Rect::new(legend_x, 7, 8, 6), kind.color());
         d.text(
-            Point::new(legend_x + 10, 2),
+            Point::new(legend_x + 10, 4),
             kind.label(),
             Color::rgb(0x333333),
         );
-        legend_x += 18 + kind.label().len() as i32 * 5 + 4;
+        legend_x += 18 + kind.label().len() as i32 * 7 + 6;
     }
-    // Readout.
-    let text_color = Color::rgb(0x222222);
-    let muted = Color::rgb(0x555555);
     if let Some(error) = &series.error {
         d.text(
-            Point::new(8, PLOT_TOP + 20),
+            Point::new(8, height / 2 - 6),
             error.clone(),
             Color::rgb(0xcc0000),
         );
-        d.text(
-            Point::new(8, PLOT_TOP + 36),
-            allocation_note(series, allocation),
-            muted,
-        );
         return;
     }
-    if let Some(level) = hover
-        && let Some(point) = series.point(level)
-    {
-        d.text(
-            Point::new(4, 16),
-            format!(
-                "Lv {level}: Dmg {}  Acc {}  Eva {}  Arm {}",
-                point.damage, point.accuracy, point.evade, point.armor
-            ),
-            text_color,
-        );
-        let mut second = String::new();
-        if let Some(hp) = point.hp {
-            second.push_str(&format!("HP {hp}  "));
-        }
-        if let Some(tp) = point.tp {
-            second.push_str(&format!("TP {tp}  "));
-        }
-        if let Some(sp) = point.sp {
-            second.push_str(&format!("SP {sp}  "));
-        }
-        if !second.is_empty() {
-            second.push_str("\u{2013}  ");
-        }
-        second.push_str(&allocation_note(series, allocation));
-        d.text(Point::new(4, 28), second, muted);
-    } else {
-        d.text(
-            Point::new(4, 16),
-            "Hover the chart for a level readout",
-            muted,
-        );
-        d.text(
-            Point::new(4, 28),
-            allocation_note(series, allocation),
-            muted,
-        );
-    }
-
+    let left = LEFT_MARGIN;
+    let right = (width - RIGHT_MARGIN).max(left + 20);
+    let top = PLOT_TOP;
+    let bottom = (height - PLOT_BOTTOM_MARGIN).max(top + 20);
     let derived_kinds: Vec<Series> = kinds
         .iter()
         .copied()
-        .filter(|kind| Series::DERIVED.contains(kind))
+        .filter(|kind| !kind.is_resource())
         .collect();
     let resource_kinds: Vec<Series> = kinds
         .iter()
         .copied()
-        .filter(|kind| Series::RESOURCES.contains(kind))
+        .filter(|kind| kind.is_resource())
         .collect();
-    let derived_max = parseable_max(series, &derived_kinds);
+    let left_max = parseable_max(series, &derived_kinds);
+    let right_max = if resource_kinds.is_empty() {
+        1
+    } else {
+        parseable_max(series, &resource_kinds)
+    };
+    let show_right = !resource_kinds.is_empty();
+    // Axis captions above the plot, separate from the legend.
+    d.text(
+        Point::new(left, PLOT_TOP - 13),
+        "Derived",
+        Color::rgb(0x666666),
+    );
+    if show_right {
+        let caption = "HP / TP / SP";
+        let x = (right - caption.len() as i32 * 7).max(left + 40);
+        d.text(Point::new(x, PLOT_TOP - 13), caption, Color::rgb(0x666666));
+    }
     draw_axes(
         d,
-        LEFT_PLOT_LEFT,
-        LEFT_PLOT_RIGHT,
-        derived_max,
+        left,
+        right,
+        top,
+        bottom,
+        left_max,
+        right_max,
+        show_right,
         series.max_level,
     );
     draw_plot(
         d,
         series,
         &derived_kinds,
-        LEFT_PLOT_LEFT,
-        LEFT_PLOT_RIGHT,
-        derived_max,
+        left,
+        right,
+        top,
+        bottom,
+        left_max,
+        right_max,
         hover,
     );
     if !resource_kinds.is_empty() {
-        let resource_max = parseable_max(series, &resource_kinds);
-        draw_axes(
-            d,
-            RIGHT_PLOT_LEFT,
-            RIGHT_PLOT_RIGHT,
-            resource_max,
-            series.max_level,
-        );
         draw_plot(
             d,
             series,
             &resource_kinds,
-            RIGHT_PLOT_LEFT,
-            RIGHT_PLOT_RIGHT,
-            resource_max,
+            left,
+            right,
+            top,
+            bottom,
+            left_max,
+            right_max,
             hover,
         );
     }
@@ -791,8 +889,9 @@ fn draw_canvas(
 
 fn redraw(ui: &mut Ui<Msg>, curve: &StatCurve) {
     let series = curve.series.borrow().clone();
-    let allocation = curve.allocation.get();
     let hover = curve.hover_level.get();
+    let width = curve.canvas_width.get();
+    let height = curve.canvas_height.get();
     let canvas = curve.canvas;
-    ui[canvas].draw(move |d| draw_canvas(d, &series, allocation, hover));
+    ui[canvas].draw(move |d| draw_canvas(d, &series, width, height, hover));
 }

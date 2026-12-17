@@ -1,7 +1,6 @@
 use super::harness::*;
 
-use crate::editor::associations::association_groups;
-use crate::editor::preview::RecordPreview;
+use crate::editor::associations::reference_groups;
 use crate::editor::stat_curve::CurveAllocation;
 use eostudio_core::combat::{Character, CharacterInput, ClassInfo, Stats};
 use eostudio_core::formulas::{FormulaField, StatField};
@@ -168,17 +167,25 @@ fn choose_association_npc(
     (key, behavior, spawns)
 }
 
+fn references_groups(h: &Harness<App>, doc: &DocKey) -> (Vec<String>, Vec<String>) {
+    let editor = w2_editor(h, doc);
+    (
+        editor.references.group_captions.clone(),
+        editor.references.captions.clone(),
+    )
+}
+
 #[test]
-fn m5_d_association_groups_and_links() {
+fn m5_d_reference_groups_and_links() {
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping m5_d_association_groups_and_links: server test data is missing");
+        eprintln!("skipping m5_d_reference_groups_and_links: server test data is missing");
         return;
     };
     let Some(client_dir) = eostudio_testdata::client() else {
-        eprintln!("skipping m5_d_association_groups_and_links: client test data is missing");
+        eprintln!("skipping m5_d_reference_groups_and_links: client test data is missing");
         return;
     };
-    let temp = TempDir::new("m5-d-associations");
+    let temp = TempDir::new("m5-d-references");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
@@ -187,11 +194,7 @@ fn m5_d_association_groups_and_links() {
     let (npc_key, behavior_target, spawn_rows) = choose_association_npc(&initial, &refs);
     assert!(
         !spawn_rows.is_empty(),
-        "the chosen association NPC has map spawns: {npc_key}"
-    );
-    assert!(
-        behavior_target.is_some(),
-        "the chosen association NPC has a behaviour target: {npc_key}"
+        "the chosen reference NPC has map spawns: {npc_key}"
     );
     let (behavior_table, behavior_key) = behavior_target.clone().expect("behaviour target");
     let npc_schema = initial.schema("npcs").expect("npcs schema");
@@ -225,7 +228,7 @@ fn m5_d_association_groups_and_links() {
             .any(|caption| caption.contains("\u{00d7}2") || caption.contains("\u{00d7}3")),
         "spawn count caption: {count_rows:?}"
     );
-    let count_specs = association_groups(&initial, &refs, "npcs", &count_npc);
+    let count_specs = reference_groups(&initial, &refs, "npcs", &count_npc);
     let count_actual: Vec<String> = count_specs
         .iter()
         .find(|group| group.caption == "Spawns on")
@@ -260,105 +263,76 @@ fn m5_d_association_groups_and_links() {
     let _ = h.render();
     let _ = h.render();
 
-    // NPC associations: spawn maps with tile/count and the polymorphic
-    // behaviour target.
+    // NPC references: spawn maps with tile/count grouped, no outgoing Shop row.
     let npc_doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &npc_doc);
     let _ = h.render();
-    let (npc_groups, spawn_link, spawn_source, _behavior_link) = {
-        let editor = w2_editor(&h, &npc_doc);
-        let associations = editor
-            .associations
-            .as_ref()
-            .expect("NPC has an Associations section");
-        let groups: Vec<(String, Vec<String>)> = associations
-            .groups
-            .iter()
-            .map(|group| {
-                (
-                    group.caption.clone(),
-                    group
-                        .links
-                        .iter()
-                        .map(|link| link.caption.clone())
-                        .collect(),
-                )
-            })
-            .collect();
-        let spawns = associations
-            .groups
-            .iter()
-            .find(|group| group.caption == "Spawns on")
-            .expect("Spawns on group");
-        let spawn_link = spawns.links.first().expect("a spawn map row");
-        let behavior_group = associations
-            .groups
-            .iter()
-            .find(|group| {
-                group
-                    .links
-                    .iter()
-                    .any(|link| link.caption == behavior_target_name)
-            })
-            .expect("behaviour target group");
-        let behavior_link = behavior_group
-            .links
-            .iter()
-            .find(|link| link.caption == behavior_target_name)
-            .expect("behaviour target row");
-        (
-            groups,
-            spawn_link.link,
-            spawn_link.source.clone(),
-            behavior_link.link,
-        )
-    };
-    assert_eq!(
-        npc_groups
-            .iter()
-            .find(|(caption, _)| caption == "Spawns on")
-            .map(|(_, rows)| rows.clone()),
-        Some(spawn_rows),
-        "Spawns on captions include map, tile and count"
-    );
-    let behavior_rows = npc_groups
-        .iter()
-        .find(|(caption, _)| caption == &behavior_group_caption)
-        .map(|(_, rows)| rows.clone())
-        .expect("behaviour group caption comes from the schema presentation label");
+    let (npc_groups, npc_captions) = references_groups(&h, &npc_doc);
+    let expected_heading = format!("Spawns on ({})", spawn_rows.len());
     assert!(
-        behavior_rows.contains(&behavior_target_name),
-        "behaviour group {behavior_group_caption:?} lists {behavior_target_name}: {behavior_rows:?}"
+        npc_groups.contains(&expected_heading),
+        "NPC reference groups: {npc_groups:?}"
     );
-    let violations = w2_editor(&h, &npc_doc).layout_violations(h.ui(), 4);
+    assert!(
+        !npc_groups
+            .iter()
+            .any(|caption| caption.starts_with(&format!("{behavior_group_caption} ("))),
+        "outgoing behaviour ref is not listed: {npc_groups:?}"
+    );
+    assert!(
+        !npc_captions.contains(&behavior_target_name) || spawn_rows.contains(&behavior_target_name),
+        "outgoing behaviour target is not repeated in references"
+    );
+    assert_eq!(
+        npc_captions, spawn_rows,
+        "NPC spawn references aggregate per map and tile with counts"
+    );
+    let npc_editor = w2_editor(&h, &npc_doc);
+    assert!(
+        h.ui()[npc_editor.references.heading]
+            .caption()
+            .starts_with(&format!("Referenced by ({})", spawn_rows.len())),
+        "references heading: {}",
+        h.ui()[npc_editor.references.heading].caption()
+    );
+    let heading_labels = npc_editor.references.group_headings.clone();
+    assert!(
+        heading_labels
+            .iter()
+            .any(|heading| h.ui()[*heading].caption() == expected_heading),
+        "group heading is drawn in the list"
+    );
+    let violations = npc_editor.layout_violations(h.ui(), 4);
     assert!(
         violations.is_empty(),
-        "NPC associations layout: {violations:#?}"
+        "NPC reference layout: {violations:#?}"
     );
-    save_app_screenshot(&mut h, "m5-d-npc-associations.png");
+    save_app_screenshot(&mut h, "m5-d-npc-references.png");
 
     // Clicking a spawn row opens the map viewer centred on the spawn tile.
-    let (map_key, tile, site) = match &spawn_source {
+    let spawn_source = reference_groups(&initial, &refs, "npcs", &npc_key)
+        .into_iter()
+        .find(|group| group.caption == "Spawns on")
+        .and_then(|group| group.rows.into_iter().next())
+        .expect("first spawn row source")
+        .source;
+    let (map_key, tile) = match spawn_source {
         Source::Map {
             key,
             site: MapSite::Spawn { index },
         } => {
-            let map = h.app().open.as_ref().unwrap().project.maps[key].clone();
-            let spawn = map.npcs.get(*index).expect("spawn row");
-            (
-                key.clone(),
-                (spawn.x, spawn.y),
-                MapSite::Spawn { index: *index },
-            )
+            let map = &initial.maps[&key];
+            let spawn = map.npcs.get(index).expect("spawn row");
+            (key, (spawn.x, spawn.y))
         }
         other => panic!("spawn row source is a map spawn: {other:?}"),
     };
-    let _ = site;
+    let spawn_link = npc_editor.references.links[0];
     h.click_widget(spawn_link);
     let _ = h.render();
     let _ = h.render();
-    let map_doc = DocKey::Map(map_key.clone());
+    let map_doc = DocKey::Map(map_key);
     let opened_map = h
         .app()
         .documents
@@ -369,34 +343,25 @@ fn m5_d_association_groups_and_links() {
     assert_eq!(opened_map.center, tile, "map opens centred on the tile");
     assert_eq!(opened_map.highlight, Some(tile), "spawn tile highlighted");
 
-    // Reactivate the NPC editor and follow its behaviour target.
-    m47_v1_open_record(&mut h, "npcs", &npc_key);
-    let behavior_link = {
-        let editor = w2_editor(&h, &npc_doc);
-        editor
-            .associations
-            .as_ref()
-            .unwrap()
-            .groups
-            .iter()
-            .flat_map(|group| group.links.iter())
-            .find(|link| link.caption == behavior_target_name)
-            .expect("behaviour row")
-            .link
-    };
-    h.click_widget(behavior_link);
+    // A real item fallback group: "Used by" keeps the readable source captions.
+    let item_key = m47_v1_sorted_keys(&initial, "items")
+        .into_iter()
+        .find(|key| !refs.refs_to("items", key).is_empty())
+        .expect("a referenced item");
+    let item_ref_count = refs.count_refs_to("items", &item_key);
+    let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+    w2_scroll_top(&mut h, &item_doc);
     let _ = h.render();
-    let _ = h.render();
-    let target_doc = DocKey::Record {
-        table: behavior_table.clone(),
-        key: behavior_key.clone(),
-    };
+    let (item_groups, item_captions) = references_groups(&h, &item_doc);
+    let used_heading = format!("Used by ({item_ref_count})");
     assert!(
-        h.app()
-            .documents
-            .iter()
-            .any(|document| document.key == target_doc),
-        "clicking the behaviour row opens {target_doc:?}"
+        item_groups.contains(&used_heading),
+        "item fallback group: {item_groups:?}"
+    );
+    assert_eq!(item_captions.len(), item_ref_count);
+    assert!(
+        item_captions.iter().all(|caption| !caption.contains('#')),
+        "fallback captions have no raw list index: {item_captions:?}"
     );
 
     // Shop hosts: Hosted by lists the NPC whose behaviour id points at it.
@@ -405,53 +370,20 @@ fn m5_d_association_groups_and_links() {
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &shop_doc);
     let _ = h.render();
-    let (shop_groups, hosted_link) = {
-        let editor = w2_editor(&h, &shop_doc);
-        let associations = editor
-            .associations
-            .as_ref()
-            .expect("shop has an Associations section");
-        let groups: Vec<(String, Vec<String>)> = associations
-            .groups
-            .iter()
-            .map(|group| {
-                (
-                    group.caption.clone(),
-                    group
-                        .links
-                        .iter()
-                        .map(|link| link.caption.clone())
-                        .collect(),
-                )
-            })
-            .collect();
-        let hosted = associations
-            .groups
-            .iter()
-            .find(|group| group.caption == "Hosted by")
-            .expect("Hosted by group");
-        let link = hosted
-            .links
-            .iter()
-            .find(|link| link.caption == test_display_name(&initial, "npcs", &shop_host_key))
-            .expect("host NPC row")
-            .link;
-        (groups, link)
-    };
-    assert_eq!(
-        shop_groups
-            .iter()
-            .find(|(caption, _)| caption == "Hosted by")
-            .map(|(_, rows)| rows.clone()),
-        Some(vec![test_display_name(&initial, "npcs", &shop_host_key)]),
-        "shop Hosted by caption"
+    let (shop_groups, shop_captions) = references_groups(&h, &shop_doc);
+    let shop_host_name = test_display_name(&initial, "npcs", &shop_host_key);
+    assert!(
+        shop_groups.contains(&"Hosted by (1)".to_owned()),
+        "shop Hosted by heading: {shop_groups:?}"
     );
+    assert_eq!(shop_captions, vec![shop_host_name.clone()]);
     let shop_violations = w2_editor(&h, &shop_doc).layout_violations(h.ui(), 4);
     assert!(
         shop_violations.is_empty(),
-        "shop hosts layout: {shop_violations:#?}"
+        "shop host references layout: {shop_violations:#?}"
     );
-    save_app_screenshot(&mut h, "m5-d-shop-hosts.png");
+    save_app_screenshot(&mut h, "m5-d-shop-references.png");
+    let hosted_link = w2_editor(&h, &shop_doc).references.links[0];
     let before_docs = h.app().documents.len();
     h.click_widget(hosted_link);
     let _ = h.render();
@@ -473,38 +405,19 @@ fn m5_d_association_groups_and_links() {
     let inn_doc = m47_v1_open_record(&mut h, "inns", &inn_key);
     w2_scroll_top(&mut h, &inn_doc);
     let _ = h.render();
-    let inn_groups: Vec<(String, Vec<String>)> = {
-        let editor = w2_editor(&h, &inn_doc);
-        editor
-            .associations
-            .as_ref()
-            .expect("inn has an Associations section")
-            .groups
-            .iter()
-            .map(|group| {
-                (
-                    group.caption.clone(),
-                    group
-                        .links
-                        .iter()
-                        .map(|link| link.caption.clone())
-                        .collect(),
-                )
-            })
-            .collect()
-    };
+    let (inn_groups, inn_captions) = references_groups(&h, &inn_doc);
+    assert!(
+        inn_groups.contains(&"Hosted by (1)".to_owned()),
+        "inn Hosted by heading: {inn_groups:?}"
+    );
     assert_eq!(
-        inn_groups
-            .iter()
-            .find(|(caption, _)| caption == "Hosted by")
-            .map(|(_, rows)| rows.clone()),
-        Some(vec![test_display_name(&initial, "npcs", &inn_host_key)]),
-        "inn Hosted by caption"
+        inn_captions,
+        vec![test_display_name(&initial, "npcs", &inn_host_key)]
     );
     let inn_violations = w2_editor(&h, &inn_doc).layout_violations(h.ui(), 4);
     assert!(
         inn_violations.is_empty(),
-        "inn hosts layout: {inn_violations:#?}"
+        "inn host references layout: {inn_violations:#?}"
     );
 }
 
@@ -648,14 +561,24 @@ fn m5_d_class_curve_values_and_recompute() {
     let _ = h.render();
     let _ = h.render();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
-    w2_scroll_top(&mut h, &class_doc);
+    {
+        let editor = w2_editor(&h, &class_doc);
+        assert_eq!(
+            editor.tab_captions(),
+            vec!["General".to_owned(), "Stat curve".to_owned()],
+            "class editor tabs"
+        );
+        assert!(editor.preview.is_none(), "class preview box is removed");
+    }
+    select_doc_tab(&mut h, &class_doc, "Stat curve");
     let _ = h.render();
 
     let canvas = {
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class record has a derived-stat curve preview");
-        };
+        let curve = editor
+            .stat_curve
+            .as_ref()
+            .expect("class Stat curve tab has a curve");
         assert_eq!(curve.allocation.get(), CurveAllocation::Even);
         let series = curve.series.borrow().clone();
         assert_eq!(series.max_level, 253);
@@ -695,9 +618,7 @@ fn m5_d_class_curve_values_and_recompute() {
     let _ = h.render();
     {
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve");
-        };
+        let curve = editor.stat_curve.as_ref().expect("class curve");
         assert_eq!(curve.allocation.get(), CurveAllocation::Unspent);
         let series = curve.series.borrow().clone();
         for level in [1, 100, 253] {
@@ -723,17 +644,38 @@ fn m5_d_class_curve_values_and_recompute() {
     let _ = h.render();
 
     // Hover readout at level 100 for the screenshot.
-    let canvas_rect = h.widget_rect(canvas).expect("curve canvas visible");
-    let hover_x = 34 + (((100 - 1) as f64 / 252.0) * (230 - 34) as f64).round() as i32;
+    let (canvas_rect, plot_width) = {
+        let editor = w2_editor(&h, &class_doc);
+        let curve = editor.stat_curve.as_ref().expect("class curve");
+        (
+            h.widget_rect(canvas).expect("curve canvas visible"),
+            curve.canvas_width.get() - 54 - 64,
+        )
+    };
+    let hover_x = 54 + (((100 - 1) as f64 / 252.0) * plot_width as f64).round() as i32;
     h.pointer_move(Point::new(canvas_rect.x + hover_x, canvas_rect.y + 80));
     let _ = h.render();
-    {
+    let (curve_canvas, curve_container) = {
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve");
-        };
+        let curve = editor.stat_curve.as_ref().expect("class curve");
         assert_eq!(curve.hover_level.get(), Some(100), "hover readout level");
-    }
+        let container = editor
+            .tab_layouts
+            .iter()
+            .find(|tab| tab.caption == "Stat curve")
+            .expect("Stat curve tab")
+            .container;
+        (curve.canvas, container)
+    };
+    let canvas_rect = h.widget_rect(curve_canvas).expect("curve canvas visible");
+    let container_rect = h.widget_rect(curve_container).expect("curve page visible");
+    assert!(
+        canvas_rect.x >= container_rect.x
+            && canvas_rect.right() <= container_rect.right()
+            && canvas_rect.y >= container_rect.y
+            && canvas_rect.bottom() <= container_rect.bottom(),
+        "curve canvas {canvas_rect:?} inside tab page {container_rect:?}"
+    );
     save_app_screenshot(&mut h, "m5-d-class-curve-1600.png");
 
     // Editing the class STR stat recomputes the curve.
@@ -776,9 +718,7 @@ fn m5_d_class_curve_values_and_recompute() {
             stats: new_stats,
         };
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve");
-        };
+        let curve = editor.stat_curve.as_ref().expect("class curve");
         let series = curve.series.borrow().clone();
         let point = series.point(253).unwrap();
         let expected = expected_point(&project, &new_class, new_group, 253, CurveAllocation::Even);
@@ -830,9 +770,7 @@ fn m5_d_class_curve_values_and_recompute() {
             stats: new_stats,
         };
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve");
-        };
+        let curve = editor.stat_curve.as_ref().expect("class curve");
         let series = curve.series.borrow().clone();
         let point = series.point(100).unwrap();
         let expected = expected_point(&project, &new_class, new_group, 100, CurveAllocation::Even);
@@ -900,9 +838,7 @@ fn m5_d_class_curve_values_and_recompute() {
             stats,
         };
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve");
-        };
+        let curve = editor.stat_curve.as_ref().expect("class curve");
         let series = curve.series.borrow().clone();
         let point = series.point(253).unwrap();
         let expected = expected_point(&project, &class, group, 253, CurveAllocation::Even);
@@ -921,13 +857,11 @@ fn m5_d_class_curve_values_and_recompute() {
             Some(old_formula.as_str())
         );
         let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve");
-        };
+        let curve = editor.stat_curve.as_ref().expect("class curve");
         let series = curve.series.borrow().clone();
         let point = series.point(253).unwrap();
-        // The class stat edit is still applied to the record, so compare with
-        // the current record's class info.
+        // The class stat edits are still applied to the record, so compare
+        // with the current record's class info.
         let record = &project.tables["classes"][&class_key];
         let (group, stats, name) = class_from_roles(&project, record);
         let current = ClassInfo {
@@ -973,38 +907,48 @@ fn m5_d_class_curve_900_screenshot() {
     let _ = h.render();
     let _ = h.render();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
-    w2_scroll_top(&mut h, &class_doc);
+    select_doc_tab(&mut h, &class_doc, "Stat curve");
     let _ = h.render();
     let _ = h.render();
-    let (canvas, group) = {
-        let editor = w2_editor(&h, &class_doc);
-        let Some(RecordPreview::Class(curve)) = editor.preview.as_ref() else {
-            panic!("class curve preview at 900");
-        };
-        (curve.canvas, curve.group)
-    };
-    let violations = w2_editor(&h, &class_doc).layout_violations(h.ui(), 4);
+    let editor = w2_editor(&h, &class_doc);
+    assert!(
+        editor.preview.is_none(),
+        "class preview box stays gone at 900"
+    );
+    let violations = editor.layout_violations(h.ui(), 4);
     assert!(
         violations.is_empty(),
         "class curve 900 layout: {violations:#?}"
     );
-    let group_rect = h.widget_rect(group).expect("curve group visible");
+    let curve = editor.stat_curve.as_ref().expect("class curve at 900");
+    let canvas = curve.canvas;
+    let readout = curve.readout_label;
+    let container = editor
+        .tab_layouts
+        .iter()
+        .find(|tab| tab.caption == "Stat curve")
+        .expect("Stat curve tab")
+        .container;
+    let container_rect = h.widget_rect(container).expect("curve page visible");
     let canvas_rect = h.widget_rect(canvas).expect("curve canvas visible");
+    let readout_rect = h.widget_rect(readout).expect("curve readout visible");
     assert!(
-        canvas_rect.x >= group_rect.x
-            && canvas_rect.right() <= group_rect.right()
-            && canvas_rect.y >= group_rect.y
-            && canvas_rect.bottom() <= group_rect.bottom(),
-        "curve canvas {canvas_rect:?} inside group {group_rect:?}"
+        canvas_rect.x >= container_rect.x
+            && canvas_rect.right() <= container_rect.right()
+            && canvas_rect.y >= container_rect.y
+            && canvas_rect.bottom() <= container_rect.bottom(),
+        "curve canvas {canvas_rect:?} inside tab page {container_rect:?}"
     );
-    let scroll = w2_editor(&h, &class_doc).scroll;
-    let scroll_rect = h.widget_rect(scroll).expect("class page scroll visible");
     assert!(
-        scroll_rect.height > 40,
-        "class field page remains visible: {scroll_rect:?}"
+        readout_rect.y >= canvas_rect.bottom() && readout_rect.bottom() <= container_rect.bottom(),
+        "readout {readout_rect:?} sits below canvas {canvas_rect:?} inside {container_rect:?}"
     );
-    let hover_x = 34 + (((100 - 1) as f64 / 252.0) * (230 - 34) as f64).round() as i32;
-    h.pointer_move(Point::new(canvas_rect.x + hover_x, canvas_rect.y + 80));
+    let plot_width = curve.canvas_width.get() - 54 - 64;
+    let hover_x = 54 + (((100 - 1) as f64 / 252.0) * plot_width as f64).round() as i32;
+    h.pointer_move(Point::new(
+        canvas_rect.x + hover_x,
+        canvas_rect.y + canvas_rect.height / 2,
+    ));
     let _ = h.render();
     let _ = h.render();
     save_app_screenshot(&mut h, "m5-d-class-curve-900.png");
