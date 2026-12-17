@@ -433,6 +433,31 @@ fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
         h.ui()[height].set_value(new_height);
     }
     let entities_before: Vec<usize> = old_map.entity_layers.values().map(Vec::len).collect();
+    {
+        let panel_rect = h
+            .widget_rect(props_panel)
+            .expect("Map Properties panel visible");
+        let scroll = h
+            .widgets::<ScrollBox>()
+            .into_iter()
+            .find(|handle| {
+                h.widget_rect(*handle).is_some_and(|rect| {
+                    rect.x >= panel_rect.x
+                        && rect.right() <= panel_rect.right()
+                        && rect.y >= panel_rect.y
+                        && rect.bottom() <= panel_rect.bottom()
+                })
+            })
+            .expect("Map Properties scroll box");
+        let scroll_rect = h.widget_rect(scroll).expect("properties scroll visible");
+        let resize_rect = h
+            .widget_rect(size_handles.3)
+            .expect("resize button visible in the dock");
+        let current = h.ui()[scroll].position().y;
+        let target_y = (current + resize_rect.y - scroll_rect.y - 16).max(0);
+        h.ui()[scroll].scroll_to(Point::new(0, target_y));
+    }
+    let _ = h.render();
     h.click_widget(size_handles.3);
     let _ = h.render();
     {

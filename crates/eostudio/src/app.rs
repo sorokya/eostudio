@@ -1888,9 +1888,9 @@ impl App {
             || self.properties_dock.is_some()
         {
             let entries: [(&str, u32, i32); 3] = [
-                (crate::map_edit::palette::PALETTE_PANEL_ID, 0, 4),
+                (crate::map_edit::palette::PALETTE_PANEL_ID, 0, 6),
                 (crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID, 1, 3),
-                (crate::map_edit::properties::PROPERTIES_PANEL_ID, 2, 5),
+                (crate::map_edit::properties::PROPERTIES_PANEL_ID, 2, 3),
             ];
             for (id, group, weight) in entries {
                 layout.groups.push(DockGroupLayout {

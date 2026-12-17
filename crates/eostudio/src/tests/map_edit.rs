@@ -2064,3 +2064,348 @@ fn fb_mapdata_sign_text_form_list_and_screenshot() {
     }
     let _ = record;
 }
+
+fn palette_scroll_view(h: &Harness<App>, scroll: Handle<ScrollBox>) -> bevel::Rect {
+    let rect = h.widget_rect(scroll).expect("palette scroll box visible");
+    // ScrollBox border and the vertical scroll bar (shown when the form is
+    // taller than the pane) are not part of the client area.
+    bevel::Rect::new(rect.x + 2, rect.y + 2, rect.width - 4 - 16, rect.height - 4)
+}
+
+fn palette_label(h: &mut Harness<App>, caption: &str) -> Handle<bevel::Label> {
+    let panel = h.app().palette_dock.as_ref().expect("palette dock").panel;
+    let panel_rect = h.widget_rect(panel).expect("palette panel visible");
+    h.widgets::<bevel::Label>()
+        .into_iter()
+        .find(|label| {
+            h.ui()[*label].caption() == caption
+                && h.widget_rect(*label).is_some_and(|rect| {
+                    rect.x >= panel_rect.x && rect.right() <= panel_rect.right()
+                })
+        })
+        .unwrap_or_else(|| panic!("palette label {caption:?} is present"))
+}
+
+fn widget_visible_in(
+    h: &Harness<App>,
+    widget: Handle<impl bevel::Widget<Msg>>,
+    view: bevel::Rect,
+) -> bool {
+    h.widget_rect(widget).is_some_and(|rect| {
+        rect.x >= view.x
+            && rect.right() <= view.right()
+            && rect.y >= view.y
+            && rect.bottom() <= view.bottom()
+    })
+}
+
+fn reveal_palette_widget<W: bevel::Widget<Msg>>(
+    h: &mut Harness<App>,
+    scroll: Handle<ScrollBox>,
+    widget: Handle<W>,
+    what: &str,
+) {
+    let view = palette_scroll_view(h, scroll);
+    if widget_visible_in(h, widget, view) {
+        return;
+    }
+    let rect = h
+        .widget_rect(widget)
+        .unwrap_or_else(|| panic!("{what}: widget has a rect"));
+    let current = h.ui()[scroll].position().y;
+    let delta = if rect.y < view.y {
+        rect.y - view.y
+    } else if rect.bottom() > view.bottom() {
+        rect.bottom() - view.bottom()
+    } else {
+        0
+    };
+    h.ui()[scroll].scroll_to(Point::new(0, (current + delta).max(0)));
+    let _ = h.render();
+    let view = palette_scroll_view(h, scroll);
+    let rect = h
+        .widget_rect(widget)
+        .unwrap_or_else(|| panic!("{what}: widget has a rect after scrolling"));
+    assert!(
+        widget_visible_in(h, widget, view),
+        "{what} should be fully visible after scrolling: rect={rect:?}, view={view:?}"
+    );
+}
+
+fn reveal_palette_label(h: &mut Harness<App>, scroll: Handle<ScrollBox>, caption: &str) {
+    let label = palette_label(h, caption);
+    reveal_palette_widget(h, scroll, label, &format!("label {caption:?}"));
+}
+
+fn scroll_to_top(h: &mut Harness<App>, scroll: Handle<ScrollBox>) {
+    h.ui()[scroll].scroll_to(Point::new(0, 0));
+    let _ = h.render();
+}
+
+fn scroll_to_bottom(h: &mut Harness<App>, scroll: Handle<ScrollBox>) -> i32 {
+    h.ui()[scroll].scroll_to(Point::new(0, 100_000));
+    let _ = h.render();
+    h.ui()[scroll].position().y
+}
+
+#[test]
+fn fb_props_entity_forms_scroll_and_screenshots() {
+    let Some((_temp, _hooks, mut h, map_key, project)) = open_town_fixture("fb-props-forms") else {
+        eprintln!("skipping fb props forms test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let schema = project.map_schema().expect("maps schema").clone();
+    let warp_key = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .key
+        .clone();
+    let item_key = entity_layer_by_role(&schema, "item_spawn")
+        .expect("item spawn layer")
+        .key
+        .clone();
+    let spawn_key = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .key
+        .clone();
+
+    // ---- Warp form screenshot at the default split ----
+    send_layer(&mut h, &doc, LayerId::Entity(warp_key.clone()));
+    let destination = project
+        .map_documents
+        .iter()
+        .filter(|(key, _)| **key != map_key)
+        .map(|(key, map)| (key, map_model::map_display_name(key, map, &schema)))
+        .filter(|(_, name)| !name.trim().is_empty() && !name.starts_with("Unnamed"))
+        .min_by_key(|(_, name)| name.len())
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| map_key.clone());
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(destination),
+            x: 12,
+            y: 8,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampDoorKey {
+            layer: warp_key.clone(),
+            path: "door".to_owned(),
+            key: Some(4),
+        },
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-props-warp.png");
+
+    // ---- Chest form screenshot at the default split ----
+    send_layer(&mut h, &doc, LayerId::Entity(item_key.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: item_key.clone(),
+            path: "item".to_owned(),
+            value: RefValue::Key(Key::new("gold").expect("gold key")),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampLookup {
+            layer: item_key.clone(),
+            path: "key".to_owned(),
+            value: Some(1),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: item_key.clone(),
+            path: "time".to_owned(),
+            value: 10,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: item_key.clone(),
+            path: "amount".to_owned(),
+            value: 1,
+        },
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-props-chest.png");
+
+    // ---- NPC form screenshot at the default split ----
+    send_layer(&mut h, &doc, LayerId::Entity(spawn_key.clone()));
+    let npc_key = project
+        .map_documents
+        .get(&map_key)
+        .and_then(|map| {
+            entity_layer_records(map, &spawn_key)
+                .iter()
+                .find_map(|record| match record.get("npc") {
+                    Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+                    _ => None,
+                })
+        })
+        .or_else(|| {
+            project
+                .tables
+                .get("npcs")
+                .and_then(|table| table.keys().next().cloned())
+        })
+        .expect("an NPC for the spawn form");
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: spawn_key.clone(),
+            path: "npc".to_owned(),
+            value: RefValue::Key(npc_key),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: spawn_key.clone(),
+            path: "time".to_owned(),
+            value: 30,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampInt {
+            layer: spawn_key.clone(),
+            path: "amount".to_owned(),
+            value: 2,
+        },
+    );
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-props-npc.png");
+
+    // Shrink Palette / Properties by dragging the group splitter up; the
+    // warp and chest forms no longer fit, so every field must be reachable by
+    // scrolling.
+    let palette_rect = h
+        .widget_rect(h.app().palette_dock.as_ref().expect("palette").panel)
+        .expect("palette panel visible");
+    let from = Point::new(palette_rect.x + 10, palette_rect.bottom() + 1);
+    h.drag(from, Point::new(from.x, from.y - 170));
+    let _ = h.render();
+
+    // Warp form: all fields reachable after scrolling.
+    send_layer(&mut h, &doc, LayerId::Entity(warp_key.clone()));
+    let (scroll, ints, combos, checks, links, coord_pick) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette.scroll.expect("entity form scroll box"),
+            palette.stamp_ints.clone(),
+            palette.stamp_combos.clone(),
+            palette.stamp_checks.clone(),
+            palette.ref_links.clone(),
+            palette.stamp_coord_pick.expect("warp coord pick button"),
+        )
+    };
+    assert!(
+        scroll_to_bottom(&mut h, scroll) > 0,
+        "the warp form is taller than the shrunken pane"
+    );
+    scroll_to_top(&mut h, scroll);
+    reveal_palette_label(&mut h, scroll, "Destination Map:");
+    reveal_palette_widget(
+        &mut h,
+        scroll,
+        links["warps|to.map"],
+        "warp Destination Map",
+    );
+    reveal_palette_widget(&mut h, scroll, coord_pick, "warp Pick on map");
+    reveal_palette_label(&mut h, scroll, "Destination X:");
+    reveal_palette_widget(&mut h, scroll, ints["to.x"], "warp Destination X");
+    reveal_palette_label(&mut h, scroll, "Destination Y:");
+    reveal_palette_widget(&mut h, scroll, ints["to.y"], "warp Destination Y");
+    reveal_palette_label(&mut h, scroll, "Level required:");
+    reveal_palette_widget(
+        &mut h,
+        scroll,
+        ints["level_required"],
+        "warp Level required",
+    );
+    reveal_palette_label(&mut h, scroll, "Door:");
+    reveal_palette_widget(&mut h, scroll, checks["door"], "warp Door");
+    reveal_palette_label(&mut h, scroll, "Key:");
+    reveal_palette_widget(&mut h, scroll, combos["door"], "warp Key");
+
+    // Chest form: all fields reachable after scrolling.
+    send_layer(&mut h, &doc, LayerId::Entity(item_key.clone()));
+    let (scroll, ints, combos, links) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette.scroll.expect("entity form scroll box"),
+            palette.stamp_ints.clone(),
+            palette.stamp_combos.clone(),
+            palette.ref_links.clone(),
+        )
+    };
+    let chest_max = scroll_to_bottom(&mut h, scroll);
+    assert!(
+        chest_max > 0,
+        "the chest form is taller than the shrunken pane"
+    );
+    // Scrolled to the bottom, the last fields are visible; then reset for the
+    // full top-to-bottom reachability sweep.
+    scroll_to_top(&mut h, scroll);
+    reveal_palette_label(&mut h, scroll, "Key:");
+    reveal_palette_widget(&mut h, scroll, combos["key"], "chest Key");
+    reveal_palette_label(&mut h, scroll, "Chest slot:");
+    reveal_palette_widget(&mut h, scroll, ints["chest_slot"], "chest Chest slot");
+    reveal_palette_label(&mut h, scroll, "Item:");
+    reveal_palette_widget(&mut h, scroll, links["chests|item"], "chest Item");
+    reveal_palette_label(&mut h, scroll, "Refill time:");
+    reveal_palette_widget(&mut h, scroll, ints["time"], "chest Refill time");
+    reveal_palette_label(&mut h, scroll, "× 50 s");
+    reveal_palette_label(&mut h, scroll, "Amount:");
+    reveal_palette_widget(&mut h, scroll, ints["amount"], "chest Amount");
+
+    // Loading a new entity layer while the current form is scrolled down
+    // starts at the first field rather than keeping the stale scroll offset.
+    h.ui()[scroll].scroll_to(Point::new(0, chest_max));
+    let _ = h.render();
+    assert!(h.ui()[scroll].position().y > 0);
+    send_layer(&mut h, &doc, LayerId::Entity(warp_key.clone()));
+    let (scroll, links) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        (
+            palette.scroll.expect("entity form scroll box"),
+            palette.ref_links.clone(),
+        )
+    };
+    assert_eq!(
+        h.ui()[scroll].position().y,
+        0,
+        "activating an entity layer starts its form at the first field"
+    );
+    let view = palette_scroll_view(&h, scroll);
+    let first = h
+        .widget_rect(links["warps|to.map"])
+        .expect("first warp field visible");
+    assert!(
+        first.y >= view.y
+            && first.bottom() <= view.bottom()
+            && first.x >= view.x
+            && first.right() <= view.right(),
+        "first field is visible when the entity layer becomes active: {first:?} in {view:?}"
+    );
+}
