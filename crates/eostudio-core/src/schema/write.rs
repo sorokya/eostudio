@@ -103,6 +103,17 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
             }
             key_value(&mut out, "stack", &layer.stack.to_string());
             key_value(&mut out, "row_grouped", &layer.row_grouped.to_string());
+            if let Some(requires) = &layer.requires {
+                key_value(
+                    &mut out,
+                    "requires",
+                    &format!(
+                        "{{ grid = {}, flag = {} }}",
+                        string(&requires.grid),
+                        string(&requires.flag)
+                    ),
+                );
+            }
             for field in &layer.fields {
                 out.push('\n');
                 out.push_str("[[map.entity_layers.fields]]\n");

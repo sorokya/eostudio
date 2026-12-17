@@ -152,6 +152,7 @@ pub enum Command {
     },
     /// Rename a map key and rewrite every reference to it.
     RenameMapKey { old: Key, new: Key },
+<<<<<<< HEAD
     /// Replace or clear one graphic-layer tile cell.
     SetMapGraphicTile {
         key: Key,
@@ -210,6 +211,38 @@ pub enum Command {
         key: Key,
         old: Option<QuestMeta>,
         new: Option<QuestMeta>,
+=======
+    /// Replace one header value of a map document (`path` is relative to the
+    /// map header; nested struct fields use dotted paths such as `music.id`).
+    SetMapHeader {
+        map: Key,
+        path: FieldPath,
+        old: Value,
+        new: Value,
+    },
+    /// Replace one field value on a map entity record.
+    SetMapEntity {
+        map: Key,
+        layer: String,
+        index: usize,
+        path: FieldPath,
+        old: Value,
+        new: Value,
+    },
+    /// Insert an entity record into a map entity layer at `index`.
+    InsertMapEntity {
+        map: Key,
+        layer: String,
+        index: usize,
+        value: Value,
+    },
+    /// Remove the entity record at `index` from a map entity layer.
+    RemoveMapEntity {
+        map: Key,
+        layer: String,
+        index: usize,
+        value: Value,
+>>>>>>> m7-c
     },
     /// A schema edit (M5 C1); applies/reverts through `SchemaCommand`.
     Schema(Box<SchemaCommand>),
@@ -236,6 +269,7 @@ impl Command {
             | Self::DuplicateMap { .. }
             | Self::DeleteMap { .. }
             | Self::RenameMapKey { .. }
+<<<<<<< HEAD
             | Self::SetMapGraphicTile { .. }
             | Self::SetMapGridTile { .. }
             | Self::SetMapEntities { .. }
@@ -245,8 +279,27 @@ impl Command {
             | Self::RenameQuestKey { .. }
             | Self::SetQuestSource { .. }
             | Self::SetQuestMeta { .. }
+=======
+            | Self::SetMapHeader { .. }
+            | Self::SetMapEntity { .. }
+            | Self::InsertMapEntity { .. }
+            | Self::RemoveMapEntity { .. }
+>>>>>>> m7-c
             | Self::Schema(_) => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
+        }
+    }
+
+    /// The map document key this command changes, if any. Used by the app to
+    /// mark the `maps` target dirty for live validation.
+    pub fn map_target(&self) -> Option<&Key> {
+        match self {
+            Self::SetMapHeader { map, .. }
+            | Self::SetMapEntity { map, .. }
+            | Self::InsertMapEntity { map, .. }
+            | Self::RemoveMapEntity { map, .. } => Some(map),
+            Self::Composite(commands) => commands.iter().find_map(Self::map_target),
+            _ => None,
         }
     }
 
@@ -292,6 +345,7 @@ impl Command {
             Self::DuplicateMap { key, .. } => format!("Duplicate map {key}"),
             Self::DeleteMap { key, .. } => format!("Delete map {key}"),
             Self::RenameMapKey { old, .. } => format!("Rename key {old}"),
+<<<<<<< HEAD
             Self::SetMapGraphicTile { layer, x, y, .. } => {
                 format!("Edit map {layer} ({x},{y})")
             }
@@ -307,6 +361,22 @@ impl Command {
             Self::RenameQuestKey { old, .. } => format!("Rename quest key {old}"),
             Self::SetQuestSource { key, .. } => format!("Translate quest {key}"),
             Self::SetQuestMeta { key, .. } => format!("Edit quest metadata {key}"),
+=======
+            Self::SetMapHeader { map, path, .. } => format!("Edit map {map} {path}"),
+            Self::SetMapEntity {
+                map,
+                layer,
+                index,
+                path,
+                ..
+            } => format!("Edit map {map} {layer}[{index}] {path}"),
+            Self::InsertMapEntity {
+                map, layer, index, ..
+            } => format!("Insert {layer}[{index}] in map {map}"),
+            Self::RemoveMapEntity {
+                map, layer, index, ..
+            } => format!("Remove {layer}[{index}] from map {map}"),
+>>>>>>> m7-c
             Self::Schema(command) => command.label(),
             Self::Composite(commands) => commands
                 .first()
@@ -489,6 +559,7 @@ impl Command {
                 }
             }
             Self::RenameMapKey { old, new } => validate_rename_map(project, old, new),
+<<<<<<< HEAD
             Self::SetMapGraphicTile { key, layer, .. } => {
                 validate_map_layer(project, key, MapLayerKind::Graphic, layer)
             }
@@ -531,6 +602,49 @@ impl Command {
                         key: key.clone(),
                     })
                 }
+=======
+            Self::SetMapHeader { map, path, new, .. } => {
+                validate_map_header_value(project, map, path, new)
+            }
+            Self::SetMapEntity {
+                map,
+                layer,
+                index,
+                path,
+                new,
+                ..
+            } => validate_map_entity_value(project, map, layer, *index, path, new),
+            Self::InsertMapEntity {
+                map,
+                layer,
+                index,
+                value,
+            } => validate_insert_map_entity(project, map, layer, *index, value),
+            Self::RemoveMapEntity {
+                map, layer, index, ..
+            } => {
+                let map_doc =
+                    project
+                        .map_documents
+                        .get(map)
+                        .ok_or_else(|| EditError::MissingRecord {
+                            table: "maps".to_owned(),
+                            key: map.clone(),
+                        })?;
+                let Some(layer_def) = project.map_schema().and_then(|s| s.entity_layer(layer))
+                else {
+                    return Err(EditError::InvalidValue {
+                        path: format!("maps/{map}/{layer}"),
+                        reason: "unknown map entity layer".to_owned(),
+                    });
+                };
+                let _ = layer_def;
+                let len = map_doc.entity_layers.get(layer).map_or(0, Vec::len);
+                if *index >= len {
+                    return Err(EditError::IndexOutOfRange { index: *index, len });
+                }
+                Ok(())
+>>>>>>> m7-c
             }
             Self::Schema(_) => Ok(()),
             Self::Composite(commands) => {
@@ -631,6 +745,7 @@ impl Command {
             }
             Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
             Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
+<<<<<<< HEAD
             Self::SetMapGraphicTile {
                 key,
                 layer,
@@ -684,6 +799,64 @@ impl Command {
                 project.set_quest_meta(key.clone(), new.clone());
                 Ok(())
             }
+=======
+            Self::SetMapHeader { map, path, new, .. } => {
+                let steps = parse_steps(path)?;
+                apply_map_mutation(project, refs, map, |document, schema| {
+                    apply_mutation(&mut document.header, schema, &steps, &Mutation::Set(new))
+                })
+            }
+            Self::SetMapEntity {
+                map,
+                layer,
+                index,
+                path,
+                new,
+                ..
+            } => {
+                let steps = parse_steps(path)?;
+                apply_map_mutation(project, refs, map, |document, schema| {
+                    let fields = map_entity_fields(schema, map, layer)?;
+                    let record = map_entity_record_mut(document, layer, *index)?;
+                    apply_mutation_fields(record, &fields, &steps, &Mutation::Set(new))
+                })
+            }
+            Self::InsertMapEntity {
+                map,
+                layer,
+                index,
+                value,
+            } => apply_map_mutation(project, refs, map, |document, _schema| {
+                let record = entity_record_from_value(value)?;
+                let records = document.entity_layers.entry(layer.clone()).or_default();
+                if *index > records.len() {
+                    return Err(EditError::IndexOutOfRange {
+                        index: *index,
+                        len: records.len(),
+                    });
+                }
+                records.insert(*index, record);
+                Ok(())
+            }),
+            Self::RemoveMapEntity {
+                map, layer, index, ..
+            } => apply_map_mutation(project, refs, map, |document, _schema| {
+                let records = document.entity_layers.get_mut(layer).ok_or_else(|| {
+                    EditError::InvalidValue {
+                        path: format!("maps/{map}/{layer}"),
+                        reason: "unknown map entity layer".to_owned(),
+                    }
+                })?;
+                if *index >= records.len() {
+                    return Err(EditError::IndexOutOfRange {
+                        index: *index,
+                        len: records.len(),
+                    });
+                }
+                records.remove(*index);
+                Ok(())
+            }),
+>>>>>>> m7-c
             Self::Schema(command) => command
                 .apply(project, refs)
                 .map(|_| ())
@@ -805,6 +978,7 @@ impl Command {
                 lock_id,
             } => revert_delete_map(project, refs, key, map, *index, *lock_id),
             Self::RenameMapKey { old, new } => revert_rename_map_key(project, refs, old, new),
+<<<<<<< HEAD
             Self::SetMapGraphicTile {
                 key,
                 layer,
@@ -860,6 +1034,64 @@ impl Command {
                 project.set_quest_meta(key.clone(), old.clone());
                 Ok(())
             }
+=======
+            Self::SetMapHeader { map, path, old, .. } => {
+                let steps = parse_steps(path)?;
+                apply_map_mutation(project, refs, map, |document, schema| {
+                    apply_mutation(&mut document.header, schema, &steps, &Mutation::Set(old))
+                })
+            }
+            Self::SetMapEntity {
+                map,
+                layer,
+                index,
+                path,
+                old,
+                ..
+            } => {
+                let steps = parse_steps(path)?;
+                apply_map_mutation(project, refs, map, |document, schema| {
+                    let fields = map_entity_fields(schema, map, layer)?;
+                    let record = map_entity_record_mut(document, layer, *index)?;
+                    apply_mutation_fields(record, &fields, &steps, &Mutation::Set(old))
+                })
+            }
+            Self::InsertMapEntity {
+                map, layer, index, ..
+            } => apply_map_mutation(project, refs, map, |document, _schema| {
+                let records = document.entity_layers.get_mut(layer).ok_or_else(|| {
+                    EditError::InvalidValue {
+                        path: format!("maps/{map}/{layer}"),
+                        reason: "unknown map entity layer".to_owned(),
+                    }
+                })?;
+                if *index >= records.len() {
+                    return Err(EditError::IndexOutOfRange {
+                        index: *index,
+                        len: records.len(),
+                    });
+                }
+                records.remove(*index);
+                Ok(())
+            }),
+            Self::RemoveMapEntity {
+                map,
+                layer,
+                index,
+                value,
+            } => apply_map_mutation(project, refs, map, |document, _schema| {
+                let record = entity_record_from_value(value)?;
+                let records = document.entity_layers.entry(layer.clone()).or_default();
+                if *index > records.len() {
+                    return Err(EditError::IndexOutOfRange {
+                        index: *index,
+                        len: records.len(),
+                    });
+                }
+                records.insert(*index, record);
+                Ok(())
+            }),
+>>>>>>> m7-c
             Self::Schema(command) => command
                 .revert(project, refs)
                 .map_err(|error| EditError::Schema(error.to_string())),
@@ -1722,6 +1954,7 @@ fn validate_rename_map(project: &Project, old: &Key, new: &Key) -> Result<(), Ed
     Ok(())
 }
 
+<<<<<<< HEAD
 fn validate_create_quest(project: &Project, key: &Key) -> Result<(), EditError> {
     if project.quests.contains_key(key) {
         return Err(EditError::InvalidValue {
@@ -1764,6 +1997,210 @@ fn validate_rename_quest(project: &Project, old: &Key, new: &Key) -> Result<(), 
     Ok(())
 }
 
+=======
+fn resolve_map_header_value<'a>(
+    project: &'a Project,
+    map_key: &Key,
+    path: &FieldPath,
+) -> Result<Resolved<'a>, EditError> {
+    let schema = project
+        .map_schema()
+        .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+    let map = project
+        .map_documents
+        .get(map_key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: map_key.clone(),
+        })?;
+    let steps = parse_steps(path)?;
+    resolve_in_record(schema, &map.header, &schema.fields, &steps)
+}
+
+fn resolve_map_entity_value<'a>(
+    project: &'a Project,
+    map_key: &Key,
+    layer_key: &str,
+    index: usize,
+    path: &FieldPath,
+) -> Result<Resolved<'a>, EditError> {
+    let schema = project
+        .map_schema()
+        .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+    let map = project
+        .map_documents
+        .get(map_key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: map_key.clone(),
+        })?;
+    let layer = schema
+        .entity_layer(layer_key)
+        .ok_or_else(|| EditError::InvalidValue {
+            path: format!("maps/{map_key}/{layer_key}"),
+            reason: "unknown map entity layer".to_owned(),
+        })?;
+    let record = map
+        .entity_layers
+        .get(layer_key)
+        .and_then(|records| records.get(index))
+        .ok_or_else(|| EditError::InvalidValue {
+            path: format!("maps/{map_key}/{layer_key}[{index}]"),
+            reason: "entity record does not exist".to_owned(),
+        })?;
+    let steps = parse_steps(path)?;
+    resolve_in_record(schema, record, &layer.fields, &steps)
+}
+
+fn validate_resolved_value(
+    schema: &Schema,
+    resolved: &Resolved<'_>,
+    value: &Value,
+    path: &FieldPath,
+) -> Result<(), EditError> {
+    if let Some(scope) = &resolved.reference {
+        validate_field_value(schema, scope.field, value, path)
+    } else {
+        validate_type(schema, resolved.ty, value, path)
+    }
+}
+
+fn validate_map_header_value(
+    project: &Project,
+    map_key: &Key,
+    path: &FieldPath,
+    value: &Value,
+) -> Result<(), EditError> {
+    let resolved = resolve_map_header_value(project, map_key, path)?;
+    validate_resolved_value(resolved.schema, &resolved, value, path)
+}
+
+fn validate_map_entity_value(
+    project: &Project,
+    map_key: &Key,
+    layer_key: &str,
+    index: usize,
+    path: &FieldPath,
+    value: &Value,
+) -> Result<(), EditError> {
+    let resolved = resolve_map_entity_value(project, map_key, layer_key, index, path)?;
+    validate_resolved_value(resolved.schema, &resolved, value, path)
+}
+
+fn validate_insert_map_entity(
+    project: &Project,
+    map_key: &Key,
+    layer_key: &str,
+    index: usize,
+    value: &Value,
+) -> Result<(), EditError> {
+    let schema = project
+        .map_schema()
+        .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+    let map = project
+        .map_documents
+        .get(map_key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: map_key.clone(),
+        })?;
+    let layer = schema
+        .entity_layer(layer_key)
+        .ok_or_else(|| EditError::InvalidValue {
+            path: format!("maps/{map_key}/{layer_key}"),
+            reason: "unknown map entity layer".to_owned(),
+        })?;
+    let len = map.entity_layers.get(layer_key).map_or(0, Vec::len);
+    if index > len {
+        return Err(EditError::IndexOutOfRange { index, len });
+    }
+    let path = FieldPath::new(format!("maps/{map_key}/{layer_key}[{index}]"));
+    validate_type(
+        schema,
+        &FieldType::Struct(layer.fields.clone()),
+        value,
+        &path,
+    )
+}
+
+/// Reads a clone of a map header value at a schema field path.
+pub fn map_header_value_at(
+    project: &Project,
+    map_key: &Key,
+    path: &FieldPath,
+) -> Result<Value, EditError> {
+    resolve_map_header_value(project, map_key, path).map(|resolved| resolved.value.clone())
+}
+
+/// Reads a clone of a map entity field value at a schema field path.
+pub fn map_entity_value_at(
+    project: &Project,
+    map_key: &Key,
+    layer_key: &str,
+    index: usize,
+    path: &FieldPath,
+) -> Result<Value, EditError> {
+    resolve_map_entity_value(project, map_key, layer_key, index, path)
+        .map(|resolved| resolved.value.clone())
+}
+
+fn apply_map_mutation(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    map_key: &Key,
+    mutate: impl FnOnce(&mut MapDocument, &Schema) -> Result<(), EditError>,
+) -> Result<(), EditError> {
+    let old =
+        project
+            .map_documents
+            .get(map_key)
+            .cloned()
+            .ok_or_else(|| EditError::MissingRecord {
+                table: "maps".to_owned(),
+                key: map_key.clone(),
+            })?;
+    let mut new = old.clone();
+    {
+        let schema = project
+            .map_schema()
+            .ok_or_else(|| EditError::UnknownTable("maps".to_owned()))?;
+        mutate(&mut new, schema)?;
+    }
+    project.insert_map_document(map_key.clone(), new.clone());
+    refs.update_map(map_key, Some(&old), Some(&new));
+    Ok(())
+}
+
+fn map_entity_record_mut<'a>(
+    document: &'a mut MapDocument,
+    layer_key: &str,
+    index: usize,
+) -> Result<&'a mut Record, EditError> {
+    let records =
+        document
+            .entity_layers
+            .get_mut(layer_key)
+            .ok_or_else(|| EditError::InvalidValue {
+                path: layer_key.to_owned(),
+                reason: "unknown map entity layer".to_owned(),
+            })?;
+    let len = records.len();
+    records
+        .get_mut(index)
+        .ok_or(EditError::IndexOutOfRange { index, len })
+}
+
+fn entity_record_from_value(value: &Value) -> Result<Record, EditError> {
+    match value {
+        Value::Struct(record) => Ok(record.clone()),
+        _ => Err(EditError::InvalidValue {
+            path: String::new(),
+            reason: "expected an entity record".to_owned(),
+        }),
+    }
+}
+
+>>>>>>> m7-c
 fn apply_create_record(
     project: &mut Project,
     refs: &mut RefIndex,
@@ -3132,20 +3569,43 @@ fn mutate(
     Ok(())
 }
 
+fn map_entity_fields(
+    schema: &Schema,
+    map_key: &Key,
+    layer_key: &str,
+) -> Result<Vec<Field>, EditError> {
+    schema
+        .entity_layer(layer_key)
+        .map(|layer| layer.fields.clone())
+        .ok_or_else(|| EditError::InvalidValue {
+            path: format!("maps/{map_key}/{layer_key}"),
+            reason: "unknown map entity layer".to_owned(),
+        })
+}
+
 fn apply_mutation(
     record: &mut Record,
     schema: &Schema,
     steps: &[Step],
     mutation: &Mutation<'_>,
 ) -> Result<(), EditError> {
+    apply_mutation_fields(record, &schema.fields, steps, mutation)
+}
+
+fn apply_mutation_fields(
+    record: &mut Record,
+    fields: &[Field],
+    steps: &[Step],
+    mutation: &Mutation<'_>,
+) -> Result<(), EditError> {
     match mutation {
         Mutation::Set(value) => {
-            let slot = record_value_mut(record, &schema.fields, steps)?;
+            let slot = record_value_mut(record, fields, steps)?;
             *slot = (*value).clone();
             Ok(())
         }
         Mutation::Insert { index, value } => {
-            let slot = record_value_mut(record, &schema.fields, steps)?;
+            let slot = record_value_mut(record, fields, steps)?;
             let Value::List(items) = slot else {
                 return Err(EditError::NotAList {
                     path: String::new(),
@@ -3161,7 +3621,7 @@ fn apply_mutation(
             Ok(())
         }
         Mutation::Remove { index } => {
-            let slot = record_value_mut(record, &schema.fields, steps)?;
+            let slot = record_value_mut(record, fields, steps)?;
             let Value::List(items) = slot else {
                 return Err(EditError::NotAList {
                     path: String::new(),
@@ -3177,7 +3637,7 @@ fn apply_mutation(
             Ok(())
         }
         Mutation::Move { from, to } => {
-            let slot = record_value_mut(record, &schema.fields, steps)?;
+            let slot = record_value_mut(record, fields, steps)?;
             let Value::List(items) = slot else {
                 return Err(EditError::NotAList {
                     path: String::new(),
@@ -3397,6 +3857,7 @@ impl UndoStack {
             return true;
         }
         if let (
+<<<<<<< HEAD
             Command::SetQuestMeta {
                 key: last_key,
                 old: last_old,
@@ -3404,14 +3865,33 @@ impl UndoStack {
             },
             Command::SetQuestMeta {
                 key,
+=======
+            Command::SetMapHeader {
+                map: last_map,
+                path: last_path,
+                old: last_old,
+                new: last_new,
+            },
+            Command::SetMapHeader {
+                map,
+                path,
+>>>>>>> m7-c
                 old: next_old,
                 new: next_new,
             },
         ) = (&mut last.command, command)
         {
+<<<<<<< HEAD
             if last_key != key
                 || last_new != next_old
                 || meta_changed_field(last_old, last_new) != meta_changed_field(next_old, next_new)
+=======
+            if last_map != map
+                || last_path != path
+                || !is_scalar(last_new)
+                || !is_scalar(next_new)
+                || last_new != next_old
+>>>>>>> m7-c
             {
                 return false;
             }
@@ -3651,11 +4131,20 @@ fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key
             target.key = new.clone();
         }
     };
+    let remap_map = |map: &mut Key| {
+        if table == "maps" && *map == *old {
+            *map = new.clone();
+        }
+    };
     match command {
         Command::SetValue { target, .. }
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
         | Command::MoveListItem { target, .. } => remap(target),
+        Command::SetMapHeader { map, .. }
+        | Command::SetMapEntity { map, .. }
+        | Command::InsertMapEntity { map, .. }
+        | Command::RemoveMapEntity { map, .. } => remap_map(map),
         Command::Composite(commands) => {
             for command in commands {
                 remap_command_record(command, table, old, new);
@@ -3671,6 +4160,10 @@ fn command_targets_record(command: &Command, table: &str, key: &Key) -> bool {
         | Command::InsertListItem { target, .. }
         | Command::RemoveListItem { target, .. }
         | Command::MoveListItem { target, .. } => target.table == table && target.key == *key,
+        Command::SetMapHeader { map, .. }
+        | Command::SetMapEntity { map, .. }
+        | Command::InsertMapEntity { map, .. }
+        | Command::RemoveMapEntity { map, .. } => table == "maps" && *map == *key,
         Command::Composite(commands) => commands
             .iter()
             .any(|command| command_targets_record(command, table, key)),
@@ -3707,6 +4200,19 @@ fn command_targets_schema_field(command: &Command, table: &str, prefixes: &[Vec<
                     .iter()
                     .any(|prefix| path_has_prefix(path.as_str(), prefix))
         }
+        Command::SetMapHeader { path, .. } => {
+            table == "maps"
+                && prefixes
+                    .iter()
+                    .any(|prefix| path_has_prefix(path.as_str(), prefix))
+        }
+        Command::SetMapEntity { path, .. } => {
+            table == "maps"
+                && prefixes
+                    .iter()
+                    .any(|prefix| path_has_prefix(path.as_str(), prefix))
+        }
+        Command::InsertMapEntity { .. } | Command::RemoveMapEntity { .. } => table == "maps",
         Command::Composite(commands) => commands
             .iter()
             .any(|command| command_targets_schema_field(command, table, prefixes)),

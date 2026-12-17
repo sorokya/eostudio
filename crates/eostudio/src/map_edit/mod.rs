@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 //! Map editing core (M7 B1): the schema layer list, the Palette/Properties
 //! dock, the painting tools with their shared 5×5 shape, and per-stroke undo
 //! commands.
@@ -613,3 +614,10 @@ pub fn default_layer(schema: &Schema) -> Option<LayerId> {
         .first()
         .map(|layer| LayerId::Graphic(layer.key.clone()))
 }
+=======
+//! Map editor modules (M7): docks and properties. Editing tools, layers,
+//! palette and stroke machinery live in sibling modules.
+
+pub mod entity_list;
+pub mod properties;
+>>>>>>> m7-c

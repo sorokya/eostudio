@@ -2627,6 +2627,19 @@ pub(crate) fn picker_center_on(
     update_hover(ui, doc, map, project, source);
 }
 
+/// Rebuilds the scene, status and hover after a map data edit.
+pub fn refresh(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+) {
+    rebuild_scene(ui, doc, map, project, source);
+    update_status(ui, doc, project, map);
+    update_hover(ui, doc, map, project, source);
+}
+
 /// Refreshes the status bar and hover hint after programmatic changes.
 pub fn refresh_hover(
     ui: &mut Ui<Msg>,

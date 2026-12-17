@@ -7,7 +7,11 @@ mod gfx;
 mod gfx_edit;
 mod harness;
 mod items;
+<<<<<<< HEAD
 mod map_edit;
+=======
+mod map_docks;
+>>>>>>> m7-c
 mod maps;
 mod npcs;
 mod quests;

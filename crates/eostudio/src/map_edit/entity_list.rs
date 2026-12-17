@@ -1,0 +1,614 @@
+//! Entity List dock for the map editor (M7 C, D28/D30/D31).
+//!
+//! The dock lists every entity of the open map from all schema entity layers,
+//! filtered by a free-text box. Each row carries its tile position, layer and a
+//! description built from the schema roles and named references (no raw ids).
+//! Stacked records on one tile (`stack = true`) are grouped into one
+//! expandable row. Selecting a row centres the map on its tile.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use bevel::{
+    Align, Bevel, DockHost, DockPanel, DockSide, Edit, Handle, ImageList, NodeId, Panel, TreeNode,
+    TreeView, Ui,
+};
+use eostudio_core::keys::Key;
+use eostudio_core::map_model::{
+    MapDocument, entity_amount, entity_coord, entity_coord_triples, entity_first_ref,
+    entity_layer_records, record_i32, sign_title,
+};
+use eostudio_core::project::Project;
+use eostudio_core::record::{Record, RefValue, Value};
+use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Role, Schema};
+
+use crate::documents::DocKey;
+use crate::map_doc::record_display_name;
+use eostudio::table_icons::table_icon;
+
+use crate::msg::{MapMsg, Msg};
+
+/// Stable dock panel id for the Entity List.
+pub const ENTITY_LIST_PANEL_ID: &str = "map-entity-list";
+
+/// One member of a stacked entity row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityMember {
+    /// Index of the record in its entity layer.
+    pub index: usize,
+    /// Stable tree-node key for the member.
+    pub key: String,
+    /// One-line description.
+    pub description: String,
+    /// Icon table (for the generic table icon).
+    pub icon_table: String,
+}
+
+/// One Entity List row (a single entity or an expandable stack on one tile).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityRow {
+    pub layer_key: String,
+    pub layer_label: String,
+    /// Tile coordinates, when the record has coordinate fields.
+    pub coord: Option<(i32, i32)>,
+    /// First record index in the layer (stable key helper).
+    pub first_index: usize,
+    pub description: String,
+    /// Non-empty when several records are stacked on the same tile.
+    pub members: Vec<EntityMember>,
+    /// Stable tree-node key for the row.
+    pub key: String,
+    /// Icon table (generic table icon).
+    pub icon_table: String,
+}
+
+impl EntityRow {
+    /// Detail text shown after the caption in the tree: `(x,y) · Layer`.
+    pub fn detail(&self) -> String {
+        let position = match self.coord {
+            Some((x, y)) => format!("({x},{y})"),
+            None => "—".to_owned(),
+        };
+        if self.members.is_empty() {
+            format!("{position} · {}", self.layer_label)
+        } else {
+            format!("{position} · {} · {}", self.layer_label, self.members.len())
+        }
+    }
+}
+
+/// State and widgets of the Entity List dock.
+#[derive(Debug)]
+pub struct EntityListDock {
+    pub panel: Handle<DockPanel>,
+    pub map_key: Key,
+    pub filter: Handle<Edit<Msg>>,
+    pub tree: Handle<TreeView<Msg>>,
+    pub rows: Vec<EntityRow>,
+    pub filter_text: String,
+    pub expanded: BTreeSet<String>,
+    pub targets: HashMap<String, (i32, i32)>,
+    pub selected_key: Option<String>,
+    pub revision: u64,
+}
+
+/// Builds the Entity List dock on the right side of `dock` and fills it for `map`.
+pub fn build_dock(
+    ui: &mut Ui<Msg>,
+    dock: Handle<DockHost<Msg>>,
+    map_key: &Key,
+    doc: &DocKey,
+    project: &Project,
+    map: &MapDocument,
+    schema: &Schema,
+) -> EntityListDock {
+    let body = Panel::new().bevel_outer(Bevel::None);
+    let (panel, body) = ui.dock_tool(
+        dock,
+        DockPanel::new("Entity List")
+            .id(ENTITY_LIST_PANEL_ID)
+            .closable(false),
+        DockSide::Bottom,
+        body,
+    );
+    let filter_doc = doc.clone();
+    let filter = ui.add(
+        body,
+        Edit::new("")
+            .hint("Filter entities")
+            .align(Align::Top)
+            .bounds(0, 0, 0, 21)
+            .on_change(move |text| {
+                Msg::Map(MapMsg::EntityFilter {
+                    doc: filter_doc.clone(),
+                    text,
+                })
+            }),
+    );
+    let tree = ui.add(
+        body,
+        TreeView::new()
+            .align(Align::Client)
+            .show_lines(true)
+            .show_buttons(true)
+            .on_change({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityActivate {
+                        doc: doc.clone(),
+                        node,
+                    })
+                }
+            })
+            .on_activate({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityActivate {
+                        doc: doc.clone(),
+                        node: Some(node),
+                    })
+                }
+            })
+            .on_expand({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityExpand {
+                        doc: doc.clone(),
+                        node,
+                    })
+                }
+            })
+            .on_collapse({
+                let doc = doc.clone();
+                move |node| {
+                    Msg::Map(MapMsg::EntityCollapse {
+                        doc: doc.clone(),
+                        node,
+                    })
+                }
+            }),
+    );
+    let mut state = EntityListDock {
+        panel,
+        map_key: map_key.clone(),
+        filter,
+        tree,
+        rows: Vec::new(),
+        filter_text: String::new(),
+        expanded: BTreeSet::new(),
+        targets: HashMap::new(),
+        selected_key: None,
+        revision: 0,
+    };
+    refresh(ui, &mut state, project, map, schema);
+    state.revision = project.revision();
+    state
+}
+
+/// Rebuilds the visible rows from the project model. User-facing setters are
+/// silent, so this never emits messages.
+pub fn refresh(
+    ui: &mut Ui<Msg>,
+    dock: &mut EntityListDock,
+    project: &Project,
+    map: &MapDocument,
+    schema: &Schema,
+) {
+    let rows = collect_entities(project, map, schema);
+    dock.rows = rows.clone();
+    if ui[dock.filter].text() != dock.filter_text {
+        let text = dock.filter_text.clone();
+        ui[dock.filter].set_text(&text);
+    }
+    let query = dock.filter_text.trim().to_lowercase();
+    let tree = dock.tree;
+    let mut visible: Vec<(&EntityRow, String, Vec<&EntityMember>)> = Vec::new();
+    for row in &rows {
+        let parent_matches = query.is_empty() || row_matches(row, &query);
+        let members: Vec<&EntityMember> = if row.members.is_empty() {
+            Vec::new()
+        } else if parent_matches {
+            row.members.iter().collect()
+        } else {
+            row.members
+                .iter()
+                .filter(|member| member_matches(row, member, &query))
+                .collect()
+        };
+        if !row.members.is_empty() && !parent_matches && members.is_empty() {
+            continue;
+        }
+        if row.members.is_empty() && !parent_matches {
+            continue;
+        }
+        let parent_key = if row.members.is_empty() {
+            format!("row:{}:{}", row.layer_key, row.first_index)
+        } else {
+            format!("stack:{}:{}", row.layer_key, row.first_index)
+        };
+        visible.push((row, parent_key, members));
+    }
+    let mut icon_tables: BTreeSet<String> = BTreeSet::new();
+    for (row, _, members) in &visible {
+        icon_tables.insert(row.icon_table.clone());
+        for member in members {
+            icon_tables.insert(member.icon_table.clone());
+        }
+    }
+    if icon_tables.is_empty() {
+        icon_tables.insert(String::new());
+    }
+    let mut tables = BTreeMap::new();
+    let mut images = ImageList::new(16, 16);
+    for table in icon_tables {
+        let index = images.add(&table_icon(&table));
+        tables.insert(table, index);
+    }
+    ui[tree].set_images(images);
+    ui[tree].clear();
+    dock.targets.clear();
+
+    let mut selected: Option<NodeId> = None;
+    for (row, parent_key, members) in visible {
+        let image = tables.get(&row.icon_table).copied().unwrap_or(0);
+        let node = TreeNode::new(row.description.clone())
+            .detail(row.detail())
+            .key(parent_key.clone())
+            .image(image);
+        let node_id = ui[tree].add_root(node);
+        if let Some(coord) = row.coord {
+            dock.targets.insert(parent_key.clone(), coord);
+        }
+        if dock.selected_key.as_deref() == Some(parent_key.as_str()) {
+            selected = Some(node_id);
+        }
+        if !row.members.is_empty() {
+            for member in members {
+                let member_image = tables.get(&member.icon_table).copied().unwrap_or(0);
+                let detail = format!(
+                    "{} · {} · #{}",
+                    row.coord
+                        .map(|(x, y)| format!("({x},{y})"))
+                        .unwrap_or_else(|| "—".to_owned()),
+                    row.layer_label,
+                    member.index + 1
+                );
+                let child = TreeNode::new(member.description.clone())
+                    .detail(detail)
+                    .key(member.key.clone())
+                    .image(member_image);
+                if let Some(child_id) = ui[tree].add_child(node_id, child) {
+                    if let Some(coord) = row.coord {
+                        dock.targets.insert(member.key.clone(), coord);
+                    }
+                    if dock.selected_key.as_deref() == Some(member.key.as_str()) {
+                        selected = Some(child_id);
+                    }
+                }
+            }
+            if !query.is_empty() || dock.expanded.contains(&parent_key) {
+                ui[tree].expand(node_id);
+            }
+        }
+    }
+    if selected.is_none()
+        && let Some(key) = dock.selected_key.as_deref()
+        && let Some(node) = ui[tree].find(key)
+    {
+        selected = Some(node);
+    }
+    if let Some(node) = selected {
+        ui[tree].select(Some(node));
+    }
+}
+
+fn row_matches(row: &EntityRow, query: &str) -> bool {
+    let coords = row
+        .coord
+        .map(|(x, y)| format!("({x},{y})"))
+        .unwrap_or_default();
+    row.description.to_lowercase().contains(query)
+        || row.layer_label.to_lowercase().contains(query)
+        || coords.contains(query)
+}
+
+fn member_matches(_row: &EntityRow, member: &EntityMember, query: &str) -> bool {
+    member.description.to_lowercase().contains(query)
+}
+
+/// Collects every entity of `map` from all schema entity layers, grouped into
+/// stacks on tiles where the layer allows several records.
+pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -> Vec<EntityRow> {
+    let Some(map_schema) = &schema.map else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for layer in &map_schema.entity_layers {
+        let records = entity_layer_records(map, &layer.key);
+        let mut indexed: Vec<(usize, (i32, i32), &Record)> = Vec::new();
+        let mut without_coord: Vec<(usize, &Record)> = Vec::new();
+        for (index, record) in records.iter().enumerate() {
+            match entity_coord(&layer.fields, record) {
+                Some(coord) => indexed.push((index, coord, record)),
+                None => without_coord.push((index, record)),
+            }
+        }
+        indexed.sort_by_key(|(index, (x, y), _)| (*y, *x, *index));
+        if layer.stack {
+            type StackGroup<'a> = ((i32, i32), Vec<(usize, &'a Record)>);
+            let mut groups: Vec<StackGroup<'_>> = Vec::new();
+            for (index, coord, record) in indexed {
+                if let Some((_, entries)) = groups.iter_mut().find(|(at, _)| *at == coord) {
+                    entries.push((index, record));
+                } else {
+                    groups.push((coord, vec![(index, record)]));
+                }
+            }
+            for (coord, entries) in groups {
+                let mut members = Vec::new();
+                for (index, record) in &entries {
+                    members.push(EntityMember {
+                        index: *index,
+                        key: format!("member:{}:{}", layer.key, index),
+                        description: describe_entity(project, schema, layer, record),
+                        icon_table: icon_table_for(layer, record),
+                    });
+                }
+                let first_description = members[0].description.clone();
+                let icon_table = members[0].icon_table.clone();
+                let is_stack = entries.len() > 1;
+                let description = if is_stack {
+                    format!("{first_description} +{} more", entries.len() - 1)
+                } else {
+                    first_description
+                };
+                let members = if is_stack { members } else { Vec::new() };
+                let key = format!(
+                    "{}:{}:{}",
+                    if is_stack { "stack" } else { "row" },
+                    layer.key,
+                    entries[0].0
+                );
+                out.push(EntityRow {
+                    layer_key: layer.key.clone(),
+                    layer_label: layer.label.clone(),
+                    coord: Some(coord),
+                    first_index: entries[0].0,
+                    description,
+                    members,
+                    key,
+                    icon_table,
+                });
+            }
+        } else {
+            for (index, coord, record) in indexed {
+                let description = describe_entity(project, schema, layer, record);
+                let icon_table = icon_table_for(layer, record);
+                out.push(EntityRow {
+                    layer_key: layer.key.clone(),
+                    layer_label: layer.label.clone(),
+                    coord: Some(coord),
+                    first_index: index,
+                    description,
+                    members: Vec::new(),
+                    key: format!("row:{}:{}", layer.key, index),
+                    icon_table,
+                });
+            }
+        }
+        for (index, record) in without_coord {
+            let description = describe_entity(project, schema, layer, record);
+            let icon_table = icon_table_for(layer, record);
+            out.push(EntityRow {
+                layer_key: layer.key.clone(),
+                layer_label: layer.label.clone(),
+                coord: None,
+                first_index: index,
+                description,
+                members: Vec::new(),
+                key: format!("row:{}:{}", layer.key, index),
+                icon_table,
+            });
+        }
+    }
+    out
+}
+
+/// One-line schema-driven description of an entity record with named refs.
+pub fn describe_entity(
+    project: &Project,
+    _schema: &Schema,
+    layer: &EntityLayerDef,
+    record: &Record,
+) -> String {
+    match layer.role.as_deref() {
+        Some("npc_spawn") => {
+            let name = first_ref_name(project, layer, record);
+            let amount = entity_amount(layer, record).max(1);
+            let mut details = Vec::new();
+            if let Some(first) = entity_first_ref(layer, record)
+                && let RefValue::Key(key) = first.value
+                && let Some(label) = npc_type_label(project, &first.table, key)
+            {
+                details.push(label);
+            }
+            if let Some(seconds) = spawn_time(layer, record) {
+                details.push(format!("{seconds} s"));
+            }
+            if details.is_empty() {
+                format!("{name} ×{amount}")
+            } else {
+                format!("{name} ×{amount} ({})", details.join(", "))
+            }
+        }
+        Some("item_spawn") => {
+            let name = first_ref_name(project, layer, record);
+            let amount = entity_amount(layer, record).max(1);
+            let mut details = Vec::new();
+            if let Some(key) = key_value(layer, record)
+                && key > 0
+            {
+                details.push(format!("key {key}"));
+            }
+            if let Some(seconds) = spawn_time(layer, record) {
+                details.push(format!("{seconds} s"));
+            }
+            if details.is_empty() {
+                format!("{name} ×{amount}")
+            } else {
+                format!("{name} ×{amount} ({})", details.join(", "))
+            }
+        }
+        Some("warp") => {
+            if let Some(triple) = entity_coord_triples(layer, record)
+                .into_iter()
+                .find(|triple| triple.table.as_deref() == Some("maps"))
+            {
+                let destination = match &triple.map {
+                    RefValue::Key(key) => record_display_name(project, "maps", key),
+                    _ => "(none)".to_owned(),
+                };
+                format!("Warp → {destination} ({},{})", triple.x, triple.y)
+            } else {
+                "Warp".to_owned()
+            }
+        }
+        Some("sign") => {
+            let title = sign_title(record);
+            if title.trim().is_empty() {
+                "Sign (untitled)".to_owned()
+            } else {
+                format!("Sign: {title}")
+            }
+        }
+        Some("door_key") => match key_value(layer, record) {
+            Some(0) | None => "Door (no key)".to_owned(),
+            Some(key) => format!("Door key {key}"),
+        },
+        _ => {
+            let name = first_ref_name(project, layer, record);
+            if name != "(none)" {
+                if has_amount_field(layer) {
+                    format!("{name} ×{}", entity_amount(layer, record).max(1))
+                } else {
+                    name
+                }
+            } else {
+                let mut parts = Vec::new();
+                for field in &layer.fields {
+                    if field.roles.iter().any(|role| {
+                        matches!(role, Role::CoordX(_) | Role::CoordY(_) | Role::CoordMap(_))
+                    }) {
+                        continue;
+                    }
+                    if let Some(value) = record.get(&field.name)
+                        && let Some(text) = display_value(value)
+                    {
+                        let label = field_label(field);
+                        parts.push(format!("{label} {text}"));
+                    }
+                    if parts.len() == 2 {
+                        break;
+                    }
+                }
+                if parts.is_empty() {
+                    layer.label.clone()
+                } else {
+                    parts.join(", ")
+                }
+            }
+        }
+    }
+}
+
+fn first_ref_name(project: &Project, layer: &EntityLayerDef, record: &Record) -> String {
+    match entity_first_ref(layer, record) {
+        Some(reference) => match reference.value {
+            RefValue::Key(key) => record_display_name(project, &reference.table, key),
+            RefValue::Dangling(_) => "(missing)".to_owned(),
+            RefValue::None => "(none)".to_owned(),
+        },
+        None => "(none)".to_owned(),
+    }
+}
+
+fn npc_type_label(project: &Project, table: &str, key: &Key) -> Option<String> {
+    let schema = project.schema(table)?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::NpcType))?;
+    let record = project.tables.get(table)?.get(key)?;
+    enum_label(schema, field, record.get(&field.name)?)
+}
+
+fn enum_label(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
+    match value {
+        Value::Enum(label) => Some(label.clone()),
+        Value::Int(number) => match &field.ty {
+            FieldType::Enum { name } => schema.enum_def(name)?.variant(*number).map(str::to_owned),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn spawn_time(layer: &EntityLayerDef, record: &Record) -> Option<i32> {
+    let field = layer
+        .fields
+        .iter()
+        .find(|field| field.hints.unit.as_deref() == Some("seconds"))?;
+    record_i32(record, &field.name)
+}
+
+fn key_value(layer: &EntityLayerDef, record: &Record) -> Option<i32> {
+    let field = layer.fields.iter().find(|field| {
+        field
+            .hints
+            .label
+            .as_deref()
+            .is_some_and(|label| label.to_ascii_lowercase().contains("key"))
+            || field.name == "key"
+    })?;
+    record_i32(record, &field.name)
+}
+
+fn has_amount_field(layer: &EntityLayerDef) -> bool {
+    layer
+        .fields
+        .iter()
+        .any(|field| field.role(&Role::Amount) || field.name == "amount")
+}
+
+fn field_label(field: &Field) -> String {
+    field
+        .hints
+        .label
+        .clone()
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+}
+
+fn display_value(value: &Value) -> Option<String> {
+    match value {
+        Value::Int(number) => Some(number.to_string()),
+        Value::Str(text) if !text.is_empty() => Some(text.clone()),
+        Value::Bool(flag) => Some(if *flag { "yes" } else { "no" }.to_owned()),
+        Value::Enum(label) => Some(label.clone()),
+        _ => None,
+    }
+}
+
+fn icon_table_for(layer: &EntityLayerDef, record: &Record) -> String {
+    match layer.role.as_deref() {
+        Some("warp") | Some("sign") => "maps".to_owned(),
+        Some("door_key") => String::new(),
+        _ => entity_first_ref(layer, record)
+            .map(|reference| reference.table)
+            .unwrap_or_default(),
+    }
+}
+
+/// Finds the tile for a tree node key (used by selection activation).
+pub fn target_for_key(dock: &EntityListDock, key: &str) -> Option<(i32, i32)> {
+    dock.targets.get(key).copied()
+}

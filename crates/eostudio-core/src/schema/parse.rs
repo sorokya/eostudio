@@ -14,8 +14,8 @@ use super::error::{
 use super::model::{
     Anchor, AnimationRule, ArrayCount, Attachment, Condition, ConditionValue, DefaultValue,
     DrawPass, ENTITY_LAYER_ROLES, ENUM_ATTR_NAMES, EQUIP_SLOT_ATTR_VALUES, EditorHints, Encoding,
-    EntityLayerDef, EnumAttrValue, EnumDef, Field, FieldCase, FieldRef, FieldType,
-    GRID_LAYER_ROLE_SPEC, GraphicLayerDef, GridLayerDef, GroupHints, Header, HeaderItem,
+    EntityLayerDef, EntityRequirement, EnumAttrValue, EnumDef, Field, FieldCase, FieldRef,
+    FieldType, GRID_LAYER_ROLE_SPEC, GraphicLayerDef, GridLayerDef, GroupHints, Header, HeaderItem,
     HeaderRole, Layout, LayoutItem, LayoutKind, LengthPrefix, MapSchema, NamedEncoding,
     PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role, ScalarEncoding, Schema, StringLength,
     TextLength, TextTransform,
@@ -121,7 +121,16 @@ struct RawEntityLayer {
     #[serde(default)]
     row_grouped: Option<Spanned<bool>>,
     #[serde(default)]
+    requires: Option<Spanned<RawEntityRequirement>>,
+    #[serde(default)]
     fields: Vec<Spanned<RawField>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEntityRequirement {
+    grid: Spanned<String>,
+    flag: Spanned<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1288,12 +1297,53 @@ impl<'a> Validator<'a> {
                     },
                 );
             }
+            let requires = raw.requires.as_ref().and_then(|raw_requires| {
+                let requirement = raw_requires.get_ref();
+                let grid = requirement.grid.get_ref().clone();
+                let flag = requirement.flag.get_ref().clone();
+                let grid_def = map.grid_layers.iter().find(|layer| layer.key == grid);
+                match grid_def {
+                    None => {
+                        self.error(
+                            requirement.grid.span(),
+                            format!("{path}.requires.grid"),
+                            SchemaErrorKind::InvalidMapLayer {
+                                message: format!(
+                                    "requires names grid layer `{grid}`, which does not exist"
+                                ),
+                            },
+                        );
+                        None
+                    }
+                    Some(grid_def) => {
+                        let has_flag = enums
+                            .get(&grid_def.enum_name)
+                            .is_some_and(|definition| definition.flags.contains_key(&flag));
+                        if !has_flag {
+                            self.error(
+                                requirement.flag.span(),
+                                format!("{path}.requires.flag"),
+                                SchemaErrorKind::InvalidMapLayer {
+                                    message: format!(
+                                        "requires flag `{flag}` does not exist on enum `{}`",
+                                        grid_def.enum_name
+                                    ),
+                                },
+                            );
+                            None
+                        } else {
+                            Some(EntityRequirement { grid, flag })
+                        }
+                    }
+                }
+            });
             map.entity_layers.push(EntityLayerDef {
                 key,
                 label: raw.label.get_ref().clone(),
                 role,
                 stack: raw.stack.as_ref().is_some_and(|value| *value.get_ref()),
                 row_grouped,
+                requires,
                 fields,
                 span: Some(raw.key.span()),
             });

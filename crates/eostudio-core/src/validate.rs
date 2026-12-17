@@ -65,6 +65,8 @@ pub const ORPHAN_ATTACHED: &str = "orphan-attached";
 pub const LEVEL_ABOVE_CAP: &str = "level-above-cap";
 /// The stable code for a coordinate triple pointing outside its map's bounds.
 pub const COORD_OFF_MAP: &str = "coord-off-map";
+/// The stable code for a map entity whose schema `requires` grid flag is missing.
+pub const ENTITY_REQUIRES: &str = "entity-requires";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -85,6 +87,7 @@ pub const CODE_NAMES: &[&str] = &[
     ORPHAN_ATTACHED,
     LEVEL_ABOVE_CAP,
     COORD_OFF_MAP,
+    ENTITY_REQUIRES,
     HELP_UNKNOWN_TAG,
     HELP_BROKEN_LINK,
     HELP_ENCODING,
@@ -1243,6 +1246,70 @@ fn validate_map(
                 );
             }
 
+            if let Some(requirement) = &layer.requires {
+                let grid_def = map_schema
+                    .grid_layers
+                    .iter()
+                    .find(|grid| grid.key == requirement.grid);
+                let grid_enum = grid_def.and_then(|grid| schema.enum_def(&grid.enum_name));
+                let satisfied = coord.is_some_and(|(x, y)| {
+                    let Some(grid_def) = grid_def else {
+                        return false;
+                    };
+                    let Some(grid_enum) = grid_enum else {
+                        return false;
+                    };
+                    let value = map
+                        .grid_layers
+                        .get(&grid_def.key)
+                        .and_then(|layer| layer.rows.iter().find(|row| row.y == y))
+                        .and_then(|row| row.tiles.iter().find(|tile| tile.x == x))
+                        .map(|tile| &tile.value);
+                    match value {
+                        Some(Value::Enum(label)) => grid_enum.has_flag(label, &requirement.flag),
+                        Some(Value::Int(number)) => grid_enum
+                            .variant(*number)
+                            .is_some_and(|label| grid_enum.has_flag(label, &requirement.flag)),
+                        _ => false,
+                    }
+                });
+                if !satisfied {
+                    let grid_label = grid_def
+                        .map(|grid| grid.label.as_str())
+                        .unwrap_or(requirement.grid.as_str());
+                    let expected = match grid_enum.and_then(|definition| {
+                        definition.flag(&requirement.flag).map(|members| {
+                            let mut labels: Vec<String> = members
+                                .iter()
+                                .map(|member| {
+                                    definition
+                                        .attr(member, "label")
+                                        .and_then(crate::schema::EnumAttrValue::as_str)
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| member.clone())
+                                })
+                                .collect();
+                            labels.sort();
+                            labels.dedup();
+                            labels
+                        })
+                    }) {
+                        Some(labels) if !labels.is_empty() => labels.join(" / "),
+                        _ => requirement.flag.clone(),
+                    };
+                    let where_at = coord
+                        .map(|(x, y)| format!("({x},{y})"))
+                        .unwrap_or_else(|| "without coordinates".to_owned());
+                    push(
+                        problems,
+                        Severity::Error,
+                        ENTITY_REQUIRES,
+                        location.clone(),
+                        format!("{expected} spec missing at {where_at} on {grid_label}"),
+                    );
+                }
+            }
+
             // Level-cap checks on schema fields that hold character levels.
             let max_level = i64::from(project.formulas.max_level);
             let capacity = EO_CHAR_MAX;
@@ -2044,6 +2111,70 @@ mod tests {
             .find(|p| p.code == CHEST_OFF_MAP)
             .expect("chest-off-map problem");
         assert_eq!(problem.severity, Severity::Error);
+    }
+
+    #[test]
+    fn entity_requires_grid_flag_and_optional_keys() {
+        let mut project = project();
+        let schema = map_schema();
+        let mut map = empty_map(10, 10);
+        push_item(&mut map, 2, 3, RefValue::None);
+        map.entity_layers
+            .entry("doors".into())
+            .or_default()
+            .push(entity_record(
+                &schema,
+                "doors",
+                &[
+                    ("x", Value::Int(2)),
+                    ("y", Value::Int(4)),
+                    ("key", Value::Int(0)),
+                ],
+            ));
+        project.insert_map_document(key("test_map"), map);
+        let found = problems(&project);
+        let requires: Vec<&Problem> = found
+            .iter()
+            .filter(|problem| problem.code == ENTITY_REQUIRES)
+            .collect();
+        assert_eq!(requires.len(), 1, "{found:?}");
+        assert_eq!(requires[0].severity, Severity::Error);
+        assert_eq!(
+            requires[0].location,
+            Location::Map {
+                key: key("test_map"),
+                x: Some(2),
+                y: Some(3),
+                path: FieldPath::new("chests[0]"),
+            }
+        );
+        assert!(
+            requires[0].message.contains("Chest") && requires[0].message.contains("Specs"),
+            "{}",
+            requires[0].message
+        );
+        assert!(
+            !found.iter().any(|problem| problem.code == MISSING_REF),
+            "a keyless door is valid: {found:?}"
+        );
+
+        let mut map = project.map_documents[&key("test_map")].clone();
+        map.grid_layers
+            .get_mut("specs")
+            .expect("specs grid")
+            .rows
+            .push(GridRow {
+                y: 3,
+                tiles: vec![GridTile {
+                    x: 2,
+                    value: Value::Enum("chest".into()),
+                }],
+            });
+        project.insert_map_document(key("test_map"), map);
+        assert!(
+            !codes(&project).contains(&ENTITY_REQUIRES),
+            "a Chest spec under the item spawn satisfies the rule"
+        );
     }
 
     #[test]
