@@ -326,6 +326,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
         ListView::new()
             .style(bevel::ListViewStyle::Report)
             .row_select(true)
+            .hide_selection(false)
             .show_header(true)
             .align(Align::Client)
             .small_images(severity_images())

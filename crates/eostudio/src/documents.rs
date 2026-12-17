@@ -161,7 +161,9 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
                 Some(eostudio_core::map_model::map_display_name(key, map, schema))
             })
             .unwrap_or_else(|| key.to_string()),
-        DocKey::Quest(key) => key.to_string(),
+        DocKey::Quest(key) => project
+            .map(|project| crate::tooltips::quest_display_name(project, key))
+            .unwrap_or_else(|| key.to_string()),
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),

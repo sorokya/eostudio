@@ -1052,3 +1052,89 @@ fn m7_int_palette_filter_grid_and_animated_thumbnails() {
         "visible animated tiles get frame thumbnails: {before_images} -> {after_images}"
     );
 }
+
+#[test]
+fn m11_final_layer_list_highlight_tracks_active_layer_and_copy_layer() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("m11-final-layers") else {
+        eprintln!("skipping m11_final_layer_list_highlight: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key.clone());
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let ground_key = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.graphic_layers.first())
+        .map(|layer| layer.key.clone())
+        .expect("ground layer");
+    let grid_key = schema
+        .map
+        .as_ref()
+        .and_then(|map| map.grid_layers.first())
+        .map(|layer| layer.key.clone())
+        .expect("grid layer");
+
+    let assert_active = |h: &mut Harness<App>, active: &LayerId| {
+        let names: Vec<(LayerId, Handle<bevel::Button<Msg>>)> = {
+            let map = map_doc_at(h, &doc);
+            map.layers_ui
+                .as_ref()
+                .expect("layer list")
+                .rows
+                .iter()
+                .map(|row| (row.id.clone(), row.name))
+                .collect()
+        };
+        let checked: Vec<LayerId> = names
+            .into_iter()
+            .filter(|(_, name)| h.ui()[*name].is_checked())
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(
+            checked,
+            vec![active.clone()],
+            "exactly the active layer row is checked"
+        );
+    };
+    assert_active(&mut h, &LayerId::Graphic(ground_key.clone()));
+
+    send_layer(&mut h, &doc, LayerId::Grid(grid_key.clone()));
+    assert_active(&mut h, &LayerId::Grid(grid_key.clone()));
+
+    // Tool changes do not change the active layer highlight.
+    send_tool(&mut h, &doc, Tool::Eraser);
+    assert_active(&mut h, &LayerId::Grid(grid_key.clone()));
+    send_tool(&mut h, &doc, Tool::Brush);
+    assert_active(&mut h, &LayerId::Grid(grid_key.clone()));
+
+    // Copy <layer> switches the active layer and the list highlight follows it.
+    let map = project_map(&h, &map_key);
+    let mut tile = None;
+    for y in 0..map_height(&map, &schema) {
+        for x in 0..map_width(&map, &schema) {
+            if map_model::graphic_cell(&map, &ground_key, x, y).unwrap_or(0) > 0 {
+                tile = Some((x, y));
+                break;
+            }
+        }
+        if tile.is_some() {
+            break;
+        }
+    }
+    let tile = tile.expect("map has visible ground content to copy");
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::CopyLayer {
+            tile,
+            layer: LayerId::Graphic(ground_key.clone()),
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.active_layer,
+        LayerId::Graphic(ground_key.clone()),
+        "Copy layer activates the copied layer"
+    );
+    assert_active(&mut h, &LayerId::Graphic(ground_key));
+}

@@ -941,14 +941,11 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             .lock
             .table("quests")
             .and_then(|lock| lock.id_of(key));
-        let title = project
-            .quest_meta
-            .get(key)
-            .map(|meta| meta.title.trim())
-            .filter(|title| !title.is_empty());
-        let caption = match title {
-            Some(title) => format!("{title} ({key})"),
-            None => key.as_str().to_owned(),
+        let display = crate::tooltips::quest_display_name(project, key);
+        let caption = if display == key.as_str() {
+            display
+        } else {
+            format!("{display} ({key})")
         };
         let row = row_from(
             format!("quest:{}", key.as_str()),

@@ -164,14 +164,7 @@ impl MapUsageIndex {
             if first.is_empty() {
                 continue;
             }
-            let name = {
-                let trimmed = crate::map_model::map_name(map, schema).trim();
-                if trimmed.is_empty() {
-                    key.as_str().to_owned()
-                } else {
-                    trimmed.to_owned()
-                }
-            };
+            let name = crate::map_model::map_display_name(key, map, schema);
             for ((file, resource), (x, y)) in first {
                 by_library
                     .entry(file)

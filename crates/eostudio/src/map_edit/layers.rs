@@ -131,6 +131,25 @@ fn eye_icon(open: bool) -> Image {
     Image::from_rgba(w, h, rgba).unwrap_or_else(|_| Image::from_rgba(1, 1, vec![0; 4]).unwrap())
 }
 
+/// A small blue arrow shown on the active layer row so the selection is obvious
+/// in every theme next to the pressed toggle-button edge.
+fn active_icon() -> Image {
+    let w = 8u32;
+    let h = 8u32;
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    let color = [0x0a, 0x24, 0x6a, 255];
+    for y in 0..h as i32 {
+        let span = if y <= 3 { y + 1 } else { 8 - y };
+        for x in 0..span {
+            let at = ((y as u32 * w + x as u32 + 1) * 4) as usize;
+            if at + 4 <= rgba.len() {
+                rgba[at..at + 4].copy_from_slice(&color);
+            }
+        }
+    }
+    Image::from_rgba(w, h, rgba).unwrap_or_else(|_| Image::from_rgba(1, 1, vec![0; 4]).unwrap())
+}
+
 #[derive(Debug)]
 pub struct LayerRow {
     pub id: LayerId,
@@ -193,24 +212,26 @@ pub fn build(
                     }
                 }),
         );
-        let name = ui.add(
-            panel,
-            Button::new(entry.label.as_str())
-                .toggle(true)
-                .checked(&entry.id == active)
-                .hint(format!("Edit {}", entry.label))
-                .bounds(32, y, 128, 20)
-                .on_toggle({
-                    let doc = doc_key.clone();
-                    let layer = entry.id.clone();
-                    move |_| {
-                        Msg::Map(MapMsg::Edit {
-                            doc: doc.clone(),
-                            edit: MapEditMsg::SetActiveLayer(layer.clone()),
-                        })
-                    }
-                }),
-        );
+        let active_row = &entry.id == active;
+        let mut name_button = Button::new(entry.label.as_str())
+            .toggle(true)
+            .checked(active_row)
+            .hint(format!("Edit {}", entry.label))
+            .bounds(32, y, 128, 20)
+            .on_toggle({
+                let doc = doc_key.clone();
+                let layer = entry.id.clone();
+                move |_| {
+                    Msg::Map(MapMsg::Edit {
+                        doc: doc.clone(),
+                        edit: MapEditMsg::SetActiveLayer(layer.clone()),
+                    })
+                }
+            });
+        if active_row {
+            name_button = name_button.image(active_icon());
+        }
+        let name = ui.add(panel, name_button);
         rows.push(LayerRow {
             id: entry.id.clone(),
             eye,
@@ -306,6 +327,7 @@ pub fn sync(ui: &mut Ui<Msg>, doc: &MapDocument) {
         let active = row.id == doc.edit.active_layer;
         if ui[row.name].is_checked() != active {
             ui[row.name].set_checked(active);
+            ui[row.name].set_image(active.then(active_icon));
         }
     }
 }

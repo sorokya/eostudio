@@ -1751,3 +1751,67 @@ fn perf_idle_requests_no_redraw_or_timers() {
         "perf idle: 0 wakeups over 10 s simulated (two 5 s timer skips and two renders, {elapsed_ms:.2} ms wall)"
     );
 }
+
+#[test]
+fn m11_final_problems_selection_highlight_when_unfocused_and_focused() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_final_problems_selection_highlight: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m11-final-problems-selection");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    assert!(
+        h.wait_for_message(Duration::from_secs(30)),
+        "project load did not deliver a message"
+    );
+    let list = h.app().problems_list;
+    let panel = h.app().problems_panel;
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    assert!(!h.ui()[list].is_empty(), "Problems has rows to select");
+    let rect = h.widget_rect(list).expect("Problems list visible");
+    let scheme = h.ui().scheme().clone();
+    let count_color = |image: &bevel::testing::Image, color: bevel::Color| -> usize {
+        let rgba = [color.r, color.g, color.b, color.a];
+        let mut count = 0;
+        for y in rect.y.max(0)..rect.bottom().min(image.height as i32) {
+            for x in rect.x.max(0)..rect.right().min(image.width as i32) {
+                if image.pixel(x as u32, y as u32) == rgba {
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    // Clear any focus from the list before selecting programmatically.
+    let tree = h.app().project_tree;
+    h.focus_widget(tree);
+    h.ui()[list].select(None);
+    let before = h.render();
+    let before_inactive = count_color(&before, scheme.button_face);
+    let before_highlight = count_color(&before, scheme.highlight);
+    h.ui()[list].select(Some(0));
+    let after = h.render();
+    let after_inactive = count_color(&after, scheme.button_face);
+    let after_highlight = count_color(&after, scheme.highlight);
+    assert!(
+        after_inactive > before_inactive + 1000,
+        "unfocused Problems selection paints the inactive button-face row: {before_inactive} -> {after_inactive}"
+    );
+    assert!(
+        after_highlight <= before_highlight + 8,
+        "unfocused selection does not use the active highlight"
+    );
+    h.focus_widget(list);
+    let focused = h.render();
+    let focused_highlight = count_color(&focused, scheme.highlight);
+    assert!(
+        focused_highlight > after_highlight + 1000,
+        "focused Problems selection paints the active highlight: {after_highlight} -> {focused_highlight}"
+    );
+}

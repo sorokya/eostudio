@@ -745,7 +745,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
         };
         assert_eq!(
             h.ui()[label].caption(),
-            "Quest m8_d_alpha \u{00b7} Original (.oqf)"
+            "Alpha Title (m8_d_alpha) \u{00b7} Original (.oqf)"
         );
         assert_eq!(h.ui()[title].text(), "Alpha Title");
         assert_eq!(h.ui()[notes].text(), "Original notes");
@@ -1450,7 +1450,10 @@ fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
     let plain_node = h.ui()[tree]
         .find(&format!("quest:{}", plain.as_str()))
         .expect("plain quest node");
-    assert_eq!(h.ui()[tree].caption(plain_node), Some("polish1_plain"));
+    assert_eq!(
+        h.ui()[tree].caption(plain_node),
+        Some("Source Title (polish1_plain)")
+    );
 
     let tip = h
         .app()
@@ -1461,5 +1464,204 @@ fn polish1_quest_tree_shows_metadata_title_and_notes_tooltip() {
     assert!(
         h.app().tree.tooltip_for_node(plain_node).is_none(),
         "a quest without notes has no tooltip"
+    );
+}
+
+#[test]
+fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip() {
+    let source = "Main\n{\n\tquestname \"Final Tour\"\n\tversion 2\n}\n\nstate Begin\n{\n\taction End()\n}\n";
+    let Some((mut h, _temp, _hooks, _project, (named, titled))) =
+        load_fixture("m11-final-quest-names", |project| {
+            let named = insert_quest(project, "m11_display", source);
+            let titled = insert_quest(project, "m11_meta", source);
+            project.set_quest_meta(
+                titled.clone(),
+                Some(QuestMeta {
+                    title: "Meta Title".to_owned(),
+                    notes: String::new(),
+                }),
+            );
+            (named, titled)
+        })
+    else {
+        eprintln!("skipping m11_final_quest_documents_show_display_name: test data missing");
+        return;
+    };
+
+    let doc = open_quest(&mut h, &named);
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .map(|document| document.panel)
+        .expect("quest document panel");
+    assert_eq!(
+        h.ui()[panel].title(),
+        "Final Tour",
+        "tab shows the quest name"
+    );
+    assert_eq!(
+        document_title(
+            h.app().open.as_ref().map(|open| open.project.as_ref()),
+            &doc
+        ),
+        "Final Tour"
+    );
+    let dialect_label = quest_doc_state(&h, &doc).dialect_label;
+    assert_eq!(
+        h.ui()[dialect_label].caption(),
+        "Final Tour (m11_display) · Original (.oqf)"
+    );
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(0).map(str::to_owned),
+        Some("Opened Final Tour".to_owned())
+    );
+
+    // The quest key is in the document tab's tooltip.
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host visible");
+    let tab = h.ui()[dock]
+        .tab_rect(&doc.panel_id())
+        .expect("quest tab rectangle");
+    h.pointer_move(Point::new(
+        dock_rect.x + tab.x + tab.width / 2,
+        dock_rect.y + tab.y + tab.height / 2,
+    ));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(h.ui().has_tooltip(), "the document tab shows its tooltip");
+    let tip = h.ui().tooltip_text().unwrap_or("").to_owned();
+    assert!(
+        tip.contains("m11_display"),
+        "the quest tab tooltip includes the key: {tip:?}"
+    );
+    h.pointer_leave();
+    let _ = h.render();
+
+    // Metadata title wins over the source questname in the tab and header.
+    let doc_meta = open_quest(&mut h, &titled);
+    let panel = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc_meta)
+        .map(|document| document.panel)
+        .expect("titled quest panel");
+    assert_eq!(h.ui()[panel].title(), "Meta Title");
+    let dialect_label = quest_doc_state(&h, &doc_meta).dialect_label;
+    assert_eq!(
+        h.ui()[dialect_label].caption(),
+        "Meta Title (m11_meta) · Original (.oqf)"
+    );
+    let status = h.app().status;
+    assert_eq!(
+        h.ui()[status].text(0).map(str::to_owned),
+        Some("Opened Meta Title".to_owned())
+    );
+}
+
+#[test]
+fn m11_final_quest_graph_full_edges_and_hover_tooltip() {
+    let source = "Main\n{\n\tquestname \"Graph Edges\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Start\"\n\trule KilledNpcs(@npc:aeven_guard, 20) goto Next\n}\n\nstate Next\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
+    let Some((mut h, _temp, _hooks, _project, key)) =
+        load_fixture("m11-final-graph-tips", |project| {
+            insert_quest(project, "m11_graph_tips", source)
+        })
+    else {
+        eprintln!("skipping m11_final_quest_graph_full_edges_and_hover_tooltip: test data missing");
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: doc.clone(),
+        index: 1,
+    }));
+    wait_graph_ready(&mut h, &doc);
+    let (canvas, pan, zoom, label) = {
+        let quest = quest_doc_state(&h, &doc);
+        let edge = quest.graph.edges.first().expect("transition edge");
+        (
+            quest.graph_canvas,
+            quest.graph_pan,
+            quest.graph_zoom,
+            edge.label.clone(),
+        )
+    };
+    assert_eq!(
+        label, "KilledNpcs(@npc:aeven_guard, 20)",
+        "the edge model keeps the full rule text"
+    );
+    let rect = h.widget_rect(canvas).expect("graph canvas visible");
+    let mut hit = None;
+    'search: for y in (8..rect.height - 8).step_by(4) {
+        for x in (8..rect.width - 8).step_by(4) {
+            let local = Point::new(x, y);
+            if quest_doc_state(&h, &doc)
+                .graph
+                .edge_at(pan, zoom, local)
+                .is_some()
+            {
+                hit = Some(local);
+                break 'search;
+            }
+        }
+    }
+    let local = hit.expect("a hit point on a graph edge");
+    let point = Point::new(rect.x + local.x, rect.y + local.y);
+    h.pointer_move(point);
+    let _ = h.render();
+    h.pointer_move(point);
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(800));
+    let _ = h.render();
+    assert!(
+        h.ui().has_tooltip(),
+        "hovering an edge shows its rule tooltip"
+    );
+    assert_eq!(h.ui().tooltip_text(), Some(label.as_str()));
+    h.pointer_leave();
+    let _ = h.render();
+}
+
+#[test]
+fn m11_final_quest_chips_only_render_resolved_references() {
+    let Some((mut h, _temp, _hooks, _project, (key, source))) = load_fixture(
+        "m11-final-chips",
+        |project| {
+            let item = first_key(project, "items");
+            let source = format!(
+                "Main\n{{\n\tquestname \"Chip Test\"\n\tversion 2\n}}\n\nstate Begin\n{{\n\taction GiveItem(@item:{}, 1)\n\taction GiveItem(@item:not_a_real_item_key, 1)\n\taction End()\n}}\n",
+                item.as_str()
+            );
+            let key = insert_quest(project, "m11_chips", &source);
+            (key, source)
+        },
+    ) else {
+        eprintln!(
+            "skipping m11_final_quest_chips_only_render_resolved_references: test data missing"
+        );
+        return;
+    };
+    let doc = open_quest(&mut h, &key);
+    let memo = quest_memo(&h, &doc);
+    assert_eq!(
+        h.ui()[memo].chips().len(),
+        1,
+        "only the complete resolved reference becomes a chip"
+    );
+    let typed = source.replace("@item:not_a_real_item_key", "@item:a");
+    h.ui()[memo].set_text(typed.clone());
+    h.send(Msg::Quest(QuestMsg::TextChanged {
+        doc: doc.clone(),
+        text: typed,
+    }));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[memo].chips().len(),
+        1,
+        "a partial or unresolved reference is not rendered as a chip"
     );
 }

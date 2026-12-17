@@ -1046,3 +1046,85 @@ fn m48_d_skill_master_references_and_screenshots() {
     save_app_screenshot(&mut small, "m48-d-skill-master-900.png");
     drop(small);
 }
+
+#[test]
+fn m11_final_skill_grid_paints_inactive_and_active_selection() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_final_skill_grid_paints_selection: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m11_final_skill_grid_paints_selection: client data missing");
+        return;
+    };
+    let temp = TempDir::new("m11-final-skill-selection");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let (key, row) = u1_find_skill_master(&initial)
+        .or_else(|| {
+            m47_v1_sorted_keys(&initial, "skill_masters")
+                .into_iter()
+                .next()
+                .map(|key| (key, 0))
+        })
+        .expect("a skill master");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = m47_v1_open_record(&mut h, "skill_masters", &key);
+    let _ = h.render();
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.editor.as_ref())
+        .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+        .map(|grid| grid.grid)
+        .expect("skills grid");
+    let rect = h.widget_rect(grid).expect("skills grid visible");
+    let metrics = h.ui().theme_metrics();
+    let header = 24;
+    let cell_top = rect.y + metrics.field_border.max(0) + header + row as i32 * 24;
+    let row_rect = bevel::Rect::new(rect.x + 2, cell_top, (rect.width - 20).max(10), 24);
+    let count_row_color = |image: &bevel::testing::Image, color: bevel::Color| -> usize {
+        let rgba = [color.r, color.g, color.b, color.a];
+        let mut count = 0;
+        for y in row_rect.y.max(0)..row_rect.bottom().min(image.height as i32) {
+            for x in row_rect.x.max(0)..row_rect.right().min(image.width as i32) {
+                if image.pixel(x as u32, y as u32) == rgba {
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    let scheme = h.ui().scheme().clone();
+    h.ui()[grid].select(None);
+    let before = h.render();
+    let before_inactive = count_row_color(&before, scheme.button_face);
+    let before_highlight = count_row_color(&before, scheme.highlight);
+    h.ui()[grid].select(Some((row, 0)));
+    let after = h.render();
+    let unfocused = count_row_color(&after, scheme.button_face);
+    let unfocused_highlight = count_row_color(&after, scheme.highlight);
+    assert!(
+        unfocused > before_inactive + 400,
+        "programmatic selection paints the inactive button-face highlight: {before_inactive} -> {unfocused}"
+    );
+    assert!(
+        unfocused_highlight <= before_highlight + 4,
+        "an unfocused grid uses the inactive colour, not the active highlight"
+    );
+    h.focus_widget(grid);
+    let focused = h.render();
+    let focused_highlight = count_row_color(&focused, scheme.highlight);
+    assert!(
+        focused_highlight > unfocused_highlight + 400,
+        "the focused grid paints the active highlight: {unfocused_highlight} -> {focused_highlight}"
+    );
+}

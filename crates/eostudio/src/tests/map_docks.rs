@@ -830,3 +830,134 @@ fn m7_int_editor_and_chest_warning_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m7-int-chest-warning.png");
 }
+
+#[test]
+fn m11_final_map_docks_hide_without_active_map_and_minimap_is_compact_left() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m11_final_map_docks_hide_without_active_map: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m11_final_map_docks_hide_without_active_map: client data missing");
+        return;
+    };
+    let temp = TempDir::new("m11-final-map-docks");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_a = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a first map");
+    let map_b = project
+        .map_documents
+        .keys()
+        .find(|key| **key != map_a)
+        .cloned()
+        .expect("a second map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1280, 800).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let doc_a = m47_v1_open_map(&mut h, &map_a);
+    let _ = h.render();
+    let minimap_button = m47_v1_map_doc(&h, &doc_a)
+        .expect("map A document")
+        .minimap_button;
+    if !h.ui()[minimap_button].is_checked() {
+        h.click_widget(minimap_button);
+    }
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(120));
+    let _ = h.render();
+    let host = h.app().dock;
+    let panel_ids = [
+        crate::map_edit::properties::PROPERTIES_PANEL_ID,
+        crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID,
+        crate::map_edit::minimap::MINIMAP_PANEL_ID,
+    ];
+    for id in panel_ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(false),
+            "{id} is visible with an active map"
+        );
+    }
+    assert_eq!(
+        h.ui()[host].panel_side(crate::map_edit::minimap::MINIMAP_PANEL_ID),
+        Some(bevel::DockSide::Left),
+        "minimap docks in the left column, not as a right-hand column"
+    );
+    let minimap_canvas = h
+        .app()
+        .minimap_dock
+        .as_ref()
+        .map(|dock| dock.canvas)
+        .expect("minimap dock");
+    let canvas_rect = h
+        .widget_rect(minimap_canvas)
+        .expect("minimap canvas visible");
+    assert!(
+        canvas_rect.width <= 260 && canvas_rect.height <= 240,
+        "minimap defaults to a compact ~220x220 panel: {canvas_rect:?}"
+    );
+
+    // Close All hides every map dock and leaves no stale map bound behind.
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    for id in panel_ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(true),
+            "{id} is hidden after Close All"
+        );
+    }
+
+    // Opening a second map re-shows and rebinds the docks to it.
+    let doc_b = m47_v1_open_map(&mut h, &map_b);
+    let _ = h.render();
+    for id in panel_ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(false),
+            "{id} returns when a map is active"
+        );
+    }
+    assert_eq!(
+        h.app()
+            .properties_dock
+            .as_ref()
+            .expect("properties dock")
+            .map_key,
+        map_b,
+        "Map Properties rebinds to the newly active map"
+    );
+    assert_eq!(
+        h.app()
+            .minimap_dock
+            .as_ref()
+            .and_then(|dock| dock.map_key.clone()),
+        Some(map_b.clone()),
+        "Minimap rebinds to the newly active map"
+    );
+
+    // Switching to a non-map document hides them again while the map stays open.
+    h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+    let _ = h.render();
+    for id in panel_ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(true),
+            "{id} hides when the active document is not a map"
+        );
+    }
+    // Returning to the map brings them back.
+    h.send(Msg::Document(DocumentMsg::Open(doc_b)));
+    let _ = h.render();
+    for id in panel_ids {
+        assert_eq!(
+            h.ui()[host].is_panel_closed(id),
+            Some(false),
+            "{id} returns when the map tab is active again"
+        );
+    }
+}

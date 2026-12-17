@@ -131,10 +131,9 @@ impl QuestEnvView<'_> {
         self.data.icon(kind, key)
     }
 
-    /// The display name for a reference, falling back to its key.
-    pub fn display(&self, kind: RefKind, key: &str) -> String {
+    /// The display name when the reference resolves to an existing project record.
+    pub fn resolved_display(&self, kind: RefKind, key: &str) -> Option<String> {
         self.display_name(&SymbolicRef::new(kind, key))
-            .unwrap_or_else(|| key.to_owned())
     }
 
     /// The merged catalogue used by this project.

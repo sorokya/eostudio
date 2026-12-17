@@ -935,3 +935,39 @@ fn m6_a2_passthrough_files_are_not_shown_or_openable() {
         "passthrough documents do not open"
     );
 }
+
+#[test]
+fn m11_final_strings_editor_opens_at_first_line() {
+    let Some((mut h, _temp, _hooks, _project)) = load_fixture("m11-final-strings-top") else {
+        eprintln!("skipping m11_final_strings_editor_opens_at_first_line: test data is missing");
+        return;
+    };
+    let doc = DocKey::Text("strings/dat001.toml".to_owned());
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    let grid = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.grid)
+        .expect("strings document open");
+    assert_eq!(
+        h.ui()[grid].top_row(),
+        0,
+        "the strings grid opens at line 1, not scrolled past the first lines"
+    );
+    assert_eq!(h.ui()[grid].cell(0, 0), "1");
+    assert_eq!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.strings.as_ref())
+            .and_then(|strings| strings.selected),
+        None,
+        "opening selects nothing so there is no navigation scroll"
+    );
+}

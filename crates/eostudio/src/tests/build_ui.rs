@@ -451,6 +451,33 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
     );
     let report_total = open_loss_doc(&h).content.report.issues.len();
     assert!(report_total > 0, "EOSERV export has a loss report");
+    {
+        let list = open_loss_doc(&h).list;
+        let report = open_loss_doc(&h).content.report.clone();
+        let labels = open_loss_doc(&h).record_labels.clone();
+        let action_width = h.ui()[list].columns()[1].get_width();
+        let needed = h.ui().text_size("approximated", false).width + 8;
+        assert!(
+            action_width >= needed,
+            "Action column fits 'approximated' by default: {action_width} < {needed}"
+        );
+        let mut checked_drop = false;
+        for (index, issue) in report.issues.iter().enumerate() {
+            if issue.file == "drops.ini" && issue.code == "drop-rate-normalised" {
+                checked_drop = true;
+                let label = labels.get(index).expect("record display label");
+                assert!(
+                    !label.chars().all(|ch| ch.is_ascii_digit()),
+                    "drop loss record is not a raw numeric id: {label:?}"
+                );
+                assert!(
+                    label.contains('(') && label.ends_with(')'),
+                    "drop loss record shows the display name with key: {label:?}"
+                );
+            }
+        }
+        assert!(checked_drop, "the EOSERV export reports drop losses");
+    }
     save_app_screenshot(&mut h, "m11-b-loss-report.png");
 
     // Sorting and link activation on the loss tab.

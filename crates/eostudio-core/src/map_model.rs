@@ -1021,11 +1021,11 @@ pub fn map_height(document: &MapDocument, _schema: &Schema) -> i32 {
     record_int_or(&document.header, "height", 0)
 }
 
-/// Map name for UI display, falling back to the map key when empty.
+/// Map name for UI display, falling back to `Unnamed map (<key>)` when the header name is empty.
 pub fn map_display_name(key: &Key, document: &MapDocument, schema: &Schema) -> String {
     let trimmed = map_name(document, schema).trim();
     if trimmed.is_empty() {
-        key.as_str().to_owned()
+        format!("Unnamed map ({key})")
     } else {
         trimmed.to_owned()
     }
