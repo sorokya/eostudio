@@ -12,12 +12,13 @@ use thiserror::Error;
 
 use crate::formulas::FormulaField;
 pub use crate::index::FieldPath;
-use crate::index::RefIndex;
-use crate::keys::Key;
+use crate::index::{MapSite, RefIndex, RefSite, Source};
+use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
+use crate::map::{MapGraphicLayer, MapHeader, ProjectMap};
 use crate::project::Project;
 use crate::record::refs::target_table;
-use crate::record::{Record, RefValue, Value};
-use crate::schema::{Field, FieldType, Schema};
+use crate::record::{Record, RefValue, Value, default_record, owner_field_name};
+use crate::schema::{EO_CHAR_MAX, Field, FieldType, Schema};
 
 /// A record addressed by its table and stable key.
 ///
@@ -88,6 +89,38 @@ pub enum Command {
         old: Option<String>,
         new: Option<String>,
     },
+    /// Create a record with its schema defaults and any attached records.
+    CreateRecord {
+        table: String,
+        key: Key,
+        record: Record,
+        attached: Vec<(String, Vec<Record>)>,
+    },
+    /// Delete a record, keeping the record, its attached tables, table position
+    /// and locked id so undo restores it exactly.
+    DeleteRecord {
+        table: String,
+        key: Key,
+        record: Record,
+        attached: Vec<(String, Vec<Record>)>,
+        index: usize,
+        lock_id: Option<u32>,
+    },
+    /// Rename a record key and rewrite every reference to it.
+    RenameKey { table: String, old: Key, new: Key },
+    /// Create a map with the given header and size.
+    CreateMap { key: Key, map: ProjectMap },
+    /// Duplicate a map under a new key.
+    DuplicateMap { key: Key, map: ProjectMap },
+    /// Delete a map, keeping it for revert.
+    DeleteMap {
+        key: Key,
+        map: ProjectMap,
+        index: usize,
+        lock_id: Option<u32>,
+    },
+    /// Rename a map key and rewrite every reference to it.
+    RenameMapKey { old: Key, new: Key },
     /// A group of commands applied in order and reverted in reverse.
     Composite(Vec<Command>),
 }
@@ -102,7 +135,44 @@ impl Command {
             | Self::MoveListItem { target, .. } => Some(target),
             Self::SetFormula { .. } => None,
             Self::SetGfxName { .. } => None,
+            Self::CreateRecord { .. }
+            | Self::DeleteRecord { .. }
+            | Self::RenameKey { .. }
+            | Self::CreateMap { .. }
+            | Self::DuplicateMap { .. }
+            | Self::DeleteMap { .. }
+            | Self::RenameMapKey { .. } => None,
             Self::Composite(commands) => commands.iter().find_map(Self::target),
+        }
+    }
+
+    /// A short human-readable name for the command, used by Edit > Undo/Redo
+    /// menu captions.
+    pub fn label(&self) -> String {
+        match self {
+            Self::SetValue { target, path, .. } => format!("Edit {target} {path}"),
+            Self::InsertListItem { target, path, .. } => {
+                format!("Insert row in {target} {path}")
+            }
+            Self::RemoveListItem { target, path, .. } => {
+                format!("Remove row from {target} {path}")
+            }
+            Self::MoveListItem { target, path, .. } => {
+                format!("Move row in {target} {path}")
+            }
+            Self::SetFormula { field, .. } => format!("Edit formula {field}"),
+            Self::SetGfxName { number, .. } => format!("Rename gfx{number:03}"),
+            Self::CreateRecord { table, key, .. } => format!("Create {table}/{key}"),
+            Self::DeleteRecord { table, key, .. } => format!("Delete {table}/{key}"),
+            Self::RenameKey { old, .. } => format!("Rename key {old}"),
+            Self::CreateMap { key, .. } => format!("Create map {key}"),
+            Self::DuplicateMap { key, .. } => format!("Duplicate map {key}"),
+            Self::DeleteMap { key, .. } => format!("Delete map {key}"),
+            Self::RenameMapKey { old, .. } => format!("Rename key {old}"),
+            Self::Composite(commands) => commands
+                .first()
+                .map(Self::label)
+                .unwrap_or_else(|| "Edit".to_owned()),
         }
     }
 
@@ -232,6 +302,43 @@ impl Command {
                 }
             }
             Self::SetGfxName { .. } => Ok(()),
+            Self::CreateRecord {
+                table,
+                key,
+                record,
+                attached,
+            } => validate_create_record(project, table, key, record, attached),
+            Self::DeleteRecord { table, key, .. } => {
+                if project.schema(table).is_none() {
+                    return Err(EditError::UnknownTable(table.clone()));
+                }
+                if !project
+                    .tables
+                    .get(table)
+                    .is_some_and(|records| records.contains_key(key))
+                {
+                    return Err(EditError::MissingRecord {
+                        table: table.clone(),
+                        key: key.clone(),
+                    });
+                }
+                Ok(())
+            }
+            Self::RenameKey { table, old, new } => validate_rename_record(project, table, old, new),
+            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
+                validate_create_map(project, key, map)
+            }
+            Self::DeleteMap { key, .. } => {
+                if project.maps.contains_key(key) {
+                    Ok(())
+                } else {
+                    Err(EditError::MissingRecord {
+                        table: "maps".to_owned(),
+                        key: key.clone(),
+                    })
+                }
+            }
+            Self::RenameMapKey { old, new } => validate_rename_map(project, old, new),
             Self::Composite(commands) => {
                 for command in commands {
                     command.validate(project)?;
@@ -303,6 +410,24 @@ impl Command {
                 project.set_gfx_name(*number, new.as_deref());
                 Ok(())
             }
+            Self::CreateRecord {
+                table,
+                key,
+                record,
+                attached,
+            } => apply_create_record(project, refs, table, key, record, attached),
+            Self::DeleteRecord {
+                table,
+                key,
+                lock_id,
+                ..
+            } => apply_delete_record(project, refs, table, key, *lock_id),
+            Self::RenameKey { table, old, new } => apply_rename_key(project, refs, table, old, new),
+            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
+                apply_create_map(project, refs, key, map)
+            }
+            Self::DeleteMap { key, lock_id, .. } => apply_delete_map(project, refs, key, *lock_id),
+            Self::RenameMapKey { old, new } => apply_rename_map_key(project, refs, old, new),
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().enumerate() {
                     if let Err(error) = command.apply(project, refs) {
@@ -382,6 +507,35 @@ impl Command {
                 project.set_gfx_name(*number, old.as_deref());
                 Ok(())
             }
+            Self::CreateRecord {
+                table,
+                key,
+                record,
+                attached,
+            } => revert_create_record(project, refs, table, key, record, attached),
+            Self::DeleteRecord {
+                table,
+                key,
+                record,
+                attached,
+                index,
+                lock_id,
+            } => revert_delete_record(
+                project, refs, table, key, record, attached, *index, *lock_id,
+            ),
+            Self::RenameKey { table, old, new } => {
+                revert_rename_key(project, refs, table, old, new)
+            }
+            Self::CreateMap { key, map } | Self::DuplicateMap { key, map } => {
+                revert_create_map(project, refs, key, map)
+            }
+            Self::DeleteMap {
+                key,
+                map,
+                index,
+                lock_id,
+            } => revert_delete_map(project, refs, key, map, *index, *lock_id),
+            Self::RenameMapKey { old, new } => revert_rename_map_key(project, refs, old, new),
             Self::Composite(commands) => {
                 for (index, command) in commands.iter().rev().enumerate() {
                     if let Err(error) = command.revert(project, refs) {
@@ -397,6 +551,1092 @@ impl Command {
             }
         }
     }
+}
+
+/// The highest id never used before for a new record in `table` (DESIGN
+/// §4.3: ids are assigned at export, and deleted ids are not reused).
+fn next_unused_id(project: &Project, table: &str) -> u32 {
+    project
+        .lock
+        .table(table)
+        .map(|lock| lock.high_water().saturating_add(1).max(1))
+        .unwrap_or(1)
+}
+
+/// Allocates a key for `name` in a record table, unique in that table.
+pub fn unique_record_key(project: &Project, table: &str, name: &str) -> Key {
+    let existing: Vec<Key> = project
+        .tables
+        .get(table)
+        .map(|records| records.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut allocator = KeyAllocator::new(existing);
+    allocator.allocate(name, table_singular(table), next_unused_id(project, table))
+}
+
+/// Allocates a key for `name` in the map table, unique there.
+pub fn unique_map_key(project: &Project, name: &str) -> Key {
+    let existing: Vec<Key> = project.maps.keys().cloned().collect();
+    let mut allocator = KeyAllocator::new(existing);
+    allocator.allocate(name, "map", next_unused_id(project, "maps"))
+}
+
+fn name_field(schema: &Schema) -> Option<&Field> {
+    schema
+        .fields
+        .iter()
+        .find(|field| field.role(&crate::schema::Role::Name))
+}
+
+fn record_name(schema: &Schema, record: &Record) -> Option<String> {
+    let field = name_field(schema)?;
+    match record.get(&field.name) {
+        Some(Value::Str(name)) if !name.trim().is_empty() => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn fit_name_with_copy(name: &str, schema: &Schema) -> String {
+    let max = name_field(schema).and_then(|field| match field.ty {
+        FieldType::String { max_length } => Some(max_length as usize),
+        _ => None,
+    });
+    let mut base = name.to_owned();
+    let suffix = " copy";
+    if let Some(max) = max {
+        let suffix_len = suffix.len();
+        if max <= suffix_len {
+            return suffix.chars().take(max).collect();
+        }
+        while base.len() + suffix_len > max {
+            if base.pop().is_none() {
+                break;
+            }
+        }
+        while !base.is_char_boundary(base.len()) {
+            base.pop();
+        }
+    }
+    format!("{base}{suffix}")
+}
+
+fn set_owner_field(schema: &Schema, records: &mut [Record], owner: &Key) {
+    let Some(field_name) = owner_field_name(schema) else {
+        return;
+    };
+    let is_ref = schema
+        .fields
+        .iter()
+        .find(|field| field.name == field_name)
+        .is_some_and(|field| field.reference.is_some());
+    let value = if is_ref {
+        Value::Ref(RefValue::Key(owner.clone()))
+    } else {
+        Value::Int(0)
+    };
+    for record in records {
+        if record.contains_key(field_name) {
+            record.insert(field_name.to_owned(), value.clone());
+        }
+    }
+}
+
+/// Default attached records for a new owner (one blank record per attached
+/// table, with its owner field set to `owner`).
+pub fn default_attached_records(
+    project: &Project,
+    table: &str,
+    owner: &Key,
+) -> Vec<(String, Vec<Record>)> {
+    project
+        .attached_schemas(table)
+        .into_iter()
+        .map(|schema| {
+            let mut record = default_record(schema);
+            let mut list = vec![record.clone()];
+            set_owner_field(schema, &mut list, owner);
+            record = list.remove(0);
+            (schema.table.clone(), vec![record])
+        })
+        .collect()
+}
+
+/// Builds a command that creates a blank record (schema defaults) in `table`.
+pub fn create_record_command(project: &Project, table: &str) -> Result<Command, EditError> {
+    let schema = project
+        .schema(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    if schema.attach_to.is_some() {
+        return Err(EditError::InvalidValue {
+            path: table.to_owned(),
+            reason: "records of an attached table are created with their owner".to_owned(),
+        });
+    }
+    let record = default_record(schema);
+    let name = record_name(schema, &record).unwrap_or_default();
+    let key = unique_record_key(project, table, &name);
+    let attached = default_attached_records(project, table, &key);
+    Ok(Command::CreateRecord {
+        table: table.to_owned(),
+        key,
+        record,
+        attached,
+    })
+}
+
+/// Builds a command that duplicates an existing record named `"<name> copy"`.
+pub fn duplicate_record_command(
+    project: &Project,
+    table: &str,
+    source: &Key,
+) -> Result<Command, EditError> {
+    let schema = project
+        .schema(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    let source_record = project
+        .tables
+        .get(table)
+        .and_then(|records| records.get(source))
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: table.to_owned(),
+            key: source.clone(),
+        })?;
+    let mut record = source_record;
+    let original = record_name(schema, &record).unwrap_or_else(|| source.to_string());
+    let copy_name = fit_name_with_copy(&original, schema);
+    if let Some(field) = name_field(schema) {
+        record.insert(field.name.clone(), Value::Str(copy_name.clone()));
+    }
+    let key = unique_record_key(project, table, &copy_name);
+    let attached = project
+        .attached_lists(table, source)
+        .into_iter()
+        .map(|(attached_table, mut records)| {
+            if let Some(attached_schema) = project.schema(&attached_table) {
+                set_owner_field(attached_schema, &mut records, &key);
+            }
+            (attached_table, records)
+        })
+        .collect();
+    Ok(Command::CreateRecord {
+        table: table.to_owned(),
+        key,
+        record,
+        attached,
+    })
+}
+
+/// Builds a command that deletes a record, keeping it and its attached tables
+/// for revert.
+pub fn delete_record_command(
+    project: &Project,
+    table: &str,
+    key: &Key,
+) -> Result<Command, EditError> {
+    let records = project
+        .tables
+        .get(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    let record = records
+        .get(key)
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: table.to_owned(),
+            key: key.clone(),
+        })?;
+    let index = records.get_index_of(key).unwrap_or(records.len());
+    let attached = project.attached_lists(table, key);
+    let lock_id = project.lock.table(table).and_then(|lock| lock.id_of(key));
+    Ok(Command::DeleteRecord {
+        table: table.to_owned(),
+        key: key.clone(),
+        record,
+        attached,
+        index,
+        lock_id,
+    })
+}
+
+/// Builds a command that renames a record key and rewrites every reference to
+/// it.
+pub fn rename_key_command(
+    project: &Project,
+    table: &str,
+    old: &Key,
+    new: &Key,
+) -> Result<Command, EditError> {
+    let command = Command::RenameKey {
+        table: table.to_owned(),
+        old: old.clone(),
+        new: new.clone(),
+    };
+    command.validate(project)?;
+    Ok(command)
+}
+
+/// Builds an empty map with `width`/`height` stored in the map header.
+pub fn new_project_map(name: &str, width: i32, height: i32) -> ProjectMap {
+    ProjectMap {
+        header: MapHeader {
+            rid: [0, 0],
+            name: name.to_owned(),
+            map_type: 0,
+            timed_effect: 0,
+            music_id: 0,
+            music_control: 0,
+            ambient_sound_id: 0,
+            width,
+            height,
+            fill_tile: 0,
+            map_available: true,
+            can_scroll: true,
+            relog_x: 0,
+            relog_y: 0,
+            reserved_header_byte: 0,
+        },
+        npcs: Vec::new(),
+        legacy_door_keys: Vec::new(),
+        items: Vec::new(),
+        tile_spec_rows: Vec::new(),
+        warp_rows: Vec::new(),
+        graphic_layers: std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() }),
+        signs: Vec::new(),
+    }
+}
+
+fn validate_map_size(width: i32, height: i32) -> Result<(), EditError> {
+    for (name, value) in [("width", width), ("height", height)] {
+        if value < 0 || i64::from(value) > EO_CHAR_MAX {
+            return Err(EditError::InvalidValue {
+                path: name.to_owned(),
+                reason: format!("map {name} must be 0..={EO_CHAR_MAX}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Builds a command that creates a new empty map of `width` x `height`.
+pub fn create_map_command(
+    project: &Project,
+    width: i32,
+    height: i32,
+) -> Result<Command, EditError> {
+    validate_map_size(width, height)?;
+    let name = "New Map";
+    let key = unique_map_key(project, name);
+    Ok(Command::CreateMap {
+        key,
+        map: new_project_map(name, width, height),
+    })
+}
+
+/// Builds a command that duplicates an existing map named `"<name> copy"`.
+pub fn duplicate_map_command(project: &Project, source: &Key) -> Result<Command, EditError> {
+    let map = project
+        .maps
+        .get(source)
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: source.clone(),
+        })?;
+    let original = if map.header.name.trim().is_empty() {
+        source.to_string()
+    } else {
+        map.header.name.trim().to_owned()
+    };
+    let mut copy = map;
+    let copy_name = format!("{original} copy");
+    copy.header.name = copy_name.clone();
+    let key = unique_map_key(project, &copy_name);
+    Ok(Command::DuplicateMap { key, map: copy })
+}
+
+/// Builds a command that deletes a map, keeping it for revert.
+pub fn delete_map_command(project: &Project, key: &Key) -> Result<Command, EditError> {
+    let map = project
+        .maps
+        .get(key)
+        .cloned()
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: key.clone(),
+        })?;
+    let index = project.maps.get_index_of(key).unwrap_or(project.maps.len());
+    let lock_id = project.lock.table("maps").and_then(|lock| lock.id_of(key));
+    Ok(Command::DeleteMap {
+        key: key.clone(),
+        map,
+        index,
+        lock_id,
+    })
+}
+
+/// Builds a command that renames a map key and rewrites every reference to it.
+pub fn rename_map_key_command(
+    project: &Project,
+    old: &Key,
+    new: &Key,
+) -> Result<Command, EditError> {
+    let command = Command::RenameMapKey {
+        old: old.clone(),
+        new: new.clone(),
+    };
+    command.validate(project)?;
+    Ok(command)
+}
+
+fn key_rule_message(error: KeyError) -> String {
+    match error {
+        KeyError::Empty => "Key cannot be empty".to_owned(),
+        KeyError::TooLong { len, max } => {
+            format!("Key must be at most {max} characters (it is {len})")
+        }
+        KeyError::InvalidStart { .. } | KeyError::InvalidChar { .. } => {
+            "Only lowercase letters, digits, _ and - are allowed".to_owned()
+        }
+    }
+}
+
+fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
+    project
+        .schema(table)
+        .and_then(|schema| {
+            project
+                .tables
+                .get(table)
+                .and_then(|records| records.get(key))
+                .and_then(|record| record_name(schema, record))
+        })
+        .unwrap_or_else(|| key.to_string())
+}
+
+fn map_display_name(project: &Project, key: &Key) -> String {
+    project
+        .maps
+        .get(key)
+        .map(|map| map.header.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// Validates a candidate new record key for a rename dialog. Returns the
+/// parsed key or a readable reason.
+pub fn validate_rename_key_text(
+    project: &Project,
+    table: &str,
+    old: &Key,
+    text: &str,
+) -> Result<Key, String> {
+    let key = Key::new(text).map_err(key_rule_message)?;
+    if key == *old {
+        return Ok(key);
+    }
+    if project
+        .tables
+        .get(table)
+        .is_some_and(|records| records.contains_key(&key))
+    {
+        return Err(format!(
+            "Key already used by {}",
+            record_display_name(project, table, &key)
+        ));
+    }
+    if project
+        .lock
+        .table(table)
+        .is_some_and(|lock| lock.id_of(&key).is_some())
+    {
+        return Err("Key already used in ids.lock.toml".to_owned());
+    }
+    Ok(key)
+}
+
+/// Validates a candidate new map key for a rename dialog.
+pub fn validate_rename_map_key_text(
+    project: &Project,
+    old: &Key,
+    text: &str,
+) -> Result<Key, String> {
+    let key = Key::new(text).map_err(key_rule_message)?;
+    if key == *old {
+        return Ok(key);
+    }
+    if project.maps.contains_key(&key) {
+        return Err(format!(
+            "Key already used by {}",
+            map_display_name(project, &key)
+        ));
+    }
+    if project
+        .lock
+        .table("maps")
+        .is_some_and(|lock| lock.id_of(&key).is_some())
+    {
+        return Err("Key already used in ids.lock.toml".to_owned());
+    }
+    Ok(key)
+}
+
+fn validate_record_fields(schema: &Schema, record: &Record) -> Result<(), EditError> {
+    for field in &schema.fields {
+        let path = FieldPath::new(field.name.clone());
+        let Some(value) = record.get(&field.name) else {
+            return Err(EditError::InvalidValue {
+                path: field.name.clone(),
+                reason: "missing field".to_owned(),
+            });
+        };
+        validate_field_value(schema, field, value, &path)?;
+    }
+    Ok(())
+}
+
+fn validate_create_record(
+    project: &Project,
+    table: &str,
+    key: &Key,
+    record: &Record,
+    attached: &[(String, Vec<Record>)],
+) -> Result<(), EditError> {
+    let schema = project
+        .schema(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    if schema.attach_to.is_some() {
+        return Err(EditError::InvalidValue {
+            path: table.to_owned(),
+            reason: "records of an attached table are created with their owner".to_owned(),
+        });
+    }
+    if project
+        .tables
+        .get(table)
+        .is_some_and(|records| records.contains_key(key))
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{key}"),
+            reason: "a record with this key already exists".to_owned(),
+        });
+    }
+    validate_record_fields(schema, record)?;
+    for (attached_table, records) in attached {
+        let attached_schema = project
+            .schema(attached_table)
+            .ok_or_else(|| EditError::UnknownTable(attached_table.clone()))?;
+        if attached_schema
+            .attach_to
+            .as_ref()
+            .is_none_or(|attachment| attachment.table != table)
+        {
+            return Err(EditError::InvalidValue {
+                path: attached_table.clone(),
+                reason: format!("`{attached_table}` is not attached to `{table}`"),
+            });
+        }
+        for attached_record in records {
+            validate_record_fields(attached_schema, attached_record)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_rename_record(
+    project: &Project,
+    table: &str,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let records = project
+        .tables
+        .get(table)
+        .ok_or_else(|| EditError::UnknownTable(table.to_owned()))?;
+    if !records.contains_key(old) {
+        return Err(EditError::MissingRecord {
+            table: table.to_owned(),
+            key: old.clone(),
+        });
+    }
+    if old == new {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{old}"),
+            reason: "the key is unchanged".to_owned(),
+        });
+    }
+    if records.contains_key(new) {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{new}"),
+            reason: "a record with this key already exists".to_owned(),
+        });
+    }
+    if project
+        .lock
+        .table(table)
+        .is_some_and(|lock| lock.id_of(new).is_some())
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("{table}/{new}"),
+            reason: "this key already has an id in ids.lock.toml".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_create_map(project: &Project, key: &Key, map: &ProjectMap) -> Result<(), EditError> {
+    if project.maps.contains_key(key) {
+        return Err(EditError::InvalidValue {
+            path: format!("maps/{key}"),
+            reason: "a map with this key already exists".to_owned(),
+        });
+    }
+    validate_map_size(map.header.width, map.header.height)
+}
+
+fn validate_rename_map(project: &Project, old: &Key, new: &Key) -> Result<(), EditError> {
+    if !project.maps.contains_key(old) {
+        return Err(EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: old.clone(),
+        });
+    }
+    if old == new {
+        return Err(EditError::InvalidValue {
+            path: format!("maps/{old}"),
+            reason: "the key is unchanged".to_owned(),
+        });
+    }
+    if project.maps.contains_key(new) {
+        return Err(EditError::InvalidValue {
+            path: format!("maps/{new}"),
+            reason: "a map with this key already exists".to_owned(),
+        });
+    }
+    if project
+        .lock
+        .table("maps")
+        .is_some_and(|lock| lock.id_of(new).is_some())
+    {
+        return Err(EditError::InvalidValue {
+            path: format!("maps/{new}"),
+            reason: "this key already has an id in ids.lock.toml".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn apply_create_record(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    table: &str,
+    key: &Key,
+    record: &Record,
+    attached: &[(String, Vec<Record>)],
+) -> Result<(), EditError> {
+    let index = project.tables.get(table).map_or(0, |records| records.len());
+    project.insert_record_at(table, key.clone(), index, record.clone(), attached.to_vec());
+    refs.update_record(table, key, None, Some(record));
+    for (attached_table, records) in attached {
+        refs.update_attached(attached_table, key, &[], records);
+    }
+    Ok(())
+}
+
+fn revert_create_record(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    table: &str,
+    key: &Key,
+    record: &Record,
+    attached: &[(String, Vec<Record>)],
+) -> Result<(), EditError> {
+    let removed = project
+        .remove_record_with_attached(table, key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: table.to_owned(),
+            key: key.clone(),
+        })?;
+    let _ = record;
+    let _ = attached;
+    refs.update_record(table, key, Some(&removed.0), None);
+    for (attached_table, records) in &removed.2 {
+        refs.update_attached(attached_table, key, records, &[]);
+    }
+    Ok(())
+}
+
+fn apply_delete_record(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    table: &str,
+    key: &Key,
+    lock_id: Option<u32>,
+) -> Result<(), EditError> {
+    let removed = project
+        .remove_record_with_attached(table, key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: table.to_owned(),
+            key: key.clone(),
+        })?;
+    refs.update_record(table, key, Some(&removed.0), None);
+    for (attached_table, records) in &removed.2 {
+        refs.update_attached(attached_table, key, records, &[]);
+    }
+    if lock_id.is_some() && project.lock.remove(table, key) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn revert_delete_record(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    table: &str,
+    key: &Key,
+    record: &Record,
+    attached: &[(String, Vec<Record>)],
+    index: usize,
+    lock_id: Option<u32>,
+) -> Result<(), EditError> {
+    project.insert_record_at(table, key.clone(), index, record.clone(), attached.to_vec());
+    refs.update_record(table, key, None, Some(record));
+    for (attached_table, records) in attached {
+        refs.update_attached(attached_table, key, &[], records);
+    }
+    if let Some(id) = lock_id {
+        project
+            .lock
+            .insert_if_missing(table, key.clone(), id)
+            .map_err(|error| EditError::InvalidValue {
+                path: format!("{table}/{key}"),
+                reason: error.to_string(),
+            })?;
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+fn apply_create_map(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    map: &ProjectMap,
+) -> Result<(), EditError> {
+    project.insert_map(key.clone(), map.clone());
+    refs.update_map(key, None, Some(map));
+    Ok(())
+}
+
+fn revert_create_map(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    map: &ProjectMap,
+) -> Result<(), EditError> {
+    let removed = project
+        .remove_map(key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: key.clone(),
+        })?;
+    let _ = map;
+    refs.update_map(key, Some(&removed), None);
+    Ok(())
+}
+
+fn apply_delete_map(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    lock_id: Option<u32>,
+) -> Result<(), EditError> {
+    let removed = project
+        .remove_map(key)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: key.clone(),
+        })?;
+    refs.update_map(key, Some(&removed), None);
+    if lock_id.is_some() && project.lock.remove("maps", key) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+fn revert_delete_map(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    key: &Key,
+    map: &ProjectMap,
+    index: usize,
+    lock_id: Option<u32>,
+) -> Result<(), EditError> {
+    project.insert_map_at(key.clone(), index, map.clone());
+    refs.update_map(key, None, Some(map));
+    if let Some(id) = lock_id {
+        project
+            .lock
+            .insert_if_missing("maps", key.clone(), id)
+            .map_err(|error| EditError::InvalidValue {
+                path: format!("maps/{key}"),
+                reason: error.to_string(),
+            })?;
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+/// Rewrites every indexed reference to `(target_table, old)` to `new`.
+fn rewrite_references(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    target_table: &str,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let sites: Vec<RefSite> = refs.refs_to(target_table, old).to_vec();
+    for site in sites {
+        match &site.source {
+            Source::Record { table, key } => {
+                let Some(schema) = project.schema(table).cloned() else {
+                    return Err(EditError::UnknownTable(table.clone()));
+                };
+                let Some(old_record) = project
+                    .tables
+                    .get(table)
+                    .and_then(|records| records.get(key))
+                    .cloned()
+                else {
+                    continue;
+                };
+                let mut new_record = old_record.clone();
+                let steps = parse_steps(&site.path)?;
+                replace_ref_in_record(&mut new_record, &schema.fields, &steps, old, new)?;
+                project.insert_record(table, key.clone(), new_record.clone());
+                refs.update_record(table, key, Some(&old_record), Some(&new_record));
+            }
+            Source::Attached {
+                owner_table: _,
+                owner_key,
+                table,
+                index,
+            } => {
+                let Some(schema) = project.schema(table).cloned() else {
+                    return Err(EditError::UnknownTable(table.clone()));
+                };
+                let Some(old_list) = project
+                    .attached
+                    .get(table)
+                    .and_then(|owners| owners.get(owner_key))
+                    .cloned()
+                else {
+                    continue;
+                };
+                if *index >= old_list.len() {
+                    continue;
+                }
+                let mut new_list = old_list.clone();
+                let steps = parse_steps(&site.path)?;
+                replace_ref_in_record(&mut new_list[*index], &schema.fields, &steps, old, new)?;
+                project.set_attached(table, owner_key, new_list.clone());
+                refs.update_attached(table, owner_key, &old_list, &new_list);
+            }
+            Source::Map { key, site } => {
+                let Some(old_map) = project.maps.get(key).cloned() else {
+                    continue;
+                };
+                let mut new_map = old_map.clone();
+                replace_map_ref(&mut new_map, *site, old, new);
+                project.insert_map(key.clone(), new_map.clone());
+                refs.update_map(key, Some(&old_map), Some(&new_map));
+            }
+            Source::Quest { .. } => {
+                return Err(EditError::UnsupportedReference("quest".to_owned()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn replace_ref_in_record(
+    record: &mut Record,
+    fields: &[Field],
+    steps: &[Step],
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let Some(Step::Field(name)) = steps.first() else {
+        return Err(EditError::BadPath {
+            path: String::new(),
+            reason: "expected a field name".to_owned(),
+        });
+    };
+    let field = fields
+        .iter()
+        .find(|field| field.name == *name)
+        .ok_or_else(|| EditError::UnknownField {
+            table: String::new(),
+            field: name.clone(),
+        })?;
+    let value = record
+        .get_mut(name)
+        .ok_or_else(|| EditError::MissingPath { path: name.clone() })?;
+    if steps.len() == 1 {
+        return replace_ref_value(value, old, new);
+    }
+    replace_ref_in_value(value, &field.ty, &steps[1..], old, new)
+}
+
+fn replace_ref_in_value(
+    value: &mut Value,
+    ty: &FieldType,
+    steps: &[Step],
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    if steps.is_empty() {
+        return replace_ref_value(value, old, new);
+    }
+    match (ty, &steps[0]) {
+        (FieldType::List { item, .. }, Step::Index(index)) => {
+            let Value::List(items) = value else {
+                return Err(EditError::NotAList {
+                    path: String::new(),
+                });
+            };
+            let len = items.len();
+            let element = items
+                .get_mut(*index)
+                .ok_or(EditError::IndexOutOfRange { index: *index, len })?;
+            replace_ref_in_value(element, item, &steps[1..], old, new)
+        }
+        (FieldType::Struct(fields), Step::Field(_)) => {
+            let Value::Struct(record) = value else {
+                return Err(EditError::BadPath {
+                    path: String::new(),
+                    reason: "expected a struct value".to_owned(),
+                });
+            };
+            replace_ref_in_record(record, fields, steps, old, new)
+        }
+        _ => Err(EditError::BadPath {
+            path: String::new(),
+            reason: "path does not match the field type".to_owned(),
+        }),
+    }
+}
+
+fn replace_ref_value(value: &mut Value, old: &Key, new: &Key) -> Result<(), EditError> {
+    if let Value::Ref(RefValue::Key(key)) = value
+        && key == old
+    {
+        *key = new.clone();
+        return Ok(());
+    }
+    Err(EditError::InvalidValue {
+        path: String::new(),
+        reason: format!("reference is not `{old}`"),
+    })
+}
+
+fn replace_map_ref(map: &mut ProjectMap, site: MapSite, old: &Key, new: &Key) {
+    let replace = |value: &mut RefValue| {
+        if let RefValue::Key(key) = value
+            && key == old
+        {
+            *key = new.clone();
+        }
+    };
+    match site {
+        MapSite::Spawn { index } => {
+            if let Some(spawn) = map.npcs.get_mut(index) {
+                replace(&mut spawn.npc);
+            }
+        }
+        MapSite::Chest { index } => {
+            if let Some(item) = map.items.get_mut(index) {
+                replace(&mut item.item);
+            }
+        }
+        MapSite::Warp { x, y } => {
+            for row in &mut map.warp_rows {
+                if row.y != y {
+                    continue;
+                }
+                for tile in &mut row.tiles {
+                    if tile.x == x {
+                        replace(&mut tile.warp.destination_map);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn apply_rename_key(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    table: &str,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    if !project
+        .tables
+        .get(table)
+        .is_some_and(|records| records.contains_key(old))
+    {
+        return Err(EditError::MissingRecord {
+            table: table.to_owned(),
+            key: old.clone(),
+        });
+    }
+    let old_attached: Vec<String> = project
+        .attached_schemas(table)
+        .into_iter()
+        .map(|schema| schema.table.clone())
+        .collect();
+    rewrite_references(project, refs, table, old, new)?;
+    let index = project
+        .tables
+        .get(table)
+        .and_then(|records| records.get_index_of(old))
+        .ok_or_else(|| EditError::MissingRecord {
+            table: table.to_owned(),
+            key: old.clone(),
+        })?;
+    let (removed, _, mut attached) =
+        project
+            .remove_record_with_attached(table, old)
+            .ok_or_else(|| EditError::MissingRecord {
+                table: table.to_owned(),
+                key: old.clone(),
+            })?;
+    for (attached_table, records) in &mut attached {
+        if let Some(schema) = project.schema(attached_table) {
+            set_owner_field(schema, records, new);
+        }
+    }
+    project.insert_record_at(table, new.clone(), index, removed.clone(), attached.clone());
+    refs.update_record(table, old, None, None);
+    refs.update_record(table, new, None, Some(&removed));
+    for attached_table in &old_attached {
+        refs.update_attached(attached_table, old, &[], &[]);
+    }
+    for (attached_table, records) in &attached {
+        refs.update_attached(attached_table, new, &[], records);
+    }
+    if project.lock.rename(table, old, new) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+fn revert_rename_key(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    table: &str,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let index = project
+        .tables
+        .get(table)
+        .and_then(|records| records.get_index_of(new))
+        .ok_or_else(|| EditError::MissingRecord {
+            table: table.to_owned(),
+            key: new.clone(),
+        })?;
+    let (removed, _, mut attached) =
+        project
+            .remove_record_with_attached(table, new)
+            .ok_or_else(|| EditError::MissingRecord {
+                table: table.to_owned(),
+                key: new.clone(),
+            })?;
+    for (attached_table, records) in &mut attached {
+        if let Some(schema) = project.schema(attached_table) {
+            set_owner_field(schema, records, old);
+        }
+    }
+    project.insert_record_at(table, old.clone(), index, removed.clone(), attached.clone());
+    refs.update_record(table, new, None, None);
+    refs.update_record(table, old, None, Some(&removed));
+    // Old attached lists were removed with the record; remove stale refs under
+    // the new owner key and add them back under the restored owner key.
+    for (attached_table, records) in &attached {
+        refs.update_attached(attached_table, new, records, &[]);
+        refs.update_attached(attached_table, old, &[], records);
+    }
+    rewrite_references(project, refs, table, new, old)?;
+    if project.lock.rename(table, new, old) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+fn apply_rename_map_key(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    if !project.maps.contains_key(old) {
+        return Err(EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: old.clone(),
+        });
+    }
+    rewrite_references(project, refs, "maps", old, new)?;
+    let index = project
+        .maps
+        .get_index_of(old)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: old.clone(),
+        })?;
+    let removed = project
+        .remove_map(old)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: old.clone(),
+        })?;
+    refs.update_map(old, Some(&removed), None);
+    project.insert_map_at(new.clone(), index, removed.clone());
+    refs.update_map(new, None, Some(&removed));
+    if project.lock.rename("maps", old, new) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
+}
+
+fn revert_rename_map_key(
+    project: &mut Project,
+    refs: &mut RefIndex,
+    old: &Key,
+    new: &Key,
+) -> Result<(), EditError> {
+    let index = project
+        .maps
+        .get_index_of(new)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: new.clone(),
+        })?;
+    let removed = project
+        .remove_map(new)
+        .ok_or_else(|| EditError::MissingRecord {
+            table: "maps".to_owned(),
+            key: new.clone(),
+        })?;
+    refs.update_map(new, Some(&removed), None);
+    project.insert_map_at(old.clone(), index, removed.clone());
+    refs.update_map(old, None, Some(&removed));
+    rewrite_references(project, refs, "maps", new, old)?;
+    if project.lock.rename("maps", new, old) {
+        project.mark_lock_dirty();
+    }
+    Ok(())
 }
 
 /// Errors from resolving paths, validating values and applying commands.
@@ -418,6 +1658,8 @@ pub enum EditError {
     IndexOutOfRange { index: usize, len: usize },
     #[error("invalid value at `{path}`: {reason}")]
     InvalidValue { path: String, reason: String },
+    #[error("cannot rewrite {0} references yet")]
+    UnsupportedReference(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1380,6 +2622,92 @@ impl UndoStack {
         }
         hash
     }
+
+    /// Rewrites record targets in this stack after `table/old` was renamed to
+    /// `table/new` (or back).
+    pub fn remap_record(&mut self, table: &str, old: &Key, new: &Key) {
+        for entry in &mut self.entries {
+            remap_command_record(&mut entry.command, table, old, new);
+        }
+    }
+
+    /// Drops history entries targeting a deleted record, adjusting the cursor
+    /// and saved position. Returns the number of entries dropped.
+    pub fn drop_record(
+        &mut self,
+        table: &str,
+        key: &Key,
+        save_point: &mut SavePoint,
+        save_cursor: &mut usize,
+    ) -> usize {
+        let old_cursor = self.cursor;
+        let old_save = *save_cursor;
+        let mut kept = Vec::with_capacity(self.entries.len());
+        let mut removed = 0usize;
+        let mut before_cursor = 0usize;
+        let mut before_save = 0usize;
+        for (index, entry) in self.entries.drain(..).enumerate() {
+            if command_targets_record(&entry.command, table, key) {
+                removed += 1;
+                if index < old_cursor {
+                    before_cursor += 1;
+                }
+                if index < old_save {
+                    before_save += 1;
+                }
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.entries = kept;
+        if removed == 0 {
+            return 0;
+        }
+        self.cursor = old_cursor
+            .saturating_sub(before_cursor)
+            .min(self.entries.len());
+        if before_save > 0 {
+            *save_cursor = old_save.saturating_sub(before_save);
+            *save_point = SavePoint {
+                cursor: usize::MAX,
+                fingerprint: 0,
+            };
+        }
+        removed
+    }
+}
+
+fn remap_command_record(command: &mut Command, table: &str, old: &Key, new: &Key) {
+    let remap = |target: &mut RecordRef| {
+        if target.table == table && target.key == *old {
+            target.key = new.clone();
+        }
+    };
+    match command {
+        Command::SetValue { target, .. }
+        | Command::InsertListItem { target, .. }
+        | Command::RemoveListItem { target, .. }
+        | Command::MoveListItem { target, .. } => remap(target),
+        Command::Composite(commands) => {
+            for command in commands {
+                remap_command_record(command, table, old, new);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn command_targets_record(command: &Command, table: &str, key: &Key) -> bool {
+    match command {
+        Command::SetValue { target, .. }
+        | Command::InsertListItem { target, .. }
+        | Command::RemoveListItem { target, .. }
+        | Command::MoveListItem { target, .. } => target.table == table && target.key == *key,
+        Command::Composite(commands) => commands
+            .iter()
+            .any(|command| command_targets_record(command, table, key)),
+        _ => false,
+    }
 }
 
 fn is_scalar(value: &Value) -> bool {
@@ -1954,5 +3282,527 @@ mod tests {
             stack.redo(&mut project, &mut refs).unwrap();
             assert_index_consistent(&project, &refs);
         }
+    }
+    fn changed_paths(
+        before: &std::collections::BTreeMap<String, Vec<u8>>,
+        after: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Vec<String> {
+        let mut paths: Vec<String> = before
+            .keys()
+            .chain(after.keys())
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter(|path| before.get(path) != after.get(path))
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    fn crud_project() -> Project {
+        let mut project = Project::from_preset("0.3.x", "CRUD", "0.3.x").unwrap();
+        let items_schema = project.schema("items").unwrap().clone();
+        let shops_schema = project.schema("shops").unwrap().clone();
+        let npcs_schema = project.schema("npcs").unwrap().clone();
+        let drops_schema = project.schema("drops").unwrap().clone();
+
+        let mut item = record_with(
+            &items_schema,
+            &[
+                ("name", Value::Str("Gold Sword".into())),
+                ("type", Value::Enum("Weapon".into())),
+            ],
+        );
+        project.insert_record("items", key("gold_sword"), item.clone());
+        project
+            .lock
+            .insert_if_missing("items", key("gold_sword"), 1)
+            .unwrap();
+        item.insert("type".to_owned(), Value::Enum("Teleport".into()));
+        item.insert(
+            "spec1".to_owned(),
+            Value::Ref(RefValue::Key(key("target_map"))),
+        );
+        project.insert_record("items", key("teleport_scroll"), item);
+        project
+            .lock
+            .insert_if_missing("items", key("teleport_scroll"), 2)
+            .unwrap();
+
+        let mut shop = record_with(&shops_schema, &[("name", Value::Str("Smith".into()))]);
+        let mut trade = Record::new();
+        for field in shops_schema.fields.iter() {
+            if field.name == "trades" {
+                let FieldType::List { item, .. } = &field.ty else {
+                    panic!("trades list");
+                };
+                let FieldType::Struct(fields) = item.as_ref() else {
+                    panic!("trade struct");
+                };
+                for field in fields {
+                    trade.insert(
+                        field.name.clone(),
+                        crate::record::toml::type_default(&field.ty, &shops_schema),
+                    );
+                }
+            }
+        }
+        trade.insert(
+            "item_id".to_owned(),
+            Value::Ref(RefValue::Key(key("gold_sword"))),
+        );
+        shop.insert("trades".to_owned(), Value::List(vec![Value::Struct(trade)]));
+        project.insert_record("shops", key("smith"), shop);
+        project
+            .lock
+            .insert_if_missing("shops", key("smith"), 1)
+            .unwrap();
+
+        let mut npc = record_with(
+            &npcs_schema,
+            &[
+                ("name", Value::Str("Guard".into())),
+                ("type", Value::Enum("Passive".into())),
+            ],
+        );
+        npc.insert("type".to_owned(), Value::Enum("Passive".into()));
+        project.insert_record("npcs", key("guard"), npc);
+        project
+            .lock
+            .insert_if_missing("npcs", key("guard"), 1)
+            .unwrap();
+        let mut drop_record = blank_record(&drops_schema);
+        drop_record.insert("npc_id".to_owned(), Value::Ref(RefValue::Key(key("guard"))));
+        let mut row = Record::new();
+        row.insert(
+            "item_id".to_owned(),
+            Value::Ref(RefValue::Key(key("gold_sword"))),
+        );
+        row.insert("min_amount".to_owned(), Value::Int(1));
+        row.insert("max_amount".to_owned(), Value::Int(1));
+        row.insert("rate".to_owned(), Value::Int(100));
+        drop_record.insert("drops".to_owned(), Value::List(vec![Value::Struct(row)]));
+        project.set_attached("drops", &key("guard"), vec![drop_record]);
+
+        let mut home = new_project_map("Home", 20, 20);
+        let mut target = new_project_map("Target", 20, 20);
+        target.npcs.push(crate::map::MapSpawn {
+            x: 2,
+            y: 3,
+            npc: RefValue::Key(key("guard")),
+            spawn_type: 0,
+            spawn_time: 0,
+            amount: 1,
+        });
+        target.items.push(crate::map::MapItem {
+            x: 4,
+            y: 5,
+            key: 0,
+            chest_slot: 0,
+            item: RefValue::Key(key("gold_sword")),
+            spawn_time: 0,
+            amount: 1,
+        });
+        project.insert_map(key("home"), home);
+        project.insert_map(key("target_map"), target);
+        project
+            .lock
+            .insert_if_missing("maps", key("home"), 1)
+            .unwrap();
+        project
+            .lock
+            .insert_if_missing("maps", key("target_map"), 2)
+            .unwrap();
+        home = new_project_map("Home", 20, 20);
+        let mut warp_row = crate::map::MapWarpRow {
+            y: 1,
+            tiles: Vec::new(),
+        };
+        warp_row.tiles.push(crate::map::MapWarpRowTile {
+            x: 1,
+            warp: crate::map::MapWarp {
+                destination_map: RefValue::Key(key("target_map")),
+                destination_x: 5,
+                destination_y: 6,
+                level_required: 0,
+                door: 0,
+            },
+        });
+        home.warp_rows.push(warp_row);
+        project.insert_map(key("home"), home);
+        project
+    }
+
+    #[test]
+    fn create_delete_and_rename_record_commands_restore_toml_and_index() {
+        let mut project = crud_project();
+        let fs = crate::project::MemoryFs::new();
+        project.save(&fs, "proj").unwrap();
+        let baseline = fs.snapshot();
+        let mut refs = RefIndex::build(&project);
+
+        // Create + undo + redo keeps files and index exact.
+        let create = create_record_command(&project, "items").unwrap();
+        create.validate(&project).unwrap();
+        create.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        let created_key = match &create {
+            Command::CreateRecord {
+                key,
+                table,
+                record,
+                attached,
+            } => {
+                assert_eq!(table, "items");
+                assert_eq!(record["name"], Value::Str(String::new()));
+                assert!(attached.is_empty());
+                key.clone()
+            }
+            _ => panic!("create command"),
+        };
+        assert!(project.tables["items"].contains_key(&created_key));
+        project.save(&fs, "proj").unwrap();
+        let after_create = fs.snapshot();
+        create.revert(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+        create.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), after_create);
+        create.revert(&mut project, &mut refs).unwrap();
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+
+        // Duplicate names the copy "<name> copy" with a unique key.
+        let duplicate = duplicate_record_command(&project, "items", &key("gold_sword")).unwrap();
+        duplicate.validate(&project).unwrap();
+        duplicate.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        let duplicate_key = match &duplicate {
+            Command::CreateRecord { key, record, .. } => {
+                assert_eq!(key.as_str(), "gold_sword_copy");
+                assert_eq!(record["name"], Value::Str("Gold Sword copy".into()));
+                key.clone()
+            }
+            _ => panic!("duplicate command"),
+        };
+        assert!(project.tables["items"].contains_key(&duplicate_key));
+        duplicate.revert(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+
+        // Delete keeps the record, attached tables and lock id for revert.
+        let delete = delete_record_command(&project, "npcs", &key("guard")).unwrap();
+        delete.validate(&project).unwrap();
+        delete.apply(&mut project, &mut refs).unwrap();
+        assert!(!project.tables["npcs"].contains_key(&key("guard")));
+        assert!(!project.attached["drops"].contains_key(&key("guard")));
+        assert_eq!(
+            project.lock.table("npcs").unwrap().id_of(&key("guard")),
+            None
+        );
+        assert_eq!(project.lock.table("npcs").unwrap().high_water(), 1);
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(
+            changed_paths(&baseline, &fs.snapshot()),
+            vec![
+                "proj/ids.lock.toml".to_owned(),
+                "proj/npcs/guard.toml".to_owned(),
+            ]
+        );
+        delete.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.lock.table("npcs").unwrap().id_of(&key("guard")),
+            Some(1)
+        );
+        assert!(project.attached["drops"].contains_key(&key("guard")));
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+        delete.apply(&mut project, &mut refs).unwrap();
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot().get("proj/npcs/guard.toml"), None);
+        delete.revert(&mut project, &mut refs).unwrap();
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+    }
+
+    #[test]
+    fn rename_item_rewrites_shops_drops_maps_and_is_one_undo_step() {
+        let mut project = crud_project();
+        let fs = crate::project::MemoryFs::new();
+        project.save(&fs, "proj").unwrap();
+        let baseline = fs.snapshot();
+        let mut refs = RefIndex::build(&project);
+        assert_eq!(refs.count_refs_to("items", &key("gold_sword")), 3);
+
+        let rename =
+            rename_key_command(&project, "items", &key("gold_sword"), &key("dark_sword")).unwrap();
+        rename.validate(&project).unwrap();
+        let mut stack = UndoStack::new();
+        rename.apply(&mut project, &mut refs).unwrap();
+        stack.push(rename, false);
+        assert!(stack.can_undo());
+        assert!(!project.tables["items"].contains_key(&key("gold_sword")));
+        assert!(project.tables["items"].contains_key(&key("dark_sword")));
+        assert_eq!(refs.count_refs_to("items", &key("gold_sword")), 0);
+        assert_eq!(refs.count_refs_to("items", &key("dark_sword")), 3);
+        assert_eq!(
+            project
+                .lock
+                .table("items")
+                .unwrap()
+                .id_of(&key("dark_sword")),
+            Some(1)
+        );
+        assert_eq!(
+            project
+                .lock
+                .table("items")
+                .unwrap()
+                .id_of(&key("gold_sword")),
+            None
+        );
+        assert_index_consistent(&project, &refs);
+
+        // Check every reference kind was actually rewritten in the model.
+        let trade = match &project.tables["shops"][&key("smith")]["trades"] {
+            Value::List(rows) => match &rows[0] {
+                Value::Struct(row) => row["item_id"].clone(),
+                _ => panic!("trade struct"),
+            },
+            _ => panic!("trades list"),
+        };
+        assert_eq!(trade, Value::Ref(RefValue::Key(key("dark_sword"))));
+        let drop_item = match &project.attached["drops"][&key("guard")][0]["drops"] {
+            Value::List(rows) => match &rows[0] {
+                Value::Struct(row) => row["item_id"].clone(),
+                _ => panic!("drop struct"),
+            },
+            _ => panic!("drops list"),
+        };
+        assert_eq!(drop_item, Value::Ref(RefValue::Key(key("dark_sword"))));
+        assert_eq!(
+            project.maps[&key("target_map")].items[0].item,
+            RefValue::Key(key("dark_sword"))
+        );
+
+        // One save is exactly the rename's diff: old file deleted, new file,
+        // the three referencing files and the id lock.
+        project.save(&fs, "proj").unwrap();
+        let after_rename = fs.snapshot();
+        let expected_changed: Vec<String> = [
+            "proj/ids.lock.toml",
+            "proj/items/dark_sword.toml",
+            "proj/items/gold_sword.toml",
+            "proj/maps/target_map.toml",
+            "proj/npcs/guard.toml",
+            "proj/shops/smith.toml",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(changed_paths(&baseline, &after_rename), expected_changed);
+        let shop_text = String::from_utf8(after_rename["proj/shops/smith.toml"].clone()).unwrap();
+        assert!(
+            shop_text.contains("item_id = \"dark_sword\""),
+            "{shop_text}"
+        );
+        let lock_text = String::from_utf8(after_rename["proj/ids.lock.toml"].clone()).unwrap();
+        assert!(lock_text.contains("dark_sword = 1"), "{lock_text}");
+
+        // One undo restores everything; redo returns to the renamed state.
+        assert!(stack.undo(&mut project, &mut refs).unwrap());
+        assert_index_consistent(&project, &refs);
+        assert_eq!(refs.count_refs_to("items", &key("gold_sword")), 3);
+        assert_eq!(
+            project
+                .lock
+                .table("items")
+                .unwrap()
+                .id_of(&key("gold_sword")),
+            Some(1)
+        );
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+        assert!(stack.redo(&mut project, &mut refs).unwrap());
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), after_rename);
+    }
+
+    #[test]
+    fn map_crud_and_rename_rewrite_warps_and_coordinate_refs() {
+        let mut project = crud_project();
+        let fs = crate::project::MemoryFs::new();
+        project.save(&fs, "proj").unwrap();
+        let baseline = fs.snapshot();
+        let mut refs = RefIndex::build(&project);
+
+        // Map rename rewrites warps and coordinate-triple references.
+        let rename =
+            rename_map_key_command(&project, &key("target_map"), &key("new_target")).unwrap();
+        rename.validate(&project).unwrap();
+        rename.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        assert!(!project.maps.contains_key(&key("target_map")));
+        assert!(project.maps.contains_key(&key("new_target")));
+        assert_eq!(
+            project.maps[&key("home")].warp_rows[0].tiles[0]
+                .warp
+                .destination_map,
+            RefValue::Key(key("new_target"))
+        );
+        assert_eq!(
+            project.tables["items"][&key("teleport_scroll")]["spec1"],
+            Value::Ref(RefValue::Key(key("new_target")))
+        );
+        assert_eq!(
+            project
+                .lock
+                .table("maps")
+                .unwrap()
+                .id_of(&key("new_target")),
+            Some(2)
+        );
+        project.save(&fs, "proj").unwrap();
+        let after_rename = fs.snapshot();
+        assert_eq!(
+            changed_paths(&baseline, &after_rename),
+            vec![
+                "proj/ids.lock.toml".to_owned(),
+                "proj/items/teleport_scroll.toml".to_owned(),
+                "proj/maps/home.toml".to_owned(),
+                "proj/maps/new_target.toml".to_owned(),
+                "proj/maps/target_map.toml".to_owned(),
+            ]
+        );
+        rename.revert(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+
+        // Create map, undo/redo.
+        let create = create_map_command(&project, 30, 40).unwrap();
+        create.validate(&project).unwrap();
+        create.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        let new_key = match &create {
+            Command::CreateMap { key, map } => {
+                assert_eq!(map.header.width, 30);
+                assert_eq!(map.header.height, 40);
+                key.clone()
+            }
+            _ => panic!("create map"),
+        };
+        project.save(&fs, "proj").unwrap();
+        assert!(
+            fs.snapshot()
+                .contains_key(&format!("proj/maps/{new_key}.toml"))
+        );
+        create.revert(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+        create.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+
+        // Duplicate map copies the map, names it "<name> copy".
+        let duplicate = duplicate_map_command(&project, &key("target_map")).unwrap();
+        duplicate.validate(&project).unwrap();
+        duplicate.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        let duplicate_key = match &duplicate {
+            Command::DuplicateMap { key, map } => {
+                assert_eq!(map.header.name, "Target copy");
+                assert_eq!(map.items.len(), 1);
+                key.clone()
+            }
+            _ => panic!("duplicate map"),
+        };
+        assert_eq!(duplicate_key.as_str(), "target_copy");
+        project.save(&fs, "proj").unwrap();
+        let after_duplicate = fs.snapshot();
+        assert!(after_duplicate.contains_key("proj/maps/target_copy.toml"));
+        duplicate.revert(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot().get("proj/maps/target_copy.toml"), None);
+        duplicate.apply(&mut project, &mut refs).unwrap();
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), after_duplicate);
+
+        // Delete map keeps it for revert; refs become missing but return on undo.
+        let delete = delete_map_command(&project, &key("target_map")).unwrap();
+        delete.validate(&project).unwrap();
+        delete.apply(&mut project, &mut refs).unwrap();
+        assert!(!project.maps.contains_key(&key("target_map")));
+        assert_eq!(
+            project
+                .lock
+                .table("maps")
+                .unwrap()
+                .id_of(&key("target_map")),
+            None
+        );
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        assert!(!fs.snapshot().contains_key("proj/maps/target_map.toml"));
+        delete.revert(&mut project, &mut refs).unwrap();
+        assert!(project.maps.contains_key(&key("target_map")));
+        assert_index_consistent(&project, &refs);
+        project.save(&fs, "proj").unwrap();
+        delete.apply(&mut project, &mut refs).unwrap();
+        project.save(&fs, "proj").unwrap();
+        assert!(!fs.snapshot().contains_key("proj/maps/target_map.toml"));
+        delete.revert(&mut project, &mut refs).unwrap();
+        duplicate.revert(&mut project, &mut refs).unwrap();
+        create.revert(&mut project, &mut refs).unwrap();
+        project.save(&fs, "proj").unwrap();
+        assert_eq!(fs.snapshot(), baseline);
+    }
+
+    #[test]
+    fn undo_stack_remaps_and_drops_record_targets() {
+        let (mut project, mut refs, npc, _item) = setup();
+        let mut stack = UndoStack::new();
+        let path = FieldPath::new("name");
+        let old = value_at(&project, &npc, &path).unwrap();
+        let first = Command::SetValue {
+            target: npc.clone(),
+            path: path.clone(),
+            old: old.clone(),
+            new: Value::Str("Renamed".into()),
+        };
+        first.apply(&mut project, &mut refs).unwrap();
+        stack.push(first, false);
+        let second = Command::SetValue {
+            target: npc.clone(),
+            path: FieldPath::new("hp"),
+            old: Value::Int(100),
+            new: Value::Int(150),
+        };
+        second.apply(&mut project, &mut refs).unwrap();
+        stack.push(second, false);
+        stack.remap_record("npcs", &npc.key, &key("npc_new"));
+        let mut renamed = npc.clone();
+        renamed.key = key("npc_new");
+        assert_eq!(
+            stack.undo_command().and_then(Command::target),
+            Some(&renamed)
+        );
+        let mut save_point = stack.save_point();
+        let mut save_cursor = stack.cursor();
+        assert_eq!(
+            stack.drop_record("npcs", &key("npc_new"), &mut save_point, &mut save_cursor),
+            2
+        );
+        assert!(stack.is_empty());
+        assert!(!stack.can_undo());
     }
 }

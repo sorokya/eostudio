@@ -131,6 +131,20 @@ impl<'de> Deserialize<'de> for Key {
     }
 }
 
+/// The singular fallback prefix for a table name (`items` -> `item`, `npcs`
+/// -> `npc`, `classes` -> `class`). Used only when a record name has no slug.
+pub fn table_singular(table: &str) -> &str {
+    if let Some(stem) = table.strip_suffix("es")
+        && stem.ends_with("ss")
+    {
+        return stem;
+    }
+    table
+        .strip_suffix('s')
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(table)
+}
+
 /// Fold a lowercase Latin-1 / Windows-1252 letter to its ASCII spelling.
 ///
 /// The game text is Windows-1252 (é, ü, ß, æ, ø, ...). Characters not listed here are treated
@@ -295,6 +309,18 @@ fn truncate_base(base: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_singular_strips_plural_endings() {
+        assert_eq!(table_singular("items"), "item");
+        assert_eq!(table_singular("npcs"), "npc");
+        assert_eq!(table_singular("spells"), "spell");
+        assert_eq!(table_singular("classes"), "class");
+        assert_eq!(table_singular("shops"), "shop");
+        assert_eq!(table_singular("skill_masters"), "skill_master");
+        assert_eq!(table_singular("maps"), "map");
+        assert_eq!(table_singular("talk"), "talk");
+    }
 
     #[test]
     fn key_accepts_valid_slugs() {

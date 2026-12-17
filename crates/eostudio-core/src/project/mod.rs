@@ -91,6 +91,9 @@ impl QuestDialect {
     }
 }
 
+/// Attached records grouped by attached table name, in schema order.
+pub type AttachedRecordLists = Vec<(String, Vec<Record>)>;
+
 /// A quest source file kept verbatim in the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestSource {
@@ -587,6 +590,72 @@ impl Project {
         removed
     }
 
+    /// The attached records stored with one owner record, in schema order.
+    pub fn attached_lists(&self, table: &str, key: &Key) -> Vec<(String, Vec<Record>)> {
+        self.attached_schemas(table)
+            .into_iter()
+            .map(|schema| {
+                let records = self
+                    .attached
+                    .get(&schema.table)
+                    .and_then(|owners| owners.get(key))
+                    .cloned()
+                    .unwrap_or_default();
+                (schema.table.clone(), records)
+            })
+            .collect()
+    }
+
+    /// Removes a record together with its attached tables and returns the
+    /// record, its former table index and the attached lists for revert.
+    pub fn remove_record_with_attached(
+        &mut self,
+        table: &str,
+        key: &Key,
+    ) -> Option<(Record, usize, AttachedRecordLists)> {
+        let index = self.tables.get(table)?.get_index_of(key)?;
+        let attached = self.attached_lists(table, key);
+        let record = self.tables.get_mut(table)?.shift_remove(key)?;
+        for (attached_table, _) in &attached {
+            if let Some(table_map) = self.attached.get_mut(attached_table) {
+                table_map.shift_remove(key);
+            }
+        }
+        let item = (table.to_owned(), key.clone());
+        self.dirty.records.remove(&item);
+        self.dirty.deleted_records.insert(item);
+        self.touch();
+        Some((record, index, attached))
+    }
+
+    /// Inserts a record and its attached lists at `index` in the table (clamped
+    /// to the end), replacing any existing key at that position.
+    pub fn insert_record_at(
+        &mut self,
+        table: &str,
+        key: Key,
+        index: usize,
+        record: Record,
+        attached: Vec<(String, Vec<Record>)>,
+    ) {
+        let records = self.tables.entry(table.to_owned()).or_default();
+        if records.contains_key(&key) {
+            records.insert(key.clone(), record);
+        } else {
+            records.shift_insert(index.min(records.len()), key.clone(), record);
+        }
+        for (attached_table, list) in attached {
+            if list.is_empty() {
+                continue;
+            }
+            self.attached
+                .entry(attached_table)
+                .or_default()
+                .insert(key.clone(), list);
+        }
+        self.mark_record_dirty(table, &key);
+    }
+
     /// Appends an attached record to an owner and marks the owner's file dirty.
     pub fn push_attached(&mut self, attached_table: &str, owner_key: &Key, record: Record) {
         self.attached
@@ -623,6 +692,18 @@ impl Project {
 
     pub fn insert_map(&mut self, key: Key, map: ProjectMap) {
         self.maps.insert(key.clone(), map);
+        self.mark_map_dirty(&key);
+    }
+
+    /// Inserts or replaces a map at `index` in the map table (clamped to the
+    /// end), keeping its former position on renames.
+    pub fn insert_map_at(&mut self, key: Key, index: usize, map: ProjectMap) {
+        if self.maps.contains_key(&key) {
+            self.maps.insert(key.clone(), map);
+        } else {
+            self.maps
+                .shift_insert(index.min(self.maps.len()), key.clone(), map);
+        }
         self.mark_map_dirty(&key);
     }
 

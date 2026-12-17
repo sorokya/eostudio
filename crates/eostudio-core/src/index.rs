@@ -18,9 +18,8 @@ use serde::Serialize;
 use crate::keys::Key;
 use crate::map::ProjectMap;
 use crate::project::Project;
-use crate::record::refs::target_table;
 use crate::record::{Record, RefValue, Value};
-use crate::schema::{Field, FieldType, Schema};
+use crate::schema::{Field, FieldRef, FieldType, Schema};
 
 /// A field path within a record, for example `trades[0].item_id`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -410,7 +409,47 @@ fn collect_record_edges(record: &Record, schema: &Schema) -> Vec<RefEdge> {
         &FieldPath::default(),
         &mut out,
     );
+    // Coordinate triples may name the map field through roles alone (or a
+    // case reference); make sure such a map reference is indexed too.
+    for triple in schema.coord_triples(record) {
+        if let Some(Value::Ref(RefValue::Key(key))) = record.get(&triple.map.name) {
+            let path = FieldPath::new(triple.map.name.clone());
+            if !out
+                .iter()
+                .any(|edge| edge.table == "maps" && edge.key == *key && edge.path == path)
+            {
+                out.push(RefEdge {
+                    table: "maps".to_owned(),
+                    key: key.clone(),
+                    path,
+                });
+            }
+        }
+    }
     out
+}
+
+fn resolve_ref_table<'a>(
+    reference: &'a FieldRef,
+    fields: &[Field],
+    schema: &'a Schema,
+    record: &Record,
+) -> Option<&'a str> {
+    match reference {
+        FieldRef::Table(table) => Some(table.as_str()),
+        FieldRef::Polymorphic { by, map } => {
+            let by_field = fields.iter().find(|field| field.name == *by)?;
+            let FieldType::Enum { name } = &by_field.ty else {
+                return None;
+            };
+            let variant = match record.get(by)? {
+                Value::Enum(variant) => variant.clone(),
+                Value::Int(number) => schema.enum_def(name)?.variant(*number)?.to_owned(),
+                _ => return None,
+            };
+            map.get(&variant).map(String::as_str)
+        }
+    }
 }
 
 fn collect_record_edges_in(
@@ -425,9 +464,11 @@ fn collect_record_edges_in(
             continue;
         };
         let path = prefix.field(&field.name);
-        if field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
+        let presentation = field.presentation_for(record);
+        if presentation.reference.is_some() && matches!(field.ty, FieldType::Int { .. }) {
             if let Value::Ref(RefValue::Key(key)) = value
-                && let Some(table) = target_table(field, fields, schema, record)
+                && let Some(reference) = presentation.reference.as_ref()
+                && let Some(table) = resolve_ref_table(reference, fields, schema, record)
             {
                 out.push(RefEdge {
                     table: table.to_owned(),
