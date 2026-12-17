@@ -284,20 +284,15 @@ pub fn handle_mouse(
             let drag = drag_mode_for(doc.edit.selection, tile);
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.selection_drag = Some(drag);
-                doc.edit.selection = Some(match drag.mode {
-                    DragMode::New { anchor } => {
-                        let anchor = (
-                            anchor.0.clamp(0, width.max(0)),
-                            anchor.1.clamp(0, height.max(0)),
-                        );
-                        Selection::from_corners(anchor, anchor)
+                // A plain click outside the selection clears it; a new rectangle
+                // appears once the pointer drags out a corner.
+                doc.edit.selection = match drag.mode {
+                    DragMode::New { .. } => None,
+                    DragMode::Move { original, .. } | DragMode::Resize { original, .. } => {
+                        Some(original)
                     }
-                    DragMode::Move { original, .. } | DragMode::Resize { original, .. } => original,
-                });
-                doc.edit.selection = doc
-                    .edit
-                    .selection
-                    .and_then(|sel| sel.clamp_to(width, height));
+                }
+                .and_then(|sel| sel.clamp_to(width, height));
             }
             crate::map_edit::refresh_overlay_at(app, ui, index);
         }

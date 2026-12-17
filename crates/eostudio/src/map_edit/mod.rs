@@ -7,7 +7,6 @@ pub mod context_menu;
 pub mod entity_list;
 pub mod history;
 pub mod layers;
-pub mod minimap;
 pub mod palette;
 pub mod preview;
 pub mod properties;
@@ -77,8 +76,6 @@ pub struct EditState {
     pub entity_visible: HashMap<String, bool>,
     /// Selected stored graphic number per graphic layer.
     pub graphic_selection: HashMap<String, i32>,
-    /// Tile-palette id filter text per graphic layer.
-    pub graphic_filter: HashMap<String, String>,
     /// Selected stored enum value per grid layer.
     pub grid_selection: HashMap<String, i32>,
     /// Current stamp records per entity layer.
@@ -104,7 +101,6 @@ impl EditState {
             grid_visible: HashMap::new(),
             entity_visible: HashMap::new(),
             graphic_selection: HashMap::new(),
-            graphic_filter: HashMap::new(),
             grid_selection: HashMap::new(),
             stamps: HashMap::new(),
             active_stroke: None,
@@ -222,13 +218,6 @@ impl EditState {
         self.graphic_selection.get(layer).copied().unwrap_or(0)
     }
 
-    pub fn graphic_filter(&self, layer: &str) -> &str {
-        self.graphic_filter
-            .get(layer)
-            .map(String::as_str)
-            .unwrap_or("")
-    }
-
     pub fn grid_selected(&self, layer: &str) -> i32 {
         self.grid_selection.get(layer).copied().unwrap_or(0)
     }
@@ -246,11 +235,6 @@ pub enum MapEditMsg {
     SelectGraphicTile {
         layer: String,
         graphic: i32,
-    },
-    /// Tile-palette filter box changed (filters by stored graphic id).
-    FilterGraphicTiles {
-        layer: String,
-        text: String,
     },
     SelectGridValue {
         layer: String,
@@ -310,6 +294,15 @@ pub enum MapEditMsg {
         dx: i32,
         dy: i32,
     },
+    /// Replace the brush shape with a square preset (`1`, `2`, `3` or `5`).
+    SetShapePreset {
+        size: i32,
+    },
+    /// Scroll the tile palette by `delta` logical pixels.
+    ScrollPalette {
+        layer: String,
+        delta: i32,
+    },
     /// Load the content of one layer at `tile` into the palette/spec/stamp and
     /// make that layer active (D34).
     CopyLayer {
@@ -333,10 +326,6 @@ pub enum MapEditMsg {
     /// Delete the selected cells on the copied layers.
     #[allow(dead_code)]
     DeleteSelection,
-    /// Toolbar minimap toggle.
-    SetShowMinimap {
-        visible: bool,
-    },
     /// Warp history navigation (toolbar buttons).
     NavigateBack,
     NavigateForward,
@@ -453,6 +442,12 @@ pub fn handle_edit(
         return;
     }
     match &edit_msg {
+        MapEditMsg::ScrollPalette { layer, delta } => {
+            if let Some(palette) = app.palette_dock.as_mut() {
+                palette::scroll_palette(ui, palette, layer, *delta);
+            }
+            return;
+        }
         MapEditMsg::CopySelection => {
             if clipboard::copy_or_cut_selection(app, ui, doc_key, false) {
                 app.refresh_commands(ui);
@@ -531,22 +526,20 @@ pub fn handle_edit(
                 doc.edit.graphic_selection.insert(layer, graphic);
             }
         }
-        MapEditMsg::FilterGraphicTiles { layer, text } => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.graphic_filter.insert(layer, text);
-            }
-        }
         MapEditMsg::SelectGridValue { layer, value } => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.grid_selection.insert(layer, value);
             }
         }
-        MapEditMsg::SelectStamp { layer, index } => {
+        MapEditMsg::SelectStamp {
+            layer,
+            index: stamp_index,
+        } => {
             if let Some(doc) = app.documents[index].map.as_mut()
                 && let Some(stamp) = doc.edit.stamp_mut(&layer)
-                && index < stamp.records.len()
+                && stamp_index < stamp.records.len()
             {
-                stamp.selected = index;
+                stamp.selected = stamp_index;
             }
         }
         MapEditMsg::AddStampRecord { layer } => {
@@ -565,13 +558,16 @@ pub fn handle_edit(
                 }
             }
         }
-        MapEditMsg::RemoveStampRecord { layer, index } => {
+        MapEditMsg::RemoveStampRecord {
+            layer,
+            index: stamp_index,
+        } => {
             if let Some(doc) = app.documents[index].map.as_mut()
                 && let Some(stamp) = doc.edit.stamp_mut(&layer)
                 && stamp.records.len() > 1
-                && index < stamp.records.len()
+                && stamp_index < stamp.records.len()
             {
-                stamp.records.remove(index);
+                stamp.records.remove(stamp_index);
                 stamp.selected = stamp.selected.min(stamp.records.len().saturating_sub(1));
             }
         }
@@ -654,6 +650,11 @@ pub fn handle_edit(
                 doc.edit.shape.toggle(dx, dy);
             }
         }
+        MapEditMsg::SetShapePreset { size } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.shape = BrushShape::preset(size);
+            }
+        }
         MapEditMsg::CopyLayer { tile, layer } => {
             context_menu::copy_layer(app, doc_key, tile, &layer);
         }
@@ -662,18 +663,6 @@ pub fn handle_edit(
                 doc.edit.clipboard_scope = scope;
             }
         }
-        MapEditMsg::SetShowMinimap { visible } => {
-            let view = app.documents[index].map.as_ref().map(|doc| {
-                let mut view = crate::map_doc::view_state(doc);
-                view.show_minimap = visible;
-                view
-            });
-            if let Some(view) = view {
-                app.apply_map_view_change(ui, view);
-                app.refresh_commands(ui);
-            }
-            return;
-        }
         MapEditMsg::CopySelection
         | MapEditMsg::CutSelection
         | MapEditMsg::PasteClipboard
@@ -681,7 +670,8 @@ pub fn handle_edit(
         | MapEditMsg::ClearSelection
         | MapEditMsg::DeleteSelection
         | MapEditMsg::NavigateBack
-        | MapEditMsg::NavigateForward => return,
+        | MapEditMsg::NavigateForward
+        | MapEditMsg::ScrollPalette { .. } => return,
     }
     refresh_document_editor(app, ui, index, force);
 }
@@ -762,33 +752,7 @@ pub(crate) fn refresh_document_editor(
     index: usize,
     force: bool,
 ) {
-    let crate::app::App {
-        open,
-        bitmaps,
-        documents,
-        ref_ui,
-        ..
-    } = app;
-    let Some(open) = open.as_ref() else {
-        return;
-    };
-    let Some(source) = bitmaps.as_ref() else {
-        return;
-    };
-    let Some(doc) = documents.get_mut(index) else {
-        return;
-    };
-    let crate::documents::DocKey::Map(key) = &doc.key else {
-        return;
-    };
-    let Some(map) = open.project.map_documents.get(key) else {
-        return;
-    };
-    let Some(state) = doc.map.as_mut() else {
-        return;
-    };
-    let thumbs = ref_ui.service();
-    crate::map_doc::refresh_edit_state(ui, state, map, &open.project, source, thumbs, force);
+    app.refresh_map_after_change(ui, index, force);
 }
 
 /// Applies picked reference from the shared record picker to the map stamp.

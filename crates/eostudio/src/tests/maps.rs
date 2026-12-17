@@ -1,4 +1,5 @@
 use super::harness::*;
+use crate::map_edit::layers::LayerId;
 
 #[test]
 fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
@@ -53,18 +54,26 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     };
     assert!(initial_sprites > 0, "the map scene has sprites");
 
-    // A layer-list eye hides ground tiles and reduces the scene sprite count.
-    let ground_eye = h.app().documents[index]
+    // A layer-list visibility checkbox hides ground tiles and reduces the scene sprite count.
+    let ground_canvas = h.app().documents[index]
         .map
         .as_ref()
         .unwrap()
         .layers_ui
         .as_ref()
         .unwrap()
-        .rows[0]
-        .eye;
-    h.click_widget(ground_eye);
-    assert!(!h.ui()[ground_eye].is_checked());
+        .canvas;
+    let ground_rect = h.widget_rect(ground_canvas).expect("layer canvas visible");
+    let toggle = |index: usize| {
+        Point::new(
+            ground_rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+            ground_rect.y
+                + crate::map_edit::layers::HEADER_HEIGHT
+                + index as i32 * crate::map_edit::layers::ROW_HEIGHT
+                + crate::map_edit::layers::ROW_HEIGHT / 2,
+        )
+    };
+    h.click(toggle(0));
     let after_toggle = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -73,8 +82,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         after_toggle < initial_sprites,
         "hiding ground reduces sprites: {initial_sprites} -> {after_toggle}"
     );
-    h.click_widget(ground_eye);
-    assert!(h.ui()[ground_eye].is_checked());
+    h.click(toggle(0));
 
     // Panning by dragging moves the pixel camera 1:1 with the pointer.
     let rect = h.widget_rect(viewport).expect("map viewport visible");
@@ -451,14 +459,22 @@ fn map_document_town_snapshot_with_overlays() {
         .iter()
         .position(|entry| entry.role.as_deref() == Some("npc_spawn"))
         .expect("NPC spawn layer");
-    let npc_button = mapdoc.layers_ui.as_ref().expect("layer list").rows[npc_index].eye;
+    let layers_canvas = mapdoc.layers_ui.as_ref().expect("layer list").canvas;
+    let layers_rect = h.widget_rect(layers_canvas).expect("layer canvas visible");
+    let npc_toggle = Point::new(
+        layers_rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+        layers_rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + npc_index as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    );
     h.focus_widget(viewport);
     h.render();
     let with_spawns = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
     };
-    h.click_widget(npc_button);
+    h.click(npc_toggle);
     let without_spawns = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -467,7 +483,7 @@ fn map_document_town_snapshot_with_overlays() {
         without_spawns < with_spawns,
         "NPC spawn toggle does not hide spawn sprites: {with_spawns} -> {without_spawns}"
     );
-    h.click_widget(npc_button);
+    h.click(npc_toggle);
     h.render();
     let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
     fs::create_dir_all(scratch).expect("create scratch directory");
@@ -1506,20 +1522,28 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
 
     let doc = m47_v1_open_map(&mut h, &map_key);
     h.render();
-    let (viewport, extra_button, name_button) = {
+    let (viewport, extra_canvas, extra_rect) = {
         let mapdoc = m47_v1_map_doc(&h, &doc).expect("map document open");
-        let rows = &mapdoc.layers_ui.as_ref().expect("layer list").rows;
+        let layers = mapdoc.layers_ui.as_ref().expect("layer list");
         assert!(
-            rows.len() >= definitions.len(),
-            "every schema graphic layer has a layer-list eye"
+            layers.rows.len() >= definitions.len(),
+            "every schema graphic layer has a layer-list row"
         );
-        (
-            mapdoc.viewport,
-            rows[extra_index].eye,
-            rows[extra_index].name,
-        )
+        assert_eq!(
+            layers.rows[extra_index].id,
+            LayerId::Graphic("extra".to_owned())
+        );
+        let rect = h.widget_rect(layers.canvas).expect("layer canvas visible");
+        (mapdoc.viewport, layers.canvas, rect)
     };
-    assert_eq!(h.ui()[name_button].caption(), "Extra");
+    let _ = extra_canvas;
+    let extra_toggle = Point::new(
+        extra_rect.x + crate::map_edit::layers::TOGGLE_X + 6,
+        extra_rect.y
+            + crate::map_edit::layers::HEADER_HEIGHT
+            + extra_index as i32 * crate::map_edit::layers::ROW_HEIGHT
+            + crate::map_edit::layers::ROW_HEIGHT / 2,
+    );
     let extra_bitmap = BitmapRef::new(901, 101);
     let scene_sprites = |h: &mut Harness<App>| -> usize {
         h.ui()[viewport]
@@ -1548,14 +1572,14 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
             "custom layer is cropped into two animated frames"
         );
     }
-    h.click_widget(extra_button);
+    h.click(extra_toggle);
     h.render();
     assert_eq!(
         scene_sprites(&mut h),
         0,
         "custom layer toggle hides the layer"
     );
-    h.click_widget(extra_button);
+    h.click(extra_toggle);
     h.render();
     assert_eq!(scene_sprites(&mut h), 1, "custom layer toggle restores it");
     save_app_screenshot(&mut h, "m7-a2-custom-layer.png");
@@ -1607,24 +1631,11 @@ fn perf_castle_maze_pan_1920() {
     };
     let doc = m47_v1_open_map(&mut h, &key);
     let _ = h.render();
-    // Keep every editor dock open, including the minimap, for the pan test.
-    if !h
-        .app()
-        .documents
-        .iter()
-        .find(|document| document.key == doc)
-        .and_then(|document| document.map.as_ref())
-        .is_some_and(|map| map.show_minimap)
-    {
-        h.send(Msg::View(ViewMsg::ToggleMapMinimap));
-    }
-    let _ = h.render();
     h.run_timers_after(Duration::from_millis(120));
     let _ = h.render();
 
     let (viewport, rect) = {
         let map = m47_v1_map_doc(&h, &doc).expect("Castle Maze map document");
-        assert!(map.show_minimap, "minimap dock shown for the pan test");
         (
             map.viewport,
             h.widget_rect(map.viewport).expect("map viewport visible"),
@@ -1635,7 +1646,6 @@ fn perf_castle_maze_pan_1920() {
         "Map Properties dock open"
     );
     assert!(h.app().entity_list_dock.is_some(), "Entity List dock open");
-    assert!(h.app().minimap_dock.is_some(), "Minimap dock open");
     assert!(
         rect.width >= 1000 && rect.height >= 700,
         "1920x1080 with docks leaves a large viewport: {rect:?}"
@@ -1653,7 +1663,6 @@ fn perf_castle_maze_pan_1920() {
     let mut draw_ms = Vec::with_capacity(MOVES);
     let mut render_ms = Vec::with_capacity(MOVES);
     let mut builds_before = 0u64;
-    let mut minimap_draws_before = 0u64;
     for index in 0..(WARMUP + MOVES) {
         let step = index as i32 + 1;
         let point = Point::new(start.x + step * 3, start.y + step * 2);
@@ -1679,11 +1688,6 @@ fn perf_castle_maze_pan_1920() {
         }
         if index == WARMUP {
             builds_before = build_count;
-            minimap_draws_before = h
-                .app()
-                .minimap_dock
-                .as_ref()
-                .map_or(0, |dock| dock.draw_count);
         }
         msg_ms.push(message_ms);
         build_ms.push(if rebuilt { last_build_ms } else { 0.0 });
@@ -1692,16 +1696,6 @@ fn perf_castle_maze_pan_1920() {
         render_ms.push(painted_ms);
     }
     let pan_builds = m47_v1_map_doc(&h, &doc).expect("map doc").build_count - builds_before;
-    let minimap_draws_during_pan = h
-        .app()
-        .minimap_dock
-        .as_ref()
-        .map_or(0, |dock| dock.draw_count)
-        - minimap_draws_before;
-    assert_eq!(
-        minimap_draws_during_pan, 0,
-        "no dock/minimap work during pan mouse moves"
-    );
     assert!(pan_builds > 0, "pan moves rebuilt the visible scene");
 
     let started = Instant::now();
@@ -1739,7 +1733,7 @@ fn perf_castle_maze_pan_1920() {
     let wheel_avg = avg(&wheel_ms);
     let wheel_render_avg = avg(&wheel_render_ms);
     eprintln!(
-        "perf Castle Maze `{castle_name}` pan 1920x1080 (viewport {}x{}): pointer_move {msg_avg:.3} ms (scene rebuild {scene_build_avg:.3} ms), GPU prepare {prepare_avg:.3} ms, GPU draw record {draw_avg:.3} ms, app+GPU event {app_gpu_avg:.3} ms; full headless frame paint+capture {render_avg:.3} ms (median {:.3} ms); release {release_ms:.3} ms; wheel zoom {wheel_avg:.3} ms + frame {wheel_render_avg:.3} ms; builds {pan_builds}/{MOVES} pan moves; minimap draws during pan {minimap_draws_during_pan}",
+        "perf Castle Maze `{castle_name}` pan 1920x1080 (viewport {}x{}): pointer_move {msg_avg:.3} ms (scene rebuild {scene_build_avg:.3} ms), GPU prepare {prepare_avg:.3} ms, GPU draw record {draw_avg:.3} ms, app+GPU event {app_gpu_avg:.3} ms; full headless frame paint+capture {render_avg:.3} ms (median {:.3} ms); release {release_ms:.3} ms; wheel zoom {wheel_avg:.3} ms + frame {wheel_render_avg:.3} ms; builds {pan_builds}/{MOVES} pan moves",
         rect.width,
         rect.height,
         median(&render_ms),

@@ -606,25 +606,6 @@ fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
             }
         }
     }
-    let App {
-        open,
-        bitmaps,
-        documents,
-        ref_ui,
-        ..
-    } = app;
-    let Some(open) = open.as_ref() else {
-        return;
-    };
-    let Some(source) = bitmaps.as_ref() else {
-        return;
-    };
-    let Some(map) = open.project.map_documents.get(&map_key) else {
-        return;
-    };
-    let Some(doc) = documents[index].map.as_mut() else {
-        return;
-    };
-    let thumbs = ref_ui.service();
-    crate::map_doc::refresh_edit_state(ui, doc, map, &open.project, source, thumbs, true);
+    app.refresh_map_after_change(ui, index, true);
+    let _ = map_key;
 }

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use bevel::{
     Anchors, Bevel, Button, CheckBox, ColorRole, ComboBox, ComboStyle, DockHost, DockPanel,
-    DockSide, Edit, Grid, GridColumn, Handle, Label, Panel, SpinEdit, Ui,
+    DockSide, Edit, Grid, GridColumn, Handle, Label, Panel, ScrollBox, SpinEdit, Ui,
 };
 use eostudio_core::edit::FieldPath;
 use eostudio_core::keys::Key;
@@ -269,14 +269,20 @@ pub fn build_dock(
     schema: &Schema,
     music_names: &MusicNames,
 ) -> PropertiesDock {
-    let body = Panel::new().bevel_outer(Bevel::None);
-    let (panel, body) = ui.dock_tool(
+    let content_height = 520;
+    let (panel, scroll) = ui.dock_tool(
         dock,
         DockPanel::new("Map Properties")
             .id(PROPERTIES_PANEL_ID)
             .closable(false),
-        DockSide::Left,
-        body,
+        DockSide::Right,
+        ScrollBox::new(),
+    );
+    let body = ui.add(
+        scroll,
+        Panel::new()
+            .bevel_outer(Bevel::None)
+            .bounds(0, 0, DOCK_WIDTH, content_height),
     );
     let mut y = 8;
     let mut widgets = Vec::new();

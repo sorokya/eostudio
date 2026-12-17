@@ -64,6 +64,33 @@ fn click_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
     h.render();
 }
 
+fn click_layer_point(h: &mut Harness<App>, doc: &DocKey, index: usize, toggle: bool) {
+    let canvas = map_doc_at(h, doc)
+        .layers_ui
+        .as_ref()
+        .expect("layer list")
+        .canvas;
+    let rect = h.widget_rect(canvas).expect("layer canvas visible");
+    let x = if toggle {
+        crate::map_edit::layers::TOGGLE_X + 6
+    } else {
+        crate::map_edit::layers::TOGGLE_ZONE + 20
+    };
+    let y = crate::map_edit::layers::HEADER_HEIGHT
+        + index as i32 * crate::map_edit::layers::ROW_HEIGHT
+        + crate::map_edit::layers::ROW_HEIGHT / 2;
+    h.click(Point::new(rect.x + x, rect.y + y));
+    h.render();
+}
+
+fn click_layer_toggle(h: &mut Harness<App>, doc: &DocKey, index: usize) {
+    click_layer_point(h, doc, index, true);
+}
+
+fn click_layer_name(h: &mut Harness<App>, doc: &DocKey, index: usize) {
+    click_layer_point(h, doc, index, false);
+}
+
 fn project_map(h: &Harness<App>, key: &Key) -> map_model::MapDocument {
     h.app()
         .open
@@ -114,16 +141,16 @@ fn m7_b1_layer_list_and_palette_follow_active_layer() {
             map.layer_entries[0].id,
             LayerId::Graphic(map_schema.graphic_layers[0].key.clone())
         );
-        assert!(map.palette_ui.is_some());
+        assert!(h.app().palette_dock.is_some());
         assert!(map.layers_ui.is_some());
         assert_eq!(map.edit.tool, Tool::Brush);
     }
 
-    // Active graphic layer -> tile palette list is present.
+    // Active graphic layer -> dense tile palette canvas is present.
     {
-        let map = map_doc_at(&h, &doc);
-        let palette = map.palette_ui.as_ref().expect("palette");
-        assert!(palette.list.is_some());
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        assert!(palette.canvas.is_some());
+        assert!(palette.list.is_none());
     }
     // Switch to the grid layer -> grid palette follows.
     let grid_key = map_schema.grid_layers[0].key.clone();
@@ -132,50 +159,33 @@ fn m7_b1_layer_list_and_palette_follow_active_layer() {
         map_doc_at(&h, &doc).edit.active_layer,
         LayerId::Grid(grid_key.clone())
     );
-    assert!(
-        map_doc_at(&h, &doc)
-            .palette_ui
-            .as_ref()
-            .unwrap()
-            .list
-            .is_some()
-    );
+    assert!(h.app().palette_dock.as_ref().unwrap().list.is_some());
 
-    // Switch to an entity layer -> stamp form has fields.
+    // Switch to an entity layer -> entity properties form is shown.
     let entity_key = map_schema.entity_layers[0].key.clone();
     send_layer(&mut h, &doc, LayerId::Entity(entity_key.clone()));
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
         LayerId::Entity(entity_key.clone())
     );
-    assert!(
-        map_doc_at(&h, &doc)
-            .palette_ui
-            .as_ref()
-            .unwrap()
-            .list
-            .is_some()
-    );
+    assert!(h.app().palette_dock.as_ref().unwrap().list.is_some());
 
-    // Visibility eye is independent from the active layer; hiding ground hides
-    // ground sprites while the active layer stays selected.
+    // Visibility checkbox is independent from the active layer; hiding ground
+    // hides ground sprites while the active layer stays selected.
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     let viewport = map_doc_at(&h, &doc).viewport;
     let before = h.ui()[viewport].renderer().scene().sprites.len();
-    let eye = map_doc_at(&h, &doc).layers_ui.as_ref().unwrap().rows[0].eye;
-    h.click_widget(eye);
-    h.render();
+    click_layer_toggle(&mut h, &doc, 0);
     let after = h.ui()[viewport].renderer().scene().sprites.len();
     assert!(
         after < before,
-        "eye hides the ground layer: {before} -> {after}"
+        "visibility checkbox hides the ground layer: {before} -> {after}"
     );
     assert_eq!(
         map_doc_at(&h, &doc).edit.active_layer,
         LayerId::Graphic("ground".to_owned())
     );
-    h.click_widget(eye);
-    h.render();
+    click_layer_toggle(&mut h, &doc, 0);
 }
 
 fn paint_via_tile(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) -> map_model::MapDocument {
@@ -957,7 +967,7 @@ fn m7_b1_entity_stamp_fields_and_ref_picker() {
 }
 
 #[test]
-fn m7_int_palette_filter_grid_and_animated_thumbnails() {
+fn m7_int_palette_dense_grid_and_animated_thumbnails() {
     let Some((_temp, _hooks, mut h, map_key)) = open_fixture("m7-int-palette") else {
         eprintln!("skipping map palette integration test: test data missing");
         return;
@@ -972,84 +982,86 @@ fn m7_int_palette_filter_grid_and_animated_thumbnails() {
     send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
     w2_settle_thumbs(&mut h);
     let _ = h.render();
-    let (list, filter) = {
-        let palette = map_doc_at(&h, &doc).palette_ui.as_ref().expect("palette");
-        (
-            palette.list.expect("palette grid"),
-            palette.filter.expect("id filter"),
-        )
+    let (canvas, scroll) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette");
+        assert!(palette.canvas.is_some(), "dense tile grid canvas");
+        assert!(palette.scroll.is_some(), "palette scroll box");
+        assert!(palette.list.is_none(), "no labelled list view");
+        (palette.canvas.unwrap(), palette.scroll.unwrap())
     };
-    let total = h.ui()[list].len();
+    let total = h.app().palette_dock.as_ref().expect("palette").tile_count();
+    let graphics = palette::graphic_palette_graphics(&project, &layer_def);
     assert!(total > 9, "the palette lists every resource: {total}");
-    let rect = h.widget_rect(list).expect("palette grid laid out");
+    assert_eq!(total, graphics.len());
+    let canvas_rect = h.widget_rect(canvas).expect("palette canvas laid out");
+    let scroll_rect = h.widget_rect(scroll).expect("palette scroll box laid out");
     assert!(
-        rect.height >= 180,
-        "palette grid fills the dock height: {rect:?}"
+        canvas_rect.height > scroll_rect.height,
+        "grid is taller than the pane and scrolls: {canvas_rect:?} vs {scroll_rect:?}"
     );
-
-    h.focus_widget(filter);
-    h.type_text("1");
-    let _ = h.render();
-    let filtered = h.ui()[list].len();
-    assert!(
-        filtered > 0 && filtered < total,
-        "filter narrows rows: {filtered}/{total}"
-    );
-    for row in 0..filtered {
-        let caption = h.ui()[list].item(row).caption().to_owned();
-        assert!(
-            caption.contains('1'),
-            "row {row} matches id filter: {caption}"
-        );
-    }
+    assert!(canvas_rect.width >= 200, "dense grid spans the panel");
+    // Selecting a tile updates the highlighted palette entry.
+    let selected_graphic = graphics[3];
     send_edit(
         &mut h,
         &doc,
-        MapEditMsg::FilterGraphicTiles {
+        MapEditMsg::SelectGraphicTile {
             layer: "ground".to_owned(),
-            text: String::new(),
+            graphic: selected_graphic,
         },
     );
     assert_eq!(
-        h.ui()[list].len(),
-        total,
-        "clearing the filter restores all rows"
+        map_doc_at(&h, &doc).edit.graphic_selected("ground"),
+        selected_graphic
     );
 
-    let graphics = palette::graphic_palette_graphics(&project, &layer_def);
     let gfx = layer_def
         .gfx
         .strip_prefix("gfx")
         .and_then(|digits| digits.parse::<u16>().ok())
         .expect("gfx number");
     let source = h.app().bitmaps.as_ref().expect("bitmap source").clone();
-    let animated_row = graphics
+    let animated_graphic = graphics
         .iter()
-        .enumerate()
-        .find_map(|(row, graphic)| {
+        .copied()
+        .find(|graphic| {
             let resource =
-                u32::try_from(i64::from(*graphic) + i64::from(layer_def.resource_offset)).ok()?;
+                u32::try_from(i64::from(*graphic) + i64::from(layer_def.resource_offset))
+                    .unwrap_or(0);
             let bitmap = BitmapRef::new(gfx, resource);
-            source
-                .size(bitmap)
-                .is_some_and(|(width, height)| {
-                    width > layer_def.animation_threshold && height == 32
-                })
-                .then_some(row)
+            source.size(bitmap).is_some_and(|(width, height)| {
+                width > layer_def.animation_threshold && height == 32
+            })
         })
         .expect("an animated ground tile");
-    h.ui()[list].select(Some(animated_row));
-    let _ = h.render();
-    let before_images = h.ui()[list].image_list().map_or(0, |images| images.len());
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: animated_graphic,
+        },
+    );
+    let frames_before = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .unwrap()
+        .animated_frame_count();
     h.send(Msg::Map(MapMsg::Frame {
         doc: doc.clone(),
         since: Duration::from_millis(700),
     }));
     let _ = h.render();
-    let after_images = h.ui()[list].image_list().map_or(0, |images| images.len());
+    let frames_after = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .unwrap()
+        .animated_frame_count();
     assert!(
-        after_images > before_images,
-        "visible animated tiles get frame thumbnails: {before_images} -> {after_images}"
+        frames_after > frames_before,
+        "visible animated tiles get frame thumbnails: {frames_before} -> {frames_after}"
     );
 }
 
@@ -1076,25 +1088,12 @@ fn m11_final_layer_list_highlight_tracks_active_layer_and_copy_layer() {
         .expect("grid layer");
 
     let assert_active = |h: &mut Harness<App>, active: &LayerId| {
-        let names: Vec<(LayerId, Handle<bevel::Button<Msg>>)> = {
-            let map = map_doc_at(h, &doc);
-            map.layers_ui
-                .as_ref()
-                .expect("layer list")
-                .rows
-                .iter()
-                .map(|row| (row.id.clone(), row.name))
-                .collect()
-        };
-        let checked: Vec<LayerId> = names
-            .into_iter()
-            .filter(|(_, name)| h.ui()[*name].is_checked())
-            .map(|(id, _)| id)
-            .collect();
+        let map = map_doc_at(h, &doc);
+        let layers = map.layers_ui.as_ref().expect("layer list");
         assert_eq!(
-            checked,
-            vec![active.clone()],
-            "exactly the active layer row is checked"
+            layers.active_layer().as_ref(),
+            Some(active),
+            "compact layer list highlights the active layer"
         );
     };
     assert_active(&mut h, &LayerId::Graphic(ground_key.clone()));
@@ -1102,13 +1101,41 @@ fn m11_final_layer_list_highlight_tracks_active_layer_and_copy_layer() {
     send_layer(&mut h, &doc, LayerId::Grid(grid_key.clone()));
     assert_active(&mut h, &LayerId::Grid(grid_key.clone()));
 
+    // Clicking a row name makes it active; clicking its checkbox toggles visibility only.
+    let ground_index = map_doc_at(&h, &doc)
+        .layer_entries
+        .iter()
+        .position(|entry| entry.id == LayerId::Graphic(ground_key.clone()))
+        .expect("ground row");
+    click_layer_name(&mut h, &doc, ground_index);
+    assert_active(&mut h, &LayerId::Graphic(ground_key.clone()));
+    assert!(
+        map_doc_at(&h, &doc)
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_visible(ground_index)
+    );
+    click_layer_toggle(&mut h, &doc, ground_index);
+    assert!(
+        !map_doc_at(&h, &doc)
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .row_visible(ground_index),
+        "checkbox hides the layer"
+    );
+    assert_active(&mut h, &LayerId::Graphic(ground_key.clone()));
+    click_layer_toggle(&mut h, &doc, ground_index);
+
     // Tool changes do not change the active layer highlight.
     send_tool(&mut h, &doc, Tool::Eraser);
-    assert_active(&mut h, &LayerId::Grid(grid_key.clone()));
+    assert_active(&mut h, &LayerId::Graphic(ground_key.clone()));
     send_tool(&mut h, &doc, Tool::Brush);
-    assert_active(&mut h, &LayerId::Grid(grid_key.clone()));
+    assert_active(&mut h, &LayerId::Graphic(ground_key.clone()));
 
     // Copy <layer> switches the active layer and the list highlight follows it.
+    send_layer(&mut h, &doc, LayerId::Grid(grid_key.clone()));
     let map = project_map(&h, &map_key);
     let mut tile = None;
     for y in 0..map_height(&map, &schema) {
@@ -1137,4 +1164,248 @@ fn m11_final_layer_list_highlight_tracks_active_layer_and_copy_layer() {
         "Copy layer activates the copied layer"
     );
     assert_active(&mut h, &LayerId::Graphic(ground_key));
+}
+
+#[test]
+fn fb_mapui_add_second_spawn_and_select_it() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("fb-mapui-spawn-crash") else {
+        eprintln!("skipping second spawn regression test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key);
+    let schema = {
+        let open = h.app().open.as_ref().expect("open");
+        open.project.map_schema().expect("schema").clone()
+    };
+    // The item spawn layer is the stacked layer from the crash report.
+    let item_layer = entity_layer_by_role(&schema, "item_spawn")
+        .or_else(|| entity_layer_by_role(&schema, "npc_spawn"))
+        .expect("a stacked spawn layer")
+        .key
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Entity(item_layer.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::AddStampRecord {
+            layer: item_layer.clone(),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectStamp {
+            layer: item_layer.clone(),
+            index: 1,
+        },
+    );
+    let stamp = map_doc_at(&h, &doc)
+        .edit
+        .stamp(&item_layer)
+        .expect("stack state");
+    assert_eq!(stamp.records.len(), 2, "two spawn entries in the stack");
+    assert_eq!(
+        stamp.selected, 1,
+        "selecting the second entry targets the stack, not another document"
+    );
+    // Removing the selected entry uses the stack index as well.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::RemoveStampRecord {
+            layer: item_layer,
+            index: 1,
+        },
+    );
+    let stamp = map_doc_at(&h, &doc)
+        .edit
+        .stamp(
+            &entity_layer_by_role(&schema, "item_spawn")
+                .or_else(|| entity_layer_by_role(&schema, "npc_spawn"))
+                .expect("layer")
+                .key,
+        )
+        .expect("stack state");
+    assert_eq!(stamp.records.len(), 1);
+    assert_eq!(stamp.selected, 0);
+}
+
+/// Screenshots for the compact map editor redesign (run with `--ignored`).
+#[test]
+#[ignore = "writes the fb-mapui-* review screenshots to the scratchpad"]
+fn fb_mapui_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb-mapui screenshots: server data missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb-mapui screenshots: client test data missing");
+        return;
+    };
+    let temp = TempDir::new("fb-mapui-shots");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .expect("a map");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let initial_center = map_doc_at(&h, &doc).center;
+    center_tile(&mut h, &doc, initial_center);
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-mapui-overview.png");
+
+    // Brush shape drop-down opened from the toolbar.
+    let shape_button = map_doc_at(&h, &doc)
+        .shape_button
+        .expect("editable map has brush dropdown");
+    h.click_widget(shape_button);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-mapui-brush-dropdown.png");
+    // Toggle a cell and use a preset from the popup.
+    if let Some(rect) = h.ui().popup_rect(0) {
+        let toggled = Point::new(rect.x + 4 + 35 + 20 + 9, rect.y + 4 + 30 + 18 + 8);
+        h.click(toggled);
+        let _ = h.render();
+        let preset = Point::new(rect.x + 4 + 6 + 36 + 18, rect.y + 4 + 4 + 10);
+        h.click(preset);
+        let _ = h.render();
+    }
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.shape.summary(),
+        "2×2",
+        "preset click sets the shape"
+    );
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+
+    // NPC Spawn properties with a real NPC selected and a stack entry.
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .key
+        .clone();
+    let npc_keys: Vec<Key> = project
+        .tables
+        .get("npcs")
+        .expect("npcs")
+        .keys()
+        .filter(|key| key.as_str().to_lowercase().contains("crow"))
+        .take(2)
+        .cloned()
+        .collect();
+    let npc_key = npc_keys
+        .first()
+        .cloned()
+        .or_else(|| {
+            project
+                .tables
+                .get("npcs")
+                .expect("npcs")
+                .keys()
+                .next()
+                .cloned()
+        })
+        .expect("an NPC");
+    let npc_key2 = npc_keys.get(1).cloned().unwrap_or_else(|| npc_key.clone());
+    send_layer(&mut h, &doc, LayerId::Entity(npc_layer.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.clone(),
+            path: "npc".to_owned(),
+            value: RefValue::Key(npc_key),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::AddStampRecord {
+            layer: npc_layer.clone(),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectStamp {
+            layer: npc_layer.clone(),
+            index: 1,
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.clone(),
+            path: "npc".to_owned(),
+            value: RefValue::Key(npc_key2),
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc)
+            .edit
+            .stamp(&npc_layer)
+            .map(|stamp| stamp.selected),
+        Some(1),
+        "selecting the second stack entry works"
+    );
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb-mapui-npc-properties.png");
+
+    // Select tool with an iso selection and right-click menu inside it.
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_tool(&mut h, &doc, Tool::Select);
+    let center = map_doc_at(&h, &doc).center;
+    let from = (center.0 - 2, center.1 - 2);
+    let to = (center.0 + 1, center.1);
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(((from.0 + to.0) / 2, (from.1 + to.1) / 2)),
+    }));
+    let _ = h.render();
+    let points = (
+        m47_v1_map_tile_point(&h, &doc, from),
+        m47_v1_map_tile_point(&h, &doc, to),
+    );
+    if let (Some((p1, _)), Some((p2, _))) = points {
+        h.pointer_move(p1);
+        h.mouse_button(MouseButton::Left, true);
+        h.pointer_move(p2);
+        h.mouse_button(MouseButton::Left, false);
+        let _ = h.render();
+        let viewport = map_doc_at(&h, &doc).viewport;
+        h.focus_widget(viewport);
+        let _ = h.render();
+        let inside = m47_v1_map_tile_point(&h, &doc, center)
+            .map(|(point, _)| point)
+            .unwrap_or(p1);
+        h.right_click(inside);
+        let _ = h.render();
+        save_app_screenshot(&mut h, "fb-mapui-select-menu.png");
+        let items: Vec<String> = h
+            .menu_items()
+            .into_iter()
+            .map(|(caption, _)| caption)
+            .collect();
+        for expected in ["Copy", "Cut", "Paste", "Delete"] {
+            assert!(
+                items.iter().any(|caption| caption.starts_with(expected)),
+                "selection context menu has {expected}: {items:?}"
+            );
+        }
+        m47_v1_close_menus(&mut h);
+    }
+    let _ = h.render();
 }
