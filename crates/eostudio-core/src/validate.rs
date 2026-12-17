@@ -65,6 +65,8 @@ pub const ORPHAN_ATTACHED: &str = "orphan-attached";
 pub const LEVEL_ABOVE_CAP: &str = "level-above-cap";
 /// The stable code for a coordinate triple pointing outside its map's bounds.
 pub const COORD_OFF_MAP: &str = "coord-off-map";
+/// The stable code for a map entity whose schema `requires` grid flag is missing.
+pub const ENTITY_REQUIRES: &str = "entity-requires";
 
 /// Every stable validation code, for documentation and consistency tests.
 pub const CODE_NAMES: &[&str] = &[
@@ -85,6 +87,7 @@ pub const CODE_NAMES: &[&str] = &[
     ORPHAN_ATTACHED,
     LEVEL_ABOVE_CAP,
     COORD_OFF_MAP,
+    ENTITY_REQUIRES,
     HELP_UNKNOWN_TAG,
     HELP_BROKEN_LINK,
     HELP_ENCODING,
@@ -1201,6 +1204,22 @@ fn entity_path(
     format!("{}[{}]", layer.key, index)
 }
 
+fn requires_noun(layer: &crate::schema::EntityLayerDef, count: usize) -> String {
+    let singular = match layer.role.as_deref() {
+        Some("item_spawn") => "chest item",
+        Some("npc_spawn") => "NPC spawn",
+        Some("warp") => "warp",
+        Some("sign") => "sign",
+        Some("door_key") => "legacy door key",
+        _ => return layer.label.to_lowercase(),
+    };
+    if count == 1 {
+        singular.to_owned()
+    } else {
+        format!("{singular}s")
+    }
+}
+
 fn validate_map(
     project: &Project,
     schema: &Schema,
@@ -1216,6 +1235,43 @@ fn validate_map(
 
     for layer in &map_schema.entity_layers {
         let records = entity_layer_records(map, &layer.key);
+        // The schema `requires` rule is a tile-level data hint, not a fatal
+        // error: vanilla maps contain chest items placed over non-Chest specs
+        // and the original server simply ignores them. Group all offending
+        // records per tile so a stack of four chest items is one warning.
+        let requirement = layer.requires.as_ref();
+        let grid_def = requirement.and_then(|requirement| {
+            map_schema
+                .grid_layers
+                .iter()
+                .find(|grid| grid.key == requirement.grid)
+        });
+        let grid_enum = grid_def.and_then(|grid| schema.enum_def(&grid.enum_name));
+        let expected = match (requirement, grid_enum) {
+            (Some(requirement), Some(definition)) => definition
+                .flag(&requirement.flag)
+                .map(|members| {
+                    let mut labels: Vec<String> = members
+                        .iter()
+                        .map(|member| {
+                            definition
+                                .attr(member, "label")
+                                .and_then(crate::schema::EnumAttrValue::as_str)
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| member.clone())
+                        })
+                        .collect();
+                    labels.sort();
+                    labels.dedup();
+                    labels.join(" / ")
+                })
+                .filter(|labels| !labels.is_empty())
+                .unwrap_or_else(|| requirement.flag.clone()),
+            (Some(requirement), None) => requirement.flag.clone(),
+            _ => String::new(),
+        };
+        let mut missing_by_tile: std::collections::BTreeMap<(i32, i32), (usize, usize)> =
+            std::collections::BTreeMap::new();
         for (index, record) in records.iter().enumerate() {
             let coord = entity_coord(&layer.fields, record);
             let base = entity_path(layer, index, coord);
@@ -1224,8 +1280,9 @@ fn validate_map(
             let x = coord.map_or(0, |value| value.0);
             let y = coord.map_or(0, |value| value.1);
             let location = map_location(map_key, coord.map(|_| x), coord.map(|_| y), &path);
+            let off_map = coord.is_some_and(|(x, y)| !map_in_bounds(schema, map, x, y));
             if let Some((x, y)) = coord
-                && !map_in_bounds(schema, map, x, y)
+                && off_map
             {
                 let (code, noun) = match role {
                     "npc_spawn" => (SPAWN_OFF_MAP, "spawn"),
@@ -1241,6 +1298,49 @@ fn validate_map(
                     location.clone(),
                     format!("{noun} ({x},{y}) is outside map bounds 0..={width}, 0..={height}"),
                 );
+            }
+
+            if let Some(requirement) = requirement {
+                let satisfied = coord.is_some_and(|(x, y)| {
+                    let Some(grid_def) = grid_def else {
+                        return false;
+                    };
+                    let Some(grid_enum) = grid_enum else {
+                        return false;
+                    };
+                    let value = map
+                        .grid_layers
+                        .get(&grid_def.key)
+                        .and_then(|layer| layer.rows.iter().find(|row| row.y == y))
+                        .and_then(|row| row.tiles.iter().find(|tile| tile.x == x))
+                        .map(|tile| &tile.value);
+                    match value {
+                        Some(Value::Enum(label)) => grid_enum.has_flag(label, &requirement.flag),
+                        Some(Value::Int(number)) => grid_enum
+                            .variant(*number)
+                            .is_some_and(|label| grid_enum.has_flag(label, &requirement.flag)),
+                        _ => false,
+                    }
+                });
+                // Off-map tiles already have an off-map error; do not stack a
+                // second requires warning on the same tile.
+                if !satisfied && !off_map {
+                    if let Some((x, y)) = coord {
+                        let entry = missing_by_tile.entry((x, y)).or_insert((0, index));
+                        entry.0 += 1;
+                    } else {
+                        push(
+                            problems,
+                            Severity::Warning,
+                            ENTITY_REQUIRES,
+                            location.clone(),
+                            format!(
+                                "1 {} without coordinates has no {expected} spec under it",
+                                requires_noun(layer, 1)
+                            ),
+                        );
+                    }
+                }
             }
 
             // Level-cap checks on schema fields that hold character levels.
@@ -1338,6 +1438,26 @@ fn validate_map(
                     RefValue::None => {}
                 }
             }
+        }
+        let mut missing_tiles: Vec<((i32, i32), (usize, usize))> =
+            missing_by_tile.into_iter().collect();
+        missing_tiles.sort_by_key(|((x, y), _)| (*y, *x));
+        for ((x, y), (count, first_index)) in missing_tiles {
+            let base = entity_path(layer, first_index, Some((x, y)));
+            let path = FieldPath::new(base);
+            let noun = requires_noun(layer, count);
+            let (verb, pronoun) = if count == 1 {
+                ("has", "it")
+            } else {
+                ("have", "them")
+            };
+            push(
+                problems,
+                Severity::Warning,
+                ENTITY_REQUIRES,
+                map_location(map_key, Some(x), Some(y), &path),
+                format!("{count} {noun} at ({x},{y}) {verb} no {expected} spec under {pronoun}"),
+            );
         }
     }
 
@@ -2044,6 +2164,113 @@ mod tests {
             .find(|p| p.code == CHEST_OFF_MAP)
             .expect("chest-off-map problem");
         assert_eq!(problem.severity, Severity::Error);
+    }
+
+    #[test]
+    fn entity_requires_grid_flag_and_optional_keys() {
+        let mut project = project();
+        let schema = map_schema();
+        let mut map = empty_map(10, 10);
+        push_item(&mut map, 2, 3, RefValue::None);
+        map.entity_layers
+            .entry("doors".into())
+            .or_default()
+            .push(entity_record(
+                &schema,
+                "doors",
+                &[
+                    ("x", Value::Int(2)),
+                    ("y", Value::Int(4)),
+                    ("key", Value::Int(0)),
+                ],
+            ));
+        project.insert_map_document(key("test_map"), map);
+        let found = problems(&project);
+        let requires: Vec<&Problem> = found
+            .iter()
+            .filter(|problem| problem.code == ENTITY_REQUIRES)
+            .collect();
+        assert_eq!(requires.len(), 1, "{found:?}");
+        assert_eq!(requires[0].severity, Severity::Warning);
+        assert_eq!(
+            requires[0].location,
+            Location::Map {
+                key: key("test_map"),
+                x: Some(2),
+                y: Some(3),
+                path: FieldPath::new("chests[0]"),
+            }
+        );
+        assert_eq!(
+            requires[0].message,
+            "1 chest item at (2,3) has no Chest spec under it"
+        );
+        assert!(
+            !found.iter().any(|problem| problem.code == MISSING_REF),
+            "a keyless door is valid: {found:?}"
+        );
+
+        let mut map = project.map_documents[&key("test_map")].clone();
+        map.grid_layers
+            .get_mut("specs")
+            .expect("specs grid")
+            .rows
+            .push(GridRow {
+                y: 3,
+                tiles: vec![GridTile {
+                    x: 2,
+                    value: Value::Enum("chest".into()),
+                }],
+            });
+        project.insert_map_document(key("test_map"), map);
+        assert!(
+            !codes(&project).contains(&ENTITY_REQUIRES),
+            "a Chest spec under the item spawn satisfies the rule"
+        );
+    }
+
+    #[test]
+    fn entity_requires_groups_per_tile_and_skips_off_map_tiles() {
+        let mut project = project();
+        let mut map = empty_map(10, 10);
+        push_item(&mut map, 2, 3, RefValue::None);
+        push_item(&mut map, 2, 3, RefValue::None);
+        push_item(&mut map, 2, 4, RefValue::None);
+        push_item(&mut map, -1, 3, RefValue::None);
+        project.insert_map_document(key("test_map"), map);
+        let found = problems(&project);
+        let requires: Vec<&Problem> = found
+            .iter()
+            .filter(|problem| problem.code == ENTITY_REQUIRES)
+            .collect();
+        assert_eq!(requires.len(), 2, "{requires:?}");
+        assert!(
+            requires
+                .iter()
+                .all(|problem| problem.severity == Severity::Warning)
+        );
+        let messages: Vec<&str> = requires
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        assert!(
+            messages.contains(&"2 chest items at (2,3) have no Chest spec under them"),
+            "{messages:?}"
+        );
+        assert!(
+            messages.contains(&"1 chest item at (2,4) has no Chest spec under it"),
+            "{messages:?}"
+        );
+        assert!(
+            found.iter().any(|problem| problem.code == CHEST_OFF_MAP),
+            "off-map chest still reports its off-map error"
+        );
+        assert!(
+            !requires
+                .iter()
+                .any(|problem| { matches!(problem.location, Location::Map { x: Some(-1), .. }) }),
+            "off-map tiles do not also get an entity-requires warning"
+        );
     }
 
     #[test]

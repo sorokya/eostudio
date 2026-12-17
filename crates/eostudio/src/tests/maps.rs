@@ -53,10 +53,18 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     };
     assert!(initial_sprites > 0, "the map scene has sprites");
 
-    // A layer toggle hides ground tiles and reduces the scene sprite count.
-    let ground_button = h.app().documents[index].map.as_ref().unwrap().layer_buttons[0];
-    h.click_widget(ground_button);
-    assert!(!h.ui()[ground_button].is_checked());
+    // A layer-list eye hides ground tiles and reduces the scene sprite count.
+    let ground_eye = h.app().documents[index]
+        .map
+        .as_ref()
+        .unwrap()
+        .layers_ui
+        .as_ref()
+        .unwrap()
+        .rows[0]
+        .eye;
+    h.click_widget(ground_eye);
+    assert!(!h.ui()[ground_eye].is_checked());
     let after_toggle = {
         let vp = h.app().documents[index].map.as_ref().unwrap().viewport;
         h.ui()[vp].renderer().scene().sprites.len()
@@ -65,8 +73,8 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         after_toggle < initial_sprites,
         "hiding ground reduces sprites: {initial_sprites} -> {after_toggle}"
     );
-    h.click_widget(ground_button);
-    assert!(h.ui()[ground_button].is_checked());
+    h.click_widget(ground_eye);
+    assert!(h.ui()[ground_eye].is_checked());
 
     // Panning by dragging moves the pixel camera 1:1 with the pointer.
     let rect = h.widget_rect(viewport).expect("map viewport visible");
@@ -438,12 +446,12 @@ fn map_document_town_snapshot_with_overlays() {
     let mapdoc = h.app().documents[index].map.as_ref().unwrap();
     assert!(mapdoc.show_editor_overlays, "overlays on for the snapshot");
     let viewport = mapdoc.viewport;
-    let npc_button = mapdoc
-        .entity_buttons
+    let npc_index = mapdoc
+        .layer_entries
         .iter()
-        .find(|(role, _)| role == "npc_spawn")
-        .map(|(_, button)| *button)
-        .expect("NPC spawn toggle");
+        .position(|entry| entry.role.as_deref() == Some("npc_spawn"))
+        .expect("NPC spawn layer");
+    let npc_button = mapdoc.layers_ui.as_ref().expect("layer list").rows[npc_index].eye;
     h.focus_widget(viewport);
     h.render();
     let with_spawns = {
@@ -1334,16 +1342,20 @@ fn m7_a2_custom_schema_layer_renders_round_trips_and_shows_in_layer_toggles() {
 
     let doc = m47_v1_open_map(&mut h, &map_key);
     h.render();
-    let (viewport, extra_button) = {
+    let (viewport, extra_button, name_button) = {
         let mapdoc = m47_v1_map_doc(&h, &doc).expect("map document open");
-        assert_eq!(
-            mapdoc.layer_buttons.len(),
-            definitions.len(),
-            "every schema graphic layer has a toggle"
+        let rows = &mapdoc.layers_ui.as_ref().expect("layer list").rows;
+        assert!(
+            rows.len() >= definitions.len(),
+            "every schema graphic layer has a layer-list eye"
         );
-        (mapdoc.viewport, mapdoc.layer_buttons[extra_index])
+        (
+            mapdoc.viewport,
+            rows[extra_index].eye,
+            rows[extra_index].name,
+        )
     };
-    assert_eq!(h.ui()[extra_button].caption(), "Extra");
+    assert_eq!(h.ui()[name_button].caption(), "Extra");
     let extra_bitmap = BitmapRef::new(901, 101);
     let scene_sprites = |h: &mut Harness<App>| -> usize {
         h.ui()[viewport]

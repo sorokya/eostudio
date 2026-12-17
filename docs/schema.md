@@ -283,6 +283,10 @@ The known role set lives in `eostudio_core::schema::ROLE_NAMES`:
 - `sleep_cost`, `alternate_spawn_level`, `question_list`, `question`,
   `answer` — inn fields used by the EOSERV/Deep mappings.
 - `talk_messages`, `talk_message` — NPC ambient talk lines.
+- `map_width`, `map_height` — map header fields for the stored width and height;
+  the Map Properties dock pairs them into the Size editor.
+- `map_music` — the map header struct holding the music track id (int subfield)
+  and music control (enum subfield); the dock shows a named track picker.
 - `stat_group` — a class's combat stat group selector.
 - `id` — the field holds the record's own numeric id (shop, skill master and inn
   behaviour ids). At most one per table, must be an `int`, and is not allowed in
@@ -573,7 +577,10 @@ keys, warps and signs). Each layer has `key`, `label`, an optional `role`
 (`npc_spawn`, `item_spawn`, `warp`, `sign`, `door_key` or absent for custom
 layers), `stack = true|false` (several records allowed on one tile) and
 `row_grouped = true|false` (the binary layout groups records into rows with a
-`coord_y` field, as EMF does for warps). Its fields use the full field syntax:
+`coord_y` field, as EMF does for warps). An optional `requires` rule points at a
+grid layer and an enum flag: every record of the layer must sit on a tile whose
+grid value belongs to that flag (for example an item spawn on a Chest spec).
+Its fields use the full field syntax:
 
 ```toml
 [[map.entity_layers]]
@@ -582,6 +589,7 @@ label = "NPC Spawns"
 role = "npc_spawn"
 stack = true
 row_grouped = false
+# requires = { grid = "specs", flag = "chest" }
 
 [[map.entity_layers.fields]]
 name = "npc"
@@ -607,7 +615,12 @@ Entity fields support refs, coordinate roles (`coord_map`/`coord_x`/`coord_y`,
 including inside struct fields such as a warp destination), enums, defaults,
 applies/cases and editor hints like record fields. Adding a field here and a
 matching layout item stores it in map TOML and EMF at that position; nothing
-is dropped on export.
+is dropped on export. Validation evaluates `requires` generically and reports
+one `entity-requires` warning per offending tile (skipping off-map tiles);
+the vanilla preset flags the Chest
+spec with `[enum_flags.TileSpec] chest = ["chest"]` and puts
+`requires = { grid = "specs", flag = "chest" }` on the item-spawn layer. Doors
+and chests do not require keys; their key fields default to 0.
 
 ### Single-document layouts and named encodings
 

@@ -73,6 +73,26 @@ timed_spikes = 34
 spikes = 35
 hidden_spikes = 36
 
+# Grid enum flags used by entity layer `requires` rules: an item spawn needs
+# a tile whose spec carries this flag (in the vanilla schema, the Chest spec).
+[enum_flags.TileSpec]
+chest = ["chest"]
+
+[enum_attrs.MusicControl.interrupt_if_different_play_once]
+label = "If diff, once"
+[enum_attrs.MusicControl.interrupt_play_once]
+label = "Interrupt, once"
+[enum_attrs.MusicControl.finish_play_once]
+label = "Finish, once"
+[enum_attrs.MusicControl.interrupt_if_different_play_repeat]
+label = "If diff, repeat"
+[enum_attrs.MusicControl.interrupt_play_repeat]
+label = "Interrupt, repeat"
+[enum_attrs.MusicControl.finish_play_repeat]
+label = "Finish, repeat"
+[enum_attrs.MusicControl.interrupt_play_nothing]
+label = "Stop music"
+
 # Spec icons use the editor's synthetic marker library gfx000 at resource
 # 200 + stored spec value (crates/eostudio-render/src/map/mod.rs SPEC_MARKER_BASE).
 [enum_attrs.TileSpec.wall]
@@ -292,6 +312,7 @@ help = "Hazard effect applied while a player stands on the map: HP or TP drain, 
 [[fields]]
 name = "music"
 type = "struct"
+roles = ["map_music"]
 fields = [
   { name = "id", type = "int", min = 0, max = 252, default = 0, label = "Music id" },
   { name = "control", type = "enum", enum = "MusicControl", default = "interrupt_if_different_play_once", label = "Music control" },
@@ -315,6 +336,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+roles = ["map_width"]
 label = "Width"
 help = "Stored map width; the tile grid runs from 0 through width inclusive."
 
@@ -324,6 +346,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
+roles = ["map_height"]
 label = "Height"
 help = "Stored map height; the tile grid runs from 0 through height inclusive."
 
@@ -615,6 +638,7 @@ label = "Item Spawns"
 role = "item_spawn"
 stack = true
 row_grouped = false
+requires = { grid = "specs", flag = "chest" }
 
 [[map.entity_layers.fields]]
 name = "x"

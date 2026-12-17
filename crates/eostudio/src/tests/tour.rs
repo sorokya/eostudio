@@ -1288,8 +1288,10 @@ fn m47_v1_screenshot_tour() {
             })
             .unwrap_or_default();
         for (index, label) in layers.iter().enumerate() {
-            let Some(button) =
-                m47_v1_map_doc(&h, &doc).and_then(|map| map.layer_buttons.get(index).copied())
+            let Some(button) = m47_v1_map_doc(&h, &doc)
+                .and_then(|map| map.layers_ui.as_ref())
+                .and_then(|layers| layers.rows.get(index))
+                .map(|row| row.eye)
             else {
                 break;
             };
@@ -1299,7 +1301,7 @@ fn m47_v1_screenshot_tour() {
                 &mut h,
                 "maps",
                 &format!("layer-{}-off", m47_v1_slug(label)),
-                &format!("{base} — layer toggle '{label}' switched off."),
+                &format!("{base} — layer-list eye for '{label}' switched off."),
             );
             h.click_widget(button);
             let _ = h.render();

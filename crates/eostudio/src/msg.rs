@@ -12,6 +12,7 @@ use eostudio_core::combat::EquipSlot;
 use eostudio_core::edit::{Command, FieldPath};
 use eostudio_core::index::Source;
 use eostudio_core::keys::Key;
+use eostudio_core::record::Value;
 use eostudio_core::validate::{Problem, Severity};
 use eostudio_render::{Direction, NpcAction};
 
@@ -597,6 +598,58 @@ pub enum MapMsg {
     Edit {
         doc: DocKey,
         edit: MapEditMsg,
+    },
+    /// The Entity List filter box changed.
+    EntityFilter {
+        doc: DocKey,
+        text: String,
+    },
+    /// An Entity List row was selected (single click or keyboard).
+    EntityActivate {
+        doc: DocKey,
+        node: Option<NodeId>,
+    },
+    /// A stacked Entity List row was expanded.
+    EntityExpand {
+        doc: DocKey,
+        node: NodeId,
+    },
+    /// A stacked Entity List row was collapsed.
+    EntityCollapse {
+        doc: DocKey,
+        node: NodeId,
+    },
+    /// A Map Properties header field was edited.
+    HeaderEdit {
+        doc: DocKey,
+        path: FieldPath,
+        value: Value,
+        coalesce: bool,
+    },
+    /// The Map Properties Resize button was pressed; the width and height are
+    /// read from the size spins.
+    ResizeRequest {
+        doc: DocKey,
+    },
+    /// A Map Properties door-key grid cell was selected.
+    DoorKeySelect {
+        doc: DocKey,
+        row: usize,
+    },
+    /// A Map Properties door-key grid cell was edited.
+    DoorKeyCell {
+        doc: DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    },
+    /// A Map Properties legacy door key was added.
+    DoorKeyAdd {
+        doc: DocKey,
+    },
+    /// The selected Map Properties legacy door key was removed.
+    DoorKeyRemove {
+        doc: DocKey,
     },
 }
 

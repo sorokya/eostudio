@@ -33,6 +33,7 @@ use crate::editor::ref_field::{self, RefUi};
 use crate::editor::stat_curve;
 use crate::gfx_doc;
 use crate::map_doc;
+use crate::map_edit::{entity_list, properties};
 use crate::msg::{
     CommandMsg, DockMsg, DocumentMsg, EditorMsg, GfxMsg, HelpMsg, MapMsg, MenuMsg, Msg, PanelKind,
     PreviewMsg, ProjectMsg, ViewMsg,
@@ -161,6 +162,15 @@ pub struct App {
     pub(crate) gfx_usage_cache: MapUsageCache,
     /// Project folder watcher, pending external changes and notice bars (M10 C).
     pub(crate) watch: crate::watch::WatchState,
+    /// Map editor Entity List dock (created when the first map opens).
+    pub(crate) entity_list_dock: Option<entity_list::EntityListDock>,
+    /// Map editor Map Properties dock.
+    pub(crate) properties_dock: Option<properties::PropertiesDock>,
+    /// Display names loaded from the project's optional `music.toml`.
+    pub(crate) music_names: properties::MusicNames,
+    /// Last map document shown, used to keep the map docks bound to a map when
+    /// a tool panel has focus.
+    last_map_key: Option<Key>,
 }
 
 impl Application for App {
@@ -260,6 +270,10 @@ impl Application for App {
             pending_sim_docs: Vec::new(),
             gfx_usage_cache: MapUsageCache::new(),
             watch: crate::watch::WatchState::default(),
+            entity_list_dock: None,
+            properties_dock: None,
+            music_names: properties::MusicNames::default(),
+            last_map_key: None,
         };
 
         // Restore the saved dock layout after the default arrangement has been captured.
@@ -336,6 +350,7 @@ impl App {
             Msg::Watch(message) => crate::watch::handle_watch_message(self, ui, message),
         }
         self.refresh_live_references(ui);
+        self.refresh_map_docks(ui);
     }
 
     fn handle_menu(&mut self, ui: &mut Ui<Msg>, message: MenuMsg) {
@@ -377,6 +392,9 @@ impl App {
                     .find(|document| document.open && document.key.panel_id() == id)
                     .map(|document| document.key.clone())
                 {
+                    if let DocKey::Map(map_key) = &key {
+                        self.last_map_key = Some(map_key.clone());
+                    }
                     self.focus_document(ui, &key);
                 }
                 self.refresh_commands(ui);
@@ -485,6 +503,7 @@ impl App {
         };
         let changed = match &self.documents[index].key {
             DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
+            DocKey::Map(key) => Some(RecordRef::new("maps".to_owned(), key.clone())),
             _ => None,
         };
         let is_formula = self.documents[index].formula.is_some();
@@ -855,6 +874,16 @@ impl App {
         let load_ms = open.load_ms;
         let validate_ms = open.validate_ms;
         let path = open.path.to_string_lossy().into_owned();
+        let music_result = properties::MusicNames::load(&open.path);
+        self.retire_map_docks(ui);
+        self.music_names = match music_result {
+            Ok(names) => names,
+            Err(error) => {
+                self.log_output(ui, error);
+                properties::MusicNames::default()
+            }
+        };
+        self.last_map_key = None;
         self.sim_session = SimState::formula_defaults(&open.project);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = Some(open);
@@ -973,6 +1002,8 @@ impl App {
         }
         self.pending_load = None;
         self.discard_documents(ui);
+        self.retire_map_docks(ui);
+        self.last_map_key = None;
         self.ref_project_closed(ui);
         self.gfx_usage_cache = MapUsageCache::new();
         self.open = None;
@@ -1191,6 +1222,9 @@ impl App {
             return;
         };
         let panel = self.documents[index].panel;
+        if let DocKey::Map(map_key) = key {
+            self.last_map_key = Some(map_key.clone());
+        }
         ui.activate_panel(panel);
         self.focus_document(ui, key);
         self.refresh_commands(ui);
@@ -1406,6 +1440,7 @@ impl App {
         let doc_key = self.documents[index].key.clone();
         let changed = match &self.documents[index].key {
             DocKey::Record { table, key } => Some(RecordRef::new(table.clone(), key.clone())),
+            DocKey::Map(key) => Some(RecordRef::new("maps".to_owned(), key.clone())),
             _ => None,
         };
         let result = {
@@ -1445,6 +1480,18 @@ impl App {
                         crate::formula_doc::refresh_formula_doc(ui, formula, &open.project);
                     } else if matches!(document.key, DocKey::Text(_)) {
                         crate::help_doc::refresh_document(ui, document, &open.project);
+                    } else if matches!(document.key, DocKey::Map(_)) {
+                        let map_key = match &document.key {
+                            DocKey::Map(key) => Some(key.clone()),
+                            _ => None,
+                        };
+                        if let Some(map_key) = map_key
+                            && let Some(source) = self.bitmaps.as_ref()
+                            && let Some(map) = open.project.map_documents.get(&map_key)
+                            && let Some(state) = document.map.as_mut()
+                        {
+                            map_doc::refresh(ui, state, map, &open.project, source);
+                        }
                     }
                 }
                 self.refresh_map_after_change(ui, index, true);
@@ -1590,6 +1637,153 @@ impl App {
         map_doc::refresh_edit_state(ui, state, map, &open.project, source, thumbs, force_palette);
     }
 
+    /// The map key the map docks should follow: the active map document, or
+    /// the last map shown when a tool dock has focus.
+    fn current_map_key(&self, ui: &Ui<Msg>) -> Option<Key> {
+        let exists = |key: &Key| {
+            self.open
+                .as_ref()
+                .is_some_and(|open| open.project.map_documents.contains_key(key))
+        };
+        if let Some(DocKey::Map(key)) = self.active_document_key(ui)
+            && exists(&key)
+        {
+            return Some(key);
+        }
+        if let Some(key) = self.last_map_key.clone()
+            && exists(&key)
+        {
+            return Some(key);
+        }
+        self.documents
+            .iter()
+            .find_map(|document| match &document.key {
+                DocKey::Map(key) if document.open && exists(key) => Some(key.clone()),
+                _ => None,
+            })
+    }
+
+    fn retire_map_docks(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(dock) = self.entity_list_dock.take() {
+            ui.remove_panel(dock.panel);
+        }
+        if let Some(dock) = self.properties_dock.take() {
+            ui.remove_panel(dock.panel);
+        }
+    }
+
+    fn ensure_map_docks(&mut self, ui: &mut Ui<Msg>) {
+        if self.entity_list_dock.is_some() && self.properties_dock.is_some() {
+            return;
+        }
+        let Some(map_key) = self.current_map_key(ui) else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return;
+        };
+        let doc = DocKey::Map(map_key.clone());
+        let dock_host = self.dock;
+        if self.entity_list_dock.is_none() {
+            let built =
+                entity_list::build_dock(ui, dock_host, &map_key, &doc, &open.project, map, schema);
+            self.entity_list_dock = Some(built);
+        }
+        if self.properties_dock.is_none() {
+            let built = properties::build_dock(
+                ui,
+                dock_host,
+                &map_key,
+                &doc,
+                &open.project,
+                map,
+                schema,
+                &self.music_names,
+            );
+            self.properties_dock = Some(built);
+        }
+    }
+
+    /// Keeps the Entity List and Map Properties docks in sync with the active
+    /// map and the project revision (live after edits, undo/redo and renames).
+    fn refresh_map_docks(&mut self, ui: &mut Ui<Msg>) {
+        if self.open.is_none() {
+            return;
+        }
+        self.ensure_map_docks(ui);
+        let Some(map_key) = self.current_map_key(ui) else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return;
+        };
+        let revision = open.project.revision();
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            let switched = dock.map_key != map_key;
+            if switched {
+                dock.map_key = map_key.clone();
+                dock.filter_text.clear();
+                dock.expanded.clear();
+                dock.selected_key = None;
+            }
+            if switched || dock.revision != revision {
+                entity_list::refresh(ui, dock, &open.project, map, schema);
+                dock.revision = revision;
+            }
+        }
+        if let Some(dock) = self.properties_dock.as_mut() {
+            let switched = dock.map_key != map_key;
+            if switched {
+                dock.map_key = map_key.clone();
+                dock.selected_door_row = None;
+            }
+            if switched || dock.revision != revision {
+                properties::refresh(ui, dock, map, schema, &self.music_names);
+                dock.revision = revision;
+            }
+        }
+    }
+
+    /// Rebuilds one open map document's scene and status after a map edit.
+    fn refresh_map_document(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| &document.key == doc)
+        else {
+            return;
+        };
+        let DocKey::Map(map_key) = &self.documents[index].key else {
+            return;
+        };
+        let map_key = map_key.clone();
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(source) = self.bitmaps.as_ref() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return;
+        };
+        let Some(state) = self.documents[index].map.as_mut() else {
+            return;
+        };
+        map_doc::refresh(ui, state, map, &open.project, source);
+    }
+
     pub(crate) fn refresh_grid_for_doc(
         &mut self,
         ui: &mut Ui<Msg>,
@@ -1631,7 +1825,11 @@ impl App {
         else {
             return Err("Document is not open".to_owned());
         };
-        let changed = command.target().cloned();
+        let changed = command.target().cloned().or_else(|| {
+            command
+                .map_target()
+                .map(|key| RecordRef::new("maps".to_owned(), key.clone()))
+        });
         {
             let Some(open) = self.open.as_ref() else {
                 return Err("No project open".to_owned());
@@ -1645,12 +1843,23 @@ impl App {
         };
         applied.map_err(|error| format!("Edit failed: {error}"))?;
         let sets_formula = matches!(command, Command::SetFormula { .. });
+        let doc_key = self.documents[index].key.clone();
         let document = &mut self.documents[index];
         document.undo.push(command, coalesce);
         document.dirty = !document.undo.is_clean_at(document.save_point);
         let panel = document.panel;
         let dirty = document.dirty;
         ui.set_panel_dirty(panel, dirty);
+        if matches!(doc_key, DocKey::Map(_)) {
+            self.refresh_map_document(ui, &doc_key);
+            if let Some(index) = self
+                .documents
+                .iter()
+                .position(|document| document.key == doc_key)
+            {
+                self.refresh_map_after_change(ui, index, false);
+            }
+        }
         self.refresh_commands(ui);
         self.sync_caption(ui);
         if let Some(changed) = changed {
@@ -3030,6 +3239,7 @@ impl App {
         }
         let doc_key = DocKey::Map(key.clone());
         if let Some(index) = self.documents.iter().position(|doc| doc.key == doc_key) {
+            self.last_map_key = Some(key.clone());
             let panel = self.documents[index].panel;
             ui.activate_panel(panel);
             {
@@ -3079,6 +3289,7 @@ impl App {
             return;
         };
         let doc_key = DocKey::Map(key.clone());
+        self.last_map_key = Some(key.clone());
         let title = document_title(Some(&open.project), &doc_key);
         let initial_view = self.settings.map_view.clone();
         let thumbs = self.ref_ui.service();
@@ -3187,6 +3398,61 @@ impl App {
                 ui.close_pick_list(self.map_pick);
                 return;
             }
+            MapMsg::EntityFilter { doc, text } => {
+                self.map_entity_filter(ui, &doc, text);
+                return;
+            }
+            MapMsg::EntityActivate { doc, node } => {
+                self.map_entity_activate(ui, &doc, node);
+                return;
+            }
+            MapMsg::EntityExpand { doc, node } => {
+                self.map_entity_expand(ui, &doc, node, true);
+                return;
+            }
+            MapMsg::EntityCollapse { doc, node } => {
+                self.map_entity_expand(ui, &doc, node, false);
+                return;
+            }
+            MapMsg::HeaderEdit {
+                doc,
+                path,
+                value,
+                coalesce,
+            } => {
+                self.map_header_edit(ui, &doc, path, value, coalesce);
+                return;
+            }
+            MapMsg::ResizeRequest { doc } => {
+                self.map_resize_request(ui, &doc);
+                return;
+            }
+            MapMsg::DoorKeySelect { doc, row } => {
+                if let DocKey::Map(map_key) = &doc
+                    && let Some(dock) = self.properties_dock.as_mut()
+                    && dock.map_key == *map_key
+                {
+                    dock.selected_door_row = Some(row);
+                }
+                return;
+            }
+            MapMsg::DoorKeyCell {
+                doc,
+                row,
+                col,
+                text,
+            } => {
+                self.map_door_cell(ui, &doc, row, col, text);
+                return;
+            }
+            MapMsg::DoorKeyAdd { doc } => {
+                self.map_door_add(ui, &doc);
+                return;
+            }
+            MapMsg::DoorKeyRemove { doc } => {
+                self.map_door_remove(ui, &doc);
+                return;
+            }
             _ => {}
         }
         let view_changed = matches!(
@@ -3214,7 +3480,18 @@ impl App {
             | MapMsg::CenterOn { doc, .. }
             | MapMsg::HighlightExpired { doc, .. }
             | MapMsg::Edit { doc, .. } => doc.clone(),
-            MapMsg::PickActivation(_) | MapMsg::PickCancel => return,
+            MapMsg::PickActivation(_)
+            | MapMsg::PickCancel
+            | MapMsg::EntityFilter { .. }
+            | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityExpand { .. }
+            | MapMsg::EntityCollapse { .. }
+            | MapMsg::HeaderEdit { .. }
+            | MapMsg::ResizeRequest { .. }
+            | MapMsg::DoorKeySelect { .. }
+            | MapMsg::DoorKeyCell { .. }
+            | MapMsg::DoorKeyAdd { .. }
+            | MapMsg::DoorKeyRemove { .. } => return,
         };
         let Some(index) = self
             .documents
@@ -3228,7 +3505,18 @@ impl App {
             _ => return,
         };
         let activation = match message {
-            MapMsg::PickActivation(_) | MapMsg::PickCancel => return,
+            MapMsg::PickActivation(_)
+            | MapMsg::PickCancel
+            | MapMsg::EntityFilter { .. }
+            | MapMsg::EntityActivate { .. }
+            | MapMsg::EntityExpand { .. }
+            | MapMsg::EntityCollapse { .. }
+            | MapMsg::HeaderEdit { .. }
+            | MapMsg::ResizeRequest { .. }
+            | MapMsg::DoorKeySelect { .. }
+            | MapMsg::DoorKeyCell { .. }
+            | MapMsg::DoorKeyAdd { .. }
+            | MapMsg::DoorKeyRemove { .. } => return,
             MapMsg::Mouse { event, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;
@@ -3527,6 +3815,423 @@ impl App {
             self.activate_map_tile(ui, &map_key, tile);
         }
         self.refresh_commands(ui);
+    }
+
+    fn map_entity_filter(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, text: String) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let Some(dock) = self.entity_list_dock.as_mut() else {
+            return;
+        };
+        if dock.map_key != *map_key {
+            return;
+        }
+        dock.filter_text = text;
+        dock.selected_key = None;
+        entity_list::refresh(ui, dock, &open.project, map, schema);
+    }
+
+    fn map_entity_activate(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, node: Option<bevel::NodeId>) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some(node) = node else {
+            if let Some(dock) = self.entity_list_dock.as_mut()
+                && dock.map_key == *map_key
+            {
+                dock.selected_key = None;
+            }
+            return;
+        };
+        let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
+            return;
+        };
+        let node_key = ui[tree].key(node).map(str::to_owned);
+        let tile = self.entity_list_dock.as_ref().and_then(|dock| {
+            node_key
+                .as_deref()
+                .and_then(|key| entity_list::target_for_key(dock, key))
+        });
+        if let Some(dock) = self.entity_list_dock.as_mut()
+            && dock.map_key == *map_key
+        {
+            dock.selected_key = node_key;
+        }
+        let Some(tile) = tile else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(source) = self.bitmaps.as_ref() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == *doc)
+        else {
+            return;
+        };
+        let Some(state) = self.documents[index].map.as_mut() else {
+            return;
+        };
+        map_doc::center_on(ui, state, map, &open.project, source, Some(tile));
+    }
+
+    fn map_entity_expand(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        node: bevel::NodeId,
+        expand: bool,
+    ) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some(tree) = self.entity_list_dock.as_ref().map(|dock| dock.tree) else {
+            return;
+        };
+        let Some(node_key) = ui[tree].key(node).map(str::to_owned) else {
+            return;
+        };
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            if dock.map_key != *map_key {
+                return;
+            }
+            if expand {
+                dock.expanded.insert(node_key);
+            } else {
+                dock.expanded.remove(&node_key);
+            }
+        }
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(map_key) else {
+            return;
+        };
+        if let Some(dock) = self.entity_list_dock.as_mut() {
+            entity_list::refresh(ui, dock, &open.project, map, schema);
+        }
+    }
+
+    fn refresh_properties_dock(&mut self, ui: &mut Ui<Msg>) {
+        let Some(map_key) = self.current_map_key(ui) else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(schema) = open.project.map_schema() else {
+            return;
+        };
+        let Some(map) = open.project.map_documents.get(&map_key) else {
+            return;
+        };
+        if let Some(dock) = self.properties_dock.as_mut()
+            && dock.map_key == map_key
+        {
+            properties::refresh(ui, dock, map, schema, &self.music_names);
+            dock.revision = open.project.revision();
+        }
+    }
+
+    fn map_header_edit(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        path: FieldPath,
+        value: Value,
+        coalesce: bool,
+    ) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let old = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            match edit::map_header_value_at(&open.project, map_key, &path) {
+                Ok(old) => old,
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                    self.refresh_properties_dock(ui);
+                    return;
+                }
+            }
+        };
+        if old == value {
+            self.refresh_properties_dock(ui);
+            return;
+        }
+        let command = Command::SetMapHeader {
+            map: map_key.clone(),
+            path,
+            old,
+            new: value,
+        };
+        if let Err(message) = self.execute_command(ui, doc, command, coalesce) {
+            status::set_message(ui, self.status, message);
+            self.refresh_properties_dock(ui);
+        }
+    }
+
+    fn map_resize_request(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some((width, height)) = self.properties_dock.as_ref().and_then(|dock| {
+            if dock.map_key != *map_key {
+                return None;
+            }
+            let size = dock.size.as_ref()?;
+            Some((ui[size.width].get_value(), ui[size.height].get_value()))
+        }) else {
+            return;
+        };
+        let commands = {
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.map_schema() else {
+                return;
+            };
+            let Some(map) = open.project.map_documents.get(map_key) else {
+                return;
+            };
+            let Some((width_field, height_field)) = properties::map_size_fields(schema) else {
+                return;
+            };
+            let width_path = FieldPath::new(&width_field);
+            let height_path = FieldPath::new(&height_field);
+            let old_width = edit::map_header_value_at(&open.project, map_key, &width_path);
+            let old_height = edit::map_header_value_at(&open.project, map_key, &height_path);
+            let (Ok(old_width), Ok(old_height)) = (old_width, old_height) else {
+                return;
+            };
+            let _ = map;
+            let new_width = Value::Int(i64::from(width));
+            let new_height = Value::Int(i64::from(height));
+            let mut commands = Vec::new();
+            if old_width != new_width {
+                commands.push(Command::SetMapHeader {
+                    map: map_key.clone(),
+                    path: width_path,
+                    old: old_width,
+                    new: new_width,
+                });
+            }
+            if old_height != new_height {
+                commands.push(Command::SetMapHeader {
+                    map: map_key.clone(),
+                    path: height_path,
+                    old: old_height,
+                    new: new_height,
+                });
+            }
+            commands
+        };
+        let command = match commands.len() {
+            0 => {
+                status::set_message(ui, self.status, "Map size unchanged");
+                self.refresh_properties_dock(ui);
+                return;
+            }
+            1 => commands.into_iter().next().expect("one command is present"),
+            _ => Command::Composite(commands),
+        };
+        if let Err(message) = self.execute_command(ui, doc, command, false) {
+            status::set_message(ui, self.status, message);
+            self.refresh_properties_dock(ui);
+            return;
+        }
+        let clipped = self
+            .open
+            .as_ref()
+            .and_then(|open| {
+                let schema = open.project.map_schema()?;
+                let map = open.project.map_documents.get(map_key)?;
+                Some(properties::clipped_entities(map, schema, width, height))
+            })
+            .unwrap_or(0);
+        let message = if clipped == 0 {
+            format!("Resized map to {width}×{height}")
+        } else if clipped == 1 {
+            format!("Resized map to {width}×{height}; 1 clipped entity outside bounds")
+        } else {
+            format!("Resized map to {width}×{height}; {clipped} clipped entities outside bounds")
+        };
+        status::set_message(ui, self.status, message);
+    }
+
+    fn map_door_cell(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        doc: &DocKey,
+        row: usize,
+        col: usize,
+        text: String,
+    ) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some((layer_key, field, old)) = ({
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(dock) = self.properties_dock.as_ref() else {
+                return;
+            };
+            let Some(doors) = dock.doors.as_ref() else {
+                return;
+            };
+            let Some(field) = doors.fields.get(col).cloned() else {
+                return;
+            };
+            let path = FieldPath::new(&field.name);
+            match edit::map_entity_value_at(&open.project, map_key, &doors.layer_key, row, &path) {
+                Ok(old) => Some((doors.layer_key.clone(), field, old)),
+                Err(error) => {
+                    status::set_message(ui, self.status, format!("Edit failed: {error}"));
+                    None
+                }
+            }
+        }) else {
+            self.refresh_properties_dock(ui);
+            return;
+        };
+        let value = match properties::parse_cell_value(&field, &text) {
+            Ok(value) => value,
+            Err(reason) => {
+                status::set_message(ui, self.status, format!("Invalid value: {reason}"));
+                self.refresh_properties_dock(ui);
+                return;
+            }
+        };
+        let command = Command::SetMapEntity {
+            map: map_key.clone(),
+            layer: layer_key,
+            index: row,
+            path: FieldPath::new(&field.name),
+            old,
+            new: value,
+        };
+        if let Err(message) = self.execute_command(ui, doc, command, false) {
+            status::set_message(ui, self.status, message);
+            self.refresh_properties_dock(ui);
+        }
+    }
+
+    fn map_door_add(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let Some((layer_key, index, value)) = ({
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.map_schema() else {
+                return;
+            };
+            let Some(layer) = properties::door_layer(schema) else {
+                return;
+            };
+            let records = open
+                .project
+                .map_documents
+                .get(map_key)
+                .and_then(|map| map.entity_layers.get(&layer.key))
+                .map(Vec::len)
+                .unwrap_or(0);
+            let record = eostudio_core::map_model::entity_record(schema, &layer.key, &[]);
+            Some((layer.key.clone(), records, Value::Struct(record)))
+        }) else {
+            return;
+        };
+        let command = Command::InsertMapEntity {
+            map: map_key.clone(),
+            layer: layer_key,
+            index,
+            value,
+        };
+        if let Err(message) = self.execute_command(ui, doc, command, false) {
+            status::set_message(ui, self.status, message);
+            self.refresh_properties_dock(ui);
+        }
+    }
+
+    fn map_door_remove(&mut self, ui: &mut Ui<Msg>, doc: &DocKey) {
+        let DocKey::Map(map_key) = doc else {
+            return;
+        };
+        let row = self.properties_dock.as_ref().and_then(|dock| {
+            if dock.map_key != *map_key {
+                return None;
+            }
+            let doors = dock.doors.as_ref()?;
+            ui[doors.grid]
+                .caret()
+                .map(|(row, _)| row)
+                .or(dock.selected_door_row)
+        });
+        let Some(row) = row else {
+            return;
+        };
+        let Some((layer_key, value)) = ({
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            let Some(schema) = open.project.map_schema() else {
+                return;
+            };
+            let Some(layer) = properties::door_layer(schema) else {
+                return;
+            };
+            let Some(record) = open
+                .project
+                .map_documents
+                .get(map_key)
+                .and_then(|map| map.entity_layers.get(&layer.key))
+                .and_then(|records| records.get(row))
+                .cloned()
+            else {
+                return;
+            };
+            Some((layer.key.clone(), Value::Struct(record)))
+        }) else {
+            return;
+        };
+        let command = Command::RemoveMapEntity {
+            map: map_key.clone(),
+            layer: layer_key,
+            index: row,
+            value,
+        };
+        if let Err(message) = self.execute_command(ui, doc, command, false) {
+            status::set_message(ui, self.status, message);
+            self.refresh_properties_dock(ui);
+            return;
+        }
+        if let Some(dock) = self.properties_dock.as_mut() {
+            dock.selected_door_row = None;
+        }
     }
 
     fn handle_preview_message(&mut self, ui: &mut Ui<Msg>, message: PreviewMsg) {
@@ -4080,6 +4785,10 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
         | Command::InsertListItem { .. }
         | Command::RemoveListItem { .. }
         | Command::MoveListItem { .. }
+        | Command::SetMapHeader { .. }
+        | Command::SetMapEntity { .. }
+        | Command::InsertMapEntity { .. }
+        | Command::RemoveMapEntity { .. }
         | Command::SetFormula { .. }
         | Command::SetGfxName { .. }
         | Command::SetMapGraphicTile { .. }

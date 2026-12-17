@@ -1,0 +1,832 @@
+use super::harness::*;
+
+use crate::map_edit::{entity_list, properties};
+
+fn tree_node_point(
+    h: &mut Harness<App>,
+    tree: Handle<bevel::TreeView<Msg>>,
+    target: bevel::NodeId,
+) -> Option<Point> {
+    let rect = h.widget_rect(tree)?;
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        // Start inside the caption area (past the root line/image glyph),
+        // because a tree only selects when the click lands on the label.
+        for x in (45..rect.width.saturating_sub(4)).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+fn wait_project_open(h: &mut Harness<App>) {
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+}
+
+fn town_music_id(project: &Project, map_key: &Key) -> i32 {
+    let map = project.map_documents.get(map_key).expect("map");
+    let schema = project.map_schema().expect("maps schema");
+    let (field, id_field, _) = properties::music_field(schema).expect("music field");
+    match map.header.get(&field.name).and_then(|value| match value {
+        Value::Struct(record) => record.get(&id_field.name),
+        _ => None,
+    }) {
+        Some(Value::Int(id)) => i32::try_from(*id).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn write_music_toml(project_dir: &Path, id: i32, name: &str) {
+    let text = format!("# Display names for map music tracks.\n[tracks]\n{id} = \"{name}\"\n");
+    fs::write(project_dir.join("music.toml"), text).expect("write music.toml");
+}
+
+#[test]
+fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 C entity list test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 C entity list test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m7-c-entity-list");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&imported).expect("a town map");
+    let schema = imported.map_schema().expect("maps schema").clone();
+    let map = imported.map_documents.get(&map_key).expect("town map");
+    let expected_rows = entity_list::collect_entities(&imported, map, &schema);
+    assert!(!expected_rows.is_empty(), "the town map has entities");
+    let npc_row = expected_rows
+        .iter()
+        .find(|row| row.layer_label == "NPC Spawns" && row.description.contains('×'))
+        .expect("an NPC spawn row with an amount")
+        .clone();
+    let warp_row = expected_rows
+        .iter()
+        .find(|row| row.description.starts_with("Warp → "))
+        .expect("a named warp row")
+        .clone();
+    let sign_row = expected_rows
+        .iter()
+        .find(|row| row.description.starts_with("Sign"))
+        .cloned();
+    assert!(
+        warp_row.description.contains('(') && warp_row.description.contains(','),
+        "warp description names the destination and coordinates: {}",
+        warp_row.description
+    );
+    assert!(
+        !warp_row.description.chars().any(|ch| ch.is_ascii_digit())
+            || warp_row.description.contains("Warp → "),
+        "warp description shows the destination name"
+    );
+    if let Some(sign) = &sign_row {
+        assert!(
+            !sign.description.contains("Sign: Sign"),
+            "sign row shows its title: {}",
+            sign.description
+        );
+    }
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let _ = h.render();
+    let dock = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("Entity List dock created on map open");
+    let panel = dock.panel;
+    let tree = dock.tree;
+    let filter_edit = dock.filter;
+    assert_eq!(h.ui()[tree].roots().len(), expected_rows.len());
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    assert!(h.widget_rect(tree).is_some(), "Entity List tree visible");
+
+    // Filter by a named NPC (e.g. "Crow") and verify the rows narrow.
+    let query = if expected_rows
+        .iter()
+        .any(|row| row.description.contains("Crow"))
+    {
+        "Crow".to_owned()
+    } else {
+        npc_row
+            .description
+            .split(" ×")
+            .next()
+            .unwrap_or("")
+            .to_owned()
+    };
+    h.focus_widget(filter_edit);
+    h.type_text(&query);
+    let _ = h.render();
+    let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+    assert_eq!(dock.filter_text, query);
+    let filtered_nodes = h.ui()[tree].visible_nodes();
+    assert!(!filtered_nodes.is_empty(), "filter `{query}` matches rows");
+    let mut matched = false;
+    for node in &filtered_nodes {
+        let caption = h.ui()[tree].caption(*node).unwrap_or("").to_owned();
+        let detail = h.ui()[tree].detail(*node).unwrap_or("").to_owned();
+        if caption.to_lowercase().contains(&query.to_lowercase())
+            || detail.to_lowercase().contains(&query.to_lowercase())
+        {
+            matched = true;
+        }
+    }
+    assert!(matched, "filter `{query}` keeps matching rows visible");
+    h.ui().activate_panel(panel);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m7-c-entity-list-filtered.png");
+
+    // Clear the filter, click an NPC row and verify the map centres and selects.
+    let clear_doc = doc.clone();
+    h.send(Msg::Map(crate::msg::MapMsg::EntityFilter {
+        doc: clear_doc,
+        text: String::new(),
+    }));
+    let _ = h.render();
+    let row_key = {
+        let rows = entity_list::collect_entities(
+            &h.app().open.as_ref().expect("open project").project,
+            &h.app()
+                .open
+                .as_ref()
+                .expect("open project")
+                .project
+                .map_documents[&map_key],
+            h.app()
+                .open
+                .as_ref()
+                .expect("open project")
+                .project
+                .map_schema()
+                .expect("maps schema"),
+        );
+        rows.into_iter()
+            .find(|row| row.members.is_empty() && row.coord.is_some())
+            .expect("a single entity row")
+    };
+    let coord = row_key.coord.expect("row tile");
+    let node = h.ui()[tree]
+        .find(&row_key.key)
+        .expect("row node in the tree");
+    let point = tree_node_point(&mut h, tree, node).expect("row point");
+    h.click(point);
+    let _ = h.render();
+    let map_doc = m47_v1_map_doc(&h, &doc).expect("map document");
+    assert_eq!(map_doc.center, coord, "clicking the row centres the map");
+    assert_eq!(
+        map_doc.highlight,
+        Some(coord),
+        "clicking the row selects/highlights the tile"
+    );
+
+    // Stacked spawns group into one expandable row.
+    let Some((stack_key, stack_tile, stack_count)) = find_stacked_spawn_tile(&imported) else {
+        eprintln!("skipping stack check: no stacked spawn tile in test data");
+        return;
+    };
+    let stack_doc = m47_v1_open_map(&mut h, &stack_key);
+    let _ = h.render();
+    let rows =
+        entity_list::collect_entities(&imported, &imported.map_documents[&stack_key], &schema);
+    let stack_row = rows
+        .iter()
+        .find(|row| row.coord == Some(stack_tile) && row.members.len() == stack_count)
+        .expect("one grouped stack row");
+    let parent = h.ui()[tree]
+        .find(&stack_row.key)
+        .expect("stack parent node");
+    assert_eq!(
+        h.ui()[tree].children(parent).map(<[bevel::NodeId]>::len),
+        Some(stack_count),
+        "the stack row expands to its members"
+    );
+    let before_expand = h.ui()[tree].visible_nodes().len();
+    h.send(Msg::Map(crate::msg::MapMsg::EntityExpand {
+        doc: stack_doc.clone(),
+        node: parent,
+    }));
+    let _ = h.render();
+    let parent = h.ui()[tree]
+        .find(&stack_row.key)
+        .expect("stack parent node after refresh");
+    assert!(h.ui()[tree].is_expanded(parent), "stack row is expanded");
+    assert!(
+        h.ui()[tree].visible_nodes().len() > before_expand,
+        "expanding reveals member rows"
+    );
+    let expanded_members = h.ui()[tree].children(parent).unwrap_or(&[]).to_vec();
+    assert_eq!(expanded_members.len(), stack_count);
+    for member in expanded_members {
+        assert!(
+            h.ui()[tree].caption(member).is_some(),
+            "each stack member has a description"
+        );
+    }
+}
+
+#[test]
+fn m7_c_map_properties_music_names_edits_resize_undo_and_doors() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 C properties test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 C properties test: client test data is missing");
+        return;
+    };
+    // music.toml accepts the canonical [tracks] table and an array form.
+    let parsed = properties::MusicNames::parse(
+        "[[tracks]]\nid = 2\nname = \"Menu\"\n[[tracks]]\nid = 4\ntitle = \"Town\"\n",
+    )
+    .expect("array music.toml parses");
+    assert_eq!(parsed.label(2), "Menu");
+    assert_eq!(parsed.label(4), "Town");
+    assert_eq!(parsed.label(9), "Track 9");
+
+    let temp = TempDir::new("m7-c-properties");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&imported).expect("a town map");
+    let track_id = town_music_id(&imported, &map_key);
+    let track_name = "Aeven Nights";
+    write_music_toml(&project_dir, track_id, track_name);
+    let schema = imported.map_schema().expect("maps schema").clone();
+    let old_map = imported.map_documents[&map_key].clone();
+    let old_name = map_name(&old_map, &schema).to_owned();
+    let old_width = map_width(&old_map, &schema);
+    let old_height = map_height(&old_map, &schema);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let _ = h.render();
+    assert_eq!(
+        h.app().music_names.name(track_id),
+        Some(track_name),
+        "music.toml names are loaded"
+    );
+    let (props_panel, music_picker, size_handles) = {
+        let props = h
+            .app()
+            .properties_dock
+            .as_ref()
+            .expect("Map Properties dock");
+        let music = props.music.as_ref().expect("music widget");
+        let size = props.size.as_ref().expect("size widget");
+        (
+            props.panel,
+            music.picker,
+            (size.width, size.height, size.clipped, size.resize),
+        )
+    };
+    {
+        h.ui().activate_panel(props_panel);
+        let _ = h.render();
+        assert_eq!(
+            h.ui()[music_picker].text(),
+            track_name,
+            "music picker shows the music.toml name"
+        );
+        assert_eq!(h.ui()[music_picker].selection(), Some(track_id as usize));
+        assert_eq!(h.ui()[size_handles.0].get_value(), old_width);
+        assert_eq!(h.ui()[size_handles.1].get_value(), old_height);
+        assert_eq!(h.ui()[size_handles.2].caption(), "No clipped entities");
+    }
+    save_app_screenshot(&mut h, "m7-c-map-properties-music.png");
+
+    // Editing the name is an undoable document command and updates live.
+    h.send(Msg::Map(crate::msg::MapMsg::HeaderEdit {
+        doc: doc.clone(),
+        path: FieldPath::new("name"),
+        value: Value::Str("Aeven Renamed".to_owned()),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let schema = open.project.map_schema().expect("maps schema");
+        let map = &open.project.map_documents[&map_key];
+        assert_eq!(map_name(map, schema), "Aeven Renamed");
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("map document");
+        assert_eq!(
+            document.undo.len(),
+            1,
+            "one map edit command on the undo stack"
+        );
+        assert!(document.dirty);
+    }
+    let name_edit = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        props
+            .widgets
+            .iter()
+            .find_map(|widget| match widget {
+                properties::HeaderWidget::Text { field, edit } if field == "name" => Some(*edit),
+                _ => None,
+            })
+            .expect("name edit widget")
+    };
+    assert_eq!(h.ui()[name_edit].text(), "Aeven Renamed");
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let schema = open.project.map_schema().expect("maps schema");
+        let map = &open.project.map_documents[&map_key];
+        assert_eq!(
+            map_name(map, schema),
+            old_name,
+            "undo restores the map name"
+        );
+    }
+    assert_eq!(h.ui()[name_edit].text(), old_name);
+
+    // Music id and control edits change the struct fields and refresh the picker.
+    let next_track = if track_id == 0 { 1 } else { 0 };
+    h.send(Msg::Map(crate::msg::MapMsg::HeaderEdit {
+        doc: doc.clone(),
+        path: FieldPath::new("music.id"),
+        value: Value::Int(i64::from(next_track)),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    let music_picker = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let music = props.music.as_ref().expect("music widget");
+        music.picker
+    };
+    assert_eq!(
+        h.ui()[music_picker].text(),
+        format!("Track {next_track}"),
+        "an unnamed track defaults to Track N"
+    );
+    let control_variant = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let music = props.music.as_ref().expect("music widget");
+        music
+            .control_variants
+            .iter()
+            .find(|variant| *variant != "interrupt_if_different_play_once")
+            .cloned()
+            .unwrap_or_else(|| "interrupt_if_different_play_once".to_owned())
+    };
+    h.send(Msg::Map(crate::msg::MapMsg::HeaderEdit {
+        doc: doc.clone(),
+        path: FieldPath::new("music.control"),
+        value: Value::Enum(control_variant.clone()),
+        coalesce: false,
+    }));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let map = &open.project.map_documents[&map_key];
+        let (field, _, control_field) =
+            properties::music_field(open.project.map_schema().expect("maps schema"))
+                .expect("music field");
+        let record = match map.header.get(&field.name) {
+            Some(Value::Struct(record)) => record,
+            _ => panic!("music struct"),
+        };
+        assert_eq!(
+            record.get(&control_field.expect("control field").name),
+            Some(&Value::Enum(control_variant))
+        );
+    }
+
+    // Resize keeps content and reports clipped entities; it is undoable.
+    let new_width = 1;
+    let new_height = 1;
+    let expected_clipped = properties::clipped_entities(&old_map, &schema, new_width, new_height);
+    {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let size = props.size.as_ref().expect("size widget");
+        let width = size.width;
+        let height = size.height;
+        h.ui()[width].set_value(new_width);
+        h.ui()[height].set_value(new_height);
+    }
+    let entities_before: Vec<usize> = old_map.entity_layers.values().map(Vec::len).collect();
+    h.click_widget(size_handles.3);
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let schema = open.project.map_schema().expect("maps schema");
+        let map = &open.project.map_documents[&map_key];
+        assert_eq!(map_width(map, schema), new_width);
+        assert_eq!(map_height(map, schema), new_height);
+        let entities_after: Vec<usize> = map.entity_layers.values().map(Vec::len).collect();
+        assert_eq!(entities_after, entities_before, "resize keeps all content");
+    }
+    {
+        let clipped_handle = {
+            let props = h.app().properties_dock.as_ref().expect("properties");
+            props.size.as_ref().expect("size widget").clipped
+        };
+        let caption = h.ui()[clipped_handle].caption().to_owned();
+        if expected_clipped == 0 {
+            assert_eq!(caption, "No clipped entities");
+        } else {
+            assert!(
+                caption.contains(&expected_clipped.to_string()),
+                "clipped notice shows {expected_clipped}: {caption}"
+            );
+        }
+    }
+    let status_text = {
+        let status = h.app().status;
+        h.ui()[status].text(0).unwrap_or("").to_owned()
+    };
+    assert!(
+        status_text.contains("Resized map"),
+        "resize reports in the status bar: {status_text}"
+    );
+
+    // Undo resize on the map document stack.
+    let undo_steps = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .expect("map document");
+        document.undo.len()
+    };
+    assert!(undo_steps >= 2);
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let schema = open.project.map_schema().expect("maps schema");
+        let map = &open.project.map_documents[&map_key];
+        assert_eq!(map_width(map, schema), old_width);
+        assert_eq!(map_height(map, schema), old_height);
+    }
+
+    // Legacy door keys: add, edit a grid cell, remove; all undoable.
+    let door_layer = properties::door_layer(&schema).expect("door key layer");
+    let doors_before = old_map
+        .entity_layers
+        .get(&door_layer.key)
+        .map_or(0, Vec::len);
+    let doors_widget = {
+        let props = h.app().properties_dock.as_ref().expect("properties");
+        let doors = props.doors.as_ref().expect("doors widget");
+        (doors.grid, doors.add, doors.remove)
+    };
+    h.send(Msg::Map(crate::msg::MapMsg::DoorKeyAdd {
+        doc: doc.clone(),
+    }));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let map = &open.project.map_documents[&map_key];
+        assert_eq!(
+            map.entity_layers.get(&door_layer.key).map_or(0, Vec::len),
+            doors_before + 1,
+            "Add inserts a door key record"
+        );
+        assert_eq!(h.ui()[doors_widget.0].rows(), doors_before + 1);
+    }
+    h.send(Msg::Map(crate::msg::MapMsg::DoorKeyCell {
+        doc: doc.clone(),
+        row: doors_before,
+        col: 2,
+        text: "7".to_owned(),
+    }));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let map = &open.project.map_documents[&map_key];
+        let record = &map.entity_layers[&door_layer.key][doors_before];
+        assert_eq!(eostudio_core::map_model::record_i32(record, "key"), Some(7));
+        assert_eq!(h.ui()[doors_widget.0].cell(doors_before, 2), "7");
+    }
+    h.send(Msg::Map(crate::msg::MapMsg::DoorKeyRemove {
+        doc: doc.clone(),
+    }));
+    let _ = h.render();
+    {
+        let open = h.app().open.as_ref().expect("open project");
+        let map = &open.project.map_documents[&map_key];
+        assert_eq!(
+            map.entity_layers.get(&door_layer.key).map_or(0, Vec::len),
+            doors_before
+        );
+    }
+    let _ = doors_widget.2;
+}
+
+#[test]
+fn m7_c_chest_without_spec_live_validation_and_screenshot() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 C chest validation test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 C chest validation test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m7-c-chest");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&imported).expect("a town map");
+    let schema = imported.map_schema().expect("maps schema").clone();
+    let map = imported.map_documents[&map_key].clone();
+    let width = map_width(&map, &schema);
+    let height = map_height(&map, &schema);
+    let chest_value = schema
+        .enum_def("TileSpec")
+        .and_then(|definition| definition.value("chest"))
+        .unwrap_or(9) as i32;
+    let mut target = (0, 0);
+    'find: for y in 0..=height {
+        for x in 0..=width {
+            if eostudio_core::map_model::spec_i32_at(&map, &schema, x, y) != Some(chest_value) {
+                target = (x, y);
+                break 'find;
+            }
+        }
+    }
+    let item_key = imported
+        .tables
+        .get("items")
+        .and_then(|items| items.keys().next().cloned())
+        .expect("an item");
+    let chests_before = map.entity_layers.get("chests").map_or(0, Vec::len);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .problems
+            .iter()
+            .any(|problem| {
+                problem.code == validate::ENTITY_REQUIRES
+                    && matches!(
+                        &problem.location,
+                        Location::Map { key, x, y, .. }
+                            if key == &map_key && *x == Some(target.0) && *y == Some(target.1)
+                    )
+            }),
+        "the chosen tile starts without an entity-requires problem"
+    );
+
+    let record = eostudio_core::map_model::entity_record(
+        &schema,
+        "chests",
+        &[
+            ("x", Value::Int(i64::from(target.0))),
+            ("y", Value::Int(i64::from(target.1))),
+            ("item", Value::Ref(RefValue::Key(item_key))),
+        ],
+    );
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: doc.clone(),
+        command: Command::InsertMapEntity {
+            map: map_key.clone(),
+            layer: "chests".to_owned(),
+            index: chests_before,
+            value: Value::Struct(record),
+        },
+        coalesce: false,
+    }));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(400));
+    let _ = h.render();
+    let problem = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .problems
+        .iter()
+        .find(|problem| {
+            problem.code == validate::ENTITY_REQUIRES
+                && matches!(
+                    &problem.location,
+                    Location::Map { key, x, y, .. }
+                        if key == &map_key && *x == Some(target.0) && *y == Some(target.1)
+                )
+        })
+        .cloned()
+        .expect("live validation reports the chest item without a Chest spec");
+    assert_eq!(problem.severity, Severity::Warning);
+    assert!(
+        problem.message.contains("Chest") && problem.message.contains("spec"),
+        "message names the expected tile: {}",
+        problem.message
+    );
+    // The Entity List dock also picked up the new entity live.
+    let rows_after = entity_list::collect_entities(
+        &h.app().open.as_ref().expect("open project").project,
+        &h.app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .project
+            .map_documents[&map_key],
+        h.app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .project
+            .map_schema()
+            .expect("maps schema"),
+    );
+    let chest_row = rows_after
+        .iter()
+        .find(|row| row.coord == Some(target) && row.layer_label == "Item Spawns")
+        .expect("new chest row in the Entity List");
+    assert!(
+        chest_row.description.contains('×'),
+        "chest description names item and amount: {}",
+        chest_row.description
+    );
+    assert!(
+        h.app()
+            .entity_list_dock
+            .as_ref()
+            .is_some_and(|dock| dock.rows.iter().any(|row| row.coord == Some(target))),
+        "Entity List dock refreshed after the command"
+    );
+
+    // Show the map centered on the offending tile and the Problems dock.
+    h.send(Msg::Map(crate::msg::MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(target),
+    }));
+    {
+        let problems_panel = h.app().problems_panel;
+        h.ui().activate_panel(problems_panel);
+    }
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m7-c-chest-without-spec.png");
+
+    // Undo removes the entity and the problem after live validation.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    h.run_timers_after(Duration::from_millis(400));
+    let _ = h.render();
+    assert!(
+        !h.app()
+            .open
+            .as_ref()
+            .expect("open project")
+            .problems
+            .iter()
+            .any(|problem| {
+                problem.code == validate::ENTITY_REQUIRES
+                    && matches!(
+                        &problem.location,
+                        Location::Map { key, x, y, .. }
+                            if key == &map_key && *x == Some(target.0) && *y == Some(target.1)
+                    )
+            }),
+        "undo clears the live entity-requires problem"
+    );
+}
+
+#[test]
+fn m7_int_editor_and_chest_warning_screenshots() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping M7 integration screenshots: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping M7 integration screenshots: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m7-int-shots");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&imported).expect("a town map");
+    let refs = RefIndex::build(&imported);
+    let problems = validate::validate(&imported, &refs);
+    let warning = problems
+        .iter()
+        .find(|problem| {
+            problem.code == validate::ENTITY_REQUIRES
+                && problem.severity == Severity::Warning
+                && problem.message.starts_with("4 ")
+        })
+        .or_else(|| {
+            problems.iter().find(|problem| {
+                problem.code == validate::ENTITY_REQUIRES && problem.severity == Severity::Warning
+            })
+        })
+        .cloned()
+        .expect("a grouped entity-requires warning");
+    let (warning_map, warning_tile) = match &warning.location {
+        Location::Map {
+            key,
+            x: Some(x),
+            y: Some(y),
+            ..
+        } => (key.clone(), (*x, *y)),
+        other => panic!("warning has a map location: {other:?}"),
+    };
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let _doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let (props_panel, entity_panel) = {
+        let app = h.app();
+        (
+            app.properties_dock
+                .as_ref()
+                .expect("Map Properties dock")
+                .panel,
+            app.entity_list_dock
+                .as_ref()
+                .expect("Entity List dock")
+                .panel,
+        )
+    };
+    h.ui().activate_panel(props_panel);
+    let _ = h.render();
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    assert!(
+        h.app()
+            .entity_list_dock
+            .as_ref()
+            .is_some_and(|dock| !dock.rows.is_empty()),
+        "Entity List has rows in the editor screenshot"
+    );
+    save_app_screenshot(&mut h, "m7-int-editor.png");
+
+    // Chest warning screenshot: centre the offending tile and show the
+    // Problems panel filtered to warnings with the grouped row selected.
+    let warning_doc = m47_v1_open_map(&mut h, &warning_map);
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: warning_doc.clone(),
+        zoom: 200,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: warning_doc.clone(),
+        tile: Some(warning_tile),
+    }));
+    let problems_panel = h.app().problems_panel;
+    let project_panel = h.app().project_panel;
+    h.ui().activate_panel(project_panel);
+    h.ui().activate_panel(problems_panel);
+    h.send(Msg::Problems(ProblemsMsg::SetSeverity(
+        Severity::Error,
+        false,
+    )));
+    h.send(Msg::Problems(ProblemsMsg::SetSeverity(
+        Severity::Info,
+        false,
+    )));
+    let _ = h.render();
+    let row = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| entry.problem == warning)
+        .expect("grouped warning row is visible when errors and info are hidden");
+    let list = h.app().problem_state.list;
+    h.ui()[list].select(Some(row));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m7-int-chest-warning.png");
+}

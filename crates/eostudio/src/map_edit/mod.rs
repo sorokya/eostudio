@@ -2,8 +2,10 @@
 //! dock, the painting tools with their shared 5×5 shape, and per-stroke undo
 //! commands.
 
+pub mod entity_list;
 pub mod layers;
 pub mod palette;
+pub mod properties;
 pub mod stroke;
 pub mod tools;
 
@@ -64,6 +66,8 @@ pub struct EditState {
     pub entity_visible: HashMap<String, bool>,
     /// Selected stored graphic number per graphic layer.
     pub graphic_selection: HashMap<String, i32>,
+    /// Tile-palette id filter text per graphic layer.
+    pub graphic_filter: HashMap<String, String>,
     /// Selected stored enum value per grid layer.
     pub grid_selection: HashMap<String, i32>,
     /// Current stamp records per entity layer.
@@ -81,6 +85,7 @@ impl EditState {
             grid_visible: HashMap::new(),
             entity_visible: HashMap::new(),
             graphic_selection: HashMap::new(),
+            graphic_filter: HashMap::new(),
             grid_selection: HashMap::new(),
             stamps: HashMap::new(),
             active_stroke: None,
@@ -194,6 +199,13 @@ impl EditState {
         self.graphic_selection.get(layer).copied().unwrap_or(0)
     }
 
+    pub fn graphic_filter(&self, layer: &str) -> &str {
+        self.graphic_filter
+            .get(layer)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
     pub fn grid_selected(&self, layer: &str) -> i32 {
         self.grid_selection.get(layer).copied().unwrap_or(0)
     }
@@ -211,6 +223,11 @@ pub enum MapEditMsg {
     SelectGraphicTile {
         layer: String,
         graphic: i32,
+    },
+    /// Tile-palette filter box changed (filters by stored graphic id).
+    FilterGraphicTiles {
+        layer: String,
+        text: String,
     },
     SelectGridValue {
         layer: String,
@@ -414,6 +431,11 @@ pub fn handle_edit(
         MapEditMsg::SelectGraphicTile { layer, graphic } => {
             if let Some(doc) = app.documents[index].map.as_mut() {
                 doc.edit.graphic_selection.insert(layer, graphic);
+            }
+        }
+        MapEditMsg::FilterGraphicTiles { layer, text } => {
+            if let Some(doc) = app.documents[index].map.as_mut() {
+                doc.edit.graphic_filter.insert(layer, text);
             }
         }
         MapEditMsg::SelectGridValue { layer, value } => {

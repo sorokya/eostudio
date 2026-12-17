@@ -7,6 +7,7 @@ mod gfx;
 mod gfx_edit;
 mod harness;
 mod items;
+mod map_docks;
 mod map_edit;
 mod maps;
 mod npcs;

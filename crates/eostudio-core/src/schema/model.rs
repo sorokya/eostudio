@@ -456,6 +456,20 @@ pub struct GridLayerDef {
     pub span: Option<Range<usize>>,
 }
 
+/// A schema rule requiring an entity's tile to carry a grid enum flag.
+///
+/// Declared as `requires = { grid = "<grid layer key>", flag = "<enum flag>" }`
+/// on an entity layer (D37). Validation checks the grid layer at the entity's
+/// coordinates; when the tile is empty or its enum value is not in the flag,
+/// the record is reported as `entity-requires`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityRequirement {
+    /// Grid layer key the rule reads.
+    pub grid: String,
+    /// Named enum flag (`[enum_flags.<Enum>]`) the tile's value must carry.
+    pub flag: String,
+}
+
 /// An entity layer definition (`[[map.entity_layers]]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityLayerDef {
@@ -469,6 +483,9 @@ pub struct EntityLayerDef {
     /// Whether the layout groups records into rows (`y`, `tiles`), as EMF does
     /// for warps. The canonical model still stores one record per tile.
     pub row_grouped: bool,
+    /// Optional schema rule tying this layer's records to a grid enum flag on
+    /// the same tile.
+    pub requires: Option<EntityRequirement>,
     pub fields: Vec<Field>,
     pub span: Option<Range<usize>>,
 }
@@ -884,6 +901,12 @@ pub enum Role {
     TalkMessages,
     /// One NPC ambient talk message.
     TalkMessage,
+    /// Map header field holding the stored width.
+    MapWidth,
+    /// Map header field holding the stored height.
+    MapHeight,
+    /// Map header struct field holding the music track and control.
+    MapMusic,
 }
 
 /// The six Endless Online character stats.
@@ -967,6 +990,9 @@ pub const ROLE_NAMES: &[&str] = &[
     "answer",
     "talk_messages",
     "talk_message",
+    "map_width",
+    "map_height",
+    "map_music",
     "stats.str",
     "stats.intl",
     "stats.wis",
@@ -1016,6 +1042,9 @@ impl Role {
             "answer" => Some(Self::Answer),
             "talk_messages" => Some(Self::TalkMessages),
             "talk_message" => Some(Self::TalkMessage),
+            "map_width" => Some(Self::MapWidth),
+            "map_height" => Some(Self::MapHeight),
+            "map_music" => Some(Self::MapMusic),
             _ => {
                 if let Some(file) = source.strip_prefix("graphic:") {
                     if !file.is_empty() {
@@ -1086,6 +1115,9 @@ impl fmt::Display for Role {
             Self::Answer => f.write_str("answer"),
             Self::TalkMessages => f.write_str("talk_messages"),
             Self::TalkMessage => f.write_str("talk_message"),
+            Self::MapWidth => f.write_str("map_width"),
+            Self::MapHeight => f.write_str("map_height"),
+            Self::MapMusic => f.write_str("map_music"),
         }
     }
 }
