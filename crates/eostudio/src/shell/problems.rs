@@ -14,7 +14,6 @@ use bevel::{
 use eostudio_core::edit::{FieldPath, RecordRef};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::schema::Role;
 use eostudio_core::validate::{self, Location, Problem, Severity};
 
 use crate::app::App;
@@ -45,6 +44,8 @@ pub struct ProblemsWidgets {
 pub struct ProblemRow {
     /// The first problem in the group, used for navigation to the record/map/tile.
     pub problem: Problem,
+    /// Plain category name shown in the Category column (the raw code stays in the tooltip).
+    pub category: String,
     /// Short display name plus position, shown in the Location column.
     pub location: String,
     /// Full raw location (table path, field path, coordinates), shown in the row tooltip.
@@ -60,12 +61,16 @@ pub struct ProblemRow {
 }
 
 impl ProblemRow {
-    fn tooltip_text(&self) -> String {
+    pub(crate) fn tooltip_text(&self) -> String {
         let mut text = format!("Location: {}", self.location);
         if self.detail != self.location && !self.detail.is_empty() {
             text.push_str(&format!("\nPath: {}", self.detail));
         }
         text.push_str(&format!("\nMessage: {}", self.message));
+        text.push_str(&format!(
+            "\nCategory: {}\nCode: {}",
+            self.category, self.problem.code
+        ));
         if self.count > 1 {
             text.push_str(&format!("\n{} places:", self.count));
             let mut shown = self.places.iter().take(24);
@@ -282,7 +287,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .align(Align::Client)
             .small_images(severity_images())
             .column(Column::new("Severity").width(88))
-            .column(Column::new("Code").width(132))
+            .column(Column::new("Category").width(132))
             .column(Column::new("Location").width(170))
             .column(Column::new("Message").width(360))
             .virtual_rows(0, |_| ListItem::new(""))
@@ -307,164 +312,19 @@ fn problem_column_widths(total: i32) -> [i32; 4] {
     let available = (total - 24).max(260);
     let severity = if available < 560 { 78 } else { 96 };
     let code = if available < 560 {
-        112
+        124
     } else if available < 900 {
-        132
+        148
     } else {
-        158
+        172
     };
-    let location = ((available * 22) / 100).clamp(130, 220);
+    let location = ((available * 21) / 100).clamp(124, 210);
     let message = (available - severity - code - location).max(140);
     [severity, code, location, message]
 }
 
-fn record_display_name(project: Option<&Project>, table: &str, key: &Key) -> Option<String> {
-    project.map(|project| crate::tooltips::display_name(project, table, key))
-}
-
 fn location_text(project: Option<&Project>, problem: &Problem) -> String {
-    match &problem.location {
-        Location::Record { table, key, .. } => {
-            record_display_name(project, table, key).unwrap_or_else(|| key.to_string())
-        }
-        Location::Attached {
-            owner_table,
-            owner_key,
-            ..
-        } => record_display_name(project, owner_table, owner_key)
-            .unwrap_or_else(|| owner_key.to_string()),
-        Location::Map { key, x, y, .. } => {
-            let name = record_display_name(project, "maps", key).unwrap_or_else(|| key.to_string());
-            match (x, y) {
-                (Some(x), Some(y)) => format!("{name} ({x},{y})"),
-                _ => name,
-            }
-        }
-        Location::File { path } => path.clone(),
-    }
-}
-
-/// A readable table label for messages that mention a table by its internal name.
-fn table_display(table: &str) -> String {
-    match table {
-        "items" => "Items".to_owned(),
-        "npcs" => "NPCs".to_owned(),
-        "spells" => "Spells".to_owned(),
-        "classes" => "Classes".to_owned(),
-        "shops" => "Shops".to_owned(),
-        "inns" => "Inns".to_owned(),
-        "skill_masters" => "Skill Masters".to_owned(),
-        "drops" => "Drops".to_owned(),
-        "talk" => "Talk".to_owned(),
-        "maps" => "Maps".to_owned(),
-        "quests" => "Quests".to_owned(),
-        "client_strings" | "strings" => "Client Strings".to_owned(),
-        "help" | "help_pages" => "Help Pages".to_owned(),
-        other => other.replace('_', " "),
-    }
-}
-
-/// Resolves a backticked identifier in a validation message to a user-facing name:
-/// map keys become map names, table names get their display titles, and keys that
-/// match a project record get that record's name.
-fn resolve_message_token(project: Option<&Project>, token: &str) -> String {
-    let Some(project) = project else {
-        return token.replace('_', " ");
-    };
-    if let Ok(key) = Key::new(token) {
-        if project.map_documents.contains_key(&key) {
-            let name = crate::tooltips::display_name(project, "maps", &key);
-            if !name.trim().is_empty() {
-                return name;
-            }
-        }
-        // A record key used in a phrase such as "record `foo` does not exist".
-        let mut found: Option<String> = None;
-        for (table, records) in &project.tables {
-            if records.contains_key(&key)
-                && let Some(schema) = project.schema(table)
-                && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-                && let Some(record) = records.get(&key)
-                && let Some(eostudio_core::record::Value::Str(name)) = record.get(&field.name)
-                && !name.trim().is_empty()
-            {
-                if found.is_some() {
-                    found = None;
-                    break;
-                }
-                found = Some(name.clone());
-            }
-        }
-        if let Some(name) = found {
-            return name;
-        }
-        if project.schema(token).is_some() {
-            return table_display(token);
-        }
-    } else if project.schema(token).is_some() {
-        return table_display(token);
-    }
-    match token {
-        "maps" | "items" | "npcs" | "spells" | "classes" | "shops" | "inns" | "drops" | "talk"
-        | "quests" | "strings" | "help" | "schemas" => table_display(token),
-        _ => token.replace('_', " "),
-    }
-}
-
-/// Formats a validation message for the Problems panel without internal syntax: no
-/// backticked keys, no `a..=b` ranges, and a capitalised first letter.
-fn display_message(project: Option<&Project>, problem: &Problem) -> String {
-    let raw = &problem.message;
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    let mut first = true;
-    while let Some(ch) = chars.next() {
-        if ch == '`' {
-            let mut token = String::new();
-            let mut closed = false;
-            for next in chars.by_ref() {
-                if next == '`' {
-                    closed = true;
-                    break;
-                }
-                token.push(next);
-            }
-            if closed {
-                let resolved = resolve_message_token(project, &token);
-                if first {
-                    let mut resolved_chars = resolved.chars();
-                    if let Some(ch) = resolved_chars.next() {
-                        out.extend(ch.to_uppercase());
-                        out.push_str(resolved_chars.as_str());
-                    }
-                    first = false;
-                } else {
-                    out.push_str(&resolved);
-                }
-                continue;
-            }
-            out.push('`');
-            out.push_str(&token);
-            continue;
-        }
-        if ch == '.' && chars.peek() == Some(&'.') {
-            let mut look = chars.clone();
-            look.next();
-            if look.peek() == Some(&'=') {
-                chars.next();
-                chars.next();
-                out.push('\u{2013}');
-                continue;
-            }
-        }
-        if first {
-            out.extend(ch.to_uppercase());
-            first = false;
-        } else {
-            out.push(ch);
-        }
-    }
-    out
+    crate::display::problem_location(project, problem)
 }
 
 /// Stable identity of the record a problem belongs to: findings for the same code,
@@ -486,7 +346,7 @@ fn problem_group_key(project: Option<&Project>, problem: &Problem) -> String {
             format!("file:{base}")
         }
     };
-    let message = display_message(project, problem);
+    let message = crate::display::problem_message(project, problem);
     format!("{}|{}|{message}", problem.code, identity)
 }
 
@@ -518,19 +378,20 @@ fn build_problem_rows(project: Option<&Project>, problems: &[Problem]) -> Vec<Pr
         .map(|(_, members)| {
             let first = members[0].clone();
             let count = members.len();
-            let message = display_message(project, &first);
+            let message = crate::display::problem_message(project, &first);
+            let category = crate::display::problem_category(first.code);
             let places: Vec<String> = members.iter().map(|p| place_text(project, p)).collect();
             let location = if count == 1 {
                 location_text(project, &first)
             } else if let Location::Map { key, .. } = &first.location {
-                let name =
-                    record_display_name(project, "maps", key).unwrap_or_else(|| key.to_string());
+                let name = crate::display::record_name_opt(project, "maps", key);
                 format!("{name} ({count} places)")
             } else {
                 format!("{} ({count} places)", location_text(project, &first))
             };
             ProblemRow {
                 problem: first.clone(),
+                category,
                 location,
                 detail: first.location.to_string(),
                 message,
@@ -851,7 +712,7 @@ impl App {
             };
             ListItem::new(severity_label(entry.problem.severity))
                 .image(severity_index(entry.problem.severity))
-                .subitem(entry.problem.code)
+                .subitem(entry.category.clone())
                 .subitem(entry.location.clone())
                 .subitem(entry.message.clone())
                 .tooltip(Tooltip::new(entry.tooltip_text()))

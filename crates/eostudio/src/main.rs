@@ -4,6 +4,7 @@ mod app;
 mod art;
 mod bitmap_source;
 mod dialogs;
+mod display;
 mod documents;
 mod editor;
 mod formula_doc;

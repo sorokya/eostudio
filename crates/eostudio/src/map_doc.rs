@@ -22,7 +22,7 @@ use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_amount, entity_cell_records, entity_coord,
     entity_coord_triples, entity_direction, entity_first_ref, entity_layer_by_role,
     entity_layer_records, entity_records_at, enum_value_i32, graphic_cell, grid_cell,
-    layer_fill_tile, map_display_name, spec_attr_str, spec_i32_at, spec_variant,
+    layer_fill_tile, spec_attr_str, spec_i32_at, spec_variant,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -589,20 +589,9 @@ pub(crate) fn item_graphic_from_ref(
     Some((*graphic, is_gold))
 }
 
-/// Display name of a record key, falling back to the key itself.
+/// Display name of a record key, using the shared display helper.
 pub fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
-    if table == "maps" {
-        return project
-            .map_documents
-            .get(key)
-            .and_then(|map| {
-                project
-                    .map_schema()
-                    .map(|schema| map_display_name(key, map, schema))
-            })
-            .unwrap_or_else(|| key.as_str().to_owned());
-    }
-    eostudio_core::edit::record_display_name(project, table, key)
+    crate::display::record_name(project, table, key)
 }
 
 fn prefetch_map_bitmaps(source: &AppBitmapSource, map: &CoreMapDocument, schema: &Schema) {
@@ -758,22 +747,26 @@ fn append_entity_field_details(
         if field.reference.is_some() || amount_field == Some(field.name.as_str()) {
             continue;
         }
-        let label = field
-            .hints
-            .label
-            .clone()
-            .unwrap_or_else(|| field.name.replace('_', " "));
+        let label = crate::display::field_label(field);
         match record.get(&field.name) {
             Some(Value::Int(number)) if *number != 0 => {
-                line.push_str(&format!(" ({label} {number})"));
+                let text = crate::display::field_enum_label(schema, field, &Value::Int(*number))
+                    .unwrap_or_else(|| number.to_string());
+                line.push_str(&format!(" ({label} {text})"));
             }
             Some(Value::Enum(variant)) if variant != "0" => {
-                line.push_str(&format!(" ({label} {variant})"));
+                let text = crate::display::enum_label(
+                    schema,
+                    match &field.ty {
+                        eostudio_core::schema::FieldType::Enum { name } => name.as_str(),
+                        _ => "",
+                    },
+                    variant,
+                );
+                line.push_str(&format!(" ({label} {text})"));
             }
             Some(Value::Bool(true)) => line.push_str(&format!(" ({label})")),
-            Some(Value::Int(_)) => {
-                let _ = schema;
-            }
+            Some(Value::Int(_)) => {}
             _ => {}
         }
     }
@@ -806,7 +799,7 @@ pub fn describe_tile(project: &Project, map: &CoreMapDocument, tile: (i32, i32))
                 .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
             parts.push(format!(
-                "{}: {item_name} x{}",
+                "{}: {item_name} ×{}",
                 layer.label,
                 entity_amount(layer, item)
             ));
@@ -866,7 +859,7 @@ pub fn hover_text(project: &Project, map: &CoreMapDocument, tile: (i32, i32)) ->
                 .map(|(table, key)| record_display_name(project, &table, &key))
                 .unwrap_or_else(|| "(none)".to_owned());
             let mut line = format!(
-                "{}: {item_name} x{}",
+                "{}: {item_name} ×{}",
                 layer.label,
                 entity_amount(layer, item)
             );
@@ -951,7 +944,7 @@ pub fn activation_entries(
                 let name = record_display_name(project, &table, &key);
                 out.push(ActivationEntry {
                     target: TileTarget::Item(key),
-                    label: format!("Item: {name} x{}", entity_amount(layer, record)),
+                    label: format!("Item: {name} ×{}", entity_amount(layer, record)),
                     detail: format!("item spawn {}", index + 1),
                 });
             }
@@ -1612,7 +1605,9 @@ fn active_layer_status(project: &Project, map: &CoreMapDocument, doc: &MapDocume
     let label = match &doc.edit.active_layer {
         layers::LayerId::Graphic(key) => schema.graphic_layer(key).map(|def| def.label.clone()),
         layers::LayerId::Grid(key) => schema.grid_layer(key).map(|def| def.label.clone()),
-        layers::LayerId::Entity(key) => schema.entity_layer(key).map(|def| def.label.clone()),
+        layers::LayerId::Entity(key) => schema
+            .entity_layer(key)
+            .map(crate::display::entity_layer_label),
     }
     .filter(|label| !label.trim().is_empty())
     .unwrap_or_else(|| doc.edit.active_layer.key().to_owned());
@@ -1974,12 +1969,7 @@ pub fn build_map_document_with_thumbs(
     view: &MapViewState,
     thumbs: Option<&ThumbService>,
 ) -> (Handle<DockPanel>, MapDocument) {
-    let name = project
-        .map_documents
-        .get(key)
-        .zip(project.map_schema())
-        .map(|(map, schema)| map_display_name(key, map, schema))
-        .unwrap_or_else(|| key.as_str().to_owned());
+    let name = crate::display::map_name(project, key);
     let doc_key = DocKey::Map(key.clone());
     let panel_id = doc_key.panel_id();
     let content = Panel::new().bevel_outer(Bevel::None);
@@ -2299,7 +2289,9 @@ pub(crate) fn build_map_view_inner(
             .panel(StatusPanel::new("100%").width(78)),
     );
 
-    let layer_entries = schema.map(layers::layer_entries).unwrap_or_default();
+    let layer_entries = schema
+        .map(|schema| layers::layer_entries(schema, map))
+        .unwrap_or_default();
     let layers_ui = if editable {
         editing_doc_key.as_ref().map(|doc_key| {
             layers::build(
@@ -2430,7 +2422,7 @@ pub(crate) fn build_map_view_inner(
     }
     if let (Some(map), Some(schema)) = (map, schema) {
         if editable {
-            layers::ensure_state(&mut document, schema, view);
+            layers::ensure_state(&mut document, schema, view, Some(map));
         }
         prefetch_map_bitmaps(source, map, schema);
         rebuild_scene(ui, &mut document, map, project, source);

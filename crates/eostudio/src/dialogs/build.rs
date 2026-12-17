@@ -46,10 +46,15 @@ pub(crate) fn target_summary(name: &str, target: &Target) -> String {
     };
     let migrations = target
         .server_schema
-        .map(|schema| format!(" Writes SQL migration scripts for {}.", schema.as_str()))
+        .map(|schema| {
+            format!(
+                " Writes SQL migration scripts for {}.",
+                crate::display::server_schema_label(schema)
+            )
+        })
         .unwrap_or_default();
     format!(
-        "{name}: {} to {}, game version {}. {ids}.{migrations}",
+        "{name}: {} to {} (game version {}).\n{ids}.{migrations}",
         target_format_label(target.format),
         target.output,
         target.target_game_version

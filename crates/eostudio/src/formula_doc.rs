@@ -86,7 +86,10 @@ pub fn build_formula_document(
             .show_accel_char(false)
             .bounds(CONTENT_X, 8, LIST_W, 16),
     );
-    let captions: Vec<String> = items.iter().map(|(_, caption)| caption.clone()).collect();
+    let captions: Vec<String> = items
+        .iter()
+        .map(|(field, _)| crate::display::formula_label(field))
+        .collect();
     let list = ui.add(
         scroll,
         ListBox::new()

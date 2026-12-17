@@ -21,7 +21,7 @@ use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
 use eostudio_core::index::{MapSite, RefIndex, RefSite, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
-use eostudio_core::record::{Record, Value};
+use eostudio_core::record::Record;
 use eostudio_core::schema::Role;
 
 use crate::editor::record::format_source_site;
@@ -51,36 +51,11 @@ fn path_root(path: &str) -> &str {
 }
 
 fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
-    match table {
-        "maps" => map_display_name(project, key),
-        "quests" => key.to_string(),
-        _ => {
-            let schema = project.schema(table);
-            let record = project
-                .tables
-                .get(table)
-                .and_then(|records| records.get(key));
-            if let (Some(schema), Some(record)) = (schema, record)
-                && let Some(field) = schema.fields.iter().find(|field| field.role(&Role::Name))
-                && let Some(Value::Str(name)) = record.get(&field.name)
-                && !name.trim().is_empty()
-            {
-                return name.clone();
-            }
-            key.to_string()
-        }
-    }
+    crate::display::record_name(project, table, key)
 }
 
 fn map_display_name(project: &Project, key: &Key) -> String {
-    project
-        .map_documents
-        .get(key)
-        .and_then(|map| {
-            let schema = project.map_schema()?;
-            Some(eostudio_core::map_model::map_display_name(key, map, schema))
-        })
-        .unwrap_or_else(|| key.to_string())
+    crate::display::map_name(project, key)
 }
 
 fn source_record<'a>(project: &'a Project, source: &Source) -> Option<(String, &'a Record)> {

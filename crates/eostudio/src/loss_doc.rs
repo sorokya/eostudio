@@ -405,7 +405,7 @@ fn loss_record_label(project: Option<&Project>, issue: &LossEntry) -> String {
         return issue.record.clone();
     }
     let Some(project) = project else {
-        return issue.record.clone();
+        return crate::display::humanize_slug(raw);
     };
     let mut key = Key::new(raw).ok();
     let mut table = issue.table.clone();
@@ -424,10 +424,10 @@ fn loss_record_label(project: Option<&Project>, issue: &LossEntry) -> String {
         }
     }
     let Some(key) = key else {
-        return issue.record.clone();
+        return crate::display::humanize_slug(raw);
     };
     if table.is_empty() {
-        return issue.record.clone();
+        return crate::display::humanize_slug(raw);
     }
     let exists = if table == "maps" || table == "quests" {
         table == "maps" && project.map_documents.contains_key(&key)
@@ -439,14 +439,9 @@ fn loss_record_label(project: Option<&Project>, issue: &LossEntry) -> String {
             .is_some_and(|records| records.contains_key(&key))
     };
     if !exists {
-        return issue.record.clone();
+        return crate::display::humanize_slug(raw);
     }
-    let name = crate::tooltips::display_name(project, &table, &key);
-    if name == key.as_str() {
-        key.to_string()
-    } else {
-        format!("{name} ({key})")
-    }
+    crate::display::record_name(project, &table, &key)
 }
 
 /// Builds the Loss report document body into `root`.

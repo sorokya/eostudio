@@ -619,15 +619,14 @@ pub fn build_help_document(
     let source_text = load_help_source(project, file).unwrap_or_default();
     let display_title = title_text
         .clone()
-        .unwrap_or_else(|| format!("{} ({})", stem, file));
+        .unwrap_or_else(|| crate::display::help_page_title(&stem));
     let header = crate::shell::doc_header::build_default(
         ui,
         root,
         display_title,
-        format!(
-            "{file} \u{00b7} Edit the page source on the left; the preview matches the game window."
-        ),
+        crate::display::help_detail(source_text.lines().count()),
     );
+    ui[header.title].set_hint(format!("client/{file}"));
     let info = header.detail;
     let title_label = header.title;
     let body = ui.add(
@@ -788,14 +787,12 @@ pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
     let display = doc
         .title_text
         .clone()
-        .unwrap_or_else(|| format!("{} ({})", doc.stem, doc.file));
+        .unwrap_or_else(|| crate::display::help_page_title(&doc.stem));
     if ui[doc.title_label].caption() != display {
         ui[doc.title_label].set_caption(display);
     }
-    ui[doc.info].set_caption(format!(
-        "{} \u{00b7} Edit the page source on the left; the preview matches the game window.",
-        doc.file
-    ));
+    let line_count = ui[doc.memo].text().lines().count();
+    ui[doc.info].set_caption(crate::display::help_detail(line_count));
 }
 
 /// Reloads the help page source and preview from the project (undo/redo or

@@ -19,10 +19,9 @@ use eostudio_core::map_model::{
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
-use eostudio_core::schema::{EntityLayerDef, Field, FieldType, Role, Schema};
+use eostudio_core::schema::{EntityLayerDef, Field, Role, Schema};
 
 use crate::documents::DocKey;
-use crate::map_doc::record_display_name;
 use crate::map_edit::properties::presentation_label;
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
@@ -61,6 +60,8 @@ pub struct EntityRow {
     pub first_index: usize,
     /// Short caption shown in the tree row (name and count).
     pub caption: String,
+    /// Whether the caption already leads with the tile coordinate.
+    pub coord_in_caption: bool,
     /// Full one-line description shown in the tooltip and used by the filter.
     pub description: String,
     /// Non-empty when several records are stacked on the same tile.
@@ -77,6 +78,7 @@ impl EntityRow {
     /// Short coordinate text shown after the caption in the tree: `(x,y)`.
     pub fn detail(&self) -> String {
         match self.coord {
+            Some(_) if self.coord_in_caption => String::new(),
             Some((x, y)) => format!("({x},{y})"),
             None => "No tile".to_owned(),
         }
@@ -480,7 +482,13 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                     members.push(EntityMember {
                         index: *index,
                         key: format!("member:{}:{}", layer.key, index),
-                        caption: describe_entity_caption(project, schema, layer, record),
+                        caption: describe_entity_caption_at(
+                            project,
+                            schema,
+                            layer,
+                            record,
+                            Some(coord),
+                        ),
                         description: describe_entity(project, schema, layer, record),
                         icon_table: icon_table_for(layer, record),
                         icon_key: entity_icon_key(project, layer, record),
@@ -510,10 +518,11 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
                 );
                 out.push(EntityRow {
                     layer_key: layer.key.clone(),
-                    layer_label: layer.label.clone(),
+                    layer_label: crate::display::entity_layer_label(layer),
                     coord: Some(coord),
                     first_index: entries[0].0,
                     caption,
+                    coord_in_caption: layer.role.as_deref() == Some("warp"),
                     description,
                     members,
                     key,
@@ -523,15 +532,17 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
             }
         } else {
             for (index, coord, record) in indexed {
-                let caption = describe_entity_caption(project, schema, layer, record);
+                let caption =
+                    describe_entity_caption_at(project, schema, layer, record, Some(coord));
                 let description = describe_entity(project, schema, layer, record);
                 let icon_table = icon_table_for(layer, record);
                 out.push(EntityRow {
                     layer_key: layer.key.clone(),
-                    layer_label: layer.label.clone(),
+                    layer_label: crate::display::entity_layer_label(layer),
                     coord: Some(coord),
                     first_index: index,
                     caption,
+                    coord_in_caption: layer.role.as_deref() == Some("warp"),
                     description,
                     members: Vec::new(),
                     key: format!("row:{}:{}", layer.key, index),
@@ -541,15 +552,16 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
             }
         }
         for (index, record) in without_coord {
-            let caption = describe_entity_caption(project, schema, layer, record);
+            let caption = describe_entity_caption_at(project, schema, layer, record, None);
             let description = describe_entity(project, schema, layer, record);
             let icon_table = icon_table_for(layer, record);
             out.push(EntityRow {
                 layer_key: layer.key.clone(),
-                layer_label: layer.label.clone(),
+                layer_label: crate::display::entity_layer_label(layer),
                 coord: None,
                 first_index: index,
                 caption,
+                coord_in_caption: false,
                 description,
                 members: Vec::new(),
                 key: format!("row:{}:{}", layer.key, index),
@@ -563,7 +575,23 @@ pub fn collect_entities(project: &Project, map: &MapDocument, schema: &Schema) -
 
 /// Short tree caption for an entity: name and count only, with details kept
 /// for the tooltip so a narrow Entity List stays scannable.
-pub fn describe_entity_caption(
+fn describe_entity_caption_at(
+    project: &Project,
+    schema: &Schema,
+    layer: &EntityLayerDef,
+    record: &Record,
+    coord: Option<(i32, i32)>,
+) -> String {
+    let base = describe_entity_caption_body(project, schema, layer, record);
+    if layer.role.as_deref() == Some("warp")
+        && let Some((x, y)) = coord
+    {
+        return format!("({x},{y}) {base}");
+    }
+    base
+}
+
+fn describe_entity_caption_body(
     project: &Project,
     schema: &Schema,
     layer: &EntityLayerDef,
@@ -592,7 +620,7 @@ pub fn describe_entity_caption(
                 .find(|triple| triple.table.as_deref() == Some("maps"))
             {
                 let destination = match &triple.map {
-                    RefValue::Key(key) => record_display_name(project, "maps", key),
+                    RefValue::Key(key) => crate::display::map_name(project, key),
                     _ => "(none)".to_owned(),
                 };
                 if destination == "(none)" {
@@ -700,7 +728,7 @@ pub fn describe_entity(
                 .find(|triple| triple.table.as_deref() == Some("maps"))
             {
                 let destination = match &triple.map {
-                    RefValue::Key(key) => record_display_name(project, "maps", key),
+                    RefValue::Key(key) => crate::display::map_name(project, key),
                     _ => "(none)".to_owned(),
                 };
                 format!("Warp to {destination} ({},{})", triple.x, triple.y)
@@ -762,7 +790,7 @@ pub fn describe_entity(
 fn first_ref_name(project: &Project, layer: &EntityLayerDef, record: &Record) -> String {
     match entity_first_ref(layer, record) {
         Some(reference) => match reference.value {
-            RefValue::Key(key) => record_display_name(project, &reference.table, key),
+            RefValue::Key(key) => crate::display::record_name(project, &reference.table, key),
             RefValue::Dangling(_) => "(missing)".to_owned(),
             RefValue::None => "(none)".to_owned(),
         },
@@ -781,14 +809,7 @@ fn npc_type_label(project: &Project, table: &str, key: &Key) -> Option<String> {
 }
 
 fn enum_label(schema: &Schema, field: &Field, value: &Value) -> Option<String> {
-    match value {
-        Value::Enum(label) => Some(label.clone()),
-        Value::Int(number) => match &field.ty {
-            FieldType::Enum { name } => schema.enum_def(name)?.variant(*number).map(str::to_owned),
-            _ => None,
-        },
-        _ => None,
-    }
+    crate::display::field_enum_label(schema, field, value)
 }
 
 /// Label for the `direction`-role field (static NPC spawns read direction
@@ -895,12 +916,7 @@ fn has_amount_field(layer: &EntityLayerDef) -> bool {
 }
 
 fn field_label(field: &Field) -> String {
-    field
-        .hints
-        .label
-        .clone()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+    crate::display::field_label(field)
 }
 
 fn display_value(value: &Value) -> Option<String> {

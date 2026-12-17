@@ -251,7 +251,7 @@ impl TreeTooltipContext {
             }
             NodeTooltipSource::Quest { key } => {
                 let project = self.project.as_ref()?.upgrade()?;
-                let mut lines = vec![crate::tooltips::quest_display_name(&project, &key)];
+                let mut lines = vec![crate::display::quest_name(&project, &key)];
                 if let Some(meta) = project.quest_meta.get(&key) {
                     let notes = meta.notes.trim();
                     if !notes.is_empty() {
@@ -1002,7 +1002,7 @@ impl ProjectTreeState {
         key: &Key,
     ) {
         let node_key = format!("record:{table}:{}", key.as_str());
-        let caption = eostudio_core::edit::record_display_name(project, table, key);
+        let caption = crate::display::record_name(project, table, key);
         let thumb = project
             .tables
             .get(table)
@@ -1094,14 +1094,7 @@ impl ProjectTreeState {
         key: &Key,
     ) {
         let node_key = format!("map:{}", key.as_str());
-        let caption = project
-            .map_documents
-            .get(key)
-            .and_then(|map| {
-                let schema = project.map_schema()?;
-                Some(eostudio_core::map_model::map_display_name(key, map, schema))
-            })
-            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key));
+        let caption = crate::display::map_name(project, key);
         self.update_row_caption(ui, tree_handle, &node_key, &caption);
     }
 
@@ -1125,17 +1118,7 @@ fn format_count(count: usize) -> String {
 /// A plain label for a human-entered page/file name (`getting_started` ->
 /// `Getting started`); unknown names keep their characters, never raw keys.
 fn humanize_stem(text: &str) -> String {
-    let words = text.replace(['_', '-'], " ");
-    let trimmed = words.trim();
-    let mut chars = trimmed.chars();
-    match chars.next() {
-        Some(first) => {
-            let mut out = first.to_uppercase().collect::<String>();
-            out.push_str(chars.as_str());
-            out
-        }
-        None => text.to_owned(),
-    }
+    crate::display::humanize_slug(text)
 }
 
 /// Title-case singular label for a record table, used in "New Item" style
@@ -1188,7 +1171,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         if let Some(records) = project.tables.get(table) {
             for (key, record) in records {
                 let lock_id = project.lock.table(table).and_then(|lock| lock.id_of(key));
-                let name = eostudio_core::edit::record_display_name(project, table, key);
+                let name = crate::display::record_name(project, table, key);
                 let thumb = record_icon(project, table, record).filter(|thumb| {
                     project
                         .graphics
@@ -1221,12 +1204,10 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     };
 
     let mut maps_entries: Vec<(Option<u32>, String, Row)> = Vec::new();
-    let map_schema = project.map_schema();
     for (key, map) in &project.map_documents {
         let id = project.lock.table("maps").and_then(|lock| lock.id_of(key));
-        let display = map_schema
-            .map(|schema| eostudio_core::map_model::map_display_name(key, map, schema))
-            .unwrap_or_else(|| key.as_str().to_owned());
+        let _ = map;
+        let display = crate::display::map_name(project, key);
         let name = display.as_str();
         let row = row_from(
             format!("map:{}", key.as_str()),
@@ -1250,7 +1231,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             .lock
             .table("quests")
             .and_then(|lock| lock.id_of(key));
-        let caption = crate::tooltips::quest_display_name(project, key);
+        let caption = crate::display::quest_name(project, key);
         let row = row_from(
             format!("quest:{}", key.as_str()),
             &caption,
@@ -1304,10 +1285,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         if let Some(rest) = relative.strip_prefix("strings/")
             && let Some(stem) = rest.strip_suffix(".toml")
         {
-            let caption = match crate::strings_doc::edf_display_name(stem) {
-                Some(name) => name.to_owned(),
-                None => humanize_stem(stem),
-            };
+            let caption = crate::display::edf_title(stem);
             let row = Row {
                 node_key: format!("string:{relative}"),
                 caption: caption.clone(),
@@ -1320,7 +1298,7 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
         } else if let Some(rest) = relative.strip_prefix("help/")
             && let Some(stem) = rest.strip_suffix(".txt")
         {
-            let caption = humanize_stem(stem);
+            let caption = crate::display::help_page_title(stem);
             let row = row_from(format!("help:{relative}"), &caption, relative, None, None);
             help_rows.push((relative.clone(), row));
         }
@@ -2099,7 +2077,7 @@ impl App {
                 let label = self
                     .open
                     .as_ref()
-                    .map(|open| edit::record_display_name(&open.project, table, &key))
+                    .map(|open| crate::display::record_name(&open.project, table, &key))
                     .unwrap_or_else(|| eostudio_core::keys::plain_record_name(table, &key));
                 let message = notice.unwrap_or_else(|| format!("Created {label}"));
                 status::set_message(ui, self.status, message.clone());
@@ -2154,7 +2132,7 @@ impl App {
                     let label = self
                         .open
                         .as_ref()
-                        .map(|open| edit::record_display_name(&open.project, &table, &copy_key))
+                        .map(|open| crate::display::record_name(&open.project, &table, &copy_key))
                         .unwrap_or_else(|| {
                             eostudio_core::keys::plain_record_name(&table, &copy_key)
                         });
@@ -2169,13 +2147,7 @@ impl App {
                     let label = self
                         .open
                         .as_ref()
-                        .and_then(|open| {
-                            let map = open.project.map_documents.get(&copy_key)?;
-                            let schema = open.project.map_schema()?;
-                            Some(eostudio_core::map_model::map_display_name(
-                                &copy_key, map, schema,
-                            ))
-                        })
+                        .map(|open| crate::display::map_name(&open.project, &copy_key))
                         .unwrap_or_else(|| eostudio_core::keys::plain_map_name(&copy_key));
                     let message = notice.unwrap_or_else(|| format!("Duplicated map as {label}"));
                     status::set_message(ui, self.status, message.clone());
@@ -2188,7 +2160,7 @@ impl App {
                     let label = self
                         .open
                         .as_ref()
-                        .map(|open| crate::tooltips::quest_display_name(&open.project, &copy_key))
+                        .map(|open| crate::display::quest_name(&open.project, &copy_key))
                         .unwrap_or_else(|| {
                             eostudio_core::keys::plain_record_name("quests", &copy_key)
                         });
@@ -2263,20 +2235,10 @@ impl App {
             };
             match &dialog.target {
                 DeleteTarget::Record { table, key } => {
-                    edit::record_display_name(&open.project, table, key)
+                    crate::display::record_name(&open.project, table, key)
                 }
-                DeleteTarget::Map { key } => open
-                    .project
-                    .map_documents
-                    .get(key)
-                    .and_then(|map| {
-                        let schema = open.project.map_schema()?;
-                        Some(eostudio_core::map_model::map_display_name(key, map, schema))
-                    })
-                    .unwrap_or_else(|| eostudio_core::keys::plain_map_name(key)),
-                DeleteTarget::Quest { key } => {
-                    crate::tooltips::quest_display_name(&open.project, key)
-                }
+                DeleteTarget::Map { key } => crate::display::map_name(&open.project, key),
+                DeleteTarget::Quest { key } => crate::display::quest_name(&open.project, key),
                 DeleteTarget::HelpPage { file } => format!(
                     "help page {}",
                     humanize_stem(crate::help_doc::help_stem(file).unwrap_or(file))
@@ -2462,7 +2424,7 @@ impl App {
                 let label = self
                     .open
                     .as_ref()
-                    .map(|open| crate::tooltips::quest_display_name(&open.project, &key))
+                    .map(|open| crate::display::quest_name(&open.project, &key))
                     .unwrap_or_else(|| eostudio_core::keys::plain_record_name("quests", &key));
                 let message = notice.unwrap_or_else(|| format!("Created quest {label}"));
                 status::set_message(ui, self.status, message.clone());
@@ -2594,18 +2556,7 @@ impl App {
                 let label = self
                     .open
                     .as_ref()
-                    .map(|open| {
-                        open.project
-                            .map_documents
-                            .get(&key)
-                            .and_then(|map| {
-                                let schema = open.project.map_schema()?;
-                                Some(eostudio_core::map_model::map_display_name(
-                                    &key, map, schema,
-                                ))
-                            })
-                            .unwrap_or_else(|| eostudio_core::keys::plain_map_name(&key))
-                    })
+                    .map(|open| crate::display::map_name(&open.project, &key))
                     .unwrap_or_else(|| eostudio_core::keys::plain_map_name(&key));
                 let message = notice.unwrap_or_else(|| format!("Created map {label}"));
                 status::set_message(ui, self.status, message.clone());

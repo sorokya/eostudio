@@ -365,16 +365,19 @@ impl FindState {
             for result_index in indices {
                 let m = self.results[result_index].clone();
                 let icon = self.icon_for(project, &m);
+                let caption = crate::display::find_caption(project, &m);
+                let display_match = crate::display::find_match_text(&m);
+                let match_text = if display_match == m.text {
+                    highlight_snippet(&m.text, &m.ranges)
+                } else {
+                    display_match.clone()
+                };
+                let tooltip = crate::display::find_tooltip(project, &m, &caption, &match_text);
                 rows.push(FindRow {
                     icon,
-                    caption: m.caption.clone(),
-                    match_text: highlight_snippet(&m.text, &m.ranges),
-                    tooltip: format!(
-                        "{}\n{}\n{}",
-                        m.caption,
-                        m.text,
-                        location_detail(&m.location)
-                    ),
+                    caption,
+                    match_text,
+                    tooltip,
                 });
                 view_rows.push(result_index);
             }
@@ -554,64 +557,7 @@ fn group_title(group: &SearchGroup) -> String {
 }
 
 fn table_title(table: &str) -> String {
-    match table {
-        "items" => "Items".to_owned(),
-        "npcs" => "NPCs".to_owned(),
-        "spells" => "Spells".to_owned(),
-        "classes" => "Classes".to_owned(),
-        "shops" => "Shops".to_owned(),
-        "inns" => "Inns".to_owned(),
-        "skill_masters" => "Skill Masters".to_owned(),
-        "drops" => "Drops".to_owned(),
-        "talk" => "Talk".to_owned(),
-        "maps" => "Maps".to_owned(),
-        "quests" => "Quests".to_owned(),
-        other => {
-            let mut out = String::new();
-            let mut capitalize = true;
-            for ch in other.chars() {
-                if ch == '_' || ch == '-' {
-                    out.push(' ');
-                    capitalize = true;
-                } else if capitalize {
-                    out.extend(ch.to_uppercase());
-                    capitalize = false;
-                } else {
-                    out.push(ch);
-                }
-            }
-            out
-        }
-    }
-}
-
-fn location_detail(location: &SearchLocation) -> String {
-    match location {
-        SearchLocation::Record { table, key, path } => match path {
-            Some(path) if !path.as_str().is_empty() => format!("{table}/{key}.{path}"),
-            _ => format!("{table}/{key}"),
-        },
-        SearchLocation::Attached {
-            owner_table,
-            owner_key,
-            table,
-            index,
-            path,
-        } => match path {
-            Some(path) if !path.as_str().is_empty() => {
-                format!("{owner_table}/{owner_key}/{table}[{index}].{path}")
-            }
-            _ => format!("{owner_table}/{owner_key}/{table}[{index}]"),
-        },
-        SearchLocation::Map { key, x, y, field } => match (x, y) {
-            (Some(x), Some(y)) => format!("maps/{key} ({x},{y}) {field}"),
-            _ => format!("maps/{key} {field}"),
-        },
-        SearchLocation::ClientText { file, line } | SearchLocation::HelpPage { file, line } => {
-            format!("{file}:{line}")
-        }
-        SearchLocation::Quest { key, line } => format!("quests/{key}:{line}"),
-    }
+    crate::display::table_title(table)
 }
 
 /// A short plain-text snippet around the first match (the match is shown as-is;

@@ -394,8 +394,9 @@ pub fn build_dock(
                 );
                 let clipped = ui.add(
                     body,
-                    Label::new("No clipped entities")
+                    Label::new("")
                         .show_accel_char(false)
+                        .visible(false)
                         .text_color(ColorRole::GrayText)
                         .bounds(MARGIN, y + 48, DOCK_WIDTH - 2 * MARGIN, 14)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
@@ -835,19 +836,21 @@ pub fn refresh(
         }
         let clipped =
             clipped_entities(map, schema, map_width(map, schema), map_height(map, schema));
-        let caption = if clipped == 0 {
-            "No clipped entities".to_owned()
-        } else if clipped == 1 {
-            "1 clipped entity outside bounds".to_owned()
-        } else {
-            format!("{clipped} clipped entities outside bounds")
-        };
-        if ui[size.clipped].caption() != caption {
-            ui[size.clipped].set_caption(caption);
-        }
         if clipped == 0 {
-            ui[size.clipped].set_text_color(Some(ColorRole::GrayText.into()));
+            if !ui[size.clipped].caption().is_empty() {
+                ui[size.clipped].set_caption("");
+            }
+            ui[size.clipped].set_visible(false);
         } else {
+            let caption = if clipped == 1 {
+                "1 entity is outside the map".to_owned()
+            } else {
+                format!("{clipped} entities are outside the map")
+            };
+            if ui[size.clipped].caption() != caption {
+                ui[size.clipped].set_caption(caption);
+            }
+            ui[size.clipped].set_visible(true);
             ui[size.clipped].set_text_color(Some(ColorRole::ErrorText.into()));
         }
     }
@@ -955,12 +958,7 @@ fn add_label(
 }
 
 fn field_label(field: &Field) -> String {
-    field
-        .hints
-        .label
-        .clone()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+    crate::display::field_label(field)
 }
 
 fn field_help(field: &Field) -> String {
@@ -1004,15 +1002,7 @@ fn enum_display_labels(schema: &Schema, ty: &FieldType, variants: &[String]) -> 
     let FieldType::Enum { name } = ty else {
         return variants.to_vec();
     };
-    variants
-        .iter()
-        .map(|variant| {
-            schema
-                .enum_attr_str(name, variant, "label")
-                .map(str::to_owned)
-                .unwrap_or_else(|| variant.clone())
-        })
-        .collect()
+    crate::display::enum_display_labels(schema, name, variants)
 }
 
 fn enum_index(
@@ -1186,7 +1176,7 @@ pub fn presentation_label(
         .label
         .clone()
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| crate::editor::record::humanize_name(&field.name))
+        .unwrap_or_else(|| crate::display::field_label(field))
 }
 
 /// Help text for a field presentation (base + matching case).

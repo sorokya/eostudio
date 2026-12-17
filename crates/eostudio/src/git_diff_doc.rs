@@ -19,8 +19,8 @@ use eostudio_core::record::toml::record_from_toml_with_owner;
 use eostudio_core::record::{Record, RefValue, Value};
 use eostudio_core::schema::{Field, FieldRef, Role, Schema};
 use eostudio_git::{
-    CommitInfo, DiffSide, EditStatus, FileChange, GitRepo, MapDiff, PathKind, ProjectPath,
-    RecordDiff, SemanticFileDiff, TextDiff,
+    CommitInfo, DiffSide, EditStatus, FileChange, GitRepo, MapDiff, RecordDiff, SemanticFileDiff,
+    TextDiff,
 };
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
@@ -40,43 +40,11 @@ use crate::shell::status;
 const RECORD_HEADER_HEIGHT: i32 = 26;
 const RECORD_ROW_HEIGHT: i32 = 24;
 
-/// A readable display name for a repository-relative path, falling back to a
-/// project key rather than the raw path whenever the path has project meaning.
+/// A readable display name for a repository-relative path, resolving records,
+/// maps, quests and client files to their plain display names and never
+/// falling back to a raw snake_case key.
 pub(crate) fn path_display_name(project: Option<&Project>, path: &str) -> String {
-    let mapping = eostudio_git::map_path(path);
-    if let Some(project) = project
-        && let Some(name) = eostudio_git::readable_name(project, path)
-        && !name.trim().is_empty()
-    {
-        return name;
-    }
-    fallback_path_name(project, &mapping)
-}
-
-fn fallback_path_name(project: Option<&Project>, mapping: &ProjectPath) -> String {
-    match mapping.kind {
-        PathKind::Record | PathKind::Map | PathKind::Quest | PathKind::QuestMeta => {
-            mapping.key.clone().unwrap_or_else(|| mapping.path.clone())
-        }
-        PathKind::Client => mapping
-            .key
-            .as_deref()
-            .and_then(|relative| relative.rsplit('/').next())
-            .map(str::to_owned)
-            .unwrap_or_else(|| mapping.path.clone()),
-        PathKind::Schema => mapping
-            .table
-            .clone()
-            .unwrap_or_else(|| mapping.path.clone()),
-        PathKind::Manifest => project
-            .map(|project| project.manifest.name.clone())
-            .unwrap_or_else(|| mapping.path.clone()),
-        PathKind::Lock | PathKind::Formulas => mapping.path.clone(),
-        PathKind::Graphics | PathKind::Passthrough => {
-            mapping.key.clone().unwrap_or_else(|| mapping.path.clone())
-        }
-        PathKind::Other => mapping.path.clone(),
-    }
+    crate::display::repo_path_title(project, path)
 }
 
 /// The repository-relative path for a project tree node, when it maps to one file.
@@ -118,43 +86,7 @@ pub(crate) fn record_path(table: &str, key: &Key) -> String {
 
 /// Human-readable title for a record table name.
 pub(crate) fn table_title(table: &str) -> String {
-    match table {
-        "items" => "Items".to_owned(),
-        "npcs" => "NPCs".to_owned(),
-        "spells" => "Spells".to_owned(),
-        "classes" => "Classes".to_owned(),
-        "shops" => "Shops".to_owned(),
-        "inns" => "Inns".to_owned(),
-        "skill_masters" => "Skill Masters".to_owned(),
-        "drops" => "Drops".to_owned(),
-        "talk" => "Talk".to_owned(),
-        "maps" => "Maps".to_owned(),
-        "quests" => "Quests".to_owned(),
-        "client" => "Client text".to_owned(),
-        "schema" => "Schemas".to_owned(),
-        "gfx" | "graphics" => "Graphics".to_owned(),
-        "passthrough" => "Passthrough".to_owned(),
-        other => {
-            let mut out = String::new();
-            let mut capitalize = true;
-            for ch in other.chars() {
-                if ch == '_' || ch == '-' {
-                    out.push(' ');
-                    capitalize = true;
-                } else if capitalize {
-                    out.extend(ch.to_uppercase());
-                    capitalize = false;
-                } else {
-                    out.push(ch);
-                }
-            }
-            if out.is_empty() {
-                "Other files".to_owned()
-            } else {
-                out
-            }
-        }
-    }
+    crate::display::table_title(table)
 }
 
 fn edit_status_label(status: EditStatus) -> &'static str {

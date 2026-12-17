@@ -214,7 +214,12 @@ pub fn show_targets_dialog(
         settings,
         ComboBox::new()
             .style(ComboStyle::DropDownList)
-            .items(["(none)", "eo-verity", "EOSERV / etheos", "REOSERV"])
+            .items([
+                "(none)",
+                crate::display::server_schema_label(ServerSchema::EoVerity),
+                crate::display::server_schema_label(ServerSchema::Eoserv),
+                crate::display::server_schema_label(ServerSchema::Reoserv),
+            ])
             .selected(0)
             .bounds(426, 86, 200, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsServerSchema(row.unwrap_or(0)))),
@@ -401,11 +406,7 @@ fn target_migrations_label(target: &Target) -> String {
             .collect::<Vec<_>>()
             .join(" + ")
     };
-    let label = match schema {
-        ServerSchema::EoVerity => "eo-verity",
-        ServerSchema::Eoserv => "EOSERV",
-        ServerSchema::Reoserv => "REOSERV",
-    };
+    let label = crate::display::server_schema_label(schema);
     format!("{label} ({engines})")
 }
 

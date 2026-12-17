@@ -66,7 +66,6 @@ pub fn edf_encoding_name(encoding: EdfEncoding) -> String {
 pub struct StringsDoc {
     /// Project client file key, e.g. `strings/dat001.toml`.
     pub file: String,
-    pub stem: String,
     pub edf: EdfFile,
     pub filter: String,
     /// Actual line indices passing the filter, in line order.
@@ -109,13 +108,11 @@ pub fn build_strings_document(
             lines: Vec::new(),
             trailing_newline: true,
         });
-    let display = edf_display_name(&stem).unwrap_or(&stem).to_owned();
-    let header = crate::shell::doc_header::build_default(
-        ui,
-        root,
-        format!("{display} ({stem})"),
-        format!("{stem} \u{00b7} string table"),
-    );
+    let display = crate::display::edf_title(&stem);
+    let encoding = edf_encoding_name(edf.encoding);
+    let detail = crate::display::strings_detail(&encoding, &format!("{} lines", edf.lines.len()));
+    let header = crate::shell::doc_header::build_default(ui, root, display, detail);
+    ui[header.title].set_hint(format!("client/{file}"));
     let toolbar = ui.add(
         root,
         Panel::new()
@@ -274,7 +271,6 @@ pub fn build_strings_document(
     );
     let mut document = StringsDoc {
         file: file.clone(),
-        stem,
         edf,
         filter: String::new(),
         visible: Vec::new(),
@@ -333,7 +329,7 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         match edf_project_from_toml(&doc.file, bytes) {
             Ok(edf) => doc.edf = edf,
             Err(error) => {
-                ui[doc.info].set_caption(format!("Cannot read {}: {error}", doc.file));
+                ui[doc.info].set_caption(format!("Cannot read this string table: {error}"));
                 ui[doc.grid].set_cells(Vec::new());
                 return;
             }
@@ -357,21 +353,13 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         let text_width = text_column_width(ui, doc);
         ui[doc.grid].set_column_width(1, text_width);
     }
-    let trailing = if doc.edf.trailing_newline {
-        "final line break"
-    } else {
-        "no final line break"
-    };
     let filtered = if doc.visible.len() == doc.edf.lines.len() {
         format!("{} lines", doc.edf.lines.len())
     } else {
         format!("{} of {} lines", doc.visible.len(), doc.edf.lines.len())
     };
     let encoding = edf_encoding_name(doc.edf.encoding);
-    ui[doc.info].set_caption(format!(
-        "{} \u{00b7} {encoding} \u{00b7} {trailing} \u{00b7} {filtered}",
-        doc.stem
-    ));
+    ui[doc.info].set_caption(crate::display::strings_detail(&encoding, &filtered));
     let mut selected = old_selected.filter(|index| *index < doc.edf.lines.len());
     if selected.is_none() {
         selected = doc.visible.first().copied();

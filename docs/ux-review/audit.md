@@ -129,3 +129,38 @@ The 35 steps per size are:
 - The tour test intentionally records focus traces and does not assert UX
   details, so it stays useful as a baseline while fixes land; add assertions as
   the defects above are fixed.
+
+
+## Outcomes — wording, raw keys and jargon (ux-words)
+
+All user-facing display text now goes through `crates/eostudio/src/display.rs`
+(record/map/quest/help/string names, field and enum labels, Problems
+categories/messages/locations, Find captions/tooltips, recent project captions,
+formula list names and build target schema labels). Regression coverage:
+`tests/ux_words.rs` (unit tests plus a tour-screen caption walk that rejects raw
+`snake_case`/`(quest_NNNN)` keys, literal `&` and `?` glyph substitutes), and
+the ignored `ux_words_screenshots` tour writes `ux-words-<size>-*.png`.
+
+| ID | Outcome |
+|---|---|
+| U5 | Map/record/quest/client names resolve through `display`; unnamed maps are `Unnamed map N` everywhere (editor, Entity List, NPC associations, Find, Problems, Git panel, loss report). Record header keys, map-panel keys and association raw keys are gone. |
+| U6 | Quest tab and header show the display name only (`Pjedro's Son`), never `(quest_0002)`; the key stays in the tab tooltip and Rename Key… dialog. |
+| U7 | Removed the `Key: snake_case` row from every record header; the key moved to the Record group tooltip and stays in Rename Key…/tree tooltips. Header fields moved up to fill the freed row. |
+| U9 | Problems has a plain `Category` column (`Warp leads off the map`, `Missing reference`, `Item spawn off the map`, …) with the raw code only in the row tooltip. Dangling/missing references resolve owner and target names (`Archeologist refers to a quest that no longer exists (id 8)`), raw quest-number diagnostics are reworded, and file locations use page/quest/string display names. |
+| U14 | The legacy door-key layer is hidden while the map has no door keys; when present it is labelled `Door Keys (old format)` with a plain one-line help strip. |
+| U15 | Map Properties shows no empty status line; a warning appears only when entities fall outside the map (`3 entities are outside the map`). |
+| U16 | Formula descriptions are plain sentences without `combat.md §…`, `original-server quirk` or code identifiers; the Formulas list also uses friendly names (`Hit chance`, `Maximum weight`, …) instead of raw snake_case ids. |
+| U17 | Find captions use plain field labels (`Wraith Key · Name`, `Record key`) and friendly quest/map/string/help names; record-key matches show humanised text rather than `wraith_key`. Tooltips use friendly locations. |
+| U18 | Entity List warps lead with the source tile and name the destination plainly (`(55,23) Warp to Unnamed map 107`); tooltip keeps destination coordinates. |
+| U20 | Build summary and Manage Targets use display schema labels (`EOSERV / etheos`), never the raw `eoserv` id, with balanced wrapping. |
+| U23 | Client strings and help headers show the display name only (`Credits`, `Index`) with one plain detail line (`String table · Plain text · 28 lines`, `Help page · 51 lines · …`); the relative path moved to the header tooltip. |
+| U24 | Options recent projects (and the Open Project dialog) reuse the start page's `Name — shortened path` format with missing indicator in the tooltip. |
+| U27 | Quest reference chips show the record icon + display name (unnamed/unresolved fallbacks are plain too); the raw `@npc:key` syntax remains in the editable source. A per-chip raw-syntax tooltip would need a bevel `Chip` hint API (recorded as follow-up; bevel is frozen for this task). |
+| U29 | Map Properties enum combos use Title Case display labels (`Normal`, `None`, `If Different, Once`, `Very Fast`); Relog X/Y help explains reconnecting (`X tile where players reappear after reconnecting on this map.`). |
+| U30 | `Size2x3` renders as `2 × 3` in editors/tooltips/grids/help; map sizes, tile counts and item counts consistently use `×`. |
+
+Similar leftovers fixed: record reference fields now say `missing reference` /
+`missing (id 251)` instead of raw `missing: key` / `dangling id`;
+loss-report record links show display names only; Git panel/history/diff paths
+use display names; Go to, tree captions, delete dialogs and schema titles use
+one shared table/record/quest/client naming path.

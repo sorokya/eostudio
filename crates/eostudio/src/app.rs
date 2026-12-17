@@ -19,6 +19,7 @@ use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::{RefValue, Value};
+use eostudio_core::schema::FieldType;
 use eostudio_core::schema_edit::SchemaFieldPath;
 use eostudio_core::validate::{self, Problem};
 
@@ -3638,11 +3639,7 @@ impl App {
                 .is_some_and(|records| records.contains_key(key)),
         });
         if !exists {
-            status::set_message(
-                ui,
-                self.status,
-                format!("Reference target missing: {table}/{key}"),
-            );
+            status::set_message(ui, self.status, "Reference target missing".to_owned());
             return;
         }
         match table {
@@ -3747,7 +3744,7 @@ impl App {
                         status::set_message(
                             ui,
                             self.status,
-                            format!("Invalid value: unknown entry in enum `{enum_name}`"),
+                            "Invalid value: choose one of the listed options.".to_owned(),
                         );
                         self.refresh_field_for_doc(ui, &doc, &path);
                     }
@@ -3760,23 +3757,42 @@ impl App {
                 col,
                 text,
             } => {
-                let column = self
+                let grid_info = self
                     .documents
                     .iter()
                     .find(|document| document.key == doc)
                     .and_then(|document| document.editor.as_ref())
                     .and_then(|editor| editor.grids.get(&path))
-                    .and_then(|grid| grid.columns.get(col));
-                let Some(column) = column else {
+                    .map(|grid| (grid.columns.get(col).cloned(), grid.schema_table.clone()));
+                let Some((Some(spec), schema_table)) = grid_info else {
                     return;
                 };
-                let spec = column.clone();
                 let cell_path = match &spec.field {
                     Some(field) => path.clone().index(row).field(&field.name),
                     None => path.clone().index(row),
                 };
                 match parse_cell_value(&spec, &text) {
-                    Ok(new) => {
+                    Ok(mut new) => {
+                        if let (Value::Enum(label), FieldType::Enum { name }) = (&new, &spec.ty)
+                            && let Some(schema) = self
+                                .open
+                                .as_ref()
+                                .and_then(|open| open.project.schema(&schema_table))
+                        {
+                            match crate::display::enum_variant_from_label(schema, name, label) {
+                                Some(variant) => new = Value::Enum(variant),
+                                None => {
+                                    status::set_message(
+                                        ui,
+                                        self.status,
+                                        "Invalid value: choose one of the listed options."
+                                            .to_owned(),
+                                    );
+                                    self.refresh_grid_for_doc(ui, &doc, &path);
+                                    return;
+                                }
+                            }
+                        }
                         self.apply_new_value(ui, &doc, cell_path, new, false);
                     }
                     Err(reason) => {
@@ -4165,7 +4181,11 @@ impl App {
                             status::set_message(ui, self.status, "No reference set");
                         }
                         Value::Ref(RefValue::Dangling(id)) => {
-                            status::set_message(ui, self.status, format!("Dangling id {id}"));
+                            status::set_message(
+                                ui,
+                                self.status,
+                                format!("That record no longer exists (id {id})"),
+                            );
                         }
                         _ => status::set_message(ui, self.status, "No reference set"),
                     },
@@ -4210,7 +4230,7 @@ impl App {
             .as_ref()
             .is_some_and(|open| open.project.map_documents.contains_key(key));
         if !exists {
-            status::set_message(ui, self.status, format!("Map not found: {key}"));
+            status::set_message(ui, self.status, "Map not found");
             return;
         }
         let doc_key = DocKey::Map(key.clone());
@@ -4257,7 +4277,7 @@ impl App {
             return;
         };
         if !open.project.map_documents.contains_key(key) {
-            status::set_message(ui, self.status, format!("Map not found: {key}"));
+            status::set_message(ui, self.status, "Map not found");
             return;
         }
         let Some(source) = self.bitmaps.as_ref() else {
@@ -5671,10 +5691,10 @@ fn parse_cell_value(spec: &GridColumnSpec, text: &str) -> Result<Value, String> 
                 Err(format!("`{}` is not a boolean", text.trim()))
             }
         }
-        FieldType::Enum { name } => {
+        FieldType::Enum { name: _ } => {
             let trimmed = text.trim();
             if trimmed.starts_with("Unknown (") {
-                Err(format!("choose a known value of enum `{name}`"))
+                Err("choose one of the listed options".to_owned())
             } else {
                 Ok(Value::Enum(trimmed.to_owned()))
             }
