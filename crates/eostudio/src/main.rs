@@ -12,6 +12,7 @@ mod gfx_preview;
 mod iso_stage;
 mod map_doc;
 mod msg;
+mod schema_doc;
 mod settings;
 mod shell;
 mod sim_doc;

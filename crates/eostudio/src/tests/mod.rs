@@ -12,6 +12,7 @@ mod records;
 mod records_crud;
 mod schema_driven;
 mod schema_driven_m49;
+mod schema_editor;
 mod shell;
 mod shops_inns;
 mod skill_masters;

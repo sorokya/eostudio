@@ -185,6 +185,7 @@ fn project_tree_expands_filters_and_opens_record() {
             "table:graphics",
             "table:strings",
             "table:help",
+            "table:schemas",
             "formulas",
         ]
     );

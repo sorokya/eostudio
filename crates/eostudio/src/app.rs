@@ -290,7 +290,12 @@ impl App {
             Msg::Help(message) => self.handle_help(ui, message),
             Msg::Editor(message) => self.handle_editor(ui, message),
             Msg::Tree(message) => self.handle_tree_message(ui, message),
-            Msg::Ref(message) => self.handle_ref_message(ui, message),
+            Msg::Ref(message) => {
+                if let crate::msg::RefMsg::ThumbReady(ready) = &message {
+                    crate::schema_doc::apply_thumb_ready(self, ui, ready);
+                }
+                self.handle_ref_message(ui, message)
+            }
             Msg::Problems(message) => self.handle_problems(ui, message),
             Msg::Goto(message) => self.handle_goto_message(ui, message),
             Msg::Find(message) => self.handle_find(ui, message),
@@ -301,6 +306,7 @@ impl App {
             Msg::Formula(message) => self.handle_formula_message(ui, message),
             Msg::Sim(message) => self.handle_sim_message(ui, message),
             Msg::Gfx(message) => self.handle_gfx_message(ui, message),
+            Msg::Schema(message) => crate::schema_doc::handle_message(self, ui, message),
         }
     }
 
@@ -948,6 +954,41 @@ impl App {
             return;
         }
 
+        if let DocKey::Schema(table) = &key {
+            let table = table.clone();
+            let Some(open) = self.open.as_ref() else {
+                return;
+            };
+            if !open.project.schemas.contains_key(&table) {
+                return;
+            }
+            let title = document_title(Some(&open.project), &key);
+            let id = key.panel_id();
+            let root = Panel::new().bevel_outer(Bevel::None);
+            let (panel, root) =
+                ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), root);
+            let schema = crate::schema_doc::build_schema_document(
+                ui,
+                root,
+                &key,
+                &table,
+                &open.project,
+                self.ref_ui.service(),
+            );
+            let mut document = Document::new(key.clone(), panel, None, None, None);
+            document.schema_doc = Some(schema);
+            self.documents.push(document);
+            ui.activate_panel(panel);
+            self.focus_document(ui, &key);
+            self.refresh_window_menu(ui);
+            self.refresh_commands(ui);
+            self.sync_caption(ui);
+            let message = format!("Opened {title}");
+            self.log_output(ui, message.clone());
+            status::set_message(ui, self.status, message);
+            return;
+        }
+
         if key == DocKey::Formulas {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -1137,6 +1178,8 @@ impl App {
             ui.focus(gfx.list);
         } else if let Some(memo) = document.text.as_ref() {
             ui.focus(*memo);
+        } else if let Some(schema) = document.schema_doc.as_ref() {
+            ui.focus(schema.fields_grid);
         }
     }
 
@@ -1200,6 +1243,13 @@ impl App {
                     .position(|document| document.open && document.key.panel_id() == active)
             });
         let tree_focus = self.tree_or_filter_focused(ui);
+        if !tree_focus
+            && let Some(index) = active_index
+            && matches!(self.documents[index].key, DocKey::Schema(_))
+        {
+            crate::schema_doc::undo_redo(self, ui, index, undo);
+            return;
+        }
         let use_project = match active_index {
             None => true,
             Some(index) => {
@@ -3297,6 +3347,19 @@ impl App {
             (
                 self.project_undo.undo_command().map(Command::label),
                 self.project_undo.redo_command().map(Command::label),
+            )
+        } else if let Some(schema) =
+            active_document.and_then(|document| document.schema_doc.as_ref())
+        {
+            (
+                schema
+                    .undo
+                    .undo_target()
+                    .map(|entry| entry.label.to_owned()),
+                schema
+                    .undo
+                    .redo_target()
+                    .map(|entry| entry.label.to_owned()),
             )
         } else if let Some(document) = active_document {
             (

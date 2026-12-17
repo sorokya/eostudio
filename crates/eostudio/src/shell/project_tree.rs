@@ -971,6 +971,24 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
     string_rows.sort_by(|left, right| left.0.cmp(&right.0));
     help_rows.sort_by(|left, right| left.0.cmp(&right.0));
 
+    let mut schema_rows: Vec<(String, Row)> = project
+        .schema_files
+        .keys()
+        .map(|table| {
+            let caption = format!("schema/{table}.toml");
+            let row = Row {
+                node_key: format!("schema:{table}"),
+                lower_name: caption.to_lowercase(),
+                lower_key: format!("{table} schema"),
+                caption,
+                id_text: None,
+                thumb: None,
+            };
+            (table.clone(), row)
+        })
+        .collect();
+    schema_rows.sort_by(|left, right| left.0.cmp(&right.0));
+
     Model {
         sections: vec![
             table_section("items", "Items", "items"),
@@ -1009,6 +1027,12 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
                 title: "Help Pages",
                 icon_table: "",
                 rows: help_rows.into_iter().map(|(_, row)| row).collect(),
+            },
+            Section {
+                id: "schemas",
+                title: "Schemas",
+                icon_table: "",
+                rows: schema_rows.into_iter().map(|(_, row)| row).collect(),
             },
         ],
         extra_roots: vec![Row {
@@ -1055,6 +1079,8 @@ fn doc_key_for_node(node_key: &str) -> Option<DocKey> {
         Some(DocKey::Quest(Key::new(key).ok()?))
     } else if node_key == "formulas" {
         Some(DocKey::Formulas)
+    } else if let Some(table) = node_key.strip_prefix("schema:") {
+        Some(DocKey::Schema(table.to_owned()))
     } else {
         node_key
             .strip_prefix("gfx:")
@@ -1073,6 +1099,8 @@ fn copy_text_for_node(node_key: &str) -> Option<&str> {
         Some(file)
     } else if let Some(relative) = node_key.strip_prefix("string:") {
         Some(relative)
+    } else if let Some(table) = node_key.strip_prefix("schema:") {
+        Some(table)
     } else {
         node_key.strip_prefix("help:")
     }
