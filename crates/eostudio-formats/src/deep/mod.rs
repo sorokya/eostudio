@@ -48,6 +48,8 @@ use crate::eoserv::{EoservError, EoservFile, EoservImportReport, ExportIds};
 use crate::loss::{LossAction, LossEntry, LossReport};
 
 pub mod drops;
+pub mod maps;
+pub mod quests;
 pub mod roles;
 
 /// The layout name every Deep record file uses in the schema presets.
@@ -109,6 +111,12 @@ pub enum DeepError {
         #[source]
         source: eostudio_core::record::RefError,
     },
+    #[error("{path}: {source}")]
+    Emf {
+        path: String,
+        #[source]
+        source: crate::emf::EmfError,
+    },
     #[error("{path}: {message}")]
     Invalid { path: String, message: String },
     #[error("schema table `{table}` is missing from the project")]
@@ -132,10 +140,11 @@ impl DeepError {
     }
 }
 
-fn map_eoserv_error(error: EoservError) -> DeepError {
+pub(crate) fn map_eoserv_error(error: EoservError) -> DeepError {
     match error {
         EoservError::Codec { path, source } => DeepError::Codec { path, source },
         EoservError::Ref { path, source } => DeepError::Ref { path, source },
+        EoservError::Emf { path, source } => DeepError::Emf { path, source },
         EoservError::Invalid { path, message } => DeepError::Invalid { path, message },
         EoservError::MissingSchema { table } => DeepError::MissingSchema { table },
         EoservError::Lock(message) => DeepError::Lock(message),
@@ -234,9 +243,13 @@ pub fn import(files: &[DeepFile], project: &mut Project) -> Result<DeepImportRep
     for schema in project.schemas.values() {
         report.counts.insert(schema.table.clone(), 0);
     }
+    report.counts.entry("maps".to_owned()).or_insert(0);
+    report.counts.entry("quests".to_owned()).or_insert(0);
 
     let normalized = normalize_files(files);
     let mut pub_files: Vec<EoservFile> = Vec::new();
+    let mut map_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
+    let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut server_files: Vec<DeepFile> = Vec::new();
     let mut passthrough: Vec<DeepFile> = Vec::new();
     let mut seen_tables: BTreeSet<&'static str> = BTreeSet::new();
@@ -255,6 +268,10 @@ pub fn import(files: &[DeepFile], project: &mut Project) -> Result<DeepImportRep
                 path: file.path.clone(),
                 bytes: file.bytes.clone(),
             });
+        } else if let Some(id) = maps::classify_path(&file.path) {
+            map_files.push((file.path.clone(), id, file.bytes.clone()));
+        } else if let Some(id) = quests::classify_path(&file.path) {
+            quest_files.push((file.path.clone(), id, file.bytes.clone()));
         } else {
             passthrough.push(file.clone());
         }
@@ -273,9 +290,17 @@ pub fn import(files: &[DeepFile], project: &mut Project) -> Result<DeepImportRep
         report.losses.extend(pub_report.losses);
     }
 
+    // Maps are imported before the server EPFs because serv_inns.epf
+    // references map ids, and before quests for quest map references.
+    let map_count = maps::import(&map_files, project, &mut report.warnings)?;
+    report.counts.insert("maps".to_owned(), map_count);
+
     for file in &server_files {
         import_server_file(file, project, &mut report)?;
     }
+
+    let quest_count = quests::import(&quest_files, project)?;
+    report.counts.insert("quests".to_owned(), quest_count);
 
     for file in passthrough {
         report.passthrough.push(file.path.clone());
@@ -907,12 +932,23 @@ pub fn export(project: &mut Project) -> Result<DeepExport, DeepError> {
         }
     }
 
+    for (path, bytes) in maps::export(project, &mut losses)? {
+        out.push(DeepFile { path, bytes });
+    }
+    for (path, bytes) in quests::export(project, &mut losses)? {
+        out.push(DeepFile { path, bytes });
+    }
+
     // Unknown files kept verbatim under passthrough/deep/.
     for (relative, bytes) in &project.passthrough {
         let Some(rest) = relative.strip_prefix("deep/") else {
             continue;
         };
-        if table_for_path(rest).is_some() || eoserv_pubs::table_for_path(rest).is_some() {
+        if table_for_path(rest).is_some()
+            || eoserv_pubs::table_for_path(rest).is_some()
+            || maps::classify_path(rest).is_some()
+            || quests::classify_path(rest).is_some()
+        {
             continue;
         }
         out.push(DeepFile {

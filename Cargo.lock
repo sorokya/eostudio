@@ -729,6 +729,7 @@ dependencies = [
  "eolib",
  "eostudio-core",
  "eostudio-egf",
+ "eostudio-quest",
  "eostudio-testdata",
  "serde",
  "serde_json",
