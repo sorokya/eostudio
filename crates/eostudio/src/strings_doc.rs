@@ -21,6 +21,13 @@ use crate::documents::{DocKey, Document};
 use crate::msg::{Msg, StringsMsg};
 use crate::shell::status;
 
+/// Width of the fixed Line column.
+const LINE_COL_WIDTH: i32 = 58;
+/// bevel Grid's default indicator column width (`grid.rs` `INDICATOR_WIDTH`).
+const GRID_INDICATOR_WIDTH: i32 = 22;
+/// bevel Grid's default row height, also the header row height (`grid.rs`).
+const GRID_ROW_HEIGHT: i32 = 24;
+
 /// Client display names for the numbered EDF files.
 /// Source: eo-verity client/game-0.3.29k/Fileprotection.h:5-18 (`enum DataFile`).
 pub fn edf_display_name(stem: &str) -> Option<&'static str> {
@@ -68,6 +75,7 @@ pub struct StringsDoc {
     pub grid: Handle<Grid<Msg>>,
     pub info: Handle<Label>,
     pub width: i32,
+    pub height: i32,
 }
 
 /// Builds the EDF document widgets and state inside `root`.
@@ -205,13 +213,28 @@ pub fn build_strings_document(
             .align(Align::Client)
             .bounds(0, 0, 0, 0),
     );
+    // A transparent resize probe under the grid reports the body width so the
+    // Text column fills the remaining space and follows document resizes.
+    ui.add(
+        body,
+        Canvas::new().align(Align::Client).on_resize({
+            let doc = doc_key.clone();
+            move |size| {
+                Msg::Strings(StringsMsg::Resize {
+                    doc: doc.clone(),
+                    width: size.width,
+                    height: size.height,
+                })
+            }
+        }),
+    );
     let grid = ui.add(
         body,
         Grid::new()
             .align(Align::Client)
             .row_select(true)
             .bounds(0, 0, 0, 0)
-            .column(GridColumn::new("Line").width(58).read_only())
+            .column(GridColumn::new("Line").width(LINE_COL_WIDTH).read_only())
             .column(GridColumn::new("Text").width(520))
             .on_select({
                 let doc = doc_key.clone();
@@ -234,21 +257,6 @@ pub fn build_strings_document(
                 }
             }),
     );
-    // A hidden probe keeps the text column sized to the document width.
-    let probe_doc = doc_key.clone();
-    ui.add(
-        root,
-        Canvas::new()
-            .visible(false)
-            .anchors(bevel::Anchors::LEFT | bevel::Anchors::RIGHT | bevel::Anchors::BOTTOM)
-            .bounds(0, 0, 1, 1)
-            .on_resize(move |size| {
-                Msg::Strings(StringsMsg::Resize {
-                    doc: probe_doc.clone(),
-                    width: size.width,
-                })
-            }),
-    );
     let mut document = StringsDoc {
         file: file.clone(),
         stem,
@@ -260,6 +268,7 @@ pub fn build_strings_document(
         grid,
         info,
         width: 0,
+        height: 0,
     };
     refresh_strings_doc(ui, &mut document, project);
     document
@@ -281,6 +290,20 @@ impl StringsDoc {
             .map(|(index, _)| index)
             .collect();
     }
+}
+
+/// Width of the Text column that fills the grid's remaining client width,
+/// accounting for its borders, indicator column and vertical scrollbar when
+/// the visible rows overflow the document height.
+fn text_column_width(ui: &Ui<Msg>, doc: &StringsDoc) -> i32 {
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0);
+    let bar = metrics.scrollbar_size.max(0);
+    let inner_height = (doc.height - border * 2).max(0);
+    let rows_height = (doc.visible.len() as i32).saturating_mul(GRID_ROW_HEIGHT);
+    let vbar = rows_height > inner_height - GRID_ROW_HEIGHT;
+    let reserved = border * 2 + GRID_INDICATOR_WIDTH + LINE_COL_WIDTH + if vbar { bar } else { 0 };
+    (doc.width - reserved).max(120)
 }
 
 /// Re-reads the EDF table from the project and updates the grid and labels.
@@ -311,7 +334,7 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         .collect();
     ui[doc.grid].set_cells(cells);
     if doc.width > 0 {
-        let text_width = (doc.width - 58 - 24).max(120);
+        let text_width = text_column_width(ui, doc);
         ui[doc.grid].set_column_width(1, text_width);
     }
     let display = edf_display_name(&doc.stem).unwrap_or(&doc.stem);
@@ -429,18 +452,19 @@ impl App {
                 };
                 strings.selected = strings.visible.get(row).copied();
             }
-            StringsMsg::Resize { doc, width } => {
+            StringsMsg::Resize { doc, width, height } => {
                 let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) else {
                     return;
                 };
                 let Some(strings) = document.strings.as_mut() else {
                     return;
                 };
-                if width <= 0 || strings.width == width {
+                if width <= 0 || (strings.width == width && strings.height == height) {
                     return;
                 }
                 strings.width = width;
-                let text_width = (width - 58 - 24).max(120);
+                strings.height = height;
+                let text_width = text_column_width(ui, strings);
                 ui[strings.grid].set_column_width(1, text_width);
             }
             StringsMsg::EditCell {

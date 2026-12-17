@@ -841,10 +841,11 @@ pub enum StringsMsg {
     Resize {
         doc: DocKey,
         width: i32,
+        height: i32,
     },
 }
 
-/// Events from an EHF help page or passthrough client text document.
+/// Events from an EHF help page document.
 #[derive(Debug, Clone)]
 pub enum HelpDocMsg {
     /// The source memo changed its text.

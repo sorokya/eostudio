@@ -585,8 +585,9 @@ coordinate fields open the modal map picker and round-trip the filled values; te
 Scope:
 - EDF string tables as a document: grid (id, text, filter), edit/add/remove lines, preserving
   encoding name and trailing newline; undo and canonical save.
-- EHF help pages as a `Memo` with rendered preview, edit, undo and save; other client text files
-  edited as text. Existing EDF/EHF codecs and import/export stay byte-exact.
+- EHF help pages as a `Memo` with rendered preview, edit, undo and save; other client text and
+  binary passthrough files stay under `passthrough/` and are not shown or edited (user decision).
+  Existing EDF/EHF codecs and import/export stay byte-exact.
 - Graphics editor completion on the existing library documents (browsing, previews, used-by and
   map tile usage are built in M4.5–M4.7): Add (next free id or a chosen id), Remove (warns when
   referenced and links references), Replace from PNG/BMP with size and colour-key checks,
@@ -596,8 +597,9 @@ Scope:
   resource id.) Use file dialogs rather than path
   boxes; edits are undoable and save canonically.
 
-Done when: edited EDF/EHF/client text files export byte-identically, and graphics add, remove,
-replace, export and drag-drop work with reference warnings, validation, undo and tests.
+Done when: edited EDF/EHF files export byte-identically, passthrough files stay byte-identical,
+and graphics add, remove, replace, export and drag-drop work with reference warnings, validation,
+undo and tests.
 
 ### M7 — Map editor
 

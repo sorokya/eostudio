@@ -1081,8 +1081,8 @@ impl App {
         ui.focus(memo);
     }
 
-    /// Opens a client data document (EDF table, EHF help page or passthrough
-    /// client file) as an editable tab.
+    /// Opens a client data document (EDF table or EHF help page) as an
+    /// editable tab.
     pub(crate) fn open_text_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
         crate::help_doc::open_text_document(self, ui, key);
     }
