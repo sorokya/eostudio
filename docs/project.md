@@ -80,7 +80,26 @@ order = ["iron_sword", "wooden_sword"]
 - `preset` is the built-in schema preset the project's `schema/` was copied
   from (`0.3.x` or `0.0.28`). From then on `schema/` is authoritative.
 - `target_game_version` is `"0.3.x"` or `"0.0.28"` (DESIGN D2).
-- `[targets]` is an empty table until M12 adds named export targets.
+- `[targets]` holds the project's named build/export targets, one
+  `[targets.<name>]` table each (`name` is a lowercase key):
+  ```toml
+  [targets.local]
+  format = "vanilla"              # vanilla | eoserv | deep | client
+  target_game_version = "0.0.28"  # 0.3.x | 0.0.28
+  output = "build/local"          # relative to the project or absolute
+  id_policy = "stable"            # stable | compact
+  server_schema = "eo-verity"     # optional: eo-verity | eoserv | reoserv
+  engines = ["sqlite", "mysql"]   # optional migration engines (default both)
+  ```
+  `build <project> <target>` builds one target, `build <project> --all` builds
+  every target in name order through `eostudio-formats::build::run`.
+  Validation errors block a build unless `--allow-errors` is given. A compact
+  build (or `BuildOptions::renumber`) renumbers locked ids densely in key order
+  and writes `migrations/id-mapping.json` plus guarded, transactional SQL
+  scripts under the output's `migrations/` folder for each configured server
+  schema and engine. `eostudio-cli migrate-db <db> <mapping.json>` is the
+  SQLite Rust fallback for packed player fields; MySQL scripts rewrite packed
+  strings with SQL directly and have no separate fallback tool.
 - `[files."<source path>"]` records one exported binary pub file (including
   each split part such as `pub/dat002.eif`):
   - `checksums`: the carried header checksum/signature values in layout order

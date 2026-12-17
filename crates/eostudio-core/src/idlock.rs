@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::keys::Key;
@@ -71,6 +72,41 @@ pub fn git_config_snippet() -> String {
     format!(
         "[merge \"{MERGE_DRIVER_NAME}\"]\n\tname = {GIT_CONFIG_NAME_VALUE}\n\tdriver = {GIT_CONFIG_DRIVER_VALUE}\n"
     )
+}
+
+/// How an export assigns numeric ids to record keys (DESIGN.md §4.3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdPolicy {
+    /// Keep locked ids; new keys take fresh ids and deleted ids stay reserved.
+    #[default]
+    Stable,
+    /// Renumber every key densely in key order, removing gaps.
+    Compact,
+}
+
+impl IdPolicy {
+    /// Parse a target id-policy name (`stable` or `compact`).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "stable" => Some(Self::Stable),
+            "compact" => Some(Self::Compact),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Compact => "compact",
+        }
+    }
+}
+
+impl fmt::Display for IdPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// Errors from loading, validating or building the id lock.
@@ -303,6 +339,68 @@ impl IdLock {
         Assignment { ids, export }
     }
 
+    /// Assign ids for `table` under `policy` (DESIGN.md §4.3).
+    ///
+    /// `Stable` is [`Self::assign`]'s current behaviour. `Compact` renumbers
+    /// every present key densely (`1..=n`) in ascending key order and sets the
+    /// high water mark to `n`, so the lock records the dense mapping.
+    pub fn assign_with_policy(
+        &mut self,
+        table: &str,
+        keys_in_order: &[Key],
+        policy: IdPolicy,
+    ) -> Assignment {
+        match policy {
+            IdPolicy::Stable => self.assign(table, keys_in_order),
+            IdPolicy::Compact => self.assign_compact(table, keys_in_order),
+        }
+    }
+
+    fn assign_compact(&mut self, table: &str, keys_in_order: &[Key]) -> Assignment {
+        if keys_in_order.is_empty() && !self.tables.contains_key(table) {
+            return Assignment::default();
+        }
+        let existing_high_water = self
+            .tables
+            .remove(table)
+            .map(|existing| existing.high_water)
+            .unwrap_or(0);
+        let ordered: BTreeSet<Key> = keys_in_order.iter().cloned().collect();
+        if ordered.is_empty() {
+            if existing_high_water > 0 {
+                self.tables.insert(
+                    table.to_owned(),
+                    TableLock {
+                        by_key: BTreeMap::new(),
+                        by_id: BTreeMap::new(),
+                        high_water: 0,
+                    },
+                );
+            }
+            return Assignment::default();
+        }
+        let mut by_key = BTreeMap::new();
+        let mut by_id = BTreeMap::new();
+        let mut export = Vec::with_capacity(ordered.len());
+        for (index, key) in ordered.into_iter().enumerate() {
+            let id = (index as u32) + 1;
+            by_key.insert(key.clone(), id);
+            by_id.insert(id, key.clone());
+            export.push(Some(key));
+        }
+        let high_water = export.len() as u32;
+        let ids = by_key.clone();
+        self.tables.insert(
+            table.to_owned(),
+            TableLock {
+                by_key,
+                by_id,
+                high_water,
+            },
+        );
+        Assignment { ids, export }
+    }
+
     /// Moves the locked id from `old` to `new` in `table`, keeping the id and
     /// high water mark. Returns whether an entry was renamed (false when `old`
     /// had no id or `new` already has one).
@@ -487,6 +585,72 @@ impl FromStr for IdLock {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::from_toml(s)
+    }
+}
+
+/// A canonical old -> new numeric id map per table, produced when an export
+/// changes the ids of keys present in the previous lock (DESIGN.md §4.3).
+///
+/// Only changed mappings are stored; keys whose id did not change are omitted.
+/// The JSON form is also the input to `eostudio-cli migrate-db`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdMapping {
+    #[serde(default = "default_mapping_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub tables: BTreeMap<String, BTreeMap<u32, u32>>,
+}
+
+fn default_mapping_version() -> u32 {
+    1
+}
+
+impl Default for IdMapping {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            tables: BTreeMap::new(),
+        }
+    }
+}
+
+impl IdMapping {
+    /// Compare the previous lock with the new lock and collect every key whose
+    /// id changed, keyed by old id -> new id per table.
+    pub fn between(previous: &IdLock, current: &IdLock) -> Self {
+        let mut mapping = Self::default();
+        for (table, current_lock) in current.tables() {
+            let Some(previous_lock) = previous.table(table) else {
+                continue;
+            };
+            let mut changes = BTreeMap::new();
+            for (key, new_id) in current_lock.iter() {
+                if let Some(old_id) = previous_lock.id_of(key)
+                    && old_id != new_id
+                {
+                    changes.insert(old_id, new_id);
+                }
+            }
+            if !changes.is_empty() {
+                mapping.tables.insert(table.to_owned(), changes);
+            }
+        }
+        mapping
+    }
+
+    /// Whether no id changed.
+    pub fn is_empty(&self) -> bool {
+        self.tables.is_empty()
+    }
+
+    /// The changed id map for one table.
+    pub fn table(&self, name: &str) -> Option<&BTreeMap<u32, u32>> {
+        self.tables.get(name)
+    }
+
+    /// Number of changed ids across every table.
+    pub fn changed_count(&self) -> usize {
+        self.tables.values().map(BTreeMap::len).sum()
     }
 }
 
@@ -1194,5 +1358,50 @@ _high_water = 3
         assert_eq!(merged.to_toml(), expected);
         let reloaded = IdLock::from_toml(&merged.to_toml()).unwrap();
         assert_eq!(reloaded, merged);
+    }
+
+    #[test]
+    fn compact_renumbers_densely_in_key_order_and_updates_high_water() {
+        let mut lock = IdLock::new();
+        let c = key("c");
+        let a = key("a");
+        let b = key("b");
+        let stable = lock.assign_with_policy(
+            "items",
+            &[a.clone(), b.clone(), c.clone()],
+            IdPolicy::Stable,
+        );
+        assert_eq!(stable.id_of(&a), Some(1));
+        assert_eq!(stable.id_of(&b), Some(2));
+        assert_eq!(stable.id_of(&c), Some(3));
+        // Leave a gap in the stable lock: delete b but keep high water.
+        lock.remove("items", &b);
+        let previous = lock.clone();
+        let compact = lock.assign_with_policy("items", &[c.clone(), a.clone()], IdPolicy::Compact);
+        assert_eq!(compact.id_of(&a), Some(1));
+        assert_eq!(compact.id_of(&c), Some(2));
+        assert_eq!(compact.export(), &[Some(a.clone()), Some(c.clone())]);
+        assert_eq!(lock.table("items").unwrap().high_water(), 2);
+
+        let mapping = IdMapping::between(&previous, &lock);
+        let items = mapping.table("items").unwrap();
+        assert_eq!(items.get(&1), None, "a kept id 1");
+        assert_eq!(items.get(&2), None, "deleted b is not mapped");
+        assert_eq!(items.get(&3), Some(&2), "c moved 3 -> 2");
+        assert_eq!(mapping.changed_count(), 1);
+        assert!(mapping.tables.contains_key("items"));
+    }
+
+    #[test]
+    fn compact_without_existing_lock_starts_at_one() {
+        let mut lock = IdLock::new();
+        let b = key("b");
+        let a = key("a");
+        let assignment =
+            lock.assign_with_policy("spells", &[b.clone(), a.clone()], IdPolicy::Compact);
+        assert_eq!(assignment.id_of(&a), Some(1));
+        assert_eq!(assignment.id_of(&b), Some(2));
+        assert_eq!(assignment.export(), &[Some(a), Some(b)]);
+        assert_eq!(lock.table("spells").unwrap().high_water(), 2);
     }
 }
