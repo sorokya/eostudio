@@ -3643,3 +3643,1080 @@ fn m11_final_tour() {
         eprintln!("  skipped {item}: {reason}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// UX audit: fresh-eyes screenshot tour at 1024x768 and 1920x1080
+// ---------------------------------------------------------------------------
+
+const UX_AUDIT_DIR: &str = "/tmp/claude-1000/s/063824200243/scratchpad";
+
+struct UxAudit {
+    size: String,
+    step: usize,
+    shots: Vec<(String, String)>,
+    skipped: Vec<(String, String)>,
+    focus_log: String,
+    log_written: bool,
+}
+
+impl UxAudit {
+    fn new(size: &str) -> Self {
+        let prefix = format!("ux-audit-{size}-");
+        if let Ok(entries) = fs::read_dir(UX_AUDIT_DIR) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with(&prefix) && name.ends_with(".png") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+        Self {
+            size: size.to_owned(),
+            step: 0,
+            shots: Vec::new(),
+            skipped: Vec::new(),
+            focus_log: String::new(),
+            log_written: false,
+        }
+    }
+
+    fn shot(&mut self, h: &mut Harness<App>, step: &str, description: &str) -> String {
+        self.step += 1;
+        let name = format!("ux-audit-{}-{:02}-{step}.png", self.size, self.step);
+        save_app_screenshot(h, &name);
+        self.shots.push((name.clone(), description.to_owned()));
+        name
+    }
+
+    fn skip(&mut self, item: &str, reason: &str) {
+        self.skipped.push((item.to_owned(), reason.to_owned()));
+    }
+
+    fn log_focus(&mut self, label: &str, lines: &str) {
+        self.focus_log
+            .push_str(&format!("\n== {label} ==\n{lines}"));
+    }
+
+    fn write_log(&mut self) {
+        let mut text = format!("# UX audit tour — {}\n\n", self.size);
+        text.push_str("## Screenshots\n\n");
+        for (index, (name, description)) in self.shots.iter().enumerate() {
+            text.push_str(&format!("{}. `{name}` — {description}\n", index + 1));
+        }
+        if !self.skipped.is_empty() {
+            text.push_str("\n## Skipped\n\n");
+            for (item, reason) in &self.skipped {
+                text.push_str(&format!("- **{item}** — {reason}\n"));
+            }
+        }
+        text.push_str("\n## Keyboard focus trace\n");
+        text.push_str(&self.focus_log);
+        let _ = fs::create_dir_all(UX_AUDIT_DIR);
+        let _ = fs::write(
+            Path::new(UX_AUDIT_DIR).join(format!("ux-audit-focus-{}.log", self.size)),
+            text,
+        );
+        self.log_written = true;
+    }
+}
+
+impl Drop for UxAudit {
+    fn drop(&mut self) {
+        if !self.log_written && !self.shots.is_empty() {
+            self.write_log();
+        }
+    }
+}
+
+fn ux_focus_info(h: &mut Harness<App>) -> String {
+    let Some(id) = h.ui().focused() else {
+        return "(no focus)".to_owned();
+    };
+    macro_rules! probe {
+        ($ty:ty, $label:expr) => {{
+            for handle in h.widgets::<$ty>() {
+                if handle.id() == id {
+                    let (name, value) = h
+                        .accessible(handle)
+                        .map(|a| (a.name, a.value.unwrap_or_default()))
+                        .unwrap_or_default();
+                    let rect = h
+                        .widget_rect(handle)
+                        .map(|r| format!("({},{}) {}x{}", r.x, r.y, r.width, r.height))
+                        .unwrap_or_else(|| "hidden".to_owned());
+                    let mut extra = String::new();
+                    if !value.is_empty() {
+                        let value: String = value.chars().take(36).collect();
+                        extra = format!(" value={value:?}");
+                    }
+                    return format!("{} {name:?}{extra} @{rect}", $label);
+                }
+            }
+        }};
+    }
+    probe!(bevel::Edit<Msg>, "Edit");
+    probe!(bevel::Button<Msg>, "Button");
+    probe!(bevel::CheckBox<Msg>, "CheckBox");
+    probe!(bevel::RadioButton<Msg>, "RadioButton");
+    probe!(bevel::ComboBox<Msg>, "ComboBox");
+    probe!(bevel::SpinEdit<Msg>, "SpinEdit");
+    probe!(bevel::ListView<Msg>, "ListView");
+    probe!(bevel::ListBox<Msg>, "ListBox");
+    probe!(bevel::TreeView<Msg>, "TreeView");
+    probe!(bevel::Grid<Msg>, "Grid");
+    probe!(bevel::Memo<Msg>, "Memo");
+    probe!(bevel::TabControl<Msg>, "TabControl");
+    probe!(bevel::PageControl<Msg>, "PageControl");
+    probe!(bevel::LinkLabel<Msg>, "LinkLabel");
+    probe!(bevel::ScrollBox, "ScrollBox");
+    probe!(bevel::Canvas<Msg>, "Canvas");
+    probe!(bevel::PropertyGrid<Msg>, "PropertyGrid");
+    format!("unmapped widget {id:?}")
+}
+
+/// Presses Tab through the active form, recording the focused widget's accessible
+/// name, value and desktop rectangle so focus order can be compared with the visual
+/// order. Stops when focus cycles back to its starting point or reaches `max_tabs`.
+fn ux_audit_focus(
+    audit: &mut UxAudit,
+    h: &mut Harness<App>,
+    label: &str,
+    max_tabs: usize,
+    shot_after_first: Option<(&str, &str)>,
+) {
+    let start = h.ui().focused();
+    let mut lines = format!("start: {}\n", ux_focus_info(h));
+    let mut first = None;
+    let mut previous = start;
+    let mut no_focus = 0;
+    for tab in 1..=max_tabs {
+        h.press_key(InputKey::Tab, Modifiers::NONE);
+        let _ = h.render();
+        let id = h.ui().focused();
+        if tab == 1 {
+            first = id;
+            if let Some((step, description)) = shot_after_first {
+                audit.shot(h, step, description);
+            }
+        }
+        lines.push_str(&format!("tab {tab:02}: {}\n", ux_focus_info(h)));
+        let same_widget = previous == id;
+        previous = id;
+        if id.is_none() {
+            no_focus += 1;
+            if no_focus >= 3 {
+                break;
+            }
+        } else {
+            no_focus = 0;
+            if tab > 1 && (id == first || id == start) && !same_widget {
+                break;
+            }
+        }
+    }
+    audit.log_focus(label, &lines);
+}
+
+fn ux_pick_big_and_small_maps(project: &Project) -> (Option<Key>, Option<Key>) {
+    let Some(schema) = project.map_schema() else {
+        return (None, None);
+    };
+    let mut entries: Vec<(Key, i64, usize, usize)> = Vec::new();
+    for (key, map) in &project.map_documents {
+        let width = i64::from(map_width(map, schema));
+        let height = i64::from(map_height(map, schema));
+        if width <= 0 || height <= 0 {
+            continue;
+        }
+        let area = width * height;
+        let graphic_tiles: usize = map
+            .graphic_layers
+            .values()
+            .map(|layer| layer.rows.iter().map(|row| row.tiles.len()).sum::<usize>())
+            .sum();
+        let entities: usize = schema
+            .map
+            .as_ref()
+            .map(|map_schema| {
+                map_schema
+                    .entity_layers
+                    .iter()
+                    .map(|layer| entity_layer_records(map, &layer.key).len())
+                    .sum()
+            })
+            .unwrap_or(0);
+        entries.push((key.clone(), width, area as usize, graphic_tiles + entities));
+    }
+    let big = entries
+        .iter()
+        .filter(|entry| entry.3 > 0)
+        .max_by_key(|entry| entry.2)
+        .or_else(|| entries.iter().max_by_key(|entry| entry.2))
+        .map(|entry| entry.0.clone());
+    let small = entries
+        .iter()
+        .filter(|entry| entry.3 > 0 && entry.2 >= 400)
+        .min_by_key(|entry| entry.2)
+        .or_else(|| {
+            entries
+                .iter()
+                .filter(|entry| entry.3 > 0)
+                .min_by_key(|entry| entry.2)
+        })
+        .or_else(|| entries.iter().min_by_key(|entry| entry.2))
+        .map(|entry| entry.0.clone());
+    (big, small)
+}
+
+fn ux_tree_row_point(
+    h: &mut Harness<App>,
+    tree: Handle<bevel::TreeView<Msg>>,
+    key: &str,
+) -> Option<Point> {
+    let node = h.ui()[tree].find(key)?;
+    let rect = h.widget_rect(tree)?;
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (45..rect.width.saturating_sub(4)).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(node) {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+fn ux_open_log_dialog(h: &mut Harness<App>) {
+    let _ = h.render();
+    let _ = h.render();
+}
+
+fn ux_close_all(h: &mut Harness<App>) {
+    h.send(Msg::Document(DocumentMsg::CloseAll));
+    let _ = h.render();
+    let _ = h.render();
+}
+
+#[test]
+#[ignore = "UX audit fresh-eyes screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+fn ux_audit_tour() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_audit_tour: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_audit_tour: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-audit-tour");
+    let project_dir = temp.path.join("project");
+    let _initial = import_test_project_with_client(&server, &client_dir, &project_dir);
+    m11_git(&project_dir, &["init", "-q"]);
+    m11_git(&project_dir, &["add", "."]);
+    m11_git(&project_dir, &["commit", "-q", "-m", "base project"]);
+    m11_mutate_project_for_git(&project_dir);
+    let project =
+        Project::load(&NativeFs, &project_dir.to_string_lossy()).expect("load imported project");
+    let big_map_key = ux_pick_big_and_small_maps(&project).0;
+    let small_map_key = ux_pick_big_and_small_maps(&project).1;
+
+    for (size_label, width, height) in [
+        ("1024x768", 1024u32, 768u32),
+        ("1920x1080", 1920u32, 1080u32),
+    ] {
+        let mut audit = UxAudit::new(size_label);
+        let config = temp.path.join(format!("config-{size_label}"));
+        fs::create_dir_all(&config).expect("create test config directory");
+        let hooks = TestHooks::set(Some(config), None);
+        let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
+        let form = h.app().form;
+        h.ui().set_form_size(form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+
+        // 1. Start page.
+        audit.shot(
+            &mut h,
+            "start-page",
+            "Welcome start page with no project open (fresh settings, no recents).",
+        );
+        ux_audit_focus(&mut audit, &mut h, "start page", 12, None);
+
+        // 2. Open project dialog, then open the real imported project.
+        h.send(Msg::Menu(MenuMsg::OpenProject));
+        ux_open_log_dialog(&mut h);
+        if h.app().open_dialog {
+            audit.shot(
+                &mut h,
+                "open-project-dialog",
+                "File > Open Project modal dialog with folder edit, Browse, recent list and OK/Cancel.",
+            );
+            ux_audit_focus(&mut audit, &mut h, "Open Project dialog", 10, None);
+            if let Some(edit) = h.app().open_dialog_edit {
+                let path = project_dir.to_string_lossy().into_owned();
+                m11_set_edit(&mut h, edit, &path);
+                h.send(Msg::Project(crate::msg::ProjectMsg::OpenDialogPath(path)));
+                let _ = h.render();
+            }
+            let ok = m11_dialog_button(&mut h, "OK");
+            if let Some(ok) = ok {
+                h.click_widget(ok);
+            } else {
+                h.send(Msg::Project(crate::msg::ProjectMsg::OpenDialogResult(
+                    ModalResult::Ok,
+                )));
+            }
+            let _ = h.render();
+        } else {
+            audit.skip("Open Project dialog", "dialog did not open");
+        }
+        m11_wait_until(&mut h, "project load", |app| app.open.is_some());
+        let main_form = h.app().form;
+        h.ui().set_form_size(main_form, width as i32, height as i32);
+        let _ = h.render();
+        let _ = h.render();
+        audit.shot(
+            &mut h,
+            "project-loaded",
+            "Project loaded with no document open: project tree, calm Start placeholder, Problems/Output/Git bottom tabs.",
+        );
+        let project = h.app().open.as_ref().expect("project open").project.clone();
+
+        // 3. Expand the project tree.
+        m47_v1_tree_clear_filter(&mut h);
+        for section in [
+            "table:items",
+            "table:npcs",
+            "table:spells",
+            "table:classes",
+            "table:shops",
+            "table:inns",
+            "table:skill_masters",
+            "table:maps",
+            "table:quests",
+            "table:graphics",
+            "table:strings",
+            "table:help",
+        ] {
+            m47_v1_tree_expand(&mut h, section);
+        }
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        audit.shot(
+            &mut h,
+            "tree-expanded",
+            "Project tree with its record, map, quest, graphics, client string and help sections expanded.",
+        );
+
+        // 4. One of each record editor kind.
+        let item_key = m46_item_for_screenshot(&project);
+        let item_doc = m47_v1_open_record(&mut h, "items", &item_key);
+        if !m47_v1_select_tab(&mut h, &item_doc, "General") {
+            m47_v1_scroll_top(&mut h, &item_doc);
+        }
+        m47_v1_scroll_top(&mut h, &item_doc);
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        audit.shot(
+            &mut h,
+            "item-editor",
+            &format!(
+                "Item editor ({}).",
+                f7_record_name(&project, "items", &item_key)
+            ),
+        );
+        ux_audit_focus(
+            &mut audit,
+            &mut h,
+            "item editor",
+            28,
+            Some((
+                "item-editor-focus",
+                "Item editor after one Tab: focus rectangle visible on the first control.",
+            )),
+        );
+        ux_close_all(&mut h);
+
+        let npc_key = m47_v1_find_npc_by_type(&project, "Shop")
+            .or_else(|| m47_v1_find_npc_by_type(&project, "Quest"))
+            .or_else(|| m47_v1_find_npc_by_type(&project, "Aggressive"))
+            .or_else(|| m47_v1_sorted_keys(&project, "npcs").into_iter().next());
+        if let Some(npc_key) = npc_key {
+            let doc = m47_v1_open_record(&mut h, "npcs", &npc_key);
+            if !m47_v1_select_tab(&mut h, &doc, "General") {
+                m47_v1_scroll_top(&mut h, &doc);
+            }
+            m47_v1_scroll_top(&mut h, &doc);
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "npc-editor",
+                &format!(
+                    "NPC editor ({}).",
+                    f7_record_name(&project, "npcs", &npc_key)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "NPC editor", 32, None);
+            ux_close_all(&mut h);
+        } else {
+            audit.skip("NPC editor", "no NPCs in the test project");
+        }
+
+        let spell_key = m46_find_heal_spell(&project)
+            .or_else(|| m47_v1_find_by_enum(&project, "spells", "type", "Heal"))
+            .or_else(|| m47_v1_sorted_keys(&project, "spells").into_iter().next());
+        if let Some(spell_key) = spell_key {
+            let doc = m47_v1_open_record(&mut h, "spells", &spell_key);
+            if !m47_v1_select_tab(&mut h, &doc, "General") {
+                m47_v1_scroll_top(&mut h, &doc);
+            }
+            m47_v1_scroll_top(&mut h, &doc);
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "spell-editor",
+                &format!(
+                    "Spell editor ({}).",
+                    f7_record_name(&project, "spells", &spell_key)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "spell editor", 24, None);
+            ux_close_all(&mut h);
+        } else {
+            audit.skip("Spell editor", "no spells in the test project");
+        }
+
+        if let Some(class_key) = m47_v1_sorted_keys(&project, "classes").into_iter().next() {
+            let doc = m47_v1_open_record(&mut h, "classes", &class_key);
+            m47_v1_scroll_top(&mut h, &doc);
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "class-editor",
+                &format!(
+                    "Class editor ({}).",
+                    f7_record_name(&project, "classes", &class_key)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "class editor", 24, None);
+            ux_close_all(&mut h);
+        } else {
+            audit.skip("Class editor", "no classes in the test project");
+        }
+
+        if let Some((shop_key, craft_row)) =
+            u1_find_shop_with_trades_and_crafts(&project).or_else(|| {
+                m47_v1_sorted_keys(&project, "shops")
+                    .into_iter()
+                    .next()
+                    .map(|key| (key, 0))
+            })
+        {
+            let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
+            if !m47_v1_select_tab(&mut h, &doc, "General") {
+                m47_v1_scroll_top(&mut h, &doc);
+            }
+            m47_v1_scroll_top(&mut h, &doc);
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "shop-editor",
+                &format!(
+                    "Shop editor ({}); craft row {craft_row} exists.",
+                    f7_record_name(&project, "shops", &shop_key)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "shop editor", 24, None);
+            ux_close_all(&mut h);
+        } else {
+            audit.skip("Shop editor", "no shops in the test project");
+        }
+
+        if let Some(inn_key) = u1_find_inn_with_map(&project)
+            .or_else(|| m47_v1_sorted_keys(&project, "inns").into_iter().next())
+        {
+            let doc = m47_v1_open_record(&mut h, "inns", &inn_key);
+            m47_v1_scroll_top(&mut h, &doc);
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "inn-editor",
+                &format!(
+                    "Inn editor ({}).",
+                    f7_record_name(&project, "inns", &inn_key)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "inn editor", 24, None);
+            ux_close_all(&mut h);
+        } else {
+            audit.skip("Inn editor", "no inns in the test project");
+        }
+
+        let master_choice = u1_find_skill_master(&project).or_else(|| {
+            m47_v1_sorted_keys(&project, "skill_masters")
+                .into_iter()
+                .next()
+                .map(|key| (key, 0))
+        });
+        if let Some((key, row)) = master_choice {
+            let doc = m47_v1_open_record(&mut h, "skill_masters", &key);
+            if let Some(grid) = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.editor.as_ref())
+                .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+                .map(|grid| grid.grid)
+            {
+                h.ui()[grid].select(Some((row, 0)));
+            }
+            h.send(Msg::Editor(EditorMsg::GridSelected {
+                doc: doc.clone(),
+                path: FieldPath::new("skills"),
+                row,
+            }));
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "skill-master-editor",
+                &format!(
+                    "Skill master editor ({}), skill row {row} selected.",
+                    f7_record_name(&project, "skill_masters", &key)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "skill master editor", 24, None);
+            ux_close_all(&mut h);
+        } else {
+            audit.skip("Skill master editor", "no skill masters");
+        }
+
+        // Formulas.
+        h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
+        let _ = h.render();
+        let _ = h.render();
+        if let Some(row) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == DocKey::Formulas)
+            .and_then(|document| document.formula.as_ref())
+            .and_then(|formula| {
+                formula
+                    .items
+                    .iter()
+                    .position(|(field, _)| field.to_string() == "hit_rate")
+            })
+        {
+            h.send(Msg::Formula(FormulaMsg::Select {
+                doc: DocKey::Formulas,
+                row,
+            }));
+            let _ = h.render();
+        }
+        if h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == DocKey::Formulas)
+        {
+            audit.shot(
+                &mut h,
+                "formulas-editor",
+                "Formulas document with list, expression editor, sample variables and live result.",
+            );
+            ux_audit_focus(&mut audit, &mut h, "formulas editor", 20, None);
+        } else {
+            audit.skip("Formulas editor", "formulas document did not open");
+        }
+        ux_close_all(&mut h);
+
+        // Schema editor.
+        let schema_doc = DocKey::Schema("items".to_owned());
+        h.send(Msg::Document(DocumentMsg::Open(schema_doc.clone())));
+        let _ = h.render();
+        let _ = h.render();
+        if h.app()
+            .documents
+            .iter()
+            .any(|document| document.key == schema_doc && document.schema_doc.is_some())
+        {
+            if let Some(row) = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == schema_doc)
+                .and_then(|document| document.schema_doc.as_ref())
+                .and_then(|state| {
+                    state
+                        .field_rows
+                        .iter()
+                        .position(|row| row.path.0.last().is_some_and(|name| name == "spec2"))
+                        .or(Some(0))
+                })
+            {
+                h.send(Msg::Schema(SchemaMsg::SelectField {
+                    doc: schema_doc.clone(),
+                    row,
+                }));
+                let _ = h.render();
+            }
+            audit.shot(
+                &mut h,
+                "schema-editor",
+                "Schema editor for schema/items.toml on the Fields tab with field list and property editor.",
+            );
+            ux_audit_focus(&mut audit, &mut h, "schema editor", 28, None);
+        } else {
+            audit.skip("Schema editor", "items schema document did not open");
+        }
+        ux_close_all(&mut h);
+
+        // Graphics library.
+        let gfx_file = if project.graphics.files.contains_key("gfx021") {
+            Some("gfx021".to_owned())
+        } else {
+            project.graphics.files.keys().next().cloned()
+        };
+        if let Some(file) = gfx_file {
+            let doc = m47_v1_open_gfx(&mut h, &file);
+            let visible = h
+                .app()
+                .documents
+                .iter()
+                .find(|document| document.key == doc)
+                .and_then(|document| document.gfx.as_ref())
+                .map(|gfx| gfx.visible.len())
+                .unwrap_or(0);
+            if visible > 4 {
+                h.send(Msg::Gfx(GfxMsg::DocSelect {
+                    doc: doc.clone(),
+                    row: 4,
+                }));
+                w2_settle_thumbs(&mut h);
+                let _ = h.render();
+            }
+            audit.shot(
+                &mut h,
+                "graphics-library",
+                &format!(
+                    "Graphics library browser ({}) with grid, selected entry, preview and Used-by.",
+                    project.gfx_display_name(&file)
+                ),
+            );
+            ux_audit_focus(&mut audit, &mut h, "graphics library", 24, None);
+        } else {
+            audit.skip("Graphics library", "no graphics libraries");
+        }
+        ux_close_all(&mut h);
+
+        // Client strings.
+        let strings_key = project
+            .client_files
+            .keys()
+            .find(|relative| relative.starts_with("strings/") && relative.ends_with(".toml"))
+            .cloned();
+        if let Some(key) = strings_key {
+            let doc = DocKey::Text(key.clone());
+            h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+            let _ = h.render();
+            let _ = h.render();
+            if h.app().documents.iter().any(|document| document.key == doc) {
+                audit.shot(
+                    &mut h,
+                    "client-strings",
+                    &format!("Client Strings editor for {key}."),
+                );
+                ux_audit_focus(&mut audit, &mut h, "client strings editor", 20, None);
+            } else {
+                audit.skip("Client strings editor", "strings document did not open");
+            }
+        } else {
+            audit.skip("Client strings editor", "no strings/*.toml client files");
+        }
+        ux_close_all(&mut h);
+
+        // Help page.
+        let help_key = project
+            .client_files
+            .keys()
+            .find(|relative| relative.as_str() == "help/index.txt")
+            .or_else(|| {
+                project
+                    .client_files
+                    .keys()
+                    .find(|relative| relative.starts_with("help/") && relative.ends_with(".txt"))
+            })
+            .cloned();
+        if let Some(key) = help_key {
+            let doc = DocKey::Text(key.clone());
+            h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+            let _ = h.render();
+            let _ = h.render();
+            if h.app().documents.iter().any(|document| document.key == doc) {
+                audit.shot(
+                    &mut h,
+                    "help-page",
+                    &format!("Help page editor for {key} with source and preview."),
+                );
+                ux_audit_focus(&mut audit, &mut h, "help page editor", 20, None);
+            } else {
+                audit.skip("Help page editor", "help document did not open");
+            }
+        } else {
+            audit.skip("Help page editor", "no help/*.txt client files");
+        }
+        ux_close_all(&mut h);
+
+        // Quest source and state graph.
+        let quest_key = project
+            .quests
+            .iter()
+            .find(|(_, source)| {
+                let states = source.text.matches("\nstate ").count();
+                (4..=12).contains(&states)
+            })
+            .map(|(key, _)| key.clone())
+            .or_else(|| project.quests.keys().next().cloned());
+        if let Some(key) = quest_key {
+            let doc = DocKey::Quest(key.clone());
+            h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+            let _ = h.render();
+            let _ = h.render();
+            audit.shot(
+                &mut h,
+                "quest-source",
+                &format!("Quest editor source tab for quest {}.", key.as_str()),
+            );
+            ux_audit_focus(&mut audit, &mut h, "quest source editor", 16, None);
+            h.send(Msg::Quest(QuestMsg::TabSelected {
+                doc: doc.clone(),
+                index: 1,
+            }));
+            let mut ready = false;
+            for _ in 0..100 {
+                let _ = h.render();
+                ready = h
+                    .app()
+                    .documents
+                    .iter()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.quest.as_ref())
+                    .is_some_and(|quest| quest.graph_fitted && quest.graph_size.0 > 700);
+                if ready {
+                    break;
+                }
+                let _ = h.wait_for_message(Duration::from_millis(10));
+            }
+            let _ = h.render();
+            if ready {
+                audit.shot(
+                    &mut h,
+                    "quest-graph",
+                    &format!("Quest state graph tab for quest {}.", key.as_str()),
+                );
+            } else {
+                audit.skip("Quest state graph", "graph did not finish layout in time");
+            }
+        } else {
+            audit.skip("Quest editor", "no quests in the test project");
+        }
+        ux_close_all(&mut h);
+
+        // Map editor: big map and small map, each right-hand tab.
+        let schema = project.map_schema().expect("maps schema").clone();
+        let ground_layer = schema
+            .map
+            .as_ref()
+            .and_then(|map| map.graphic_layers.first())
+            .map(|layer| layer.key.clone())
+            .unwrap_or_else(|| "ground".to_owned());
+        for (label, map_key, select_entity) in [
+            ("big-map", big_map_key.clone(), true),
+            ("small-map", small_map_key.clone(), false),
+        ] {
+            let Some(map_key) = map_key else {
+                audit.skip(label, "no map was found");
+                continue;
+            };
+            let doc = m47_v1_open_map(&mut h, &map_key);
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            m11_send_map_edit(
+                &mut h,
+                &doc,
+                MapEditMsg::SetActiveLayer(LayerId::Graphic(ground_layer.clone())),
+            );
+            w2_settle_thumbs(&mut h);
+            let _ = h.render();
+            let (palette_panel, entity_panel, props_panel) = (
+                h.app().palette_dock.as_ref().map(|dock| dock.panel),
+                h.app().entity_list_dock.as_ref().map(|dock| dock.panel),
+                h.app().properties_dock.as_ref().map(|dock| dock.panel),
+            );
+            if let Some(panel) = palette_panel {
+                h.ui().activate_panel(panel);
+                let _ = h.render();
+                audit.shot(
+                    &mut h,
+                    &format!("{label}-palette"),
+                    &format!(
+                        "Map editor for {} with the right-hand Palette / Properties tab active.",
+                        map_key.as_str()
+                    ),
+                );
+            } else {
+                audit.skip(&format!("{label} palette"), "palette dock missing");
+            }
+            if let Some(panel) = entity_panel {
+                h.ui().activate_panel(panel);
+                let _ = h.render();
+                w2_settle_thumbs(&mut h);
+                let _ = h.render();
+                audit.shot(
+                    &mut h,
+                    &format!("{label}-entities"),
+                    &format!(
+                        "Map editor for {} with the right-hand Entity List tab active.",
+                        map_key.as_str()
+                    ),
+                );
+                if select_entity {
+                    let row_key = h.app().entity_list_dock.as_ref().and_then(|dock| {
+                        dock.rows
+                            .iter()
+                            .find(|row| row.coord.is_some() && row.members.is_empty())
+                            .map(|row| row.key.clone())
+                    });
+                    let tree = h.app().entity_list_dock.as_ref().map(|dock| dock.tree);
+                    if let (Some(row_key), Some(tree)) = (row_key, tree) {
+                        if let Some(point) = ux_tree_row_point(&mut h, tree, &row_key) {
+                            h.click(point);
+                            let _ = h.render();
+                            let _ = h.render();
+                            audit.shot(
+                                &mut h,
+                                &format!("{label}-entity-selected"),
+                                &format!("Map editor for {} after selecting an entity in the Entity List: map centred and tile highlighted.", map_key.as_str()),
+                            );
+                        } else {
+                            audit.skip(
+                                &format!("{label} entity selection"),
+                                "entity row was not visible in the Entity List",
+                            );
+                        }
+                    }
+                }
+            } else {
+                audit.skip(&format!("{label} entity list"), "entity list dock missing");
+            }
+            if let Some(panel) = props_panel {
+                h.ui().activate_panel(panel);
+                let _ = h.render();
+                audit.shot(
+                    &mut h,
+                    &format!("{label}-properties"),
+                    &format!(
+                        "Map editor for {} with the right-hand Map Properties tab active.",
+                        map_key.as_str()
+                    ),
+                );
+            } else {
+                audit.skip(
+                    &format!("{label} properties"),
+                    "map properties dock missing",
+                );
+            }
+            if select_entity {
+                ux_audit_focus(&mut audit, &mut h, "map editor", 24, None);
+            }
+            ux_close_all(&mut h);
+        }
+
+        // Find panel.
+        h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+        let _ = h.render();
+        h.run_timers();
+        let query = h.app().find.widgets.query;
+        h.focus_widget(query);
+        h.type_text("wraith");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while h.app().find.is_searching() || !h.app().find.finished {
+            assert!(Instant::now() < deadline, "find search timed out");
+            h.run_timers();
+        }
+        while h.app().find.pending_count() > 0 {
+            assert!(Instant::now() < deadline, "find thumbnails did not arrive");
+            let _ = h.wait_for_message(Duration::from_millis(100));
+        }
+        let _ = h.render();
+        audit.shot(
+            &mut h,
+            "find-results",
+            "Find results panel after searching for 'wraith'.",
+        );
+
+        // Problems panel.
+        let problems_panel = h.app().problems_panel;
+        h.ui().activate_panel(problems_panel);
+        let _ = h.render();
+        h.run_timers_after(Duration::from_millis(200));
+        let _ = h.render();
+        if h.app().problem_state.view.is_empty() {
+            h.send(Msg::Menu(MenuMsg::Validate));
+            h.run_timers_after(Duration::from_millis(300));
+            let _ = h.render();
+        }
+        let list = h.app().problem_state.list;
+        if !h.ui()[list].is_empty() {
+            h.ui()[list].select(Some(0));
+        }
+        let _ = h.render();
+        let problem_rows = h.app().problem_state.view.len();
+        audit.shot(
+            &mut h,
+            "problems",
+            &format!("Problems panel populated with {problem_rows} rows for the project."),
+        );
+
+        // Git panel.
+        let git_panel = h.app().git_panel;
+        h.ui().activate_panel(git_panel);
+        h.send(Msg::Git(crate::msg::GitMsg::Refresh));
+        let _ = h.render();
+        m11_wait_until(&mut h, "git status refresh", |app| {
+            app.git.status_task.is_none() && !app.git.rows.is_empty()
+        });
+        let _ = h.render();
+        let _ = h.render();
+        let git_rows = h.app().git.rows.len();
+        audit.shot(
+            &mut h,
+            "git-panel",
+            &format!("Git panel with {git_rows} changed rows and commit controls."),
+        );
+
+        // Build dialog.
+        let version_index = if project.manifest.target_game_version == "0.0.28" {
+            1
+        } else {
+            0
+        };
+        if m11_add_build_target(
+            &mut h,
+            "eoserv_release",
+            1,
+            version_index,
+            "build/eoserv",
+            0,
+            2,
+        ) {
+            h.send(Msg::Menu(MenuMsg::BuildProject));
+            ux_open_log_dialog(&mut h);
+            if h.app().build_dialog.is_some() {
+                audit.shot(
+                    &mut h,
+                    "build-dialog",
+                    "Build Project dialog listing one EOSERV / etheos target with summary and Build/Build All/Cancel.",
+                );
+                ux_audit_focus(
+                    &mut audit,
+                    &mut h,
+                    "Build dialog",
+                    12,
+                    Some((
+                        "build-dialog-focus",
+                        "Build dialog after one Tab: focused control is visibly marked.",
+                    )),
+                );
+                h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
+                let _ = h.render();
+            } else {
+                audit.skip("Build dialog", "Build Project dialog did not open");
+            }
+        } else {
+            audit.skip(
+                "Build dialog",
+                "could not add a build target through Manage Targets",
+            );
+        }
+
+        // Options dialog.
+        h.send(Msg::Menu(MenuMsg::Options));
+        ux_open_log_dialog(&mut h);
+        if h.app().settings_dialog.is_some() {
+            audit.shot(
+                &mut h,
+                "options",
+                "Tools > Options dialog with default folders, recent projects and Reset layout.",
+            );
+            ux_audit_focus(
+                &mut audit,
+                &mut h,
+                "Options dialog",
+                14,
+                Some((
+                    "options-focus",
+                    "Options dialog after one Tab: focused control is visibly marked.",
+                )),
+            );
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+            if h.app().settings_dialog.is_some() {
+                audit.skip("Options close", "Esc did not close Options");
+            }
+        } else {
+            audit.skip("Options dialog", "Tools > Options did not open the dialog");
+        }
+
+        // About box.
+        h.send(Msg::Help(HelpMsg::About));
+        ux_open_log_dialog(&mut h);
+        if h.find::<Button<Msg>>("OK").is_some() {
+            audit.shot(
+                &mut h,
+                "about",
+                "Help > About EO Studio modal box with app icon, version/licence lines and OK.",
+            );
+            ux_audit_focus(&mut audit, &mut h, "About dialog", 8, None);
+            h.press_key(InputKey::Escape, Modifiers::NONE);
+            let _ = h.render();
+        } else {
+            audit.skip("About box", "About box did not open");
+        }
+
+        // Close all documents.
+        ux_close_all(&mut h);
+        audit.shot(
+            &mut h,
+            "closed-all",
+            "After Close All: the calm Start placeholder is shown with the project tree still open.",
+        );
+
+        audit.write_log();
+        eprintln!(
+            "ux_audit_tour {size_label}: {} screenshots, {} skipped -> ux-audit-focus-{size_label}.log",
+            audit.shots.len(),
+            audit.skipped.len()
+        );
+        for (item, reason) in &audit.skipped {
+            eprintln!("  skipped {item}: {reason}");
+        }
+        drop(h);
+        drop(hooks);
+    }
+}
