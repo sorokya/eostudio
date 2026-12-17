@@ -343,6 +343,7 @@ struct NestedCell {
     label: Handle<Label>,
     explanation: Option<Handle<Label>>,
     grid: Handle<Grid<Msg>>,
+    columns: Vec<GridColumnSpec>,
     buttons: Vec<Handle<Button<Msg>>>,
     summary: Option<Handle<Label>>,
 }
@@ -354,6 +355,7 @@ pub(crate) struct ListCell {
     field: Field,
     explanation: Option<Handle<Label>>,
     grid: Handle<Grid<Msg>>,
+    columns: Vec<GridColumnSpec>,
     buttons: Vec<Handle<Button<Msg>>>,
     summary: Option<Handle<Label>>,
     nested: Vec<NestedCell>,
@@ -498,6 +500,8 @@ pub(crate) struct TabLayout {
     pub(crate) scroll: Handle<ScrollBox>,
     pub(crate) container: Handle<Panel>,
     pub(crate) sections: Vec<SectionLayout>,
+    /// Last laid-out content height of this tab's container.
+    pub(crate) content_height: Cell<i32>,
     /// Fixed-height page content (links are laid out once).
     pub(crate) fixed_height: Option<i32>,
     /// False when every field in the tab does not apply to the current record.
@@ -1296,11 +1300,7 @@ fn field_help_with_encoding(help: &str, field: &Field, bounds: Option<(i64, i64)
     let limit = match &field.ty {
         FieldType::Int { min, max } => {
             let (min, max) = bounds.unwrap_or((*min, *max));
-            Some(format!(
-                "Range {}\u{2013}{}",
-                format_range_bound(min),
-                format_range_bound(max)
-            ))
+            Some(format!("Range {}", format_range(min, max)))
         }
         FieldType::String { max_length } => Some(format!("Max length {max_length}")),
         _ => None,
@@ -1334,15 +1334,21 @@ pub(crate) fn format_range_bound(value: i64) -> String {
     }
 }
 
+/// Formats a closed range `min–max` with grouped thousands (`0–64,008`).
+/// Shared by record editors, schema fields and map entity forms.
+pub(crate) fn format_range(min: i64, max: i64) -> String {
+    format!(
+        "{}\u{2013}{}",
+        format_range_bound(min),
+        format_range_bound(max)
+    )
+}
+
 pub(crate) fn field_range_label(field: &Field, bounds: Option<(i64, i64)>) -> Option<String> {
     match &field.ty {
         FieldType::Int { min, max } => {
             let (min, max) = bounds.unwrap_or((*min, *max));
-            Some(format!(
-                "{}\u{2013}{}",
-                format_range_bound(min),
-                format_range_bound(max)
-            ))
+            Some(format_range(min, max))
         }
         FieldType::String { max_length } => Some(format!("max {max_length}")),
         _ => None,
@@ -1759,7 +1765,7 @@ pub(crate) fn create_page(
         let root = editor.root;
         let scroll = ui.add(
             root,
-            ScrollBox::new().align(Align::Client).bounds(0, 0, 640, 200),
+            ScrollBox::new().align(Align::None).bounds(0, 0, 640, 200),
         );
         (None, scroll)
     };
@@ -1778,6 +1784,7 @@ pub(crate) fn create_page(
         scroll,
         container,
         sections: Vec::new(),
+        content_height: Cell::new(48),
         fixed_height: None,
         enabled: Cell::new(true),
         disabled_reason: RefCell::new(String::new()),
@@ -2860,7 +2867,7 @@ fn build_list_cell(
             path: list_path.clone(),
             schema_table: schema_table.to_owned(),
             item_fields: item_fields.clone(),
-            columns,
+            columns: columns.clone(),
             cell_icons: RefCell::new(Vec::new()),
             parent: None,
             tab_index,
@@ -2946,7 +2953,7 @@ fn build_list_cell(
                     path,
                     schema_table: schema_table.to_owned(),
                     item_fields,
-                    columns,
+                    columns: columns.clone(),
                     cell_icons: RefCell::new(Vec::new()),
                     parent: Some(NestedListBinding {
                         outer_path: list_path.clone(),
@@ -2970,6 +2977,7 @@ fn build_list_cell(
                 label,
                 explanation,
                 grid,
+                columns: columns.clone(),
                 buttons,
                 summary,
             });
@@ -2981,6 +2989,7 @@ fn build_list_cell(
         field: field.clone(),
         explanation,
         grid,
+        columns: columns.clone(),
         buttons,
         summary,
         nested: nested_cells,
@@ -3504,7 +3513,7 @@ pub fn build_record_editor(
         root,
         Panel::new()
             .bevel_outer(Bevel::None)
-            .align(Align::Bottom)
+            .align(Align::None)
             .bounds(0, 0, FALLBACK_WIDTH, HELP_STRIP_HEIGHT),
     );
     let window_color = ui.scheme().window;
@@ -3577,7 +3586,7 @@ pub fn build_record_editor(
                 PageControl::new()
                     .ctrl_tab_pages(false)
                     .accessible_name("Record tabs")
-                    .align(Align::Client)
+                    .align(Align::None)
                     .on_change({
                         let doc = doc_key.clone();
                         move |index| {
@@ -4469,7 +4478,6 @@ pub fn layout_editor_in(
         HELP_COLLAPSED_HEIGHT
     };
     editor.help_height.set(help_height);
-    ui[editor.help_pane].set_bounds(0, 0, width, help_height);
     let content_width = (width - TAB_CONTENT_WIDTH_DELTA).max(120);
     // Let each section fit as many compact label/control pairs per row as its
     // own width allows; the per-section loop falls back to fewer columns.
@@ -4496,13 +4504,48 @@ pub fn layout_editor_in(
     if let Some(tab) = editor.tab_layouts.get(editor.active_tab) {
         editor.scroll = tab.scroll;
     }
+    // Keep the help strip next to the form: short forms leave the strip right
+    // below the content instead of stranding it at the bottom of a large
+    // window; tall forms keep the full available page height and scroll.
+    let root_height = ui
+        .widget_rect(editor.root)
+        .filter(|rect| rect.height > 80)
+        .map(|rect| rect.height)
+        .unwrap_or(header_height + help_height + max_tab_height + tab_strip + 4);
+    let available_height = (root_height - header_height - help_height).max(60);
+    let active_content = editor
+        .tab_layouts
+        .get(editor.active_tab)
+        .map(|tab| tab.content_height.get())
+        .unwrap_or(0);
+    let (page_height, help_y) = if editor.pages.is_some() {
+        let needed = tab_strip + active_content + 4;
+        let page_height = needed.min(available_height).max(60);
+        let help_y = (header_height + page_height).min(root_height - help_height);
+        if let Some(pages) = editor.pages {
+            ui[pages].set_bounds(0, header_height, width, page_height);
+        }
+        (page_height, help_y)
+    } else {
+        let scroll = editor.scroll;
+        // A little room for the scroll box frame so short forms do not show a
+        // stray one-notch scroll range.
+        let needed = active_content + 12;
+        let scroll_height = needed.min(available_height).max(60);
+        let help_y = (header_height + scroll_height).min(root_height - help_height);
+        ui[scroll].set_bounds(0, header_height, width, scroll_height);
+        (scroll_height, help_y)
+    };
+    let _ = page_height;
+    ui[editor.help_pane].set_bounds(0, help_y.max(header_height), width, help_height);
     update_help(ui, editor);
 }
 
-fn fit_master_detail_columns(
+fn fit_record_grid_columns(
     ui: &mut Ui<Msg>,
     grid: Handle<Grid<Msg>>,
     grid_width: i32,
+    grid_height: i32,
     columns: &[GridColumnSpec],
 ) {
     let count = ui[grid].columns().len();
@@ -4559,8 +4602,16 @@ fn fit_master_detail_columns(
             widths[col] = widths[col].max(ui.text_size("INT 8, WIS 10", false).width + 8);
         }
     }
-    let border = ui.theme_metrics().field_border.max(0) * 2;
-    let usable = (grid_width - border).max(160);
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let inner_h = (grid_height - border).max(0);
+    let vbar = rows as i32 * 24 > (inner_h - 24).max(0);
+    let bar = if vbar {
+        metrics.scrollbar_size.max(0)
+    } else {
+        0
+    };
+    let usable = (grid_width - border - bar).max(160);
     let fixed: i32 = widths[1..].iter().sum();
     if fixed + widths[0] <= usable {
         widths[0] = usable - fixed;
@@ -4608,6 +4659,9 @@ fn layout_master_detail(
     let body_height = (max_tab_height - body_top - 8).max(100);
     let container_height = (body_top + body_height + 4 + TAB_BOTTOM).max(60);
     ui[container].set_bounds(0, 0, content_width, container_height);
+    if let Some(tab) = editor.tab_layouts.get(page_index) {
+        tab.content_height.set(container_height);
+    }
     ui[list_group].set_bounds(TAB_MARGIN, body_top, left_width, body_height);
     ui[detail_group].set_bounds(
         TAB_MARGIN + left_width + column_gap,
@@ -4620,7 +4674,7 @@ fn layout_master_detail(
     let grid_height = (buttons_y - 22 - 6).max(80);
     let grid_width = (left_width - 2 * 8).max(80);
     ui[list_grid].set_bounds(8, 22, grid_width, grid_height);
-    fit_master_detail_columns(ui, list_grid, grid_width, &columns);
+    fit_record_grid_columns(ui, list_grid, grid_width, grid_height, &columns);
     for (index, button) in list_buttons.iter().enumerate() {
         ui[*button].set_bounds(
             8 + index as i32 * (MD_LIST_BUTTON_WIDTH + MD_LIST_BUTTON_GAP),
@@ -4857,6 +4911,9 @@ fn layout_tab(
         if let Some(curve) = editor.stat_curve.as_ref() {
             let height = max_tab_height.max(120);
             ui[tab.container].set_bounds(0, 0, content_width, height);
+            if let Some(layout) = editor.tab_layouts.get(index) {
+                layout.content_height.set(height);
+            }
             stat_curve::layout_curve_tab(ui, curve, 0, 0, content_width, height);
         }
         return;
@@ -4906,6 +4963,9 @@ fn layout_tab(
             y += section_height + SECTION_BOTTOM + 8;
         }
         ui[tab.container].set_bounds(0, 0, content_width, height);
+        if let Some(layout) = editor.tab_layouts.get(index) {
+            layout.content_height.set(height);
+        }
         return;
     }
 
@@ -4977,6 +5037,9 @@ fn layout_tab(
     let footer_y = sections_bottom + if single_list_fill { 0 } else { 4 };
     let height = (footer_y + footer_height + if single_list_fill { 0 } else { TAB_BOTTOM }).max(60);
     ui[tab.container].set_bounds(0, 0, content_width, height);
+    if let Some(layout) = editor.tab_layouts.get(index) {
+        layout.content_height.set(height);
+    }
 }
 
 fn place_collapsed_label(
@@ -5452,6 +5515,7 @@ fn layout_list_cell_filtered(
     };
     let grid_y = cursor;
     ui[cell.grid].set_bounds(x, grid_y, grid_width, grid_height);
+    fit_record_grid_columns(ui, cell.grid, grid_width, grid_height, &cell.columns);
     if has_buttons && !horizontal_buttons {
         layout_buttons(ui, &cell.buttons, x + grid_width + BUTTON_GAP, grid_y);
     }
@@ -5500,6 +5564,13 @@ fn layout_list_cell_filtered(
                 .min(max_available);
             let nested_y = nested_cursor;
             ui[nested.grid].set_bounds(nested_x, nested_y, nested_width, nested_height);
+            fit_record_grid_columns(
+                ui,
+                nested.grid,
+                nested_width,
+                nested_height,
+                &nested.columns,
+            );
             if nested_buttons {
                 layout_buttons(
                     ui,
@@ -5549,6 +5620,13 @@ fn layout_list_cell_filtered(
         let nested_height = (((rows as i32) + 1) * 24 + 4).clamp(56, NESTED_GRID_HEIGHT);
         let nested_y = cursor;
         ui[nested.grid].set_bounds(x, nested_y, nested_width, nested_height);
+        fit_record_grid_columns(
+            ui,
+            nested.grid,
+            nested_width,
+            nested_height,
+            &nested.columns,
+        );
         if nested_buttons {
             layout_buttons(ui, &nested.buttons, x + nested_width + BUTTON_GAP, nested_y);
         }
@@ -5833,6 +5911,7 @@ pub fn select_tab(ui: &mut Ui<Msg>, editor: &mut RecordEditor, project: &Project
         ui.focus(pages);
     }
     refresh_help(ui, editor, project);
+    layout_editor(ui, editor, editor.width.get());
 }
 
 /// Selects a tab by its caption, if it exists currently.
@@ -6904,7 +6983,7 @@ pub(crate) fn refresh_master_detail_ui(ui: &mut Ui<Msg>, editor: &RecordEditor) 
         if let Some(rect) = ui.widget_rect(detail.list_grid)
             && let Some(grid) = editor.grids.get(&detail.list_path)
         {
-            fit_master_detail_columns(ui, detail.list_grid, rect.width, &grid.columns);
+            fit_record_grid_columns(ui, detail.list_grid, rect.width, rect.height, &grid.columns);
         }
     }
 }

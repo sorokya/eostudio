@@ -1081,6 +1081,11 @@ pub enum ViewMsg {
     /// Main toolbar map history buttons.
     MapBack,
     MapForward,
+    /// The Welcome start page resized; recentre its content block.
+    WelcomeResize {
+        width: i32,
+        height: i32,
+    },
 }
 
 /// Help menu message boxes.
