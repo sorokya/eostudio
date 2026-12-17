@@ -677,6 +677,7 @@ dependencies = [
  "eostudio-core",
  "eostudio-egf",
  "eostudio-formats",
+ "eostudio-git",
  "eostudio-quest",
  "eostudio-render",
  "eostudio-testdata",

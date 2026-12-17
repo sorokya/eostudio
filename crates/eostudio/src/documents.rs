@@ -32,6 +32,18 @@ pub enum DocKey {
     Formulas,
     Simulator,
     Schema(String),
+    /// A semantic diff document for one project file between two snapshots.
+    GitDiff {
+        path: String,
+        /// The old side revision; `None` means the working tree.
+        from: Option<String>,
+        /// The new side revision; `None` means the working tree.
+        to: Option<String>,
+    },
+    /// Repository or per-file commit history.
+    GitHistory {
+        path: Option<String>,
+    },
 }
 
 impl DocKey {
@@ -46,6 +58,15 @@ impl DocKey {
             Self::Formulas => "formulas".to_owned(),
             Self::Simulator => "simulator".to_owned(),
             Self::Schema(table) => format!("schema:{table}"),
+            Self::GitDiff { path, from, to } => format!(
+                "gitdiff:{}:{}:{}",
+                from.as_deref().unwrap_or("work"),
+                to.as_deref().unwrap_or("work"),
+                path
+            ),
+            Self::GitHistory { path } => {
+                format!("githistory:{}", path.as_deref().unwrap_or("all"))
+            }
         }
     }
 }
@@ -84,6 +105,8 @@ pub struct Document {
     pub schema_doc: Option<SchemaDoc>,
     /// The state of a quest editor document (M8 C).
     pub quest: Option<crate::quest_doc::QuestDoc>,
+    /// The state of a semantic diff or history document (M10 B).
+    pub git: Option<crate::git_diff_doc::GitDoc>,
 }
 
 impl Document {
@@ -114,6 +137,7 @@ impl Document {
             help: None,
             schema_doc: None,
             quest: None,
+            git: None,
         }
     }
 }
@@ -139,6 +163,15 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
         DocKey::Schema(table) => format!("Schema: {table}"),
+        DocKey::GitDiff { path, .. } => format!(
+            "Diff: {}",
+            crate::git_diff_doc::path_display_name(project, path)
+        ),
+        DocKey::GitHistory { path: Some(path) } => format!(
+            "History: {}",
+            crate::git_diff_doc::path_display_name(project, path)
+        ),
+        DocKey::GitHistory { path: None } => "History".to_owned(),
     }
 }
 
@@ -209,5 +242,10 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
             "Combat Simulator\n\nPick an attacker and defender to simulate combat.".to_owned()
         }
         DocKey::Schema(table) => format!("schema/{table}.toml\n\nSchema editor."),
+        DocKey::GitDiff { path, .. } => format!("{path}\n\nSemantic diff."),
+        DocKey::GitHistory { path } => match path {
+            Some(path) => format!("{path}\n\nHistory."),
+            None => "Repository history.".to_owned(),
+        },
     }
 }

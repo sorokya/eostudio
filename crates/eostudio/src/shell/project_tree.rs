@@ -1457,6 +1457,16 @@ impl App {
             .and_then(|rest| rest.split_once(':'))
             .is_some_and(|(table, _)| table == "npcs" || table == "items");
         let mut menu = Menu::new().item(action_item("&Open", TreeAction::Open, true));
+        if is_record
+            || matches!(
+                NodeTarget::parse(&node_key),
+                Some(
+                    NodeTarget::Map { .. } | NodeTarget::Quest { .. } | NodeTarget::HelpPage { .. }
+                )
+            )
+        {
+            menu = menu.item(action_item("Git &History", TreeAction::History, true));
+        }
         if sim_record {
             menu = menu.item(action_item(
                 "&Simulate combat\u{2026}",
@@ -1545,6 +1555,9 @@ impl App {
                     ui.set_clipboard_text(text.to_owned());
                     status::set_message(ui, self.status, format!("Copied key: {text}"));
                 }
+            }
+            TreeAction::History => {
+                crate::shell::git_panel::open_history_for_node(self, ui, node_key);
             }
             TreeAction::New => self.tree_new(ui, node_key),
             TreeAction::Duplicate => self.tree_duplicate(ui, node_key),

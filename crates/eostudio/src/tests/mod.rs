@@ -5,6 +5,7 @@ mod find;
 mod formulas_sim;
 mod gfx;
 mod gfx_edit;
+mod git;
 mod harness;
 mod items;
 mod map_edit;

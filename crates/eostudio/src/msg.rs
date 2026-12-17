@@ -47,6 +47,137 @@ pub enum Msg {
     Strings(StringsMsg),
     HelpDoc(HelpDocMsg),
     Quest(QuestMsg),
+    Git(GitMsg),
+}
+
+/// Events from the Git panel, Git menu and semantic diff/history documents (M10 B).
+#[derive(Debug, Clone)]
+#[allow(dead_code)] // variants exercised by tests and menu/panel wiring
+pub enum GitMsg {
+    /// Recompute status and branches on a background task.
+    Refresh,
+    /// The background status refresh finished.
+    StatusReady {
+        token: u64,
+        result: Result<crate::shell::git_panel::GitSnapshot, String>,
+    },
+    Stage {
+        path: String,
+    },
+    StageAll,
+    Unstage {
+        path: String,
+    },
+    UnstageAll,
+    CommitMessage(String),
+    Commit,
+    /// The branch combo picked a row.
+    BranchPicked(Option<usize>),
+    SwitchBranch {
+        name: String,
+    },
+    CreateBranch {
+        name: String,
+    },
+    /// Open a working-tree semantic diff for `path`.
+    OpenDiff {
+        path: String,
+    },
+    /// A row in the changes list was activated (double click / Enter).
+    ActivateRow(usize),
+    /// A changes row was right-clicked at a list-relative point.
+    ContextMenu {
+        row: usize,
+        point: Point,
+    },
+    /// A changes row context menu item was clicked.
+    RowAction {
+        row: usize,
+        action: GitRowAction,
+    },
+    /// Open repository history (`None`) or one record path's history.
+    OpenHistory {
+        path: Option<String>,
+    },
+    /// A history row was activated (double click / Enter).
+    HistoryActivate {
+        doc: DocKey,
+        row: usize,
+    },
+    /// The record diff table was scrolled or resized.
+    DiffScroll {
+        doc: DocKey,
+        delta: i32,
+    },
+    DiffResize {
+        doc: DocKey,
+        size: Size,
+    },
+    /// The map diff document switched between Before and After.
+    DiffMapSide {
+        doc: DocKey,
+        before: bool,
+    },
+    DiffMapMouse {
+        doc: DocKey,
+        event: MouseEvent,
+    },
+    DiffMapKey {
+        doc: DocKey,
+        event: KeyEvent,
+    },
+    DiffMapResize {
+        doc: DocKey,
+        size: Size,
+    },
+    DiffMapZoom {
+        doc: DocKey,
+        zoom: u16,
+    },
+    /// Run one network operation through system git.
+    Pull,
+    Push,
+    Fetch,
+    /// A background pull/push/fetch finished.
+    NetworkDone {
+        token: u64,
+        operation: GitOperation,
+        result: Result<eostudio_git::GitOutput, String>,
+    },
+    /// Show the New branch or Switch branch modal dialog.
+    ShowBranchDialog(GitBranchDialogKind),
+    BranchDialogText(String),
+    BranchDialogSelect(Option<usize>),
+    BranchDialogResult {
+        kind: GitBranchDialogKind,
+        result: ModalResult,
+    },
+    /// Run `git init` in the project folder through system git.
+    InitRepository,
+}
+
+/// The network Git operations that run through system git.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitOperation {
+    Pull,
+    Push,
+    Fetch,
+}
+
+/// Commands in a Git changes-row context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitRowAction {
+    Diff,
+    Stage,
+    Unstage,
+    History,
+}
+
+/// Which branch modal dialog is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitBranchDialogKind {
+    Switch,
+    New,
 }
 
 /// Detail-form text edits in the schema editor's Fields tab.
@@ -755,6 +886,14 @@ pub enum MenuMsg {
     GoTo,
     Validate,
     CombatSimulator,
+    GitCommit,
+    GitPull,
+    GitPush,
+    GitFetch,
+    GitSwitchBranch,
+    GitNewBranch,
+    GitHistory,
+    GitInitialize,
     Unavailable(&'static str),
 }
 
@@ -1204,5 +1343,6 @@ pub enum TreeAction {
     RenameKey,
     RenameGfx,
     TranslateQuest,
+    History,
     CopyKey,
 }
