@@ -123,6 +123,13 @@ fn m5_a_delete_dialog_lists_references_links_and_undoes() {
             .collect()
     };
     assert_eq!(captions, expected);
+    let delete_form = h.app().delete_dialog.as_ref().unwrap().form;
+    assert!(
+        h.ui()
+            .form_caption(delete_form)
+            .is_some_and(|caption| caption.starts_with("Delete ")),
+        "delete dialog caption"
+    );
     save_app_screenshot(&mut h, "m5-a-delete-dialog.png");
 
     // Clicking a name link closes the dialog and opens the referencing record.
@@ -317,30 +324,32 @@ fn m5_a_rename_dialog_validates_rewrites_and_undoes_as_one_step() {
     assert!(!h.ui()[ok].is_enabled(), "invalid characters disable OK");
     let caption = h.ui()[validation].caption().to_owned();
     assert!(
-        caption.contains("lowercase") || caption.contains("invalid character"),
+        caption.contains("Only lowercase letters, digits, _ and - are allowed"),
         "validation explains the character rule: {caption}"
     );
     type_into(&mut h, edit, "");
     assert!(!h.ui()[ok].is_enabled(), "empty key disables OK");
-    assert!(
-        h.ui()[validation].caption().contains("must not be empty"),
-        "validation explains empty key: {}",
-        h.ui()[validation].caption()
+    assert_eq!(
+        h.ui()[validation].caption(),
+        "Key cannot be empty",
+        "validation explains empty key"
     );
     type_into(&mut h, edit, other_item_key.as_str());
     assert!(!h.ui()[ok].is_enabled(), "duplicate key disables OK");
     assert!(
-        h.ui()[validation].caption().contains("already used"),
+        h.ui()[validation]
+            .caption()
+            .starts_with("Key already used by "),
         "validation explains duplicate: {}",
         h.ui()[validation].caption()
     );
     let new_key_text = format!("{}_renamed", item_key);
     type_into(&mut h, edit, &new_key_text);
     assert!(h.ui()[ok].is_enabled(), "valid key enables OK");
-    assert!(
-        h.ui()[validation].caption().contains("available"),
-        "valid key message: {}",
-        h.ui()[validation].caption()
+    assert_eq!(
+        h.ui()[validation].caption(),
+        "Key is available.",
+        "valid key message"
     );
     save_app_screenshot(&mut h, "m5-a-rename-dialog.png");
     h.click_widget(ok);

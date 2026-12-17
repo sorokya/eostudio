@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::formulas::FormulaField;
 pub use crate::index::FieldPath;
 use crate::index::{MapSite, RefIndex, RefSite, Source};
-use crate::keys::{Key, KeyAllocator, table_singular};
+use crate::keys::{Key, KeyAllocator, KeyError, table_singular};
 use crate::map::{MapGraphicLayer, MapHeader, ProjectMap};
 use crate::project::Project;
 use crate::record::refs::target_table;
@@ -888,6 +888,40 @@ pub fn rename_map_key_command(
     Ok(command)
 }
 
+fn key_rule_message(error: KeyError) -> String {
+    match error {
+        KeyError::Empty => "Key cannot be empty".to_owned(),
+        KeyError::TooLong { len, max } => {
+            format!("Key must be at most {max} characters (it is {len})")
+        }
+        KeyError::InvalidStart { .. } | KeyError::InvalidChar { .. } => {
+            "Only lowercase letters, digits, _ and - are allowed".to_owned()
+        }
+    }
+}
+
+fn record_display_name(project: &Project, table: &str, key: &Key) -> String {
+    project
+        .schema(table)
+        .and_then(|schema| {
+            project
+                .tables
+                .get(table)
+                .and_then(|records| records.get(key))
+                .and_then(|record| record_name(schema, record))
+        })
+        .unwrap_or_else(|| key.to_string())
+}
+
+fn map_display_name(project: &Project, key: &Key) -> String {
+    project
+        .maps
+        .get(key)
+        .map(|map| map.header.name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| key.to_string())
+}
+
 /// Validates a candidate new record key for a rename dialog. Returns the
 /// parsed key or a readable reason.
 pub fn validate_rename_key_text(
@@ -896,7 +930,7 @@ pub fn validate_rename_key_text(
     old: &Key,
     text: &str,
 ) -> Result<Key, String> {
-    let key = Key::new(text).map_err(|error| error.to_string())?;
+    let key = Key::new(text).map_err(key_rule_message)?;
     if key == *old {
         return Ok(key);
     }
@@ -905,14 +939,17 @@ pub fn validate_rename_key_text(
         .get(table)
         .is_some_and(|records| records.contains_key(&key))
     {
-        return Err(format!("Key `{key}` is already used in `{table}`"));
+        return Err(format!(
+            "Key already used by {}",
+            record_display_name(project, table, &key)
+        ));
     }
     if project
         .lock
         .table(table)
         .is_some_and(|lock| lock.id_of(&key).is_some())
     {
-        return Err(format!("Key `{key}` is already used in ids.lock.toml"));
+        return Err("Key already used in ids.lock.toml".to_owned());
     }
     Ok(key)
 }
@@ -923,19 +960,22 @@ pub fn validate_rename_map_key_text(
     old: &Key,
     text: &str,
 ) -> Result<Key, String> {
-    let key = Key::new(text).map_err(|error| error.to_string())?;
+    let key = Key::new(text).map_err(key_rule_message)?;
     if key == *old {
         return Ok(key);
     }
     if project.maps.contains_key(&key) {
-        return Err(format!("Key `{key}` is already used by a map"));
+        return Err(format!(
+            "Key already used by {}",
+            map_display_name(project, &key)
+        ));
     }
     if project
         .lock
         .table("maps")
         .is_some_and(|lock| lock.id_of(&key).is_some())
     {
-        return Err(format!("Key `{key}` is already used in ids.lock.toml"));
+        return Err("Key already used in ids.lock.toml".to_owned());
     }
     Ok(key)
 }

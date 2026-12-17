@@ -367,14 +367,16 @@ pub fn show_delete_dialog(
             .show_accel_char(false)
             .bounds(12, 12, width - 24, 16),
     );
-    let detail = if sites.is_empty() {
-        "This item is not referenced.".to_owned()
-    } else {
-        format!(
-            "Referenced by {} other item(s). Nothing is deleted with it; these \
-             references become dangling and show in Problems.",
-            sites.len()
-        )
+    let detail = match sites.len() {
+        0 => format!("Nothing references {name}."),
+        1 => format!(
+            "{name} is referenced once. Nothing else is deleted; this reference \
+             becomes dangling and shows in Problems."
+        ),
+        count => format!(
+            "{name} is referenced {count} times. Nothing else is deleted; these \
+             references become dangling and show in Problems."
+        ),
     };
     form.add(
         Label::new(detail)
@@ -443,14 +445,8 @@ pub fn update_rename_key_dialog(
         RenameTarget::Map { key } => validate_rename_map_key_text(project, key, text),
     };
     match &result {
-        Ok(key) if key == dialog.target.key() => {
-            ui[dialog.validation]
-                .set_caption("Key is unchanged. Use lowercase letters, digits, `_` and `-`.");
-            ui[dialog.ok].set_enabled(false);
-        }
         Ok(_) => {
-            ui[dialog.validation]
-                .set_caption("Key is available. Use lowercase letters, digits, `_` and `-`.");
+            ui[dialog.validation].set_caption("Key is available.");
             ui[dialog.ok].set_enabled(true);
         }
         Err(message) => {
@@ -504,12 +500,12 @@ pub fn show_rename_key_dialog(
             .on_change(|text| Msg::Tree(TreeMsg::RenameKeyText(text))),
     );
     form.add(
-        Label::new("Allowed characters: lowercase letters, digits, `_` and `-`.")
+        Label::new("Allowed characters: lowercase letters, digits, _ and -.")
             .show_accel_char(false)
             .bounds(12, 82, width - 24, 14),
     );
     let validation = form.add(
-        Label::new("Key is unchanged.")
+        Label::new("Key is available.")
             .show_accel_char(false)
             .bounds(12, 102, width - 24, 30),
     );
@@ -522,7 +518,6 @@ pub fn show_rename_key_dialog(
     let ok = form.add(
         Button::new("&OK")
             .default(true)
-            .enabled(false)
             .modal_result(ModalResult::Ok)
             .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
     );
