@@ -76,9 +76,38 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
         .clone();
     let warp_row = expected_rows
         .iter()
-        .find(|row| row.description.starts_with("Warp → "))
+        .find(|row| row.description.starts_with("Warp to "))
         .expect("a named warp row")
         .clone();
+    assert!(
+        !warp_row.description.contains('\u{2192}') && !warp_row.caption.contains('\u{2192}'),
+        "warp rows use plain text, never a missing arrow glyph"
+    );
+    assert!(
+        warp_row.caption.starts_with("Warp to ")
+            && warp_row.caption.chars().count() <= 40
+            && warp_row.detail().starts_with('(')
+            && warp_row.detail().contains(','),
+        "warp row caption is short with its source coordinate beside it: {:?} / {:?}",
+        warp_row.caption,
+        warp_row.detail()
+    );
+    assert!(
+        warp_row.tooltip().contains(&warp_row.description)
+            && warp_row.tooltip().contains(&warp_row.layer_label),
+        "the full warp detail and layer stay in the tooltip: {:?}",
+        warp_row.tooltip()
+    );
+    assert!(
+        expected_rows
+            .iter()
+            .all(|row| row.caption.chars().count() <= 40),
+        "Entity List captions stay short and scannable: {:?}",
+        expected_rows
+            .iter()
+            .map(|row| &row.caption)
+            .collect::<Vec<_>>()
+    );
     let sign_row = expected_rows
         .iter()
         .find(|row| row.description.starts_with("Sign"))
@@ -90,7 +119,7 @@ fn m7_c_entity_list_descriptions_filter_click_and_stacks() {
     );
     assert!(
         !warp_row.description.chars().any(|ch| ch.is_ascii_digit())
-            || warp_row.description.contains("Warp → "),
+            || warp_row.description.contains("Warp to "),
         "warp description shows the destination name"
     );
     if let Some(sign) = &sign_row {
@@ -952,7 +981,17 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
         "Palette / Properties rebinds to the newly active map"
     );
 
-    // Switching to a non-map document hides them again while the map stays open.
+    // Activate the Entity List tab, then switch to a non-map document so the
+    // map docks are hidden and shown again.
+    let entity_panel = h
+        .app()
+        .entity_list_dock
+        .as_ref()
+        .expect("entity dock")
+        .panel;
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
     h.send(Msg::Document(DocumentMsg::Open(DocKey::Formulas)));
     let _ = h.render();
     for id in panel_ids {
@@ -962,7 +1001,8 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
             "{id} hides when the active document is not a map"
         );
     }
-    // Returning to the map brings them back.
+    // Returning to the map brings them back in the same stable tab order and
+    // restores the map tab that was active before hiding.
     h.send(Msg::Document(DocumentMsg::Open(doc_b)));
     let _ = h.render();
     for id in panel_ids {
@@ -972,4 +1012,23 @@ fn m11_final_map_docks_hide_without_active_map_and_stack_in_right_column() {
             "{id} returns when the map tab is active again"
         );
     }
+    let layout = h.ui()[host].layout();
+    let order = |id: &str| {
+        layout
+            .panels
+            .iter()
+            .find(|panel| panel.id == id)
+            .unwrap_or_else(|| panic!("{id} in layout"))
+            .order
+    };
+    assert_eq!(
+        (order(palette_id), order(entity_id), order(properties_id)),
+        (0, 1, 2),
+        "map dock tab order stays stable after hiding and showing them again"
+    );
+    assert_eq!(
+        h.ui()[host].is_panel_active(entity_id),
+        Some(true),
+        "the active map dock tab is restored when returning to a map"
+    );
 }

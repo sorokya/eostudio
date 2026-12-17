@@ -237,7 +237,7 @@ pub struct PropertiesDock {
     pub revision: u64,
 }
 
-const DOCK_WIDTH: i32 = 240;
+const DOCK_WIDTH: i32 = crate::map_edit::palette::PALETTE_WIDTH - 20;
 const MARGIN: i32 = 8;
 const LABEL_WIDTH: i32 = 82;
 const CONTROL_X: i32 = 88;

@@ -1,5 +1,6 @@
 use super::harness::*;
 use crate::map_edit::layers::LayerId;
+use crate::map_edit::tools::Tool;
 
 #[test]
 fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
@@ -2969,4 +2970,207 @@ fn fb3_markers_screenshots() {
             save_app_screenshot(&mut h, "fb3-markers-group.png");
         }
     }
+}
+
+#[test]
+fn ux_maps_status_strip_and_cursor_feedback_follow_tools_selection_and_pan() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_maps_status_strip test: test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_maps_status_strip test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-maps-status");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_map_with_ground(&project).expect("a map with ground tiles");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let _ = h.render();
+    let center = m47_v1_map_doc(&h, &doc).expect("map doc").center;
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(center),
+    }));
+    let _ = h.render();
+    let (viewport, status) = {
+        let map = m47_v1_map_doc(&h, &doc).expect("map doc");
+        (map.viewport, map.status)
+    };
+    let (point, rect) = m47_v1_map_tile_point(&h, &doc, center).expect("tile visible");
+    h.pointer_move(point);
+    let _ = h.render();
+    assert!(
+        h.ui()[status]
+            .text(map_doc::PANEL_TILE)
+            .unwrap_or("")
+            .starts_with("Tile ("),
+        "hover status names the tile: {:?}",
+        h.ui()[status].text(map_doc::PANEL_TILE)
+    );
+    assert!(
+        h.ui()[status]
+            .text(map_doc::PANEL_LAYER)
+            .unwrap_or("")
+            .contains("Ground:"),
+        "status shows the active layer value under the cursor: {:?}",
+        h.ui()[status].text(map_doc::PANEL_LAYER)
+    );
+    assert_eq!(
+        h.ui()[status].text(map_doc::PANEL_ZOOM),
+        Some("Zoom 100%"),
+        "zoom is always visible"
+    );
+    assert_eq!(
+        h.cursor(),
+        bevel::Cursor::Crosshair,
+        "brush cursor is a crosshair"
+    );
+
+    // Pointer leave shows the centre tile instead of an empty dash.
+    h.pointer_leave();
+    let _ = h.render();
+    assert!(
+        h.ui()[status]
+            .text(map_doc::PANEL_TILE)
+            .unwrap_or("")
+            .starts_with("Centre ("),
+        "no-hover status shows the centre coordinate: {:?}",
+        h.ui()[status].text(map_doc::PANEL_TILE)
+    );
+
+    // Tool shortcuts B/E/G/I/S switch tools and keep the crosshair cursor.
+    h.focus_widget(viewport);
+    for (key, expected) in [
+        ('e', Tool::Eraser),
+        ('g', Tool::Fill),
+        ('i', Tool::EyeDropper),
+        ('s', Tool::Select),
+        ('b', Tool::Brush),
+    ] {
+        h.press_key(InputKey::Char(key), Modifiers::NONE);
+        let _ = h.render();
+        assert_eq!(
+            m47_v1_map_doc(&h, &doc).expect("map doc").edit.tool,
+            expected,
+            "tool shortcut {key} selects {expected:?}"
+        );
+        h.pointer_move(point);
+        let _ = h.render();
+        assert_eq!(h.cursor(), bevel::Cursor::Crosshair);
+    }
+    let toolbar = h.app().toolbar;
+    for tool in Tool::ALL {
+        let hint = h.ui()[toolbar]
+            .button_hint(crate::shell::toolbar::tool_button(tool))
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            hint.contains(&format!("({})", tool.shortcut().to_ascii_uppercase())),
+            "tool tooltip for {tool:?} names its shortcut: {hint:?}"
+        );
+    }
+
+    // Select tool: drag a 3×3 selection; the status strip shows its size.
+    h.press_key(InputKey::Char('s'), Modifiers::NONE);
+    let from = (center.0 - 1, center.1 - 1);
+    let to = (center.0 + 1, center.1 + 1);
+    let (p1, _) = m47_v1_map_tile_point(&h, &doc, from).expect("from visible");
+    let (p2, _) = m47_v1_map_tile_point(&h, &doc, to).expect("to visible");
+    h.pointer_move(p1);
+    h.mouse_button(MouseButton::Left, true);
+    h.pointer_move(p2);
+    h.mouse_button(MouseButton::Left, false);
+    let _ = h.render();
+    let context = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        context.contains("Selection 3×3"),
+        "selection size appears in the status strip: {context:?}"
+    );
+
+    // Interior of the selection shows a move cursor; an edge shows a resize cursor.
+    let (middle, _) = m47_v1_map_tile_point(&h, &doc, center).expect("center visible");
+    h.pointer_move(middle);
+    let _ = h.render();
+    assert_eq!(h.cursor(), bevel::Cursor::Move, "selection interior moves");
+    let edge_tile = (center.0 - 1, center.1);
+    let (edge_point, _) = m47_v1_map_tile_point(&h, &doc, edge_tile).expect("edge visible");
+    h.pointer_move(edge_point);
+    let _ = h.render();
+    assert_eq!(
+        h.cursor(),
+        bevel::Cursor::ResizeHorizontal,
+        "selection edge resizes"
+    );
+
+    // Paste preview reports its size and target and cancels with Esc.
+    h.pointer_move(middle);
+    h.focus_widget(viewport);
+    h.press_key(InputKey::Char('c'), Modifiers::CTRL);
+    h.press_key(InputKey::Char('v'), Modifiers::CTRL);
+    let _ = h.render();
+    let (target, _) =
+        m47_v1_map_tile_point(&h, &doc, (center.0 + 2, center.1)).expect("target visible");
+    h.pointer_move(target);
+    let _ = h.render();
+    let context = h.ui()[status]
+        .text(map_doc::PANEL_SPECIALS)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        context.starts_with("Paste 3×3 at ("),
+        "paste preview status shows its size and tile: {context:?}"
+    );
+    assert_eq!(h.cursor(), bevel::Cursor::Crosshair);
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    let _ = h.render();
+    assert!(
+        m47_v1_map_doc(&h, &doc)
+            .expect("map")
+            .edit
+            .selection
+            .is_none()
+    );
+    assert!(
+        m47_v1_map_doc(&h, &doc)
+            .expect("map")
+            .edit
+            .paste_preview
+            .is_none()
+    );
+    assert_eq!(
+        h.ui()[status].text(map_doc::PANEL_SPECIALS),
+        Some(map_doc::SELECT_HINT)
+    );
+
+    // Right-drag panning shows a grabbing cursor while held and restores it after.
+    let inside = Point::new(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    h.pointer_move(inside);
+    h.mouse_button(MouseButton::Right, true);
+    let _ = h.render();
+    assert_eq!(
+        h.cursor(),
+        bevel::Cursor::Grabbing,
+        "panning shows the grabbing cursor"
+    );
+    h.pointer_move(Point::new(inside.x + 20, inside.y + 10));
+    let _ = h.render();
+    h.mouse_button(MouseButton::Right, false);
+    let _ = h.render();
+    assert_ne!(
+        h.cursor(),
+        bevel::Cursor::Grabbing,
+        "the grabbing cursor clears when panning ends"
+    );
 }
