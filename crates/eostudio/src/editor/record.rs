@@ -1865,6 +1865,25 @@ fn presentation_unit(field: &Field, presentation: &FieldPresentation) -> Option<
         .or_else(|| field.hints.unit.clone())
 }
 
+/// Appends a schema unit label to a formatted value unless the label already
+/// contains that unit as a word (so `HP: 10` with unit `hp` does not repeat it,
+/// while `Cast time: 2` with unit `units` and `Respawn: 60` with unit `s` do).
+pub(crate) fn format_value_with_unit(label: &str, value: String, unit: Option<&str>) -> String {
+    let Some(unit) = unit.map(str::trim).filter(|unit| !unit.is_empty()) else {
+        return value;
+    };
+    let unit_lower = unit.to_lowercase();
+    let label_has_unit = label
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .any(|word| word.to_lowercase() == unit_lower);
+    if label_has_unit {
+        value
+    } else {
+        format!("{value} {unit}")
+    }
+}
+
 fn field_can_have_ref(field: &Field) -> bool {
     field.reference.is_some()
         || field

@@ -1017,6 +1017,104 @@ fn presets_validate_and_list_fields_and_roles() {
 }
 
 #[test]
+fn preset_time_fields_have_units_and_mention_each_server() {
+    fn assert_time_field(preset: &str, path: &str, unit: Option<&str>, help: Option<&str>) {
+        let unit = unit.unwrap_or("");
+        assert!(
+            !unit.trim().is_empty(),
+            "{preset} {path} should carry a unit label"
+        );
+        let help = help.expect("help text");
+        let lower = help.to_ascii_lowercase();
+        for name in ["original server", "eoserv", "reoserv", "game client"] {
+            assert!(
+                lower.contains(name),
+                "{preset} {path} help should mention `{name}`: {help}"
+            );
+        }
+    }
+
+    for preset in super::presets::preset_names() {
+        let schemas = super::presets::load(preset);
+        let table = |name: &str| {
+            schemas
+                .iter()
+                .find(|schema| schema.table == name)
+                .unwrap_or_else(|| panic!("{preset} preset table {name}"))
+        };
+
+        let items = table("items");
+        let spec1 = items.field("spec1").expect("items.spec1");
+        let alcohol = spec1
+            .hints
+            .cases
+            .iter()
+            .find(|case| case.label.as_deref() == Some("Drunk time"))
+            .expect("Alcohol spec1 case");
+        assert_time_field(
+            preset,
+            "items.spec1 (Alcohol)",
+            alcohol.unit.as_deref(),
+            alcohol.help.as_deref(),
+        );
+
+        let spells = table("spells");
+        for name in ["cast_time", "target_time"] {
+            let field = spells.field(name).expect("spell time field");
+            assert_time_field(
+                preset,
+                &format!("spells.{name}"),
+                field.hints.unit.as_deref(),
+                field.hints.help.as_deref(),
+            );
+        }
+
+        let maps = table("maps");
+        for (layer_key, expected_unit) in [("spawns", "s"), ("chests", "periods")] {
+            let layer = maps.entity_layer(layer_key).expect("map entity layer");
+            let time = layer
+                .fields
+                .iter()
+                .find(|field| field.name == "time")
+                .expect("map time field");
+            assert_eq!(
+                time.hints.unit.as_deref(),
+                Some(expected_unit),
+                "{preset} maps.{layer_key}.time unit"
+            );
+            assert_time_field(
+                preset,
+                &format!("maps.{layer_key}.time"),
+                time.hints.unit.as_deref(),
+                time.hints.help.as_deref(),
+            );
+        }
+        let spawns = maps.entity_layer("spawns").expect("spawns layer");
+        let spawn_time = spawns
+            .fields
+            .iter()
+            .find(|field| field.name == "time")
+            .expect("spawn time");
+        let static_case = spawn_time
+            .hints
+            .cases
+            .iter()
+            .find(|case| case.label.as_deref() == Some("Direction"))
+            .expect("static NPC direction case");
+        assert_eq!(
+            static_case.unit.as_deref(),
+            Some(""),
+            "{preset} static NPC direction should have no time unit"
+        );
+        let direction_help = static_case.help.as_deref().unwrap_or("");
+        assert!(
+            !direction_help.contains(".cpp") && !direction_help.contains("Npccontrol"),
+            "{preset} static direction help should not cite source files: {direction_help}"
+        );
+    }
+}
+
+#[test]
 fn preset_0028_and_03_lay_out_vanilla_identically() {
     fn strip_encoding(encoding: &Encoding) -> Encoding {
         match encoding {
@@ -1923,6 +2021,9 @@ fn preset_help_has_no_source_citations_or_format_jargon() {
             }
         }
     }
+    // Help may name the game's servers and client (Original server, EOSERV,
+    // REOSERV, game client) to explain differences; file names, formats and
+    // source-layout jargon stay out of user-facing text.
     let bad_tokens = [
         ".cpp",
         ".h",
@@ -1938,8 +2039,6 @@ fn preset_help_has_no_source_citations_or_format_jargon() {
         "encoding",
         "spec_value",
         "GetSpec",
-        "server",
-        "client",
         "record",
         "field",
     ];
@@ -1947,6 +2046,9 @@ fn preset_help_has_no_source_citations_or_format_jargon() {
         for schema in super::presets::load(preset) {
             let mut helps = Vec::new();
             collect_help(&schema.fields, &mut helps);
+            for map in schema.map.iter().flat_map(|map| &map.entity_layers) {
+                collect_help(&map.fields, &mut helps);
+            }
             for group in schema.groups.values() {
                 if let Some(text) = &group.help {
                     helps.push(text.as_str());

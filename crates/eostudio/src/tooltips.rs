@@ -25,6 +25,7 @@ use eostudio_render::effect_timing;
 use eostudio_render::effects::record_icon_bitmap;
 
 use crate::bitmap_source::AppBitmapSource;
+use crate::editor::record::format_value_with_unit;
 use crate::gfx_preview::{self, ImageSpec};
 use crate::map_doc::record_display_name as record_display_name_base;
 
@@ -152,8 +153,11 @@ pub fn record_tooltip(
     push_schema_field_lines(project, schema, record, &mut lines);
     let has_npc_type = schema.fields.iter().any(|field| field.role(&Role::NpcType));
     if has_npc_type && project.npc_is_fightable(record) {
-        if let Some(respawn) = npc_respawn(project, key) {
-            lines.push(format!("Respawn: {respawn}s"));
+        if let Some((respawn, unit)) = npc_respawn(project, key) {
+            lines.push(format!(
+                "Respawn: {}",
+                format_value_with_unit("Respawn", respawn.to_string(), unit.as_deref())
+            ));
         }
         lines.extend(npc_drops_summary(project, table, key));
     }
@@ -243,18 +247,6 @@ fn field_positive(record: &Record, name: &str) -> Option<i64> {
     field_int(record, name).filter(|value| *value > 0)
 }
 
-fn format_with_unit(label: &str, value: String, unit: Option<&str>) -> String {
-    let Some(unit) = unit.map(str::trim).filter(|unit| !unit.is_empty()) else {
-        return value;
-    };
-    let lower_label = label.to_lowercase();
-    if lower_label.contains(&unit.to_lowercase()) {
-        value
-    } else {
-        format!("{value} {unit}")
-    }
-}
-
 fn push_field_lines(
     project: &Project,
     schema: &Schema,
@@ -321,7 +313,7 @@ fn push_field_lines(
             }
             lines.push(format!(
                 "{label}: {}",
-                format_with_unit(&label, variant, unit)
+                format_value_with_unit(&label, variant, unit)
             ));
         }
         (FieldType::Int { .. }, Value::Int(number)) => {
@@ -330,7 +322,7 @@ fn push_field_lines(
             }
             lines.push(format!(
                 "{label}: {}",
-                format_with_unit(&label, number.to_string(), unit)
+                format_value_with_unit(&label, number.to_string(), unit)
             ));
         }
         (FieldType::String { .. }, Value::Str(text)) if !text.is_empty() => {
@@ -508,10 +500,11 @@ fn format_chance(rate: u32) -> String {
 // NPC relations (respawn and drop summary)
 // ---------------------------------------------------------------------------
 
-fn npc_respawn(project: &Project, npc_key: &Key) -> Option<i64> {
+fn npc_respawn(project: &Project, npc_key: &Key) -> Option<(i64, Option<String>)> {
     let schema = project.map_schema()?;
     let layer = eostudio_core::map_model::entity_layer_by_role(schema, "npc_spawn")?;
-    let mut respawn: Option<i64> = None;
+    let time_field = layer.fields.iter().find(|field| field.name == "time")?;
+    let mut respawn: Option<(i64, Option<String>)> = None;
     for map in project.map_documents.values() {
         for record in eostudio_core::map_model::entity_layer_records(map, &layer.key) {
             let Some(reference) = eostudio_core::map_model::entity_first_ref(layer, record) else {
@@ -523,13 +516,24 @@ fn npc_respawn(project: &Project, npc_key: &Key) -> Option<i64> {
             if key != npc_key {
                 continue;
             }
+            let presentation = time_field.presentation_for(record);
+            if presentation
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Direction))
+            {
+                continue;
+            }
             let time = eostudio_core::map_model::record_int_or(record, "time", 0);
             if time <= 0 {
                 continue;
             }
+            let unit = presentation.unit.filter(|unit| !unit.trim().is_empty());
             respawn = Some(match respawn {
-                Some(current) => current.min(i64::from(time)),
-                None => i64::from(time),
+                Some((current, current_unit)) if current <= i64::from(time) => {
+                    (current, current_unit)
+                }
+                _ => (i64::from(time), unit),
             });
         }
     }
@@ -954,7 +958,7 @@ mod tests {
         assert!(text.contains("Armor: 5"), "{text}");
         assert!(text.contains("Level: 3"), "{text}");
         assert!(text.contains("Experience: 60"), "{text}");
-        assert!(text.contains("Respawn: 60s"), "{text}");
+        assert!(text.contains("Respawn: 60 s"), "{text}");
         assert!(text.contains("Drops: 1 (Iron Sword 30%)"), "{text}");
     }
 
@@ -976,7 +980,7 @@ mod tests {
         assert!(text.contains("Target type: Self"), "{text}");
         assert!(text.contains("HP heal: 100"), "{text}");
         assert!(text.contains("TP cost: 10"), "{text}");
-        assert!(text.contains("Cast time: 2"), "{text}");
+        assert!(text.contains("Cast time: 2 units"), "{text}");
         assert!(!text.contains("Damage"), "{text}");
         assert!(!text.contains("Minimum damage"), "{text}");
     }

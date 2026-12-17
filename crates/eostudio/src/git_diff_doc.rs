@@ -937,14 +937,19 @@ fn format_diff_value(
             image: None,
         };
     }
+    let text = crate::editor::record::format_grid_value(
+        project,
+        &field.ty,
+        false,
+        None,
+        Some(value),
+        Some(schema),
+    );
     DiffCell {
-        text: crate::editor::record::format_grid_value(
-            project,
-            &field.ty,
-            false,
-            None,
-            Some(value),
-            Some(schema),
+        text: crate::editor::record::format_value_with_unit(
+            fallback_label,
+            text,
+            presentation.unit.as_deref(),
         ),
         image: None,
     }

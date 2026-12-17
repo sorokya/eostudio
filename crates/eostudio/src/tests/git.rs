@@ -1160,6 +1160,62 @@ fn polish1_record_diff_uses_editor_display_and_map_diff_has_one_summary() {
 }
 
 #[test]
+fn record_diff_shows_time_unit_label() {
+    let temp = TempDir::new("time-diff-display");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = base_project("Time Diff Display");
+    let spell_key = polish1_insert_record(
+        &mut project,
+        "spells",
+        "fireball",
+        &[
+            ("name", Value::Str("Fireball".to_owned())),
+            ("cast_time", Value::Int(2)),
+        ],
+    );
+    save_project(&mut project, &repo);
+    git_commit_all(&repo, "base project");
+
+    let mut record = project.tables["spells"][&spell_key].clone();
+    record.insert("cast_time".into(), Value::Int(3));
+    project.insert_record("spells", spell_key, record);
+    save_project(&mut project, &repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let diff_key = DocKey::GitDiff {
+        path: "spells/fireball.toml".to_owned(),
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(diff_key.clone())));
+    let _ = h.render();
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == diff_key)
+        .expect("spell diff doc");
+    let Some(GitDoc::Record(record)) = document.git.as_ref() else {
+        panic!("expected record diff");
+    };
+    let row = record
+        .display_rows
+        .iter()
+        .find(|row| row.field == "cast_time")
+        .expect("cast time row");
+    assert_eq!(
+        row.before.as_ref().map(|cell| cell.text.as_str()),
+        Some("2 units")
+    );
+    assert_eq!(
+        row.after.as_ref().map(|cell| cell.text.as_str()),
+        Some("3 units")
+    );
+}
+
+#[test]
 fn polish1_screenshots_record_diff_and_map_diff() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!(

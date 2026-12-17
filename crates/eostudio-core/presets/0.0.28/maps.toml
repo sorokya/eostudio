@@ -607,13 +607,22 @@ type = "enum"
 enum = "NpcSpawnType"
 default = "very_fast"
 label = "Spawn type"
-help = "NPC movement speed class: higher values act less often (Npc.cpp maps it to act_ticks). Static NPCs (type 7) stand at their spawn point and use the time field as their facing direction."
+help = "NPC movement speed class: higher values act less often. Static NPCs (type 7) stand at their spawn point and use the time value as their facing direction."
 
-# Spawn time is seconds for normal NPCs: the server compares it with whole
-# seconds since death and adds random(20) on respawn (eo-verity server/src/
-# game/Npccontrol.cpp:55-78). For a static NPC (spawn type 7) the same value
-# is the facing direction (direction = base_spawn_time % 4; Npccontrol.cpp:
-# 88-94), so the per-case presentation shows Direction instead of a time.
+# Respawn time is real seconds for normal NPCs:
+# - Original server Npccontrol.cpp:52-78 compares spawn_time with whole real
+#   seconds from Now() since death (Npc.cpp:39-40 death_stamp) and after a
+#   respawn sets spawn_time = base_spawn_time + random(20).
+# - EOSERV world.cpp:50-70 and 462 runs its spawn check every 1.0 s and
+#   compares dead_since + spawn_time * SpawnRate (default 1.0; rates.ini:31-33,
+#   util.cpp:121-163) with real time.
+# - REOSERV world/world/tick.rs:58-59 calls spawn_npcs once per real second
+#   (world/mod.rs:1-3 ONE_SECOND = 8 ticks; default tick_rate 125 ms,
+#   settings.rs:461-463), and spawn_npcs.rs:74 decrements spawn_ticks by one.
+# - Game client Mapprotection.cpp:198-207 reads and discards the 8-byte spawn row.
+# For a static NPC (spawn type 7) the same value is the facing direction
+# (base_spawn_time % 4; Npccontrol.cpp:88-94), so the per-case presentation
+# shows Direction instead of a time.
 [[map.entity_layers.fields]]
 name = "time"
 type = "int"
@@ -621,8 +630,8 @@ min = 0
 max = 64008
 default = 0
 label = "Respawn time"
-unit = "seconds"
-help = "Seconds before the NPC respawns after dying."
+unit = "s"
+help = "Respawn delay in real seconds. Original server: whole real seconds since death; after a respawn the next wait adds a random 0-19 s. EOSERV: real seconds (scaled by its spawn rate). REOSERV: real seconds. Game client: ignores it."
 [[map.entity_layers.fields.cases]]
 when = { field = "spawn_type", values = ["static"] }
 role = "direction"
@@ -630,7 +639,7 @@ label = "Direction"
 unit = ""
 widget = "choice"
 labels = ["Down", "Left", "Up", "Right"]
-help = "Facing direction of a static NPC: 0 Down, 1 Left, 2 Up, 3 Right (the server uses the time value modulo 4, Npccontrol.cpp:88-94)."
+help = "Facing direction of a static NPC: 0 Down, 1 Left, 2 Up, 3 Right (the original server uses the time value modulo 4)."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -734,9 +743,20 @@ roles = ["ref"]
 ref = "items"
 label = "Item"
 
-# Chest spawn time is decremented once per ChestController::Tick, which runs
-# every 5000 game ticks (10 ms each) = 50 seconds (eo-verity server/src/game/
-# MainForm.cpp:215-238, Chestcontrol.cpp:33-53, Mapcontrol.cpp:697-748).
+# Refill time counts original-server chest periods: ChestController::Tick
+# decrements the countdown once per call, and MainForm.cpp:215-239 calls it
+# every 5000 main timer firings (Chestcontrol.cpp:32-53, Mapcontrol.cpp:697-748).
+# The code requested a 10 ms timer (50 s per period), but on the original's
+# Windows hosts it ticked every 15.625 ms (CONFIG.md tick_ms; SEMANTICS.md
+# S-TIMER), so one stored period is 78.125 real seconds.
+# - EOSERV map.cpp:693 converts the stored time to time * 60.0 real seconds and
+#   map.cpp:51-110 / 361-365 checks it once a second -> real minutes.
+# - REOSERV map/map/events/spawn_items.rs:33-36 compares elapsed time with
+#   Duration::try_minutes(spawn_time) -> real minutes (called every
+#   chest_spawn_rate ticks, default 480 = 60 s at 125 ms: settings.rs:446-448,
+#   world/world/tick.rs:76-78).
+# - Game client Mapprotection.cpp:219-228 reads only x/y/key and skips the
+#   12-byte chest row.
 [[map.entity_layers.fields]]
 name = "time"
 type = "int"
@@ -744,8 +764,8 @@ min = 0
 max = 64008
 default = 0
 label = "Refill time"
-unit = "× 50 s"
-help = "Chest refill delay in server chest ticks of 50 seconds (a value of 10 refills after 500 s)."
+unit = "periods"
+help = "Chest refill time. Original server: one unit is a 5000-tick chest period, about 78.1 real seconds (its 10 ms timer actually ran every 15.6 ms), so 10 is about 13 minutes; on refill one row of the slot is picked at random. EOSERV and REOSERV: real minutes. Game client: ignores it."
 
 [[map.entity_layers.fields]]
 name = "amount"
