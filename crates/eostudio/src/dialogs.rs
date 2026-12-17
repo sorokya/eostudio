@@ -174,8 +174,17 @@ pub fn project_root_from_path(path: PathBuf) -> PathBuf {
 /// What a tree Delete action targets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteTarget {
-    Record { table: String, key: Key },
-    Map { key: Key },
+    Record {
+        table: String,
+        key: Key,
+    },
+    Map {
+        key: Key,
+    },
+    /// A help page stored as `help/<name>.txt`.
+    HelpPage {
+        file: String,
+    },
 }
 
 impl DeleteTarget {
@@ -183,12 +192,21 @@ impl DeleteTarget {
         match self {
             Self::Record { table, .. } => table,
             Self::Map { .. } => "maps",
+            Self::HelpPage { .. } => "help",
         }
     }
 
-    pub fn key(&self) -> &Key {
+    pub fn key(&self) -> Option<&Key> {
         match self {
-            Self::Record { key, .. } | Self::Map { key } => key,
+            Self::Record { key, .. } | Self::Map { key } => Some(key),
+            Self::HelpPage { .. } => None,
+        }
+    }
+
+    pub fn help_file(&self) -> Option<&str> {
+        match self {
+            Self::HelpPage { file } => Some(file),
+            _ => None,
         }
     }
 }
@@ -202,8 +220,17 @@ pub struct DeleteDialog {
 /// What a tree Rename key action targets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenameTarget {
-    Record { table: String, key: Key },
-    Map { key: Key },
+    Record {
+        table: String,
+        key: Key,
+    },
+    Map {
+        key: Key,
+    },
+    /// A help page stored as `help/<name>.txt`.
+    HelpPage {
+        file: String,
+    },
 }
 
 impl RenameTarget {
@@ -211,12 +238,21 @@ impl RenameTarget {
         match self {
             Self::Record { table, .. } => table,
             Self::Map { .. } => "maps",
+            Self::HelpPage { .. } => "help",
         }
     }
 
-    pub fn key(&self) -> &Key {
+    pub fn key(&self) -> Option<&Key> {
         match self {
-            Self::Record { key, .. } | Self::Map { key } => key,
+            Self::Record { key, .. } | Self::Map { key } => Some(key),
+            Self::HelpPage { .. } => None,
+        }
+    }
+
+    pub fn old_label(&self) -> String {
+        match self {
+            Self::Record { key, .. } | Self::Map { key } => key.to_string(),
+            Self::HelpPage { file } => crate::help_doc::help_stem(file).unwrap_or(file).to_owned(),
         }
     }
 }
@@ -229,6 +265,16 @@ pub struct RenameKeyDialog {
     pub edit: Handle<Edit<Msg>>,
     pub validation: Handle<Label>,
     pub references: Handle<Label>,
+    pub ok: Handle<Button<Msg>>,
+    pub text: String,
+}
+
+/// The open New Help Page name dialog.
+#[allow(dead_code)] // handles are kept for tests and future focus tweaks
+pub struct NewHelpDialog {
+    pub form: FormId,
+    pub edit: Handle<Edit<Msg>>,
+    pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub text: String,
 }
@@ -279,6 +325,9 @@ fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
             .map(|map| map.header.name.trim().to_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| key.to_string()),
+        DeleteTarget::HelpPage { file } => {
+            crate::help_doc::help_stem(file).unwrap_or(file).to_owned()
+        }
     }
 }
 
@@ -289,6 +338,7 @@ fn rename_target_display_name(project: &Project, target: &RenameTarget) -> Strin
             key: key.clone(),
         },
         RenameTarget::Map { key } => DeleteTarget::Map { key: key.clone() },
+        RenameTarget::HelpPage { file } => DeleteTarget::HelpPage { file: file.clone() },
     };
     target_display_name(project, &delete)
 }
@@ -351,12 +401,26 @@ pub fn show_delete_dialog(
     thumbs: Option<&ThumbService>,
 ) -> DeleteDialog {
     let name = target_display_name(project, &target);
-    let sites = refs.refs_to(target.table(), target.key());
+    let help_file = target.help_file().map(str::to_owned);
+    let help_links = help_file
+        .as_deref()
+        .and_then(crate::help_doc::help_stem)
+        .map(|stem| crate::help_doc::help_links_to(project, stem))
+        .unwrap_or_default();
+    let sites: Vec<eostudio_core::index::RefSite> = match target.key() {
+        Some(key) => refs.refs_to(target.table(), key).to_vec(),
+        None => Vec::new(),
+    };
+    let count = if help_file.is_some() {
+        help_links.len()
+    } else {
+        sites.len()
+    };
     let width = 620;
-    let scroll_height = if sites.is_empty() {
+    let scroll_height = if count == 0 {
         24
     } else {
-        (sites.len() as i32 * 24 + 8).clamp(84, 280)
+        (count as i32 * 24 + 8).clamp(84, 280)
     };
     let buttons_y = 88 + scroll_height + 10;
     let height = buttons_y + 23 + 32;
@@ -373,16 +437,30 @@ pub fn show_delete_dialog(
             .show_accel_char(false)
             .bounds(12, 12, width - 24, 16),
     );
-    let detail = match sites.len() {
-        0 => format!("Nothing references {name}."),
-        1 => format!(
-            "{name} is referenced once. Nothing else is deleted; this reference \
-             becomes dangling and shows in Problems."
-        ),
-        count => format!(
-            "{name} is referenced {count} times. Nothing else is deleted; these \
-             references become dangling and show in Problems."
-        ),
+    let detail = if help_file.is_some() {
+        match count {
+            0 => format!("No help page links to {name}."),
+            1 => format!(
+                "One help page line links to {name}. Nothing else is deleted; that \
+                 link becomes dangling and shows in Problems."
+            ),
+            count => format!(
+                "{count} help page lines link to {name}. Nothing else is deleted; \
+                 those links become dangling and show in Problems."
+            ),
+        }
+    } else {
+        match count {
+            0 => format!("Nothing references {name}."),
+            1 => format!(
+                "{name} is referenced once. Nothing else is deleted; this reference \
+                 becomes dangling and shows in Problems."
+            ),
+            count => format!(
+                "{name} is referenced {count} times. Nothing else is deleted; these \
+                 references become dangling and show in Problems."
+            ),
+        }
     };
     form.add(
         Label::new(detail)
@@ -391,18 +469,39 @@ pub fn show_delete_dialog(
             .bounds(12, 32, width - 24, 36),
     );
     form.add(
-        Label::new(format!("References ({})", sites.len()))
-            .show_accel_char(false)
-            .bounds(12, 68, width - 24, 14),
+        Label::new(if help_file.is_some() {
+            format!("Linking pages ({count})")
+        } else {
+            format!("References ({count})")
+        })
+        .show_accel_char(false)
+        .bounds(12, 68, width - 24, 14),
     );
     let scroll = form.add(ScrollBox::new().bounds(12, 86, width - 24, scroll_height));
-    if sites.is_empty() {
+    if count == 0 {
         form.add_to(
             scroll,
             Label::new("No references.")
                 .show_accel_char(false)
                 .bounds(4, 4, width - 40, 14),
         );
+    } else if help_file.is_some() {
+        let image = table_icon("");
+        for (row, link) in help_links.iter().enumerate() {
+            let page = crate::help_doc::help_stem(&link.file).unwrap_or(&link.file);
+            let caption = format!("{page}:{} \u{2014} {}", link.line, link.text);
+            form.add_to(
+                scroll,
+                LinkLabel::new(caption.clone())
+                    .image(image.clone())
+                    .hint(caption)
+                    .bounds(4, 4 + row as i32 * 24, width - 44, 18)
+                    .on_click(Msg::Tree(TreeMsg::DeleteOpenHelp {
+                        file: link.file.clone(),
+                        line: link.line,
+                    })),
+            );
+        }
     } else {
         for (row, site) in sites.iter().enumerate() {
             let caption = format_source_site(project, site);
@@ -445,14 +544,26 @@ pub fn update_rename_key_dialog(
     dialog: &RenameKeyDialog,
     project: &Project,
     text: &str,
-) -> Result<Key, String> {
+) -> Result<String, String> {
+    let is_help = matches!(&dialog.target, RenameTarget::HelpPage { .. });
     let result = match &dialog.target {
-        RenameTarget::Record { table, key } => validate_rename_key_text(project, table, key, text),
-        RenameTarget::Map { key } => validate_rename_map_key_text(project, key, text),
+        RenameTarget::Record { table, key } => {
+            validate_rename_key_text(project, table, key, text).map(|key| key.to_string())
+        }
+        RenameTarget::Map { key } => {
+            validate_rename_map_key_text(project, key, text).map(|key| key.to_string())
+        }
+        RenameTarget::HelpPage { file } => {
+            crate::help_doc::validate_help_page_name(project, Some(file), text)
+        }
     };
     match &result {
         Ok(_) => {
-            ui[dialog.validation].set_caption("Key is available.");
+            ui[dialog.validation].set_caption(if is_help {
+                "Name is available."
+            } else {
+                "Key is available."
+            });
             ui[dialog.ok].set_enabled(true);
         }
         Err(message) => {
@@ -474,30 +585,52 @@ pub fn show_rename_key_dialog(
     let width = 500;
     let height = 220;
     let name = rename_target_display_name(project, &target);
-    let old = target.key().clone();
-    let count = refs.count_refs_to(target.table(), &old);
-    let ref_text = if count == 1 {
-        "1 reference will be rewritten.".to_owned()
-    } else {
-        format!("{count} references will be rewritten.")
+    let old = target.old_label();
+    let is_help = matches!(&target, RenameTarget::HelpPage { .. });
+    let count = match &target {
+        RenameTarget::HelpPage { file } => crate::help_doc::help_stem(file)
+            .map(|stem| crate::help_doc::help_links_to(project, stem).len())
+            .unwrap_or(0),
+        _ => target
+            .key()
+            .map(|key| refs.count_refs_to(target.table(), key))
+            .unwrap_or(0),
+    };
+    let ref_text = match (is_help, count) {
+        (true, 1) => "1 link will be rewritten.".to_owned(),
+        (true, count) => format!("{count} links will be rewritten."),
+        (false, 1) => "1 reference will be rewritten.".to_owned(),
+        (false, count) => format!("{count} references will be rewritten."),
     };
     let mut form = ui
         .form()
-        .caption("Rename Key")
+        .caption(if is_help {
+            "Rename Help Page"
+        } else {
+            "Rename Key"
+        })
         .size(width, height)
         .border(BorderStyle::Dialog)
         .modal(owner)
         .centered()
         .on_result(|result| Msg::Tree(TreeMsg::RenameKeyResult(result)));
     form.add(
-        Label::new(format!("Rename the key of {} ({})", name, old))
-            .show_accel_char(false)
-            .bounds(12, 12, width - 24, 16),
+        Label::new(if is_help {
+            format!("Rename the help page {}", old)
+        } else {
+            format!("Rename the key of {} ({})", name, old)
+        })
+        .show_accel_char(false)
+        .bounds(12, 12, width - 24, 16),
     );
     form.add(
-        Label::new("New &key:")
-            .show_accel_char(false)
-            .bounds(12, 36, 100, 14),
+        Label::new(if is_help {
+            "New page &name:"
+        } else {
+            "New &key:"
+        })
+        .show_accel_char(false)
+        .bounds(12, 36, 120, 14),
     );
     let edit = form.add(
         Edit::new(old.as_str())
@@ -506,14 +639,22 @@ pub fn show_rename_key_dialog(
             .on_change(|text| Msg::Tree(TreeMsg::RenameKeyText(text))),
     );
     form.add(
-        Label::new("Allowed characters: lowercase letters, digits, _ and -.")
-            .show_accel_char(false)
-            .bounds(12, 82, width - 24, 14),
+        Label::new(if is_help {
+            "File-name characters only; links in other help pages are rewritten."
+        } else {
+            "Allowed characters: lowercase letters, digits, _ and -."
+        })
+        .show_accel_char(false)
+        .bounds(12, 82, width - 24, 14),
     );
     let validation = form.add(
-        Label::new("Key is available.")
-            .show_accel_char(false)
-            .bounds(12, 102, width - 24, 30),
+        Label::new(if is_help {
+            "Name is available."
+        } else {
+            "Key is available."
+        })
+        .show_accel_char(false)
+        .bounds(12, 102, width - 24, 30),
     );
     let references = form.add(Label::new(ref_text).show_accel_char(false).bounds(
         12,
@@ -543,7 +684,91 @@ pub fn show_rename_key_dialog(
         ok,
         text: old.to_string(),
     };
-    let _ = update_rename_key_dialog(ui, &dialog, project, old.as_str());
+    let _ = update_rename_key_dialog(ui, &dialog, project, dialog.text.as_str());
+    dialog
+}
+
+/// Updates the New Help Page dialog's live validation and OK state.
+pub fn update_new_help_dialog(
+    ui: &mut Ui<Msg>,
+    dialog: &NewHelpDialog,
+    project: &Project,
+    text: &str,
+) -> Result<String, String> {
+    let result = crate::help_doc::validate_help_page_name(project, None, text);
+    match &result {
+        Ok(_) => {
+            ui[dialog.validation].set_caption("Name is available.");
+            ui[dialog.ok].set_enabled(true);
+        }
+        Err(message) => {
+            ui[dialog.validation].set_caption(message);
+            ui[dialog.ok].set_enabled(false);
+        }
+    }
+    result
+}
+
+/// Shows the New Help Page name dialog.
+pub fn show_new_help_dialog(ui: &mut Ui<Msg>, owner: FormId, project: &Project) -> NewHelpDialog {
+    let width = 460;
+    let height = 188;
+    let default_name = "new_page";
+    let mut form = ui
+        .form()
+        .caption("New Help Page")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Tree(TreeMsg::NewHelpResult(result)));
+    form.add(
+        Label::new("Create a new EHF help page under client/help/:")
+            .show_accel_char(false)
+            .bounds(12, 12, width - 24, 16),
+    );
+    form.add(
+        Label::new("Page &name:")
+            .show_accel_char(false)
+            .bounds(12, 40, 100, 14),
+    );
+    let edit = form.add(
+        Edit::new(default_name)
+            .max_length(64)
+            .bounds(12, 58, width - 24, 21)
+            .on_change(|text| Msg::Tree(TreeMsg::NewHelpText(text))),
+    );
+    form.add(
+        Label::new("File-name characters only; the .ehf extension is added on export.")
+            .show_accel_char(false)
+            .bounds(12, 86, width - 24, 14),
+    );
+    let validation = form.add(
+        Label::new("Name is available.")
+            .show_accel_char(false)
+            .bounds(12, 108, width - 24, 28),
+    );
+    let ok = form.add(
+        Button::new("&OK")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+    );
+    form.ui().focus(edit);
+    let dialog = NewHelpDialog {
+        form: form.id(),
+        edit,
+        validation,
+        ok,
+        text: default_name.to_owned(),
+    };
+    let _ = update_new_help_dialog(ui, &dialog, project, default_name);
     dialog
 }
 

@@ -518,14 +518,6 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
     }
 }
 
-/// The text shown by a client text document tab (EDF lines or EHF source
-/// lines from the project model).
-pub(crate) fn text_document(project: &Project, relative: &str) -> String {
-    eostudio_core::search::client_document_lines(project, relative)
-        .map(|lines| lines.join("\n"))
-        .unwrap_or_default()
-}
-
 fn find_column_widths(total: i32) -> [i32; 2] {
     let available = (total - 24).max(260);
     let result = ((available * 42) / 100).clamp(190, 380);
@@ -1055,7 +1047,7 @@ impl App {
         }
     }
 
-    fn open_text_at(&mut self, ui: &mut Ui<Msg>, file: &str, line: u32) {
+    pub(crate) fn open_text_at(&mut self, ui: &mut Ui<Msg>, file: &str, line: u32) {
         let doc = DocKey::Text(file.to_owned());
         let index = if let Some(index) = self
             .documents
@@ -1075,6 +1067,10 @@ impl App {
             };
             index
         };
+        if self.documents[index].strings.is_some() {
+            crate::strings_doc::focus_strings_line(self, ui, &doc, line);
+            return;
+        }
         let Some(memo) = self.documents[index].text else {
             return;
         };
@@ -1085,37 +1081,9 @@ impl App {
         ui.focus(memo);
     }
 
-    /// Opens a client text document (strings/*.toml or help/*.txt) as a tab.
+    /// Opens a client data document (EDF table, EHF help page or passthrough
+    /// client file) as an editable tab.
     pub(crate) fn open_text_document(&mut self, ui: &mut Ui<Msg>, key: &DocKey) {
-        let DocKey::Text(file) = key else {
-            return;
-        };
-        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
-            return;
-        };
-        let title = crate::documents::document_title(Some(&project), key);
-        let id = key.panel_id();
-        let text = text_document(&project, file);
-        let memo = bevel::Memo::new(text)
-            .read_only(true)
-            .word_wrap(false)
-            .scroll_bars(bevel::ScrollBars::Both)
-            .line_numbers(true);
-        let (panel, memo) = ui.dock_document(
-            self.dock,
-            bevel::DockPanel::new(title.as_str()).id(id),
-            memo,
-        );
-        let mut document = crate::documents::Document::new(key.clone(), panel, None, None, None);
-        document.text = Some(memo);
-        self.documents.push(document);
-        ui.activate_panel(panel);
-        self.focus_document(ui, key);
-        self.refresh_window_menu(ui);
-        self.refresh_commands(ui);
-        self.sync_caption(ui);
-        let message = format!("Opened {title}");
-        self.log_output(ui, message.clone());
-        status::set_message(ui, self.status, message);
+        crate::help_doc::open_text_document(self, ui, key);
     }
 }

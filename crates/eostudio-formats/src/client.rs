@@ -240,6 +240,17 @@ fn edf_from_toml(path: &str, bytes: &[u8]) -> Result<EdfFile, ClientError> {
     })
 }
 
+/// Parses one `client/strings/datNNN.toml` project file.
+pub fn edf_project_from_toml(path: &str, bytes: &[u8]) -> Result<EdfFile, ClientError> {
+    edf_from_toml(path, bytes)
+}
+
+/// Serialises an EDF string table as canonical `client/strings/datNNN.toml`
+/// bytes, preserving its encoding name and trailing-newline flag.
+pub fn edf_project_to_toml(file: &EdfFile) -> Result<Vec<u8>, ClientError> {
+    edf_to_toml("", file)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TextMeta {

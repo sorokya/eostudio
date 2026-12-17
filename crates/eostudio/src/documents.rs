@@ -26,7 +26,9 @@ pub enum DocKey {
     Map(Key),
     Quest(Key),
     Gfx(String),
-    /// A read-only client text document (EDF lines or EHF source lines).
+    /// A client data document: an EDF string table (`strings/*.toml`), an EHF
+    /// help page (`help/*.txt`) or a passthrough client file
+    /// (`passthrough/client/...`, editable when it is text).
     Text(String),
     Formulas,
     Simulator,
@@ -73,8 +75,15 @@ pub struct Document {
     pub sim_doc: Option<SimDoc>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
-    /// The memo of a read-only client text document.
+    /// The memo of a client text document (EHF source, plain passthrough text
+    /// or a read-only binary summary).
     pub text: Option<Handle<Memo<Msg>>>,
+    /// The state of an EDF string table document.
+    pub strings: Option<crate::strings_doc::StringsDoc>,
+    /// The state of an EHF help page document.
+    pub help: Option<crate::help_doc::HelpDoc>,
+    /// The state of an editable passthrough client text document.
+    pub client_text: Option<crate::help_doc::ClientTextDoc>,
     /// The state of a schema editor document.
     pub schema_doc: Option<SchemaDoc>,
 }
@@ -103,6 +112,9 @@ impl Document {
             sim_doc: None,
             gfx: None,
             text: None,
+            strings: None,
+            help: None,
+            client_text: None,
             schema_doc: None,
         }
     }
@@ -123,11 +135,45 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
-        DocKey::Text(file) => file.clone(),
+        DocKey::Text(file) => client_document_title(file),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
         DocKey::Schema(table) => format!("Schema: {table}"),
     }
+}
+
+/// The tab title for a client data document key.
+pub fn client_document_title(file: &str) -> String {
+    if let Some(rest) = file.strip_prefix("strings/")
+        && let Some(stem) = rest.strip_suffix(".toml")
+    {
+        return match crate::strings_doc::edf_display_name(stem) {
+            Some(name) => format!("{name} ({stem})"),
+            None => stem.to_owned(),
+        };
+    }
+    if let Some(rest) = file.strip_prefix("help/")
+        && let Some(stem) = rest.strip_suffix(".txt")
+    {
+        return format!("Help: {stem}");
+    }
+    if let Some(rest) = file.strip_prefix("passthrough/client/") {
+        return rest.to_owned();
+    }
+    file.to_owned()
+}
+
+/// The document key for a project-root-relative client file path.
+pub fn client_document_key(path: &str) -> Option<String> {
+    if let Some(rest) = path.strip_prefix("client/")
+        && (rest.starts_with("strings/") || rest.starts_with("help/"))
+    {
+        return Some(rest.to_owned());
+    }
+    if path.starts_with("passthrough/") {
+        return Some(path.to_owned());
+    }
+    None
 }
 
 fn record_name(project: &Project, table: &str, key: &Key) -> Option<String> {
