@@ -321,6 +321,7 @@ pub fn build_gfx_document(
         body,
         ListView::new()
             .style(ListViewStyle::LargeIcon)
+            .hide_selection(false)
             .show_header(false)
             .images(ImageList::new(GFX_THUMB_SIZE, GFX_THUMB_SIZE))
             .align(Align::Left)
