@@ -207,6 +207,79 @@ impl EditorOverlayKind {
     }
 }
 
+/// Default alpha for the map editor cursor preview (D35). At `255` a preview
+/// renders exactly like the placed result.
+pub const PREVIEW_ALPHA: u8 = 160;
+
+/// Blends a preview sprite: alpha `255` keeps the placed blend so previews at
+/// full alpha are pixel-identical to the placed render.
+pub fn preview_blend(blend: Blend, alpha: u8) -> Blend {
+    if alpha == 255 {
+        blend
+    } else {
+        Blend::Alpha(alpha)
+    }
+}
+
+/// Which entity sprite a cursor preview draws (D35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PreviewEntityKind {
+    Npc,
+    Item,
+}
+
+/// One graphic-layer cell of the cursor preview (D35).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewGraphic {
+    /// Index into the schema's `graphic_layers`.
+    pub layer: usize,
+    /// Stored tile coordinate.
+    pub tile: (i32, i32),
+    /// Stored graphic value to place.
+    pub graphic: i32,
+}
+
+/// One grid-layer cell of the cursor preview (the spec marker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewGrid {
+    pub tile: (i32, i32),
+    /// Stored enum value (spec id).
+    pub value: i32,
+}
+
+/// One entity-layer marker cell of the cursor preview (warp/sign).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewMarker {
+    pub tile: (i32, i32),
+    pub kind: EditorOverlayKind,
+}
+
+/// One NPC or item spawn sprite of the cursor preview, including its stack
+/// leaf offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewEntity {
+    pub tile: (i32, i32),
+    pub kind: PreviewEntityKind,
+    pub graphic: i64,
+    pub amount: i64,
+    pub is_gold: bool,
+    pub offset: (i32, i32),
+}
+
+/// Cursor preview overlay built by the map editor (D35) and drawn by
+/// [`map_scene`] in the same passes and with the same placement code as the
+/// placed result.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MapPreview {
+    pub alpha: u8,
+    pub graphics: Vec<PreviewGraphic>,
+    pub grid: Vec<PreviewGrid>,
+    pub markers: Vec<PreviewMarker>,
+    pub entities: Vec<PreviewEntity>,
+    /// Empty client cursor tiles shown by the Eraser.
+    pub cursors: Vec<(i32, i32)>,
+}
+
 /// Options for [`map_scene`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapRenderOptions {
@@ -222,6 +295,9 @@ pub struct MapRenderOptions {
     pub cursor_tile: Option<(i32, i32)>,
     pub show_npcs: bool,
     pub show_items: bool,
+    /// Cursor preview overlay (D35), drawn with the placed render's placement
+    /// code at the layer's pass.
+    pub preview: Option<MapPreview>,
 }
 
 impl Default for MapRenderOptions {
@@ -237,6 +313,7 @@ impl Default for MapRenderOptions {
             cursor_tile: None,
             show_npcs: true,
             show_items: true,
+            preview: None,
         }
     }
 }
@@ -283,6 +360,11 @@ impl MapRenderOptions {
 
     pub fn with_cursor(mut self, tile: Option<(i32, i32)>) -> Self {
         self.cursor_tile = tile;
+        self
+    }
+
+    pub fn with_preview(mut self, preview: Option<MapPreview>) -> Self {
+        self.preview = preview;
         self
     }
 }
@@ -716,6 +798,87 @@ fn frame_for_layer(layer: &GraphicLayerDef, animate: bool, clock: &Clock, bitmap
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn push_preview_graphic(
+    scene: &mut Scene,
+    view: IRect,
+    sizes: &mut SizeCache,
+    layer: &GraphicLayerDef,
+    graphic: i32,
+    origin: (i32, i32),
+    alpha: u8,
+    animate: bool,
+    clock: &Clock,
+) {
+    let Some(reference) = graphic_ref(layer, graphic) else {
+        return;
+    };
+    let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
+        return;
+    };
+    let frame = frame_for_layer(layer, animate, clock, bitmap_w);
+    let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
+    let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
+    push_layer_sprite(
+        scene,
+        view,
+        sizes,
+        layer,
+        graphic,
+        dst,
+        src_rect,
+        preview_blend(layer_blend(layer), alpha),
+    );
+}
+
+fn push_preview_overlays(
+    scene: &mut Scene,
+    preview: &MapPreview,
+    view: IRect,
+    scroll_x: i32,
+    scroll_y: i32,
+) {
+    for cell in &preview.grid {
+        let origin = tile_origin(scroll_x, scroll_y, cell.tile.0, cell.tile.1);
+        if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+            continue;
+        }
+        scene.sprites.push(Sprite {
+            src: spec_marker_ref(cell.value),
+            src_rect: None,
+            dst: origin,
+            flip_x: false,
+            blend: preview_blend(Blend::Alpha(150), preview.alpha),
+        });
+    }
+    for marker in &preview.markers {
+        let origin = tile_origin(scroll_x, scroll_y, marker.tile.0, marker.tile.1);
+        if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+            continue;
+        }
+        scene.sprites.push(Sprite {
+            src: marker.kind.marker_ref(),
+            src_rect: None,
+            dst: origin,
+            flip_x: false,
+            blend: preview_blend(Blend::Keyed, preview.alpha),
+        });
+    }
+    for &tile in &preview.cursors {
+        let origin = tile_origin(scroll_x, scroll_y, tile.0, tile.1);
+        if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
+            continue;
+        }
+        scene.sprites.push(Sprite {
+            src: BitmapRef::new(CURSOR_GFX, CURSOR_RESOURCE),
+            src_rect: Some(IRect::new(0, 0, CURSOR_FRAME_WIDTH, CURSOR_FRAME_HEIGHT)),
+            dst: origin,
+            flip_x: false,
+            blend: preview_blend(Blend::Keyed, preview.alpha),
+        });
+    }
+}
+
 /// Builds the ordered map scene for `view` (a rectangle in client view-space
 /// pixels).
 pub fn map_scene(
@@ -789,75 +952,116 @@ pub fn map_scene(
         0
     };
     let _ = tile_frame;
+    let preview = options.preview.as_ref();
+    let preview_graphics: HashMap<(usize, i32, i32), i32> = preview
+        .map(|preview| {
+            preview
+                .graphics
+                .iter()
+                .map(|cell| ((cell.layer, cell.tile.0, cell.tile.1), cell.graphic))
+                .collect()
+        })
+        .unwrap_or_default();
+    let preview_alpha = preview.map(|preview| preview.alpha);
 
     // Pass 1: ground layers.
     for (index, layer) in ordered_layers(DrawPass::Ground) {
-        if !options.layer_visible(index) {
+        let visible = options.layer_visible(index);
+        let has_preview = preview_graphics.keys().any(|(layer, _, _)| *layer == index);
+        if !visible && !has_preview {
             continue;
         }
         let y0 = candidate_y0.max(0);
         let y1 = candidate_y1.min(height);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let graphic = grid.layer(index, x, y);
-                if graphic < 1 {
-                    continue;
-                }
-                let Some(reference) = graphic_ref(layer, graphic) else {
-                    continue;
-                };
-                let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
-                    continue;
-                };
-                let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
-                let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
-                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
-                push_layer_sprite(
-                    &mut scene,
-                    view,
-                    &mut sizes,
-                    layer,
-                    graphic,
-                    dst,
-                    src_rect,
-                    layer_blend(layer),
-                );
+                if visible {
+                    let graphic = grid.layer(index, x, y);
+                    if graphic >= 1
+                        && let Some(reference) = graphic_ref(layer, graphic)
+                        && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
+                    {
+                        let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
+                        let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
+                        let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
+                        push_layer_sprite(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            dst,
+                            src_rect,
+                            layer_blend(layer),
+                        );
+                    }
+                }
+                if let Some(alpha) = preview_alpha
+                    && let Some(&graphic) = preview_graphics.get(&(index, x, y))
+                {
+                    push_preview_graphic(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
+                }
             }
         }
     }
 
     // Pass 2: shadow layers.
     for (index, layer) in ordered_layers(DrawPass::Shadow) {
-        if !options.layer_visible(index) {
+        let visible = options.layer_visible(index);
+        let has_preview = preview_graphics.keys().any(|(layer, _, _)| *layer == index);
+        if !visible && !has_preview {
             continue;
         }
         let y0 = candidate_y0.max(0);
         let y1 = candidate_y1.min(height);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let graphic = grid.layer(index, x, y);
-                if graphic < 1 {
-                    continue;
-                }
-                let Some(reference) = graphic_ref(layer, graphic) else {
-                    continue;
-                };
-                let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
-                    continue;
-                };
                 let origin = tile_origin(scroll_x, scroll_y, x, y);
-                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
-                push_layer_sprite(
-                    &mut scene,
-                    view,
-                    &mut sizes,
-                    layer,
-                    graphic,
-                    dst,
-                    None,
-                    layer_blend(layer),
-                );
+                if visible {
+                    let graphic = grid.layer(index, x, y);
+                    if graphic >= 1
+                        && let Some(reference) = graphic_ref(layer, graphic)
+                        && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
+                    {
+                        let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
+                        push_layer_sprite(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            dst,
+                            None,
+                            layer_blend(layer),
+                        );
+                    }
+                }
+                if let Some(alpha) = preview_alpha
+                    && let Some(&graphic) = preview_graphics.get(&(index, x, y))
+                {
+                    push_preview_graphic(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
+                }
             }
         }
     }
@@ -881,9 +1085,7 @@ pub fn map_scene(
                         hooks.map_effects((x, n), origin, &mut scene);
                     }
                 }
-                if !options.layer_visible(*index) {
-                    continue;
-                }
+                let visible = options.layer_visible(*index);
                 let dy = layer.cell_offset_y;
                 if dy == 0 && n < 0 {
                     continue;
@@ -892,32 +1094,44 @@ pub fn map_scene(
                 if tile_y < 0 || tile_y > height {
                     continue;
                 }
-                let graphic = grid.layer(*index, x, tile_y);
-                if graphic < 1 {
-                    continue;
+                if visible {
+                    let graphic = grid.layer(*index, x, tile_y);
+                    if graphic >= 1
+                        && !(layer.spec_hidden
+                            && spec_hidden_tile(schema, &grid, options, hooks, (x, n)))
+                        && let Some(reference) = graphic_ref(layer, graphic)
+                        && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
+                    {
+                        let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
+                        let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
+                        let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
+                        push_layer_sprite(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            dst,
+                            src_rect,
+                            layer_blend(layer),
+                        );
+                    }
                 }
-                if layer.spec_hidden && spec_hidden_tile(schema, &grid, options, hooks, (x, n)) {
-                    continue;
+                if let Some(alpha) = preview_alpha
+                    && let Some(&graphic) = preview_graphics.get(&(*index, x, tile_y))
+                {
+                    push_preview_graphic(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
                 }
-                let Some(reference) = graphic_ref(layer, graphic) else {
-                    continue;
-                };
-                let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
-                    continue;
-                };
-                let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
-                let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
-                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
-                push_layer_sprite(
-                    &mut scene,
-                    view,
-                    &mut sizes,
-                    layer,
-                    graphic,
-                    dst,
-                    src_rect,
-                    layer_blend(layer),
-                );
             }
             if n >= 0 && !entities_called && hooks_in_candidate {
                 hooks.players((x, n), origin, &mut scene);
@@ -929,7 +1143,9 @@ pub fn map_scene(
 
     // Pass 4: overlay2 layers after the whole row pass.
     for (index, layer) in ordered_layers(DrawPass::Overlay2) {
-        if !options.layer_visible(index) {
+        let visible = options.layer_visible(index);
+        let has_preview = preview_graphics.keys().any(|(layer, _, _)| *layer == index);
+        if !visible && !has_preview {
             continue;
         }
         for n in row_n_min..=row_n_max {
@@ -941,33 +1157,45 @@ pub fn map_scene(
                 if tile_y < 0 || tile_y > height {
                     continue;
                 }
-                let graphic = grid.layer(index, x, tile_y);
-                if graphic < 1 {
-                    continue;
-                }
-                if layer.spec_hidden && spec_hidden_tile(schema, &grid, options, hooks, (x, n)) {
-                    continue;
-                }
-                let Some(reference) = graphic_ref(layer, graphic) else {
-                    continue;
-                };
-                let Some((bitmap_w, bitmap_h)) = sizes.size(reference) else {
-                    continue;
-                };
-                let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
-                let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
                 let origin = tile_origin(scroll_x, scroll_y, x, n);
-                let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
-                push_layer_sprite(
-                    &mut scene,
-                    view,
-                    &mut sizes,
-                    layer,
-                    graphic,
-                    dst,
-                    src_rect,
-                    layer_blend(layer),
-                );
+                if visible {
+                    let graphic = grid.layer(index, x, tile_y);
+                    if graphic >= 1
+                        && !(layer.spec_hidden
+                            && spec_hidden_tile(schema, &grid, options, hooks, (x, n)))
+                        && let Some(reference) = graphic_ref(layer, graphic)
+                        && let Some((bitmap_w, bitmap_h)) = sizes.size(reference)
+                    {
+                        let frame = frame_for_layer(layer, options.animate, clock, bitmap_w);
+                        let src_rect = tile_src_rect(layer, bitmap_w, bitmap_h, frame);
+                        let dst = layer_dst(layer, origin, dim(bitmap_w), dim(bitmap_h));
+                        push_layer_sprite(
+                            &mut scene,
+                            view,
+                            &mut sizes,
+                            layer,
+                            graphic,
+                            dst,
+                            src_rect,
+                            layer_blend(layer),
+                        );
+                    }
+                }
+                if let Some(alpha) = preview_alpha
+                    && let Some(&graphic) = preview_graphics.get(&(index, x, tile_y))
+                {
+                    push_preview_graphic(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
+                }
             }
         }
     }
@@ -982,6 +1210,9 @@ pub fn map_scene(
     }
     if options.show_iso_grid {
         push_iso_grid(&mut scene, schema, map, view, scroll_x, scroll_y);
+    }
+    if let Some(preview) = preview {
+        push_preview_overlays(&mut scene, preview, view, scroll_x, scroll_y);
     }
     if let Some(tile) = options.cursor_tile {
         push_cursor(&mut scene, schema, map, tile, scroll_x, scroll_y);

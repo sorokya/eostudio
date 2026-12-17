@@ -968,6 +968,7 @@ fn rebuild_map_diff(
                 cursor_tile: None,
                 show_npcs: true,
                 show_items: true,
+                preview: None,
             };
             let mut hooks = EmptyMapHooks;
             map_scene(
