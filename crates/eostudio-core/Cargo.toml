@@ -16,3 +16,4 @@ indexmap = { workspace = true, features = ["serde"] }
 thiserror.workspace = true
 eolib.workspace = true
 eostudio-egf = { path = "../eostudio-egf" }
+eostudio-quest = { path = "../eostudio-quest" }

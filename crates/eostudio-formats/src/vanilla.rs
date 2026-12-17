@@ -754,15 +754,16 @@ pub fn import(files: &[VanillaFile], project: &mut Project) -> Result<ImportRepo
         project.insert_map_document(key, map);
     }
 
-    // Insert quests.
+    // Insert quests, converting typed numeric arguments to symbolic references
+    // wherever the catalogue knows the argument type and the id resolves in the
+    // project (DESIGN.md §4.4). Raw numbers that do not resolve stay as written.
     for (key, bytes) in pending_quests {
-        project.insert_quest(
-            key,
-            QuestSource {
-                dialect: QuestDialect::Original,
-                text: decode_cp1252(&bytes),
-            },
-        );
+        let source = QuestSource {
+            dialect: QuestDialect::Original,
+            text: decode_cp1252(&bytes),
+        };
+        let source = eostudio_core::quest::convert_quest_source_for_import(&source, project);
+        project.insert_quest(key, source);
     }
 
     // Passthrough files are scoped under passthrough/server/ in the project.
@@ -1444,7 +1445,9 @@ fn export_selected(
                 QuestDialect::EoPlus => "eqf",
             };
             let path = format!("quests/{id:05}.{extension}");
-            let bytes = encode_cp1252(&source.text).map_err(|error| VanillaError::Invalid {
+            let text = eostudio_core::quest::export_quest_text(source, project)
+                .map_err(|message| invalid(&path, message))?;
+            let bytes = encode_cp1252(&text).map_err(|error| VanillaError::Invalid {
                 path: path.clone(),
                 message: error.to_string(),
             })?;
@@ -1766,5 +1769,77 @@ mod tests {
             .find(|file| file.path == "pub/dts001.esf")
             .unwrap();
         assert_eq!(file.bytes, source);
+    }
+
+    #[test]
+    fn quest_import_converts_typed_numbers_and_export_substitutes_locked_ids() {
+        let raw = b"state Begin\n{\n\taction\tGiveItem( 42 )\n}\n";
+        let mut project = Project::from_preset("0.0.28", "Quest Refs", "0.0.28").unwrap();
+        let items_schema = project.schema("items").unwrap().clone();
+        let mut sword = raw_blank(&items_schema);
+        sword.insert("name".into(), Value::Str("Sword".into()));
+        let sword_key = Key::new("sword").unwrap();
+        project.insert_record("items", sword_key.clone(), sword);
+        project
+            .lock
+            .insert_if_missing("items", sword_key.clone(), 42)
+            .unwrap();
+
+        let report = import(
+            &[VanillaFile {
+                path: "quests/00007.txt".into(),
+                bytes: raw.to_vec(),
+            }],
+            &mut project,
+        )
+        .unwrap();
+        assert_eq!(report.counts["quests"], 1);
+        let source = project.quests.values().next().expect("imported quest");
+        assert_eq!(
+            source.text, "state Begin\n{\n\taction\tGiveItem( @item:sword )\n}\n",
+            "typed numeric argument became a symbolic reference"
+        );
+
+        // Exporting the same project writes the locked id back and restores
+        // the original quest bytes.
+        let exported = export(&mut project).unwrap();
+        let file = exported
+            .iter()
+            .find(|file| file.path == "quests/00007.txt")
+            .expect("exported quest");
+        assert_eq!(file.bytes, raw);
+
+        // A different locked id is substituted on export.
+        let mut changed = Project::from_preset("0.0.28", "Quest Refs Changed", "0.0.28").unwrap();
+        let items_schema = changed.schema("items").unwrap().clone();
+        let mut sword = raw_blank(&items_schema);
+        sword.insert("name".into(), Value::Str("Sword".into()));
+        changed.insert_record("items", sword_key.clone(), sword);
+        changed
+            .lock
+            .insert_if_missing("items", sword_key, 55)
+            .unwrap();
+        let quest_key = Key::new("tutorial").unwrap();
+        changed
+            .lock
+            .insert_if_missing("quests", quest_key.clone(), 7)
+            .unwrap();
+        changed.insert_quest(
+            quest_key,
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Begin\n{\n\taction\tGiveItem( @item:sword )\n}\n".to_owned(),
+            },
+        );
+        let exported = export(&mut changed).unwrap();
+        let file = exported
+            .iter()
+            .find(|file| file.path == "quests/00007.txt")
+            .expect("exported symbolic quest");
+        assert_eq!(
+            decode_cp1252(&file.bytes),
+            "state Begin\n{\n\taction\tGiveItem( 55 )\n}\n",
+            "export substitutes the current locked id"
+        );
     }
 }

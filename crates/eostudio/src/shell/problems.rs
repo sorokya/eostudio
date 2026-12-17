@@ -830,6 +830,11 @@ impl App {
                 {
                     let relative = relative.to_owned();
                     self.open_text_at(ui, &relative, line);
+                } else if let Some(relative) = file_part.strip_prefix("quests/")
+                    && let Some((stem, _extension)) = relative.rsplit_once('.')
+                    && let Ok(key) = Key::new(stem)
+                {
+                    self.open_quest_at(ui, &key, Some(line));
                 } else {
                     status::set_message(ui, self.status, path.clone());
                 }

@@ -17,7 +17,8 @@ use serde::Serialize;
 
 use crate::keys::Key;
 use crate::map::ProjectMap;
-use crate::project::Project;
+use crate::project::{Project, QuestSource};
+use crate::quest::{language_dialect, quest_reference_sites, table_for_ref_kind};
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Schema};
 
@@ -199,6 +200,11 @@ impl RefIndex {
             }
         }
 
+        for (key, source) in &project.quests {
+            let edges = collect_quest_edges(source);
+            index.insert_source(Source::Quest { key: key.clone() }, edges);
+        }
+
         index
     }
 
@@ -314,6 +320,17 @@ impl RefIndex {
         for (source, edges) in new_edges {
             self.insert_source(source, edges);
         }
+    }
+
+    /// Applies an incremental quest source edit (create, edit, rename or delete).
+    pub fn update_quest(&mut self, key: &Key, source: Option<&QuestSource>) {
+        let old_source = Source::Quest { key: key.clone() };
+        self.remove_source(&old_source);
+        let Some(source) = source else {
+            return;
+        };
+        let edges = collect_quest_edges(source);
+        self.insert_source(old_source, edges);
     }
 
     /// Applies an incremental map edit.
@@ -505,6 +522,22 @@ fn collect_type_edges(
         }
         _ => {}
     }
+}
+
+fn collect_quest_edges(source: &QuestSource) -> Vec<RefEdge> {
+    let dialect = language_dialect(source.dialect);
+    let mut edges = Vec::new();
+    for site in quest_reference_sites(&source.text, dialect) {
+        let Ok(key) = Key::new(site.reference.key.clone()) else {
+            continue;
+        };
+        edges.push(RefEdge {
+            table: table_for_ref_kind(site.reference.kind).to_owned(),
+            key,
+            path: FieldPath::new(site.state),
+        });
+    }
+    edges
 }
 
 fn collect_map_edges(map: &ProjectMap) -> Vec<(MapSite, RefEdge)> {
@@ -996,5 +1029,46 @@ mod tests {
             }
         }
         assert!(counts.values().any(|count| *count > 0));
+    }
+
+    #[test]
+    fn indexes_quest_symbolic_references_and_updates_the_source() {
+        let mut project = Project::from_preset("0.3.x", "Quest Index", "0.3.x").unwrap();
+        let source = QuestSource {
+            dialect: crate::project::QuestDialect::Original,
+            text: "state Begin\n{\n\taction GiveItem( @item:gold )\n\taction AddNpcText( @npc:guard, \"hi\" )\n\trule EnterMap( @map:aeven ) goto End\n\taction SetClass( @class:priest )\n\taction LearnSpell( @spell:heal )\n}\n".to_owned(),
+        };
+        project.insert_quest(key("tutorial"), source.clone());
+        let index = RefIndex::build(&project);
+        for (table, name) in [
+            ("items", "gold"),
+            ("npcs", "guard"),
+            ("maps", "aeven"),
+            ("classes", "priest"),
+            ("spells", "heal"),
+        ] {
+            let sites = index.refs_to(table, &key(name));
+            assert!(
+                sites.iter().any(|site| {
+                    site.source
+                        == Source::Quest {
+                            key: key("tutorial"),
+                        }
+                        && site.path == FieldPath::new("Begin")
+                }),
+                "{table}/{name} is referenced by the quest: {sites:?}"
+            );
+        }
+
+        let updated_source = QuestSource {
+            dialect: crate::project::QuestDialect::Original,
+            text: "state Begin\n{\n\taction GiveItem( @item:silver )\n}\n".to_owned(),
+        };
+        project.insert_quest(key("tutorial"), updated_source.clone());
+        let mut updated = index.clone();
+        updated.update_quest(&key("tutorial"), Some(&updated_source));
+        assert_eq!(updated, RefIndex::build(&project));
+        assert!(updated.refs_to("items", &key("gold")).is_empty());
+        assert_eq!(updated.refs_to("items", &key("silver")).len(), 1);
     }
 }

@@ -1100,6 +1100,7 @@ impl App {
             .open
             .as_ref()
             .and_then(|open| record_target(&open.project, &key));
+        let mut placeholder_memo = None;
         let (panel, editor) = if let Some(target) = target {
             let root = Panel::new().bevel_outer(Bevel::None);
             let (panel, root) =
@@ -1130,12 +1131,16 @@ impl App {
                 .read_only(true)
                 .word_wrap(false)
                 .scroll_bars(ScrollBars::Both);
-            let (panel, _) =
+            let (panel, memo) =
                 ui.dock_document(self.dock, DockPanel::new(title.as_str()).id(id), body);
+            if matches!(key, DocKey::Quest(_)) {
+                placeholder_memo = Some(memo);
+            }
             (panel, None)
         };
-        self.documents
-            .push(Document::new(key.clone(), panel, editor, None, None));
+        let mut document = Document::new(key.clone(), panel, editor, None, None);
+        document.text = placeholder_memo;
+        self.documents.push(document);
         ui.activate_panel(panel);
         self.focus_document(ui, &key);
         self.refresh_window_menu(ui);
@@ -2328,7 +2333,10 @@ impl App {
                 let key = key.clone();
                 self.open_map_at(ui, &key, None);
             }
-            "quests" => status::set_message(ui, self.status, format!("Quest {key} opens in M8")),
+            "quests" => {
+                let key = key.clone();
+                self.open_quest_at(ui, &key, None);
+            }
             _ => self.open_document(
                 DocKey::Record {
                     table: table.to_owned(),
@@ -2855,7 +2863,7 @@ impl App {
                     self.open_map_at(ui, &key, tile);
                 }
                 Source::Quest { key, .. } => {
-                    status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
+                    self.open_quest_at(ui, &key, None);
                 }
             },
         }

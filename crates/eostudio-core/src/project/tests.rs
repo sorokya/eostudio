@@ -585,3 +585,76 @@ fn gfx_meta_lists_only_real_format_overrides() {
     assert_eq!(loaded.gfx_format("gfx001", 2), Some(&format));
     assert_eq!(loaded.gfx_format("gfx001", 3), Some(&changed));
 }
+
+#[test]
+fn quest_catalogue_override_is_loaded_and_merged_without_becoming_a_record_schema() {
+    let fs = MemoryFs::new();
+    let mut project = Project::from_preset("0.3.x", "Quest Catalogue", "0.3.x").unwrap();
+    project.save(&fs, "proj").unwrap();
+    let override_toml = r#"
+[[actions]]
+name = "AddNpcText"
+dialects = ["original", "eqf"]
+doc = "Project override doc."
+source = "project test"
+params = [
+  { name = "npc", type = "npc_behavior" },
+  { name = "text", type = "string" },
+]
+
+[[actions]]
+name = "ProjectOnly"
+dialects = ["eqf"]
+doc = "Project extension."
+source = "project test"
+params = [{ name = "amount", type = "int" }]
+"#;
+    fs.write("proj/schema/quests.toml", override_toml.as_bytes())
+        .unwrap();
+
+    let loaded = Project::load(&fs, "proj").unwrap();
+    assert!(!loaded.schemas.contains_key("quests"));
+    assert_eq!(
+        loaded.quest_catalog_override.as_deref(),
+        Some(override_toml)
+    );
+    let add = loaded
+        .quest_catalog
+        .entry(eostudio_quest::CallKind::Action, "AddNpcText")
+        .expect("default entry overridden");
+    assert_eq!(add.doc, "Project override doc.");
+    assert!(
+        loaded
+            .quest_catalog
+            .entry_for(
+                eostudio_quest::CallKind::Action,
+                "ProjectOnly",
+                eostudio_quest::Dialect::EoPlus
+            )
+            .is_some(),
+        "project extension action is merged in"
+    );
+    assert!(
+        loaded
+            .quest_catalog
+            .entry(eostudio_quest::CallKind::Action, "GiveItem")
+            .is_some(),
+        "default entries remain"
+    );
+
+    // Saving an unchanged project with the override leaves the file alone.
+    let writes = fs.write_count();
+    let mut loaded = loaded;
+    loaded.save(&fs, "proj").unwrap();
+    assert_eq!(fs.write_count(), writes);
+    assert_eq!(
+        fs.read("proj/schema/quests.toml").unwrap(),
+        override_toml.as_bytes()
+    );
+
+    // An invalid override fails with the file path.
+    fs.write("proj/schema/quests.toml", b"[[actions]]\nname = \"Bad\"\n")
+        .unwrap();
+    let error = Project::load(&fs, "proj").expect_err("invalid override fails");
+    assert!(error.to_string().contains("schema/quests.toml"), "{error}");
+}

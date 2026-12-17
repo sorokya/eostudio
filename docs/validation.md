@@ -45,6 +45,16 @@ Map bounds follow the EMF header: the project map stores the EO char values
 Duplicate display names are not a problem: the game deliberately reuses one name for
 several items that differ by colour, gender and so on.
 
+## Quest problems
+
+Quest sources are validated with the merged signature catalogue (`schema/quests.toml`
+overrides the built-in entries). Each quest diagnostic is reported at
+`quests/<key>.<extension>:<line>` with its severity and quest diagnostic code
+(`unknown-action`, `unknown-rule`, `argument-count`, `argument-type`, `unknown-state`,
+`unreachable-state`, `dialect-unsupported`, `raw-number` and parse diagnostics). A raw
+number in a typed argument is a warning, never an error. Symbolic references to missing
+keys are reported as `missing-ref` at the reference line.
+
 ## Incremental validation
 
 `eostudio_core::validate::validate_incremental(&project, &refs, &changed)` re-validates only

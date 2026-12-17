@@ -673,3 +673,70 @@ fn find_ctrl_f_groups_results_activates_field_and_map_and_f3() {
     let (start, end) = h.ui()[memo].selection();
     assert!(start < end, "matched help line is selected");
 }
+
+#[test]
+fn find_quest_result_opens_quest_at_the_matched_line() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping find_quest_result_opens_quest_at_the_matched_line: server test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping find_quest_result_opens_quest_at_the_matched_line: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("m8-b-find-quest");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_tree_test_project(&server, &client_dir, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+
+    h.press_key(InputKey::Char('f'), Modifiers::CTRL);
+    let _ = h.render();
+    h.run_timers();
+    h.type_text("Pjedro");
+    drive_find(&mut h);
+    let (row, result_index) =
+        find_row_for(&h, |m| matches!(&m.location, SearchLocation::Quest { .. }))
+            .expect("a quest source result");
+    let (quest_key, line) = {
+        let m = &h.app().find.results[result_index];
+        let SearchLocation::Quest { key, line } = &m.location else {
+            unreachable!();
+        };
+        (key.clone(), *line)
+    };
+    h.send(Msg::Find(FindMsg::Activate(row)));
+    let _ = h.render();
+    let quest_doc = DocKey::Quest(quest_key.clone());
+    let index = doc_index(&h, &quest_doc);
+    let memo = h.app().documents[index]
+        .text
+        .expect("quest document has a memo");
+    assert!(h.has_focus(memo), "quest document focuses its memo");
+    let expected_text = h
+        .app()
+        .open
+        .as_ref()
+        .and_then(|open| open.project.quests.get(&quest_key))
+        .map(|source| source.text.clone())
+        .expect("quest source exists");
+    let memo_text = h.ui()[memo].text().to_owned();
+    assert_eq!(memo_text, expected_text.replace("\r\n", "\n"));
+    let (start, end) = h.ui()[memo].selection();
+    let (expected_start, expected_end) = crate::shell::find::line_char_range(&memo_text, line);
+    assert_eq!((start, end), (expected_start, expected_end));
+    assert!(start < end, "the matched quest line is selected");
+}

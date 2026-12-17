@@ -37,6 +37,8 @@ pub struct SearchScope {
     pub client_text: bool,
     /// Search EHF help pages stored under `client/help/`.
     pub help: bool,
+    /// Search quest sources stored under `quests/`.
+    pub quests: bool,
 }
 
 impl SearchScope {
@@ -47,12 +49,13 @@ impl SearchScope {
             maps: true,
             client_text: true,
             help: true,
+            quests: true,
         }
     }
 
     /// Whether the scope covers anything at all.
     pub fn is_empty(&self) -> bool {
-        self.tables.is_empty() && !self.maps && !self.client_text && !self.help
+        self.tables.is_empty() && !self.maps && !self.client_text && !self.help && !self.quests
     }
 }
 
@@ -191,6 +194,9 @@ enum SearchTask {
     Help {
         relative: String,
     },
+    Quest {
+        key: Key,
+    },
 }
 
 impl SearchJob {
@@ -263,6 +269,13 @@ impl SearchJob {
                     tasks.push_back(SearchTask::Help {
                         relative: relative.clone(),
                     });
+                }
+            }
+            if scope.quests {
+                let mut keys: Vec<&Key> = project.quests.keys().collect();
+                keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+                for key in keys {
+                    tasks.push_back(SearchTask::Quest { key: key.clone() });
                 }
             }
         }
@@ -372,6 +385,11 @@ impl SearchJob {
             SearchTask::Help { relative } => {
                 search_help(project, &relative, &mut out, &self.matcher);
             }
+            SearchTask::Quest { key } => {
+                if let Some(source) = project.quests.get(&key) {
+                    search_quest(&key, &source.text, &mut out, &self.matcher);
+                }
+            }
         }
         Some(out)
     }
@@ -469,6 +487,22 @@ fn search_help(project: &Project, relative: &str, out: &mut Vec<SearchMatch>, ma
             },
             format!("{relative} \u{2014} line {line_number}"),
             &visible,
+        );
+    }
+}
+
+fn search_quest(key: &Key, text: &str, out: &mut Vec<SearchMatch>, matcher: &Matcher) {
+    for (index, line) in text.lines().enumerate() {
+        let line_number = index as u32 + 1;
+        push_text(
+            out,
+            matcher,
+            SearchLocation::Quest {
+                key: key.clone(),
+                line: line_number,
+            },
+            format!("{key} \u{2014} line {line_number}"),
+            line,
         );
     }
 }
@@ -1150,6 +1184,37 @@ mod tests {
         assert!(
             matches.len() == 1,
             "passthrough files are not searched: {matches:?}"
+        );
+    }
+
+    #[test]
+    fn search_finds_quest_source_lines() {
+        let mut project = Project::from_preset("0.3.x", "Quest Search", "0.3.x").unwrap();
+        project.insert_quest(
+            Key::new("tutorial").unwrap(),
+            crate::project::QuestSource {
+                dialect: crate::project::QuestDialect::Original,
+                text: "state Begin\n{\n\tdesc \"Hidden Needle description\"\n}\n".to_owned(),
+            },
+        );
+        let matches = search(
+            &project,
+            &SearchQuery::new("Needle", SearchScope::all(&project)),
+        );
+        let quest_match = matches
+            .iter()
+            .find(|found| matches!(&found.location, SearchLocation::Quest { key, line } if key.as_str() == "tutorial" && *line == 3))
+            .expect("quest source line is found");
+        assert_eq!(quest_match.text, "\tdesc \"Hidden Needle description\"");
+        assert_eq!(quest_match.group(), SearchGroup::Quest);
+        assert!(!quest_match.ranges.is_empty());
+
+        let mut scope = SearchScope::all(&project);
+        scope.quests = false;
+        assert!(
+            search(&project, &SearchQuery::new("Needle", scope))
+                .iter()
+                .all(|found| !matches!(found.location, SearchLocation::Quest { .. }))
         );
     }
 }

@@ -5580,14 +5580,13 @@ pub(crate) fn format_source_site(project: &Project, site: &RefSite) -> String {
             join_source_label(name, what.to_owned())
         }
         Source::Quest { key } => {
-            let name = record_display_name(project, "quests", key);
-            let what = format_field_path(None, path);
-            let what = if what.is_empty() {
-                "Quest reference".to_owned()
+            let name = crate::tooltips::quest_display_name(project, key);
+            let state = path.as_str();
+            if state.is_empty() {
+                format!("Quest {name}")
             } else {
-                what
-            };
-            join_source_label(name, what)
+                format!("Quest {name} (state {state})")
+            }
         }
     }
 }
@@ -8354,7 +8353,7 @@ mod tests {
     }
 
     #[test]
-    fn used_by_falls_back_to_quest_key_and_humanised_path() {
+    fn used_by_shows_quest_name_and_state() {
         let project = test_project();
         let empty = RefSite {
             source: Source::Quest {
@@ -8362,19 +8361,16 @@ mod tests {
             },
             path: FieldPath::new(""),
         };
-        assert_eq!(
-            format_source_site(&project, &empty),
-            "tutorial \u{2013} Quest reference"
-        );
+        assert_eq!(format_source_site(&project, &empty), "Quest tutorial");
         let path = RefSite {
             source: Source::Quest {
                 key: key("tutorial"),
             },
-            path: FieldPath::new("reward.item"),
+            path: FieldPath::new("Begin"),
         };
         assert_eq!(
             format_source_site(&project, &path),
-            "tutorial \u{2013} Reward Item"
+            "Quest tutorial (state Begin)"
         );
     }
 
