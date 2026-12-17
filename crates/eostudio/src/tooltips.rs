@@ -619,6 +619,17 @@ pub fn record_image_spec(
         let Some(Value::Int(raw)) = record.get(&field.name) else {
             continue;
         };
+        if file == gfx_ids::GFX_NPCS {
+            let Some((bitmap, _)) = gfx_preview::npc_representative_frame_image(source, *raw)
+            else {
+                continue;
+            };
+            return Some(ImageSpec {
+                bitmap,
+                crop: None,
+                key_pixel: false,
+            });
+        }
         let Some((bitmap, rect)) = record_icon_bitmap(file, *raw) else {
             continue;
         };

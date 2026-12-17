@@ -1440,3 +1440,441 @@ fn m46_r1_npc_associations_and_talk_remain_reachable() {
         .contains_key(&FieldPath::new("talk[0].rate"));
     assert!(has_talk_fields, "the Talk tab shows the talk fields");
 }
+
+// ---------------------------------------------------------------------------
+// M4.9 N: NPC icons fall back to the first visible walk/attack frame
+// ---------------------------------------------------------------------------
+
+#[test]
+fn m49_n_npc_icons_use_representative_visible_frame() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping m49_n npc icons: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping m49_n npc icons: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("m49-n-npc-icons");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let initial_project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let wraith_key =
+        m46_npc_with_graphic(&initial_project, 171).expect("Ancient Wraith graphic 171");
+    let wraith_record = initial_project
+        .tables
+        .get("npcs")
+        .and_then(|npcs| npcs.get(&wraith_key))
+        .expect("Ancient Wraith record")
+        .clone();
+    let drop_item_key = initial_project
+        .attached
+        .get("drops")
+        .and_then(|owners| owners.get(&wraith_key))
+        .and_then(|records| records.first())
+        .and_then(|record| record.get("drops"))
+        .and_then(|value| match value {
+            Value::List(rows) => rows.first(),
+            _ => None,
+        })
+        .and_then(|row| match row {
+            Value::Struct(row) => match row.get("item_id") {
+                Some(Value::Ref(RefValue::Key(key))) => Some(key.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("Ancient Wraith has a drop item reference");
+
+    // Add an NPC reference field to the real items table so a real record's
+    // ref link, picker and Referenced-by list carry the Wraith icon.
+    let schema_path = project_dir.join("schema/items.toml");
+    let schema_source = fs::read_to_string(&schema_path).expect("items schema");
+    let marker = "\n[layouts.";
+    let insert_at = schema_source.find(marker).expect("items schema layouts");
+    let extra_field = r#"
+
+[[fields]]
+name = "npc_ref"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "npcs"
+label = "NPC"
+group = "General"
+tab = "General"
+help = "NPC reference for icon checks."
+order = 999
+"#;
+    fs::write(
+        &schema_path,
+        format!(
+            "{}{}{}",
+            &schema_source[..insert_at],
+            extra_field,
+            &schema_source[insert_at..]
+        ),
+    )
+    .expect("add NPC ref field to items schema");
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root).expect("reload project with NPC ref field");
+    let mut item_record = project
+        .tables
+        .get("items")
+        .and_then(|items| items.get(&drop_item_key))
+        .expect("drop item record")
+        .clone();
+    item_record.insert(
+        "npc_ref".into(),
+        Value::Ref(RefValue::Key(wraith_key.clone())),
+    );
+    project.insert_record("items", drop_item_key.clone(), item_record);
+    project
+        .save(&NativeFs, &root)
+        .expect("save project with NPC reference");
+    drop(project);
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1400, 900).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(
+            h.wait_for_message(Duration::from_secs(30)),
+            "project load did not deliver a message"
+        );
+    }
+    let main_form = h.app().form;
+    h.ui().set_form_size(main_form, 1400, 900);
+    let _ = h.render();
+    let _ = h.render();
+
+    let project = (*h.app().open.as_ref().unwrap().project).clone();
+    let source = h.app().bitmaps.clone().expect("bitmap source");
+    let wraith_icon_key =
+        record_icon(&initial_project, "npcs", &wraith_record).expect("Wraith icon key");
+    assert_eq!(wraith_icon_key.gfx_file, "gfx021");
+    assert_eq!(wraith_icon_key.resource_id, 6901);
+
+    // Full-size tooltip/thumbnail spec uses the first visible walk/attack frame.
+    let wraith_spec = crate::tooltips::record_image_spec(&project, &source, "npcs", &wraith_key)
+        .expect("Ancient Wraith image spec");
+    assert_eq!(wraith_spec.bitmap, BitmapRef::new(21, 6913));
+    let wraith_tooltip = crate::gfx_preview::full_image(&wraith_spec, &source)
+        .expect("Ancient Wraith tooltip image");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&wraith_tooltip),
+        "Ancient Wraith tooltip image has visible pixels"
+    );
+
+    // Project tree: expand NPCs, wait for every tree thumbnail, and verify the
+    // Ancient Wraith row holds a visible, non-generic icon.
+    let tree = h.app().project_tree;
+    let npcs_root = h.ui()[tree].find("table:npcs").expect("NPCs root");
+    h.send(Msg::Tree(TreeMsg::Expand(npcs_root)));
+    let wraith_node = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let tree = h.app().project_tree;
+            if let Some(node) = h.ui()[tree].find(&format!("record:npcs:{}", wraith_key.as_str())) {
+                break node;
+            }
+            assert!(Instant::now() < deadline, "NPC rows did not materialise");
+            let _ = h.wait_for_message(Duration::from_millis(30));
+            let _ = h.render();
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.app().tree.pending_count() > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for tree thumbnails"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    w2_settle_thumbs(&mut h);
+    let tree = h.app().project_tree;
+    let wraith_icon_index = h.ui()[tree]
+        .node_image(wraith_node)
+        .expect("Ancient Wraith row icon");
+    let tree_icon = h.ui()[tree]
+        .image_list()
+        .expect("tree image list")
+        .get(wraith_icon_index)
+        .expect("tree icon image")
+        .clone();
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&tree_icon),
+        "Ancient Wraith tree icon has visible pixels"
+    );
+    assert_ne!(
+        tree_icon.rgba(),
+        eostudio::table_icons::table_icon("npcs").rgba(),
+        "tree icon is the NPC thumbnail, not the generic table icon"
+    );
+    let cached_tree_icon = h
+        .app()
+        .tree
+        .cached_thumbnail(&wraith_icon_key)
+        .expect("tree thumbnail cached under the stand frame key");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&cached_tree_icon),
+        "tree thumbnail cache image is visible"
+    );
+
+    // Select Ancient Wraith so the tree scrolls to it, then capture it with
+    // the NPCs section expanded. A pointer move over the tree syncs its scroll
+    // range for the expanded rows before the programmatic selection.
+    let _ = h.render();
+    let tree = h.app().project_tree;
+    let tree_rect = h.widget_rect(tree).expect("project tree visible");
+    h.pointer_move(Point::new(tree_rect.x + 20, tree_rect.y + 20));
+    let wraith_node = h.ui()[tree]
+        .find(&format!("record:npcs:{}", wraith_key.as_str()))
+        .expect("Ancient Wraith tree node");
+    h.focus_widget(tree);
+    h.ui()[tree].select(Some(wraith_node));
+    let _ = h.render();
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m49-n-project-tree.png");
+
+    // A normal NPC stays on its standing frame (no extra frames decode for it).
+    let normal = project
+        .tables
+        .get("npcs")
+        .into_iter()
+        .flat_map(|npcs| npcs.iter())
+        .find_map(|(key, record)| {
+            let Some(Value::Int(graphic)) = record.get("graphic_id") else {
+                return None;
+            };
+            if *graphic == 171 {
+                return None;
+            }
+            let base = eostudio_core::gfx_ids::npc_standing_frame(*graphic)?;
+            let raw = source.pixels(BitmapRef::new(21, base))?;
+            let visible = raw
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0);
+            visible.then(|| (key.clone(), *graphic, base, record))
+        })
+        .expect("a normal NPC with a visible standing frame");
+    let (normal_key, normal_graphic, normal_base, normal_record) = normal;
+    assert_eq!(
+        record_icon(&project, "npcs", normal_record)
+            .expect("normal NPC icon key")
+            .resource_id,
+        normal_base
+    );
+    let (chosen_bitmap, normal_image) =
+        crate::gfx_preview::npc_representative_frame_image(&source, normal_graphic)
+            .expect("normal NPC representative frame");
+    assert_eq!(
+        chosen_bitmap,
+        BitmapRef::new(21, normal_base),
+        "normal NPC icon remains its standing frame"
+    );
+    assert!(crate::gfx_preview::image_has_visible_pixels(&normal_image));
+    let normal_node = h.app().project_tree;
+    let normal_node_id = h.ui()[normal_node]
+        .find(&format!("record:npcs:{}", normal_key.as_str()))
+        .expect("normal NPC tree node");
+    let normal_index = h.ui()[normal_node]
+        .node_image(normal_node_id)
+        .expect("normal NPC row icon");
+    let normal_tree_icon = h.ui()[normal_node]
+        .image_list()
+        .expect("tree images")
+        .get(normal_index)
+        .expect("normal NPC icon image")
+        .clone();
+    assert!(crate::gfx_preview::image_has_visible_pixels(
+        &normal_tree_icon
+    ));
+
+    // Open the item with the custom NPC reference: the ref link and
+    // Referenced-by row for Ancient Wraith's drop attachment get a visible icon.
+    let item_doc = m47_v1_open_record(&mut h, "items", &drop_item_key);
+    select_doc_tab(&mut h, &item_doc, "General");
+    let ref_field = ref_field_binding(h.app(), &item_doc, &FieldPath::new("npc_ref"));
+    let ref_scroll = doc_tab_scroll(&h, &item_doc, "General");
+    scroll_field_into_view(&mut h, ref_scroll, ref_field.focus);
+    assert_eq!(
+        h.ui()[ref_field.link].caption(),
+        "Ancient Wraith",
+        "ref link caption names the NPC"
+    );
+    let wait_ref_icon = |h: &mut Harness<App>| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let ready = h
+                .app()
+                .ref_ui
+                .service
+                .as_ref()
+                .is_some_and(|service| service.get(&wraith_icon_key).is_some());
+            if ready {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the NPC ref icon"
+            );
+            let _ = h.wait_for_message(Duration::from_millis(50));
+        }
+        w2_settle_thumbs(h);
+        let _ = h.render();
+    };
+    wait_ref_icon(&mut h);
+    let ref_icon = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .and_then(|service| service.get(&wraith_icon_key))
+        .expect("ref icon image");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&ref_icon),
+        "Ancient Wraith ref link icon has visible pixels"
+    );
+    assert_ne!(
+        ref_icon.rgba(),
+        eostudio::table_icons::table_icon("npcs").rgba(),
+        "ref link icon is the NPC thumbnail, not the generic table icon"
+    );
+
+    // Referenced-by row: opening this item lists Ancient Wraith's drop
+    // attachment with the NPC icon.
+    let editor = w2_editor(&h, &item_doc);
+    let wraith_reference = editor
+        .references
+        .icon_keys
+        .iter()
+        .find(|(_, key)| *key == wraith_icon_key)
+        .cloned()
+        .expect("Referenced-by row for Ancient Wraith carries its icon key");
+    assert!(
+        h.ui()[wraith_reference.0]
+            .caption()
+            .contains("Ancient Wraith"),
+        "Referenced-by caption names Ancient Wraith: {}",
+        h.ui()[wraith_reference.0].caption()
+    );
+    let referenced_icon = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .and_then(|service| service.get(&wraith_icon_key))
+        .expect("Referenced-by icon image");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&referenced_icon),
+        "Ancient Wraith Referenced-by icon has visible pixels"
+    );
+
+    // Pick list: Alt+Down on the ref field opens the NPC picker filtered to
+    // wraiths; Ancient Wraith's row carries the same visible icon.
+    h.focus_widget(ref_field.focus);
+    h.press_key(InputKey::Down, Modifiers::ALT);
+    let pick = h.app().ref_ui.picker.pick_list();
+    assert!(h.ui()[pick].is_open(), "Alt+Down opens the NPC picker");
+    h.type_text("wraith");
+    let entries = h
+        .app()
+        .ref_ui
+        .picker
+        .entries()
+        .expect("picker entries")
+        .to_vec();
+    let wraith_row = entries
+        .iter()
+        .position(|entry| entry.key.as_ref() == Some(&wraith_key))
+        .expect("picker lists Ancient Wraith");
+    assert_eq!(
+        entries[wraith_row].icon_key.as_ref(),
+        Some(&wraith_icon_key),
+        "picker row carries the NPC icon key"
+    );
+    let visible_picker_keys: Vec<ThumbKey> = entries
+        .iter()
+        .filter(|entry| {
+            entry
+                .key
+                .as_ref()
+                .is_some_and(|key| key.as_str().contains("wraith"))
+        })
+        .filter_map(|entry| entry.icon_key.clone())
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready = h.app().ref_ui.service.as_ref().is_some_and(|service| {
+            visible_picker_keys
+                .iter()
+                .all(|key| service.get(key).is_some())
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for picker icons"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
+    w2_settle_thumbs(&mut h);
+    let picker_icon = h
+        .app()
+        .ref_ui
+        .service
+        .as_ref()
+        .and_then(|service| service.get(&wraith_icon_key))
+        .expect("picker icon image");
+    assert!(
+        crate::gfx_preview::image_has_visible_pixels(&picker_icon),
+        "Ancient Wraith pick list icon has visible pixels"
+    );
+    h.ui()[pick].select(Some(wraith_row));
+    let _ = h.render();
+    save_app_screenshot(&mut h, "m49-n-ref-picker.png");
+    h.press_key(InputKey::Escape, Modifiers::NONE);
+    assert!(!h.ui()[pick].is_open());
+
+    // The NPC preview stays faithful and blank on Stand for Ancient Wraith.
+    let wraith_doc = m47_v1_open_record(&mut h, "npcs", &wraith_key);
+    let _ = h.render();
+    let wraith_viewport = {
+        let editor = w2_editor(&h, &wraith_doc);
+        let RecordPreview::Npc(preview) = editor.preview.as_ref().expect("NPC preview") else {
+            panic!("NPC preview");
+        };
+        preview.viewport
+    };
+    let scene = h.ui()[wraith_viewport].renderer().scene().clone();
+    let npc_sprites: Vec<_> = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src.gfx == 21)
+        .collect();
+    assert!(
+        !npc_sprites.is_empty(),
+        "Ancient Wraith preview has a stand sprite"
+    );
+    let preview_visible = npc_sprites.iter().any(|sprite| {
+        source.pixels(sprite.src).is_some_and(|image| {
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+        })
+    });
+    assert!(
+        !preview_visible,
+        "Ancient Wraith preview stays blank on its blank stand frame"
+    );
+}
