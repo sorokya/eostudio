@@ -274,7 +274,7 @@ pub(crate) fn reference_groups(
         let (icon_table, icon_record) = source_icon_target(&site.source);
         let state = match &site.source {
             Source::Quest { .. } if !site.path.as_str().is_empty() => {
-                Some(site.path.as_str().to_owned())
+                Some(eostudio_core::quest::quest_site_state(site.path.as_str()).to_owned())
             }
             _ => None,
         };

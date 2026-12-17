@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::keys::Key;
 use crate::map_model::{MapDocument, entity_layer_records, entity_refs};
 use crate::project::{Project, QuestSource};
-use crate::quest::{language_dialect, quest_reference_sites, table_for_ref_kind};
+use crate::quest::{language_dialect, quest_reference_sites, quest_site_path, table_for_ref_kind};
 use crate::record::{Record, RefValue, Value};
 use crate::schema::{Field, FieldRef, FieldType, Schema};
 
@@ -200,7 +200,7 @@ impl RefIndex {
         }
 
         for (key, source) in &project.quests {
-            let edges = collect_quest_edges(source);
+            let edges = collect_quest_edges(project, source);
             index.insert_source(Source::Quest { key: key.clone() }, edges);
         }
 
@@ -322,13 +322,13 @@ impl RefIndex {
     }
 
     /// Applies an incremental quest source edit (create, edit, rename or delete).
-    pub fn update_quest(&mut self, key: &Key, source: Option<&QuestSource>) {
+    pub fn update_quest(&mut self, key: &Key, source: Option<&QuestSource>, project: &Project) {
         let old_source = Source::Quest { key: key.clone() };
         self.remove_source(&old_source);
         let Some(source) = source else {
             return;
         };
-        let edges = collect_quest_edges(source);
+        let edges = collect_quest_edges(project, source);
         self.insert_source(old_source, edges);
     }
 
@@ -526,7 +526,7 @@ fn collect_type_edges(
     }
 }
 
-fn collect_quest_edges(source: &QuestSource) -> Vec<RefEdge> {
+fn collect_quest_edges(project: &Project, source: &QuestSource) -> Vec<RefEdge> {
     let dialect = language_dialect(source.dialect);
     let mut edges = Vec::new();
     for site in quest_reference_sites(&source.text, dialect) {
@@ -538,6 +538,39 @@ fn collect_quest_edges(source: &QuestSource) -> Vec<RefEdge> {
             key,
             path: FieldPath::new(site.state),
         });
+    }
+    // Quest-to-quest references (`StartQuest`, `ResetQuest`, `SetQuestState`)
+    // carry a numeric quest id; resolve it through the lock so D17 delete
+    // warnings and the references panel list them.
+    let parsed = eostudio_quest::parse(&source.text, dialect);
+    let quests_lock = project.lock.table("quests");
+    for state in &parsed.ast.states {
+        for entry in &state.entries {
+            for call in entry.calls() {
+                if !matches!(
+                    call.name.as_str(),
+                    "startquest" | "resetquest" | "setqueststate"
+                ) {
+                    continue;
+                }
+                let Some(eostudio_quest::ArgValue::Int(id)) =
+                    call.args.first().map(|arg| &arg.value)
+                else {
+                    continue;
+                };
+                let Ok(id) = u32::try_from(*id) else {
+                    continue;
+                };
+                let Some(key) = quests_lock.and_then(|lock| lock.key_of(id)) else {
+                    continue;
+                };
+                edges.push(RefEdge {
+                    table: "quests".to_owned(),
+                    key: key.clone(),
+                    path: FieldPath::new(quest_site_path(&state.name, Some(call.display_name()))),
+                });
+            }
+        }
     }
     edges
 }
@@ -1051,7 +1084,7 @@ mod tests {
         };
         project.insert_quest(key("tutorial"), updated_source.clone());
         let mut updated = index.clone();
-        updated.update_quest(&key("tutorial"), Some(&updated_source));
+        updated.update_quest(&key("tutorial"), Some(&updated_source), &project);
         assert_eq!(updated, RefIndex::build(&project));
         assert!(updated.refs_to("items", &key("gold")).is_empty());
         assert_eq!(updated.refs_to("items", &key("silver")).len(), 1);

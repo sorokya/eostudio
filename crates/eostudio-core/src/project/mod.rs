@@ -103,6 +103,96 @@ pub struct QuestSource {
     pub text: String,
 }
 
+/// Optional quest metadata stored next to the source in `quests/<key>.toml`
+/// (DESIGN.md §4.1; M8 D).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestMeta {
+    pub title: String,
+    pub notes: String,
+}
+
+impl QuestMeta {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_empty() && self.notes.is_empty()
+    }
+
+    /// Canonical TOML text for `quests/<key>.toml`. `key` and `dialect` are
+    /// derived from the source so the file stays self-describing.
+    pub fn to_toml(&self, key: &Key, dialect: QuestDialect) -> String {
+        let mut out = String::new();
+        out.push_str("key = ");
+        out.push_str(&toml_string(key.as_str()));
+        out.push('\n');
+        out.push_str("dialect = ");
+        let dialect = match dialect {
+            QuestDialect::Original => "original",
+            QuestDialect::EoPlus => "eqf",
+        };
+        out.push_str(&toml_string(dialect));
+        out.push('\n');
+        out.push_str("title = ");
+        out.push_str(&toml_string(&self.title));
+        out.push('\n');
+        out.push_str("notes = ");
+        out.push_str(&toml_string(&self.notes));
+        out.push('\n');
+        out
+    }
+
+    /// Parses `quests/<key>.toml`, checking the optional `key` field against
+    /// the file stem.
+    pub fn from_toml(key: &Key, text: &str) -> Result<Self, String> {
+        #[derive(serde::Deserialize)]
+        struct File {
+            #[serde(default)]
+            key: Option<String>,
+            #[serde(default)]
+            dialect: Option<String>,
+            #[serde(default)]
+            title: String,
+            #[serde(default)]
+            notes: String,
+        }
+        let parsed: File = toml::from_str(text).map_err(|error| error.to_string())?;
+        if let Some(file_key) = parsed.key
+            && file_key != key.as_str()
+        {
+            return Err(format!(
+                "metadata key `{file_key}` does not match file name `{key}`"
+            ));
+        }
+        if let Some(dialect) = parsed.dialect.as_deref()
+            && !matches!(dialect, "original" | "eqf" | "eoplus" | "oqf")
+        {
+            return Err(format!("unknown quest dialect `{dialect}`"));
+        }
+        Ok(Self {
+            title: parsed.title,
+            notes: parsed.notes,
+        })
+    }
+}
+
+fn toml_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 || ch == '\u{7f}' => {
+                out.push_str(&format!("\\u{:04X}", ch as u32));
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
 #[derive(Debug, Error)]
 pub enum ProjectError {
     #[error("{0}")]
@@ -137,6 +227,8 @@ struct Dirty {
     deleted_maps: BTreeSet<Key>,
     quests: BTreeSet<Key>,
     deleted_quests: BTreeSet<String>,
+    quest_meta: BTreeSet<Key>,
+    deleted_quest_meta: BTreeSet<String>,
     passthrough: BTreeSet<String>,
     deleted_passthrough: BTreeSet<String>,
     client_files: BTreeSet<String>,
@@ -160,6 +252,8 @@ impl Dirty {
             && self.deleted_maps.is_empty()
             && self.quests.is_empty()
             && self.deleted_quests.is_empty()
+            && self.quest_meta.is_empty()
+            && self.deleted_quest_meta.is_empty()
             && self.passthrough.is_empty()
             && self.deleted_passthrough.is_empty()
             && self.client_files.is_empty()
@@ -186,6 +280,8 @@ pub struct Project {
     /// Canonical schema-driven map documents keyed by map key.
     pub map_documents: IndexMap<Key, MapDocument>,
     pub quests: IndexMap<Key, QuestSource>,
+    /// Optional quest metadata (`quests/<key>.toml`), keyed by the quest key.
+    pub quest_meta: IndexMap<Key, QuestMeta>,
     /// Files kept verbatim, keyed by `server/<path>` or `client/<path>`.
     pub passthrough: IndexMap<String, Vec<u8>>,
     /// Canonical project files under `client/`, keyed relative to that folder
@@ -270,6 +366,7 @@ impl Project {
             attached,
             map_documents: IndexMap::new(),
             quests: IndexMap::new(),
+            quest_meta: IndexMap::new(),
             passthrough: IndexMap::new(),
             client_files: IndexMap::new(),
             graphics: GraphicsStore::default(),
@@ -520,6 +617,34 @@ impl Project {
         self.dirty.quests.insert(key.clone());
     }
 
+    pub fn mark_quest_meta_dirty(&mut self, key: &Key) {
+        self.touch();
+        self.dirty
+            .deleted_quest_meta
+            .retain(|path| path != &format!("{QUESTS_DIR}/{key}.toml"));
+        self.dirty.quest_meta.insert(key.clone());
+    }
+
+    /// Inserts, replaces or removes the optional metadata of `key`.
+    pub fn set_quest_meta(&mut self, key: Key, meta: Option<QuestMeta>) {
+        match meta {
+            Some(meta) if !meta.is_empty() => {
+                self.quest_meta.insert(key.clone(), meta);
+                self.mark_quest_meta_dirty(&key);
+            }
+            _ => {
+                let removed = self.quest_meta.shift_remove(&key);
+                if removed.is_some() {
+                    self.dirty.quest_meta.remove(&key);
+                    self.dirty
+                        .deleted_quest_meta
+                        .insert(format!("{QUESTS_DIR}/{key}.toml"));
+                    self.touch();
+                }
+            }
+        }
+    }
+
     pub fn mark_passthrough_dirty(&mut self, relative: &str) {
         self.touch();
         self.dirty.deleted_passthrough.remove(relative);
@@ -551,6 +676,9 @@ impl Project {
         }
         for key in self.quests.keys() {
             self.dirty.quests.insert(key.clone());
+        }
+        for key in self.quest_meta.keys() {
+            self.dirty.quest_meta.insert(key.clone());
         }
         for path in self.passthrough.keys() {
             self.dirty.passthrough.insert(path.clone());
@@ -758,7 +886,27 @@ impl Project {
     }
 
     pub fn insert_quest(&mut self, key: Key, source: QuestSource) {
-        self.quests.insert(key.clone(), source);
+        let new_dialect = source.dialect;
+        let previous = self.quests.insert(key.clone(), source);
+        self.mark_quest_dirty(&key);
+        if let Some(old) = previous
+            && old.dialect != new_dialect
+        {
+            // A dialect change writes the new extension and deletes the old file.
+            let old_path = format!("{QUESTS_DIR}/{key}.{}", old.dialect.extension());
+            self.dirty.deleted_quests.insert(old_path);
+        }
+    }
+
+    /// Inserts or replaces a quest source at `index` (clamped), preserving
+    /// the table order through renames.
+    pub fn insert_quest_at(&mut self, key: Key, index: usize, source: QuestSource) {
+        if self.quests.contains_key(&key) {
+            self.insert_quest(key, source);
+            return;
+        }
+        let index = index.min(self.quests.len());
+        self.quests.shift_insert(index, key.clone(), source);
         self.mark_quest_dirty(&key);
     }
 
@@ -1109,13 +1257,20 @@ impl Project {
                 let Some((stem, extension)) = entry.name.rsplit_once('.') else {
                     continue;
                 };
-                let Some(dialect) = QuestDialect::from_extension(extension) else {
-                    continue;
-                };
                 let key = Key::new(stem).map_err(|error| ProjectError::Parse {
                     path: path.clone(),
                     message: format!("invalid quest key: {error}"),
                 })?;
+                if extension == "toml" {
+                    jobs.push(Job {
+                        kind: JobKind::QuestMeta { key },
+                        path,
+                    });
+                    continue;
+                }
+                let Some(dialect) = QuestDialect::from_extension(extension) else {
+                    continue;
+                };
                 jobs.push(Job {
                     kind: JobKind::Quest { key, dialect },
                     path,
@@ -1147,6 +1302,7 @@ impl Project {
         let results = run_jobs(fs, &schemas, &jobs);
         let mut map_documents = IndexMap::new();
         let mut quests = IndexMap::new();
+        let mut quest_meta = IndexMap::new();
         let mut passthrough = IndexMap::new();
         let mut client_files = IndexMap::new();
         for (job, result) in jobs.iter().zip(results) {
@@ -1182,6 +1338,11 @@ impl Project {
                 }
                 ParsedJob::Quest { key, source } => {
                     quests.insert(key, source);
+                }
+                ParsedJob::QuestMeta { key, meta } => {
+                    if !meta.is_empty() {
+                        quest_meta.insert(key, meta);
+                    }
                 }
                 ParsedJob::Passthrough { relative, bytes } => {
                     passthrough.insert(relative, bytes);
@@ -1369,6 +1530,7 @@ impl Project {
             attached,
             map_documents,
             quests,
+            quest_meta,
             passthrough,
             client_files,
             graphics,
@@ -1487,7 +1649,27 @@ impl Project {
                 write_if_changed(fs, &path, &text)?;
             }
         }
+        for key in &dirty.quest_meta {
+            let Some(meta) = self.quest_meta.get(key) else {
+                continue;
+            };
+            let Some(source) = self.quests.get(key) else {
+                continue;
+            };
+            let text = meta.to_toml(key, source.dialect);
+            let path = join(root, &format!("{QUESTS_DIR}/{key}.toml"));
+            write_if_changed(fs, &path, text.as_bytes())?;
+        }
+        for key in &dirty.quest_meta {
+            if self.quest_meta.contains_key(key) {
+                continue;
+            }
+            delete_if_exists(fs, &join(root, &format!("{QUESTS_DIR}/{key}.toml")))?;
+        }
         for relative in &dirty.deleted_quests {
+            delete_if_exists(fs, &join(root, relative))?;
+        }
+        for relative in &dirty.deleted_quest_meta {
             delete_if_exists(fs, &join(root, relative))?;
         }
 
@@ -1663,6 +1845,7 @@ enum JobKind {
     OrphanRecord { table: String, key: Key },
     Map { key: Key },
     Quest { key: Key, dialect: QuestDialect },
+    QuestMeta { key: Key },
     Passthrough { relative: String },
     ClientFile { relative: String },
 }
@@ -1687,6 +1870,10 @@ enum ParsedJob {
     Quest {
         key: Key,
         source: QuestSource,
+    },
+    QuestMeta {
+        key: Key,
+        meta: QuestMeta,
     },
     Passthrough {
         relative: String,
@@ -1763,6 +1950,15 @@ fn parse_job(
                     dialect: *dialect,
                     text: decode_cp1252(&bytes),
                 },
+            })
+        }
+        JobKind::QuestMeta { key } => {
+            let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
+            let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
+            let meta = QuestMeta::from_toml(key, &text)?;
+            Ok(ParsedJob::QuestMeta {
+                key: key.clone(),
+                meta,
             })
         }
         JobKind::Passthrough { relative } => {

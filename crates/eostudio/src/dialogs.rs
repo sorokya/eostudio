@@ -11,11 +11,13 @@ use bevel::{
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbService, record_icon};
-use eostudio_core::edit::{validate_rename_key_text, validate_rename_map_key_text};
+use eostudio_core::edit::{
+    validate_rename_key_text, validate_rename_map_key_text, validate_rename_quest_key_text,
+};
 use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_core::index::{RefIndex, Source};
 use eostudio_core::keys::Key;
-use eostudio_core::project::Project;
+use eostudio_core::project::{Project, QuestDialect};
 use eostudio_core::record::Value;
 use eostudio_core::schema::{EO_CHAR_MAX, Role};
 use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
@@ -181,6 +183,10 @@ pub enum DeleteTarget {
     Map {
         key: Key,
     },
+    /// A quest stored as `quests/<key>.oqf|.eqf`.
+    Quest {
+        key: Key,
+    },
     /// A help page stored as `help/<name>.txt`.
     HelpPage {
         file: String,
@@ -192,13 +198,14 @@ impl DeleteTarget {
         match self {
             Self::Record { table, .. } => table,
             Self::Map { .. } => "maps",
+            Self::Quest { .. } => "quests",
             Self::HelpPage { .. } => "help",
         }
     }
 
     pub fn key(&self) -> Option<&Key> {
         match self {
-            Self::Record { key, .. } | Self::Map { key } => Some(key),
+            Self::Record { key, .. } | Self::Map { key } | Self::Quest { key } => Some(key),
             Self::HelpPage { .. } => None,
         }
     }
@@ -227,6 +234,9 @@ pub enum RenameTarget {
     Map {
         key: Key,
     },
+    Quest {
+        key: Key,
+    },
     /// A help page stored as `help/<name>.txt`.
     HelpPage {
         file: String,
@@ -238,20 +248,21 @@ impl RenameTarget {
         match self {
             Self::Record { table, .. } => table,
             Self::Map { .. } => "maps",
+            Self::Quest { .. } => "quests",
             Self::HelpPage { .. } => "help",
         }
     }
 
     pub fn key(&self) -> Option<&Key> {
         match self {
-            Self::Record { key, .. } | Self::Map { key } => Some(key),
+            Self::Record { key, .. } | Self::Map { key } | Self::Quest { key } => Some(key),
             Self::HelpPage { .. } => None,
         }
     }
 
     pub fn old_label(&self) -> String {
         match self {
-            Self::Record { key, .. } | Self::Map { key } => key.to_string(),
+            Self::Record { key, .. } | Self::Map { key } | Self::Quest { key } => key.to_string(),
             Self::HelpPage { file } => crate::help_doc::help_stem(file).unwrap_or(file).to_owned(),
         }
     }
@@ -291,6 +302,14 @@ pub struct NewMapDialog {
     pub height: String,
 }
 
+/// The open New Quest dialog (dialect choice).
+#[allow(dead_code)] // handles are kept for tests and future focus tweaks
+pub struct NewQuestDialog {
+    pub form: FormId,
+    pub dialect_combo: Handle<ComboBox<Msg>>,
+    pub dialect: QuestDialect,
+}
+
 pub const DEFAULT_MAP_WIDTH: i32 = 49;
 pub const DEFAULT_MAP_HEIGHT: i32 = 49;
 
@@ -327,6 +346,13 @@ fn target_display_name(project: &Project, target: &DeleteTarget) -> String {
                 Some(eostudio_core::map_model::map_display_name(key, map, schema))
             })
             .unwrap_or_else(|| key.to_string()),
+        DeleteTarget::Quest { key } => project
+            .quest_meta
+            .get(key)
+            .map(|meta| meta.title.trim())
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::tooltips::quest_display_name(project, key)),
         DeleteTarget::HelpPage { file } => {
             crate::help_doc::help_stem(file).unwrap_or(file).to_owned()
         }
@@ -340,6 +366,7 @@ fn rename_target_display_name(project: &Project, target: &RenameTarget) -> Strin
             key: key.clone(),
         },
         RenameTarget::Map { key } => DeleteTarget::Map { key: key.clone() },
+        RenameTarget::Quest { key } => DeleteTarget::Quest { key: key.clone() },
         RenameTarget::HelpPage { file } => DeleteTarget::HelpPage { file: file.clone() },
     };
     target_display_name(project, &delete)
@@ -507,7 +534,7 @@ pub fn show_delete_dialog(
             let image = site_icon(project, &site.source, thumbs);
             let state = match &site.source {
                 Source::Quest { .. } if !site.path.as_str().is_empty() => {
-                    Some(site.path.as_str().to_owned())
+                    Some(eostudio_core::quest::quest_site_state(site.path.as_str()).to_owned())
                 }
                 _ => None,
             };
@@ -558,6 +585,9 @@ pub fn update_rename_key_dialog(
         }
         RenameTarget::Map { key } => {
             validate_rename_map_key_text(project, key, text).map(|key| key.to_string())
+        }
+        RenameTarget::Quest { key } => {
+            validate_rename_quest_key_text(project, key, text).map(|key| key.to_string())
         }
         RenameTarget::HelpPage { file } => {
             crate::help_doc::validate_help_page_name(project, Some(file), text)
@@ -819,6 +849,64 @@ pub fn update_new_map_dialog(
 
 /// Shows the New Map width/height dialog. Both values are the EMF header's
 /// stored EO-char width/height (`0..=252`, DESIGN §4.5).
+/// Shows the New Quest dialog: choose the source dialect (`.oqf` or `.eqf`).
+pub fn show_new_quest_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewQuestDialog {
+    let width = 400;
+    let height = 186;
+    let mut form = ui
+        .form()
+        .caption("New Quest")
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Tree(TreeMsg::NewQuestResult(result)));
+    form.add(
+        Label::new("Create a new quest with a minimal valid template and a unique key.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 12, width - 24, 30),
+    );
+    form.add(
+        Label::new("Dialect:")
+            .show_accel_char(false)
+            .bounds(12, 52, 80, 14),
+    );
+    let dialect_combo = form.add(
+        ComboBox::new()
+            .style(ComboStyle::DropDownList)
+            .items(["Original (.oqf)", "EO+ (.eqf)"])
+            .selected(0)
+            .bounds(12, 70, 220, 21)
+            .on_change(|row| Msg::Tree(TreeMsg::NewQuestDialect(row.unwrap_or(0)))),
+    );
+    form.add(
+        Label::new("Original is the 0.0.28 grammar; EO+ is the .eqf grammar.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .text_color(bevel::ColorRole::GrayText)
+            .bounds(12, 102, width - 24, 30),
+    );
+    form.add(
+        Button::new("&OK")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 30 - 23, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 30 - 23, 78, 23),
+    );
+    form.ui().focus(dialect_combo);
+    NewQuestDialog {
+        form: form.id(),
+        dialect_combo,
+        dialect: QuestDialect::Original,
+    }
+}
+
 pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     let width = 420;
     let height = 212;
