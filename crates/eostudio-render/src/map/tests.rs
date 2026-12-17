@@ -561,6 +561,10 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
             .count(),
         1
     );
+    let centered = |tile: (i32, i32)| {
+        let origin = tile_to_view((0, 0), tile);
+        (origin.0 + 16, origin.1 + 8)
+    };
     let marker_positions: Vec<_> = scene
         .sprites
         .iter()
@@ -570,28 +574,12 @@ fn layer_toggles_editor_overlays_and_object_spec_hiding() {
     assert_eq!(
         marker_positions,
         vec![
-            (
-                EditorOverlayKind::Item.marker_id(),
-                tile_to_view((0, 0), (0, 0))
-            ),
-            (
-                EditorOverlayKind::Sign.marker_id(),
-                tile_to_view((0, 0), (1, 1))
-            ),
-            (
-                EditorOverlayKind::Warp.marker_id(),
-                tile_to_view((0, 0), (2, 1))
-            ),
-            (
-                EditorOverlayKind::Item.marker_id(),
-                tile_to_view((0, 0), (2, 2))
-            ),
-            (
-                EditorOverlayKind::Spawn.marker_id(),
-                tile_to_view((0, 0), (3, 3))
-            ),
-        ]
+            (EditorOverlayKind::Sign.marker_id(), centered((1, 1))),
+            (EditorOverlayKind::Warp.marker_id(), centered((2, 1))),
+        ],
+        "only warp/sign synthetic markers remain; they centre on their tiles"
     );
+    assert!(scene.lines.is_empty(), "no marker connector lines");
     let last_client = scene
         .sprites
         .iter()
@@ -635,40 +623,33 @@ fn chest_spec_renders_its_object_layer_art_and_editor_marker() {
             .iter()
             .any(|sprite| { sprite.src == key(4, 102) && sprite.dst == (292, 132) })
     );
-    // A chest spec tile also gets an editor overlay marker even without a
-    // chest item record.
-    assert!(scene.sprites.iter().any(|sprite| {
-        sprite.src == EditorOverlayKind::Item.marker_ref()
-            && sprite.dst == tile_to_view((0, 0), (0, 0))
-    }));
+    // The chest spec no longer draws a synthetic item marker; item spawn
+    // markers come from the real item ground graphic on item-spawn records.
+    assert!(
+        scene
+            .sprites
+            .iter()
+            .all(|sprite| sprite.src.gfx != crate::map::EDITOR_MARKER_GFX)
+    );
 }
 
 #[test]
-fn stack_layout_offsets_are_deterministic_and_do_not_overlap() {
-    let one = stack_offsets(1);
-    assert_eq!(one, vec![(0, 0)]);
-    for count in 2..=24usize {
-        let first = stack_offsets(count);
-        let second = stack_offsets(count);
-        assert_eq!(first, second, "count {count} deterministically laid out");
-        let unique: std::collections::HashSet<_> = first.iter().copied().collect();
-        assert_eq!(
-            unique.len(),
-            count,
-            "count {count} has unique anchors: {first:?}"
+fn stack_offsets_anchor_every_entry_on_the_tile_centre() {
+    for count in 1..=24usize {
+        let offsets = stack_offsets(count);
+        assert_eq!(offsets.len(), count);
+        assert!(
+            offsets.iter().all(|&offset| offset == (0, 0)),
+            "count {count} has no leaf padding: {offsets:?}"
         );
-        assert!(first.iter().all(|&offset| offset != (0, 0)));
-        for (index, offset) in first.iter().enumerate() {
-            assert_eq!(stack_offset(index, count), *offset);
+        for index in 0..count {
+            assert_eq!(stack_offset(index, count), (0, 0));
         }
     }
-    // Two entries sit opposite one another around the tile anchor.
-    assert_eq!(stack_offset(0, 2), (0, -stack_offset(1, 2).1));
-    assert_eq!(stack_offset(0, 2).0, stack_offset(1, 2).0);
 }
 
 #[test]
-fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
+fn entity_stack_entries_do_not_emit_synthetic_markers_or_connector_lines() {
     use eostudio_core::keys::Key;
 
     let mut map = empty_map(5, 5, 0);
@@ -678,9 +659,7 @@ fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
     for _ in 0..3 {
         push_spawn(&mut map, stack_tile.0, stack_tile.1, spawn_ref.clone());
     }
-    // A single spawn keeps its own marker and gets no connector line.
     push_spawn(&mut map, 1, 2, spawn_ref);
-    // Two chest items on one tile leaf around one chest marker.
     let item_tile = (3, 1);
     for _ in 0..2 {
         push_item(&mut map, item_tile.0, item_tile.1, item_ref.clone());
@@ -698,83 +677,14 @@ fn stacked_spawns_and_items_share_one_tile_marker_with_leaf_connectors() {
         &options,
         &mut hooks,
     );
-    // Exactly one spawn marker per spawn tile, both at the real tile origin.
-    let spawn_markers: Vec<_> = scene
-        .sprites
-        .iter()
-        .filter(|sprite| sprite.src == EditorOverlayKind::Spawn.marker_ref())
-        .map(|sprite| sprite.dst)
-        .collect();
-    assert_eq!(
-        spawn_markers,
-        vec![
-            tile_to_view((0, 0), stack_tile),
-            tile_to_view((0, 0), (1, 2)),
-        ],
-        "stacked spawns share one marker on the actual tile"
-    );
-    // One chest marker for the two stacked items.
-    let chest_markers: Vec<_> = scene
-        .sprites
-        .iter()
-        .filter(|sprite| sprite.src == EditorOverlayKind::Item.marker_ref())
-        .map(|sprite| sprite.dst)
-        .collect();
-    assert_eq!(chest_markers, vec![tile_to_view((0, 0), item_tile)]);
-    // Every stacked entry is off the centre tile.
-    for count in [2usize, 3, 6, 8] {
-        assert!(
-            stack_offsets(count).iter().all(|&offset| offset != (0, 0)),
-            "count {count}: stacked leaves never sit on the centre tile"
-        );
-    }
-    // One thin connector line per leafed entry: 3 spawns + 2 items.
-    assert_eq!(scene.lines.len(), 5, "one connector line per leaf");
-    let origin = tile_to_view((0, 0), stack_tile);
-    let center = (origin.0 + 32, origin.1 + 16);
-    for position in 0..3 {
-        let offset = stack_offset(position, 3);
-        assert!(
-            scene.lines.iter().any(|line| {
-                line.start == center
-                    && line.end == (origin.0 + offset.0 + 31, origin.1 + offset.1 + 40)
-                    && line.alpha > 0
-            }),
-            "spawn leaf {position} has a connector line to its feet"
-        );
-    }
-    let item_origin = tile_to_view((0, 0), item_tile);
-    let item_center = (item_origin.0 + 32, item_origin.1 + 16);
-    for position in 0..2 {
-        let offset = stack_offset(position, 2);
-        assert!(
-            scene.lines.iter().any(|line| {
-                line.start == item_center
-                    && line.end == (item_center.0 + offset.0, item_center.1 + offset.1)
-            }),
-            "item leaf {position} has a connector line to the tile centre"
-        );
-    }
-    // Hiding editor overlays hides the markers and connectors.
-    let off = options.clone().with_editor_overlays(false);
-    let scene = render_scene(
-        &map,
-        IRect::new(0, 0, 1000, 1000),
-        &Clock::from_ticks(0),
-        &source,
-        &off,
-        &mut hooks,
-    );
     assert!(
         scene
             .sprites
             .iter()
-            .all(|sprite| sprite.src.gfx != crate::map::EDITOR_MARKER_GFX)
+            .all(|sprite| sprite.src.gfx != crate::map::EDITOR_MARKER_GFX),
+        "NPC/item spawn markers are fitted entity graphics, not synthetic diamonds"
     );
-    assert!(
-        scene.lines.is_empty(),
-        "overlay connectors hide with markers"
-    );
+    assert!(scene.lines.is_empty(), "no connector lines are drawn");
 }
 
 #[test]
@@ -904,6 +814,13 @@ fn iso_grid_lines_follow_every_tile_diamond_edge() {
         &mut hooks,
     );
     assert!(!scene.lines.is_empty(), "iso grid produces overlay lines");
+    assert!(
+        scene
+            .lines
+            .iter()
+            .all(|line| line.color == [0, 0, 0] && (50..=70).contains(&line.alpha)),
+        "iso grid lines are thin dark lines at low alpha"
+    );
     let origin = tile_to_view((0, 0), (0, 0));
     let top = (origin.0 + 32, origin.1);
     let left = (origin.0, origin.1 + 16);

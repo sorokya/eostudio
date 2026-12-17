@@ -159,7 +159,20 @@ fn m7_b1_layer_list_and_palette_follow_active_layer() {
         map_doc_at(&h, &doc).edit.active_layer,
         LayerId::Grid(grid_key.clone())
     );
-    assert!(h.app().palette_dock.as_ref().unwrap().list.is_some());
+    {
+        let palette = h.app().palette_dock.as_ref().unwrap();
+        assert!(
+            palette.canvas.is_some() && palette.list.is_none(),
+            "grid palette uses the dense tile grid"
+        );
+        assert_eq!(
+            palette.tile_count(),
+            schema
+                .enum_def(&map_schema.grid_layers[0].enum_name)
+                .map(|definition| definition.values.len())
+                .unwrap_or(0)
+        );
+    }
 
     // Switch to an entity layer -> entity properties form is shown.
     let entity_key = map_schema.entity_layers[0].key.clone();
@@ -1870,21 +1883,39 @@ fn fb_mapdata_static_npc_direction_render_and_screenshot() {
     let _ = h.render();
     let viewport = map_doc_at(&h, &doc).viewport;
     let scene = h.ui()[viewport].renderer().scene();
+    let expected_frame = expected.first().expect("expected NPC standing frame");
+    let want_marker = eostudio_render::map::marker_sprite(
+        &source,
+        expected_frame.src,
+        expected_frame.flip_x,
+        anchor,
+        expected_frame.blend,
+    )
+    .expect("fitted NPC marker");
     assert!(
-        expected
-            .iter()
-            .all(|want| scene.sprites.iter().any(|sprite| {
-                sprite.src == want.src
-                    && sprite.dst == want.dst
-                    && sprite.flip_x == want.flip_x
-                    && sprite.blend == want.blend
-            })),
-        "static NPC at {tile:?} faces {expected_direction:?}; expected sprite {expected:?}"
+        scene.sprites.iter().any(|sprite| {
+            sprite.src == want_marker.src
+                && sprite.dst == want_marker.dst
+                && sprite.flip_x == want_marker.flip_x
+                && sprite.blend == want_marker.blend
+        }),
+        "static NPC at {tile:?} faces {expected_direction:?}; expected marker {want_marker:?}"
     );
     assert!(
-        !down.iter().any(|wrong| scene.sprites.iter().any(|sprite| {
-            sprite.src == wrong.src && sprite.dst == wrong.dst && sprite.flip_x == wrong.flip_x
-        })),
+        !down.iter().any(|wrong| {
+            let Some(wrong_marker) = eostudio_render::map::marker_sprite(
+                &source,
+                wrong.src,
+                wrong.flip_x,
+                anchor,
+                wrong.blend,
+            ) else {
+                return false;
+            };
+            scene.sprites.iter().any(|sprite| {
+                sprite.src == wrong_marker.src && sprite.flip_x == wrong_marker.flip_x
+            })
+        }),
         "static NPC is not drawn facing Down"
     );
 

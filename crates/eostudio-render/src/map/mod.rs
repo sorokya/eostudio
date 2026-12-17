@@ -11,19 +11,26 @@
 //! diamond-footprint inverse for the editor. Every layer's library, offsets,
 //! anchor, animation rule and pass come from the project's map schema.
 
+mod markers;
 pub mod projection;
+mod spec;
+
+pub use markers::{
+    FITTED_MARKER_BASE, fit_within, fitted_marker_image, is_fitted_marker, marker_sprite,
+    scale_nearest,
+};
+pub use spec::{ChairFacing, SpecGlyph, SpecStyle, spec_bitmap, spec_name, spec_style};
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use eostudio_core::map_model::{
-    MapDocument, entity_coord, entity_first_ref, entity_layer_by_role, entity_layer_records,
-    enum_value_i32, layer_fill_tile, map_height, map_width, spec_attr_int, spec_attr_str,
-    spec_grid, spec_i32_at, spec_variant,
+    MapDocument, entity_coord, entity_layer_by_role, entity_layer_records, enum_value_i32,
+    layer_fill_tile, map_height, map_width, spec_attr_int, spec_grid, spec_i32_at,
 };
-use eostudio_core::record::{Record, RefValue};
+use eostudio_core::record::Record;
 use eostudio_core::schema::{Anchor, AnimationRule, DrawPass, GraphicLayerDef, Schema};
 
 use crate::actors::Direction;
@@ -65,45 +72,6 @@ pub const STACK_BADGE_THRESHOLD: usize = 1;
 /// and the late layers at 30-60.
 const ENTITY_HOOK_ORDER: i64 = 25;
 
-/// Visual style of a tile spec in the editor's Specs layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SpecStyle {
-    pub color: [u8; 3],
-    pub glyph: char,
-}
-
-fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
-    let hex = text.strip_prefix('#')?;
-    if hex.len() != 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-    Some([r, g, b])
-}
-
-/// Colour and glyph for a stored tile spec value, read from the spec enum's
-/// `color` and `glyph` attributes in the map schema.
-pub fn spec_style(schema: &Schema, value: i32) -> SpecStyle {
-    let color = spec_attr_str(schema, value, "color")
-        .and_then(parse_hex_color)
-        .unwrap_or([170, 170, 170]);
-    let glyph = spec_attr_str(schema, value, "glyph")
-        .and_then(|text| text.chars().next())
-        .unwrap_or('?');
-    SpecStyle { color, glyph }
-}
-
-/// Display name of a tile spec for tooltips and the legend, from the enum
-/// value's `label` attribute or its variant name.
-pub fn spec_name(schema: &Schema, value: i32) -> String {
-    spec_attr_str(schema, value, "label")
-        .map(str::to_owned)
-        .or_else(|| spec_variant(schema, value).map(str::to_owned))
-        .unwrap_or_else(|| format!("spec {value}"))
-}
-
 /// Synthetic bitmap reference for one tile spec's coloured diamond and glyph.
 pub fn spec_marker_ref(value: i32) -> BitmapRef {
     let id = SPEC_MARKER_BASE + u32::try_from(value.max(0)).unwrap_or(0);
@@ -117,38 +85,16 @@ pub fn stack_badge_ref(count: usize) -> BitmapRef {
     BitmapRef::new(EDITOR_MARKER_GFX, STACK_BADGE_BASE + count)
 }
 
-/// Eight leaf positions around one tile in view-space pixels, clockwise from
-/// the top.
-const LEAF_RING_OFFSETS: [(i32, i32); 8] = [
-    (0, -72),
-    (48, -36),
-    (96, 0),
-    (48, 36),
-    (0, 72),
-    (-48, 36),
-    (-96, 0),
-    (-48, -36),
-];
-
-/// Deterministic non-overlapping leaf offset for entry `index` of `count`
-/// stacked entries on one tile.
-pub fn stack_offset(index: usize, count: usize) -> (i32, i32) {
-    if count <= 1 || index >= count {
-        return (0, 0);
-    }
-    let ring = index / 8;
-    let first = ring * 8;
-    let ring_count = (count - first).min(8);
-    let local = index - first;
-    let slot = ((local * 8 + ring_count / 2) / ring_count).min(7);
-    let (x, y) = LEAF_RING_OFFSETS[slot];
-    let scale = 1 + ring as i32;
-    (x * scale, y * scale)
+/// Stacked entities are no longer fanned out around the tile: every entry
+/// anchors at the marker on the tile centre and the stack count is shown by a
+/// badge. Kept for callers that place previews and hit-test stacked tiles.
+pub fn stack_offset(_index: usize, _count: usize) -> (i32, i32) {
+    (0, 0)
 }
 
 /// All stack offsets for `count` entries, in deterministic index order.
 pub fn stack_offsets(count: usize) -> Vec<(i32, i32)> {
-    (0..count).map(|index| stack_offset(index, count)).collect()
+    vec![(0, 0); count]
 }
 
 /// Cursor frame chosen by the client for `tile` (`TMainForm.cpp:1636-1649`):
@@ -181,14 +127,13 @@ fn entity_records_at<'a>(
         .collect()
 }
 
-/// Kinds of optional editor overlay markers, drawn after all client layers
-/// when [`MapRenderOptions::show_editor_overlays`] is set.
+/// Kinds of synthetic editor overlay markers (warp and sign tiles). Item and
+/// NPC spawn markers draw the real entity graphic fitted inside the tile
+/// diamond (see [`marker_sprite`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EditorOverlayKind {
     Warp,
     Sign,
-    Item,
-    Spawn,
 }
 
 impl EditorOverlayKind {
@@ -197,8 +142,6 @@ impl EditorOverlayKind {
         match self {
             Self::Warp => 1,
             Self::Sign => 2,
-            Self::Item => 3,
-            Self::Spawn => 4,
         }
     }
 
@@ -584,7 +527,6 @@ pub struct MapSpatialIndex {
     signs: TileRecords,
     spawns: TileRecords,
     items: TileRecords,
-    item_marker_specs: TileRecords,
 }
 
 impl MapSpatialIndex {
@@ -685,18 +627,6 @@ impl MapSceneCache {
         signs.sort();
         spawns.sort();
         items.sort();
-        let mut item_marker_specs = TileRecords::default();
-        if let Some((grid_def, grid)) = spec_grid(map, schema) {
-            for row in &grid.rows {
-                for tile in &row.tiles {
-                    let value = enum_value_i32(schema, &grid_def.enum_name, &tile.value);
-                    if spec_attr_str(schema, value, "marker") == Some("item_spawn") {
-                        item_marker_specs.insert((tile.x, row.y), 0);
-                    }
-                }
-            }
-        }
-        item_marker_specs.sort();
         self.index = MapSpatialIndex {
             prepared: true,
             extents,
@@ -704,7 +634,6 @@ impl MapSceneCache {
             signs,
             spawns,
             items,
-            item_marker_specs,
         };
     }
 
@@ -1059,10 +988,14 @@ fn push_preview_overlays(
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
         }
+        let size = marker_bitmap_size(marker.kind);
         scene.sprites.push(Sprite {
             src: marker.kind.marker_ref(),
             src_rect: None,
-            dst: origin,
+            dst: (
+                origin.0 + (TILE_WIDTH - size.0) / 2,
+                origin.1 + (TILE_HEIGHT - size.1) / 2,
+            ),
             flip_x: false,
             blend: preview_blend(Blend::Keyed, preview.alpha),
         });
@@ -1463,12 +1396,18 @@ pub fn map_scene_with_index(
     scene
 }
 
+/// Synthetic 32x16 warp/sign marker bitmap size. Markers are centred on the
+/// tile diamond's centre (`origin + (32, 16)`).
+fn marker_bitmap_size(_kind: EditorOverlayKind) -> (i32, i32) {
+    (32, 16)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_editor_overlays(
     scene: &mut Scene,
-    map: &MapDocument,
-    schema: &Schema,
-    options: &MapRenderOptions,
+    _map: &MapDocument,
+    _schema: &Schema,
+    _options: &MapRenderOptions,
     view: IRect,
     scroll_x: i32,
     scroll_y: i32,
@@ -1476,136 +1415,30 @@ fn push_editor_overlays(
     bounds: (i32, i32, i32, i32),
 ) {
     let (bx0, bx1, by0, by1) = bounds;
-    type Marker = (i32, i32, EditorOverlayKind, (i32, i32), u32);
+    type Marker = (i32, i32, EditorOverlayKind, u32);
     let mut markers: Vec<Marker> = Vec::new();
     index
         .warps
         .for_each_in(bx0, bx1, by0, by1, |(x, y), record| {
-            markers.push((x, y, EditorOverlayKind::Warp, (0, 0), record as u32));
+            markers.push((x, y, EditorOverlayKind::Warp, record as u32));
         });
     index
         .signs
         .for_each_in(bx0, bx1, by0, by1, |(x, y), record| {
-            markers.push((x, y, EditorOverlayKind::Sign, (0, 0), record as u32));
+            markers.push((x, y, EditorOverlayKind::Sign, record as u32));
         });
-
-    let mut spawn_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    index
-        .spawns
-        .for_each_in(bx0, bx1, by0, by1, |tile, record| {
-            spawn_tiles.entry(tile).or_default().push(record);
-        });
-    let mut item_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    index.items.for_each_in(bx0, bx1, by0, by1, |tile, record| {
-        item_tiles.entry(tile).or_default().push(record);
-    });
-
-    // One item marker per visible item-spawn tile or spec-marked tile.
-    let mut item_marker_tiles: HashSet<(i32, i32)> = item_tiles.keys().copied().collect();
-    index
-        .item_marker_specs
-        .for_each_in(bx0, bx1, by0, by1, |tile, _| {
-            item_marker_tiles.insert(tile);
-        });
-    let mut item_marker_tiles: Vec<(i32, i32)> = item_marker_tiles.into_iter().collect();
-    item_marker_tiles.sort_by_key(|&(x, y)| (y, x));
-    for (record_order, (x, y)) in item_marker_tiles.into_iter().enumerate() {
-        markers.push((x, y, EditorOverlayKind::Item, (0, 0), record_order as u32));
-    }
-    for ((x, y), indices) in &spawn_tiles {
-        markers.push((
-            *x,
-            *y,
-            EditorOverlayKind::Spawn,
-            (0, 0),
-            indices.first().copied().unwrap_or(0) as u32,
-        ));
-    }
-
-    // Connector lines from the tile centre to each leafed spawn/item.
-    let mut stack_tiles: BTreeMap<(i32, i32), (usize, usize)> = BTreeMap::new();
-    for ((x, y), indices) in &spawn_tiles {
-        let visible = if options.show_npcs { indices.len() } else { 0 };
-        stack_tiles.entry((*x, *y)).or_insert((0, 0)).0 = visible;
-    }
-    if options.show_items {
-        for ((x, y), indices) in &item_tiles {
-            stack_tiles.entry((*x, *y)).or_insert((0, 0)).1 = indices.len();
-        }
-    }
-    let role_layer_records = |role: &str| -> &[Record] {
-        entity_layer_by_role(schema, role)
-            .map(|layer| entity_layer_records(map, &layer.key))
-            .unwrap_or(&[])
-    };
-    let npc_records = role_layer_records("npc_spawn");
-    let item_records = role_layer_records("item_spawn");
-    let npc_layer = entity_layer_by_role(schema, "npc_spawn");
-    let item_layer = entity_layer_by_role(schema, "item_spawn");
-    let record_has_key_ref = |layer: Option<&eostudio_core::schema::EntityLayerDef>,
-                              records: &[Record],
-                              index: usize| {
-        layer
-            .and_then(|layer| records.get(index).map(|record| (layer, record)))
-            .and_then(|(layer, record)| entity_first_ref(layer, record))
-            .is_some_and(|reference| matches!(reference.value, RefValue::Key(_)))
-    };
-    for ((x, y), (spawn_count, item_count)) in stack_tiles {
-        let total = spawn_count + item_count;
-        if total <= 1 {
-            continue;
-        }
-        let origin = tile_origin(scroll_x, scroll_y, x, y);
-        let center = (origin.0 + TILE_WIDTH / 2, origin.1 + TILE_HEIGHT / 2);
-        let spawn_indices = if options.show_npcs {
-            spawn_tiles.get(&(x, y)).map_or(&[][..], Vec::as_slice)
-        } else {
-            &[]
-        };
-        let item_indices = if options.show_items {
-            item_tiles.get(&(x, y)).map_or(&[][..], Vec::as_slice)
-        } else {
-            &[]
-        };
-        for position in 0..total {
-            let is_item = position >= spawn_count;
-            let entry_index = if is_item {
-                item_indices.get(position - spawn_count)
-            } else {
-                spawn_indices.get(position)
-            };
-            let valid = match entry_index {
-                Some(index) if is_item => record_has_key_ref(item_layer, item_records, *index),
-                Some(index) => record_has_key_ref(npc_layer, npc_records, *index),
-                None => false,
-            };
-            if !valid {
-                continue;
-            }
-            let offset = stack_offset(position, total);
-            let color = if is_item {
-                [255, 236, 158]
-            } else {
-                [216, 255, 196]
-            };
-            let end = if is_item {
-                (center.0 + offset.0, center.1 + offset.1)
-            } else {
-                (origin.0 + offset.0 + 31, origin.1 + offset.1 + 40)
-            };
-            scene.lines.push(Line::new(center, end, color, 220));
-        }
-    }
-    markers.sort_by_key(|&(x, y, kind, _, order)| (y, x, kind.marker_id(), order));
-    for (x, y, kind, offset, _) in markers {
+    markers.sort_by_key(|&(x, y, kind, order)| (y, x, kind.marker_id(), order));
+    for (x, y, kind, _) in markers {
         let origin = tile_origin(scroll_x, scroll_y, x, y);
         if !intersects_view(origin, TILE_WIDTH, TILE_HEIGHT, view) {
             continue;
         }
-        let mut sprite = Sprite::new(
-            kind.marker_ref(),
-            (origin.0 + offset.0, origin.1 + offset.1),
+        let size = marker_bitmap_size(kind);
+        let dst = (
+            origin.0 + (TILE_WIDTH - size.0) / 2,
+            origin.1 + (TILE_HEIGHT - size.1) / 2,
         );
+        let mut sprite = Sprite::new(kind.marker_ref(), dst);
         sprite.blend = Blend::Keyed;
         scene.sprites.push(sprite);
     }
@@ -1670,8 +1503,10 @@ fn push_iso_grid(
     if x0 > x1 || y0 > y1 {
         return;
     }
-    const GRID_COLOR: [u8; 3] = [140, 172, 232];
-    const GRID_ALPHA: u8 = 150;
+    // Thin dark lines at low alpha (about 22%): readable without washing out
+    // the map, as requested for the iso grid overlay.
+    const GRID_COLOR: [u8; 3] = [0, 0, 0];
+    const GRID_ALPHA: u8 = 56;
     for y in y0..=y1 {
         for x in x0..=x1 {
             let (ox, oy) = tile_origin(scroll_x, scroll_y, x, y);

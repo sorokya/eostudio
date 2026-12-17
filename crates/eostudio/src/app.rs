@@ -3850,6 +3850,14 @@ impl App {
 
     fn handle_map_message(&mut self, ui: &mut Ui<Msg>, message: MapMsg) {
         let message = match message {
+            MapMsg::PaletteHint { hint } => {
+                if let Some(palette) = self.palette_dock.as_ref()
+                    && let Some(canvas) = palette.canvas
+                {
+                    ui[canvas].set_hint(hint);
+                }
+                return;
+            }
             MapMsg::Edit { doc, edit } => {
                 crate::map_edit::handle_edit(self, ui, &doc, edit);
                 self.refresh_commands(ui);
@@ -3986,7 +3994,8 @@ impl App {
             | MapMsg::DoorKeySelect { .. }
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
-            | MapMsg::DoorKeyRemove { .. } => return,
+            | MapMsg::DoorKeyRemove { .. }
+            | MapMsg::PaletteHint { .. } => return,
         };
         let Some(index) = self
             .documents
@@ -4013,7 +4022,8 @@ impl App {
             | MapMsg::DoorKeyCell { .. }
             | MapMsg::DoorKeyAdd { .. }
             | MapMsg::DoorKeyRemove { .. }
-            | MapMsg::FollowWarp { .. } => return,
+            | MapMsg::FollowWarp { .. }
+            | MapMsg::PaletteHint { .. } => return,
             MapMsg::Mouse { event, .. } => {
                 let Some(open) = self.open.as_ref() else {
                     return;

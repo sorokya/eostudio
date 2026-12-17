@@ -662,11 +662,11 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     let markers: Vec<_> = scene
         .sprites
         .iter()
-        .filter(|sprite| sprite.src == eostudio_render::map::EditorOverlayKind::Spawn.marker_ref())
+        .filter(|sprite| eostudio_render::map::is_fitted_marker(sprite.src))
         .collect();
     assert!(
         !markers.is_empty(),
-        "spawn markers remain visible with overlays on"
+        "fitted spawn markers remain visible with the layer on"
     );
     h.send(Msg::Map(MapMsg::ToggleOverlays {
         doc: map_doc.clone(),
@@ -680,15 +680,16 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         h.ui()[viewport].renderer().scene().clone()
     };
     assert!(
-        scene
-            .sprites
-            .iter()
-            .all(|sprite| sprite.src.gfx != eostudio_render::map::EDITOR_MARKER_GFX),
-        "editor overlays toggle hides markers and stack count badges"
+        scene.sprites.iter().all(|sprite| {
+            sprite.src.gfx != eostudio_render::map::EDITOR_MARKER_GFX
+                || eostudio_render::map::is_fitted_marker(sprite.src)
+                || sprite.src.id >= eostudio_render::map::STACK_BADGE_BASE
+        }),
+        "editor overlays toggle hides warp/sign markers"
     );
     assert!(
         scene.lines.is_empty(),
-        "editor overlays toggle hides stack connector lines"
+        "stack connector lines are never drawn"
     );
     h.send(Msg::Map(MapMsg::ToggleOverlays {
         doc: map_doc.clone(),
@@ -750,27 +751,23 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
             .expect("map doc");
         h.ui()[viewport].renderer().scene().clone()
     };
-    let chest_markers: Vec<_> = scene
+    let item_origin = eostudio_render::map::tile_to_view((0, 0), item_tile);
+    let item_markers: Vec<_> = scene
         .sprites
         .iter()
         .filter(|sprite| {
-            sprite.src == eostudio_render::map::EditorOverlayKind::Item.marker_ref()
-                && sprite.dst == eostudio_render::map::tile_to_view((0, 0), item_tile)
+            eostudio_render::map::is_fitted_marker(sprite.src)
+                && sprite.dst.0 >= item_origin.0
+                && sprite.dst.0 <= item_origin.0 + 32
+                && sprite.dst.1 >= item_origin.1
+                && sprite.dst.1 <= item_origin.1 + 16
         })
         .collect();
-    assert_eq!(
-        chest_markers.len(),
-        1,
-        "item stack has one chest marker on the tile"
-    );
     assert!(
-        scene.lines.iter().any(|line| line.end == {
-            let origin = eostudio_render::map::tile_to_view((0, 0), item_tile);
-            let offset = eostudio_render::map::stack_offset(1, 2);
-            (origin.0 + 32 + offset.0, origin.1 + 16 + offset.1)
-        }),
-        "item stack has connector lines"
+        !item_markers.is_empty(),
+        "item stack draws fitted item markers centred on the tile"
     );
+    assert!(scene.lines.is_empty(), "item stack has no connector lines");
     save_app_screenshot(&mut h, "m48-c-item-stack.png");
     h.pointer_leave();
     let _ = h.render();

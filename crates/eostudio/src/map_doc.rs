@@ -6,7 +6,7 @@
 //! cursor. Following a warp reuses (or opens) the destination document and
 //! centres it on the destination tile with a brief highlight.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,7 @@ use eostudio_core::keys::Key;
 use eostudio_core::map_model::{
     MapDocument as CoreMapDocument, entity_amount, entity_coord, entity_coord_triples,
     entity_direction, entity_first_ref, entity_layer_by_role, entity_layer_records,
-    entity_records_at, enum_value_i32, layer_fill_tile, map_display_name, spec_attr_str,
-    spec_i32_at, spec_variant,
+    entity_records_at, layer_fill_tile, map_display_name, spec_attr_str, spec_i32_at, spec_variant,
 };
 use eostudio_core::project::Project;
 use eostudio_core::record::{Record, RefValue, Value};
@@ -31,12 +30,11 @@ use eostudio_render::effects::ground_item_sprites;
 use eostudio_render::gpu::SceneViewport;
 use eostudio_render::map::{
     EDITOR_MARKER_GFX, MapHooks, MapPreview, MapRenderOptions, MapSceneCache, MapSpatialIndex,
-    PreviewEntityKind, STACK_BADGE_THRESHOLD, preview_blend, spec_name, spec_style,
-    stack_badge_ref, stack_offset, tile_to_view, view_to_tile,
+    PreviewEntityKind, STACK_BADGE_THRESHOLD, marker_sprite, preview_blend, stack_badge_ref,
+    tile_to_view, view_to_tile,
 };
 use eostudio_render::{
-    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite,
-    npc_frame_for, npc_sprites,
+    BitmapRef, BitmapSource, Camera, Clock, Direction, IRect, NpcAction, Scene, Sprite, npc_sprites,
 };
 
 use crate::bitmap_source::{AppBitmapSource, HIGHLIGHT_MARKER};
@@ -176,8 +174,6 @@ pub struct MapDocument {
     pub zoom_in_button: Handle<Button<Msg>>,
     pub zoom_reset_button: Handle<Button<Msg>>,
     pub zoom_label: Handle<Label>,
-    pub legend_panel: Handle<Panel>,
-    pub legend_items: Vec<(i32, Handle<Label>, usize)>,
     /// Fractional view-space pixel at the viewport's top-left, in the world
     /// projection anchored at tile `(0, 0)` (`tile_to_view((0, 0), tile)`).
     /// Never snapped to tiles or integer pixels.
@@ -358,23 +354,18 @@ impl MapDocument {
         view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
     }
 
-    /// Tile under a viewport-relative screen point, preferring the leaf of a
-    /// stacked spawn/item when the pointer is on it. Leaf hit-testing returns
-    /// the shared centre tile so tooltips and the stack chooser target that
-    /// tile.
+    /// Tile under a viewport-relative screen point. Stacked spawns/items anchor
+    /// on their tile centre, so the tile inverse is the stack hit-test.
     fn stack_hit_tile(
         &self,
-        map: &CoreMapDocument,
-        project: &Project,
-        source: &AppBitmapSource,
+        _map: &CoreMapDocument,
+        _project: &Project,
+        _source: &AppBitmapSource,
         point: (i32, i32),
     ) -> (i32, i32) {
         let zoom = f64::from(self.zoom.max(1));
         let view_x = self.camera.0 + f64::from(point.0) * 100.0 / zoom;
         let view_y = self.camera.1 + f64::from(point.1) * 100.0 / zoom;
-        if let Some(tile) = leaf_stack_tile_at(self, map, project, source, (view_x, view_y)) {
-            return tile;
-        }
         view_to_tile((0, 0), (view_x.floor() as i32, view_y.floor() as i32))
     }
 
@@ -891,150 +882,13 @@ pub fn activation_at(
         .map(|entry| entry.target)
 }
 
-fn sprite_contains(source: &AppBitmapSource, point: (f64, f64), sprite: &Sprite) -> Option<f64> {
-    let (width, height) = source.size(sprite.src)?;
-    let left = f64::from(sprite.dst.0);
-    let top = f64::from(sprite.dst.1);
-    let right = left + f64::from(width);
-    let bottom = top + f64::from(height);
-    if point.0 >= left - 1.0
-        && point.0 < right + 1.0
-        && point.1 >= top - 1.0
-        && point.1 < bottom + 1.0
-    {
-        let cx = (left + right) / 2.0;
-        let cy = (top + bottom) / 2.0;
-        Some((point.0 - cx).powi(2) + (point.1 - cy).powi(2))
-    } else {
-        None
-    }
-}
-
-fn leaf_stack_tile_at(
-    doc: &MapDocument,
-    map: &CoreMapDocument,
-    project: &Project,
-    source: &AppBitmapSource,
-    point: (f64, f64),
-) -> Option<(i32, i32)> {
-    let schema = project.map_schema()?;
-    let npc_layer = entity_layer_by_role(schema, "npc_spawn");
-    let item_layer = entity_layer_by_role(schema, "item_spawn");
-    let mut spawn_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    if doc.show_npcs
-        && let Some(layer) = npc_layer
-    {
-        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
-            if let Some(tile) = entity_coord(&layer.fields, record) {
-                spawn_tiles.entry(tile).or_default().push(index);
-            }
-        }
-    }
-    let mut item_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    if doc.show_items
-        && let Some(layer) = item_layer
-    {
-        for (index, record) in entity_layer_records(map, &layer.key).iter().enumerate() {
-            if let Some(tile) = entity_coord(&layer.fields, record) {
-                item_tiles.entry(tile).or_default().push(index);
-            }
-        }
-    }
-    let mut tiles: BTreeMap<(i32, i32), ()> = BTreeMap::new();
-    for tile in spawn_tiles.keys().chain(item_tiles.keys()) {
-        tiles.insert(*tile, ());
-    }
-    let mut best: Option<(f64, (i32, i32))> = None;
-    for tile in tiles.keys() {
-        let spawn_indices = spawn_tiles.get(tile).map_or(&[][..], Vec::as_slice);
-        let item_indices = item_tiles.get(tile).map_or(&[][..], Vec::as_slice);
-        let spawn_count = spawn_indices.len();
-        let total = spawn_count + item_indices.len();
-        if total <= 1 {
-            continue;
-        }
-        let origin = tile_to_view((0, 0), *tile);
-        for position in 0..total {
-            let offset = stack_offset(position, total);
-            let shifted = (origin.0 + offset.0, origin.1 + offset.1);
-            let sprites = if position >= spawn_count {
-                let Some(layer) = item_layer else {
-                    continue;
-                };
-                let Some(record) = item_indices
-                    .get(position - spawn_count)
-                    .and_then(|index| entity_layer_records(map, &layer.key).get(*index))
-                else {
-                    continue;
-                };
-                let Some(reference) = entity_first_ref(layer, record) else {
-                    continue;
-                };
-                let Some((graphic, is_gold)) =
-                    item_graphic_from_ref(project, &reference.table, reference.value)
-                else {
-                    continue;
-                };
-                ground_item_sprites(
-                    source,
-                    graphic,
-                    i64::from(entity_amount(layer, record).max(1)),
-                    is_gold,
-                    shifted,
-                )
-            } else {
-                let Some(layer) = npc_layer else {
-                    continue;
-                };
-                let Some(record) = spawn_indices
-                    .get(position)
-                    .and_then(|index| entity_layer_records(map, &layer.key).get(*index))
-                else {
-                    continue;
-                };
-                let Some(reference) = entity_first_ref(layer, record) else {
-                    continue;
-                };
-                let Some(graphic) =
-                    npc_graphic_from_ref(project, &reference.table, reference.value)
-                else {
-                    continue;
-                };
-                let direction = entity_direction(layer, record)
-                    .and_then(Direction::from_u8)
-                    .unwrap_or(Direction::Down);
-                npc_sprites(
-                    graphic,
-                    direction,
-                    NpcAction::Stand,
-                    0,
-                    shifted,
-                    None,
-                    source,
-                )
-            };
-            for sprite in &sprites {
-                if let Some(distance) = sprite_contains(source, point, sprite)
-                    && best.as_ref().is_none_or(|(old, _)| distance < *old)
-                {
-                    best = Some((distance, *tile));
-                }
-            }
-        }
-    }
-    best.map(|(_, tile)| tile)
-}
-
 struct MapSceneHooks<'a> {
     project: &'a Project,
     map: &'a CoreMapDocument,
     schema: &'a Schema,
     index: &'a MapSpatialIndex,
-    clock: Clock,
-    animate: bool,
     show_npcs: bool,
     show_items: bool,
-    show_editor_overlays: bool,
     source: &'a dyn BitmapSource,
     badges_drawn: HashSet<(i32, i32)>,
     preview: Option<MapPreview>,
@@ -1047,11 +901,8 @@ impl<'a> MapSceneHooks<'a> {
         map: &'a CoreMapDocument,
         schema: &'a Schema,
         index: &'a MapSpatialIndex,
-        clock: Clock,
-        animate: bool,
         show_npcs: bool,
         show_items: bool,
-        show_editor_overlays: bool,
         source: &'a dyn BitmapSource,
         preview: Option<MapPreview>,
     ) -> Self {
@@ -1060,11 +911,8 @@ impl<'a> MapSceneHooks<'a> {
             map,
             schema,
             index,
-            clock,
-            animate,
             show_npcs,
             show_items,
-            show_editor_overlays,
             source,
             badges_drawn: HashSet::new(),
             preview,
@@ -1085,6 +933,64 @@ impl<'a> MapSceneHooks<'a> {
         (spawns, items)
     }
 
+    fn push_item_marker(
+        &self,
+        graphic: i64,
+        amount: i64,
+        is_gold: bool,
+        anchor: (i32, i32),
+        alpha: Option<u8>,
+        scene: &mut Scene,
+    ) {
+        let Some(frame) = ground_item_sprites(self.source, graphic, amount, is_gold, anchor)
+            .into_iter()
+            .next()
+        else {
+            return;
+        };
+        let Some(mut marker) =
+            marker_sprite(self.source, frame.src, frame.flip_x, anchor, frame.blend)
+        else {
+            return;
+        };
+        if let Some(alpha) = alpha {
+            marker.blend = preview_blend(marker.blend, alpha);
+        }
+        scene.sprites.push(marker);
+    }
+
+    fn push_npc_marker(
+        &self,
+        graphic: i64,
+        direction: Direction,
+        anchor: (i32, i32),
+        alpha: Option<u8>,
+        scene: &mut Scene,
+    ) {
+        let Some(frame) = npc_sprites(
+            graphic,
+            direction,
+            NpcAction::Stand,
+            0,
+            anchor,
+            None,
+            self.source,
+        )
+        .into_iter()
+        .next() else {
+            return;
+        };
+        let Some(mut marker) =
+            marker_sprite(self.source, frame.src, frame.flip_x, anchor, frame.blend)
+        else {
+            return;
+        };
+        if let Some(alpha) = alpha {
+            marker.blend = preview_blend(marker.blend, alpha);
+        }
+        scene.sprites.push(marker);
+    }
+
     fn push_badge(
         &mut self,
         tile: (i32, i32),
@@ -1092,10 +998,7 @@ impl<'a> MapSceneHooks<'a> {
         count: usize,
         scene: &mut Scene,
     ) {
-        if !self.show_editor_overlays
-            || count <= STACK_BADGE_THRESHOLD
-            || !self.badges_drawn.insert(tile)
-        {
+        if count <= STACK_BADGE_THRESHOLD || !self.badges_drawn.insert(tile) {
             return;
         }
         let mut sprite = Sprite::new(stack_badge_ref(count), (anchor.0 + 34, anchor.1 - 8));
@@ -1113,7 +1016,7 @@ impl MapHooks for MapSceneHooks<'_> {
             let (spawn_count, item_count) = self.visible_counts(tile);
             let total = spawn_count + item_count;
             let records = entity_layer_records(self.map, &layer.key);
-            for (position, index) in self.index.entity_indices_at("item_spawn", tile).enumerate() {
+            for index in self.index.entity_indices_at("item_spawn", tile) {
                 let Some(record) = records.get(index) else {
                     continue;
                 };
@@ -1126,37 +1029,28 @@ impl MapHooks for MapSceneHooks<'_> {
                     continue;
                 };
                 let amount = i64::from(entity_amount(layer, record).max(1));
-                let offset = stack_offset(spawn_count + position, total);
-                let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
-                scene.sprites.extend(ground_item_sprites(
-                    self.source,
-                    graphic,
-                    amount,
-                    is_gold,
-                    shifted,
-                ));
+                self.push_item_marker(graphic, amount, is_gold, anchor, None, scene);
+                break;
             }
             self.push_badge(tile, anchor, total, scene);
         }
-        if let Some(preview) = &self.preview {
-            for entity in preview
-                .entities
-                .iter()
-                .filter(|entity| entity.kind == PreviewEntityKind::Item && entity.tile == tile)
-            {
-                let shifted = (anchor.0 + entity.offset.0, anchor.1 + entity.offset.1);
-                let mut sprites = ground_item_sprites(
-                    self.source,
-                    entity.graphic,
-                    entity.amount,
-                    entity.is_gold,
-                    shifted,
-                );
-                for sprite in &mut sprites {
-                    sprite.blend = preview_blend(sprite.blend, preview.alpha);
-                }
-                scene.sprites.extend(sprites);
-            }
+        let preview_item = self.preview.as_ref().and_then(|preview| {
+            let mut matching = preview.entities.iter().filter(|entity| {
+                entity.kind == PreviewEntityKind::Item && entity.tile == tile && entity.graphic > 0
+            });
+            let first = matching.next()?;
+            let count = 1 + matching.count();
+            Some((
+                first.graphic,
+                first.amount,
+                first.is_gold,
+                preview.alpha,
+                count,
+            ))
+        });
+        if let Some((graphic, amount, is_gold, alpha, count)) = preview_item {
+            self.push_item_marker(graphic, amount, is_gold, anchor, Some(alpha), scene);
+            self.push_badge(tile, anchor, count, scene);
         }
     }
 
@@ -1168,7 +1062,7 @@ impl MapHooks for MapSceneHooks<'_> {
             let (spawn_count, item_count) = self.visible_counts(tile);
             let total = spawn_count + item_count;
             let records = entity_layer_records(self.map, &layer.key);
-            for (position, index) in self.index.entity_indices_at("npc_spawn", tile).enumerate() {
+            for index in self.index.entity_indices_at("npc_spawn", tile) {
                 let Some(record) = records.get(index) else {
                     continue;
                 };
@@ -1180,54 +1074,26 @@ impl MapHooks for MapSceneHooks<'_> {
                 else {
                     continue;
                 };
-                let frame = if self.animate {
-                    npc_frame_for(self.clock, graphic, NpcAction::Stand, 0).unwrap_or(0)
-                } else {
-                    0
-                };
                 let direction = entity_direction(layer, record)
                     .and_then(Direction::from_u8)
                     .unwrap_or(Direction::Down);
-                let offset = stack_offset(position, total);
-                let shifted = (anchor.0 + offset.0, anchor.1 + offset.1);
-                scene.sprites.extend(npc_sprites(
-                    graphic,
-                    direction,
-                    NpcAction::Stand,
-                    frame,
-                    shifted,
-                    None,
-                    self.source,
-                ));
+                self.push_npc_marker(graphic, direction, anchor, None, scene);
+                break;
             }
             self.push_badge(tile, anchor, total, scene);
         }
-        if let Some(preview) = &self.preview {
-            for entity in preview
+        let preview_npc = self.preview.as_ref().and_then(|preview| {
+            let mut matching = preview
                 .entities
                 .iter()
-                .filter(|entity| entity.kind == PreviewEntityKind::Npc && entity.tile == tile)
-            {
-                let frame = if self.animate {
-                    npc_frame_for(self.clock, entity.graphic, NpcAction::Stand, 0).unwrap_or(0)
-                } else {
-                    0
-                };
-                let shifted = (anchor.0 + entity.offset.0, anchor.1 + entity.offset.1);
-                let mut sprites = npc_sprites(
-                    entity.graphic,
-                    entity.direction,
-                    NpcAction::Stand,
-                    frame,
-                    shifted,
-                    None,
-                    self.source,
-                );
-                for sprite in &mut sprites {
-                    sprite.blend = preview_blend(sprite.blend, preview.alpha);
-                }
-                scene.sprites.extend(sprites);
-            }
+                .filter(|entity| entity.kind == PreviewEntityKind::Npc && entity.tile == tile);
+            let first = matching.next()?;
+            let count = 1 + matching.count();
+            Some((first.graphic, first.direction, preview.alpha, count))
+        });
+        if let Some((graphic, direction, alpha, count)) = preview_npc {
+            self.push_npc_marker(graphic, direction, anchor, Some(alpha), scene);
+            self.push_badge(tile, anchor, count, scene);
         }
     }
 }
@@ -1274,7 +1140,7 @@ pub(crate) fn build_scene_for_camera_cached(
     source: &dyn BitmapSource,
     options: &MapRenderOptions,
     clock: &Clock,
-    animate: bool,
+    _animate: bool,
     show_npcs: bool,
     show_items: bool,
     highlight: Option<(i32, i32)>,
@@ -1303,11 +1169,8 @@ pub(crate) fn build_scene_for_camera_cached(
         map,
         schema,
         index,
-        *clock,
-        animate,
         show_npcs,
         show_items,
-        options.show_editor_overlays,
         source,
         options.preview.clone(),
     );
@@ -1528,14 +1391,6 @@ fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
     let caption = format!("{}%", doc.zoom);
     if ui[doc.zoom_label].caption() != caption {
         ui[doc.zoom_label].set_caption(caption);
-    }
-    if ui[doc.legend_panel].is_visible() != doc.show_specs {
-        ui[doc.legend_panel].set_visible(doc.show_specs);
-    }
-    for (_, label, _) in &doc.legend_items {
-        if ui[*label].is_visible() != doc.show_specs {
-            ui[*label].set_visible(doc.show_specs);
-        }
     }
     if ui[doc.viewport].is_animating() != doc.animate {
         ui[doc.viewport].set_animating(doc.animate);
@@ -1833,8 +1688,7 @@ pub fn build_map_document_with_thumbs(
     (panel, document)
 }
 
-/// Builds the shared map viewer (toolbar, status bar, viewport and specs
-/// legend) inside `content`. Shared by map documents and the modal coordinate
+/// Builds the shared map viewer (toolbar, status bar and viewport) inside `content`. Shared by map documents and the modal coordinate
 /// picker; M7's map editor extends this same component.
 const SHAPE_PANEL_W: i32 = 168;
 const SHAPE_PANEL_H: i32 = 124;
@@ -2203,64 +2057,6 @@ pub(crate) fn build_map_view_inner(
         None
     };
 
-    // Specs legend: shown while the Specs layer is on, listing every spec
-    // present in the map with its colour/glyph and count.
-    let legend_panel = ui.add(
-        content,
-        Panel::new()
-            .bevel_outer(Bevel::Lowered)
-            .align(Align::Right)
-            .bounds(0, 0, 188, 0)
-            .visible(false),
-    );
-    let mut legend_items = Vec::new();
-    if let (Some(map), Some(schema)) = (map, schema) {
-        let mut counts: BTreeMap<i32, usize> = BTreeMap::new();
-        if let Some(grid_def) = eostudio_core::map_model::spec_grid_def(schema)
-            && let Some(grid) = map.grid_layers.get(&grid_def.key)
-        {
-            for row in &grid.rows {
-                for tile in &row.tiles {
-                    *counts
-                        .entry(enum_value_i32(schema, &grid_def.enum_name, &tile.value))
-                        .or_insert(0) += 1;
-                }
-            }
-        }
-        ui.add(
-            legend_panel,
-            Label::new("Specs legend")
-                .show_accel_char(false)
-                .bounds(8, 4, 172, 14),
-        );
-        if counts.is_empty() {
-            ui.add(
-                legend_panel,
-                Label::new("No tile specs")
-                    .show_accel_char(false)
-                    .bounds(8, 22, 172, 14),
-            );
-        } else {
-            for (index, (spec, count)) in counts.into_iter().enumerate() {
-                let style = spec_style(schema, spec);
-                let text = format!("{}  {} ({})", style.glyph, spec_name(schema, spec), count);
-                let label = ui.add(
-                    legend_panel,
-                    Label::new(text)
-                        .show_accel_char(false)
-                        .text_color(Color::new(
-                            style.color[0],
-                            style.color[1],
-                            style.color[2],
-                            255,
-                        ))
-                        .bounds(8, 22 + index as i32 * 16, 172, 14),
-                );
-                legend_items.push((spec, label, count));
-            }
-        }
-    }
-
     let viewport = ui.add(
         content,
         Viewport::new(SceneViewport::new(source.clone()))
@@ -2339,8 +2135,6 @@ pub(crate) fn build_map_view_inner(
         zoom_in_button,
         zoom_reset_button,
         zoom_label,
-        legend_panel,
-        legend_items,
         camera,
         center,
         zoom,
@@ -2410,7 +2204,7 @@ pub fn view_state(doc: &MapDocument) -> MapViewState {
 }
 
 /// Applies app-wide view toggles to a map document, rebuilding its scene and
-/// syncing its toolbar and legend when anything changed.
+/// syncing its toolbar when anything changed.
 pub fn apply_view_state(
     ui: &mut Ui<Msg>,
     doc: &mut MapDocument,

@@ -294,4 +294,12 @@ impl Default for Camera {
 pub trait BitmapSource {
     fn size(&self, r: BitmapRef) -> Option<(u32, u32)>;
     fn pixels(&self, r: BitmapRef) -> Option<Arc<Rgba8>>;
+
+    /// Returns a synthetic bitmap reference containing `r` scaled with
+    /// nearest-neighbour sampling to fit within `max_width × max_height`
+    /// (preserving aspect ratio) for editor entity markers. Sources that do
+    /// not generate fitted marker bitmaps return `None`.
+    fn fitted_marker(&self, _r: BitmapRef, _max_width: u32, _max_height: u32) -> Option<BitmapRef> {
+        None
+    }
 }
