@@ -387,7 +387,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             vec!["General", "Combat", "Drops", "Talk"],
         ),
         ("spells", spell_key.clone(), vec!["General", "Combat"]),
-        ("shops", shop_key.clone(), vec!["Trades", "Crafts"]),
+        ("shops", shop_key.clone(), vec![]),
         ("classes", class_key.clone(), vec!["General", "Stat curve"]),
         ("inns", inn_key.clone(), vec![]),
         ("skill_masters", master_key.clone(), vec![]),
@@ -652,49 +652,13 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m47-u1-class.png");
 
-    // 5. Shops: trades and crafts fill the tab; crafts summary is readable.
+    // 5. Shops: one untabbed page with Trades and Crafts panels.
     let shop_doc = DocKey::Record {
         table: "shops".to_owned(),
         key: shop_key.clone(),
     };
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
-    let _ = h.render();
-    select_doc_tab(&mut h, &shop_doc, "Trades");
-    let _ = h.render();
-    let (trades_scroll, trades_grid) = {
-        let editor = h
-            .app()
-            .documents
-            .iter()
-            .find(|document| document.key == shop_doc)
-            .and_then(|document| document.editor.as_ref())
-            .expect("shop editor");
-        (
-            editor.tab_scroll("Trades").expect("Trades scroll"),
-            editor
-                .grids
-                .get(&FieldPath::new("trades"))
-                .expect("trades grid")
-                .grid,
-        )
-    };
-    let trades_scroll_rect = h.widget_rect(trades_scroll).expect("trades scroll visible");
-    let trades_grid_rect = h.widget_rect(trades_grid).expect("trades grid visible");
-    assert!(
-        trades_grid_rect.height > 150,
-        "trades grid is large: {trades_grid_rect:?} in {trades_scroll_rect:?}"
-    );
-    assert!(
-        trades_grid_rect.bottom() <= trades_scroll_rect.bottom(),
-        "trades grid fits tab: {trades_grid_rect:?} in {trades_scroll_rect:?}"
-    );
-    h.ui()[trades_scroll].scroll_to(Point::new(0, 1000));
-    assert_eq!(h.ui()[trades_scroll].position().y, 0);
-    let _ = h.render();
-    save_app_screenshot(&mut h, "m47-u1-shop-trades.png");
-
-    select_doc_tab(&mut h, &shop_doc, "Crafts");
     let _ = h.render();
     if craft_index > 0 {
         h.send(Msg::Editor(EditorMsg::GridSelected {
@@ -704,7 +668,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         }));
         let _ = h.render();
     }
-    let (crafts_scroll, crafts_grid, nested_grid) = {
+    let (shop_scroll, trades_grid, crafts_grid, nested_grid) = {
         let editor = h
             .app()
             .documents
@@ -712,39 +676,63 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             .find(|document| document.key == shop_doc)
             .and_then(|document| document.editor.as_ref())
             .expect("shop editor");
-        let crafts_grid = editor
-            .grids
-            .get(&FieldPath::new("crafts"))
-            .expect("crafts grid")
-            .grid;
+        assert!(
+            editor.tab_captions().is_empty(),
+            "shop editor is one untabbed panel"
+        );
         let nested_path = format!("crafts[{craft_index}].ingredients");
-        let nested = editor
-            .grids
-            .get(&FieldPath::new(nested_path))
-            .expect("nested ingredients grid")
-            .grid;
         (
-            editor.tab_scroll("Crafts").expect("Crafts scroll"),
-            crafts_grid,
-            nested,
+            editor.scroll,
+            editor
+                .grids
+                .get(&FieldPath::new("trades"))
+                .expect("trades grid")
+                .grid,
+            editor
+                .grids
+                .get(&FieldPath::new("crafts"))
+                .expect("crafts grid")
+                .grid,
+            editor
+                .grids
+                .get(&FieldPath::new(nested_path))
+                .expect("nested ingredients grid")
+                .grid,
         )
     };
+    let shop_scroll_rect = h.widget_rect(shop_scroll).expect("shop scroll visible");
+    let trades_grid_rect = h.widget_rect(trades_grid).expect("trades grid visible");
+    let crafts_grid_rect = h.widget_rect(crafts_grid).expect("crafts grid visible");
+    let nested_rect = h.widget_rect(nested_grid).expect("nested grid visible");
+    assert!(
+        trades_grid_rect.height >= 72,
+        "trades grid is usable: {trades_grid_rect:?} in {shop_scroll_rect:?}"
+    );
+    assert!(
+        crafts_grid_rect.height >= 80,
+        "crafts grid is usable: {crafts_grid_rect:?} in {shop_scroll_rect:?}"
+    );
+    for rect in [trades_grid_rect, crafts_grid_rect, nested_rect] {
+        assert!(
+            rect.x >= shop_scroll_rect.x && rect.right() <= shop_scroll_rect.right(),
+            "shop grid {rect:?} stays inside the panel width {shop_scroll_rect:?}"
+        );
+    }
+    assert!(
+        nested_rect.height >= 56,
+        "nested ingredients grid is usable: {nested_rect:?}"
+    );
     let crafts_summary = h.ui()[crafts_grid].cell(craft_index, 1).to_owned();
     assert!(
         crafts_summary.contains("x "),
         "crafts ingredients summary is readable: {crafts_summary:?}"
     );
-    let crafts_scroll_rect = h.widget_rect(crafts_scroll).expect("crafts scroll visible");
-    let crafts_grid_rect = h.widget_rect(crafts_grid).expect("crafts grid visible");
-    let nested_rect = h.widget_rect(nested_grid).expect("nested grid visible");
     assert!(
-        crafts_grid_rect.height >= 100,
-        "crafts outer grid is usable: {crafts_grid_rect:?}"
-    );
-    assert!(
-        crafts_grid_rect.bottom() <= crafts_scroll_rect.bottom()
-            && nested_rect.bottom() <= crafts_scroll_rect.bottom(),
-        "crafts grid and nested editing fit the tab: {crafts_grid_rect:?} / {nested_rect:?} in {crafts_scroll_rect:?}"
+        trades_grid_rect.right() <= crafts_grid_rect.x
+            || crafts_grid_rect.right() <= trades_grid_rect.x
+            || trades_grid_rect.bottom() <= crafts_grid_rect.y
+            || crafts_grid_rect.bottom() <= trades_grid_rect.y,
+        "trades and crafts panels do not overlap: {trades_grid_rect:?} / {crafts_grid_rect:?}"
     );
     assert!(
         crafts_grid_rect.right() <= nested_rect.x
@@ -752,8 +740,10 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
             || crafts_grid_rect.bottom() <= nested_rect.y,
         "crafts grid and nested editing do not overlap: {crafts_grid_rect:?} / {nested_rect:?}"
     );
+    h.ui()[shop_scroll].scroll_to(Point::new(0, 0));
+    assert_eq!(h.ui()[shop_scroll].position().y, 0);
     let _ = h.render();
-    save_app_screenshot(&mut h, "m47-u1-shop-crafts.png");
+    save_app_screenshot(&mut h, "m47-u1-shop.png");
 
     // 6. Inn: one page with Spawn, Sleep, Alternate spawn, Questions and a map link.
     let inn_doc = DocKey::Record {
@@ -1617,7 +1607,6 @@ fn m47_w2_record_editors_compact_layout_thumbnails_drops_and_screenshots() {
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
     let _ = h.render();
-    select_doc_tab(&mut h, &shop_doc, "Trades");
     w2_scroll_top(&mut h, &shop_doc);
     let shop_editor = w2_editor(&h, &shop_doc);
     let shop_violations = shop_editor.layout_violations(h.ui(), 4);

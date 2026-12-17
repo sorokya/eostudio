@@ -971,63 +971,47 @@ fn m47_v1_screenshot_tour() {
             "Shop record editor for {name} (`{}`), opened from the Shops table",
             shop_key.as_str()
         );
-        for (tab, what, desc) in [
-            ("General", "shop-general", format!("{base} — General page.")),
-            ("Trades", "shop-trades", format!("{base} — Trades page.")),
-        ] {
-            if m47_v1_select_tab(&mut h, &doc, tab) {
-                m47_v1_scroll_top(&mut h, &doc);
-                let _ = h.render();
-                tour.shot(&mut h, "records", what, &desc);
-            } else {
-                tour.skip(
-                    &format!("Shop {tab} page"),
-                    "tab was not present in the shop editor",
-                );
-            }
-        }
-        if m47_v1_select_tab(&mut h, &doc, "Crafts") {
-            h.send(Msg::Editor(EditorMsg::GridSelected {
-                doc: doc.clone(),
-                path: FieldPath::new("crafts"),
-                row: craft_index,
-            }));
+        m47_v1_scroll_top(&mut h, &doc);
+        let _ = h.render();
+        tour.shot(
+            &mut h,
+            "records",
+            "shop-general",
+            &format!("{base} — single panel with Trades and Crafts."),
+        );
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: doc.clone(),
+            path: FieldPath::new("crafts"),
+            row: craft_index,
+        }));
+        let _ = h.render();
+        let nested_path = format!("crafts[{craft_index}].ingredients");
+        if let Some(nested) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new(nested_path.clone())))
+            .map(|grid| grid.grid)
+        {
+            let row = (0..4)
+                .find(|row| {
+                    let cell = h.ui()[nested].cell(*row, 0);
+                    !cell.is_empty() && !cell.contains("empty")
+                })
+                .unwrap_or(0);
+            h.ui()[nested].select(Some((row, 0)));
             let _ = h.render();
-            let nested_path = format!("crafts[{craft_index}].ingredients");
-            if let Some(nested) = h
-                .app()
-                .documents
-                .iter()
-                .find(|document| document.key == doc)
-                .and_then(|document| document.editor.as_ref())
-                .and_then(|editor| editor.grids.get(&FieldPath::new(nested_path.clone())))
-                .map(|grid| grid.grid)
-            {
-                let row = (0..4)
-                    .find(|row| {
-                        let cell = h.ui()[nested].cell(*row, 0);
-                        !cell.is_empty() && !cell.contains("empty")
-                    })
-                    .unwrap_or(0);
-                h.ui()[nested].select(Some((row, 0)));
-                let _ = h.render();
-            }
-            let _ = h.render();
-            tour.shot(
-                &mut h,
-                "records",
-                "shop-crafts-nested-ingredient",
-                &format!("{base} — Crafts page with craft row {craft_index} selected and a nested ingredient row selected."),
-            );
-        } else {
-            tour.skip(
-                "Shop Crafts page",
-                "Crafts tab was not present in the shop editor",
-            );
         }
-        if m47_v1_select_tab(&mut h, &doc, "General") {
-            let _ = m47_v1_used_by_shot(&mut tour, &mut h, &doc, "records", "shop-used-by", &base);
-        }
+        let _ = h.render();
+        tour.shot(
+            &mut h,
+            "records",
+            "shop-crafts-nested-ingredient",
+            &format!("{base} — one panel with craft row {craft_index} selected and a nested ingredient row selected."),
+        );
+        let _ = m47_v1_used_by_shot(&mut tour, &mut h, &doc, "records", "shop-used-by", &base);
         shop_doc_for_pickers = Some((doc, shop_key));
     } else {
         tour.skip("Shop editor", "no shop records in the test data");
@@ -2739,9 +2723,6 @@ fn m11_final_tour() {
         .or_else(|| m47_v1_sorted_keys(&project, "shops").first().cloned())
     {
         let doc = m47_v1_open_record(&mut h, "shops", &key);
-        if !m47_v1_select_tab(&mut h, &doc, "General") {
-            m47_v1_scroll_top(&mut h, &doc);
-        }
         m47_v1_scroll_top(&mut h, &doc);
         w2_settle_thumbs(&mut h);
         let _ = h.render();
@@ -2749,7 +2730,7 @@ fn m11_final_tour() {
             &mut h,
             "shop-editor",
             &format!(
-                "Shop editor for {} (`{}`) on the General page with trades/crafts panels.",
+                "Shop editor for {} (`{}`) on the single panel with trades/crafts grids.",
                 f7_record_name(&project, "shops", &key),
                 key.as_str()
             ),
@@ -4122,9 +4103,6 @@ fn ux_audit_tour() {
             })
         {
             let doc = m47_v1_open_record(&mut h, "shops", &shop_key);
-            if !m47_v1_select_tab(&mut h, &doc, "General") {
-                m47_v1_scroll_top(&mut h, &doc);
-            }
             m47_v1_scroll_top(&mut h, &doc);
             w2_settle_thumbs(&mut h);
             let _ = h.render();

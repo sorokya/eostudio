@@ -1316,10 +1316,15 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         .into_iter()
         .find_map(|(table, source)| (table == "shops").then_some(source))
         .expect("shops preset");
-    let custom = m49h_custom_schema_source("shops", shop_source).replace(
-        "label = \"Trades\"\ngroup = \"Trades\"\ntab = \"Trades\"",
-        "label = \"Trades\"\nwidget = \"master_detail\"\ncolumns = [\"item_id\", \"buy_price\", \"sell_price\"]\ngroup = \"Trades\"\ntab = \"Trades\"",
-    );
+    let custom = m49h_custom_schema_source("shops", shop_source)
+        .replace(
+            "label = \"Trades\"\ngroup = \"Trades\"\ntab = \"General\"",
+            "label = \"Trades\"\nwidget = \"master_detail\"\ncolumns = [\"item_id\", \"buy_price\", \"sell_price\"]\ngroup = \"Trades\"\ntab = \"Trades\"",
+        )
+        .replace(
+            "label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"General\"",
+            "label = \"Crafts\"\ngroup = \"Crafts\"\ntab = \"Crafts\"",
+        );
     assert!(custom.contains("widget = \"master_detail\""));
     fs::write(project_dir.join("schema/shops.toml"), custom).expect("write custom shops schema");
 
@@ -1657,7 +1662,6 @@ fn m49_h_screenshots_skill_master_and_extra_fields_tables() {
     let _ = h.render();
 
     let shop_doc = m47_v1_open_record(&mut h, "shops", &shop_key);
-    select_doc_tab(&mut h, &shop_doc, "Trades");
     let _ = h.render();
     let _ = h.render();
     let editor = w2_editor(&h, &shop_doc);

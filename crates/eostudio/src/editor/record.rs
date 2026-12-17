@@ -4733,6 +4733,91 @@ fn layout_master_detail(
     }
 }
 
+/// Lays out a page made only of list sections (for example a shop's Trades and
+/// Crafts tables): side by side on wide windows, stacked on narrow ones, with
+/// the grids filling the available height instead of clustering at the top.
+fn layout_list_sections_page(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    tab: &TabLayout,
+    content_width: i32,
+    available: i32,
+    max_tab_height: i32,
+) {
+    const LIST_SECTION_MIN_WIDTH: i32 = 520;
+    let gap = COLUMN_GAP;
+    let visible_height = max_tab_height.max(160);
+    let side_by_side = tab.sections.len() == 2 && available >= 2 * LIST_SECTION_MIN_WIDTH + gap;
+    if side_by_side {
+        let col_width = ((available - gap) / 2).max(1);
+        let fill = (visible_height - 4).max(140);
+        let mut max_height = 60;
+        for (index, section) in tab.sections.iter().enumerate() {
+            let height =
+                layout_section_with(ui, editor, section, col_width, 3, Some(fill), true, None);
+            let x = TAB_MARGIN + index as i32 * (col_width + gap);
+            ui[section.group].set_bounds(x, 0, col_width, height);
+            place_collapsed_label(ui, section, x, 0, col_width, height);
+            max_height = max_height.max(height);
+        }
+        let height = (max_height + TAB_BOTTOM).max(60);
+        ui[tab.container].set_bounds(0, 0, content_width, height);
+        return;
+    }
+    let count = tab.sections.len() as i32;
+    let gap = 8;
+    let share = ((visible_height - gap * (count - 1) - TAB_BOTTOM) / count).max(120);
+    let mut heights = Vec::with_capacity(tab.sections.len());
+    if tab.sections.len() == 2 {
+        // Measure the second section first, then give the first the remaining
+        // visible height so two stacked lists fit without a page scrollbar.
+        let second = layout_section_with(
+            ui,
+            editor,
+            &tab.sections[1],
+            available,
+            3,
+            Some(share),
+            true,
+            Some(72),
+        );
+        heights.push(0);
+        heights.push(second);
+        let remaining = (visible_height - gap - TAB_BOTTOM - second).max(120);
+        heights[0] = layout_section_with(
+            ui,
+            editor,
+            &tab.sections[0],
+            available,
+            3,
+            Some(remaining),
+            true,
+            Some(72),
+        );
+    } else {
+        for section in &tab.sections {
+            heights.push(layout_section_with(
+                ui,
+                editor,
+                section,
+                available,
+                3,
+                Some(share),
+                true,
+                Some(72),
+            ));
+        }
+    }
+    let mut y = 0;
+    for (section, height) in tab.sections.iter().zip(heights) {
+        ui[section.group].set_bounds(TAB_MARGIN, y, available, height);
+        place_collapsed_label(ui, section, TAB_MARGIN, y, available, height);
+        y += height + gap;
+    }
+    let height = (y - gap + TAB_BOTTOM).max(60);
+    ui[tab.container].set_bounds(0, 0, content_width, height);
+}
+
 fn layout_tab(
     ui: &mut Ui<Msg>,
     editor: &mut RecordEditor,
@@ -4757,6 +4842,14 @@ fn layout_tab(
         return;
     }
     let available = (content_width - 2 * TAB_MARGIN).max(1);
+    let all_list_sections = tab.sections.len() > 1
+        && tab.sections.iter().all(|section| {
+            section.items.len() == 1 && matches!(section.items[0], TabItem::List(_))
+        });
+    if all_list_sections {
+        layout_list_sections_page(ui, editor, &tab, content_width, available, max_tab_height);
+        return;
+    }
     if let Some(height) = tab.fixed_height {
         let mut y = TAB_CONTENT_TOP;
         for section in &tab.sections {
@@ -4890,6 +4983,29 @@ pub(crate) fn layout_section(
     max_scalar_cols: i32,
     fill_height: Option<i32>,
 ) -> i32 {
+    layout_section_with(
+        ui,
+        editor,
+        section,
+        width,
+        max_scalar_cols,
+        fill_height,
+        false,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layout_section_with(
+    ui: &mut Ui<Msg>,
+    editor: &mut RecordEditor,
+    section: &SectionLayout,
+    width: i32,
+    max_scalar_cols: i32,
+    fill_height: Option<i32>,
+    skip_group_help: bool,
+    list_fill_floor: Option<i32>,
+) -> i32 {
     let inner_width = (width - 2 * FIELD_X).max(1);
     if section.collapsed.get() {
         ui[section.group].set_visible(false);
@@ -4917,7 +5033,7 @@ pub(crate) fn layout_section(
     let mut y = top;
     if let Some(help) = section.group_help {
         let text = ui[help].caption().to_owned();
-        if text.trim().is_empty() {
+        if skip_group_help || text.trim().is_empty() {
             ui[help].set_visible(false);
         } else {
             let height = wrapped_label_height(ui, &text, inner_width).max(14);
@@ -4979,7 +5095,7 @@ pub(crate) fn layout_section(
         } else {
             None
         };
-        y = layout_list_cell(ui, cell, FIELD_X, y, inner_width, fill);
+        y = layout_list_cell_filtered(ui, cell, FIELD_X, y, inner_width, fill, list_fill_floor);
         if list_index + 1 < lists.len() {
             y += 8;
         }
@@ -5240,6 +5356,18 @@ fn layout_list_cell(
     width: i32,
     max_height: Option<i32>,
 ) -> i32 {
+    layout_list_cell_filtered(ui, cell, x, y, width, max_height, None)
+}
+
+fn layout_list_cell_filtered(
+    ui: &mut Ui<Msg>,
+    cell: &ListCell,
+    x: i32,
+    y: i32,
+    width: i32,
+    max_height: Option<i32>,
+    list_fill_floor: Option<i32>,
+) -> i32 {
     let mut cursor = y;
     if let Some(explanation) = cell.explanation {
         let text = ui[explanation].caption().to_owned();
@@ -5295,7 +5423,9 @@ fn layout_list_cell(
                 + if horizontal_buttons { 21 + 2 } else { 0 };
             // A filled single-list tab keeps room for its rows instead of
             // collapsing to the grid header when the tab is short.
-            (max_height - cursor - reserve).max(grid_height_for_rows(rows))
+            let natural_floor = grid_height_for_rows(rows);
+            let floor = list_fill_floor.map_or(natural_floor, |floor| natural_floor.min(floor));
+            (max_height - cursor - reserve).max(floor)
         }
     } else {
         grid_height_for_rows(rows)
@@ -8690,7 +8820,10 @@ mod tests {
     fn fixed_ref_list_preset_schema_and_stored_ids_round_trip() {
         for preset in ["0.0.28", "0.3.x"] {
             let mut project = Project::from_preset(preset, "Preset", preset).expect("preset");
-            let schema = project.schema("skill_masters").expect("skill_masters").clone();
+            let schema = project
+                .schema("skill_masters")
+                .expect("skill_masters")
+                .clone();
             let skills = schema.field("skills").expect("skills");
             let FieldType::List { item, .. } = &skills.ty else {
                 panic!("{preset}: skills is a list");

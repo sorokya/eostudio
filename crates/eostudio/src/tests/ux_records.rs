@@ -118,20 +118,16 @@ fn capture_editors(h: &mut Harness<App>, size: &str) {
         shot(h, size, "class-stat-curve");
     }
 
-    // Shop editor: Trades and Crafts.
+    // Shop editor: one untabbed page with Trades and Crafts.
     let shop_key = u1_find_shop_with_trades_and_crafts(&project)
         .map(|(key, _)| key)
         .or_else(|| m47_v1_sorted_keys(&project, "shops").first().cloned())
         .expect("shop");
     m47_v1_close_all_docs(h);
-    let doc = m47_v1_open_record(h, "shops", &shop_key);
+    let _doc = m47_v1_open_record(h, "shops", &shop_key);
     w2_settle_thumbs(h);
-    for caption in ["Trades", "Crafts"] {
-        if m47_v1_select_tab(h, &doc, caption) {
-            w2_scroll_top(h, &doc);
-            shot(h, size, &format!("shop-{}", caption.to_lowercase()));
-        }
-    }
+    w2_scroll_top(h, &_doc);
+    shot(h, size, "shop");
 
     // Inn editor.
     let inn_key = u1_find_inn_with_map(&project)
@@ -650,11 +646,16 @@ fn ux_records_shop_has_no_empty_general_tab_and_formulas_fit() {
         .expect("shop");
     let shop_doc = m47_v1_open_record(&mut h, "shops", &shop_key);
     let editor = w2_editor(&h, &shop_doc);
-    assert_eq!(
-        editor.tab_captions(),
-        vec!["Trades".to_owned(), "Crafts".to_owned()],
-        "shop requirements live in the Record header instead of an empty General tab"
+    assert!(
+        editor.tab_captions().is_empty(),
+        "shop editor is one untabbed panel with requirements in the Record header"
     );
+    for path in ["trades", "crafts"] {
+        assert!(
+            editor.grids.contains_key(&FieldPath::new(path)),
+            "shop {path} grid is on the single panel"
+        );
+    }
     for field in ["name", "min_level", "max_level", "class_requirement"] {
         assert!(
             editor.field_meta.contains_key(&FieldPath::new(field)),
