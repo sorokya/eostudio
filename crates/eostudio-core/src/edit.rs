@@ -1485,8 +1485,26 @@ fn rewrite_references(
                 project.insert_map_document(key.clone(), new_map.clone());
                 refs.update_map(key, Some(&old_map), Some(&new_map));
             }
-            Source::Quest { .. } => {
-                return Err(EditError::UnsupportedReference("quest".to_owned()));
+            Source::Quest { key } => {
+                let Some(old_source) = project.quests.get(key).cloned() else {
+                    continue;
+                };
+                let dialect = crate::quest::language_dialect(old_source.dialect);
+                let new_text = crate::quest::rename_ref_in_source(
+                    &old_source.text,
+                    dialect,
+                    target_table,
+                    old,
+                    new,
+                );
+                if new_text != old_source.text {
+                    let new_source = crate::project::QuestSource {
+                        dialect: old_source.dialect,
+                        text: new_text,
+                    };
+                    project.insert_quest(key.clone(), new_source.clone());
+                    refs.update_quest(key, Some(&new_source));
+                }
             }
         }
     }
@@ -4247,5 +4265,61 @@ mod tests {
         };
         assert!(passthrough.validate(&project).is_err());
         assert!(!stack.is_clean_at(saved));
+    }
+
+    #[test]
+    fn rename_item_key_rewrites_quest_references_and_revert_restores_them() {
+        let mut project = Project::from_preset("0.3.x", "Rename Quest Ref", "0.3.x").unwrap();
+        let items_schema = project.schema("items").unwrap().clone();
+        let sword = key("sword");
+        let blade = key("blade");
+        project.insert_record(
+            "items",
+            sword.clone(),
+            record_with(
+                &items_schema,
+                &[("name", Value::Str("Wooden Sword".into()))],
+            ),
+        );
+        project
+            .lock
+            .insert_if_missing("items", sword.clone(), 42)
+            .unwrap();
+        let quest = key("tutorial");
+        let original_text = "state Begin\n{\n\taction GiveItem( @item:sword )\n}\n";
+        project.insert_quest(
+            quest.clone(),
+            crate::project::QuestSource {
+                dialect: crate::project::QuestDialect::Original,
+                text: original_text.to_owned(),
+            },
+        );
+        let mut refs = RefIndex::build(&project);
+        assert!(refs.refs_to("items", &sword).iter().any(|site| {
+            site.source == Source::Quest { key: quest.clone() }
+                && site.path == FieldPath::new("Begin")
+        }));
+
+        let command = rename_key_command(&project, "items", &sword, &blade).unwrap();
+        command.apply(&mut project, &mut refs).unwrap();
+        assert_eq!(
+            project.quests[&quest].text,
+            "state Begin\n{\n\taction GiveItem( @item:blade )\n}\n"
+        );
+        assert!(refs.refs_to("items", &sword).is_empty());
+        assert!(refs.refs_to("items", &blade).iter().any(|site| {
+            site.source == Source::Quest { key: quest.clone() }
+                && site.path == FieldPath::new("Begin")
+        }));
+        assert_eq!(refs, RefIndex::build(&project));
+
+        command.revert(&mut project, &mut refs).unwrap();
+        assert_eq!(project.quests[&quest].text, original_text);
+        assert!(refs.refs_to("items", &blade).is_empty());
+        assert!(refs.refs_to("items", &sword).iter().any(|site| {
+            site.source == Source::Quest { key: quest.clone() }
+                && site.path == FieldPath::new("Begin")
+        }));
+        assert_eq!(refs, RefIndex::build(&project));
     }
 }

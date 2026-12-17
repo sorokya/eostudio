@@ -37,12 +37,14 @@ use crate::gfx_lib::SheetKind;
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map_model::MapDocument;
+use crate::quest::ProjectQuestEnv;
 use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
 };
 use crate::record::{Record, Value, default_record, record_to_toml_table, refs_to_ids};
 use crate::schema::{EnumAttrValue, PreviewPane, Role, Schema, presets};
 use crate::text::decode_cp1252;
+use eostudio_quest::Catalog;
 
 pub use fs::{DirEntry, Fs, FsError, MemoryFs};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
@@ -111,6 +113,8 @@ pub enum ProjectError {
     IdLock(#[from] idlock::IdLockError),
     #[error("invalid formulas.toml: {0}")]
     Formulas(#[from] FormulasError),
+    #[error("invalid quest catalogue in {path}: {message}")]
+    QuestCatalog { path: String, message: String },
     #[error("invalid UTF-8 in {path}: {message}")]
     Utf8 { path: String, message: String },
     #[error("schema error in {path}:\n{message}")]
@@ -192,6 +196,10 @@ pub struct Project {
     pub lock: IdLock,
     /// Project formulas and class stat groups (`formulas.toml`).
     pub formulas: Formulas,
+    /// Merged quest signature catalogue (built-in plus `schema/quests.toml`).
+    pub quest_catalog: Catalog,
+    /// Raw `schema/quests.toml` override when the project has one.
+    pub quest_catalog_override: Option<String>,
     /// Notes from `Project::load` for the Output pane (for example a one-time
     /// note that legacy trailing `eof` pub records were dropped).
     pub load_notes: Vec<String>,
@@ -267,6 +275,8 @@ impl Project {
             graphics: GraphicsStore::default(),
             lock: IdLock::new(),
             formulas: Formulas::defaults(),
+            quest_catalog: Catalog::default_catalog(),
+            quest_catalog_override: None,
             load_notes: Vec::new(),
             schema_files,
             schema_backups: IndexMap::new(),
@@ -277,6 +287,12 @@ impl Project {
 
     pub fn schema(&self, table: &str) -> Option<&Schema> {
         self.schemas.get(table)
+    }
+
+    /// Project lookups for the quest language core: resolves symbolic references,
+    /// lists candidate keys and exposes the merged quest signature catalogue.
+    pub fn quest_env(&self) -> ProjectQuestEnv<'_> {
+        ProjectQuestEnv::new(self)
     }
 
     /// Whether an NPC record's type belongs to the project schema's `combat`
@@ -798,13 +814,21 @@ impl Project {
 
         let schema_dir = join(root, SCHEMA_DIR);
         let mut schema_entries: Vec<(String, String)> = Vec::new();
+        let mut quest_catalog_path: Option<String> = None;
         if fs.exists(&schema_dir)? {
             for entry in fs.list_dir(&schema_dir)? {
                 if entry.is_dir || !entry.name.ends_with(".toml") {
                     continue;
                 }
                 let table = entry.name.trim_end_matches(".toml").to_owned();
-                schema_entries.push((table, join(&schema_dir, &entry.name)));
+                let path = join(&schema_dir, &entry.name);
+                if table == "quests" {
+                    // schema/quests.toml is the D37 override for the quest signature
+                    // catalogue, not a record schema.
+                    quest_catalog_path = Some(path);
+                    continue;
+                }
+                schema_entries.push((table, path));
             }
         }
         let mut added_maps_schema = false;
@@ -1324,6 +1348,20 @@ impl Project {
             ));
         }
 
+        let (quest_catalog, quest_catalog_override) = match quest_catalog_path {
+            Some(path) => {
+                let bytes = fs.read(&path)?;
+                let text = utf8(&path, &bytes)?;
+                let catalog = Catalog::with_override(Some(&text)).map_err(|error| {
+                    ProjectError::QuestCatalog {
+                        path: path.clone(),
+                        message: error.to_string(),
+                    }
+                })?;
+                (catalog, Some(text))
+            }
+            None => (Catalog::default_catalog(), None),
+        };
         Ok(Self {
             manifest,
             schemas,
@@ -1336,6 +1374,8 @@ impl Project {
             graphics,
             lock,
             formulas,
+            quest_catalog,
+            quest_catalog_override,
             load_notes,
             schema_files,
             schema_backups: IndexMap::new(),

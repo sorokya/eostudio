@@ -242,6 +242,7 @@ pub fn validate(project: &Project, _refs: &RefIndex) -> Vec<Problem> {
     validate_unreachable_drops(project, &mut problems);
     validate_orphan_attached(project, &mut problems);
     validate_help_pages(project, &mut problems);
+    validate_quests(project, &mut problems);
 
     sort_problems(&mut problems);
     problems
@@ -345,6 +346,61 @@ fn validate_help_pages(project: &Project, problems: &mut Vec<Problem>) {
                     ),
                 });
             }
+        }
+    }
+}
+
+/// Runs the quest language analysis for every quest source and reports each
+/// diagnostic at `quests/<key>.<extension>:<line>`, plus missing symbolic references.
+fn validate_quests(project: &Project, problems: &mut Vec<Problem>) {
+    let mut keys: Vec<&Key> = project.quests.keys().collect();
+    keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    for key in keys {
+        validate_quest(project, key, problems);
+    }
+}
+
+/// Validates one quest source (full and incremental validation share this).
+fn validate_quest(project: &Project, key: &Key, problems: &mut Vec<Problem>) {
+    let Some(source) = project.quests.get(key) else {
+        return;
+    };
+    let dialect = crate::quest::language_dialect(source.dialect);
+    let env = project.quest_env();
+    let analysis = eostudio_quest::analyze_with_env(&source.text, dialect, &env);
+    let file = format!("quests/{key}.{}", source.dialect.extension());
+    for diagnostic in &analysis.diagnostics {
+        let severity = match diagnostic.severity {
+            eostudio_quest::Severity::Error => Severity::Error,
+            eostudio_quest::Severity::Warning => Severity::Warning,
+            eostudio_quest::Severity::Info => Severity::Info,
+        };
+        problems.push(Problem {
+            severity,
+            code: diagnostic.code.as_str(),
+            location: Location::File {
+                path: format!("{file}:{}", diagnostic.line),
+            },
+            message: diagnostic.message.clone(),
+        });
+    }
+    for site in crate::quest::quest_reference_sites(&source.text, dialect) {
+        let table = crate::quest::table_for_ref_kind(site.reference.kind);
+        let exists = Key::new(site.reference.key.clone())
+            .ok()
+            .is_some_and(|target| target_exists(project, table, &target));
+        if !exists {
+            problems.push(Problem {
+                severity: Severity::Error,
+                code: MISSING_REF,
+                location: Location::File {
+                    path: format!("{file}:{}", site.line),
+                },
+                message: format!(
+                    "`{table}` record `{}` does not exist (referenced in state '{}')",
+                    site.reference.key, site.state
+                ),
+            });
         }
     }
 }
@@ -499,6 +555,7 @@ fn validate_record_target(project: &Project, target: &RecordRef, problems: &mut 
         return;
     }
     if target.table == "quests" {
+        validate_quest(project, &target.key, problems);
         return;
     }
     if let Some(record) = project
@@ -2810,5 +2867,96 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn quest_diagnostics_and_missing_refs_are_file_line_problems() {
+        let mut project = Project::from_preset("0.3.x", "Quest Problems", "0.3.x").expect("preset");
+        let schema = project.schema("items").expect("items schema").clone();
+        let sword = key("sword");
+        let mut item = crate::project::blank_record(&schema);
+        item.insert("name".to_owned(), Value::Str("Sword".into()));
+        project.insert_record("items", sword.clone(), item);
+        let quest = key("tutorial");
+        project.insert_quest(
+            quest.clone(),
+            crate::project::QuestSource {
+                dialect: crate::project::QuestDialect::Original,
+                text: "state Begin\n{\n\taction Nope()\n\taction GiveItem( 42 )\n\taction GiveItem( @item:sword )\n\taction GiveItem( @item:ghost )\n\trule Always() goto Nowhere\n}\n".to_owned(),
+            },
+        );
+        let refs = RefIndex::build(&project);
+        let problems = validate(&project, &refs);
+        let quest_problems: Vec<&Problem> = problems
+            .iter()
+            .filter(|problem| {
+                matches!(
+                    &problem.location,
+                    Location::File { path } if path.starts_with("quests/tutorial.oqf:")
+                )
+            })
+            .collect();
+        let has = |severity: Severity, code: &str, line: u32| {
+            quest_problems.iter().any(|problem| {
+                problem.severity == severity
+                    && problem.code == code
+                    && matches!(
+                        &problem.location,
+                        Location::File { path } if path == &format!("quests/tutorial.oqf:{line}")
+                    )
+            })
+        };
+        assert!(
+            has(Severity::Error, "unknown-action", 3),
+            "{quest_problems:?}"
+        );
+        assert!(
+            has(Severity::Warning, "raw-number", 4),
+            "{quest_problems:?}"
+        );
+        assert!(has(Severity::Error, MISSING_REF, 6), "{quest_problems:?}");
+        assert!(
+            has(Severity::Error, "unknown-state", 7),
+            "{quest_problems:?}"
+        );
+
+        // Removing the referenced item reports the symbolic reference as missing,
+        // both in a full pass and in incremental validation of the changed item.
+        project
+            .tables
+            .get_mut("items")
+            .unwrap()
+            .shift_remove(&sword);
+        let refs = RefIndex::build(&project);
+        let problems = validate(&project, &refs);
+        assert!(
+            problems.iter().any(|problem| {
+                problem.code == MISSING_REF
+                    && matches!(
+                        &problem.location,
+                        Location::File { path } if path == "quests/tutorial.oqf:5"
+                    )
+            }),
+            "{problems:?}"
+        );
+        let incremental = validate_incremental(
+            &project,
+            &refs,
+            &[RecordRef::new("items".to_owned(), sword)],
+        );
+        assert!(
+            incremental
+                .records
+                .contains(&RecordRef::new("quests".to_owned(), quest)),
+            "the quest is revalidated when a referenced item changes: {:?}",
+            incremental.records
+        );
+        assert!(incremental.problems.iter().any(|problem| {
+            problem.code == MISSING_REF
+                && matches!(
+                    &problem.location,
+                    Location::File { path } if path == "quests/tutorial.oqf:5"
+                )
+        }));
     }
 }

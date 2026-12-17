@@ -1327,7 +1327,7 @@ impl App {
                         self.open_map_at(ui, &key, tile);
                     }
                     eostudio_core::index::Source::Quest { key } => {
-                        status::set_message(ui, self.status, format!("Quest {key} opens in M8"));
+                        self.open_quest_at(ui, &key, None);
                     }
                 }
             }

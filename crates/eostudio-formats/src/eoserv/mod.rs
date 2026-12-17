@@ -311,7 +311,7 @@ pub(crate) fn assign_export_ids(project: &mut Project) {
         let keys = locked_order_keys(project, &schema.table);
         project.lock.assign(&schema.table, &keys);
     }
-    let mut map_keys: Vec<Key> = project.maps.keys().cloned().collect();
+    let mut map_keys: Vec<Key> = project.map_documents.keys().cloned().collect();
     let map_lock = project.lock.table("maps");
     map_keys.sort_by_key(|key| {
         (

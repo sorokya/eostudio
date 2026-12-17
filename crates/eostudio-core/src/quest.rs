@@ -1,0 +1,560 @@
+//! Project integration for the quest language core (M8 task B).
+//!
+//! This module is the glue between [`Project`] and `eostudio-quest`: it implements
+//! [`QuestEnv`] over the project model, converts typed numeric arguments to symbolic
+//! references on import, substitutes locked ids on export, and collects the typed
+//! references a quest source makes for the [`crate::index::RefIndex`].
+//!
+//! Design references: DESIGN.md §4.4 (quest sources and symbolic references), §6.6
+//! (quest editor), D20 (quest NPCs and behaviour ids).
+
+use eostudio_quest::{
+    ArgValue, CallKind, Catalog, Dialect, QuestEnv, RefCandidate, RefKind, SymbolicRef, TextEdit,
+    parse,
+};
+
+use crate::keys::Key;
+use crate::project::{Project, QuestDialect, QuestSource};
+use crate::record::{Record, RefValue, Value};
+use crate::schema::{Field, FieldRef, FieldType, Role, Schema};
+
+/// Converts the project's quest dialect enum to the language crate's dialect.
+pub fn language_dialect(dialect: QuestDialect) -> Dialect {
+    match dialect {
+        QuestDialect::Original => Dialect::Original,
+        QuestDialect::EoPlus => Dialect::EoPlus,
+    }
+}
+
+/// The project table behind a symbolic-reference kind.
+pub fn table_for_ref_kind(kind: RefKind) -> &'static str {
+    match kind {
+        RefKind::Item => "items",
+        RefKind::Npc => "npcs",
+        RefKind::Map => "maps",
+        RefKind::Class => "classes",
+        RefKind::Spell => "spells",
+    }
+}
+
+/// The symbolic-reference kind for a project table, when it can appear in a quest source.
+pub fn ref_kind_for_table(table: &str) -> Option<RefKind> {
+    match table {
+        "items" => Some(RefKind::Item),
+        "npcs" => Some(RefKind::Npc),
+        "maps" => Some(RefKind::Map),
+        "classes" => Some(RefKind::Class),
+        "spells" => Some(RefKind::Spell),
+        _ => None,
+    }
+}
+
+/// Project lookups for the quest language core (completion, quick fixes and analysis).
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectQuestEnv<'a> {
+    project: &'a Project,
+}
+
+impl<'a> ProjectQuestEnv<'a> {
+    pub fn new(project: &'a Project) -> Self {
+        Self { project }
+    }
+}
+
+fn reference_table(
+    reference: &FieldRef,
+    fields: &[Field],
+    schema: &Schema,
+    record: &Record,
+) -> Option<String> {
+    match reference {
+        FieldRef::Table(table) => Some(table.clone()),
+        FieldRef::Polymorphic { by, map } => {
+            let by_field = fields.iter().find(|field| field.name == *by)?;
+            let FieldType::Enum { name } = &by_field.ty else {
+                return None;
+            };
+            let variant = match record.get(by)? {
+                Value::Enum(label) => label.clone(),
+                Value::Int(number) => schema
+                    .enum_def(name)
+                    .and_then(|definition| definition.variant(*number))?
+                    .to_owned(),
+                _ => return None,
+            };
+            map.get(&variant).cloned()
+        }
+    }
+}
+
+/// The numeric behaviour id used by quest rules for an NPC of the schema's quest
+/// behaviour type (D20). The NPC's `behavior_id` field points at the quest table
+/// for quest NPCs; its numeric value is the quest lock id (or the dangling raw id
+/// that import kept).
+pub fn npc_behavior_number(project: &Project, key: &Key) -> Option<i64> {
+    let schema = project.schema("npcs")?;
+    let record = project.tables.get("npcs")?.get(key)?;
+    let field = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::BehaviorId))?;
+    let presentation = field.presentation_for(record);
+    let reference = presentation.reference.as_ref()?;
+    let table = reference_table(reference, &schema.fields, schema, record)?;
+    if table != "quests" {
+        return None;
+    }
+    match record.get(&field.name)? {
+        Value::Ref(RefValue::Key(quest_key)) => project
+            .lock
+            .table("quests")
+            .and_then(|lock| lock.id_of(quest_key))
+            .map(i64::from),
+        Value::Ref(RefValue::Dangling(id)) => Some(i64::from(*id)),
+        Value::Int(value) => Some(*value),
+        _ => None,
+    }
+}
+
+/// The deterministic NPC key whose quest behaviour id is `id`.
+pub fn npc_key_for_behavior_number(project: &Project, id: i64) -> Option<Key> {
+    if id <= 0 {
+        return None;
+    }
+    let npcs = project.tables.get("npcs")?;
+    let mut best: Option<&Key> = None;
+    for key in npcs.keys() {
+        if npc_behavior_number(project, key) == Some(id)
+            && best.is_none_or(|current| key.as_str() < current.as_str())
+        {
+            best = Some(key);
+        }
+    }
+    best.cloned()
+}
+
+fn key_from_reference(reference: &SymbolicRef) -> Option<Key> {
+    Key::new(reference.key.clone()).ok()
+}
+
+fn record_display_name(project: &Project, table: &str, key: &Key) -> Option<String> {
+    if table == "maps" {
+        let map = project.map_documents.get(key)?;
+        let schema = project.map_schema()?;
+        let name = crate::map_model::map_name(map, schema).trim();
+        return Some(if name.is_empty() {
+            key.as_str().to_owned()
+        } else {
+            name.to_owned()
+        });
+    }
+    let record = project.tables.get(table)?.get(key)?;
+    let schema = project.schema(table)?;
+    let name = schema
+        .fields
+        .iter()
+        .find(|field| field.role(&Role::Name))
+        .and_then(|field| match record.get(&field.name) {
+            Some(Value::Str(name)) if !name.trim().is_empty() => Some(name.clone()),
+            _ => None,
+        });
+    Some(name.unwrap_or_else(|| key.as_str().to_owned()))
+}
+
+impl QuestEnv for ProjectQuestEnv<'_> {
+    fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
+        let key = key_from_reference(reference)?;
+        match reference.kind {
+            RefKind::Npc => npc_behavior_number(self.project, &key),
+            kind => self
+                .project
+                .lock
+                .table(table_for_ref_kind(kind))
+                .and_then(|lock| lock.id_of(&key))
+                .map(i64::from),
+        }
+    }
+
+    fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
+        if id <= 0 {
+            return None;
+        }
+        if kind == RefKind::Npc {
+            let key = npc_key_for_behavior_number(self.project, id)?;
+            return Some(SymbolicRef::new(kind, key.as_str()));
+        }
+        let id = u32::try_from(id).ok()?;
+        let key = self
+            .project
+            .lock
+            .table(table_for_ref_kind(kind))
+            .and_then(|lock| lock.key_of(id))?;
+        Some(SymbolicRef::new(kind, key.as_str()))
+    }
+
+    fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
+        let table = table_for_ref_kind(kind);
+        let mut keys: Vec<Key> = if kind == RefKind::Map {
+            self.project.map_documents.keys().cloned().collect()
+        } else {
+            self.project
+                .tables
+                .get(table)
+                .map(|records| records.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        keys.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        keys.into_iter()
+            .map(|key| {
+                let display = record_display_name(self.project, table, &key);
+                RefCandidate::new(key.into_string(), display)
+            })
+            .collect()
+    }
+
+    fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
+        let key = key_from_reference(reference)?;
+        let table = table_for_ref_kind(reference.kind);
+        let exists = if reference.kind == RefKind::Map {
+            self.project.map_documents.contains_key(&key)
+        } else {
+            self.project
+                .tables
+                .get(table)
+                .is_some_and(|records| records.contains_key(&key))
+        };
+        exists.then(|| record_display_name(self.project, table, &key))?
+    }
+
+    fn catalog(&self) -> &Catalog {
+        &self.project.quest_catalog
+    }
+}
+
+/// One symbolic reference occurrence in a quest source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestReferenceSite {
+    pub reference: SymbolicRef,
+    pub state: String,
+    pub line: u32,
+    pub span: eostudio_quest::Span,
+}
+
+/// Collects every symbolic reference argument in a quest source, with its state and line.
+pub fn quest_reference_sites(source: &str, dialect: Dialect) -> Vec<QuestReferenceSite> {
+    let parsed = parse(source, dialect);
+    let mut out = Vec::new();
+    for state in &parsed.ast.states {
+        for entry in &state.entries {
+            for call in entry.calls() {
+                for arg in &call.args {
+                    if let ArgValue::Ref(reference) = &arg.value {
+                        out.push(QuestReferenceSite {
+                            reference: reference.clone(),
+                            state: state.name.clone(),
+                            line: parsed.line_col(arg.span.start).line,
+                            span: arg.span,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Converts typed numeric arguments in a quest source to symbolic references where the
+/// catalogue knows the argument type and the id resolves in the project (DESIGN.md §4.4).
+pub fn convert_numbers_to_refs(
+    source: &str,
+    dialect: Dialect,
+    catalog: &Catalog,
+    env: &dyn QuestEnv,
+) -> String {
+    let parsed = parse(source, dialect);
+    let mut edits: Vec<TextEdit> = Vec::new();
+    for state in &parsed.ast.states {
+        for entry in &state.entries {
+            let roles: Vec<(&eostudio_quest::Call, CallKind)> = match entry.kind {
+                eostudio_quest::EntryKind::Action | eostudio_quest::EntryKind::Else => entry
+                    .action
+                    .call()
+                    .map(|call| vec![(call, CallKind::Action)])
+                    .unwrap_or_default(),
+                eostudio_quest::EntryKind::Rule
+                | eostudio_quest::EntryKind::Goal
+                | eostudio_quest::EntryKind::If
+                | eostudio_quest::EntryKind::ElseIf => {
+                    let mut roles = Vec::new();
+                    if let Some(condition) = &entry.condition {
+                        roles.push((condition, CallKind::Rule));
+                    }
+                    if let Some(action) = entry.action.call() {
+                        roles.push((action, CallKind::Action));
+                    }
+                    roles
+                }
+            };
+            for (call, role) in roles {
+                let eostudio_quest::catalog::CallClassification::Valid(definition) =
+                    catalog.classify_call(&call.name, role, dialect)
+                else {
+                    continue;
+                };
+                for (index, arg) in call.args.iter().enumerate() {
+                    let Some(param) = definition.param(index) else {
+                        break;
+                    };
+                    let Some(kind) = param.ty.ref_kind() else {
+                        continue;
+                    };
+                    let ArgValue::Int(id) = &arg.value else {
+                        continue;
+                    };
+                    if let Some(reference) = env.format_ref(kind, *id) {
+                        edits.push(TextEdit::new(arg.span, reference.text()));
+                    }
+                }
+            }
+        }
+    }
+    if edits.is_empty() {
+        source.to_owned()
+    } else {
+        TextEdit::apply_all(source, &edits)
+    }
+}
+
+/// Substitutes every symbolic reference in a quest source with its numeric id, returning
+/// an error message naming the unresolved reference.
+pub fn substitute_refs(
+    source: &str,
+    dialect: Dialect,
+    env: &dyn QuestEnv,
+) -> Result<String, String> {
+    let parsed = parse(source, dialect);
+    let mut edits: Vec<TextEdit> = Vec::new();
+    for state in &parsed.ast.states {
+        for entry in &state.entries {
+            for call in entry.calls() {
+                for arg in &call.args {
+                    if let ArgValue::Ref(reference) = &arg.value {
+                        let id = env
+                            .resolve_ref(reference)
+                            .ok_or_else(|| format!("unknown symbolic reference '{reference}'"))?;
+                        edits.push(TextEdit::new(arg.span, id.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    if edits.is_empty() {
+        Ok(source.to_owned())
+    } else {
+        Ok(TextEdit::apply_all(source, &edits))
+    }
+}
+
+/// Rewrites a symbolic reference to one target table/key inside a quest source.
+pub fn rename_ref_in_source(
+    source: &str,
+    dialect: Dialect,
+    table: &str,
+    old: &Key,
+    new: &Key,
+) -> String {
+    let Some(kind) = ref_kind_for_table(table) else {
+        return source.to_owned();
+    };
+    let parsed = parse(source, dialect);
+    let mut edits: Vec<TextEdit> = Vec::new();
+    for state in &parsed.ast.states {
+        for entry in &state.entries {
+            for call in entry.calls() {
+                for arg in &call.args {
+                    if let ArgValue::Ref(reference) = &arg.value
+                        && reference.kind == kind
+                        && reference.key == old.as_str()
+                    {
+                        edits.push(TextEdit::new(
+                            arg.span,
+                            format!("@{}:{}", kind.name(), new.as_str()),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if edits.is_empty() {
+        source.to_owned()
+    } else {
+        TextEdit::apply_all(source, &edits)
+    }
+}
+
+/// Converts a quest source in place when importing a Vanilla server folder.
+pub fn convert_quest_source_for_import(source: &QuestSource, project: &Project) -> QuestSource {
+    let env = ProjectQuestEnv::new(project);
+    let dialect = language_dialect(source.dialect);
+    let text = convert_numbers_to_refs(&source.text, dialect, &project.quest_catalog, &env);
+    QuestSource {
+        dialect: source.dialect,
+        text,
+    }
+}
+
+/// Renders a quest source for export by substituting locked ids for symbolic references.
+pub fn export_quest_text(source: &QuestSource, project: &Project) -> Result<String, String> {
+    let env = ProjectQuestEnv::new(project);
+    substitute_refs(&source.text, language_dialect(source.dialect), &env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_quest::CallKind;
+
+    use crate::keys::Key;
+    use crate::project::{Project, QuestDialect, QuestSource, blank_record};
+    use crate::record::{RefValue, Value};
+
+    fn key(name: &str) -> Key {
+        Key::new(name).unwrap()
+    }
+
+    fn quest_project() -> Project {
+        let mut project = Project::from_preset("0.3.x", "Quests", "0.3.x").unwrap();
+        project
+            .lock
+            .insert_if_missing("items", key("sword"), 42)
+            .unwrap();
+        project
+            .lock
+            .insert_if_missing("quests", key("tutorial"), 7)
+            .unwrap();
+        project
+            .lock
+            .insert_if_missing("npcs", key("guard"), 20)
+            .unwrap();
+        project
+            .lock
+            .insert_if_missing("spells", key("heal"), 3)
+            .unwrap();
+
+        let items = project.schema("items").unwrap().clone();
+        let mut sword = blank_record(&items);
+        sword.insert("name".into(), Value::Str("Wooden Sword".into()));
+        project.insert_record("items", key("sword"), sword);
+
+        let spells = project.schema("spells").unwrap().clone();
+        let mut heal = blank_record(&spells);
+        heal.insert("name".into(), Value::Str("Heal".into()));
+        project.insert_record("spells", key("heal"), heal);
+
+        let npcs = project.schema("npcs").unwrap().clone();
+        let mut guard = blank_record(&npcs);
+        guard.insert("name".into(), Value::Str("Aeven Guard".into()));
+        guard.insert("type".into(), Value::Enum("Quest".into()));
+        guard.insert(
+            "behavior_id".into(),
+            Value::Ref(RefValue::Key(key("tutorial"))),
+        );
+        project.insert_record("npcs", key("guard"), guard);
+
+        let mut merchant = blank_record(&npcs);
+        merchant.insert("name".into(), Value::Str("Merchant".into()));
+        merchant.insert("type".into(), Value::Enum("Quest".into()));
+        merchant.insert("behavior_id".into(), Value::Int(3));
+        project.insert_record("npcs", key("merchant"), merchant);
+
+        project.insert_quest(
+            key("tutorial"),
+            QuestSource {
+                dialect: QuestDialect::Original,
+                text: "state Begin\n{\n\taction GiveItem( 42 )\n}\n".to_owned(),
+            },
+        );
+        project
+    }
+
+    #[test]
+    fn project_quest_env_resolves_formats_lists_and_names() {
+        let project = quest_project();
+        let env = project.quest_env();
+        let item = SymbolicRef::new(RefKind::Item, "sword");
+        assert_eq!(env.resolve_ref(&item), Some(42));
+        assert_eq!(
+            env.format_ref(RefKind::Item, 42),
+            Some(SymbolicRef::new(RefKind::Item, "sword"))
+        );
+        assert_eq!(env.display_name(&item).as_deref(), Some("Wooden Sword"));
+
+        // D20: the numeric value of an NPC behaviour argument is the NPC's
+        // behaviour id (the linked quest id for a quest NPC).
+        let npc = SymbolicRef::new(RefKind::Npc, "guard");
+        assert_eq!(env.resolve_ref(&npc), Some(7));
+        assert_eq!(
+            env.format_ref(RefKind::Npc, 7),
+            Some(SymbolicRef::new(RefKind::Npc, "guard"))
+        );
+        assert_eq!(
+            env.format_ref(RefKind::Npc, 3),
+            Some(SymbolicRef::new(RefKind::Npc, "merchant"))
+        );
+        assert_eq!(
+            env.resolve_ref(&SymbolicRef::new(RefKind::Npc, "merchant")),
+            Some(3)
+        );
+
+        let items = env.list_keys(RefKind::Item);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, "sword");
+        assert_eq!(items[0].display.as_deref(), Some("Wooden Sword"));
+        assert_eq!(
+            env.catalog()
+                .entry(CallKind::Action, "GiveItem")
+                .map(|entry| entry.name.as_str()),
+            Some("GiveItem")
+        );
+    }
+
+    #[test]
+    fn number_conversion_and_export_substitution_round_trip() {
+        let project = quest_project();
+        let env = project.quest_env();
+        let catalog = &project.quest_catalog;
+        let raw = "state Begin\n{\n\taction GiveItem( 42 )\n\taction AddNpcText( 7 , \"hi\" )\n\trule GotItems( 999 ) goto Begin\n}\n";
+        let converted = convert_numbers_to_refs(raw, Dialect::Original, catalog, &env);
+        assert!(converted.contains("GiveItem( @item:sword )"), "{converted}");
+        assert!(
+            converted.contains("AddNpcText( @npc:guard , \"hi\" )"),
+            "{converted}"
+        );
+        // An unknown raw number stays literal (and analysis warns on it).
+        assert!(converted.contains("GotItems( 999 )"), "{converted}");
+        let substituted = substitute_refs(&converted, Dialect::Original, &env).unwrap();
+        assert!(substituted.contains("GiveItem( 42 )"), "{substituted}");
+        assert!(
+            substituted.contains("AddNpcText( 7 , \"hi\" )"),
+            "{substituted}"
+        );
+
+        let source = QuestSource {
+            dialect: QuestDialect::Original,
+            text: converted,
+        };
+        assert_eq!(export_quest_text(&source, &project).unwrap(), substituted);
+    }
+
+    #[test]
+    fn reference_sites_list_state_line_and_key() {
+        let source = "state Begin\n{\n\taction GiveItem( @item:sword )\n\trule GotItems( @item:missing ) goto Begin\n}\n";
+        let sites = quest_reference_sites(source, Dialect::Original);
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0].reference, SymbolicRef::new(RefKind::Item, "sword"));
+        assert_eq!(sites[0].state, "Begin");
+        assert_eq!(sites[0].line, 3);
+        assert_eq!(sites[1].reference.key, "missing");
+        assert_eq!(sites[1].line, 4);
+    }
+}
