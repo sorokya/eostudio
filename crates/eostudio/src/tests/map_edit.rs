@@ -1138,3 +1138,67 @@ fn m11_final_layer_list_highlight_tracks_active_layer_and_copy_layer() {
     );
     assert_active(&mut h, &LayerId::Graphic(ground_key));
 }
+
+#[test]
+fn fb_mapui_add_second_spawn_and_select_it() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("fb-mapui-spawn-crash") else {
+        eprintln!("skipping second spawn regression test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key);
+    let schema = {
+        let open = h.app().open.as_ref().expect("open");
+        open.project.map_schema().expect("schema").clone()
+    };
+    // The item spawn layer is the stacked layer from the crash report.
+    let item_layer = entity_layer_by_role(&schema, "item_spawn")
+        .or_else(|| entity_layer_by_role(&schema, "npc_spawn"))
+        .expect("a stacked spawn layer")
+        .key
+        .clone();
+    send_layer(&mut h, &doc, LayerId::Entity(item_layer.clone()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::AddStampRecord {
+            layer: item_layer.clone(),
+        },
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectStamp {
+            layer: item_layer.clone(),
+            index: 1,
+        },
+    );
+    let stamp = map_doc_at(&h, &doc)
+        .edit
+        .stamp(&item_layer)
+        .expect("stack state");
+    assert_eq!(stamp.records.len(), 2, "two spawn entries in the stack");
+    assert_eq!(
+        stamp.selected, 1,
+        "selecting the second entry targets the stack, not another document"
+    );
+    // Removing the selected entry uses the stack index as well.
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::RemoveStampRecord {
+            layer: item_layer,
+            index: 1,
+        },
+    );
+    let stamp = map_doc_at(&h, &doc)
+        .edit
+        .stamp(
+            &entity_layer_by_role(&schema, "item_spawn")
+                .or_else(|| entity_layer_by_role(&schema, "npc_spawn"))
+                .expect("layer")
+                .key,
+        )
+        .expect("stack state");
+    assert_eq!(stamp.records.len(), 1);
+    assert_eq!(stamp.selected, 0);
+}

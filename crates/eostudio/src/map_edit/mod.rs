@@ -541,12 +541,15 @@ pub fn handle_edit(
                 doc.edit.grid_selection.insert(layer, value);
             }
         }
-        MapEditMsg::SelectStamp { layer, index } => {
+        MapEditMsg::SelectStamp {
+            layer,
+            index: stamp_index,
+        } => {
             if let Some(doc) = app.documents[index].map.as_mut()
                 && let Some(stamp) = doc.edit.stamp_mut(&layer)
-                && index < stamp.records.len()
+                && stamp_index < stamp.records.len()
             {
-                stamp.selected = index;
+                stamp.selected = stamp_index;
             }
         }
         MapEditMsg::AddStampRecord { layer } => {
@@ -565,13 +568,16 @@ pub fn handle_edit(
                 }
             }
         }
-        MapEditMsg::RemoveStampRecord { layer, index } => {
+        MapEditMsg::RemoveStampRecord {
+            layer,
+            index: stamp_index,
+        } => {
             if let Some(doc) = app.documents[index].map.as_mut()
                 && let Some(stamp) = doc.edit.stamp_mut(&layer)
                 && stamp.records.len() > 1
-                && index < stamp.records.len()
+                && stamp_index < stamp.records.len()
             {
-                stamp.records.remove(index);
+                stamp.records.remove(stamp_index);
                 stamp.selected = stamp.selected.min(stamp.records.len().saturating_sub(1));
             }
         }
