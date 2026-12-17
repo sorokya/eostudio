@@ -2,8 +2,8 @@
 
 use bevel::{
     Button, Canvas, Color, ColorRole, Column, ComboBox, ComboStyle, Edit, Grid, GridColumn, Handle,
-    Image, ImageList, Label, ListItem, ListView, ListViewStyle, PageControl, Panel, Point, Rect,
-    ScrollBox, TabSheet, TextColor, Ui,
+    Image, ImageList, Label, ListItem, ListView, ListViewStyle, Memo, PageControl, Panel, Point,
+    Rect, ScrollBars, ScrollBox, TabSheet, TextColor, Ui,
 };
 use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, record_icon};
@@ -14,10 +14,11 @@ use eostudio_core::schema::{Role, Schema};
 use eostudio_core::schema_edit::encode_sample;
 
 use super::{
-    DETAIL_KEYS, DETAIL_LABELS, FIELD_COL_COUNT, SampleRecordRow, SchemaDoc, TAB_CAPTIONS,
-    TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS, TAB_SAMPLE, flatten_fields, flatten_layout,
-    format_attr_value, format_condition, format_default, format_default_toml, format_field_bounds,
-    format_field_type, format_ref, format_roles, locate_field,
+    DETAIL_EDIT_KEYS, DETAIL_EDIT_LABELS, DETAIL_HELP_LABEL, FIELD_COL_COUNT, SampleRecordRow,
+    SchemaDoc, TAB_CAPTIONS, TAB_ENUMS, TAB_FIELDS, TAB_GROUPS, TAB_LAYOUTS, TAB_SAMPLE,
+    flatten_fields, flatten_layout, format_attr_value, format_condition, format_default,
+    format_default_toml, format_field_bounds, format_field_type, format_ref, format_roles,
+    locate_field,
 };
 use crate::msg::{Msg, SchemaMsg};
 
@@ -115,6 +116,10 @@ pub(super) fn build(
             },
         ),
     );
+    let description_label = ui.add(
+        scrolls[TAB_FIELDS],
+        label("Description:", false).bounds(0, 0, 70, 14),
+    );
     let description_edit = ui.add(
         scrolls[TAB_FIELDS],
         Edit::new("")
@@ -171,8 +176,8 @@ pub(super) fn build(
         scrolls[TAB_FIELDS],
         label("Select a field", true).bounds(0, 0, 200, 16),
     );
-    let detail_label_handles: Vec<Handle<Label>> = DETAIL_LABELS
-        .iter()
+    let detail_label_handles: Vec<Handle<Label>> = std::iter::once(DETAIL_HELP_LABEL)
+        .chain(DETAIL_EDIT_LABELS.iter().copied())
         .map(|caption| {
             ui.add(
                 scrolls[TAB_FIELDS],
@@ -180,7 +185,25 @@ pub(super) fn build(
             )
         })
         .collect();
-    let detail_edit_handles: Vec<Handle<Edit<Msg>>> = DETAIL_KEYS
+    let detail_help = ui.add(
+        scrolls[TAB_FIELDS],
+        Memo::new("")
+            .word_wrap(true)
+            .scroll_bars(ScrollBars::Vertical)
+            .hint("Help text shown in the editor help strip for this field")
+            .bounds(0, 0, 180, 46)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::FieldDetail {
+                        doc: doc.clone(),
+                        key: crate::msg::SchemaDetailKey::Help,
+                        text,
+                    })
+                }
+            }),
+    );
+    let detail_edit_handles: Vec<Handle<Edit<Msg>>> = DETAIL_EDIT_KEYS
         .iter()
         .map(|key| {
             let key = *key;
@@ -198,7 +221,7 @@ pub(super) fn build(
         })
         .collect();
     let detail_labels: [Handle<Label>; 9] = detail_label_handles.try_into().expect("nine labels");
-    let detail_edits: [Handle<Edit<Msg>>; 9] = detail_edit_handles.try_into().expect("nine edits");
+    let detail_edits: [Handle<Edit<Msg>>; 8] = detail_edit_handles.try_into().expect("eight edits");
     let cases_label = ui.add(
         scrolls[TAB_FIELDS],
         label("Cases", true).bounds(0, 0, 100, 14),
@@ -259,15 +282,18 @@ pub(super) fn build(
     // Groups tab.
     let new_group_edit = ui.add(
         scrolls[TAB_GROUPS],
-        Edit::new("").bounds(0, 0, 150, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::NewGroup {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("New group name")
+            .bounds(0, 0, 150, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::NewGroup {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
     );
     let add_group_btn = ui.add(
         scrolls[TAB_GROUPS],
@@ -309,10 +335,15 @@ pub(super) fn build(
     );
 
     // Enums tab.
+    let enum_pick_label = ui.add(
+        scrolls[TAB_ENUMS],
+        label("Enum:", false).bounds(0, 0, 44, 14),
+    );
     let enum_combo = ui.add(
         scrolls[TAB_ENUMS],
         ComboBox::new()
             .style(ComboStyle::DropDownList)
+            .hint("Enum to edit")
             .bounds(0, 0, 220, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -324,17 +355,24 @@ pub(super) fn build(
                 }
             }),
     );
+    let enum_name_label = ui.add(
+        scrolls[TAB_ENUMS],
+        label("Name:", false).bounds(0, 0, 44, 14),
+    );
     let enum_name_edit = ui.add(
         scrolls[TAB_ENUMS],
-        Edit::new("").bounds(0, 0, 150, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::EnumName {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("Enum name (used by fields)")
+            .bounds(0, 0, 150, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::EnumName {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
     );
     let rename_enum_btn = ui.add(
         scrolls[TAB_ENUMS],
@@ -364,29 +402,40 @@ pub(super) fn build(
         scrolls[TAB_ENUMS],
         label("Values", true).bounds(0, 0, 100, 14),
     );
+    let new_value_label_label = ui.add(
+        scrolls[TAB_ENUMS],
+        label("Label:", false).bounds(0, 0, 40, 14),
+    );
     let new_value_label_edit = ui.add(
         scrolls[TAB_ENUMS],
-        Edit::new("").bounds(0, 0, 120, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::NewValueLabel {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("Value label")
+            .bounds(0, 0, 120, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::NewValueLabel {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
     );
+    let new_value_id_label = ui.add(scrolls[TAB_ENUMS], label("Id:", false).bounds(0, 0, 22, 14));
     let new_value_id_edit = ui.add(
         scrolls[TAB_ENUMS],
-        Edit::new("").bounds(0, 0, 50, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::NewValueId {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("Stored number")
+            .bounds(0, 0, 50, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::NewValueId {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
     );
     let add_value_btn = ui.add(
         scrolls[TAB_ENUMS],
@@ -430,17 +479,24 @@ pub(super) fn build(
                 }
             }),
     );
+    let flag_label = ui.add(
+        scrolls[TAB_ENUMS],
+        label("Flag:", false).bounds(0, 0, 36, 14),
+    );
     let flag_edit = ui.add(
         scrolls[TAB_ENUMS],
-        Edit::new("").bounds(0, 0, 150, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::NewFlag {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("New flag name")
+            .bounds(0, 0, 150, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::NewFlag {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
     );
     let add_flag_btn = ui.add(
         scrolls[TAB_ENUMS],
@@ -481,29 +537,43 @@ pub(super) fn build(
                 }
             }),
     );
+    let attr_name_label = ui.add(
+        scrolls[TAB_ENUMS],
+        label("Name:", false).bounds(0, 0, 44, 14),
+    );
     let attr_edit = ui.add(
         scrolls[TAB_ENUMS],
-        Edit::new("").bounds(0, 0, 120, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::NewAttrName {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("Attribute name")
+            .bounds(0, 0, 120, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::NewAttrName {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
+    );
+    let attr_value_label = ui.add(
+        scrolls[TAB_ENUMS],
+        label("Value:", false).bounds(0, 0, 42, 14),
     );
     let attr_value_edit = ui.add(
         scrolls[TAB_ENUMS],
-        Edit::new("").bounds(0, 0, 120, 21).on_change({
-            let doc = doc_key.clone();
-            move |text| {
-                Msg::Schema(SchemaMsg::NewAttrValue {
-                    doc: doc.clone(),
-                    text,
-                })
-            }
-        }),
+        Edit::new("")
+            .hint("Attribute value")
+            .bounds(0, 0, 120, 21)
+            .on_change({
+                let doc = doc_key.clone();
+                move |text| {
+                    Msg::Schema(SchemaMsg::NewAttrValue {
+                        doc: doc.clone(),
+                        text,
+                    })
+                }
+            }),
     );
     let add_attr_btn = ui.add(
         scrolls[TAB_ENUMS],
@@ -527,6 +597,7 @@ pub(super) fn build(
         scrolls[TAB_LAYOUTS],
         ComboBox::new()
             .style(ComboStyle::DropDownList)
+            .hint("Binary layout to inspect")
             .bounds(0, 0, 180, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -612,6 +683,10 @@ pub(super) fn build(
             }),
     );
 
+    let layout_magic_label = ui.add(
+        scrolls[TAB_LAYOUTS],
+        label("Magic:", false).bounds(0, 0, 44, 14),
+    );
     let layout_header_magic_edit = ui.add(
         scrolls[TAB_LAYOUTS],
         Edit::new("")
@@ -686,10 +761,15 @@ pub(super) fn build(
                 }
             }),
     );
+    let sample_layout_label = ui.add(
+        scrolls[TAB_SAMPLE],
+        label("Layout:", false).bounds(0, 0, 48, 14),
+    );
     let sample_layout_combo = ui.add(
         scrolls[TAB_SAMPLE],
         ComboBox::new()
             .style(ComboStyle::DropDownList)
+            .hint("Layout used to encode the sample record")
             .bounds(0, 0, 160, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -754,7 +834,9 @@ pub(super) fn build(
         selected_field: None,
         detail_title,
         detail_labels,
+        detail_help,
         detail_edits,
+        description_label,
         description_edit,
         cases_label,
         cases_grid,
@@ -770,7 +852,9 @@ pub(super) fn build(
         new_group: String::new(),
         add_group_btn,
         remove_group_btn,
+        enum_pick_label,
         enum_combo,
+        enum_name_label,
         enum_name_edit,
         enum_name_text: String::new(),
         add_enum_btn,
@@ -783,12 +867,15 @@ pub(super) fn build(
         enum_values: Vec::new(),
         flag_names: Vec::new(),
         selected_enum_value: None,
+        new_value_label_label,
         new_value_label_edit,
+        new_value_id_label,
         new_value_id_edit,
         new_value_label: String::new(),
         new_value_id: String::new(),
         add_value_btn,
         remove_value_btn,
+        flag_label,
         flag_edit,
         new_flag: String::new(),
         add_flag_btn,
@@ -796,7 +883,9 @@ pub(super) fn build(
         attrs_label,
         attrs_grid,
         attr_names: Vec::new(),
+        attr_name_label,
         attr_edit,
+        attr_value_label,
         attr_value_edit,
         new_attr_name: String::new(),
         new_attr_value: String::new(),
@@ -813,6 +902,7 @@ pub(super) fn build(
         layout_down_btn,
         layout_insert_btn,
         layout_remove_btn,
+        layout_magic_label,
         layout_header_magic_edit,
         layout_header_add_btn,
         layout_header_remove_btn,
@@ -822,6 +912,7 @@ pub(super) fn build(
         sample_thumb_indices: std::collections::HashMap::new(),
         sample_record_rows: Vec::new(),
         sample_record: None,
+        sample_layout_label,
         sample_layout_combo,
         sample_layout: 0,
         sample_hex,
@@ -1059,8 +1150,12 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
                 .unwrap_or_else(|| field.name.clone()),
             format_field_type(field)
         ));
+        let help_value = field.hints.help.clone().unwrap_or_default();
+        if ui[state.detail_help].text() != help_value {
+            ui[state.detail_help].set_text(help_value);
+        }
+        ui[state.detail_help].set_enabled(true);
         let values = [
-            field.hints.help.clone().unwrap_or_default(),
             field.hints.unit.clone().unwrap_or_default(),
             field.hints.short_label.clone().unwrap_or_default(),
             field.hints.columns.join(", "),
@@ -1082,18 +1177,24 @@ fn refresh_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, schema: &Schema) {
         for (index, value) in values.into_iter().enumerate() {
             let edit = state.detail_edits[index];
             if ui[edit].text() != value {
-                ui[edit].set_text(value);
+                ui[edit].set_text(value.clone());
                 ui[edit].select(0, 0);
             }
+            ui[edit].set_hint(value);
             ui[edit].set_enabled(true);
         }
         ui[state.detail_title].set_enabled(true);
     } else {
         ui[state.detail_title].set_caption("Select a field");
+        if !ui[state.detail_help].text().is_empty() {
+            ui[state.detail_help].set_text("");
+        }
+        ui[state.detail_help].set_enabled(false);
         for edit in state.detail_edits {
             if !ui[edit].text().is_empty() {
                 ui[edit].set_text("");
             }
+            ui[edit].set_hint("");
             ui[edit].set_enabled(false);
         }
         ui[state.detail_title].set_enabled(false);
@@ -1678,20 +1779,21 @@ fn layout_fields(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
     let full_w = (content_w - margin * 2).max(240);
     set_bounds!(ui, state.add_field_btn, margin, 4, 88, 22);
     set_bounds!(ui, state.remove_field_btn, margin + 92, 4, 78, 22);
+    set_bounds!(ui, state.description_label, margin + 178, 8, 72, 14);
     set_bounds!(
         ui,
         state.description_edit,
-        margin + 176,
+        margin + 252,
         5,
-        (full_w - 176).max(80),
+        (full_w - 252).max(80),
         21,
     );
     if wide {
-        let grid_w = (content_w - margin * 3 - 300).clamp(360, 800);
+        let detail_w = (content_w * 42 / 100).clamp(340, 560);
+        let grid_w = (content_w - margin * 3 - detail_w).max(360);
         let grid_h = (h - 70).max(240);
         set_bounds!(ui, state.fields_grid, margin, 32, grid_w, grid_h);
         let detail_x = margin * 2 + grid_w;
-        let detail_w = (content_w - detail_x - margin).max(220);
         layout_detail(ui, state, detail_x, 32, detail_w, h);
     } else {
         set_bounds!(ui, state.fields_grid, margin, 32, full_w, 150);
@@ -1711,16 +1813,14 @@ fn layout_detail(ui: &mut Ui<Msg>, state: &SchemaDoc, x: i32, y: i32, w: i32, _h
     set_bounds!(ui, state.detail_title, x, y, w, 16);
     let mut cy = y + 22;
     let label_w = if w < 320 { 72 } else { 84 };
-    for index in 0..9 {
-        set_bounds!(ui, state.detail_labels[index], x, cy + 3, label_w, 14);
-        set_bounds!(
-            ui,
-            state.detail_edits[index],
-            x + label_w + 4,
-            cy,
-            (w - label_w - 4).max(80),
-            21,
-        );
+    let edit_x = x + label_w + 4;
+    let edit_w = (w - label_w - 4).max(80);
+    set_bounds!(ui, state.detail_labels[0], x, cy + 3, label_w, 14);
+    set_bounds!(ui, state.detail_help, edit_x, cy, edit_w, 46);
+    cy += 46 + 4;
+    for index in 0..8 {
+        set_bounds!(ui, state.detail_labels[index + 1], x, cy + 3, label_w, 14);
+        set_bounds!(ui, state.detail_edits[index], edit_x, cy, edit_w, 21);
         cy += DETAIL_ROW_H;
     }
     set_bounds!(ui, state.cases_label, x, cy + 2, 140, 14);
@@ -1747,55 +1847,62 @@ fn layout_groups(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
 fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32) {
     let margin = 8;
     let full_w = (content_w - margin * 2).max(240);
-    set_bounds!(ui, state.enum_combo, margin, 4, full_w.min(260), 21,);
+    set_bounds!(ui, state.enum_pick_label, margin, 8, 42, 14);
+    set_bounds!(
+        ui,
+        state.enum_combo,
+        margin + 46,
+        4,
+        (full_w - 46).min(260),
+        21,
+    );
     let buttons_w = 60 + 4 + 44 + 4 + 64;
-    let name_w = (full_w - buttons_w - 8).clamp(80, 260);
-    set_bounds!(ui, state.enum_name_edit, margin, 30, name_w, 21);
-    let bx = margin + name_w + 4;
+    let name_w = (full_w - buttons_w - 8 - 46).clamp(80, 260);
+    set_bounds!(ui, state.enum_name_label, margin, 34, 42, 14);
+    set_bounds!(ui, state.enum_name_edit, margin + 46, 30, name_w, 21);
+    let bx = margin + 46 + name_w + 4;
     set_bounds!(ui, state.rename_enum_btn, bx, 30, 60, 22);
     set_bounds!(ui, state.add_enum_btn, bx + 64, 30, 44, 22);
     set_bounds!(ui, state.remove_enum_btn, bx + 112, 30, 64, 22);
 
     set_bounds!(ui, state.values_label, margin, 58, full_w, 14);
-    let fixed = 50 + 4 + 72 + 4 + 64;
-    let new_label_w = (full_w - fixed - 8).clamp(60, 240);
-    set_bounds!(ui, state.new_value_label_edit, margin, 76, new_label_w, 21);
+    let fixed = 40 + 22 + 50 + 72 + 64 + 16;
+    let new_label_w = (full_w - fixed - 8).clamp(60, 220);
+    set_bounds!(ui, state.new_value_label_label, margin, 80, 40, 14);
     set_bounds!(
         ui,
-        state.new_value_id_edit,
-        margin + new_label_w + 4,
+        state.new_value_label_edit,
+        margin + 42,
         76,
-        50,
+        new_label_w,
         21,
     );
+    let id_x = margin + 42 + new_label_w + 4;
+    set_bounds!(ui, state.new_value_id_label, id_x, 80, 22, 14);
+    set_bounds!(ui, state.new_value_id_edit, id_x + 24, 76, 50, 21);
+    let add_value_x = id_x + 24 + 50 + 4;
+    set_bounds!(ui, state.add_value_btn, add_value_x, 76, 72, 22);
+    set_bounds!(ui, state.remove_value_btn, add_value_x + 76, 76, 64, 22,);
+    let values_h = ((h - 360) / 2).clamp(110, 200);
+    set_bounds!(ui, state.values_grid, margin, 104, full_w, values_h);
+
+    let flag_y = 104 + values_h + 8;
+    let flag_fixed = 38 + 72 + 64 + 12;
+    let flag_w = (full_w - flag_fixed - 8).clamp(60, 220);
+    set_bounds!(ui, state.flag_label, margin, flag_y + 4, 36, 14);
+    set_bounds!(ui, state.flag_edit, margin + 38, flag_y, flag_w, 21);
     set_bounds!(
         ui,
-        state.add_value_btn,
-        margin + new_label_w + 58,
-        76,
+        state.add_flag_btn,
+        margin + 38 + flag_w + 4,
+        flag_y,
         72,
         22,
     );
     set_bounds!(
         ui,
-        state.remove_value_btn,
-        margin + new_label_w + 134,
-        76,
-        64,
-        22,
-    );
-    let values_h = ((h - 360) / 2).clamp(110, 200);
-    set_bounds!(ui, state.values_grid, margin, 104, full_w, values_h);
-
-    let flag_y = 104 + values_h + 8;
-    let flag_fixed = 72 + 4 + 64;
-    let flag_w = (full_w - flag_fixed - 8).clamp(60, 240);
-    set_bounds!(ui, state.flag_edit, margin, flag_y, flag_w, 21);
-    set_bounds!(ui, state.add_flag_btn, margin + flag_w + 4, flag_y, 72, 22);
-    set_bounds!(
-        ui,
         state.remove_flag_btn,
-        margin + flag_w + 80,
+        margin + 38 + flag_w + 80,
         flag_y,
         64,
         22,
@@ -1807,29 +1914,26 @@ fn layout_enums(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32)
     set_bounds!(ui, state.attrs_grid, margin, attrs_y + 18, full_w, attrs_h);
     let add_y = attrs_y + 18 + attrs_h + 6;
     let attr_buttons = 68 + 4 + 64;
-    let attr_fields_w = (full_w - attr_buttons - 8).clamp(120, 420);
+    let attr_fields_w = (full_w - attr_buttons - 8 - 96).clamp(120, 420);
     let attr_name_w = (attr_fields_w * 40 / 100).max(60);
-    set_bounds!(ui, state.attr_edit, margin, add_y, attr_name_w, 21);
+    set_bounds!(ui, state.attr_name_label, margin, add_y + 4, 44, 14);
+    set_bounds!(ui, state.attr_edit, margin + 46, add_y, attr_name_w, 21);
+    let attr_value_x = margin + 46 + attr_name_w + 4;
+    set_bounds!(ui, state.attr_value_label, attr_value_x, add_y + 4, 42, 14);
     set_bounds!(
         ui,
         state.attr_value_edit,
-        margin + attr_name_w + 4,
+        attr_value_x + 44,
         add_y,
-        attr_fields_w - attr_name_w - 4,
+        (attr_fields_w - attr_name_w - 44).max(40),
         21,
     );
-    set_bounds!(
-        ui,
-        state.add_attr_btn,
-        margin + attr_fields_w + 4,
-        add_y,
-        68,
-        22,
-    );
+    let attr_buttons_x = margin + 46 + attr_fields_w + 4;
+    set_bounds!(ui, state.add_attr_btn, attr_buttons_x, add_y, 68, 22);
     set_bounds!(
         ui,
         state.remove_attr_btn,
-        margin + attr_fields_w + 76,
+        attr_buttons_x + 72,
         add_y,
         64,
         22,
@@ -1859,10 +1963,11 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     let grid_h = (h - 90 - header_h).max(160);
     set_bounds!(ui, state.layout_grid, margin, 62, full_w, grid_h);
     let header_y = 62 + grid_h + 6;
+    set_bounds!(ui, state.layout_magic_label, margin, header_y + 4, 44, 14);
     set_bounds!(
         ui,
         state.layout_header_magic_edit,
-        margin,
+        margin + 46,
         header_y,
         110,
         21,
@@ -1870,7 +1975,7 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     set_bounds!(
         ui,
         state.layout_header_add_btn,
-        margin + 114,
+        margin + 160,
         header_y,
         50,
         22,
@@ -1878,7 +1983,7 @@ fn layout_layouts(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i3
     set_bounds!(
         ui,
         state.layout_header_remove_btn,
-        margin + 168,
+        margin + 214,
         header_y,
         64,
         22,
@@ -1912,13 +2017,14 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
         let right_x = margin + list_w + 8;
         let right_w = (content_w - right_x - margin).max(260);
         let combo_w = right_w.min(170);
-        set_bounds!(ui, state.sample_layout_combo, right_x, 8, combo_w, 21);
+        set_bounds!(ui, state.sample_layout_label, right_x, 12, 46, 14);
+        set_bounds!(ui, state.sample_layout_combo, right_x + 48, 8, combo_w, 21);
         set_bounds!(
             ui,
             state.sample_info,
-            right_x + combo_w + 8,
+            right_x + 48 + combo_w + 8,
             10,
-            (right_w - combo_w - 8).max(60),
+            (right_w - combo_w - 56).max(60),
             16,
         );
         set_bounds!(ui, state.sample_error, right_x, 34, right_w, 16);
@@ -1937,17 +2043,25 @@ fn layout_sample(ui: &mut Ui<Msg>, state: &mut SchemaDoc, content_w: i32, h: i32
             fields_w,
             avail_h,
         );
+        let inner = (fields_w - 4).max(120);
+        let field_w = (inner * 38 / 100).clamp(80, 200);
+        let range_w = 54.min(inner.saturating_sub(field_w + 50));
+        let bytes_w = (inner - field_w - range_w).max(50);
+        ui[state.sample_fields_grid].set_column_width(0, field_w);
+        ui[state.sample_fields_grid].set_column_width(1, range_w);
+        ui[state.sample_fields_grid].set_column_width(2, bytes_w);
         reveal_sample_field(ui, state);
     } else {
         set_bounds!(ui, state.sample_records, margin, 8, full_w, 110);
-        let combo_w = full_w.min(150);
-        set_bounds!(ui, state.sample_layout_combo, margin, 124, combo_w, 21);
+        let combo_w = full_w.saturating_sub(48).min(150);
+        set_bounds!(ui, state.sample_layout_label, margin, 128, 46, 14);
+        set_bounds!(ui, state.sample_layout_combo, margin + 48, 124, combo_w, 21);
         set_bounds!(
             ui,
             state.sample_info,
-            margin + combo_w + 8,
+            margin + 48 + combo_w + 8,
             127,
-            (full_w - combo_w - 8).max(60),
+            (full_w - combo_w - 56).max(60),
             16,
         );
         set_bounds!(ui, state.sample_error, margin, 150, full_w, 16);

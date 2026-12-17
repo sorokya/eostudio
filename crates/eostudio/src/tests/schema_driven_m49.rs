@@ -1379,7 +1379,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
     let buy_range = editor
         .range_label(&FieldPath::new("trades[0].buy_price"))
         .expect("detail field range label");
-    assert_eq!(h.ui()[buy_range].caption(), "0\u{2013}16.2M");
+    assert_eq!(h.ui()[buy_range].caption(), "0\u{2013}16,194,276");
     h.send(Msg::Editor(EditorMsg::Int {
         doc: doc.clone(),
         path: FieldPath::new("trades[0].buy_price"),
@@ -1421,11 +1421,7 @@ fn m49_h_shop_trades_master_detail_and_master_detail_modal_work() {
         .find(|list| list.field.name == "skill_requirements")
         .map(|list| list.button)
         .expect("required spells button");
-    assert!(
-        h.ui()[button]
-            .caption()
-            .starts_with("Required spells\u{2026} (")
-    );
+    assert!(h.ui()[button].caption().starts_with("Required spells ("));
     h.click_widget(button);
     let _ = h.render();
     let _ = h.render();
@@ -1976,7 +1972,7 @@ fn m49_l_out_of_range_values_display_marked_and_stay_editable() {
     );
     assert_eq!(
         h.ui()[drops_grid].hint_text(),
-        "64005 is outside the usual range 0\u{2013}64000. The game may not handle it."
+        "64005 is outside the usual range 0\u{2013}64,000. The game may not handle it."
     );
 
     // Screenshot of the marked talk rate field with its warning tooltip shown.

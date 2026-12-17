@@ -951,7 +951,7 @@ fn f5_problem_focus_switches_editor_tab_and_shows_help() {
     assert!(h.has_focus(field.focus), "the problem field takes focus");
     assert_eq!(title, "Class requirement");
     assert!(
-        body.contains("Class id required") || body.contains("class id"),
+        body.contains("Class required") || body.contains("class required"),
         "problem field help: {body}"
     );
 }

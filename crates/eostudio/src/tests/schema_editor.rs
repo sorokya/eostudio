@@ -1336,7 +1336,8 @@ fn m5_f_layout_binding_reserved_defaults_and_other_schema_parts() {
         };
         assert_eq!(rows.len(), 1);
     }
-    let default_edit = schema_state(&h, &shops_doc).detail_edits[crate::schema_doc::DETAIL_DEFAULT];
+    let default_edit =
+        schema_state(&h, &shops_doc).detail_edits[crate::schema_doc::DETAIL_EDIT_DEFAULT];
     let before_text = h.ui()[default_edit].text().to_owned();
     assert!(
         before_text.contains("item_id = 0"),

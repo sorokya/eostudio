@@ -820,6 +820,96 @@ impl App {
         }
     }
 
+    /// Opens the graphics browser at the value of a record field's graphic,
+    /// or activates it and selects that entry when it is already open.
+    pub(crate) fn open_gfx_entry(&mut self, ui: &mut Ui<Msg>, file: &str, entry: u32) {
+        let key = DocKey::Gfx(file.to_owned());
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.key == key)
+        {
+            let panel = self.documents[index].panel;
+            ui.activate_panel(panel);
+        } else {
+            self.open_document(key.clone(), ui);
+        }
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let Some(source) = self.bitmaps.clone() else {
+            return;
+        };
+        let thumbs = self.ref_ui.service();
+        let Some(document) = self
+            .documents
+            .iter_mut()
+            .find(|document| document.key == key)
+            .and_then(|document| document.gfx.as_mut())
+        else {
+            return;
+        };
+        gfx_doc::select_entry(ui, document, &project, &source, thumbs, entry);
+        self.focus_document(ui, &key);
+    }
+
+    /// Browse button on a graphic field: opens the field's library in the
+    /// graphics browser at the current graphic value.
+    pub(crate) fn browse_gfx_field(&mut self, ui: &mut Ui<Msg>, doc: &DocKey, path: &FieldPath) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let project = &open.project;
+        let Some(target) = self
+            .documents
+            .iter()
+            .find(|document| &document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .map(|editor| editor.target.clone())
+        else {
+            return;
+        };
+        let Some(role) = edit_role(project, &target, path) else {
+            status::set_message(ui, self.status, "This field has no graphics library role");
+            return;
+        };
+        let value = match edit::value_at(project, &target, path) {
+            Ok(Value::Int(value)) => u32::try_from(value).unwrap_or(0),
+            _ => 0,
+        };
+        let file = match role {
+            Role::Graphic(Some(file)) => file,
+            Role::DollGraphic => {
+                let Some(record) = project
+                    .tables
+                    .get(&target.table)
+                    .and_then(|records| records.get(&target.key))
+                else {
+                    return;
+                };
+                let Some(kind) = project.item_paperdoll(record) else {
+                    status::set_message(
+                        ui,
+                        self.status,
+                        "Choose an item type with a worn graphic first",
+                    );
+                    return;
+                };
+                let male = if project.item_gender_field(record).is_some() {
+                    project.item_gender(record).unwrap_or(false)
+                } else {
+                    true
+                };
+                let Some(file) = gfx_lib::paperdoll_file(kind, male) else {
+                    return;
+                };
+                file.to_owned()
+            }
+            _ => return,
+        };
+        self.open_gfx_entry(ui, &file, value);
+    }
+
     fn selected_gfx_entry(&self, doc: &DocKey) -> Option<(String, GfxEntry)> {
         let DocKey::Gfx(file) = doc else {
             return None;
@@ -1711,7 +1801,12 @@ fn edit_role(
 ) -> Option<Role> {
     let info = eostudio_core::edit::type_at(project, target, path).ok()?;
     let field = info.reference?;
-    field.roles.iter().find_map(|role| match role {
+    let record = project
+        .tables
+        .get(&target.table)
+        .and_then(|records| records.get(&target.key));
+    let roles = record.map_or(field.roles.as_slice(), |record| field.roles_for(record));
+    roles.iter().find_map(|role| match role {
         Role::Graphic(Some(_)) | Role::DollGraphic => Some(role.clone()),
         _ => None,
     })

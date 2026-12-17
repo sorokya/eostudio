@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use bevel::{
-    Button, ColorRole, Grid, GridColumn, GroupBox, Handle, Label, ListBox, Memo, ScrollBars,
-    ScrollBox, Ui,
+    Align, Button, Canvas, ColorRole, Grid, GridColumn, GroupBox, Handle, Label, ListBox, Memo,
+    ScrollBars, ScrollBox, Ui,
 };
 use eostudio_core::formula::{BorlandRng, Expr, Value as FormulaValue, Vars};
 use eostudio_core::formulas::{self, FormulaField};
@@ -32,6 +32,9 @@ pub struct FormulaDoc {
     pub list: Handle<ListBox<Msg>>,
     pub items: Vec<(FormulaField, String)>,
     pub selected: usize,
+    pub list_label: Handle<Label>,
+    pub formula_group: Handle<GroupBox>,
+    pub variables_label: Handle<Label>,
     /// Multi-line, word-wrapping expression editor.
     pub expression_edit: Handle<Memo<Msg>>,
     pub error_label: Handle<Label>,
@@ -45,6 +48,8 @@ pub struct FormulaDoc {
     /// Opens (or focuses) the standalone Combat Simulator document.
     #[allow(dead_code)]
     pub open_simulator_button: Handle<Button<Msg>>,
+    pub width: i32,
+    pub height: i32,
 }
 
 /// Builds the Formulas document body into `scroll`.
@@ -60,7 +65,21 @@ pub fn build_formula_document(
         .position(|(field, _)| *field == FormulaField::Named("damage".to_owned()))
         .unwrap_or(0);
 
+    let probe_doc = doc.clone();
     ui.add(
+        scroll,
+        Canvas::new()
+            .align(Align::Client)
+            .bounds(0, 0, 1, 1)
+            .on_resize(move |size| {
+                Msg::Formula(FormulaMsg::Resize {
+                    doc: probe_doc.clone(),
+                    width: size.width,
+                    height: size.height,
+                })
+            }),
+    );
+    let list_label = ui.add(
         scroll,
         Label::new("Formulas and stat groups")
             .auto_size(false)
@@ -137,7 +156,7 @@ pub fn build_formula_document(
             .bounds(8, 320, 180, 23)
             .on_click(Msg::Document(DocumentMsg::Open(DocKey::Simulator))),
     );
-    ui.add(
+    let variables_label = ui.add(
         formula_group,
         Label::new("Variables (edit sample values):")
             .auto_size(false)
@@ -176,6 +195,9 @@ pub fn build_formula_document(
         list,
         items,
         selected,
+        list_label,
+        formula_group,
+        variables_label,
         expression_edit,
         error_label,
         doc_label,
@@ -185,9 +207,53 @@ pub fn build_formula_document(
         result_label,
         reset_button,
         open_simulator_button,
+        width: 780,
+        height: 540,
     };
+    layout_formula_doc(ui, &document, document.width, document.height);
     refresh_formula_doc(ui, &mut document, project);
     document
+}
+
+/// Reflows the Formulas document to the pane's width and height: the formula
+/// list keeps a fixed width and the editor group fills the remaining space.
+pub fn layout_formula_doc(ui: &mut Ui<Msg>, doc: &FormulaDoc, width: i32, height: i32) {
+    let width = width.max(420);
+    let height = height.max(280);
+    let list_w = 180;
+    let gap = 8;
+    let right_x = CONTENT_X + list_w + gap;
+    let right_w = (width - right_x - CONTENT_X).max(260);
+    let body_top = 8;
+    let body_h = (height - body_top - 12).max(220);
+    let list_h = (body_h - 24).max(140);
+    ui[doc.list_label].set_bounds(CONTENT_X, body_top, list_w, 16);
+    ui[doc.list].set_bounds(CONTENT_X, body_top + 16, list_w, list_h);
+    let formula_h = body_h.max(280);
+    ui[doc.formula_group].set_bounds(right_x, body_top, right_w, formula_h);
+    let inner_w = (right_w - 16).max(200);
+    let vars_w = ((inner_w - 12) * 38 / 100).clamp(230, 520);
+    let expr_w = (inner_w - vars_w - 12).max(140);
+    let vars_x = 8 + expr_w + 12;
+    let button_y = formula_h - 8 - 23;
+    let result_y = button_y - 8 - 16;
+    let doc_y = result_y - 8 - 64;
+    let error_y = doc_y - 8 - 24;
+    let expr_h = (error_y - 8 - 14).max(80);
+    ui[doc.expression_edit].set_bounds(8, 14, expr_w, expr_h);
+    ui[doc.error_label].set_bounds(8, error_y, expr_w, 24);
+    ui[doc.doc_label].set_bounds(8, doc_y, expr_w, 64);
+    ui[doc.result_label].set_bounds(8, result_y, expr_w, 16);
+    ui[doc.open_simulator_button].set_bounds(8, button_y, 180, 23);
+    ui[doc.variables_label].set_bounds(vars_x, 2, vars_w, 13);
+    let reset_y = formula_h - 8 - 21;
+    let grid_h = (reset_y - 17 - 4).max(80);
+    ui[doc.variables_grid].set_bounds(vars_x, 17, vars_w, grid_h);
+    let grid_inner = (vars_w - 22).max(120);
+    let name_w = (grid_inner * 45 / 100).clamp(70, grid_inner - 60);
+    ui[doc.variables_grid].set_column_width(0, name_w);
+    ui[doc.variables_grid].set_column_width(1, (grid_inner - name_w).max(50));
+    ui[doc.reset_button].set_bounds(vars_x, reset_y, 130, 21);
 }
 
 fn default_sample_text(name: &str) -> String {
@@ -291,6 +357,19 @@ pub fn refresh_formula_doc(ui: &mut Ui<Msg>, doc: &mut FormulaDoc, project: &Pro
 impl App {
     pub(crate) fn handle_formula_message(&mut self, ui: &mut Ui<Msg>, message: FormulaMsg) {
         match message {
+            FormulaMsg::Resize { doc, width, height } => {
+                if let Some(formula_doc) = self
+                    .documents
+                    .iter_mut()
+                    .find(|document| document.key == doc)
+                    .and_then(|document| document.formula.as_mut())
+                    && (formula_doc.width != width || formula_doc.height != height)
+                {
+                    formula_doc.width = width;
+                    formula_doc.height = height;
+                    layout_formula_doc(ui, formula_doc, width, height);
+                }
+            }
             FormulaMsg::Select { doc, row } => {
                 if let Some(formula_doc) = self
                     .documents

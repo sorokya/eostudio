@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Align, Bevel, Button, ComboBox, ComboStyle, DockHost, DockPanel, Edit, Handle, Image,
+    Align, Anchors, Bevel, Button, ComboBox, ComboStyle, DockHost, DockPanel, Edit, Handle, Image,
     ImageList, ImageView, Label, LinkLabel, ListItem, ListView, ListViewStyle, MouseKind, Panel,
     Point, ScrollBox, Tooltip, Ui, Viewport,
 };
@@ -376,6 +376,20 @@ pub fn build_gfx_document(
             .align(Align::Client)
             .bounds(0, 0, 0, 0),
     );
+    let probe_doc = doc_key.clone();
+    ui.add(
+        detail,
+        bevel::Canvas::new()
+            .align(Align::Client)
+            .bounds(0, 0, 1, 1)
+            .on_resize(move |size| {
+                Msg::Gfx(GfxMsg::DocResize {
+                    doc: probe_doc.clone(),
+                    width: size.width,
+                    height: size.height,
+                })
+            }),
+    );
     let preview = ui.add(
         detail,
         Viewport::new(SceneViewport::new(source.clone()))
@@ -560,25 +574,34 @@ pub fn build_gfx_document(
         detail,
         Label::new("")
             .show_accel_char(false)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .bounds(10, 222, 420, 14),
     );
     let used_by = ui.add(
         detail,
         Panel::new()
             .bevel_outer(Bevel::None)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .bounds(10, 246, 420, 184),
     );
     let used_by_heading = ui.add(
         used_by,
         Label::new("Used by:")
             .show_accel_char(false)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .bounds(0, 0, 420, 14),
     );
-    let used_by_scroll = ui.add(used_by, ScrollBox::new().bounds(0, 18, 420, 162));
+    let used_by_scroll = ui.add(
+        used_by,
+        ScrollBox::new()
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
+            .bounds(0, 18, 420, 162),
+    );
     let used_by_empty = ui.add(
         used_by,
         Label::new("(not used by any record)")
             .show_accel_char(false)
+            .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
             .bounds(0, 20, 420, 14),
     );
 
@@ -656,15 +679,11 @@ fn list_items(document: &GfxDocument) -> Vec<ListItem> {
         .map(|&entry_index| {
             let entry = &document.entries[entry_index];
             let id = entry.id;
-            let mut caption = if bodies {
+            let caption = if bodies {
                 format!("Skin {id}")
             } else {
                 gfx_lib::entry_label(id)
             };
-            let used = document.usage[entry_index].len();
-            if used > 0 {
-                caption.push_str(&format!(" \u{00b7} {used}"));
-            }
             match document.image_indices.get(&id) {
                 Some(index) => ListItem::new(caption).image(*index),
                 None => ListItem::new(caption),
@@ -721,7 +740,54 @@ pub fn refresh_list(ui: &mut Ui<Msg>, document: &mut GfxDocument) {
     document.top_band = ui[document.list].top_row();
 }
 
-/// Bevel's `ListView` LargeIcon layout constants (`list_view.rs`: `LARGE_CELL`
+/// Selects the entry for graphic value `id` in an open graphics document,
+/// clearing the filter and scrolling it into view when needed. Used by the
+/// record editor's browse buttons.
+pub fn select_entry(
+    ui: &mut Ui<Msg>,
+    document: &mut GfxDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    thumbs: Option<&ThumbService>,
+    id: u32,
+) {
+    let wanted = if document.entries.iter().any(|entry| entry.id == id) {
+        id
+    } else {
+        gfx_lib::entry_id_for_resource(&document.file, id).unwrap_or(id)
+    };
+    let Some(index) = document.entries.iter().position(|entry| entry.id == wanted) else {
+        return;
+    };
+    if !document.visible.contains(&index) {
+        document.filter.clear();
+        if !ui[document.search].text().is_empty() {
+            ui[document.search].set_text("");
+        }
+        refresh_list(ui, document);
+    }
+    document.selected = Some(index);
+    refresh_list(ui, document);
+    if let Some(row) = document
+        .visible
+        .iter()
+        .position(|visible| *visible == index)
+        && let Some(rect) = ui.widget_rect(document.list)
+    {
+        let top = center_grid_selection(
+            ui,
+            document.list,
+            rect.width,
+            rect.height,
+            document.visible.len(),
+            row,
+        );
+        document.top_band = top;
+    }
+    refresh_document(ui, document, project, source, thumbs);
+}
+
+/// Bevel's `ListView` LargeIcon grid layout constants (`list_view.rs`: `LARGE_CELL`
 /// 75 and image height + 8 for a 64×64 thumbnail). Computing the grid
 /// ourselves lets us restore a sensible scroll band after bevel's selection
 /// path treats the band scroll position as an item index.
@@ -1119,19 +1185,43 @@ pub fn refresh_document(
     };
     let entry = document.entries[entry_index].clone();
     let graphic = i64::from(entry.id);
-    let resources: Vec<String> = entry.resources.iter().take(8).map(u32::to_string).collect();
-    let more = if entry.resources.len() > 8 {
-        " \u{2026}"
-    } else {
-        ""
-    };
     let layout = gfx_lib::library_info(&document.file).map(|info| info.layout);
+    let count = entry.resources.len();
+    let plural = |unit: &str| {
+        if count == 1 {
+            format!("1 {unit}")
+        } else {
+            format!("{count} {unit}s")
+        }
+    };
+    let summary = match layout {
+        Some(LibraryLayout::CharacterBodies) => {
+            if document.resources_mode {
+                plural("bitmap")
+            } else {
+                plural("skin")
+            }
+        }
+        Some(LibraryLayout::Sheets(kind)) => match kind {
+            SheetKind::Npc
+            | SheetKind::Hair
+            | SheetKind::Boots
+            | SheetKind::Armor
+            | SheetKind::Hat
+            | SheetKind::Weapon
+            | SheetKind::Shield => plural("frame"),
+            SheetKind::Effect => plural("layer"),
+            SheetKind::MapItem => plural("bitmap"),
+        },
+        Some(LibraryLayout::OffsetResources { .. }) => plural("icon"),
+        _ => plural("bitmap"),
+    };
     let info_caption = match layout {
         Some(LibraryLayout::CharacterBodies) if !document.resources_mode => format!(
-            "{} skin #{} \u{00b7} {} skins",
+            "{} skin #{} \u{00b7} {}",
             project.gfx_display_name(&document.file),
             entry.id,
-            document.body_skins
+            summary
         ),
         _ => {
             let kind_label = match layout {
@@ -1141,12 +1231,11 @@ pub fn refresh_document(
                 _ => "resource",
             };
             format!(
-                "{} {} #{} \u{00b7} resources {}{}",
+                "{} {} #{} \u{00b7} {}",
                 project.gfx_display_name(&document.file),
                 kind_label,
                 entry.id,
-                resources.join(", "),
-                more
+                summary
             )
         }
     };
@@ -1247,6 +1336,21 @@ pub fn refresh_document(
     }
 }
 
+/// Stretches the detail labels and Used-by panel to the detail pane's size so
+/// the browser uses the whole window at large resolutions.
+fn layout_details(ui: &mut Ui<Msg>, document: &mut GfxDocument, width: i32, height: i32) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let content_w = (width - 20).max(200);
+    ui[document.info].set_bounds(10, 222, content_w, 14);
+    let panel_h = (height - 246 - 8).max(80);
+    ui[document.used_by].set_bounds(10, 246, content_w, panel_h);
+    ui[document.used_by_heading].set_bounds(0, 0, content_w, 14);
+    ui[document.used_by_scroll].set_bounds(0, 18, content_w, (panel_h - 20).max(40));
+    ui[document.used_by_empty].set_bounds(0, 20, content_w, 14);
+}
+
 /// Handles one graphics-document message. Returns whether the message belonged
 /// to an open graphics document.
 pub fn handle_message(
@@ -1268,6 +1372,9 @@ pub fn handle_message(
         return false;
     };
     match message {
+        GfxMsg::DocResize { width, height, .. } => {
+            layout_details(ui, document, *width, *height);
+        }
         GfxMsg::DocFilter { text, .. } => {
             document.filter = text.clone();
             refresh_list(ui, document);

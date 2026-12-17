@@ -76,6 +76,11 @@ pub struct StringsDoc {
     pub search: Handle<Edit<Msg>>,
     pub grid: Handle<Grid<Msg>>,
     pub info: Handle<Label>,
+    pub add_button: Handle<Button<Msg>>,
+    pub insert_button: Handle<Button<Msg>>,
+    pub remove_button: Handle<Button<Msg>>,
+    pub up_button: Handle<Button<Msg>>,
+    pub down_button: Handle<Button<Msg>>,
     pub width: i32,
     pub height: i32,
 }
@@ -128,6 +133,7 @@ pub fn build_strings_document(
     let search = ui.add(
         toolbar,
         Edit::new("")
+            .hint("Filter by text or line number")
             .bounds(46, 7, 150, 21)
             .on_change({
                 let doc = doc_key.clone();
@@ -146,15 +152,17 @@ pub fn build_strings_document(
                 })
             }),
     );
-    let button = |caption: &str, x: i32, width: i32, msg: StringsMsg| {
+    let button = |caption: &str, hint: &str, x: i32, width: i32, msg: StringsMsg| {
         Button::new(caption)
+            .hint(hint)
             .bounds(x, 6, width, 23)
             .on_click(Msg::Strings(msg))
     };
-    ui.add(
+    let add_button = ui.add(
         toolbar,
         button(
             "&Add",
+            "Add a blank line at the end of the table",
             204,
             58,
             StringsMsg::AddLine {
@@ -162,10 +170,11 @@ pub fn build_strings_document(
             },
         ),
     );
-    ui.add(
+    let insert_button = ui.add(
         toolbar,
         button(
             "&Insert",
+            "Insert a blank line above the selected line",
             266,
             62,
             StringsMsg::InsertLine {
@@ -173,10 +182,11 @@ pub fn build_strings_document(
             },
         ),
     );
-    ui.add(
+    let remove_button = ui.add(
         toolbar,
         button(
             "&Remove",
+            "Remove the selected line",
             332,
             66,
             StringsMsg::RemoveLine {
@@ -184,10 +194,11 @@ pub fn build_strings_document(
             },
         ),
     );
-    ui.add(
+    let up_button = ui.add(
         toolbar,
         button(
             "&Up",
+            "Move the selected line up one place",
             402,
             44,
             StringsMsg::MoveLine {
@@ -196,10 +207,11 @@ pub fn build_strings_document(
             },
         ),
     );
-    ui.add(
+    let down_button = ui.add(
         toolbar,
         button(
             "&Down",
+            "Move the selected line down one place",
             450,
             52,
             StringsMsg::MoveLine {
@@ -270,6 +282,11 @@ pub fn build_strings_document(
         search,
         grid,
         info,
+        add_button,
+        insert_button,
+        remove_button,
+        up_button,
+        down_button,
         width: 0,
         height: 0,
     };
@@ -355,12 +372,28 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         "{} \u{00b7} {encoding} \u{00b7} {trailing} \u{00b7} {filtered}",
         doc.stem
     ));
-    doc.selected = old_selected.filter(|index| *index < doc.edf.lines.len());
+    let mut selected = old_selected.filter(|index| *index < doc.edf.lines.len());
+    if selected.is_none() {
+        selected = doc.visible.first().copied();
+    }
+    doc.selected = selected;
     if let Some(selected) = doc.selected
         && let Some(row) = doc.visible.iter().position(|index| *index == selected)
     {
         ui[doc.grid].select(Some((row, 1)));
+    } else {
+        ui[doc.grid].select(None);
     }
+    sync_strings_buttons(ui, doc);
+}
+
+fn sync_strings_buttons(ui: &mut Ui<Msg>, doc: &StringsDoc) {
+    let total = doc.edf.lines.len();
+    ui[doc.add_button].set_enabled(true);
+    ui[doc.insert_button].set_enabled(doc.selected.is_some());
+    ui[doc.remove_button].set_enabled(doc.selected.is_some());
+    ui[doc.up_button].set_enabled(doc.selected.is_some_and(|index| index > 0));
+    ui[doc.down_button].set_enabled(doc.selected.is_some_and(|index| index + 1 < total));
 }
 
 /// Opens or focuses an EDF document panel.
@@ -444,6 +477,13 @@ impl App {
                     ui[strings.search].set_text(filter);
                 }
                 refresh_strings_doc(ui, strings, &project);
+                if strings
+                    .selected
+                    .is_none_or(|index| !strings.visible.contains(&index))
+                {
+                    strings.selected = strings.visible.first().copied();
+                    refresh_strings_doc(ui, strings, &project);
+                }
             }
             StringsMsg::SelectLine { doc, row } => {
                 let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) else {
@@ -453,6 +493,7 @@ impl App {
                     return;
                 };
                 strings.selected = strings.visible.get(row).copied();
+                sync_strings_buttons(ui, strings);
             }
             StringsMsg::Resize { doc, width, height } => {
                 let Some(document) = self.documents.iter_mut().find(|d| d.key == doc) else {
@@ -551,7 +592,8 @@ impl App {
                     .and_then(|d| d.strings.as_ref())
                     .map(|strings| strings.edf.lines.len())
                     .unwrap_or(0);
-                self.strings_line_edit(ui, &doc, false, Some(len), |edf| {
+                let message = format!("Added line {}", len + 1);
+                self.strings_line_edit(ui, &doc, false, Some(len), &message, |edf| {
                     edf.lines.push(String::new());
                     Ok(len)
                 });
@@ -571,7 +613,8 @@ impl App {
                     .map(|strings| strings.edf.lines.len())
                     .unwrap_or(0);
                 let index = selected.unwrap_or(len).min(len);
-                self.strings_line_edit(ui, &doc, false, Some(index), |edf| {
+                let message = format!("Inserted line {}", index + 1);
+                self.strings_line_edit(ui, &doc, false, Some(index), &message, |edf| {
                     let at = index.min(edf.lines.len());
                     edf.lines.insert(at, String::new());
                     Ok(at)
@@ -600,7 +643,8 @@ impl App {
                             .or_else(|| (remaining > 0).then_some(remaining - 1))
                     })
                     .unwrap_or(None);
-                self.strings_line_edit(ui, &doc, false, next_selected, |edf| {
+                let message = format!("Removed line {}", index + 1);
+                self.strings_line_edit(ui, &doc, false, next_selected, &message, |edf| {
                     if index < edf.lines.len() {
                         edf.lines.remove(index);
                     }
@@ -631,7 +675,8 @@ impl App {
                     return;
                 }
                 let target = target as usize;
-                self.strings_line_edit(ui, &doc, false, Some(target), |edf| {
+                let message = format!("Moved line to {}", target + 1);
+                self.strings_line_edit(ui, &doc, false, Some(target), &message, |edf| {
                     if index < edf.lines.len() && target < edf.lines.len() {
                         let line = edf.lines.remove(index);
                         edf.lines.insert(target, line);
@@ -648,6 +693,7 @@ impl App {
         doc: &DocKey,
         coalesce: bool,
         neutral: Option<usize>,
+        message: &str,
         mutate: impl FnOnce(&mut EdfFile) -> Result<usize, String>,
     ) {
         let _ = neutral;
@@ -710,5 +756,6 @@ impl App {
             strings.selected = (new_len > 0).then_some(selected.min(new_len - 1));
             refresh_strings_doc(ui, strings, &project);
         }
+        status::set_message(ui, self.status, message);
     }
 }

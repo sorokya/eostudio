@@ -192,12 +192,12 @@ fn m47_u1_unmodified_old_schema_upgrades_on_load() {
 
 #[test]
 fn m48_b1_references_in_record_panel_and_encoding_ranges() {
-    use crate::editor::record::{FieldBinding, compact_range_bound};
+    use crate::editor::record::{FieldBinding, format_range_bound};
 
-    assert_eq!(compact_range_bound(0), "0");
-    assert_eq!(compact_range_bound(64_008), "64008");
-    assert_eq!(compact_range_bound(16_194_276), "16.2M");
-    assert_eq!(compact_range_bound(4_097_152_080), "4.1B");
+    assert_eq!(format_range_bound(0), "0");
+    assert_eq!(format_range_bound(64_008), "64,008");
+    assert_eq!(format_range_bound(16_194_276), "16,194,276");
+    assert_eq!(format_range_bound(4_097_152_080), "4,097,152,080");
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping m48_b1: server test data is missing");
         return;
@@ -324,7 +324,9 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
             panic!("item graphic is a spin edit");
         };
         assert!(
-            h.ui()[*widget].hint_text().contains("Range 0\u{2013}64008"),
+            h.ui()[*widget]
+                .hint_text()
+                .contains("Range 0\u{2013}64,008"),
             "graphic tooltip has the range: {}",
             h.ui()[*widget].hint_text()
         );
@@ -339,7 +341,7 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
         assert!(
             h.ui()[*widget]
                 .hint_text()
-                .contains("Range 0\u{2013}16194276"),
+                .contains("Range 0\u{2013}16,194,276"),
             "spec1 tooltip keeps the full range: {}",
             h.ui()[*widget].hint_text()
         );
@@ -469,12 +471,12 @@ fn m48_b1_references_in_record_panel_and_encoding_ranges() {
     h.send(Msg::Document(DocumentMsg::Open(shop_doc.clone())));
     let _ = h.render();
     let _ = h.render();
-    select_doc_tab(&mut h, &shop_doc, "General");
+    select_doc_tab(&mut h, &shop_doc, "Trades");
     w2_settle_thumbs(&mut h);
     w2_scroll_top(&mut h, &shop_doc);
     let _ = h.render();
-    assert_editor_audits(&mut h, &shop_doc, "shop General 1600");
-    save_app_screenshot(&mut h, "m48-b-shop-general.png");
+    assert_editor_audits(&mut h, &shop_doc, "shop Trades 1600");
+    save_app_screenshot(&mut h, "m48-b-shop-trades.png");
 
     // 7. A record with many references: the list scrolls and a link opens the
     // referencing record or map.

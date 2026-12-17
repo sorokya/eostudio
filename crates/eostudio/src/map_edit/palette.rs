@@ -28,6 +28,7 @@ use eostudio_render::{BitmapRef, BitmapSource};
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
 use crate::documents::DocKey;
+use crate::editor::coord_picker;
 use crate::editor::ref_field::PickerValueKind;
 use crate::map_edit::layers::LayerId;
 use crate::map_edit::properties::{
@@ -1113,6 +1114,7 @@ fn add_numeric_control(
     value: Option<&Value>,
     record_index: Option<usize>,
     help: &str,
+    coord_bounds: Option<(i64, i64)>,
     x: i32,
     y: i32,
     width: i32,
@@ -1121,7 +1123,10 @@ fn add_numeric_control(
         Some(Value::Int(number)) => *number,
         _ => 0,
     };
-    let (min_bound, max_bound) = int_bounds_for(field, presentation);
+    let (range_min, range_max) =
+        coord_bounds.unwrap_or_else(|| int_bounds_for(field, presentation));
+    let min_bound = range_min.min(number);
+    let max_bound = range_max.max(number);
     let min_i32 = i32::try_from(min_bound).unwrap_or(i32::MIN / 2);
     let max_i32 = i32::try_from(max_bound).unwrap_or(i32::MAX / 2);
     let number_i32 =
@@ -1130,8 +1135,8 @@ fn add_numeric_control(
         .unit
         .clone()
         .filter(|unit| !unit.trim().is_empty());
-    let range_text = crate::editor::record::field_range_label(field, Some((min_bound, max_bound)));
-    let range_hint = crate::editor::record::field_range_hint(field, Some((min_bound, max_bound)));
+    let range_text = crate::editor::record::field_range_label(field, Some((range_min, range_max)));
+    let range_hint = crate::editor::record::field_range_hint(field, Some((range_min, range_max)));
 
     let mut remaining = width;
     let mut unit_width = 0;
@@ -1374,7 +1379,7 @@ fn build_entity_palette(
     );
     palette.scroll = Some(scroll);
     let mut fields = Vec::new();
-    collect_stamp_fields(&def.fields, "", "", record, &mut fields, true);
+    collect_stamp_fields(&def.fields, "", "", record, project, &mut fields, true);
     let form = ui.add(
         scroll,
         Panel::new()
@@ -1803,6 +1808,7 @@ fn build_chest_form(
                 record.get(&spec.amount.name),
                 Some(*record_index),
                 &amount_help,
+                None,
                 card_x + amount_lw + 2,
                 y,
                 card_w - amount_lw - 2,
@@ -1838,6 +1844,7 @@ fn build_chest_form(
                 record.get(&spec.time.name),
                 Some(*record_index),
                 &time_help,
+                None,
                 card_x + time_lw + 2,
                 y,
                 card_w - time_lw - 2,
@@ -1956,6 +1963,9 @@ struct StampField {
     path: String,
     field: Field,
     coord: Option<StampCoord>,
+    /// Target-map tile bounds for a coordinate axis field when its sibling
+    /// map resolves to an existing map.
+    coord_bounds: Option<(i64, i64)>,
 }
 
 fn int_field_bounds(field: &Field) -> (i64, i64) {
@@ -1965,11 +1975,13 @@ fn int_field_bounds(field: &Field) -> (i64, i64) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_stamp_fields(
     fields: &[Field],
     label_prefix: &str,
     path_prefix: &str,
     record: &Record,
+    project: &Project,
     out: &mut Vec<StampField>,
     top_level: bool,
 ) {
@@ -2008,6 +2020,7 @@ fn collect_stamp_fields(
                 &full_label,
                 &full_path_prefix,
                 record,
+                project,
                 out,
                 false,
             );
@@ -2016,6 +2029,41 @@ fn collect_stamp_fields(
         if matches!(field.ty, FieldType::List { .. }) {
             continue;
         }
+        let coord_bounds = {
+            let mut axis: Option<(bool, Option<String>)> = None;
+            for role in &presentation.roles {
+                match role {
+                    Role::CoordX(group) => {
+                        axis = Some((true, group.clone()));
+                        break;
+                    }
+                    Role::CoordY(group) => {
+                        axis = Some((false, group.clone()));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            axis.and_then(|(x_axis, group)| {
+                let map_field = fields.iter().find(|candidate| {
+                    candidate.roles_for(record).iter().any(|role| {
+                        matches!(role, Role::CoordMap(candidate_group) if *candidate_group == group)
+                    })
+                })?;
+                let map_path = if path_prefix.is_empty() {
+                    map_field.name.clone()
+                } else {
+                    format!("{path_prefix}.{}", map_field.name)
+                };
+                let map_value = record_value_path(record, &map_path)?;
+                let (low, high) =
+                    coord_picker::map_bounds_for_value(project, Some(map_value), x_axis)?;
+                let (field_low, field_high) = int_field_bounds(field);
+                let low = low.max(field_low);
+                let high = high.min(field_high);
+                (low <= high).then_some((low, high))
+            })
+        };
         let coord = presentation.roles.iter().find_map(|role| {
             let Role::CoordMap(group) = role else {
                 return None;
@@ -2052,6 +2100,7 @@ fn collect_stamp_fields(
             path,
             field: field.clone(),
             coord,
+            coord_bounds,
         });
     }
 }
@@ -2403,6 +2452,7 @@ fn build_stamp_field(
                 value,
                 None,
                 help,
+                stamp_field.coord_bounds,
                 x,
                 y,
                 width,
