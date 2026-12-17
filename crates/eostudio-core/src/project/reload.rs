@@ -4,9 +4,11 @@
 //! known path is re-read and applied to the in-memory [`Project`] in place: records (with their
 //! attached tables), maps, quests, client files, passthrough files, schemas, the manifest,
 //! `formulas.toml` and `ids.lock.toml`. Files deleted externally remove their model entry.
-//! A path whose disk contents already match the model is ignored, which also ignores the
-//! studio's own saves. Reloading does not mark anything dirty except a repaired conflicted id
-//! lock, which is marked dirty so the next save writes the canonical merged lock.
+//! Watcher events whose disk content matches the studio's last saved snapshot for that path are
+//! ignored regardless of the current model (so a delayed event from our own save never undoes an
+//! in-memory edit or undo). Other paths are compared with the model and reloaded when they differ.
+//! Reloading does not mark anything dirty except a repaired conflicted id lock, which is marked
+//! dirty so the next save writes the canonical merged lock.
 
 use std::collections::BTreeSet;
 
@@ -199,16 +201,148 @@ impl Project {
         self.dirty.deleted_passthrough.remove(relative);
     }
 
+    /// Number of successful studio saves recorded on this project.
+    pub fn save_generation(&self) -> u64 {
+        self.save_generation
+    }
+
+    /// Whether `relative` still has disk content equal to what the studio last wrote (or deleted)
+    /// for that path. Files the studio never saved never match.
+    pub fn matches_saved_content(&self, fs: &dyn super::Fs, root: &str, relative: &str) -> bool {
+        let Some(relative) = normalize_relative(relative) else {
+            return false;
+        };
+        self.matches_saved_content_normalized(fs, root, &relative)
+    }
+
+    fn matches_saved_content_normalized(
+        &self,
+        fs: &dyn super::Fs,
+        root: &str,
+        relative: &str,
+    ) -> bool {
+        let Some(saved) = self.saved_content.get(relative) else {
+            return false;
+        };
+        let full = join(root, relative);
+        match saved {
+            None => matches!(fs.exists(&full), Ok(false)),
+            Some(hash) => fs
+                .read(&full)
+                .is_ok_and(|bytes| super::hash_bytes(&bytes) == *hash),
+        }
+    }
+
+    /// Whether the project model has unsaved edits to the file at `relative`.
+    pub fn has_unsaved_path(&self, relative: &str) -> bool {
+        let Some(relative) = normalize_relative(relative) else {
+            return false;
+        };
+        match relative.as_str() {
+            MANIFEST_FILE => return self.dirty.manifest,
+            LOCK_FILE => return self.dirty.lock,
+            FORMULAS_FILE => return self.dirty.formulas,
+            _ => {}
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{SCHEMA_DIR}/"))
+            && !rest.contains('/')
+            && let Some(table) = rest.strip_suffix(".toml")
+        {
+            return self.dirty.schemas.contains(table);
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{MAPS_DIR}/"))
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(key) = Key::new(stem)
+        {
+            return self.dirty.maps.contains(&key) || self.dirty.deleted_maps.contains(&key);
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{QUESTS_DIR}/"))
+            && !rest.contains('/')
+        {
+            if let Some(stem) = rest.strip_suffix(".toml")
+                && let Ok(key) = Key::new(stem)
+            {
+                return self.dirty.quest_meta.contains(&key)
+                    || self.dirty.deleted_quest_meta.contains(&relative);
+            }
+            if let Some((stem, extension)) = rest.split_once('.')
+                && let (Ok(key), Some(_)) =
+                    (Key::new(stem), QuestDialect::from_extension(extension))
+            {
+                return self.dirty.quests.contains(&key)
+                    || self.dirty.deleted_quests.contains(&relative);
+            }
+            return false;
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{CLIENT_DIR}/")) {
+            return self.dirty.client_files.contains(rest)
+                || self.dirty.deleted_client_files.contains(rest);
+        }
+        if let Some(rest) = relative.strip_prefix(&format!("{PASSTHROUGH_DIR}/")) {
+            return self.dirty.passthrough.contains(rest)
+                || self.dirty.deleted_passthrough.contains(rest);
+        }
+        if let Some(rest) = relative.strip_prefix("gfx/")
+            && let Some((file, leaf)) = rest.split_once('/')
+        {
+            if leaf == "_meta.toml" {
+                return self.dirty.gfx_meta.contains(file)
+                    || self.dirty.deleted_gfx_meta.contains(file);
+            }
+            if let Some(stem) = leaf.strip_suffix(".png")
+                && let Ok(id) = stem.parse::<u32>()
+            {
+                let key = (file.to_owned(), id);
+                return self.dirty.gfx_pngs.contains(&key)
+                    || self.dirty.deleted_gfx_pngs.contains(&key);
+            }
+            return false;
+        }
+        if let Some((table, rest)) = relative.split_once('/')
+            && !rest.contains('/')
+            && let Some(stem) = rest.strip_suffix(".toml")
+            && let Ok(key) = Key::new(stem)
+        {
+            let item = (table.to_owned(), key);
+            return self.dirty.records.contains(&item)
+                || self.dirty.deleted_records.contains(&item);
+        }
+        false
+    }
+
     /// Reload the listed project-relative (`/`-separated) paths from `fs` in place.
     ///
     /// Parse failures are reported in [`ReloadReport::errors`] and leave the previous model
-    /// entry untouched. Paths that are unknown, under `.git`/`.eostudio`, or whose disk content
-    /// already matches the model (including the studio's own saves) are ignored.
+    /// entry untouched. Paths that are unknown, under `.git`/`.eostudio`, whose disk content
+    /// matches the studio's last save, or whose disk content already matches the model are
+    /// ignored.
     pub fn reload_changed(
         &mut self,
         fs: &dyn super::Fs,
         root: &str,
         paths: &[String],
+    ) -> ReloadReport {
+        self.reload_changed_impl(fs, root, paths, true)
+    }
+
+    /// Reload as explicitly requested by the user ("Reload" on a notice bar), applying disk
+    /// content even if it happens to match the studio's last saved snapshot.
+    pub fn reload_changed_forced(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        paths: &[String],
+    ) -> ReloadReport {
+        self.reload_changed_impl(fs, root, paths, false)
+    }
+
+    fn reload_changed_impl(
+        &mut self,
+        fs: &dyn super::Fs,
+        root: &str,
+        paths: &[String],
+        ignore_own_saves: bool,
     ) -> ReloadReport {
         let mut report = ReloadReport::default();
         let unique: BTreeSet<String> = paths
@@ -216,6 +350,9 @@ impl Project {
             .filter_map(|path| normalize_relative(path))
             .collect();
         for relative in unique {
+            if ignore_own_saves && self.matches_saved_content_normalized(fs, root, &relative) {
+                continue;
+            }
             self.reload_one(fs, root, &relative, &mut report);
         }
         report
@@ -883,16 +1020,29 @@ mod tests {
         assert!(report.changes.is_empty());
         assert_eq!(project.revision(), revision);
 
-        // Studio edit -> save writes the file; the watcher event for our own save is ignored.
+        // Studio edit -> save writes the file; the watcher event for our own save is ignored
+        // even when the in-memory model has since changed (for example an undo).
         let record = project.record_mut("items", &key("sword")).unwrap();
         record.insert("name".into(), Value::Str("studio sword".to_owned()));
         project.save(&fs, "proj").unwrap();
+        assert_eq!(project.save_generation(), 1);
         let report = project.reload_changed(&fs, "proj", &["items/sword.toml".to_owned()]);
         assert!(report.changes.is_empty());
         assert!(report.errors.is_empty());
         assert_eq!(
             project.tables["items"][&key("sword")].get("name"),
             Some(&Value::Str("studio sword".to_owned()))
+        );
+        let record = project.record_mut("items", &key("sword")).unwrap();
+        record.insert("name".into(), Value::Str("undone sword".to_owned()));
+        let revision = project.revision();
+        let report = project.reload_changed(&fs, "proj", &["items/sword.toml".to_owned()]);
+        assert!(report.changes.is_empty(), "{report:?}");
+        assert_eq!(project.revision(), revision);
+        assert_eq!(
+            project.tables["items"][&key("sword")].get("name"),
+            Some(&Value::Str("undone sword".to_owned())),
+            "delayed own-save event does not overwrite later memory changes"
         );
 
         // Externally added record: build canonical TOML through a temporary clone, save only

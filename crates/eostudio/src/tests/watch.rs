@@ -1,8 +1,15 @@
 use super::harness::*;
 
+use crate::msg::WatchMsg;
 use eostudio_core::project::{QuestDialect, QuestSource, blank_record};
 
-const NOTICE_TEXT: &str = "Changed on disk: Reload / Keep mine";
+fn notice_text(h: &Harness<App>, doc: &DocKey) -> String {
+    let project = h.app().open.as_ref().map(|open| open.project.as_ref());
+    format!(
+        "{} changed on disk while you have unsaved edits.",
+        document_title(project, doc)
+    )
+}
 
 fn key(name: &str) -> Key {
     Key::new(name).expect("valid key")
@@ -294,6 +301,85 @@ fn studio_own_saves_are_ignored_by_the_watcher() {
 }
 
 #[test]
+fn delayed_own_save_events_after_undo_do_not_reload() {
+    let Some((mut h, _temp, _hooks)) =
+        open_watch_fixture("m10-c-own-save-undo", &[("sword", "Sword")])
+    else {
+        return;
+    };
+    let doc = open_record(&mut h, "sword");
+    make_studio_edit(&mut h, &doc, "Saved Sword");
+    h.send(Msg::Menu(MenuMsg::Save));
+    let _ = h.render();
+    let path = project_path(&h, "items/sword.toml");
+    let saved = fs::read_to_string(&path).expect("read saved record");
+    assert!(
+        saved.contains("Saved Sword"),
+        "save wrote the edit: {saved}"
+    );
+    let generation = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .project
+        .save_generation();
+    assert_eq!(generation, 1, "save records a new save generation");
+
+    // Undo the studio edit in memory before the save's watcher events arrive.
+    h.send(Msg::Menu(MenuMsg::Undo));
+    let _ = h.render();
+    assert_eq!(
+        item_name(&h, "sword").as_deref(),
+        Some("Sword"),
+        "undo reverted the in-memory edit"
+    );
+    let revision = h
+        .app()
+        .open
+        .as_ref()
+        .expect("open project")
+        .project
+        .revision();
+    let reloads = h.app().watch.reload_count;
+
+    // Deliver the delayed own-save event through the watcher injection path.
+    h.send(Msg::Watch(WatchMsg::Changed {
+        paths: vec!["items/sword.toml".to_owned()],
+    }));
+    let _ = h.render();
+
+    assert_eq!(
+        item_name(&h, "sword").as_deref(),
+        Some("Sword"),
+        "delayed own-save event does not restore the pre-undo file"
+    );
+    let open = h.app().open.as_ref().expect("open project");
+    assert_eq!(
+        open.project.revision(),
+        revision,
+        "model was not modified by the own-save event"
+    );
+    assert_eq!(
+        h.app().watch.reload_count,
+        reloads,
+        "own-save event does not reload"
+    );
+    assert!(h.app().watch.pending.is_empty());
+    assert!(h.app().watch.notices.is_empty());
+    assert!(
+        h.app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .is_some_and(|document| document.dirty),
+        "undone document stays dirty"
+    );
+    let name_handle = record_editor_name_handle(&h, &doc);
+    assert_eq!(h.ui()[name_handle].text(), "Sword");
+}
+
+#[test]
 fn dirty_document_shows_notice_and_reload_and_keep_mine_work() {
     let Some((mut h, _temp, _hooks)) = open_watch_fixture("m10-c-notice", &[("sword", "Sword")])
     else {
@@ -327,7 +413,12 @@ fn dirty_document_shows_notice_and_reload_and_keep_mine_work() {
         .expect("notice bar created");
     let _ = h.render();
     assert!(h.ui()[bar.panel].is_visible(), "notice bar is visible");
-    assert_eq!(h.ui()[bar.label].caption(), NOTICE_TEXT);
+    let expected_notice = notice_text(&h, &doc);
+    assert_eq!(h.ui()[bar.label].caption(), expected_notice);
+    assert!(
+        !h.ui()[bar.label].caption().contains("Reload / Keep mine"),
+        "notice text is informative without repeating button labels"
+    );
     save_app_screenshot(&mut h, "m10-c-notice.png");
 
     // Keep mine keeps the studio edit, leaves the document dirty and hides the notice.
