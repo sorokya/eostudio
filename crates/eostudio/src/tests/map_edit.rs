@@ -1539,10 +1539,10 @@ fn fb_mapdata_warp_and_chest_forms() {
                 .copied()
                 .expect("door checkbox"),
             palette_ui
-                .stamp_combos
-                .get("door")
+                .stamp_lookup_links
+                .get("warps|door")
                 .copied()
-                .expect("door key combo"),
+                .expect("door key link"),
             palette_ui
                 .stamp_lookup_labels
                 .get("door")
@@ -1581,7 +1581,7 @@ fn fb_mapdata_warp_and_chest_forms() {
     );
     assert_eq!(h.ui()[check].caption(), "", "door checkbox caption");
     assert!(!h.ui()[check].is_checked(), "new warp is not a door");
-    assert_eq!(h.ui()[combo].text(), "(none)");
+    assert_eq!(h.ui()[combo].caption(), "(none)");
     assert_eq!(h.ui()[pick_button].caption(), "Pick on map\u{2026}");
 
     // Toggling the checkbox encodes a keyless door (1); choosing a key
@@ -1609,10 +1609,10 @@ fn fb_mapdata_warp_and_chest_forms() {
             let palette_ui = h.app().palette_dock.as_ref().expect("palette");
             (
                 palette_ui
-                    .stamp_combos
-                    .get("door")
+                    .stamp_lookup_links
+                    .get("warps|door")
                     .copied()
-                    .expect("door combo"),
+                    .expect("door key link"),
                 palette_ui
                     .stamp_checks
                     .get("door")
@@ -1620,7 +1620,7 @@ fn fb_mapdata_warp_and_chest_forms() {
                     .expect("door check"),
             )
         };
-        assert_eq!(h.ui()[combo].text(), "Wraith Key");
+        assert_eq!(h.ui()[combo].caption(), "Wraith Key");
         assert!(h.ui()[check].is_checked());
         let stamp = map_doc_at(&h, &doc).edit.stamp(&warp_key).expect("stamp");
         assert_eq!(
@@ -1794,15 +1794,15 @@ fn fb_mapdata_warp_and_chest_forms() {
         "chest form shows the refill period unit: {labels:?}"
     );
     {
-        let combo = {
+        let link = {
             let palette_ui = h.app().palette_dock.as_ref().expect("palette");
             palette_ui
-                .stamp_combos
-                .get("key")
+                .stamp_lookup_links
+                .get("chests|key")
                 .copied()
-                .expect("key combo")
+                .expect("key link")
         };
-        assert_eq!(h.ui()[combo].text(), "Normal Key");
+        assert_eq!(h.ui()[link].caption(), "Normal Key");
     }
     save_app_screenshot(&mut h, "fb-mapdata-chest-form.png");
 }
@@ -2374,12 +2374,12 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
 
     // Warp form: all fields reachable after scrolling.
     send_layer(&mut h, &doc, LayerId::Entity(warp_key.clone()));
-    let (scroll, ints, combos, checks, links, coord_pick) = {
+    let (scroll, ints, lookup_links, checks, links, coord_pick) = {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         (
             palette.scroll.expect("entity form scroll box"),
             palette.stamp_ints.clone(),
-            palette.stamp_combos.clone(),
+            palette.stamp_lookup_links.clone(),
             palette.stamp_checks.clone(),
             palette.ref_links.clone(),
             palette.stamp_coord_pick.expect("warp coord pick button"),
@@ -2412,16 +2412,16 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     reveal_palette_label(&mut h, scroll, "Door:");
     reveal_palette_widget(&mut h, scroll, checks["door"], "warp Door");
     reveal_palette_label(&mut h, scroll, "Key:");
-    reveal_palette_widget(&mut h, scroll, combos["door"], "warp Key");
+    reveal_palette_widget(&mut h, scroll, lookup_links["warps|door"], "warp Key");
 
     // Chest form: all fields reachable after scrolling.
     send_layer(&mut h, &doc, LayerId::Entity(item_key.clone()));
-    let (scroll, ints, combos, links) = {
+    let (scroll, ints, lookup_links, links) = {
         let palette = h.app().palette_dock.as_ref().expect("palette");
         (
             palette.scroll.expect("entity form scroll box"),
             palette.stamp_ints.clone(),
-            palette.stamp_combos.clone(),
+            palette.stamp_lookup_links.clone(),
             palette.ref_links.clone(),
         )
     };
@@ -2434,9 +2434,8 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
     // full top-to-bottom reachability sweep.
     scroll_to_top(&mut h, scroll);
     reveal_palette_label(&mut h, scroll, "Key:");
-    reveal_palette_widget(&mut h, scroll, combos["key"], "chest Key");
-    reveal_palette_label(&mut h, scroll, "Chest slot:");
-    reveal_palette_widget(&mut h, scroll, ints["chest_slot"], "chest Chest slot");
+    reveal_palette_widget(&mut h, scroll, lookup_links["chests|key"], "chest Key");
+    reveal_palette_label(&mut h, scroll, "Slot 1");
     reveal_palette_label(&mut h, scroll, "Item:");
     reveal_palette_widget(&mut h, scroll, links["chests|item"], "chest Item");
     reveal_palette_label(&mut h, scroll, "Refill time:");
@@ -2474,4 +2473,779 @@ fn fb_props_entity_forms_scroll_and_screenshots() {
             && first.right() <= view.right(),
         "first field is visible when the entity layer becomes active: {first:?} in {view:?}"
     );
+}
+
+fn fb2_tree_node_point(
+    h: &mut Harness<App>,
+    tree: Handle<bevel::TreeView<Msg>>,
+    target: bevel::NodeId,
+) -> Option<Point> {
+    let rect = h.widget_rect(tree)?;
+    let font = h.ui().font().cloned();
+    let metrics = h.ui().theme_metrics();
+    for y in (0..rect.height).step_by(2) {
+        for x in (40..rect.width.saturating_sub(4)).step_by(4) {
+            if h.ui()[tree].hit_test(Point::new(x, y), font.as_ref(), &metrics) == Some(target) {
+                return Some(Point::new(rect.x + x, rect.y + y));
+            }
+        }
+    }
+    None
+}
+
+fn fb2_click_dock_tab(h: &mut Harness<App>, panel_id: &str) {
+    let dock = h.app().dock;
+    let dock_rect = h.widget_rect(dock).expect("dock host visible");
+    let tab = h.ui()[dock]
+        .tab_rect(panel_id)
+        .unwrap_or_else(|| panic!("dock tab {panel_id} visible"));
+    h.click(Point::new(
+        dock_rect.x + tab.x + tab.width / 2,
+        dock_rect.y + tab.y + tab.height / 2,
+    ));
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[dock].is_panel_active(panel_id),
+        Some(true),
+        "clicking a dock tab activates {panel_id}"
+    );
+}
+
+fn fb2_palette_help(h: &mut Harness<App>) -> (String, String) {
+    let (title_handle, body_handle) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        (palette.help_title, palette.help_body)
+    };
+    let title = title_handle
+        .map(|handle| h.ui()[handle].caption().to_owned())
+        .unwrap_or_default();
+    let body = body_handle
+        .map(|handle| h.ui()[handle].caption().to_owned())
+        .unwrap_or_default();
+    (title, body)
+}
+
+#[test]
+fn fb2_forms_chest_npc_warp_help_icons_entity_list_and_roundtrip() {
+    let Some((_temp, _hooks, mut h, town_key, project)) = open_town_fixture("fb2-forms") else {
+        eprintln!("skipping fb2 forms test: test data missing");
+        return;
+    };
+    let schema = project.map_schema().expect("maps schema").clone();
+    let npc_layer = entity_layer_by_role(&schema, "npc_spawn")
+        .expect("npc spawn layer")
+        .clone();
+    let item_layer = entity_layer_by_role(&schema, "item_spawn")
+        .expect("item spawn layer")
+        .clone();
+    let warp_layer = entity_layer_by_role(&schema, "warp")
+        .expect("warp layer")
+        .clone();
+
+    // ---- Chest form: one key across every slot record, slots/limit/RNG text ----
+    if let Some(chest_key) = project.map_documents.iter().find_map(|(key, map)| {
+        map.entity_layers
+            .get(&item_layer.key)
+            .is_some_and(|records| !records.is_empty())
+            .then(|| key.clone())
+    }) {
+        let chest_doc = DocKey::Map(chest_key.clone());
+        let _ = m47_v1_open_map(&mut h, &chest_key);
+        let _ = h.render();
+        let source_map = project
+            .map_documents
+            .get(&chest_key)
+            .expect("chest map")
+            .clone();
+        let tile = entity_layer_records(&source_map, &item_layer.key)
+            .iter()
+            .find_map(|record| entity_coord(&item_layer.fields, record))
+            .expect("a chest tile");
+        send_layer(&mut h, &chest_doc, LayerId::Entity(item_layer.key.clone()));
+        send_edit(
+            &mut h,
+            &chest_doc,
+            MapEditMsg::CopyLayer {
+                tile,
+                layer: LayerId::Entity(item_layer.key.clone()),
+            },
+        );
+        let slot_field = item_layer
+            .fields
+            .iter()
+            .find(|field| {
+                field
+                    .presentation_for(&Record::new())
+                    .widget
+                    .as_deref()
+                    .is_some_and(|widget| widget == "slot" || widget.starts_with("slot:"))
+            })
+            .cloned()
+            .expect("schema slot hint");
+        let has_slot_one = map_doc_at(&h, &chest_doc)
+            .edit
+            .stamp(&item_layer.key)
+            .is_some_and(|stamp| {
+                stamp.records.iter().any(|record| {
+                    record.get(&slot_field.name).and_then(map_model::value_i32) == Some(1)
+                })
+            });
+        if !has_slot_one {
+            send_edit(
+                &mut h,
+                &chest_doc,
+                MapEditMsg::AddStampCandidate {
+                    layer: item_layer.key.clone(),
+                    path: slot_field.name.clone(),
+                    value: 1,
+                },
+            );
+        }
+        // Add an alternative candidate in the first slot so the grouped random
+        // refill is visible in the form.
+        send_edit(
+            &mut h,
+            &chest_doc,
+            MapEditMsg::AddStampCandidate {
+                layer: item_layer.key.clone(),
+                path: slot_field.name.clone(),
+                value: 0,
+            },
+        );
+        let _ = h.render();
+        let before = map_doc_at(&h, &chest_doc)
+            .edit
+            .stamp(&item_layer.key)
+            .expect("chest stamp")
+            .records
+            .clone();
+        assert!(before.len() >= 3, "chest has two slots and an alternative");
+        let first_record = before.first().expect("first chest record").clone();
+        let key_field = item_layer
+            .fields
+            .iter()
+            .find(|field| field.presentation_for(&first_record).lookup.is_some())
+            .cloned()
+            .expect("key field with schema lookup");
+        let key_lookup = key_field
+            .presentation_for(&first_record)
+            .lookup
+            .clone()
+            .expect("key lookup");
+        send_edit(
+            &mut h,
+            &chest_doc,
+            MapEditMsg::StampLookupPick {
+                layer: item_layer.key.clone(),
+                path: key_field.name.clone(),
+                lookup: key_lookup,
+            },
+        );
+        let _ = h.render();
+        let entries = h
+            .app()
+            .ref_ui
+            .picker
+            .entries()
+            .expect("chest key picker entries")
+            .to_vec();
+        let (pick_index, pick) = entries
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, entry)| entry.value == Some(1))
+            .or_else(|| entries.iter().enumerate().nth(1))
+            .expect("a key item row");
+        assert!(
+            pick.icon_key.is_some(),
+            "key picker rows resolve the item's real icon: {pick:?}"
+        );
+        let picked_value = pick.value.expect("key lookup value");
+        let picked_label = pick.label.clone();
+        let picked_key = pick.key.clone().expect("key item key");
+        h.send(Msg::Ref(RefMsg::Picked(pick_index)));
+        let _ = h.render();
+        let pick_handle = h.app().ref_ui.picker.pick_list();
+        h.ui().close_pick_list(pick_handle);
+        let _ = h.render();
+        let after = map_doc_at(&h, &chest_doc)
+            .edit
+            .stamp(&item_layer.key)
+            .expect("chest stamp")
+            .records
+            .clone();
+        assert_eq!(after.len(), before.len(), "chest key keeps every record");
+        for (old, new) in before.iter().zip(&after) {
+            assert_eq!(
+                new.get(&key_field.name),
+                Some(&Value::Int(picked_value)),
+                "the chest key applies to every slot record"
+            );
+            for (name, old_value) in old.iter() {
+                if name == &key_field.name {
+                    continue;
+                }
+                assert_eq!(
+                    new.get(name),
+                    Some(old_value),
+                    "editing the chest key preserves every other record value"
+                );
+            }
+        }
+        let (key_link, has_key_icon) = {
+            let palette = h.app().palette_dock.as_ref().expect("palette dock");
+            let key_link = palette
+                .stamp_lookup_links
+                .get(&format!("{}|{}", item_layer.key, key_field.name))
+                .copied()
+                .expect("chest key link");
+            let key_item = project
+                .tables
+                .get("items")
+                .and_then(|records| records.get(&picked_key))
+                .expect("picked key item record");
+            let key_icon = record_icon(&project, "items", key_item).expect("key item icon");
+            (key_link, palette.icon_links.contains_key(&key_icon))
+        };
+        assert_eq!(h.ui()[key_link].caption(), picked_label);
+        assert!(
+            has_key_icon,
+            "chest key link is bound to the key item's real icon"
+        );
+        let item_field = item_layer
+            .fields
+            .iter()
+            .find(|field| field.reference.is_some() && matches!(field.ty, FieldType::Int { .. }))
+            .expect("item ref field");
+        if let Some(Value::Ref(RefValue::Key(item_key))) = after[0].get(&item_field.name) {
+            let item_record = project
+                .tables
+                .get("items")
+                .and_then(|records| records.get(item_key))
+                .expect("item record");
+            let item_icon = record_icon(&project, "items", item_record).expect("item icon");
+            let palette = h.app().palette_dock.as_ref().expect("palette dock");
+            assert!(
+                palette.icon_links.contains_key(&item_icon),
+                "chest item link is bound to the item's real inventory icon"
+            );
+        }
+        let labels = page_label_texts(&mut h);
+        for expected in [
+            "Slots",
+            "max 5 slots",
+            "Item:",
+            "Amount:",
+            "Refill time:",
+            "periods",
+            "0\u{2013}64008",
+        ] {
+            assert!(
+                labels.iter().any(|label| label == expected),
+                "chest form shows {expected}: {labels:?}"
+            );
+        }
+        assert!(
+            labels.iter().any(|label| label.contains("Slot 1")),
+            "chest form groups by slot: {labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("picks one of its items at random")),
+            "chest form explains the random refill pick: {labels:?}"
+        );
+        let (_, help_body) = fb2_palette_help(&mut h);
+        assert!(
+            help_body.to_lowercase().contains("random") || help_body.contains("Original server"),
+            "chest help strip explains the refill: {help_body}"
+        );
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let key_icon = record_icon(
+            &project,
+            "items",
+            project
+                .tables
+                .get("items")
+                .and_then(|records| records.get(&picked_key))
+                .expect("picked key item record"),
+        )
+        .expect("key item icon");
+        let resolved = h
+            .app()
+            .ref_ui
+            .service
+            .as_ref()
+            .is_some_and(|cache| cache.get(&key_icon).is_some());
+        assert!(resolved, "key icon resolved");
+        let has_link = h.app().palette_dock.as_ref().is_some_and(|palette| {
+            palette
+                .stamp_lookup_links
+                .contains_key(&format!("{}|{}", item_layer.key, key_field.name))
+        });
+        assert!(has_link);
+        save_app_screenshot(&mut h, "fb2-int-chest.png");
+        // The chest key link opens the picked key item's editor.
+        h.click_widget(key_link);
+        let _ = h.render();
+        let key_item_doc = DocKey::Record {
+            table: "items".to_owned(),
+            key: picked_key.clone(),
+        };
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == key_item_doc && document.open),
+            "the chest key link opens the item editor"
+        );
+    }
+
+    // Back to the town map for NPC/warp/Entity List checks.
+    let town_doc = m47_v1_open_map(&mut h, &town_key);
+    let _ = h.render();
+
+    // ---- NPC spawn form: real standing-frame icon, labels, ranges, help strip ----
+    send_layer(&mut h, &town_doc, LayerId::Entity(npc_layer.key.clone()));
+    let npc_key = project
+        .tables
+        .get("npcs")
+        .and_then(|records| {
+            records.iter().find_map(|(key, record)| {
+                record_icon(&project, "npcs", record).map(|_| key.clone())
+            })
+        })
+        .expect("an NPC with a standing-frame icon");
+    for _ in 0..1 {
+        send_edit(
+            &mut h,
+            &town_doc,
+            MapEditMsg::StampRefSet {
+                layer: npc_layer.key.clone(),
+                path: "npc".to_owned(),
+                value: RefValue::Key(npc_key.clone()),
+            },
+        );
+    }
+    send_edit(
+        &mut h,
+        &town_doc,
+        MapEditMsg::AddStampRecord {
+            layer: npc_layer.key.clone(),
+        },
+    );
+    send_edit(
+        &mut h,
+        &town_doc,
+        MapEditMsg::StampRefSet {
+            layer: npc_layer.key.clone(),
+            path: "npc".to_owned(),
+            value: RefValue::Key(npc_key.clone()),
+        },
+    );
+    let _ = h.render();
+    let npc_record = project
+        .tables
+        .get("npcs")
+        .and_then(|records| records.get(&npc_key))
+        .expect("npc record");
+    let npc_icon = record_icon(&project, "npcs", npc_record).expect("npc standing icon");
+    {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        assert!(
+            palette.icon_links.contains_key(&npc_icon),
+            "NPC reference link uses the NPC's standing-frame icon"
+        );
+    }
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        assert!(
+            palette.thumb_indices.contains_key(&npc_icon),
+            "stack list resolves the NPC's real icon"
+        );
+    }
+    let labels = page_label_texts(&mut h);
+    for expected in [
+        "NPC:",
+        "Behaviour:",
+        "Respawn:",
+        "Amount:",
+        "0\u{2013}64008",
+        "0\u{2013}252",
+    ] {
+        assert!(
+            labels.iter().any(|label| label == expected),
+            "NPC form shows {expected}: {labels:?}"
+        );
+    }
+
+    // Help strip follows focus and uses the shortened field help.
+    let respawn_spin = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        palette
+            .stamp_ints
+            .get("time")
+            .copied()
+            .expect("respawn spin")
+    };
+    h.focus_widget(respawn_spin);
+    let _ = h.render();
+    let (title, body) = fb2_palette_help(&mut h);
+    assert_eq!(title, "Respawn", "focused field title in help strip");
+    assert!(
+        body.contains("Original server")
+            && body.contains("EOSERV")
+            && body.contains("REOSERV")
+            && body.contains("game client"),
+        "respawn help keeps server differences briefly: {body}"
+    );
+    let behaviour_combo = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        palette
+            .stamp_combos
+            .get("spawn_type")
+            .copied()
+            .expect("behaviour combo")
+    };
+    h.focus_widget(behaviour_combo);
+    let _ = h.render();
+    let (title, body) = fb2_palette_help(&mut h);
+    assert_eq!(title, "Behaviour", "help strip updates on focus");
+    assert!(body.contains("Static"), "behaviour help: {body}");
+
+    // Clicking a stack entry selects it and the highlight stays visible even
+    // after focus returns to a form field.
+    let (list, list_rect) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        let list = palette.list.expect("NPC stack list");
+        (list, h.widget_rect(list).expect("stack list visible"))
+    };
+    h.click(Point::new(list_rect.x + 40, list_rect.y + 26));
+    let _ = h.render();
+    assert_eq!(
+        ui_selected_row(&mut h, list),
+        Some(1),
+        "clicking a stack entry selects it"
+    );
+    assert_eq!(
+        map_doc_at(&h, &town_doc)
+            .edit
+            .stamp(&npc_layer.key)
+            .unwrap()
+            .selected,
+        1
+    );
+    assert!(h.ui()[list].is_row_select());
+    h.focus_widget(respawn_spin);
+    let _ = h.render();
+    assert_eq!(ui_selected_row(&mut h, list), Some(1));
+    save_app_screenshot(&mut h, "fb2-int-npc.png");
+
+    // Clicking between NPC/Item Spawns keeps the active-layer and stack-list
+    // selection highlight visible.
+    let entries = map_doc_at(&h, &town_doc).layer_entries.clone();
+    let npc_index = entries
+        .iter()
+        .position(|entry| entry.id == LayerId::Entity(npc_layer.key.clone()))
+        .expect("NPC layer row");
+    let item_index = entries
+        .iter()
+        .position(|entry| entry.id == LayerId::Entity(item_layer.key.clone()))
+        .expect("Item Spawns layer row");
+    click_layer_name(&mut h, &town_doc, item_index);
+    assert_eq!(
+        map_doc_at(&h, &town_doc).edit.active_layer,
+        LayerId::Entity(item_layer.key.clone())
+    );
+    assert_eq!(
+        map_doc_at(&h, &town_doc)
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .active_layer(),
+        Some(LayerId::Entity(item_layer.key.clone()))
+    );
+    click_layer_name(&mut h, &town_doc, npc_index);
+    assert_eq!(
+        map_doc_at(&h, &town_doc).edit.active_layer,
+        LayerId::Entity(npc_layer.key.clone())
+    );
+    assert_eq!(
+        map_doc_at(&h, &town_doc)
+            .layers_ui
+            .as_ref()
+            .unwrap()
+            .active_layer(),
+        Some(LayerId::Entity(npc_layer.key.clone()))
+    );
+    {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        let list = palette.list.expect("NPC stack list rebuilt");
+        assert!(h.ui()[list].is_row_select());
+        assert_eq!(ui_selected_row(&mut h, list), Some(1));
+    }
+
+    // ---- Warp form: destination picker, range labels, key picker with icon ----
+    send_layer(&mut h, &town_doc, LayerId::Entity(warp_layer.key.clone()));
+    let destination = project
+        .map_documents
+        .iter()
+        .filter(|(key, _)| **key != town_key)
+        .map(|(key, map)| (key, map_model::map_display_name(key, map, &schema)))
+        .filter(|(_, name)| !name.trim().is_empty() && !name.starts_with("Unnamed"))
+        .min_by_key(|(_, name)| name.len())
+        .map(|(key, _)| key.clone())
+        .unwrap_or_else(|| town_key.clone());
+    send_edit(
+        &mut h,
+        &town_doc,
+        MapEditMsg::StampCoordSet {
+            layer: warp_layer.key.clone(),
+            map_path: "to.map".to_owned(),
+            x_path: "to.x".to_owned(),
+            y_path: "to.y".to_owned(),
+            map: RefValue::Key(destination),
+            x: 12,
+            y: 8,
+        },
+    );
+    send_edit(
+        &mut h,
+        &town_doc,
+        MapEditMsg::StampDoorKey {
+            layer: warp_layer.key.clone(),
+            path: "door".to_owned(),
+            key: Some(4),
+        },
+    );
+    let _ = h.render();
+    let wraith_key = project
+        .map_schema()
+        .and_then(|_| {
+            let door_field = warp_layer
+                .fields
+                .iter()
+                .find(|field| field.hints.widget.as_deref() == Some("door"))?;
+            let lookup = door_field.presentation_for(&Record::new()).lookup?;
+            eostudio_core::map_model::lookup_entries(&project, &lookup)
+                .into_iter()
+                .find(|entry| entry.value == 4)
+                .map(|entry| entry.key)
+        })
+        .expect("Wraith Key lookup entry");
+    let wraith_record = project
+        .tables
+        .get("items")
+        .and_then(|records| records.get(&wraith_key))
+        .expect("Wraith Key record");
+    let wraith_icon = record_icon(&project, "items", wraith_record).expect("Wraith Key icon");
+    let (warp_key_link, has_wraith_icon) = {
+        let palette = h.app().palette_dock.as_ref().expect("palette dock");
+        let link = palette
+            .stamp_lookup_links
+            .get(&format!("{}|door", warp_layer.key))
+            .copied()
+            .expect("warp door key link");
+        (link, palette.icon_links.contains_key(&wraith_icon))
+    };
+    assert_eq!(h.ui()[warp_key_link].caption(), "Wraith Key");
+    assert!(has_wraith_icon, "warp key picker shows the item icon");
+    let labels = page_label_texts(&mut h);
+    for expected in [
+        "Destination X:",
+        "Destination Y:",
+        "Level required:",
+        "Door:",
+        "Key:",
+    ] {
+        assert!(
+            labels.iter().any(|label| label == expected),
+            "warp form shows {expected}: {labels:?}"
+        );
+    }
+    assert!(
+        labels.iter().any(|label| label == "0\u{2013}252"),
+        "warp numeric fields show their range: {labels:?}"
+    );
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb2-int-warp.png");
+
+    // ---- Entity List: real icons, selection preserved across a refresh ----
+    let entity_rows = crate::map_edit::entity_list::collect_entities(
+        &project,
+        project.map_documents.get(&town_key).expect("town map"),
+        &schema,
+    );
+    let row_with_icon = entity_rows
+        .iter()
+        .find(|row| row.icon_key.is_some() && row.coord.is_some())
+        .or_else(|| {
+            entity_rows
+                .iter()
+                .find(|row| row.members.iter().any(|member| member.icon_key.is_some()))
+        })
+        .cloned()
+        .expect("an entity row with a real icon key");
+    let row_icon = row_with_icon
+        .icon_key
+        .clone()
+        .or_else(|| {
+            row_with_icon
+                .members
+                .iter()
+                .find_map(|member| member.icon_key.clone())
+        })
+        .expect("row icon key");
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let (tree, host) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.tree, h.app().dock)
+    };
+    // Switch to the Entity List tab through the dock UI, as a user would after
+    // the warp layer change activated the palette tab.
+    fb2_click_dock_tab(&mut h, crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID);
+    {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        assert!(
+            dock.thumb_indices.contains_key(&row_icon),
+            "Entity List loaded the real record icon"
+        );
+        let node = h.ui()[tree]
+            .find(&row_with_icon.key)
+            .expect("entity row node");
+        assert!(
+            h.ui()[tree].node_image(node).is_some(),
+            "entity row shows an icon"
+        );
+    }
+    if let Some(node) = h.ui()[tree].find(&row_with_icon.key)
+        && let Some(point) = fb2_tree_node_point(&mut h, tree, node)
+    {
+        h.click(point);
+        let _ = h.render();
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        assert_eq!(
+            dock.selected_key.as_deref(),
+            Some(row_with_icon.key.as_str()),
+            "clicking an Entity List row records its selection"
+        );
+        assert_eq!(
+            h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
+            Some(true),
+            "selecting an Entity List row keeps the Entity List tab visible"
+        );
+    }
+    if let Some(stack_row) = entity_rows.iter().find(|row| !row.members.is_empty()) {
+        let node = h.ui()[tree]
+            .find(&stack_row.key)
+            .expect("stack parent node");
+        if let Some(point) = fb2_tree_node_point(&mut h, tree, node) {
+            h.click(point);
+            let _ = h.render();
+            h.send(Msg::Map(MapMsg::EntityExpand {
+                doc: town_doc.clone(),
+                node,
+            }));
+            let _ = h.render();
+            let refreshed = h.ui()[tree]
+                .find(&stack_row.key)
+                .expect("stack row still listed");
+            assert_eq!(
+                h.ui()[tree].selection(),
+                Some(refreshed),
+                "Entity List keeps the selected row highlighted after refresh"
+            );
+            assert_eq!(
+                h.app()
+                    .entity_list_dock
+                    .as_ref()
+                    .unwrap()
+                    .selected_key
+                    .as_deref(),
+                Some(stack_row.key.as_str())
+            );
+        }
+    }
+    let _ = h.render();
+    assert_eq!(
+        h.ui()[host].is_panel_active(crate::map_edit::entity_list::ENTITY_LIST_PANEL_ID),
+        Some(true),
+        "Entity List stays the visible tab while selecting and expanding rows"
+    );
+    save_app_screenshot(&mut h, "fb2-int-entity-list.png");
+
+    // The forms live in the palette tab, so bring that tab to the front through
+    // the dock UI before clicking a form's open-referenced-record link.
+    fb2_click_dock_tab(&mut h, crate::map_edit::palette::PALETTE_PANEL_ID);
+    let _ = h.render();
+
+    // Key/reference links open the referenced record's editor.
+    let wraith_doc = DocKey::Record {
+        table: "items".to_owned(),
+        key: wraith_key.clone(),
+    };
+    if let Some(link) = h
+        .app()
+        .palette_dock
+        .as_ref()
+        .and_then(|palette| {
+            palette
+                .stamp_lookup_links
+                .get(&format!("{}|door", warp_layer.key))
+        })
+        .copied()
+    {
+        h.click_widget(link);
+        let _ = h.render();
+        assert!(
+            h.app()
+                .documents
+                .iter()
+                .any(|document| document.key == wraith_doc && document.open),
+            "clicking the key picker link opens the item editor"
+        );
+    }
+
+    // ---- EMF round trip with real chest records stays byte-identical ----
+    if let Some(server) = eostudio_testdata::server() {
+        let path = server.join("maps/00076.emf");
+        if path.is_file() {
+            let bytes = fs::read(&path).expect("read chest map");
+            let maps_schema =
+                eostudio_core::schema::presets::load_table("0.3.x", "maps").expect("maps schema");
+            let decoded = eostudio_formats::emf::decode_map(
+                &maps_schema,
+                eostudio_formats::emf::EMF_LAYOUT,
+                "00076.emf",
+                &bytes,
+            )
+            .expect("decode chest map");
+            assert!(
+                !entity_layer_records(&decoded, &item_layer.key).is_empty(),
+                "map 76 has chest records"
+            );
+            let encoded = eostudio_formats::emf::encode_map(
+                &maps_schema,
+                eostudio_formats::emf::EMF_LAYOUT,
+                "00076.emf",
+                &decoded,
+            )
+            .expect("encode chest map");
+            let mut original = bytes.clone();
+            eostudio_formats::emf::normalize_name_padding(&mut original);
+            assert_eq!(
+                encoded, original,
+                "chest records round-trip byte-identically"
+            );
+        }
+    }
+}
+
+fn ui_selected_row(h: &mut Harness<App>, list: Handle<bevel::ListView<Msg>>) -> Option<usize> {
+    h.ui()[list].selection()
 }

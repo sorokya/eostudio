@@ -184,7 +184,7 @@ pub fn build(images: ImageList) -> ToolBar<Msg> {
         .button(
             ToolButton::check("Overlays")
                 .image(icon::OVERLAYS)
-                .hint("Overlays: show warp, sign, item and NPC spawn markers")
+                .hint("Overlays: show or hide warp and sign markers")
                 .on_click(|| Msg::View(ViewMsg::ToggleMapOverlays)),
         )
         .button(ToolButton::separator())

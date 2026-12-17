@@ -143,6 +143,17 @@ fn fb2_toolbar_map_and_record_screenshots() {
     assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
     assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::ANIMATE));
     assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::OVERLAYS));
+    let overlays_hint = h.ui()[toolbar]
+        .button_hint(crate::shell::toolbar::OVERLAYS)
+        .unwrap_or("");
+    assert!(
+        overlays_hint.contains("warp") && overlays_hint.contains("sign"),
+        "Overlays tooltip names the editor markers it toggles: {overlays_hint}"
+    );
+    assert!(
+        !overlays_hint.to_lowercase().contains("spawn"),
+        "Overlays tooltip does not claim to toggle spawn entities: {overlays_hint}"
+    );
 
     // Radio group tool selection and icon toggle state.
     click_toolbar_button(&mut h, crate::shell::toolbar::TOOL_SELECT);

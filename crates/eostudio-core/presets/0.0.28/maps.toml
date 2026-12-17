@@ -658,8 +658,8 @@ name = "spawn_type"
 type = "enum"
 enum = "NpcSpawnType"
 default = "very_fast"
-label = "Spawn type"
-help = "NPC movement speed class: higher values act less often. Static NPCs (type 7) stand at their spawn point and use the time value as their facing direction."
+label = "Behaviour"
+help = "How often the NPC moves. Static NPCs stay on the spawn tile and use Direction below."
 
 # Respawn time is real seconds for normal NPCs:
 # - Original server Npccontrol.cpp:52-78 compares spawn_time with whole real
@@ -681,9 +681,9 @@ type = "int"
 min = 0
 max = 64008
 default = 0
-label = "Respawn time"
+label = "Respawn"
 unit = "s"
-help = "Respawn delay in real seconds. Original server: whole real seconds since death; after a respawn the next wait adds a random 0-19 s. EOSERV: real seconds (scaled by its spawn rate). REOSERV: real seconds. Game client: ignores it."
+help = "Respawn. Original server, EOSERV (rate), REOSERV: seconds; game client ignores it."
 [[map.entity_layers.fields.cases]]
 when = { field = "spawn_type", values = ["static"] }
 role = "direction"
@@ -691,7 +691,7 @@ label = "Direction"
 unit = ""
 widget = "choice"
 labels = ["Down", "Left", "Up", "Right"]
-help = "Facing direction of a static NPC: 0 Down, 1 Left, 2 Up, 3 Right (the original server uses the time value modulo 4)."
+help = "Facing direction of a static NPC (the stored value is read modulo 4)."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -699,8 +699,9 @@ type = "int"
 min = 0
 max = 252
 default = 1
+roles = ["amount"]
 label = "Amount"
-help = "Number of copies spawned at this tile."
+help = "How many copies of the NPC spawn at this tile."
 
 [[map.entity_layers]]
 key = "doors"
@@ -738,7 +739,7 @@ max = 64008
 default = 0
 label = "Key"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Key required to open the door; 0 means no key. Choose a Key item (matched by its key number, spec1)."
+help = "Key item for this door; (none) means no key. EOSERV and REOSERV ignore legacy door keys."
 
 [[map.entity_layers]]
 key = "chests"
@@ -774,7 +775,7 @@ max = 64008
 default = 0
 label = "Key"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Key required to open the chest; 0 opens for anyone. Choose a Key item (matched by its key number, spec1)."
+help = "Key item that unlocks the chest; (none) opens it for anyone. Changing it updates every slot."
 
 [[map.entity_layers.fields]]
 name = "chest_slot"
@@ -782,8 +783,9 @@ type = "int"
 min = 0
 max = 252
 default = 0
-label = "Chest slot"
-help = "Chest slot index; rows in the same slot are alternative refills."
+label = "Slot"
+widget = "slot:5"
+help = "Chest slot (0-4, shown as Slots 1-5); items in one slot are alternative refills."
 
 [[map.entity_layers.fields]]
 name = "item"
@@ -794,6 +796,7 @@ default = 0
 roles = ["ref"]
 ref = "items"
 label = "Item"
+help = "Item that can appear in this slot."
 
 # Refill time counts original-server chest periods: ChestController::Tick
 # decrements the countdown once per call, and MainForm.cpp:215-239 calls it
@@ -817,7 +820,7 @@ max = 64008
 default = 0
 label = "Refill time"
 unit = "periods"
-help = "Chest refill time. Original server: one unit is a 5000-tick chest period, about 78.1 real seconds (its 10 ms timer actually ran every 15.6 ms), so 10 is about 13 minutes; on refill one row of the slot is picked at random. EOSERV and REOSERV: real minutes. Game client: ignores it."
+help = "Refill. Original server: periods; EOSERV, REOSERV: minutes; game client ignores it."
 
 [[map.entity_layers.fields]]
 name = "amount"
@@ -825,7 +828,9 @@ type = "int"
 min = 0
 max = 16194276
 default = 1
+roles = ["amount"]
 label = "Amount"
+help = "Amount of this item when the slot refills."
 
 [[map.entity_layers]]
 key = "warps"
@@ -869,6 +874,7 @@ min = 0
 max = 252
 default = 0
 label = "Level required"
+help = "Minimum level needed to use this warp; 0 for anyone."
 
 # Warp door encoding: 0 is an open warp tile, 1 a door without a key, and
 # values >= 2 the key number (matched against a Key item's spec1).
@@ -883,7 +889,7 @@ default = 0
 label = "Door"
 widget = "door"
 lookup = { table = "items", value = "spec1", filter = { field = "type", flag = "key" } }
-help = "Door at the warp: off for an open warp tile, on for a door. With a key it needs that Key item (key number); without one it is a keyless door (encoded as 1)."
+help = "Off for an open warp tile; on for a door. With a key it needs that Key item; without one it is a keyless door."
 
 [[map.entity_layers]]
 key = "signs"
