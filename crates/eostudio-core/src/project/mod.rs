@@ -48,8 +48,8 @@ use crate::text::decode_cp1252;
 pub use fs::{DirEntry, Fs, FsError, MemoryFs};
 pub use graphics::{GfxBitmap, GfxFile, GraphicsStore};
 pub use manifest::{
-    BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, TARGET_GAME_VERSIONS,
-    content_hash, derive_checksum, hash_bytes,
+    BinaryFileMeta, MANIFEST_FORMAT_VERSION, Manifest, ManifestError, ServerSchema, SqlEngine,
+    TARGET_GAME_VERSIONS, Target, TargetFormat, content_hash, derive_checksum, hash_bytes,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_fs::NativeFs;

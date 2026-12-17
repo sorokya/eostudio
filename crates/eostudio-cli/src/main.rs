@@ -6,19 +6,23 @@ use std::process::Command;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use eostudio_core::idlock::{self, IdLock};
+use eostudio_core::idlock::{self, IdLock, IdMapping};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{Manifest, NativeFs, Project, create_project_files_with_lfs};
+use eostudio_core::project::{
+    Manifest, NativeFs, Project, ServerSchema, create_project_files_with_lfs,
+};
 use eostudio_core::schema::presets;
 use eostudio_core::validate::{self, Problem, Severity};
 use eostudio_egf::bitmap::decode_dib;
 use eostudio_egf::{EgfInfo, ResourceKey, read_egf};
+use eostudio_formats::build::{self, BuildOptions, BuildResult};
 use eostudio_formats::client::{self, ClientFile, ClientImportReport};
 use eostudio_formats::deep::{self, DeepFile};
 use eostudio_formats::edf::EdfEncoding;
 use eostudio_formats::emf::normalize_name_padding;
 use eostudio_formats::eoserv::{self, EoservFile};
 use eostudio_formats::loss::LossReport;
+use eostudio_formats::migrate;
 use eostudio_formats::survey::{
     AudioDirSurvey, ClientSurvey, EhfSurvey, FileSurvey, FirstDiff, InputFile, ServerSurvey,
     TextFileSummary, survey_client, survey_server,
@@ -49,6 +53,9 @@ commands:
                                     export a project as an EOSERV/etheos data folder
   export deep <project_dir> <out_dir> [--loss-json FILE]
                                     export a project as a Deep (REOSERV) data folder
+  build <project_dir> [<target>|--all] [--allow-errors]
+                                    build one named target or all targets in order
+  migrate-db <db> <mapping.json>    rewrite packed SQLite player ids from a mapping
   roundtrip vanilla <src_dir>       import, save, load, export and compare byte for byte
   roundtrip client <src_dir>        import, save, load, export and compare
   roundtrip eoserv <src_dir> [--loss-json FILE]
@@ -231,6 +238,42 @@ fn run() -> Result<()> {
                 }
             }
             validate_project(Path::new(&project), json)
+        }
+        Some("build") => {
+            let project = args.next().context("build needs <project_dir>")?;
+            let mut target: Option<String> = None;
+            let mut all = false;
+            let mut allow_errors = false;
+            for arg in args.by_ref() {
+                match arg.as_str() {
+                    "--all" => all = true,
+                    "--allow-errors" => allow_errors = true,
+                    other if other.starts_with('-') => {
+                        bail!("unknown build option `{other}`")
+                    }
+                    other => {
+                        if target.is_some() {
+                            bail!("build takes one target name or --all");
+                        }
+                        target = Some(other.to_owned());
+                    }
+                }
+            }
+            if all && target.is_some() {
+                bail!("build takes either <target> or --all, not both");
+            }
+            if !all && target.is_none() {
+                bail!("build needs <target> or --all");
+            }
+            build_project(Path::new(&project), target.as_deref(), all, allow_errors)
+        }
+        Some("migrate-db") => {
+            let db = args.next().context("migrate-db needs <db>")?;
+            let mapping = args.next().context("migrate-db needs <mapping.json>")?;
+            if args.next().is_some() {
+                bail!("migrate-db takes exactly <db> <mapping.json>");
+            }
+            migrate_db(Path::new(&db), Path::new(&mapping))
         }
         Some("survey") => {
             let server = args.next().context("survey needs <server_dir>")?;
@@ -1456,6 +1499,464 @@ fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     if bad > 0 {
         bail!("roundtrip failed: {bad} file(s) differ, are missing or are extra");
     }
+    Ok(())
+}
+
+fn build_project(
+    project_dir: &Path,
+    target_name: Option<&str>,
+    all: bool,
+    allow_errors: bool,
+) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let names: Vec<String> = if all {
+        project.manifest.targets.keys().cloned().collect()
+    } else {
+        let name = target_name
+            .expect("target name checked by caller")
+            .to_owned();
+        if !project.manifest.targets.contains_key(&name) {
+            let known: Vec<&str> = project
+                .manifest
+                .targets
+                .keys()
+                .map(String::as_str)
+                .collect();
+            bail!(
+                "unknown build target `{name}` (known: {})",
+                if known.is_empty() {
+                    "none".to_owned()
+                } else {
+                    known.join(", ")
+                }
+            );
+        }
+        vec![name]
+    };
+    if names.is_empty() {
+        bail!("project has no [targets.<name>] build targets");
+    }
+    for name in names {
+        let target = project
+            .manifest
+            .targets
+            .get(&name)
+            .cloned()
+            .expect("target checked");
+        let options = BuildOptions {
+            fs: &NativeFs,
+            project_root: &root,
+            allow_errors,
+            renumber: false,
+        };
+        let result = build::run(&mut project, &target, &options)
+            .with_context(|| format!("building target `{name}`"))?;
+        print_build_result(&name, &result);
+    }
+    Ok(())
+}
+
+fn print_build_result(name: &str, result: &BuildResult) {
+    println!(
+        "built target `{name}` ({}) into {} ({} file(s))",
+        result.format,
+        result.output_dir,
+        result.files.len()
+    );
+    println!("validation: {}", result.validation);
+    if !result.losses.is_empty() {
+        print!("{}", result.losses.to_text());
+    }
+    if !result.id_mapping.is_empty() {
+        println!(
+            "id changes: {} table(s), {} changed id(s)",
+            result.id_mapping.tables.len(),
+            result.id_mapping.changed_count()
+        );
+    }
+    for migration in &result.migrations {
+        println!(
+            "migration: {} ({}, {}, id {})",
+            migration.path, migration.schema, migration.engine, migration.migration_id
+        );
+    }
+    for note in &result.notes {
+        println!("note: {note}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `migrate-db`: SQLite Rust fallback for packed player-data id strings.
+// ---------------------------------------------------------------------------
+
+fn sqlite3_available() -> bool {
+    Command::new("sqlite3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn sql_literal(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+fn sqlite_text_literal(text: &str) -> String {
+    if text.is_empty() {
+        return "''".to_owned();
+    }
+    let mut hex = String::with_capacity(text.len() * 2);
+    for byte in text.as_bytes() {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    format!("CAST(X'{hex}' AS TEXT)")
+}
+
+fn sqlite_value_literal(value: Option<&serde_json::Value>) -> Result<String> {
+    match value {
+        Some(serde_json::Value::String(text)) => Ok(sql_literal(text)),
+        Some(serde_json::Value::Number(number)) => Ok(number.to_string()),
+        None | Some(serde_json::Value::Null) => bail!("null primary key cannot be updated"),
+        Some(other) => bail!("unsupported sqlite primary key value {other}"),
+    }
+}
+
+fn run_sqlite(db: &Path, sql: &str) -> Result<String> {
+    let mut child = Command::new("sqlite3")
+        .arg("-bail")
+        .arg(db)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .with_context(|| format!("running sqlite3 on {}", db.display()))?;
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().context("sqlite3 stdin")?;
+        stdin.write_all(sql.as_bytes())?;
+    }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        bail!(
+            "sqlite3 failed on {}: {}",
+            db.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn query_sqlite_json(db: &Path, sql: &str) -> Result<Vec<serde_json::Value>> {
+    let child = Command::new("sqlite3")
+        .args(["-json", "-bail"])
+        .arg(db)
+        .arg(sql)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .with_context(|| format!("running sqlite3 -json on {}", db.display()))?;
+    if !child.status.success() {
+        bail!(
+            "sqlite3 query failed on {}: {}",
+            db.display(),
+            String::from_utf8_lossy(&child.stderr).trim()
+        );
+    }
+    let text = String::from_utf8_lossy(&child.stdout);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).with_context(|| {
+        format!(
+            "parsing sqlite3 JSON output: {}",
+            &trimmed[..trimmed.len().min(200)]
+        )
+    })?;
+    Ok(match value {
+        serde_json::Value::Array(rows) => rows,
+        other => vec![other],
+    })
+}
+
+fn detect_sqlite_schema(db: &Path) -> Result<ServerSchema> {
+    let rows = query_sqlite_json(
+        db,
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;",
+    )?;
+    let tables: BTreeSet<String> = rows
+        .into_iter()
+        .filter_map(|row| {
+            row.get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    if tables.contains("endl_characters") {
+        Ok(ServerSchema::EoVerity)
+    } else if tables.contains("character_inventory")
+        || tables.contains("character_quest_progress")
+        || tables.contains("character_spells")
+    {
+        Ok(ServerSchema::Reoserv)
+    } else if tables.contains("characters") {
+        Ok(ServerSchema::Eoserv)
+    } else {
+        bail!(
+            "{} is not a recognised eo-verity, EOSERV/etheos or REOSERV SQLite database",
+            db.display()
+        )
+    }
+}
+
+fn json_string_field(row: &serde_json::Value, key: &str) -> String {
+    match row.get(key) {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn json_int_field(row: &serde_json::Value, key: &str) -> Option<i64> {
+    match row.get(key) {
+        Some(serde_json::Value::Number(number)) => number.as_i64(),
+        Some(serde_json::Value::String(text)) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn where_pk(pk: &[&str], row: &serde_json::Value) -> Result<String> {
+    let mut parts = Vec::with_capacity(pk.len());
+    for col in pk {
+        let literal = sqlite_value_literal(row.get(*col))?;
+        parts.push(format!("\"{col}\" = {literal}"));
+    }
+    Ok(parts.join(" AND "))
+}
+
+fn requires_table(tables: &BTreeSet<String>, table: &str) -> bool {
+    tables.contains(table)
+}
+
+fn migrate_db(db: &Path, mapping_path: &Path) -> Result<()> {
+    if !db.is_file() {
+        bail!("database {} does not exist", db.display());
+    }
+    let mapping_text = std::fs::read_to_string(mapping_path)
+        .with_context(|| format!("reading mapping {}", mapping_path.display()))?;
+    let mapping: IdMapping = serde_json::from_str(&mapping_text)
+        .with_context(|| format!("parsing mapping {}", mapping_path.display()))?;
+    if mapping.is_empty() {
+        println!("mapping has no id changes; nothing to migrate");
+        return Ok(());
+    }
+    if !sqlite3_available() {
+        bail!(
+            "sqlite3 binary is not on PATH; install sqlite3 or apply the generated SQL script instead"
+        );
+    }
+    let schema = detect_sqlite_schema(db)?;
+    let migration_id = migrate::migration_id(&mapping);
+    run_sqlite(
+        db,
+        "CREATE TABLE IF NOT EXISTS eostudio_migrations (id TEXT NOT NULL PRIMARY KEY);\n",
+    )?;
+    let marker = query_sqlite_json(
+        db,
+        &format!(
+            "SELECT COUNT(*) AS n FROM eostudio_migrations WHERE id = {};",
+            sql_literal(&migration_id)
+        ),
+    )?;
+    let already = marker
+        .first()
+        .and_then(|row| json_int_field(row, "n"))
+        .unwrap_or(0);
+    if already > 0 {
+        println!(
+            "migration {migration_id} already applied to {} (schema {schema})",
+            db.display()
+        );
+        return Ok(());
+    }
+
+    let table_rows = query_sqlite_json(
+        db,
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;",
+    )?;
+    let tables: BTreeSet<String> = table_rows
+        .into_iter()
+        .filter_map(|row| {
+            row.get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+
+    let scalar_specs = migrate::scalar_columns(schema);
+    let packed_specs = migrate::packed_columns(schema);
+    let npc_kills = migrate::npc_kills_column(schema);
+    let mut statements: Vec<String> = Vec::new();
+    let mut changed_cells = 0usize;
+
+    // Scalar integer columns.
+    let mut scalar_tables: BTreeSet<&str> = BTreeSet::new();
+    for spec in &scalar_specs {
+        if mapping.table(spec.map_table).is_some() && requires_table(&tables, spec.table) {
+            scalar_tables.insert(spec.table);
+        }
+    }
+    for table in scalar_tables {
+        let specs: Vec<_> = scalar_specs
+            .iter()
+            .filter(|spec| spec.table == table && mapping.table(spec.map_table).is_some())
+            .collect();
+        let mut cols: Vec<&str> = specs.iter().map(|spec| spec.column).collect();
+        cols.sort();
+        cols.dedup();
+        let select_cols = ["\"rowid\" AS \"__eostudio_rowid__\""]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(cols.iter().map(|col| format!("\"{col}\"")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rows = query_sqlite_json(db, &format!("SELECT {select_cols} FROM \"{table}\";"))?;
+        for row in &rows {
+            let rowid = sqlite_value_literal(row.get("__eostudio_rowid__"))?;
+            for spec in &specs {
+                let Some(map) = mapping.table(spec.map_table) else {
+                    continue;
+                };
+                let Some(old) = json_int_field(row, spec.column) else {
+                    continue;
+                };
+                let new = migrate::apply_int_mapping(old, map);
+                if new != old {
+                    statements.push(format!(
+                        "UPDATE \"{}\" SET \"{}\" = {} WHERE rowid = {};",
+                        table, spec.column, new, rowid
+                    ));
+                    changed_cells += 1;
+                }
+            }
+        }
+    }
+
+    // Packed text columns.
+    for spec in &packed_specs {
+        if !requires_table(&tables, spec.table) {
+            continue;
+        }
+        let Some(map) = mapping.table(spec.map_table) else {
+            continue;
+        };
+        let mut cols: Vec<&str> = spec.pk.to_vec();
+        cols.extend(spec.source_cols.iter().copied());
+        cols.sort();
+        cols.dedup();
+        let select_cols = ["\"rowid\" AS \"__eostudio_rowid__\""]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(spec.pk.iter().map(|col| format!("\"{col}\"")))
+            .chain(spec.source_cols.iter().map(|col| format!("\"{col}\"")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rows = query_sqlite_json(
+            db,
+            &format!("SELECT {select_cols} FROM \"{}\";", spec.table),
+        )?;
+        for row in &rows {
+            let mut joined = String::new();
+            for col in spec.source_cols {
+                joined.push_str(&json_string_field(row, col));
+            }
+            if joined.is_empty() {
+                continue;
+            }
+            let rewritten = migrate::rewrite_packed(&joined, spec.delimiter, spec.transform, map);
+            if rewritten == joined {
+                continue;
+            }
+            let assignments = if spec.target_cols.len() == 1 {
+                format!(
+                    "\"{}\" = {}",
+                    spec.target_cols[0],
+                    sqlite_text_literal(&rewritten)
+                )
+            } else {
+                let (first, second) = migrate::split_255(&rewritten);
+                format!(
+                    "\"{}\" = {}, \"{}\" = {}",
+                    spec.target_cols[0],
+                    sqlite_text_literal(&first),
+                    spec.target_cols[1],
+                    sqlite_text_literal(&second)
+                )
+            };
+            let pk = where_pk(spec.pk, row)?;
+            statements.push(format!(
+                "UPDATE \"{}\" SET {assignments} WHERE {pk};",
+                spec.table
+            ));
+            changed_cells += 1;
+        }
+    }
+
+    // REOSERV npc_kills JSON object keys (NPC ids).
+    if let Some(spec) = npc_kills
+        && requires_table(&tables, spec.table)
+        && let Some(map) = mapping.table("npcs")
+    {
+        let select_cols = spec
+            .pk
+            .iter()
+            .chain(std::iter::once(&spec.column))
+            .map(|col| format!("\"{col}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rows = query_sqlite_json(
+            db,
+            &format!(
+                "SELECT \"rowid\" AS \"__eostudio_rowid__\", {select_cols} FROM \"{}\";",
+                spec.table
+            ),
+        )?;
+        for row in &rows {
+            let rowid = sqlite_value_literal(row.get("__eostudio_rowid__"))?;
+            let old = json_string_field(row, spec.column);
+            if old.is_empty() {
+                continue;
+            }
+            let rewritten = migrate::rewrite_npc_kills(&old, map);
+            if rewritten == old {
+                continue;
+            }
+            statements.push(format!(
+                "UPDATE \"{}\" SET \"{}\" = {} WHERE rowid = {};",
+                spec.table,
+                spec.column,
+                sqlite_text_literal(&rewritten),
+                rowid
+            ));
+            changed_cells += 1;
+        }
+    }
+
+    let mut script = String::from("BEGIN;\n");
+    for statement in &statements {
+        script.push_str(statement);
+        script.push('\n');
+    }
+    script.push_str(&format!(
+        "INSERT OR IGNORE INTO eostudio_migrations (id) VALUES ({});\nCOMMIT;\n",
+        sql_literal(&migration_id)
+    ));
+    run_sqlite(db, &script)?;
+    println!(
+        "rewrote {changed_cells} cell(s) in {} (schema {schema}, migration {migration_id})",
+        db.display()
+    );
     Ok(())
 }
 

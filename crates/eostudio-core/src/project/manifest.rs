@@ -1,15 +1,16 @@
 //! The `eostudio.toml` project manifest (DESIGN.md §4.1, §4.6; M1.7).
 //!
 //! The manifest records the project metadata, the preset its schemas came
-//! from, an empty `[targets]` table reserved for M12, and one entry per
-//! exported binary pub file carrying the source header values and a content
-//! hash. See `docs/project.md`.
+//! from, named `[targets.<name>]` build targets (DESIGN.md D14, §4.3, M11),
+//! and one entry per exported binary pub file carrying the source header
+//! values and a content hash. See `docs/project.md`.
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::idlock::IdPolicy;
 use crate::keys::Key;
 use crate::schema::ScalarEncoding;
 
@@ -30,6 +31,124 @@ pub enum ManifestError {
     UnsupportedVersion { version: u32, expected: u32 },
     #[error("invalid target_game_version `{value}` (expected \"0.3.x\" or \"0.0.28\")")]
     InvalidTargetGameVersion { value: String },
+    #[error("invalid build target `{name}`: {message}")]
+    InvalidTarget { name: String, message: String },
+}
+
+/// The export format a build target writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetFormat {
+    Vanilla,
+    Eoserv,
+    Deep,
+    Client,
+}
+
+impl TargetFormat {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "vanilla" => Some(Self::Vanilla),
+            "eoserv" => Some(Self::Eoserv),
+            "deep" => Some(Self::Deep),
+            "client" => Some(Self::Client),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Vanilla => "vanilla",
+            Self::Eoserv => "eoserv",
+            Self::Deep => "deep",
+            Self::Client => "client",
+        }
+    }
+}
+
+impl std::fmt::Display for TargetFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The server database schema a target's id migrations are generated for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ServerSchema {
+    /// eo-verity (`../eo-verity/server/sql/schema.*.sql`).
+    EoVerity,
+    /// EOSERV and etheos (`../etheos/install.sql`).
+    Eoserv,
+    /// REOSERV (`../reoserv/data/migrations`).
+    Reoserv,
+}
+
+impl ServerSchema {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "eo-verity" => Some(Self::EoVerity),
+            "eoserv" => Some(Self::Eoserv),
+            "reoserv" => Some(Self::Reoserv),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EoVerity => "eo-verity",
+            Self::Eoserv => "eoserv",
+            Self::Reoserv => "reoserv",
+        }
+    }
+}
+
+impl std::fmt::Display for ServerSchema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A database engine a migration script is generated for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SqlEngine {
+    Sqlite,
+    Mysql,
+}
+
+impl SqlEngine {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "sqlite" => Some(Self::Sqlite),
+            "mysql" => Some(Self::Mysql),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sqlite => "sqlite",
+            Self::Mysql => "mysql",
+        }
+    }
+}
+
+impl std::fmt::Display for SqlEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One named build/export target in `[targets.<name>]` (DESIGN.md D14, §4.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub format: TargetFormat,
+    pub target_game_version: String,
+    /// Output folder, relative to the project root or absolute.
+    pub output: String,
+    pub id_policy: IdPolicy,
+    /// Optional server schema for generated player-data migrations.
+    pub server_schema: Option<ServerSchema>,
+    /// Engines to generate migration scripts for (empty when no schema).
+    pub engines: Vec<SqlEngine>,
 }
 
 /// Metadata carried for one exported binary pub file (including split parts).
@@ -59,8 +178,8 @@ pub struct Manifest {
     pub preset: String,
     /// Export target game version: `"0.3.x"` or `"0.0.28"`.
     pub target_game_version: String,
-    /// Export targets (empty until M12).
-    pub targets: BTreeMap<String, toml::Value>,
+    /// Named build/export targets, keyed by target name.
+    pub targets: BTreeMap<String, Target>,
     /// Project-defined graphics library names, keyed by the client library
     /// number (`1` = `gfx001`). Only names that differ from the client enum
     /// default are stored (`docs/project.md`).
@@ -159,6 +278,110 @@ impl Manifest {
                 )
             })
             .collect();
+        let mut targets = BTreeMap::new();
+        for (name, raw_target) in raw.targets {
+            if Key::new(&name).is_err() {
+                return Err(ManifestError::InvalidTarget {
+                    name,
+                    message: "target name must be a lowercase key ([a-z0-9][a-z0-9_-]*)".to_owned(),
+                });
+            }
+            let format = TargetFormat::parse(&raw_target.format).ok_or_else(|| {
+                ManifestError::InvalidTarget {
+                    name: name.clone(),
+                    message: format!(
+                        "unknown format `{}` (expected vanilla, eoserv, deep or client)",
+                        raw_target.format
+                    ),
+                }
+            })?;
+            if !TARGET_GAME_VERSIONS.contains(&raw_target.target_game_version.as_str()) {
+                return Err(ManifestError::InvalidTarget {
+                    name,
+                    message: format!(
+                        "invalid target_game_version `{}` (expected \"0.3.x\" or \"0.0.28\")",
+                        raw_target.target_game_version
+                    ),
+                });
+            }
+            let output = raw_target.output.trim().to_owned();
+            if output.is_empty() {
+                return Err(ManifestError::InvalidTarget {
+                    name,
+                    message: "output folder must not be empty".to_owned(),
+                });
+            }
+            let id_policy = match raw_target.id_policy.as_deref() {
+                None => IdPolicy::Stable,
+                Some(value) => {
+                    IdPolicy::parse(value).ok_or_else(|| ManifestError::InvalidTarget {
+                        name: name.clone(),
+                        message: format!(
+                            "unknown id_policy `{value}` (expected stable or compact)"
+                        ),
+                    })?
+                }
+            };
+            let server_schema = match raw_target.server_schema.as_deref() {
+                None => None,
+                Some(value) => Some(ServerSchema::parse(value).ok_or_else(|| {
+                    ManifestError::InvalidTarget {
+                        name: name.clone(),
+                        message: format!(
+                            "unknown server_schema `{value}` (expected eo-verity, eoserv or reoserv)"
+                        ),
+                    }
+                })?),
+            };
+            let mut engines = Vec::new();
+            match raw_target.engines {
+                None => {
+                    if server_schema.is_some() {
+                        engines = vec![SqlEngine::Sqlite, SqlEngine::Mysql];
+                    }
+                }
+                Some(values) => {
+                    if server_schema.is_none() && !values.is_empty() {
+                        return Err(ManifestError::InvalidTarget {
+                            name,
+                            message: "engines needs server_schema".to_owned(),
+                        });
+                    }
+                    for value in values {
+                        let engine = SqlEngine::parse(&value).ok_or_else(|| {
+                            ManifestError::InvalidTarget {
+                                name: name.clone(),
+                                message: format!(
+                                    "unknown engine `{value}` (expected sqlite or mysql)"
+                                ),
+                            }
+                        })?;
+                        if engines.contains(&engine) {
+                            return Err(ManifestError::InvalidTarget {
+                                name: name.clone(),
+                                message: format!("duplicate engine `{value}`"),
+                            });
+                        }
+                        engines.push(engine);
+                    }
+                    engines.sort_by_key(|engine| match engine {
+                        SqlEngine::Sqlite => 0,
+                        SqlEngine::Mysql => 1,
+                    });
+                }
+            }
+            targets.insert(
+                name,
+                Target {
+                    format,
+                    target_game_version: raw_target.target_game_version,
+                    output,
+                    id_policy,
+                    server_schema,
+                    engines,
+                },
+            );
+        }
         let mut gfx_names = BTreeMap::new();
         if let Some(gfx) = raw.gfx {
             for (key, name) in gfx.names {
@@ -180,7 +403,7 @@ impl Manifest {
             name: raw.name,
             preset: raw.preset,
             target_game_version: raw.target_game_version,
-            targets: raw.targets,
+            targets,
             gfx_names,
             files,
         })
@@ -205,11 +428,40 @@ impl Manifest {
         out.push('\n');
         out.push('\n');
         out.push_str("[targets]\n");
-        for (name, value) in &self.targets {
-            out.push_str(&emit_key(name));
-            out.push_str(" = ");
-            out.push_str(&value.to_string());
+        for (name, target) in &self.targets {
             out.push('\n');
+            out.push_str("[targets.");
+            out.push_str(&emit_key(name));
+            out.push_str("]\n");
+            out.push_str("format = ");
+            emit_string(&mut out, target.format.as_str());
+            out.push('\n');
+            out.push_str("target_game_version = ");
+            emit_string(&mut out, &target.target_game_version);
+            out.push('\n');
+            out.push_str("output = ");
+            emit_string(&mut out, &target.output);
+            out.push('\n');
+            out.push_str("id_policy = ");
+            emit_string(&mut out, target.id_policy.as_str());
+            out.push('\n');
+            if let Some(schema) = target.server_schema {
+                out.push_str("server_schema = ");
+                emit_string(&mut out, schema.as_str());
+                out.push('\n');
+                let rendered: Vec<String> = target
+                    .engines
+                    .iter()
+                    .map(|engine| {
+                        let mut value = String::new();
+                        emit_string(&mut value, engine.as_str());
+                        value
+                    })
+                    .collect();
+                out.push_str("engines = [");
+                out.push_str(&rendered.join(", "));
+                out.push_str("]\n");
+            }
         }
         if !self.gfx_names.is_empty() {
             out.push_str("\n[gfx.names]\n");
@@ -321,11 +573,25 @@ struct RawManifest {
     preset: String,
     target_game_version: String,
     #[serde(default)]
-    targets: BTreeMap<String, toml::Value>,
+    targets: BTreeMap<String, RawTarget>,
     #[serde(default)]
     gfx: Option<RawGfx>,
     #[serde(default)]
     files: BTreeMap<String, RawFileMeta>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTarget {
+    format: String,
+    target_game_version: String,
+    output: String,
+    #[serde(default)]
+    id_policy: Option<String>,
+    #[serde(default)]
+    server_schema: Option<String>,
+    #[serde(default)]
+    engines: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -499,5 +765,74 @@ mod tests {
         assert!((0..=ScalarEncoding::Short.max_value()).contains(&first));
         let char_value = derive_checksum(&a, 0, ScalarEncoding::Char);
         assert!((0..=ScalarEncoding::Char.max_value()).contains(&char_value));
+    }
+    #[test]
+    fn targets_parse_write_canonically_and_validate() {
+        let text = r#"format_version = 2
+name = "Harbor"
+preset = "0.3.x"
+target_game_version = "0.3.x"
+
+[targets]
+
+[targets.local]
+format = "vanilla"
+target_game_version = "0.3.x"
+output = "build/local"
+id_policy = "stable"
+server_schema = "eo-verity"
+engines = ["sqlite", "mysql"]
+
+[targets.ship]
+format = "eoserv"
+target_game_version = "0.0.28"
+output = "build/ship"
+id_policy = "compact"
+server_schema = "eoserv"
+"#;
+        let manifest = Manifest::from_toml(text).expect("parse targets");
+        let local = manifest.targets.get("local").unwrap();
+        assert_eq!(local.format, TargetFormat::Vanilla);
+        assert_eq!(local.id_policy, IdPolicy::Stable);
+        assert_eq!(local.server_schema, Some(ServerSchema::EoVerity));
+        assert_eq!(local.engines, vec![SqlEngine::Sqlite, SqlEngine::Mysql]);
+        let ship = manifest.targets.get("ship").unwrap();
+        assert_eq!(ship.format, TargetFormat::Eoserv);
+        assert_eq!(ship.id_policy, IdPolicy::Compact);
+        assert_eq!(ship.engines, vec![SqlEngine::Sqlite, SqlEngine::Mysql]);
+
+        let rendered = manifest.to_toml();
+        assert!(rendered.contains("[targets.local]\n"), "{rendered}");
+        assert!(rendered.contains("id_policy = \"compact\""), "{rendered}");
+        let round_trip = Manifest::from_toml(&rendered).expect("parse rendered targets");
+        assert_eq!(round_trip, manifest);
+        assert_eq!(round_trip.to_toml(), rendered);
+
+        let bad = text.replace("format = \"vanilla\"", "format = \"bogus\"");
+        assert!(matches!(
+            Manifest::from_toml(&bad),
+            Err(ManifestError::InvalidTarget { .. })
+        ));
+        let bad_policy = text.replace("id_policy = \"stable\"", "id_policy = \"dense\"");
+        assert!(matches!(
+            Manifest::from_toml(&bad_policy),
+            Err(ManifestError::InvalidTarget { .. })
+        ));
+        let bad_version = text.replace(
+            "target_game_version = \"0.3.x\"\noutput = \"build/local\"",
+            "target_game_version = \"9.9\"\noutput = \"build/local\"",
+        );
+        assert!(matches!(
+            Manifest::from_toml(&bad_version),
+            Err(ManifestError::InvalidTarget { .. })
+        ));
+        let bad_engine = text.replace(
+            "engines = [\"sqlite\", \"mysql\"]",
+            "engines = [\"oracle\"]",
+        );
+        assert!(matches!(
+            Manifest::from_toml(&bad_engine),
+            Err(ManifestError::InvalidTarget { .. })
+        ));
     }
 }
