@@ -56,6 +56,9 @@ struct GenericIcons {
     maps: usize,
     quests: usize,
     graphics: usize,
+    strings: usize,
+    help: usize,
+    schemas: usize,
     default: usize,
 }
 
@@ -74,6 +77,9 @@ impl GenericIcons {
             "maps" => self.maps,
             "quests" => self.quests,
             "graphics" | "gfx" => self.graphics,
+            "strings" | "client_strings" => self.strings,
+            "help" | "help_pages" => self.help,
+            "schemas" | "schema" => self.schemas,
             _ => self.default,
         }
     }
@@ -94,6 +100,9 @@ fn base_images() -> (ImageList, GenericIcons) {
     let maps = add("maps");
     let quests = add("quests");
     let graphics = add("graphics");
+    let strings = add("strings");
+    let help = add("help");
+    let schemas = add("schemas");
     let default = add("");
     (
         images,
@@ -110,6 +119,9 @@ fn base_images() -> (ImageList, GenericIcons) {
             maps,
             quests,
             graphics,
+            strings,
+            help,
+            schemas,
             default,
         },
     )
@@ -306,9 +318,8 @@ impl FindState {
                 self.generics.index(table)
             }
             SearchLocation::Map { .. } => self.generics.maps,
-            SearchLocation::ClientText { .. } | SearchLocation::HelpPage { .. } => {
-                self.generics.default
-            }
+            SearchLocation::ClientText { .. } => self.generics.strings,
+            SearchLocation::HelpPage { .. } => self.generics.help,
             SearchLocation::Quest { .. } => self.generics.quests,
         }
     }

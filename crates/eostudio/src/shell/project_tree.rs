@@ -82,6 +82,10 @@ struct GenericIcons {
     maps: usize,
     quests: usize,
     graphics: usize,
+    strings: usize,
+    help: usize,
+    schemas: usize,
+    formulas: usize,
     default: usize,
 }
 
@@ -98,6 +102,10 @@ impl GenericIcons {
             "maps" => self.maps,
             "quests" => self.quests,
             "graphics" | "gfx" => self.graphics,
+            "strings" | "client_strings" => self.strings,
+            "help" | "help_pages" => self.help,
+            "schemas" | "schema" => self.schemas,
+            "formulas" | "formula" => self.formulas,
             _ => self.default,
         }
     }
@@ -119,6 +127,10 @@ fn base_images() -> (ImageList, GenericIcons) {
     let maps = add("maps");
     let quests = add("quests");
     let graphics = add("graphics");
+    let strings = add("strings");
+    let help = add("help");
+    let schemas = add("schemas");
+    let formulas = add("formulas");
     let default = add("");
     (
         images,
@@ -133,6 +145,10 @@ fn base_images() -> (ImageList, GenericIcons) {
             maps,
             quests,
             graphics,
+            strings,
+            help,
+            schemas,
+            formulas,
             default,
         },
     )
@@ -786,9 +802,13 @@ impl ProjectTreeState {
                 }
             }
             for row in &extra_roots {
+                let icon_table = match row.node_key.as_str() {
+                    "formulas" => "formulas",
+                    _ => "",
+                };
                 let mut node = TreeNode::new(&row.caption)
                     .key(&row.node_key)
-                    .image(self.generics.default);
+                    .image(self.generics.index(icon_table));
                 if let Some(detail) = row.id_text.as_deref() {
                     node = node.detail(detail);
                 }
@@ -1071,19 +1091,19 @@ fn build_model(project: &Project, source: Option<&AppBitmapSource>) -> Model {
             Section {
                 id: "strings",
                 title: "Client Strings",
-                icon_table: "",
+                icon_table: "strings",
                 rows: string_rows.into_iter().map(|(_, row)| row).collect(),
             },
             Section {
                 id: "help",
                 title: "Help Pages",
-                icon_table: "",
+                icon_table: "help",
                 rows: help_rows.into_iter().map(|(_, row)| row).collect(),
             },
             Section {
                 id: "schemas",
                 title: "Schemas",
-                icon_table: "",
+                icon_table: "schemas",
                 rows: schema_rows.into_iter().map(|(_, row)| row).collect(),
             },
         ],
