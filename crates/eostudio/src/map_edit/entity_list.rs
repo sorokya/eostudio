@@ -577,8 +577,10 @@ fn direction_detail(layer: &EntityLayerDef, record: &Record) -> Option<String> {
 }
 
 /// Formats a field carrying a schema unit, except a field presented as a
-/// direction. Seconds show as `N s`; other units (for example `× 50 s` chest
-/// ticks) keep the schema unit text.
+/// direction. The stored value is shown with its schema unit label as-is
+/// (`60 s` for respawn time, `10 periods` for chest refill time); no real-time
+/// conversion is invented here because other servers interpret the stored
+/// number differently.
 fn time_detail(layer: &EntityLayerDef, record: &Record) -> Option<String> {
     for field in &layer.fields {
         let presentation = field.presentation_for(record);
@@ -689,4 +691,25 @@ fn icon_table_for(layer: &EntityLayerDef, record: &Record) -> String {
 /// Finds the tile for a tree node key (used by selection activation).
 pub fn target_for_key(dock: &EntityListDock, key: &str) -> Option<(i32, i32)> {
     dock.targets.get(key).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eostudio_core::schema::presets;
+
+    #[test]
+    fn time_detail_shows_the_schema_unit_label() {
+        let schema = presets::load_table("0.3.x", "maps").expect("maps schema");
+        let mut chest = Record::new();
+        chest.insert("time".to_owned(), Value::Int(10));
+        let chests = schema.entity_layer("chests").expect("chests layer");
+        assert_eq!(time_detail(chests, &chest).as_deref(), Some("10 periods"));
+
+        let mut spawn = Record::new();
+        spawn.insert("time".to_owned(), Value::Int(60));
+        spawn.insert("spawn_type".to_owned(), Value::Enum("very_fast".to_owned()));
+        let spawns = schema.entity_layer("spawns").expect("spawns layer");
+        assert_eq!(time_detail(spawns, &spawn).as_deref(), Some("60 s"));
+    }
 }

@@ -606,10 +606,19 @@ help = "Document number opened in the visual document viewer when the item is us
 when = { field = "type", values = ["Reserved29"] }
 label = "Hair style"
 help = "Hair style applied when the tool is used; 0 or the current hair style does nothing."
+# Alcohol spec1 (drunk time): game client Packetproces.cpp:1230-1233 reads spec1
+# and Ctrl_chat.cpp:1067-1071 sets 10*timer ticks + 100; TMainForm.cpp:500
+# runs the 6 ms timer and TMainForm.cpp:1345-1370 calls the controllers every
+# 20th tick (120 ms), so each unit is 1.2 real s plus a 12 s base.
+# Original server Packets.cpp:2642-2651 sends the drink result without reading
+# spec1; EOSERV src/handlers/Item.cpp:195-208 consumes Beer with no drunk
+# effect; REOSERV map/map/character/use_item.rs:156-158 sends Alcohol with no
+# duration.
 [[fields.cases]]
 when = { field = "type", values = ["Alcohol"] }
 label = "Drunk time"
-help = "How long the player stays drunk: 10 ticks per unit plus a 100-tick base; while drunk, chat text is garbled."
+unit = "units"
+help = "Drunk time in the game client: 1.2 s per unit plus a 12 s base; chat is garbled while drunk. Original server: sends the drink result and leaves the timing to the game client. EOSERV: consumes the drink with no drunk effect. REOSERV: sends the drink result without a duration."
 
 # eo-verity server/src/game/Itemvalues.cpp:230-242, 269-279, 202-212;
 # client/game-0.3.29k/Ctrl_inventory.cpp:424-445, Ctrl_tooltip.cpp:166-171.

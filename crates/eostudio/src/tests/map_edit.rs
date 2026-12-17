@@ -1647,7 +1647,7 @@ fn fb_mapdata_warp_and_chest_forms() {
     let _ = h.render();
     save_app_screenshot(&mut h, "fb-mapdata-warp-form.png");
 
-    // ---- Chest form: Key dropdown + ×50 s unit ----
+    // ---- Chest form: Key dropdown + refill period unit ----
     let item_layer = entity_layer_by_role(&schema, "item_spawn")
         .expect("item spawn layer")
         .key
@@ -1680,7 +1680,7 @@ fn fb_mapdata_warp_and_chest_forms() {
         .iter()
         .find(|field| field.name == "time")
         .expect("chest time field");
-    assert_eq!(time_field.hints.unit.as_deref(), Some("× 50 s"));
+    assert_eq!(time_field.hints.unit.as_deref(), Some("periods"));
     let gold_key = Key::new("gold").expect("gold key");
     send_edit(
         &mut h,
@@ -1740,8 +1740,8 @@ fn fb_mapdata_warp_and_chest_forms() {
         "chest form Key label: {labels:?}"
     );
     assert!(
-        labels.iter().any(|label| label.contains("50 s")),
-        "chest form shows the 50-second tick unit: {labels:?}"
+        labels.iter().any(|label| label.contains("periods")),
+        "chest form shows the refill period unit: {labels:?}"
     );
     {
         let combo = {

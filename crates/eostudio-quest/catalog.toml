@@ -394,8 +394,8 @@ params = []
 [[rules]]
 name = "TimeElapsed"
 dialects = ["original"]
-doc = "True after a number of seconds have passed (original engine only)."
-source = "eo-verity server/src/game/Questengine.cpp:45"
+doc = "Reserved rule accepted by the original parser; the original server never evaluates it, so it never becomes true."
+source = "eo-verity server/src/game/Questengine.cpp:45; server/src/game/Packets.cpp:6840-6948"
 params = [
   { name = "seconds", type = "int" },
 ]

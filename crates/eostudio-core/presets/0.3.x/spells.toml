@@ -140,6 +140,17 @@ help = "Stamina cost shown in the tooltip and subtracted when the spell resolves
 order = 6
 tooltip = true
 
+# Cast time is counted in cast units:
+# - Original server Packets.cpp:9520-9522 expects the client cast timestamp
+#   30 hundredths of a real second (0.30 s) per unit after the chant request
+#   (client timestamp in Packetoperations.cpp:362-371 is Now()/10).
+# - EOSERV src/handlers/Spell.cpp:43 waits 0.47*cast_time real seconds and
+#   73-82, 121-130, 151-160 bound the timestamp windows around 0.47 s/unit.
+# - REOSERV src/player/player/handlers/spell.rs:39-41 expects 30 hundredths
+#   (0.30 s) per unit, like the original.
+# - Game client Ctrl_spells.cpp:912-925 casts for 4 controller ticks per unit;
+#   TMainForm.cpp:500,1345-1370 runs controllers every 20th 6 ms tick (120 ms),
+#   so the client's visible cast is 0.48 real s per unit.
 [[fields]]
 name = "cast_time"
 type = "int"
@@ -147,9 +158,10 @@ min = 0
 max = 252
 default = 0
 label = "Cast time"
+unit = "units"
 group = "Cost"
 tab = "General"
-help = "Cast time in cast units: each unit makes casting take 4 ticks in the game window and about 0.30 seconds. 0 is instant; typical 1-10."
+help = "Cast time units; 0 is instant. Original server: 0.30 s per unit (a cast sent too early is refused). EOSERV: 0.47 s per unit. REOSERV: 0.30 s per unit. Game client: casts for 0.48 s per unit and holds the chant for the same time."
 order = 7
 tooltip = true
 
@@ -246,6 +258,10 @@ help = "How the spell is aimed: Normal (0, selected target), Self (1, the caster
 order = 14
 tooltip = true
 
+# Target time (reserved duration): original server Skillvalues.cpp:135 only
+# stores it and no getter reads it; EOSERV eodata.cpp:296-309 does not read it;
+# game client Skillvalues.cpp:176 only stores it; REOSERV
+# src/utils/load_spell_file.rs:55 loads it into EsfRecord but no code reads it.
 [[fields]]
 name = "target_time"
 type = "int"
@@ -253,9 +269,10 @@ min = 0
 max = 252
 default = 0
 label = "Target time"
+unit = "units"
 group = "Targeting"
 tab = "General"
-help = "Stored with the spell but has no effect in game; it was intended as a buff or debuff duration. Leave 0."
+help = "Reserved duration with no effect in game. Original server, EOSERV, REOSERV and the game client all ignore it; leave 0."
 order = 15
 
 [[fields]]
