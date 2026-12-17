@@ -235,8 +235,8 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
     let highlight = bevel::Color::rgb(0x0a246a);
     let text = bevel::Color::rgb(0x000000);
     let white = bevel::Color::rgb(0xffffff);
-    let border = bevel::Color::rgb(0x606060);
-    let check = bevel::Color::rgb(0x103090);
+    let eye = eostudio::icons::image(eostudio::icons::Icon::Eye);
+    let eye_hidden = eostudio::icons::image(eostudio::icons::Icon::EyeHidden);
     ui[list.canvas].draw(|d| {
         d.fill_rect(
             bevel::Rect::new(
@@ -260,28 +260,10 @@ fn draw_canvas(ui: &mut Ui<Msg>, list: &LayerListUi) {
                 d.fill_rect(bevel::Rect::new(0, y, LAYERS_WIDTH, ROW_HEIGHT), highlight);
             }
             let visible = state.visible.get(index).copied().unwrap_or(true);
-            let box_rect = bevel::Rect::new(TOGGLE_X, y + 2, 14, 14);
-            d.rectangle(box_rect, border, white);
-            if visible {
-                const CHECK: [&str; 6] = [
-                    "......#", ".....##", "#...##.", "##.##..", ".###...", "..#....",
-                ];
-                for (row, line) in CHECK.iter().enumerate() {
-                    for (col, ch) in line.chars().enumerate() {
-                        if ch == '#' {
-                            d.fill_rect(
-                                bevel::Rect::new(
-                                    box_rect.x + 3 + col as i32,
-                                    box_rect.y + 4 + row as i32,
-                                    1,
-                                    1,
-                                ),
-                                check,
-                            );
-                        }
-                    }
-                }
-            }
+            d.image(
+                bevel::Point::new(TOGGLE_X, y + 1),
+                if visible { &eye } else { &eye_hidden },
+            );
             d.text(
                 bevel::Point::new(NAME_X, y + 2),
                 label,

@@ -36,7 +36,11 @@ const ICON_TALK: usize = 8;
 const ICON_MAPS: usize = 9;
 const ICON_QUESTS: usize = 10;
 const ICON_GRAPHICS: usize = 11;
-const ICON_DEFAULT: usize = 12;
+const ICON_STRINGS: usize = 12;
+const ICON_HELP: usize = 13;
+const ICON_SCHEMAS: usize = 14;
+const ICON_FORMULAS: usize = 15;
+const ICON_DEFAULT: usize = 16;
 
 /// Status and branch information fetched on a background task.
 #[derive(Debug, Clone)]
@@ -154,6 +158,10 @@ fn base_images() -> ImageList {
         "maps",
         "quests",
         "graphics",
+        "strings",
+        "help",
+        "schemas",
+        "formulas",
         "",
     ] {
         images.add(&eostudio::table_icons::table_icon(table));
@@ -175,6 +183,10 @@ fn icon_index(table: &str) -> usize {
         "maps" => ICON_MAPS,
         "quests" => ICON_QUESTS,
         "graphics" | "gfx" => ICON_GRAPHICS,
+        "strings" | "client_strings" => ICON_STRINGS,
+        "help" | "help_pages" => ICON_HELP,
+        "schemas" | "schema" => ICON_SCHEMAS,
+        "formulas" | "formula" => ICON_FORMULAS,
         _ => ICON_DEFAULT,
     }
 }
@@ -207,6 +219,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let new_branch_button = ui.add(
         top,
         Button::new("New\u{2026}")
+            .image(eostudio::icons::image(eostudio::icons::Icon::GitBranch))
             .hint("Create a new branch")
             .bounds(208, 2, 58, 23)
             .on_click(Msg::Git(GitMsg::ShowBranchDialog(GitBranchDialogKind::New))),
@@ -228,6 +241,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let pull_button = ui.add(
         top,
         Button::new("Pull")
+            .image(eostudio::icons::image(eostudio::icons::Icon::GitPull))
             .hint("git pull (system git)")
             .bounds(438, 2, 50, 23)
             .on_click(Msg::Git(GitMsg::Pull)),
@@ -235,6 +249,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let push_button = ui.add(
         top,
         Button::new("Push")
+            .image(eostudio::icons::image(eostudio::icons::Icon::GitPush))
             .hint("git push (system git)")
             .bounds(494, 2, 50, 23)
             .on_click(Msg::Git(GitMsg::Push)),
@@ -242,6 +257,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let fetch_button = ui.add(
         top,
         Button::new("Fetch")
+            .image(eostudio::icons::image(eostudio::icons::Icon::GitFetch))
             .hint("git fetch (system git)")
             .bounds(550, 2, 54, 23)
             .on_click(Msg::Git(GitMsg::Fetch)),
@@ -268,6 +284,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> GitWidgets {
     let commit_button = ui.add(
         top,
         Button::new("&Commit")
+            .image(eostudio::icons::image(eostudio::icons::Icon::GitCommit))
             .enabled(false)
             .bounds(490, 31, 78, 23)
             .on_click(Msg::Git(GitMsg::Commit)),
@@ -367,13 +384,12 @@ fn group_for(mapping: &ProjectPath) -> (u8, String, usize) {
         }
         PathKind::Map => (100, "Maps".to_owned(), ICON_MAPS),
         PathKind::Quest | PathKind::QuestMeta => (110, "Quests".to_owned(), ICON_QUESTS),
-        PathKind::Client => (120, "Client text".to_owned(), ICON_DEFAULT),
-        PathKind::Schema => (130, "Schemas".to_owned(), ICON_DEFAULT),
+        PathKind::Client => (120, "Client text".to_owned(), ICON_STRINGS),
+        PathKind::Schema => (130, "Schemas".to_owned(), ICON_SCHEMAS),
         PathKind::Graphics => (140, "Graphics".to_owned(), ICON_GRAPHICS),
         PathKind::Passthrough => (150, "Passthrough".to_owned(), ICON_DEFAULT),
-        PathKind::Manifest | PathKind::Lock | PathKind::Formulas => {
-            (160, "Project".to_owned(), ICON_DEFAULT)
-        }
+        PathKind::Formulas => (160, "Project".to_owned(), ICON_FORMULAS),
+        PathKind::Manifest | PathKind::Lock => (160, "Project".to_owned(), ICON_DEFAULT),
         PathKind::Other => (170, "Other files".to_owned(), ICON_DEFAULT),
     }
 }

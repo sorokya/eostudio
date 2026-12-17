@@ -3279,26 +3279,22 @@ fn m11_final_tour() {
             );
         }
 
-        // Brush shape drop-down on the compact toolbar (replaces the removed minimap shot).
-        let shape_button = m47_v1_map_doc(&h, &doc).and_then(|map| map.shape_button);
-        if let Some(button) = shape_button {
-            h.click_widget(button);
+        // Brush shape drop-down on the main toolbar.
+        if m47_v1_map_doc(&h, &doc).is_some() {
+            click_toolbar_button_arrow(&mut h, crate::shell::toolbar::SHAPE);
             let _ = h.render();
             tour.shot(
                 &mut h,
                 "map-brush-shape",
                 &format!(
-                    "Map `{}` toolbar with the Brush shape drop-down open: quick 1x1/2x2/3x3/5x5 presets and the 5x5 toggle grid.",
+                    "Map `{}` main toolbar with the Brush shape drop-down open: 1x1/2x2/3x3/5x5 presets and a custom 5x5 shape editor.",
                     map_key.as_str()
                 ),
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
             let _ = h.render();
         } else {
-            tour.skip(
-                "Brush shape drop-down",
-                "map document had no brush shape button",
-            );
+            tour.skip("Brush shape drop-down", "map document was not open");
         }
     } else {
         tour.skip("Map editor", "no maps in the test project");

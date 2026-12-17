@@ -817,7 +817,20 @@ impl App {
             | ViewMsg::MapZoomOut
             | ViewMsg::MapZoomActual
             | ViewMsg::ToggleMapGrid
-            | ViewMsg::ToggleMapSpecs => self.handle_map_view(ui, message),
+            | ViewMsg::ToggleMapSpecs
+            | ViewMsg::ToggleMapAnimate
+            | ViewMsg::ToggleMapOverlays
+            | ViewMsg::MapTool(_)
+            | ViewMsg::SetBrushShapePreset(_)
+            | ViewMsg::OpenBrushShapeEditor => self.handle_map_view(ui, message),
+            ViewMsg::MapBack => {
+                crate::map_edit::history::navigate_back(self, ui);
+                self.refresh_commands(ui);
+            }
+            ViewMsg::MapForward => {
+                crate::map_edit::history::navigate_forward(self, ui);
+                self.refresh_commands(ui);
+            }
         }
     }
 
@@ -840,6 +853,15 @@ impl App {
                 return;
             }
         };
+        if matches!(action, ViewMsg::OpenBrushShapeEditor) {
+            let Some(state) = self.documents[index].map.as_ref() else {
+                return;
+            };
+            let shape = state.edit.shape.clone();
+            let doc_key = self.documents[index].key.clone();
+            map_doc::open_brush_shape_editor(ui, self.form, &doc_key, &shape);
+            return;
+        }
         {
             let Some(open) = self.open.as_ref() else {
                 return;
@@ -874,15 +896,35 @@ impl App {
                     let visible = !state.show_specs;
                     map_doc::set_specs(ui, state, map, &open.project, source, visible);
                 }
+                ViewMsg::ToggleMapAnimate => {
+                    let animate = !state.animate;
+                    map_doc::set_animate(ui, state, map, &open.project, source, animate);
+                }
+                ViewMsg::ToggleMapOverlays => {
+                    let visible = !state.show_editor_overlays;
+                    map_doc::set_editor_overlays(ui, state, map, &open.project, source, visible);
+                }
+                ViewMsg::MapTool(tool) => {
+                    map_doc::set_tool(ui, state, map, &open.project, source, tool);
+                }
+                ViewMsg::SetBrushShapePreset(size) => {
+                    map_doc::set_brush_shape_preset(state, size);
+                }
+                ViewMsg::OpenBrushShapeEditor => {}
                 _ => {}
             }
         }
-        if matches!(action, ViewMsg::ToggleMapGrid | ViewMsg::ToggleMapSpecs)
-            && let Some(view) = self
-                .documents
-                .get(index)
-                .and_then(|document| document.map.as_ref())
-                .map(map_doc::view_state)
+        if matches!(
+            action,
+            ViewMsg::ToggleMapGrid
+                | ViewMsg::ToggleMapSpecs
+                | ViewMsg::ToggleMapAnimate
+                | ViewMsg::ToggleMapOverlays
+        ) && let Some(view) = self
+            .documents
+            .get(index)
+            .and_then(|document| document.map.as_ref())
+            .map(map_doc::view_state)
         {
             self.apply_map_view_change(ui, view);
         }
@@ -4997,17 +5039,8 @@ impl App {
         menus::set_map_selection_commands(ui, self.form, has_selection, self.clipboard.is_some());
         let can_back = self.nav_history.can_back();
         let can_forward = self.nav_history.can_forward();
-        for document in &self.documents {
-            let Some(map) = document.map.as_ref() else {
-                continue;
-            };
-            if ui[map.back_button].is_enabled() != can_back {
-                ui[map.back_button].set_enabled(can_back);
-            }
-            if ui[map.forward_button].is_enabled() != can_forward {
-                ui[map.forward_button].set_enabled(can_forward);
-            }
-        }
+        let active_map = active_document.and_then(|document| document.map.as_ref());
+        toolbar::set_map_state(ui, self.toolbar, active_map, can_back, can_forward);
     }
 
     pub(crate) fn refresh_view_checks(&self, ui: &mut Ui<Msg>) {

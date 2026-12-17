@@ -134,7 +134,11 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         .submenu(
             "&File",
             Menu::new()
-                .item(item("&New Project...", Msg::Menu(MenuMsg::NewProject)))
+                .item(
+                    MenuItem::new("&New Project...")
+                        .image(icon::NEW)
+                        .on_click(Msg::Menu(MenuMsg::NewProject)),
+                )
                 .item(
                     MenuItem::new("&Open Project...")
                         .image(icon::OPEN)
@@ -176,29 +180,45 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .on_click(Msg::Menu(MenuMsg::Redo)),
                 )
                 .separator()
-                .item(disabled_item("Cu&t", MenuMsg::Cut).shortcut(Shortcut::command('x')))
-                .item(disabled_item("&Copy", MenuMsg::Copy).shortcut(Shortcut::command('c')))
-                .item(disabled_item("&Paste", MenuMsg::Paste).shortcut(Shortcut::command('v')))
+                .item(
+                    disabled_item("Cu&t", MenuMsg::Cut)
+                        .image(icon::CUT)
+                        .shortcut(Shortcut::command('x')),
+                )
+                .item(
+                    disabled_item("&Copy", MenuMsg::Copy)
+                        .image(icon::COPY)
+                        .shortcut(Shortcut::command('c')),
+                )
+                .item(
+                    disabled_item("&Paste", MenuMsg::Paste)
+                        .image(icon::PASTE)
+                        .shortcut(Shortcut::command('v')),
+                )
                 .item(
                     disabled_item("&Delete", MenuMsg::Delete)
+                        .image(icon::DELETE)
                         .shortcut(Shortcut::new(bevel::Key::Delete, Modifiers::NONE)),
                 )
-                .item(disabled_item("Select &None", MenuMsg::SelectNone))
+                .item(disabled_item("Select &None", MenuMsg::SelectNone).image(icon::SELECT))
                 .separator()
                 .item(
                     MenuItem::new("&Find...")
+                        .image(icon::FIND)
                         .shortcut(Shortcut::command('f'))
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::Find)),
                 )
                 .item(
                     MenuItem::new("Find &Next")
+                        .image(icon::FIND)
                         .shortcut(Shortcut::new(bevel::Key::F(3), Modifiers::NONE))
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::FindNext)),
                 )
                 .item(
                     MenuItem::new("Find &Previous")
+                        .image(icon::FIND)
                         .shortcut(Shortcut::new(bevel::Key::F(3), Modifiers::SHIFT))
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::FindPrevious)),
@@ -234,18 +254,21 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .separator()
                 .item(
                     MenuItem::new("Zoom &In")
+                        .image(icon::ZOOM_IN)
                         .shortcut(Shortcut::ctrl('='))
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::MapZoomIn)),
                 )
                 .item(
                     MenuItem::new("Zoom &Out")
+                        .image(icon::ZOOM_OUT)
                         .shortcut(Shortcut::ctrl('-'))
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::MapZoomOut)),
                 )
                 .item(
                     MenuItem::new("&Actual Size")
+                        .image(icon::ZOOM_ACTUAL)
                         .shortcut(Shortcut::ctrl('0'))
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::MapZoomActual)),
@@ -253,12 +276,14 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .separator()
                 .item(
                     MenuItem::new("Iso &Grid")
+                        .image(icon::GRID)
                         .checked(false)
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::ToggleMapGrid)),
                 )
                 .item(
                     MenuItem::new("Specs &Layer")
+                        .image(icon::SPECS)
                         .checked(false)
                         .enabled(false)
                         .on_click(Msg::View(ViewMsg::ToggleMapSpecs)),
@@ -273,26 +298,7 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .on_click(Msg::Menu(MenuMsg::Validate)),
                 )
                 .separator()
-                .submenu(
-                    "&Import",
-                    Menu::new()
-                        .item(item(
-                            "&Vanilla Server...",
-                            Msg::Menu(MenuMsg::ImportProject(0)),
-                        ))
-                        .item(item(
-                            "&Vanilla Client...",
-                            Msg::Menu(MenuMsg::ImportProject(1)),
-                        ))
-                        .item(item(
-                            "&EOSERV / etheos...",
-                            Msg::Menu(MenuMsg::ImportProject(2)),
-                        ))
-                        .item(item(
-                            "&Deep (EoPub serv_*.epf)...",
-                            Msg::Menu(MenuMsg::ImportProject(3)),
-                        )),
-                )
+                .item(import_submenu())
                 .item(export_submenu(false))
                 .separator()
                 .item(
@@ -307,42 +313,50 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
             Menu::new()
                 .item(
                     MenuItem::new("&Commit\u{2026}")
+                        .image(icon::GIT_COMMIT)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitCommit)),
                 )
                 .item(
                     MenuItem::new("&Pull")
+                        .image(icon::GIT_PULL)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitPull)),
                 )
                 .item(
                     MenuItem::new("Pus&h")
+                        .image(icon::GIT_PUSH)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitPush)),
                 )
                 .item(
                     MenuItem::new("&Fetch")
+                        .image(icon::GIT_FETCH)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitFetch)),
                 )
                 .item(
                     MenuItem::new("&Switch Branch\u{2026}")
+                        .image(icon::GIT_SWITCH)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitSwitchBranch)),
                 )
                 .item(
                     MenuItem::new("&New Branch\u{2026}")
+                        .image(icon::GIT_BRANCH)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitNewBranch)),
                 )
                 .item(
                     MenuItem::new("&History")
+                        .image(icon::GIT_HISTORY)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitHistory)),
                 )
                 .separator()
                 .item(
                     MenuItem::new("&Initialize Repository")
+                        .image(icon::GIT_INIT)
                         .enabled(false)
                         .on_click(Msg::Menu(MenuMsg::GitInitialize)),
                 ),
@@ -356,13 +370,49 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                         .on_click(Msg::Menu(MenuMsg::CombatSimulator)),
                 )
                 .separator()
-                .item(item("&Options\u{2026}", Msg::Menu(MenuMsg::Options))),
+                .item(
+                    MenuItem::new("&Options\u{2026}")
+                        .image(icon::OPTIONS)
+                        .on_click(Msg::Menu(MenuMsg::Options)),
+                ),
         )
         .submenu("&Window", window_menu(documents))
         .submenu(
             "&Help",
-            Menu::new().item(item("&About EO Studio", Msg::Help(HelpMsg::About))),
+            Menu::new().item(
+                MenuItem::new("&About EO Studio")
+                    .image(icon::ABOUT)
+                    .on_click(Msg::Help(HelpMsg::About)),
+            ),
         )
+}
+
+/// The Project > Import submenu item with its icon.
+fn import_submenu() -> MenuItem<Msg> {
+    let mut item = MenuItem::new("&Import").image(icon::IMPORT);
+    item.set_submenu(import_menu());
+    item
+}
+
+/// The Project > Import submenu.
+fn import_menu() -> Menu<Msg> {
+    Menu::new()
+        .item(item(
+            "&Vanilla Server...",
+            Msg::Menu(MenuMsg::ImportProject(0)),
+        ))
+        .item(item(
+            "&Vanilla Client...",
+            Msg::Menu(MenuMsg::ImportProject(1)),
+        ))
+        .item(item(
+            "&EOSERV / etheos...",
+            Msg::Menu(MenuMsg::ImportProject(2)),
+        ))
+        .item(item(
+            "&Deep (EoPub serv_*.epf)...",
+            Msg::Menu(MenuMsg::ImportProject(3)),
+        ))
 }
 
 /// The Project > Export submenu; enabled only while a project is open.
@@ -384,7 +434,9 @@ fn export_submenu(enabled: bool) -> MenuItem<Msg> {
             "&Deep (EoPub serv_*.epf)...",
             Msg::Menu(MenuMsg::ExportProject(3)),
         ));
-    let mut item = MenuItem::new("&Export").enabled(enabled);
+    let mut item = MenuItem::new("&Export")
+        .image(icon::EXPORT)
+        .enabled(enabled);
     item.set_submenu(menu);
     item
 }
@@ -395,6 +447,7 @@ pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
     let mut menu = Menu::new()
         .item(
             MenuItem::new("&Build Project\u{2026}")
+                .image(icon::BUILD)
                 .enabled(has_project && has_targets)
                 .on_click(Msg::Menu(MenuMsg::BuildProject)),
         )
@@ -402,6 +455,7 @@ pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
     for name in targets {
         menu = menu.item(
             MenuItem::new(format!("Build {}", escape_mnemonic(name)))
+                .image(icon::BUILD)
                 .enabled(has_project)
                 .on_click(Msg::Menu(MenuMsg::BuildTarget(name.clone()))),
         );
@@ -412,6 +466,7 @@ pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
     menu.separator()
         .item(
             MenuItem::new("Build &All")
+                .image(icon::BUILD)
                 .enabled(has_project && has_targets)
                 .on_click(Msg::Menu(MenuMsg::BuildAll)),
         )

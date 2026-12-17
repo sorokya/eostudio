@@ -132,7 +132,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         .tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y)));
     h.wheel(wheel, 1);
     let zoomed = h.app().documents[index].map.as_ref().unwrap();
-    assert_eq!(zoomed.zoom, 200);
+    assert_eq!(zoomed.zoom, 125);
     assert_eq!(
         zoomed.tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y))),
         tile_before,
@@ -153,22 +153,22 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     h.wheel(wheel, 1);
     h.hold(Modifiers::NONE);
     let zoomed = h.app().documents[index].map.as_ref().unwrap();
-    assert_eq!(zoomed.zoom, 200);
+    assert_eq!(zoomed.zoom, 125);
     assert_eq!(
         zoomed.tile_at_point(((wheel.x - rect.x), (wheel.y - rect.y))),
         tile_before,
         "Ctrl+wheel keeps the world tile under the pointer"
     );
 
-    // View menu zoom commands step through every level; Ctrl+0 resets to 100%.
-    for expected in [300u16, 400, 400] {
+    // View menu zoom commands step through the fine zoom ladder; Ctrl+0 resets to 100%.
+    for expected in [150u16, 200, 300, 400, 400] {
         h.send(Msg::View(ViewMsg::MapZoomIn));
         assert_eq!(
             h.app().documents[index].map.as_ref().unwrap().zoom,
             expected
         );
     }
-    for expected in [300u16, 200, 100, 50, 25, 25] {
+    for expected in [300u16, 200, 150, 125, 100, 75, 67, 50, 33, 25, 25] {
         h.send(Msg::View(ViewMsg::MapZoomOut));
         assert_eq!(
             h.app().documents[index].map.as_ref().unwrap().zoom,
@@ -178,7 +178,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     h.send(Msg::View(ViewMsg::MapZoomActual));
     assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
     h.send(Msg::View(ViewMsg::MapZoomIn));
-    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 200);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 125);
     h.focus_widget(viewport);
     h.press_key(BevelKey::Char('0'), Modifiers::CTRL);
     assert_eq!(
@@ -189,7 +189,7 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     h.press_key(BevelKey::Char('='), Modifiers::CTRL);
     assert_eq!(
         h.app().documents[index].map.as_ref().unwrap().zoom,
-        200,
+        125,
         "Ctrl+= zooms in"
     );
     h.press_key(BevelKey::Char('-'), Modifiers::CTRL);
@@ -201,36 +201,31 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
     h.press_key(BevelKey::Char('+'), Modifiers::CTRL);
     assert_eq!(
         h.app().documents[index].map.as_ref().unwrap().zoom,
-        200,
+        125,
         "Ctrl++ zooms in"
     );
     h.press_key(BevelKey::Char('0'), Modifiers::CTRL);
     assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
-    let zoom_label = h.app().documents[index].map.as_ref().unwrap().zoom_label;
-    assert_eq!(h.ui()[zoom_label].caption(), "100%");
-    let zoom_out = h.app().documents[index]
-        .map
-        .as_ref()
-        .unwrap()
-        .zoom_out_button;
-    let zoom_in = h.app().documents[index]
-        .map
-        .as_ref()
-        .unwrap()
-        .zoom_in_button;
-    let zoom_reset = h.app().documents[index]
-        .map
-        .as_ref()
-        .unwrap()
-        .zoom_reset_button;
-    h.click_widget(zoom_out);
-    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 50);
-    h.click_widget(zoom_reset);
+    let toolbar = h.app().toolbar;
+    assert!(
+        h.ui()[toolbar]
+            .button_hint(crate::shell::toolbar::ZOOM_IN)
+            .is_some_and(|hint| hint.contains("Ctrl+=")),
+        "toolbar zoom-in tooltip names its shortcut"
+    );
+    click_toolbar_button(&mut h, crate::shell::toolbar::ZOOM_OUT);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 75);
+    click_toolbar_button(&mut h, crate::shell::toolbar::ZOOM_ACTUAL);
     assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
-    h.click_widget(zoom_in);
-    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 200);
+    click_toolbar_button(&mut h, crate::shell::toolbar::ZOOM_IN);
+    assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 125);
 
     // At 200% a drag still moves the content by exactly the dragged pixels.
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc_key.clone(),
+        zoom: 200,
+    }));
+    h.render();
     let at_200 = {
         let map = h.app().documents[index].map.as_ref().unwrap();
         (map.camera, map.tile_screen_point(initial_center))
@@ -253,19 +248,14 @@ fn map_document_opens_from_tree_pans_zooms_and_toggles_layers() {
         (40, 20),
         "content moves by exactly the dragged pixels at 200%"
     );
-    h.click_widget(zoom_reset);
+    click_toolbar_button(&mut h, crate::shell::toolbar::ZOOM_ACTUAL);
     assert_eq!(h.app().documents[index].map.as_ref().unwrap().zoom, 100);
 
     // Turning animation off stops the viewport redraws and freezes tiles on frame 0.
-    let animate = h.app().documents[index]
-        .map
-        .as_ref()
-        .unwrap()
-        .animate_button;
-    h.click_widget(animate);
+    click_toolbar_button(&mut h, crate::shell::toolbar::ANIMATE);
     assert!(!h.app().documents[index].map.as_ref().unwrap().animate);
     assert!(!h.ui()[viewport].is_animating());
-    h.click_widget(animate);
+    click_toolbar_button(&mut h, crate::shell::toolbar::ANIMATE);
     assert!(h.app().documents[index].map.as_ref().unwrap().animate);
     assert!(h.ui()[viewport].is_animating());
 
@@ -1030,12 +1020,7 @@ fn f2_map_view_fixes_and_screenshots() {
     let specs_doc = DocKey::Map(specs_key);
     h.send(Msg::Document(DocumentMsg::Open(specs_doc.clone())));
     h.render();
-    let specs_button = h.app().documents[doc_index(&h, &specs_doc)]
-        .map
-        .as_ref()
-        .unwrap()
-        .specs_button;
-    h.click_widget(specs_button);
+    click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
     h.render();
     let (specs_viewport, legend_panel, legend_items) = {
         let mapdoc = h.app().documents[doc_index(&h, &specs_doc)]
@@ -1203,15 +1188,8 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
     h.send(Msg::Document(DocumentMsg::Open(source_doc.clone())));
     h.render();
     let source_index = doc_index(&h, &source_doc);
-    let (grid_button, specs_button) = {
-        let map = h.app().documents[source_index]
-            .map
-            .as_ref()
-            .expect("source map state");
-        (map.grid_button, map.specs_button)
-    };
-    h.click_widget(grid_button);
-    h.click_widget(specs_button);
+    click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
+    click_toolbar_button(&mut h, crate::shell::toolbar::SPECS);
     h.render();
     {
         let map = h.app().documents[source_index]
@@ -1302,8 +1280,7 @@ fn m46_map_view_toggles_persist_across_maps_and_settings() {
     );
 
     // Changing the toggle in the third map updates the other open map too.
-    let third_grid = third_map.grid_button;
-    h.click_widget(third_grid);
+    click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
     assert!(
         !h.app().documents[third_index]
             .map

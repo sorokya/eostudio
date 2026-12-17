@@ -1,156 +1,92 @@
-//! Original 16×16 toolbar and application art, drawn from primitives in code.
+//! Original 16×16 toolbar, menu and application art.
 //!
-//! No icon or logo is copied from any product: the shapes are deliberately plain symbols
-//! (a folder, a floppy disk, arrows and a small data grid) that only need to read at a
-//! glance in a 16 px slot.
+//! The icon set lives in [`eostudio::icons`]; this module keeps the stable
+//! image-list indices used by the menu bar and the `drop_arrow` helper, plus
+//! the 32×32 application/window icon from `assets/eostudio.png`.
 
-use bevel::{Color, Image, ImageList};
+use bevel::{Image, ImageList};
 
-/// Indices into the shared image list.
+pub use eostudio::icons::{self, Icon};
+
+/// Indices into the shared image list ([`images`]) for menus and toolbars.
+#[allow(dead_code)]
 pub mod icon {
-    pub const OPEN: usize = 0;
-    pub const SAVE: usize = 1;
-    pub const UNDO: usize = 2;
-    pub const REDO: usize = 3;
+    use eostudio::icons::Icon;
+
+    pub const NEW: usize = Icon::New.index();
+    pub const OPEN: usize = Icon::Open.index();
+    pub const SAVE: usize = Icon::Save.index();
+    pub const SAVE_ALL: usize = Icon::SaveAll.index();
+    pub const UNDO: usize = Icon::Undo.index();
+    pub const REDO: usize = Icon::Redo.index();
+    pub const CUT: usize = Icon::Cut.index();
+    pub const COPY: usize = Icon::Copy.index();
+    pub const PASTE: usize = Icon::Paste.index();
+    pub const DELETE: usize = Icon::Delete.index();
+    pub const FIND: usize = Icon::Find.index();
+    pub const BUILD: usize = Icon::Build.index();
+    pub const OPTIONS: usize = Icon::Options.index();
+    pub const IMPORT: usize = Icon::Import.index();
+    pub const EXPORT: usize = Icon::Export.index();
+    pub const GIT_COMMIT: usize = Icon::GitCommit.index();
+    pub const GIT_PULL: usize = Icon::GitPull.index();
+    pub const GIT_PUSH: usize = Icon::GitPush.index();
+    pub const GIT_FETCH: usize = Icon::GitFetch.index();
+    pub const GIT_BRANCH: usize = Icon::GitBranch.index();
+    pub const GIT_SWITCH: usize = Icon::GitSwitch.index();
+    pub const GIT_HISTORY: usize = Icon::GitHistory.index();
+    pub const GIT_INIT: usize = Icon::GitInit.index();
+    pub const HELP: usize = Icon::Help.index();
+    pub const ABOUT: usize = Icon::About.index();
+    pub const BRUSH: usize = Icon::Brush.index();
+    pub const ERASER: usize = Icon::Eraser.index();
+    pub const FILL: usize = Icon::Fill.index();
+    pub const EYEDROPPER: usize = Icon::EyeDropper.index();
+    pub const SELECT: usize = Icon::Select.index();
+    pub const BRUSH_SHAPE: usize = Icon::BrushShape.index();
+    pub const GRID: usize = Icon::Grid.index();
+    pub const SPECS: usize = Icon::Specs.index();
+    pub const ANIMATE: usize = Icon::Animate.index();
+    pub const OVERLAYS: usize = Icon::Overlays.index();
+    pub const ZOOM_IN: usize = Icon::ZoomIn.index();
+    pub const ZOOM_OUT: usize = Icon::ZoomOut.index();
+    pub const ZOOM_ACTUAL: usize = Icon::ZoomActual.index();
+    pub const BACK: usize = Icon::Back.index();
+    pub const FORWARD: usize = Icon::Forward.index();
+    pub const EYE: usize = Icon::Eye.index();
+    pub const EYE_HIDDEN: usize = Icon::EyeHidden.index();
+    pub const ERROR: usize = Icon::Error.index();
+    pub const WARNING: usize = Icon::Warning.index();
+    pub const INFO: usize = Icon::Info.index();
+    pub const ITEMS: usize = Icon::Items.index();
+    pub const NPCS: usize = Icon::Npcs.index();
+    pub const SPELLS: usize = Icon::Spells.index();
+    pub const CLASSES: usize = Icon::Classes.index();
+    pub const SHOPS: usize = Icon::Shops.index();
+    pub const INNS: usize = Icon::Inns.index();
+    pub const SKILL_MASTERS: usize = Icon::SkillMasters.index();
+    pub const DROPS: usize = Icon::Drops.index();
+    pub const TALK: usize = Icon::Talk.index();
+    pub const MAPS: usize = Icon::Maps.index();
+    pub const QUESTS: usize = Icon::Quests.index();
+    pub const GRAPHICS: usize = Icon::Graphics.index();
+    pub const STRINGS: usize = Icon::Strings.index();
+    pub const HELP_PAGES: usize = Icon::HelpPages.index();
+    pub const SCHEMAS: usize = Icon::Schemas.index();
+    pub const FORMULAS: usize = Icon::Formulas.index();
+    pub const DEFAULT: usize = Icon::Default.index();
+    pub const DROP_ARROW: usize = Icon::DropArrow.index();
 }
 
-const CLEAR: Color = Color::new(0, 0, 0, 0);
-const INK: Color = Color::rgb(0x202020);
-const WHITE: Color = Color::rgb(0xffffff);
-const GRAY: Color = Color::rgb(0x808080);
-const LIGHT_GRAY: Color = Color::rgb(0xd8d8d8);
-const FOLDER: Color = Color::rgb(0xe0b040);
-const FOLDER_LIGHT: Color = Color::rgb(0xf6d878);
-const FOLDER_DARK: Color = Color::rgb(0x9a6c18);
-const FLOPPY: Color = Color::rgb(0x3a5f9e);
-const FLOPPY_LIGHT: Color = Color::rgb(0x7fa4dc);
-const ARROW: Color = Color::rgb(0x2050a0);
-const ARROW_LIGHT: Color = Color::rgb(0x6fa0e8);
-
-/// A fixed-size RGBA scratch image.
-struct Bitmap {
-    width: i32,
-    height: i32,
-    pixels: Vec<Color>,
-}
-
-impl Bitmap {
-    fn new(width: i32, height: i32) -> Self {
-        Self {
-            width,
-            height,
-            pixels: vec![CLEAR; (width * height) as usize],
-        }
-    }
-
-    fn set(&mut self, x: i32, y: i32, color: Color) {
-        if (0..self.width).contains(&x) && (0..self.height).contains(&y) {
-            self.pixels[(y * self.width + x) as usize] = color;
-        }
-    }
-
-    fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        for py in y..y + height {
-            for px in x..x + width {
-                self.set(px, py, color);
-            }
-        }
-    }
-
-    fn frame(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        self.fill(x, y, width, 1, color);
-        self.fill(x, y + height - 1, width, 1, color);
-        self.fill(x, y, 1, height, color);
-        self.fill(x + width - 1, y, 1, height, color);
-    }
-
-    fn image(self) -> Image {
-        let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
-        for pixel in self.pixels {
-            rgba.extend_from_slice(&[pixel.r, pixel.g, pixel.b, pixel.a]);
-        }
-        Image::from_rgba(self.width as u32, self.height as u32, rgba)
-            .expect("static glyph dimensions are valid")
-    }
-}
-
-fn open() -> Bitmap {
-    let mut b = Bitmap::new(16, 16);
-    // Back tab and body of a folder, with a lighter top edge.
-    b.fill(2, 3, 5, 2, FOLDER);
-    b.frame(2, 3, 5, 2, FOLDER_DARK);
-    b.fill(1, 5, 13, 8, FOLDER);
-    b.frame(1, 5, 13, 8, FOLDER_DARK);
-    b.fill(2, 6, 11, 1, FOLDER_LIGHT);
-    b.fill(2, 7, 11, 1, FOLDER_LIGHT);
-    // A pale paper peeking out.
-    b.fill(4, 2, 8, 4, WHITE);
-    b.frame(4, 2, 8, 4, GRAY);
-    b
-}
-
-fn save() -> Bitmap {
-    let mut b = Bitmap::new(16, 16);
-    b.fill(2, 1, 12, 14, FLOPPY);
-    b.frame(2, 1, 12, 14, INK);
-    b.fill(3, 2, 10, 1, FLOPPY_LIGHT);
-    // Metal shutter at the top.
-    b.fill(5, 2, 6, 4, LIGHT_GRAY);
-    b.frame(5, 2, 6, 4, GRAY);
-    b.fill(8, 3, 2, 2, INK);
-    // White label with two lines.
-    b.fill(4, 8, 8, 6, WHITE);
-    b.frame(4, 8, 8, 6, GRAY);
-    b.fill(5, 10, 6, 1, GRAY);
-    b.fill(5, 12, 5, 1, GRAY);
-    b
-}
-
-fn arrow(right: bool) -> Bitmap {
-    let mut b = Bitmap::new(16, 16);
-    let mut draw = |x: i32, y: i32, color: Color| {
-        let px = if right { 15 - x } else { x };
-        b.set(px, y, color);
-    };
-    // A left-pointing arrow: shaft plus stepped head.
-    for x in 5..14 {
-        for y in 7..10 {
-            draw(x, y, ARROW);
-        }
-    }
-    for step in 0..4 {
-        for y in (4 + step)..=(9 - step) {
-            draw(4 - step + 1, y, ARROW);
-        }
-    }
-    // A light highlight along the top of the shaft and head.
-    for x in 6..13 {
-        draw(x, 7, ARROW_LIGHT);
-    }
-    for x in 2..4 {
-        draw(x, 6, ARROW_LIGHT);
-    }
-    b
-}
-
-/// The shared image list for the toolbar and menu items.
+/// The shared image list for the toolbar, menus, trees and buttons. Every
+/// icon in [`eostudio::icons::Icon::ALL`] is at its [`Icon::index`] slot.
 pub fn images() -> ImageList {
-    let mut list = ImageList::new(16, 16);
-    list.add(&open().image());
-    list.add(&save().image());
-    list.add(&arrow(false).image());
-    list.add(&arrow(true).image());
-    list
+    icons::image_list()
 }
 
-/// A 12×12 down-pointing arrow for drop buttons.
+/// The classic down-pointing drop-button arrow.
 pub fn drop_arrow() -> Image {
-    let mut b = Bitmap::new(12, 12);
-    for (row, width) in [(3, 8), (4, 8), (5, 6), (6, 6), (7, 4), (8, 2)] {
-        let x = (12 - width) / 2;
-        b.fill(x, row, width, 1, INK);
-    }
-    b.image()
+    icons::image(Icon::DropArrow)
 }
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/eostudio.png");

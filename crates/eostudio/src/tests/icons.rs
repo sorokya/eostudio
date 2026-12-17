@@ -1,0 +1,243 @@
+use super::harness::*;
+
+use bevel::{Application, Canvas, Color, Font, FormId, Point, Rect, Ui, testing::Harness};
+
+const FONT: &[u8] = include_bytes!("../../../../../bevel/assets/fonts/wine-ms-sans-serif.bvf");
+const SHEET_COLS: usize = 4;
+const SHEET_CELL_W: i32 = 208;
+const SHEET_CELL_H: i32 = 88;
+
+struct SheetApp {
+    #[allow(dead_code)]
+    form: FormId,
+}
+
+impl Application for SheetApp {
+    type Message = ();
+
+    fn init(ui: &mut Ui<()>) -> Self {
+        ui.set_font(Font::from_bytes(FONT).expect("the bundled font is valid"));
+        ui.set_theme(bevel::Theme::classic());
+        let icon_count = eostudio::icons::Icon::ALL.len();
+        let rows = icon_count.div_ceil(SHEET_COLS);
+        let width = SHEET_COLS as i32 * SHEET_CELL_W;
+        let height = rows as i32 * SHEET_CELL_H;
+        let mut form = ui
+            .form()
+            .caption("EO Studio icons")
+            .size(width, height + 28);
+        let canvas = form.add(
+            Canvas::new()
+                .color(Color::rgb(0xd4d0c8))
+                .bounds(0, 0, width, height),
+        );
+        let entries: Vec<_> = eostudio::icons::Icon::ALL
+            .iter()
+            .copied()
+            .map(|icon| {
+                (
+                    icon,
+                    eostudio::icons::image(icon),
+                    eostudio::icons::disabled_image(icon),
+                )
+            })
+            .collect();
+        let form = form.id();
+        ui[canvas].draw(move |drawing| {
+            for (index, (icon, normal, disabled)) in entries.iter().enumerate() {
+                let x = (index % SHEET_COLS) as i32 * SHEET_CELL_W + 6;
+                let y = (index / SHEET_COLS) as i32 * SHEET_CELL_H + 4;
+                drawing.text(
+                    Point::new(x, y),
+                    format!("{} ({})", icon.name(), icon.id()),
+                    Color::rgb(0x202020),
+                );
+                // 1× normal and disabled side by side.
+                drawing.image(Point::new(x, y + 20), normal);
+                drawing.image(Point::new(x + 22, y + 20), disabled);
+                // 4× normal and disabled, nearest-neighbour stretched.
+                drawing.image_stretched(Rect::new(x + 48, y + 16, 64, 64), normal);
+                drawing.image_stretched(Rect::new(x + 120, y + 16, 64, 64), disabled);
+            }
+        });
+        Self { form }
+    }
+
+    fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
+}
+
+#[test]
+fn fb2_icons_contact_sheet() {
+    let rows = eostudio::icons::Icon::ALL.len().div_ceil(SHEET_COLS) as u32;
+    let mut h = Harness::<SheetApp>::new(
+        SHEET_COLS as u32 * SHEET_CELL_W as u32,
+        rows * SHEET_CELL_H as u32 + 28,
+    )
+    .expect("a GPU adapter");
+    let image = h.render();
+    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(dir).expect("create scratchpad directory");
+    image
+        .save_png(&dir.join("fb2-icons-sheet.png"))
+        .expect("write the icon contact sheet");
+}
+
+#[test]
+fn fb2_toolbar_map_and_record_screenshots() {
+    let Some((mut h, _temp, _hooks, project)) = g1_import_project("fb2-toolbar") else {
+        eprintln!("skipping fb2 toolbar test: test data is missing");
+        return;
+    };
+    let Some(map_key) = find_town_map(&project).or_else(|| find_map_with_ground(&project)) else {
+        eprintln!("skipping fb2 toolbar test: no map in test data");
+        return;
+    };
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    let _ = h.render();
+    let toolbar = h.app().toolbar;
+    for &index in crate::shell::toolbar::MAP_BUTTONS {
+        assert!(
+            h.ui()[toolbar].is_button_visible(index),
+            "map toolbar button {index} is visible on a map tab"
+        );
+    }
+    for index in [
+        crate::shell::toolbar::OPEN,
+        crate::shell::toolbar::SAVE,
+        crate::shell::toolbar::UNDO,
+        crate::shell::toolbar::REDO,
+    ] {
+        assert!(
+            h.ui()[toolbar].is_button_visible(index),
+            "file/edit toolbar button {index} stays visible"
+        );
+    }
+    // Tooltips carry the name and keyboard shortcut.
+    for (index, name, shortcut) in [
+        (crate::shell::toolbar::TOOL_BRUSH, "Brush", "(B)"),
+        (crate::shell::toolbar::TOOL_ERASER, "Eraser", "(E)"),
+        (crate::shell::toolbar::TOOL_FILL, "Fill", "(G)"),
+        (crate::shell::toolbar::TOOL_EYEDROPPER, "Eye Dropper", "(I)"),
+        (crate::shell::toolbar::TOOL_SELECT, "Select", "(S)"),
+        (crate::shell::toolbar::ZOOM_OUT, "Zoom out", "(Ctrl+-)"),
+        (crate::shell::toolbar::ZOOM_IN, "Zoom in", "(Ctrl+=)"),
+        (
+            crate::shell::toolbar::ZOOM_ACTUAL,
+            "Actual size",
+            "(Ctrl+0)",
+        ),
+        (crate::shell::toolbar::BACK, "Back", "(Alt+Left)"),
+        (crate::shell::toolbar::FORWARD, "Forward", "(Alt+Right)"),
+    ] {
+        let hint = h.ui()[toolbar].button_hint(index).unwrap_or("");
+        assert!(
+            hint.contains(name),
+            "toolbar hint {index} names {name}: {hint}"
+        );
+        assert!(
+            hint.contains(shortcut),
+            "toolbar hint {index} names shortcut {shortcut}: {hint}"
+        );
+    }
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::ANIMATE));
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::OVERLAYS));
+
+    // Radio group tool selection and icon toggle state.
+    click_toolbar_button(&mut h, crate::shell::toolbar::TOOL_SELECT);
+    let _ = h.render();
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc).expect("map open").edit.tool,
+        crate::map_edit::tools::Tool::Select
+    );
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
+    assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
+    click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
+    let _ = h.render();
+    assert!(m47_v1_map_doc(&h, &doc).expect("map open").show_iso_grid);
+    assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::GRID));
+    click_toolbar_button(&mut h, crate::shell::toolbar::GRID);
+    let _ = h.render();
+    assert!(!m47_v1_map_doc(&h, &doc).expect("map open").show_iso_grid);
+
+    // Brush shape drop-down presets are in the main toolbar.
+    click_toolbar_button_arrow(&mut h, crate::shell::toolbar::SHAPE);
+    let items: Vec<String> = h
+        .menu_items()
+        .into_iter()
+        .map(|(caption, _)| caption)
+        .collect();
+    for expected in ["1×1", "2×2", "3×3", "5×5", "Custom shape"] {
+        assert!(
+            items.iter().any(|caption| caption.starts_with(expected)),
+            "brush shape menu has {expected}: {items:?}"
+        );
+    }
+    let preset = items
+        .iter()
+        .position(|caption| caption.starts_with("2×2"))
+        .expect("2×2 preset");
+    for _ in 0..=preset {
+        h.press_key(InputKey::Down, Modifiers::NONE);
+    }
+    h.press_key(InputKey::Enter, Modifiers::NONE);
+    let _ = h.render();
+    assert_eq!(
+        m47_v1_map_doc(&h, &doc)
+            .expect("map open")
+            .edit
+            .shape
+            .summary(),
+        "2×2"
+    );
+
+    // Per-document state: another map starts with Brush, and switching tabs
+    // back reflects the tool and toggles of each map.
+    let other_key = project
+        .map_documents
+        .keys()
+        .find(|key| *key != &map_key)
+        .cloned();
+    if let Some(other_key) = other_key {
+        let other_doc = m47_v1_open_map(&mut h, &other_key);
+        let _ = h.render();
+        assert_eq!(
+            m47_v1_map_doc(&h, &other_doc).expect("other map").edit.tool,
+            crate::map_edit::tools::Tool::Brush
+        );
+        assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_BRUSH));
+        assert!(!h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
+        h.send(Msg::Document(DocumentMsg::Activate(doc.clone())));
+        let _ = h.render();
+        assert_eq!(
+            m47_v1_map_doc(&h, &doc).expect("map open").edit.tool,
+            crate::map_edit::tools::Tool::Select
+        );
+        assert!(h.ui()[toolbar].is_down(crate::shell::toolbar::TOOL_SELECT));
+    }
+    // Leave the map showing the default Brush radio for the review shot.
+    click_toolbar_button(&mut h, crate::shell::toolbar::TOOL_BRUSH);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb2-icons-toolbar-map.png");
+
+    // Record tab: map controls hide, file/edit commands stay visible.
+    let (table, key, _name) = first_record_with_name(&project);
+    let _record_doc = m47_v1_open_record(&mut h, &table, &key);
+    let _ = h.render();
+    for &index in crate::shell::toolbar::MAP_BUTTONS {
+        assert!(
+            !h.ui()[toolbar].is_button_visible(index),
+            "map toolbar button {index} is hidden on a record tab"
+        );
+    }
+    for index in [
+        crate::shell::toolbar::OPEN,
+        crate::shell::toolbar::SAVE,
+        crate::shell::toolbar::UNDO,
+        crate::shell::toolbar::REDO,
+    ] {
+        assert!(h.ui()[toolbar].is_button_visible(index));
+    }
+    save_app_screenshot(&mut h, "fb2-icons-toolbar-record.png");
+}

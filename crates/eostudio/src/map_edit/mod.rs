@@ -87,8 +87,6 @@ pub struct EditState {
     pub selection_drag: Option<select::SelectionDrag>,
     /// Floating paste preview following the pointer until clicked/Esc.
     pub paste_preview: Option<clipboard::PastePreview>,
-    /// Copy/cut/delete layer scope (all visible layers by default).
-    pub clipboard_scope: clipboard::ClipboardScope,
 }
 
 impl EditState {
@@ -107,7 +105,6 @@ impl EditState {
             selection: None,
             selection_drag: None,
             paste_preview: None,
-            clipboard_scope: clipboard::ClipboardScope::AllVisible,
         };
         if let Some(schema) = schema {
             state.init_from_schema(schema);
@@ -331,10 +328,6 @@ pub enum MapEditMsg {
         dx: i32,
         dy: i32,
     },
-    /// Replace the brush shape with a square preset (`1`, `2`, `3` or `5`).
-    SetShapePreset {
-        size: i32,
-    },
     /// Scroll the tile palette by `delta` logical pixels.
     ScrollPalette {
         layer: String,
@@ -346,8 +339,6 @@ pub enum MapEditMsg {
         tile: (i32, i32),
         layer: LayerId,
     },
-    /// Toolbar toggle: copy/cut/delete all visible layers or only the active layer.
-    SetClipboardScope(clipboard::ClipboardScope),
     /// Copy the current selection to the app clipboard.
     CopySelection,
     /// Copy the selection and clear the copied cells (one undo step).
@@ -800,18 +791,8 @@ pub fn handle_edit(
                 doc.edit.shape.toggle(dx, dy);
             }
         }
-        MapEditMsg::SetShapePreset { size } => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.shape = BrushShape::preset(size);
-            }
-        }
         MapEditMsg::CopyLayer { tile, layer } => {
             context_menu::copy_layer(app, doc_key, tile, &layer);
-        }
-        MapEditMsg::SetClipboardScope(scope) => {
-            if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.clipboard_scope = scope;
-            }
         }
         MapEditMsg::CopySelection
         | MapEditMsg::CutSelection

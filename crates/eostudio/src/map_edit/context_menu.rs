@@ -11,6 +11,7 @@ use eostudio_core::map_model::{
 use eostudio_core::schema::GraphicLayerDef;
 
 use crate::app::App;
+use crate::art::icon;
 use crate::documents::DocKey;
 use crate::map_doc;
 use crate::map_edit::layers::LayerId;
@@ -183,30 +184,42 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         menu = menu
             .item(
                 MenuItem::new("Copy")
+                    .image(icon::COPY)
                     .shortcut(Shortcut::command('c'))
                     .on_click(edit(MapEditMsg::CopySelection)),
             )
             .item(
                 MenuItem::new("Cut")
+                    .image(icon::CUT)
                     .shortcut(Shortcut::command('x'))
                     .on_click(edit(MapEditMsg::CutSelection)),
             )
             .item(
                 MenuItem::new("Paste")
+                    .image(icon::PASTE)
                     .shortcut(Shortcut::command('v'))
                     .enabled(has_clipboard)
                     .on_click(edit(MapEditMsg::PasteClipboard)),
             )
             .item(
                 MenuItem::new("Delete")
+                    .image(icon::DELETE)
                     .shortcut(Shortcut::new(BevelKey::Delete, Modifiers::NONE))
                     .on_click(edit(MapEditMsg::DeleteSelection)),
             )
             .separator();
     }
     for tool in Tool::ALL {
+        let icon_index = match tool {
+            Tool::Brush => icon::BRUSH,
+            Tool::Eraser => icon::ERASER,
+            Tool::Fill => icon::FILL,
+            Tool::EyeDropper => icon::EYEDROPPER,
+            Tool::Select => icon::SELECT,
+        };
         menu = menu.item(
             MenuItem::new(tool.label())
+                .image(icon_index)
                 .checked(tool == current_tool)
                 .radio(true)
                 .on_click(Msg::Map(MapMsg::Edit {
@@ -248,6 +261,7 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
         let enabled = warp_target.is_some();
         menu = menu.item(
             MenuItem::new("Follow warp")
+                .image(icon::MAPS)
                 .enabled(enabled)
                 .on_click(Msg::Map(MapMsg::FollowWarp {
                     doc: doc_key.clone(),
@@ -260,10 +274,12 @@ pub fn map_context_menu(app: &mut App, ui: &mut Ui<Msg>, point: Point) -> bool {
     }
     for (layer, label) in copy_entries {
         menu = menu.item(
-            MenuItem::new(format!("Copy {label}")).on_click(Msg::Map(MapMsg::Edit {
-                doc: doc_key.clone(),
-                edit: MapEditMsg::CopyLayer { tile, layer },
-            })),
+            MenuItem::new(format!("Copy {label}"))
+                .image(icon::COPY)
+                .on_click(Msg::Map(MapMsg::Edit {
+                    doc: doc_key.clone(),
+                    edit: MapEditMsg::CopyLayer { tile, layer },
+                })),
         );
     }
     ui.popup_menu(app.form, menu, point);

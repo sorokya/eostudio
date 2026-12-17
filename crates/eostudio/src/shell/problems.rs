@@ -139,89 +139,15 @@ impl ProblemsState {
     }
 }
 
-fn put(pixels: &mut [u8], x: i32, y: i32, color: [u8; 4]) {
-    if !(0..16).contains(&x) || !(0..16).contains(&y) {
-        return;
-    }
-    let at = ((y * 16 + x) * 4) as usize;
-    pixels[at..at + 4].copy_from_slice(&color);
-}
-
-/// Draws the original 16x16 severity icon in code: a red error disc with an X, a yellow
-/// warning triangle with an exclamation mark, or a blue information disc with an i.
+/// The shared classic-colour 16×16 severity icon: red error disc, yellow
+/// warning triangle or blue information disc.
 pub fn severity_image(severity: Severity) -> Image {
-    let mut pixels = vec![0u8; 16 * 16 * 4];
-    match severity {
-        Severity::Error => {
-            for y in 0..16 {
-                for x in 0..16 {
-                    let dx: i32 = x - 7;
-                    let dy: i32 = y - 7;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > 52 {
-                        continue;
-                    }
-                    let color = if d2 > 36 {
-                        [0x80, 0x18, 0x18, 0xff]
-                    } else if (dx - dy).abs() <= 1 || (dx + dy).abs() <= 1 {
-                        [0xff, 0xff, 0xff, 0xff]
-                    } else {
-                        [0xc0, 0x30, 0x30, 0xff]
-                    };
-                    put(&mut pixels, x, y, color);
-                }
-            }
-        }
-        Severity::Warning => {
-            for y in 0..16 {
-                for x in 0..16 {
-                    let dy = (y - 2) as f32;
-                    if !(2..=14).contains(&y) {
-                        continue;
-                    }
-                    let half = dy * 7.0 / 12.0;
-                    let offset = (x - 7) as f32;
-                    if offset.abs() > half {
-                        continue;
-                    }
-                    let border = y <= 3 || y >= 13 || (half - offset.abs()) < 1.4;
-                    let mark =
-                        (x == 7 || x == 8) && ((5..=9).contains(&y) || (11..=12).contains(&y));
-                    let color = if mark {
-                        [0x30, 0x28, 0x10, 0xff]
-                    } else if border {
-                        [0x8a, 0x62, 0x10, 0xff]
-                    } else {
-                        [0xf0, 0xc8, 0x28, 0xff]
-                    };
-                    put(&mut pixels, x, y, color);
-                }
-            }
-        }
-        Severity::Info => {
-            for y in 0..16 {
-                for x in 0..16 {
-                    let dx: i32 = x - 7;
-                    let dy: i32 = y - 7;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > 52 {
-                        continue;
-                    }
-                    let mark =
-                        (x == 7 || x == 8) && ((7..=11).contains(&y) || (3..=4).contains(&y));
-                    let color = if mark {
-                        [0xff, 0xff, 0xff, 0xff]
-                    } else if d2 > 36 {
-                        [0x18, 0x44, 0x78, 0xff]
-                    } else {
-                        [0x30, 0x70, 0xc0, 0xff]
-                    };
-                    put(&mut pixels, x, y, color);
-                }
-            }
-        }
-    }
-    Image::from_rgba(16, 16, pixels).expect("a 16x16 RGBA icon always has 1024 bytes")
+    let icon = match severity {
+        Severity::Error => eostudio::icons::Icon::Error,
+        Severity::Warning => eostudio::icons::Icon::Warning,
+        Severity::Info => eostudio::icons::Icon::Info,
+    };
+    eostudio::icons::image(icon)
 }
 
 fn severity_images() -> ImageList {

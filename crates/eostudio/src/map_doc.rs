@@ -12,9 +12,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use bevel::{
-    Align, Bevel, Button, Color, DockHost, DockPanel, Drawing, DropDownPanel, Handle,
-    Key as BevelKey, KeyEvent, Label, MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow,
-    Point, Rect, Size, StatusBar, StatusPanel, TimerId, Ui, Viewport,
+    Align, Bevel, Button, Color, DockHost, DockPanel, Handle, Key as BevelKey, KeyEvent, Label,
+    MouseButton, MouseEvent, MouseKind, Panel, PickList, PickRow, Size, StatusBar, StatusPanel,
+    TimerId, Ui, Viewport,
 };
 use eostudio_core::gfx_ids::GOLD_ITEM_ID;
 use eostudio_core::keys::Key;
@@ -45,8 +45,11 @@ use crate::map_edit::{self, layers, tools};
 use crate::msg::{CoordPickerMsg, MapMsg, Msg};
 use eostudio::thumbs::ThumbService;
 
-/// Zoom levels offered by the map view (percent).
-pub const ZOOM_LEVELS: [u16; 6] = [25, 50, 100, 200, 300, 400];
+/// Zoom levels offered by the map view (percent): a fine ladder so one wheel
+/// notch or touchpad step makes a gentle change.
+pub const ZOOM_LEVELS: [u16; 11] = [25, 33, 50, 67, 75, 100, 125, 150, 200, 300, 400];
+/// Logical-pixels of smooth touchpad scroll equivalent to one wheel notch.
+pub const WHEEL_ZOOM_PIXELS: f64 = 15.0;
 /// Default zoom level in percent.
 pub const ZOOM_DEFAULT: u16 = 100;
 /// Arrow-key scroll step in screen pixels (kept for compatibility; arrow keys do nothing).
@@ -162,12 +165,10 @@ struct HoverDetail {
     specials: String,
 }
 
-/// Widgets and state for one open map document.
+/// The modal coordinate picker's own map-view toolbar controls. Map documents
+/// use the application main toolbar instead and have no toolbar row.
 #[derive(Debug)]
-pub struct MapDocument {
-    pub key: Key,
-    pub viewport: Handle<Viewport<Msg, SceneViewport>>,
-    pub status: Handle<StatusBar>,
+pub struct MapViewControls {
     pub overlay_button: Handle<Button<Msg>>,
     pub animate_button: Handle<Button<Msg>>,
     pub grid_button: Handle<Button<Msg>>,
@@ -176,6 +177,16 @@ pub struct MapDocument {
     pub zoom_in_button: Handle<Button<Msg>>,
     pub zoom_reset_button: Handle<Button<Msg>>,
     pub zoom_label: Handle<Label>,
+}
+
+/// Widgets and state for one open map document.
+#[derive(Debug)]
+pub struct MapDocument {
+    pub key: Key,
+    pub viewport: Handle<Viewport<Msg, SceneViewport>>,
+    pub status: Handle<StatusBar>,
+    /// Toolbar controls for the modal picker; `None` for map documents.
+    pub controls: Option<MapViewControls>,
     pub legend_panel: Handle<Panel>,
     pub legend_items: Vec<(i32, Handle<Label>, usize)>,
     /// Fractional view-space pixel at the viewport's top-left, in the world
@@ -197,11 +208,8 @@ pub struct MapDocument {
     pub show_npcs: bool,
     pub show_items: bool,
     pub animate: bool,
-    pub back_button: Handle<Button<Msg>>,
-    pub forward_button: Handle<Button<Msg>>,
-    /// Toolbar brush shape drop-down (editable maps only).
-    pub shape_button: Option<Handle<DropDownPanel<Msg>>>,
-    pub clipboard_scope_button: Option<Handle<Button<Msg>>>,
+    /// Accumulated smooth-scroll pixels towards the next zoom ladder step.
+    wheel_accum: f64,
     pub clock: Clock,
     /// Tile highlighted after following a warp.
     pub highlight: Option<(i32, i32)>,
@@ -230,8 +238,6 @@ pub struct MapDocument {
     pub edit: map_edit::EditState,
     /// Layer-list widget handles (map documents only).
     pub layers_ui: Option<layers::LayerListUi>,
-    /// Toolbar tool buttons paired with their tools.
-    pub tool_buttons: Vec<(tools::Tool, Handle<Button<Msg>>)>,
     /// Whether this view is an editable map document (not the modal picker).
     pub editable: bool,
 }
@@ -1476,58 +1482,36 @@ fn rebuild_scene(
 }
 
 fn sync_controls(ui: &mut Ui<Msg>, doc: &MapDocument) {
-    for (tool, button) in &doc.tool_buttons {
-        let active = doc.edit.tool == *tool;
-        if ui[*button].is_checked() != active {
-            ui[*button].set_checked(active);
-        }
-    }
     layers::sync(ui, doc);
-    if let Some(shape_button) = doc.shape_button {
-        let caption = format!("Brush: {}", doc.edit.shape.summary());
-        if ui[shape_button].caption() != caption {
-            ui[shape_button].set_caption(caption);
+    if let Some(controls) = &doc.controls {
+        if ui[controls.overlay_button].is_checked() != doc.show_editor_overlays {
+            ui[controls.overlay_button].set_checked(doc.show_editor_overlays);
         }
-        let shape = doc.edit.shape.clone();
-        ui[shape_button].draw(|drawing| draw_shape_panel(drawing, &shape));
-    }
-    if ui[doc.overlay_button].is_checked() != doc.show_editor_overlays {
-        ui[doc.overlay_button].set_checked(doc.show_editor_overlays);
-    }
-    if ui[doc.animate_button].is_checked() != doc.animate {
-        ui[doc.animate_button].set_checked(doc.animate);
-    }
-    if ui[doc.grid_button].is_checked() != doc.show_iso_grid {
-        ui[doc.grid_button].set_checked(doc.show_iso_grid);
-    }
-    if ui[doc.specs_button].is_checked() != doc.show_specs {
-        ui[doc.specs_button].set_checked(doc.show_specs);
-    }
-    if let Some(button) = doc.clipboard_scope_button {
-        let caption = doc.edit.clipboard_scope.label();
-        if ui[button].caption() != caption {
-            ui[button].set_caption(caption);
+        if ui[controls.animate_button].is_checked() != doc.animate {
+            ui[controls.animate_button].set_checked(doc.animate);
         }
-        let all = doc.edit.clipboard_scope.all_visible();
-        if ui[button].is_checked() != all {
-            ui[button].set_checked(all);
+        if ui[controls.grid_button].is_checked() != doc.show_iso_grid {
+            ui[controls.grid_button].set_checked(doc.show_iso_grid);
         }
-    }
-    let can_zoom_in = doc.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT);
-    let can_zoom_out = doc.zoom > ZOOM_LEVELS[0];
-    if ui[doc.zoom_in_button].is_enabled() != can_zoom_in {
-        ui[doc.zoom_in_button].set_enabled(can_zoom_in);
-    }
-    if ui[doc.zoom_out_button].is_enabled() != can_zoom_out {
-        ui[doc.zoom_out_button].set_enabled(can_zoom_out);
-    }
-    let can_reset = doc.zoom != ZOOM_DEFAULT;
-    if ui[doc.zoom_reset_button].is_enabled() != can_reset {
-        ui[doc.zoom_reset_button].set_enabled(can_reset);
-    }
-    let caption = format!("{}%", doc.zoom);
-    if ui[doc.zoom_label].caption() != caption {
-        ui[doc.zoom_label].set_caption(caption);
+        if ui[controls.specs_button].is_checked() != doc.show_specs {
+            ui[controls.specs_button].set_checked(doc.show_specs);
+        }
+        let can_zoom_in = doc.zoom < *ZOOM_LEVELS.last().unwrap_or(&ZOOM_DEFAULT);
+        let can_zoom_out = doc.zoom > ZOOM_LEVELS[0];
+        if ui[controls.zoom_in_button].is_enabled() != can_zoom_in {
+            ui[controls.zoom_in_button].set_enabled(can_zoom_in);
+        }
+        if ui[controls.zoom_out_button].is_enabled() != can_zoom_out {
+            ui[controls.zoom_out_button].set_enabled(can_zoom_out);
+        }
+        let can_reset = doc.zoom != ZOOM_DEFAULT;
+        if ui[controls.zoom_reset_button].is_enabled() != can_reset {
+            ui[controls.zoom_reset_button].set_enabled(can_reset);
+        }
+        let caption = format!("{}%", doc.zoom);
+        if ui[controls.zoom_label].caption() != caption {
+            ui[controls.zoom_label].set_caption(caption);
+        }
     }
     if ui[doc.legend_panel].is_visible() != doc.show_specs {
         ui[doc.legend_panel].set_visible(doc.show_specs);
@@ -1833,82 +1817,88 @@ pub fn build_map_document_with_thumbs(
     (panel, document)
 }
 
-/// Builds the shared map viewer (toolbar, status bar, viewport and specs
-/// legend) inside `content`. Shared by map documents and the modal coordinate
-/// picker; M7's map editor extends this same component.
-const SHAPE_PANEL_W: i32 = 168;
-const SHAPE_PANEL_H: i32 = 124;
-const SHAPE_PRESET_Y: i32 = 4;
-const SHAPE_PRESET_W: i32 = 36;
-const SHAPE_PRESET_H: i32 = 20;
-const SHAPE_PRESET_X: i32 = 6;
-const SHAPE_PRESET_STEP: i32 = 40;
-const SHAPE_GRID_X: i32 = 35;
-const SHAPE_GRID_Y: i32 = 30;
-const SHAPE_CELL_W: i32 = 18;
-const SHAPE_CELL_H: i32 = 16;
-const SHAPE_CELL_STEP_X: i32 = 20;
-const SHAPE_CELL_STEP_Y: i32 = 18;
-const SHAPE_PRESETS: [i32; 4] = [1, 2, 3, 5];
+/// Builds the shared map viewer (toolbar for the modal picker, status bar,
+/// viewport and specs legend) inside `content`. Map documents put their tools
+/// in the application main toolbar and omit the document toolbar row.
+const SHAPE_EDITOR_W: i32 = 204;
+const SHAPE_EDITOR_H: i32 = 232;
+const SHAPE_EDITOR_CELL: i32 = 24;
+const SHAPE_EDITOR_STEP: i32 = 28;
 
-fn draw_shape_panel(drawing: &mut Drawing, shape: &tools::BrushShape) {
-    let face = Color::rgb(0xf0f0f0);
-    let ink = Color::rgb(0x202020);
-    let border = Color::rgb(0x707070);
-    let blue = Color::rgb(0x2050a0);
-    let white = Color::rgb(0xffffff);
-    drawing.fill_rect(Rect::new(0, 0, SHAPE_PANEL_W, SHAPE_PANEL_H), face);
-    for (index, size) in SHAPE_PRESETS.into_iter().enumerate() {
-        let x = SHAPE_PRESET_X + index as i32 * SHAPE_PRESET_STEP;
-        let rect = Rect::new(x, SHAPE_PRESET_Y, SHAPE_PRESET_W, SHAPE_PRESET_H);
-        let selected = *shape == tools::BrushShape::preset(size);
-        drawing.rectangle(
-            rect,
-            if selected { blue } else { border },
-            if selected { blue } else { white },
-        );
-        let label = format!("{size}×{size}");
-        drawing.text(
-            Point::new(x + 8, SHAPE_PRESET_Y + 4),
-            label,
-            if selected { white } else { ink },
-        );
-    }
+/// Opens the 5×5 Brush Shape editor for the active map document. Each cell
+/// toggle applies immediately to the document's brush shape (D33).
+pub fn open_brush_shape_editor(
+    ui: &mut Ui<Msg>,
+    owner: bevel::FormId,
+    doc_key: &DocKey,
+    shape: &tools::BrushShape,
+) {
+    let mut form = ui
+        .form()
+        .caption("Brush Shape")
+        .size(SHAPE_EDITOR_W, SHAPE_EDITOR_H)
+        .border(bevel::BorderStyle::Dialog)
+        .modal(owner)
+        .centered();
+    form.add(
+        Label::new("Toggle the 5×5 brush shape; the centre is the cursor tile.")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 8, SHAPE_EDITOR_W - 24, 28),
+    );
+    let grid_x = (SHAPE_EDITOR_W
+        - (SHAPE_EDITOR_CELL * 5 + (SHAPE_EDITOR_STEP - SHAPE_EDITOR_CELL) * 4))
+        / 2;
     for dy in -2..=2 {
         for dx in -2..=2 {
-            let x = SHAPE_GRID_X + (dx + 2) * SHAPE_CELL_STEP_X;
-            let y = SHAPE_GRID_Y + (dy + 2) * SHAPE_CELL_STEP_Y;
-            let rect = Rect::new(x, y, SHAPE_CELL_W, SHAPE_CELL_H);
-            let on = shape.get(dx, dy);
-            drawing.rectangle(rect, border, if on { blue } else { white });
+            let x = grid_x + (dx + 2) * SHAPE_EDITOR_STEP;
+            let y = 40 + (dy + 2) * SHAPE_EDITOR_STEP;
+            let doc = doc_key.clone();
+            form.add(
+                Button::new("")
+                    .toggle(true)
+                    .checked(shape.get(dx, dy))
+                    .hint(format!("Brush cell ({dx}, {dy})"))
+                    .bounds(x, y, SHAPE_EDITOR_CELL, SHAPE_EDITOR_CELL)
+                    .on_toggle(move |_| {
+                        Msg::Map(MapMsg::Edit {
+                            doc: doc.clone(),
+                            edit: map_edit::MapEditMsg::ToggleShapeCell { dx, dy },
+                        })
+                    }),
+            );
         }
     }
+    form.add(
+        Button::new("Close")
+            .default(true)
+            .modal_result(bevel::ModalResult::Ok)
+            .bounds(SHAPE_EDITOR_W - 12 - 75, SHAPE_EDITOR_H - 38, 75, 23),
+    );
 }
 
-fn shape_edit_at(point: Point) -> Option<map_edit::MapEditMsg> {
-    if point.y >= SHAPE_PRESET_Y && point.y < SHAPE_PRESET_Y + SHAPE_PRESET_H {
-        for (index, size) in SHAPE_PRESETS.into_iter().enumerate() {
-            let x = SHAPE_PRESET_X + index as i32 * SHAPE_PRESET_STEP;
-            if point.x >= x && point.x < x + SHAPE_PRESET_W {
-                return Some(map_edit::MapEditMsg::SetShapePreset { size });
-            }
-        }
+/// Sets the active map's tool from the main toolbar.
+pub fn set_tool(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    tool: tools::Tool,
+) {
+    if doc.edit.tool == tool {
+        return;
     }
-    let gx = point.x - SHAPE_GRID_X;
-    let gy = point.y - SHAPE_GRID_Y;
-    if gx >= 0 && gy >= 0 {
-        let col = gx / SHAPE_CELL_STEP_X;
-        let row = gy / SHAPE_CELL_STEP_Y;
-        let in_cell =
-            gx % SHAPE_CELL_STEP_X < SHAPE_CELL_W && gy % SHAPE_CELL_STEP_Y < SHAPE_CELL_H;
-        if (0..5).contains(&col) && (0..5).contains(&row) && in_cell {
-            return Some(map_edit::MapEditMsg::ToggleShapeCell {
-                dx: col - 2,
-                dy: row - 2,
-            });
-        }
-    }
-    None
+    doc.edit.tool = tool;
+    doc.last_build = None;
+    sync_controls(ui, doc);
+    rebuild_scene(ui, doc, map, project, source);
+    update_status(ui, doc, project, map);
+}
+
+/// Applies a brush shape preset from the main-toolbar dropdown.
+pub fn set_brush_shape_preset(doc: &mut MapDocument, size: i32) {
+    doc.edit.shape = tools::BrushShape::preset(size);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1958,13 +1948,6 @@ pub(crate) fn build_map_view_inner(
         .and_then(|schema| schema.map.as_ref())
         .map(|map| map.graphic_layers.iter().collect())
         .unwrap_or_default();
-    let toolbar = ui.add(
-        content,
-        Panel::new()
-            .bevel_outer(Bevel::Lowered)
-            .align(Align::Top)
-            .bounds(0, 0, 0, 28),
-    );
     let editing_doc_key = match &target {
         MapMessageTarget::Document(doc) => Some(doc.clone()),
         MapMessageTarget::Picker => None,
@@ -1975,208 +1958,152 @@ pub(crate) fn build_map_view_inner(
         edit_state.ensure_defaults(project, project_map_schema);
     }
 
-    let left_panel = ui.add(
-        toolbar,
-        Panel::new()
-            .bevel_outer(Bevel::None)
-            .align(Align::Left)
-            .bounds(0, 0, 278, 28),
-    );
-    let right_panel = ui.add(
-        toolbar,
-        Panel::new()
-            .bevel_outer(Bevel::None)
-            .align(Align::Right)
-            .bounds(0, 0, 318, 28),
-    );
-
-    let mut tool_buttons = Vec::new();
-    if editable {
-        let mut tool_x = 4;
-        for tool in tools::Tool::ALL {
-            let button = ui.add(
-                left_panel,
-                Button::new("")
-                    .image(tool.icon())
-                    .toggle(true)
-                    .checked(edit_state.tool == tool)
-                    .hint(tool.hint())
-                    .bounds(tool_x, 3, 22, 22)
-                    .on_toggle({
-                        let doc_key = editing_doc_key.clone();
-                        move |_| match &doc_key {
-                            Some(doc) => Msg::Map(MapMsg::Edit {
-                                doc: doc.clone(),
-                                edit: map_edit::MapEditMsg::SetTool(tool),
-                            }),
-                            None => Msg::Help(crate::msg::HelpMsg::MessageBoxClosed),
-                        }
-                    }),
-            );
-            tool_buttons.push((tool, button));
-            tool_x += 24;
-        }
-    }
-
-    let shape_button = if editable {
-        editing_doc_key.as_ref().map(|doc_key| {
-            let doc = doc_key.clone();
-            let shape = edit_state.shape.clone();
-            let mut panel = DropDownPanel::new(format!("Brush: {}", shape.summary()))
-                .panel_size(SHAPE_PANEL_W + 8, SHAPE_PANEL_H + 8)
-                .hint("Brush shape and quick presets")
-                .bounds(126, 3, 82, 22)
-                .on_click(move |point| {
-                    let Some(edit) = shape_edit_at(point) else {
-                        return Msg::Help(crate::msg::HelpMsg::MessageBoxClosed);
-                    };
-                    Msg::Map(MapMsg::Edit {
-                        doc: doc.clone(),
-                        edit,
-                    })
-                });
-            let shape = shape.clone();
-            panel.draw(|drawing| draw_shape_panel(drawing, &shape));
-            ui.add(left_panel, panel)
+    // Only the modal coordinate picker keeps a compact map-view toolbar row;
+    // map documents use the application main toolbar (all map tools live there).
+    let controls = if matches!(&target, MapMessageTarget::Picker) {
+        let toolbar = ui.add(
+            content,
+            Panel::new()
+                .bevel_outer(Bevel::Lowered)
+                .align(Align::Top)
+                .bounds(0, 0, 0, 28),
+        );
+        let right_panel = ui.add(
+            toolbar,
+            Panel::new()
+                .bevel_outer(Bevel::None)
+                .align(Align::Right)
+                .bounds(0, 0, 318, 28),
+        );
+        let _back_button = ui.add(
+            right_panel,
+            Button::new("<")
+                .image(eostudio::icons::image(eostudio::icons::Icon::Back))
+                .enabled(false)
+                .hint("Back in map history (Alt+Left)")
+                .bounds(4, 3, 22, 22)
+                .on_click(map_edit_button(
+                    editing_doc_key.as_ref(),
+                    map_edit::MapEditMsg::NavigateBack,
+                )),
+        );
+        let _forward_button = ui.add(
+            right_panel,
+            Button::new(">")
+                .image(eostudio::icons::image(eostudio::icons::Icon::Forward))
+                .enabled(false)
+                .hint("Forward in map history (Alt+Right)")
+                .bounds(28, 3, 22, 22)
+                .on_click(map_edit_button(
+                    editing_doc_key.as_ref(),
+                    map_edit::MapEditMsg::NavigateForward,
+                )),
+        );
+        let grid_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::Grid))
+                .toggle(true)
+                .checked(false)
+                .hint("Show or hide the iso grid overlay")
+                .bounds(54, 3, 24, 22)
+                .on_toggle({
+                    let target = target.clone();
+                    move |visible| target.toggle_grid(visible)
+                }),
+        );
+        let specs_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::Specs))
+                .toggle(true)
+                .checked(false)
+                .hint("Show or hide the tile-specs layer")
+                .bounds(80, 3, 24, 22)
+                .on_toggle({
+                    let target = target.clone();
+                    move |visible| target.toggle_specs(visible)
+                }),
+        );
+        let animate_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::Animate))
+                .toggle(true)
+                .checked(true)
+                .hint("Animate tiles and standing NPCs")
+                .bounds(106, 3, 24, 22)
+                .on_toggle({
+                    let target = target.clone();
+                    move |animate| target.toggle_animate(animate)
+                }),
+        );
+        let overlay_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::Overlays))
+                .toggle(true)
+                .checked(true)
+                .hint("Editor overlays: show warp, sign, item and NPC spawn markers")
+                .bounds(132, 3, 24, 22)
+                .on_toggle({
+                    let target = target.clone();
+                    move |visible| target.toggle_overlays(visible)
+                }),
+        );
+        let zoom_out_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::ZoomOut))
+                .hint("Zoom out (Ctrl+-)")
+                .bounds(168, 3, 24, 22)
+                .on_click({
+                    let target = target.clone();
+                    target.zoom_out()
+                }),
+        );
+        let zoom_label = ui.add(
+            right_panel,
+            Label::new("100%")
+                .show_accel_char(false)
+                .hint("Current zoom level")
+                .bounds(194, 7, 32, 14),
+        );
+        let zoom_in_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::ZoomIn))
+                .hint("Zoom in (Ctrl+=)")
+                .bounds(228, 3, 24, 22)
+                .on_click({
+                    let target = target.clone();
+                    target.zoom_in()
+                }),
+        );
+        let zoom_reset_button = ui.add(
+            right_panel,
+            Button::new("")
+                .image(eostudio::icons::image(eostudio::icons::Icon::ZoomActual))
+                .hint("Actual size, 100% (Ctrl+0)")
+                .bounds(254, 3, 24, 22)
+                .on_click({
+                    let target = target.clone();
+                    target.zoom_actual()
+                }),
+        );
+        Some(MapViewControls {
+            overlay_button,
+            animate_button,
+            grid_button,
+            specs_button,
+            zoom_out_button,
+            zoom_in_button,
+            zoom_reset_button,
+            zoom_label,
         })
     } else {
         None
     };
-
-    let clipboard_scope_button = if editable {
-        editing_doc_key.as_ref().map(|doc_key| {
-            let doc_key = doc_key.clone();
-            ui.add(
-                left_panel,
-                Button::new(edit_state.clipboard_scope.label())
-                    .toggle(true)
-                    .checked(edit_state.clipboard_scope.all_visible())
-                    .hint("Copy, cut and delete all visible layers or only the active layer")
-                    .bounds(212, 3, 62, 22)
-                    .on_toggle(move |all| {
-                        let scope = if all {
-                            map_edit::clipboard::ClipboardScope::AllVisible
-                        } else {
-                            map_edit::clipboard::ClipboardScope::ActiveLayer
-                        };
-                        Msg::Map(MapMsg::Edit {
-                            doc: doc_key.clone(),
-                            edit: map_edit::MapEditMsg::SetClipboardScope(scope),
-                        })
-                    }),
-            )
-        })
-    } else {
-        None
-    };
-
-    let back_button = ui.add(
-        right_panel,
-        Button::new("<")
-            .enabled(false)
-            .hint("Back in map history (Alt+Left)")
-            .bounds(4, 3, 18, 22)
-            .on_click(map_edit_button(
-                editing_doc_key.as_ref(),
-                map_edit::MapEditMsg::NavigateBack,
-            )),
-    );
-    let forward_button = ui.add(
-        right_panel,
-        Button::new(">")
-            .enabled(false)
-            .hint("Forward in map history (Alt+Right)")
-            .bounds(24, 3, 18, 22)
-            .on_click(map_edit_button(
-                editing_doc_key.as_ref(),
-                map_edit::MapEditMsg::NavigateForward,
-            )),
-    );
-    let grid_button = ui.add(
-        right_panel,
-        Button::new("Grid")
-            .toggle(true)
-            .checked(false)
-            .hint("Show or hide the iso grid overlay")
-            .bounds(46, 3, 32, 22)
-            .on_toggle({
-                let target = target.clone();
-                move |visible| target.toggle_grid(visible)
-            }),
-    );
-    let specs_button = ui.add(
-        right_panel,
-        Button::new("Specs")
-            .toggle(true)
-            .checked(false)
-            .hint("Show or hide the tile-specs layer")
-            .bounds(80, 3, 34, 22)
-            .on_toggle({
-                let target = target.clone();
-                move |visible| target.toggle_specs(visible)
-            }),
-    );
-    let animate_button = ui.add(
-        right_panel,
-        Button::new("Animate")
-            .toggle(true)
-            .checked(true)
-            .hint("Animate tiles and standing NPCs")
-            .bounds(116, 3, 46, 22)
-            .on_toggle({
-                let target = target.clone();
-                move |animate| target.toggle_animate(animate)
-            }),
-    );
-    let overlay_button = ui.add(
-        right_panel,
-        Button::new("Overlays")
-            .toggle(true)
-            .checked(true)
-            .hint("Editor overlays: show warp, sign, item and NPC spawn markers")
-            .bounds(164, 3, 48, 22)
-            .on_toggle({
-                let target = target.clone();
-                move |visible| target.toggle_overlays(visible)
-            }),
-    );
-    let zoom_out_button = ui.add(
-        right_panel,
-        Button::new("-")
-            .hint("Zoom out (Ctrl+-)")
-            .bounds(216, 3, 18, 22)
-            .on_click({
-                let target = target.clone();
-                target.zoom_out()
-            }),
-    );
-    let zoom_label = ui.add(
-        right_panel,
-        Label::new("100%")
-            .show_accel_char(false)
-            .hint("Current zoom level")
-            .bounds(236, 7, 30, 14),
-    );
-    let zoom_in_button = ui.add(
-        right_panel,
-        Button::new("+")
-            .hint("Zoom in (Ctrl+=)")
-            .bounds(268, 3, 18, 22)
-            .on_click({
-                let target = target.clone();
-                target.zoom_in()
-            }),
-    );
-    let zoom_reset_button = ui.add(
-        right_panel,
-        Button::new("1:1")
-            .hint("Actual size, 100% (Ctrl+0)")
-            .bounds(288, 3, 26, 22)
-            .on_click({
-                let target = target.clone();
-                target.zoom_actual()
-            }),
-    );
     let status = ui.add(
         content,
         StatusBar::new()
@@ -2331,14 +2258,7 @@ pub(crate) fn build_map_view_inner(
         key: key.clone(),
         viewport,
         status,
-        overlay_button,
-        animate_button,
-        grid_button,
-        specs_button,
-        zoom_out_button,
-        zoom_in_button,
-        zoom_reset_button,
-        zoom_label,
+        controls,
         legend_panel,
         legend_items,
         camera,
@@ -2354,10 +2274,7 @@ pub(crate) fn build_map_view_inner(
         show_npcs: view.show_npcs,
         show_items: view.show_items,
         animate: view.animate,
-        back_button,
-        forward_button,
-        shape_button,
-        clipboard_scope_button,
+        wheel_accum: 0.0,
         clock: Clock::default(),
         highlight,
         highlight_token: if highlight_present { 1 } else { 0 },
@@ -2377,7 +2294,6 @@ pub(crate) fn build_map_view_inner(
         layer_entries,
         edit: edit_state,
         layers_ui,
-        tool_buttons,
         editable,
     };
     if highlight_present && let Some(message) = target.highlight_expired(document.highlight_token) {
@@ -2816,14 +2732,33 @@ pub fn handle_mouse(
             }
         }
         MouseKind::Wheel(delta) if delta != 0 => {
-            zoom_step_at(ui, doc, map, project, source, delta, point);
+            // bevel reports three wheel lines for one physical notch.
+            let steps = (delta.abs() / 3).max(1);
+            let direction = if delta > 0 { 1 } else { -1 };
+            for _ in 0..steps {
+                zoom_step_at(ui, doc, map, project, source, direction, point);
+            }
         }
         MouseKind::WheelPixels { y, .. } if y != 0.0 => {
-            let direction = if y < 0.0 { 1 } else { -1 };
-            zoom_step_at(ui, doc, map, project, source, direction, point);
+            // Wayland touchpads send many small pixel deltas. Accumulate them
+            // and step once per 15 logical pixels (one notch equivalent),
+            // keeping the world point under the pointer fixed at each step.
+            doc.wheel_accum += y;
+            while doc.wheel_accum <= -WHEEL_ZOOM_PIXELS {
+                doc.wheel_accum += WHEEL_ZOOM_PIXELS;
+                zoom_step_at(ui, doc, map, project, source, 1, point);
+            }
+            while doc.wheel_accum >= WHEEL_ZOOM_PIXELS {
+                doc.wheel_accum -= WHEEL_ZOOM_PIXELS;
+                zoom_step_at(ui, doc, map, project, source, -1, point);
+            }
         }
         MouseKind::HorizontalWheel(delta) if delta != 0 => {
-            zoom_step_at(ui, doc, map, project, source, delta, point);
+            let steps = (delta.abs() / 3).max(1);
+            let direction = if delta > 0 { 1 } else { -1 };
+            for _ in 0..steps {
+                zoom_step_at(ui, doc, map, project, source, direction, point);
+            }
         }
         MouseKind::Zoom { delta, .. } if delta != 0.0 => {
             let direction = if delta > 0.0 { 1 } else { -1 };
