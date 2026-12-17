@@ -1614,7 +1614,24 @@ fn perf_project_open() {
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
     import_test_project(&server, &project_dir);
+    {
+        let root = project_dir.to_string_lossy();
+        let t = std::time::Instant::now();
+        let project = Project::load(&NativeFs, &root).expect("profile load");
+        let load_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let t = std::time::Instant::now();
+        let refs = RefIndex::build(&project);
+        let refs_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let t = std::time::Instant::now();
+        let problems = validate::validate(&project, &refs);
+        let validate_ms = t.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "profile open phases: Project::load {load_ms:.1} ms, RefIndex::build {refs_ms:.1} ms, validate {validate_ms:.1} ms ({} problems)",
+            problems.len()
+        );
+    }
     let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let shell_start = std::time::Instant::now();
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while h.app().open.is_none() {
@@ -1624,6 +1641,113 @@ fn perf_project_open() {
         );
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
+    let shell_ms = shell_start.elapsed().as_secs_f64() * 1000.0;
     let load_ms = h.app().open.as_ref().expect("project open").load_ms;
-    perf_budget("project open", load_ms as f64, 1000.0, true);
+    eprintln!("perf project load: {load_ms} ms; open to interactive shell: {shell_ms:.1} ms");
+    perf_budget("project open to interactive shell", shell_ms, 1000.0, true);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_save_after_one_edit_writes_one_file() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_save_after_one_edit_writes_one_file: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("perf-save");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    let before = tree_contents(&project_dir);
+    let project = h.app().open.as_ref().expect("open project").project.clone();
+    let npc_key = npc_with_drops(&project).expect("an NPC with drops");
+    let doc = DocKey::Record {
+        table: "npcs".to_owned(),
+        key: npc_key.clone(),
+    };
+    h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
+    let target = RecordRef::new("npcs", npc_key.clone());
+    let path = FieldPath::new("drops[0].drops[0].rate");
+    let old = edit::value_at(&project, &target, &path).expect("drop rate value");
+    let Value::Int(rate) = old else {
+        panic!("drop rate is an int: {old:?}");
+    };
+    let new_rate = if rate < 64000 { rate + 1 } else { rate - 1 };
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc,
+        command: Command::SetValue {
+            target,
+            path,
+            old,
+            new: Value::Int(new_rate),
+        },
+        coalesce: false,
+    }));
+    assert_eq!(
+        tree_contents(&project_dir),
+        before,
+        "one edit only dirties memory before save"
+    );
+    let started = Instant::now();
+    h.send(Msg::Menu(MenuMsg::Save));
+    let save_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let after = tree_contents(&project_dir);
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let changed: Vec<String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect();
+    eprintln!("perf save after one edit: {save_ms:.3} ms, changed files: {changed:?}");
+    assert_eq!(changed, vec![format!("npcs/{npc_key}.toml")]);
+    perf_budget("save after one edit", save_ms, 100.0, true);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_idle_requests_no_redraw_or_timers() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_idle_requests_no_redraw_or_timers: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("perf-idle");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    while h.app().open.is_none() {
+        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+    }
+    // Let the open-time validation debounce and first frame settle.
+    h.run_timers_after(Duration::from_millis(500));
+    h.render();
+    assert!(
+        h.app().documents.is_empty(),
+        "no map or other document visible"
+    );
+    let started = Instant::now();
+    let before = h.app().handled_messages;
+    for _ in 0..2 {
+        h.run_timers_after(Duration::from_secs(5));
+        h.render();
+    }
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let after = h.app().handled_messages;
+    assert_eq!(
+        after, before,
+        "idle shell requests no repaint/timer wakeups (handled messages {before} -> {after} over 10 s simulated, {elapsed_ms:.1} ms wall)"
+    );
+    eprintln!(
+        "perf idle: 0 wakeups over 10 s simulated (two 5 s timer skips and two renders, {elapsed_ms:.2} ms wall)"
+    );
 }

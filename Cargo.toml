@@ -42,3 +42,15 @@ bevel = { path = "../bevel/crates/bevel" }
 # it saved in test run time.
 [profile.test]
 opt-level = 1
+
+# Release builds: single thin-LTO unit, stripped symbols (M11 D packaging).
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Same optimisations with debug symbols and no strip, for profiling hot spots.
+[profile.release-debug]
+inherits = "release"
+strip = false
+debug = 1

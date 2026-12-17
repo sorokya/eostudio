@@ -266,6 +266,13 @@ pub fn quest_site_call(path: &str) -> Option<&str> {
 /// Collects every symbolic reference argument in a quest source, with its state and line.
 pub fn quest_reference_sites(source: &str, dialect: Dialect) -> Vec<QuestReferenceSite> {
     let parsed = parse(source, dialect);
+    quest_reference_sites_parsed(&parsed)
+}
+
+/// Collects the symbolic reference arguments from an already-parsed quest.
+pub fn quest_reference_sites_parsed(
+    parsed: &eostudio_quest::ParsedQuest,
+) -> Vec<QuestReferenceSite> {
     let mut out = Vec::new();
     for state in &parsed.ast.states {
         for entry in &state.entries {

@@ -29,5 +29,16 @@ mod tooltips;
 mod watch;
 
 fn main() -> Result<(), bevel::Error> {
+    let mut args = std::env::args().skip(1);
+    if let Some(arg) = args.next()
+        && matches!(arg.as_str(), "-V" | "--version")
+    {
+        println!(
+            "eostudio {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_LICENSE")
+        );
+        return Ok(());
+    }
     bevel::run::<app::App>()
 }

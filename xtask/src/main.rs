@@ -2,7 +2,7 @@
 
 use std::{
     env, fs,
-    io::copy,
+    io::Write,
     path::{Path, PathBuf},
     process::{self, Command},
 };
@@ -15,7 +15,8 @@ usage: cargo xtask <command>
 commands:
   testdata  unpack the server and client test archives into target/testdata
   check     run fmt, clippy, tests, the wasm build and the perf step
-  perf      run the ignored performance-budget tests serially";
+  perf      run the ignored performance-budget tests serially
+  dist      build release binaries and archives into target/dist";
 
 fn main() {
     if let Err(error) = run() {
@@ -29,6 +30,7 @@ fn run() -> Result<()> {
         Some("testdata") => testdata(),
         Some("check") => check(),
         Some("perf") => perf(),
+        Some("dist") => dist(),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
@@ -97,7 +99,7 @@ fn unpack(archive_path: &Path, dest: &Path) -> Result<()> {
         }
         let mut out = fs::File::create(&output)
             .with_context(|| format!("cannot create {}", output.display()))?;
-        copy(&mut entry, &mut out)
+        std::io::copy(&mut entry, &mut out)
             .with_context(|| format!("cannot extract `{name}` to {}", output.display()))?;
         files += 1;
     }
@@ -143,7 +145,7 @@ fn check() -> Result<()> {
     )?;
 
     const WASM_TARGET: &str = "wasm32-unknown-unknown";
-    if !wasm_target_installed(WASM_TARGET)? {
+    if !target_installed(WASM_TARGET)? {
         bail!(
             "the {WASM_TARGET} target is not installed; install it with: rustup target add {WASM_TARGET}"
         );
@@ -175,6 +177,182 @@ fn check() -> Result<()> {
     }
 }
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const WINDOWS_TARGET: &str = "x86_64-pc-windows-gnu";
+
+fn dist() -> Result<()> {
+    let root = workspace_root();
+    let target_dir = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let dist_dir = target_dir.join("dist");
+    fs::create_dir_all(&dist_dir)
+        .with_context(|| format!("cannot create {}", dist_dir.display()))?;
+    let host = rustc_host()?;
+
+    cargo_step(
+        "release build",
+        &["build", "--release", "-p", "eostudio", "-p", "eostudio-cli"],
+    )?;
+    let release_dir = target_dir.join("release");
+    archive_host(&root, &dist_dir, &release_dir, &host)?;
+
+    if host != WINDOWS_TARGET {
+        if !target_installed(WINDOWS_TARGET)? {
+            println!(
+                "skipping Windows archive: target {WINDOWS_TARGET} is not installed (run `rustup target add {WINDOWS_TARGET}` to enable it)"
+            );
+            return Ok(());
+        }
+        let linker = windows_linker();
+        let Some(linker) = linker else {
+            println!(
+                "skipping Windows archive: linker `x86_64-w64-mingw32-gcc` was not found (install the mingw-w64 toolchain or set CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER)"
+            );
+            return Ok(());
+        };
+        println!("Windows linker: {}", linker.display());
+        cargo_step(
+            "windows release build",
+            &[
+                "build",
+                "--release",
+                "--target",
+                WINDOWS_TARGET,
+                "-p",
+                "eostudio",
+                "-p",
+                "eostudio-cli",
+            ],
+        )?;
+        let release_dir = target_dir.join(WINDOWS_TARGET).join("release");
+        archive_host(&root, &dist_dir, &release_dir, WINDOWS_TARGET)?;
+    }
+    Ok(())
+}
+
+fn rustc_host() -> Result<String> {
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = Command::new(rustc)
+        .arg("-vV")
+        .output()
+        .context("cannot run rustc -vV")?;
+    if !output.status.success() {
+        bail!("`rustc -vV` failed with {}", output.status);
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .map(str::to_owned)
+        .context("rustc -vV did not report a host triple")
+}
+
+fn windows_linker() -> Option<PathBuf> {
+    if let Some(linker) = env::var_os("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER") {
+        let path = PathBuf::from(linker);
+        if path.is_file() || find_in_path(&path.to_string_lossy()).is_some() {
+            return Some(path);
+        }
+    }
+    let names = ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-gcc.exe"];
+    names.iter().find_map(|name| find_in_path(name))
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+fn archive_host(
+    root: &Path,
+    dist_dir: &Path,
+    release_dir: &Path,
+    archive_target: &str,
+) -> Result<()> {
+    let folder = format!("eostudio-{VERSION}-{archive_target}");
+    let stage = dist_dir.join(format!(".stage-{archive_target}-{}", process::id()));
+    if stage.exists() {
+        fs::remove_dir_all(&stage).with_context(|| format!("cannot clear {}", stage.display()))?;
+    }
+    let folder_dir = stage.join(&folder);
+    fs::create_dir_all(&folder_dir)
+        .with_context(|| format!("cannot create {}", folder_dir.display()))?;
+    let exe = if archive_target.contains("windows") {
+        ".exe"
+    } else {
+        ""
+    };
+    for binary in ["eostudio", "eostudio-cli"] {
+        let name = format!("{binary}{exe}");
+        let source = release_dir.join(&name);
+        if !source.is_file() {
+            bail!("missing release binary {}", source.display());
+        }
+        fs::copy(&source, folder_dir.join(&name))
+            .with_context(|| format!("cannot copy {}", source.display()))?;
+    }
+    for file in ["LICENSE", "README.md"] {
+        let source = root.join(file);
+        fs::copy(&source, folder_dir.join(file))
+            .with_context(|| format!("cannot copy {}", source.display()))?;
+    }
+    if archive_target.contains("windows") {
+        let archive = dist_dir.join(format!("eostudio-{VERSION}-{archive_target}.zip"));
+        write_zip(&archive, &folder, &folder_dir)?;
+        println!("wrote {}", archive.display());
+    } else {
+        let archive = dist_dir.join(format!("eostudio-{VERSION}-{archive_target}.tar.gz"));
+        let status = Command::new("tar")
+            .arg("--sort=name")
+            .arg("--mtime=@0")
+            .arg("--owner=0")
+            .arg("--group=0")
+            .arg("--numeric-owner")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&stage)
+            .arg(&folder)
+            .status()
+            .context("cannot run tar")?;
+        if !status.success() {
+            bail!("tar failed with {status}");
+        }
+        println!("wrote {}", archive.display());
+    }
+    fs::remove_dir_all(&stage).ok();
+    Ok(())
+}
+
+fn write_zip(archive: &Path, folder: &str, folder_dir: &Path) -> Result<()> {
+    let file = fs::File::create(archive)
+        .with_context(|| format!("cannot create {}", archive.display()))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut entries: Vec<(String, PathBuf)> = fs::read_dir(folder_dir)
+        .with_context(|| format!("cannot list {}", folder_dir.display()))?
+        .map(|entry| {
+            let entry = entry.context("cannot read staged file")?;
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Ok((format!("{folder}/{name}"), path))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    for (name, path) in entries {
+        zip.start_file(name, options)
+            .context("cannot start zip entry")?;
+        let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        zip.write_all(&bytes)
+            .with_context(|| format!("cannot write zip entry for {}", path.display()))?;
+    }
+    zip.finish().context("cannot finish zip archive")?;
+    Ok(())
+}
+
 fn perf() -> Result<()> {
     perf_steps(&[])
 }
@@ -184,6 +362,7 @@ fn perf_steps(envs: &[(&str, &str)]) -> Result<()> {
         "perf",
         &[
             "test",
+            "--release",
             "--workspace",
             "--",
             "--ignored",
@@ -197,6 +376,7 @@ fn perf_steps(envs: &[(&str, &str)]) -> Result<()> {
         "perf gpu",
         &[
             "test",
+            "--release",
             "-p",
             "eostudio-render",
             "--features",
@@ -233,7 +413,7 @@ fn cargo_step_env(name: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<()
     Ok(())
 }
 
-fn wasm_target_installed(target: &str) -> Result<bool> {
+fn target_installed(target: &str) -> Result<bool> {
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let output = Command::new(rustc)
         .args(["--print", "sysroot"])

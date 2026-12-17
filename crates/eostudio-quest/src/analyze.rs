@@ -58,6 +58,18 @@ pub fn analyze(
     env: Option<&dyn QuestEnv>,
 ) -> Analysis {
     let parsed = parse(source, dialect);
+    analyze_parsed(parsed, catalog, env)
+}
+
+/// Analyses an already-parsed quest, avoiding a second parse when the caller
+/// also needs its AST or tokens.
+pub fn analyze_parsed(
+    parsed: ParsedQuest,
+    catalog: &Catalog,
+    env: Option<&dyn QuestEnv>,
+) -> Analysis {
+    let source = parsed.source.as_str();
+    let dialect = parsed.dialect;
     let lines = crate::span::LineIndex::new(source);
     let mut diagnostics = parsed.diagnostics.clone();
 

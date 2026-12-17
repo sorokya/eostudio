@@ -370,7 +370,9 @@ fn validate_quest(project: &Project, key: &Key, problems: &mut Vec<Problem>) {
     };
     let dialect = crate::quest::language_dialect(source.dialect);
     let env = project.quest_env();
-    let analysis = eostudio_quest::analyze_with_env(&source.text, dialect, &env);
+    let parsed = eostudio_quest::parse(&source.text, dialect);
+    let analysis =
+        eostudio_quest::analyze_parsed(parsed, eostudio_quest::QuestEnv::catalog(&env), Some(&env));
     let file = format!("quests/{key}.{}", source.dialect.extension());
     for diagnostic in &analysis.diagnostics {
         let severity = match diagnostic.severity {
@@ -387,7 +389,7 @@ fn validate_quest(project: &Project, key: &Key, problems: &mut Vec<Problem>) {
             message: diagnostic.message.clone(),
         });
     }
-    for site in crate::quest::quest_reference_sites(&source.text, dialect) {
+    for site in crate::quest::quest_reference_sites_parsed(&analysis.parsed) {
         let table = crate::quest::table_for_ref_kind(site.reference.kind);
         let exists = Key::new(site.reference.key.clone())
             .ok()
@@ -1012,6 +1014,9 @@ fn validate_int_bounds(
     min: i64,
     max: i64,
 ) {
+    if number >= min && number <= max {
+        return;
+    }
     let (capacity_min, capacity_max) = schema
         .int_storage_capacity(path.as_str())
         .unwrap_or((min, max));
@@ -1025,7 +1030,7 @@ fn validate_int_bounds(
                 "value {number} is outside the encoding capacity {capacity_min}..={capacity_max}"
             ),
         );
-    } else if number < min || number > max {
+    } else {
         let label = field
             .and_then(|field| field.hints.label.as_deref())
             .or_else(|| field.map(|field| field.name.as_str()))
