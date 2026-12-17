@@ -1,23 +1,29 @@
 //! Small custom dialogs: the Open Project prompt (path edit, Browse… and recent projects)
 //! and the bevel file dialog it opens.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bevel::{
-    BorderStyle, Button, Edit, FileDialog, FileDialogOptions, FileFilter, FileView, FormId, Handle,
-    Image, Label, LinkLabel, ListItem, ListView, ModalResult, ScrollBox, Ui,
+    BorderStyle, Button, ComboBox, ComboStyle, Edit, FileDialog, FileDialogOptions, FileFilter,
+    FileView, FolderDialog, FolderDialogOptions, FormId, Handle, Image, Label, LinkLabel, ListItem,
+    ListView, ModalResult, ScrollBox, Ui,
 };
+use eostudio::table_icons::table_icon;
+use eostudio::thumbs::{ThumbService, record_icon};
 use eostudio_core::edit::{validate_rename_key_text, validate_rename_map_key_text};
+use eostudio_core::gfx_lib::{self, LibraryLayout, SheetKind};
 use eostudio_core::index::{MapSite, RefIndex, Source};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
 use eostudio_core::record::Value;
 use eostudio_core::schema::{EO_CHAR_MAX, Role};
+use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
+use eostudio_egf::png::decode_png;
 
 use crate::editor::record::format_source_site;
-use crate::msg::{Msg, ProjectMsg, TreeMsg};
-use eostudio::table_icons::table_icon;
-use eostudio::thumbs::{ThumbService, record_icon};
+use crate::gfx_doc::GfxUsage;
+use crate::msg::{GfxMsg, Msg, ProjectMsg, TreeMsg};
 
 /// Handles to the widgets of the Open Project dialog that the app updates.
 pub struct OpenProjectDialog {
@@ -662,4 +668,952 @@ pub fn show_new_map_dialog(ui: &mut Ui<Msg>, owner: FormId) -> NewMapDialog {
     };
     let _ = update_new_map_dialog(ui, &dialog, &dialog.width, &dialog.height);
     dialog
+}
+
+// ---------------------------------------------------------------------------
+// M6 B: graphics editing dialogs
+// ---------------------------------------------------------------------------
+
+/// Largest user image file accepted for Add/Replace, before decoding.
+pub const MAX_GFX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// One named frame slot of a graphics entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GfxFrameSlot {
+    pub slot: usize,
+    pub resource: u32,
+    pub name: String,
+}
+
+/// The human-readable name of one frame slot in a graphics library entry.
+pub fn gfx_frame_slot_name(file: &str, slot: usize, resource: u32) -> String {
+    let _ = resource;
+    match gfx_lib::library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::Sheets(SheetKind::Npc)) => match slot {
+            0 => "Stand front".to_owned(),
+            1 => "Idle front".to_owned(),
+            2 => "Stand back".to_owned(),
+            3 => "Idle back".to_owned(),
+            4..=7 => format!("Walk front {}", slot - 3),
+            8..=11 => format!("Walk back {}", slot - 7),
+            12 => "Attack front 1".to_owned(),
+            13 => "Attack front 2".to_owned(),
+            14 => "Attack back 1".to_owned(),
+            15 => "Attack back 2".to_owned(),
+            16 => "Alt attack front".to_owned(),
+            17 => "Alt attack back".to_owned(),
+            _ => format!("Frame {}", slot + 1),
+        },
+        Some(LibraryLayout::Sheets(SheetKind::MapItem)) => match slot {
+            0 => "Ground".to_owned(),
+            1 => "Icon".to_owned(),
+            _ => format!("Frame {}", slot + 1),
+        },
+        Some(LibraryLayout::Sheets(SheetKind::Effect)) => match slot {
+            0 => "Base layer".to_owned(),
+            1 => "Blend layer".to_owned(),
+            2 => "Solid layer".to_owned(),
+            _ => format!("Frame {}", slot + 1),
+        },
+        Some(LibraryLayout::Sheets(SheetKind::Hair | SheetKind::Boots)) => {
+            format!("Colour {} frame {}", slot / 4 + 1, slot % 4 + 1)
+        }
+        Some(LibraryLayout::Sheets(_)) => format!("Frame {}", slot + 1),
+        _ => "Bitmap".to_owned(),
+    }
+}
+
+/// The nominal frame slots of `entry_id` in `file` (per `gfx_lib`).
+pub fn gfx_entry_slots(file: &str, entry_id: u32) -> Vec<GfxFrameSlot> {
+    let layout = gfx_lib::library_info(file).map(|info| info.layout);
+    let resources = match layout {
+        Some(LibraryLayout::CharacterBodies) => vec![entry_id],
+        _ => gfx_lib::entry_resources(file, entry_id),
+    };
+    resources
+        .into_iter()
+        .enumerate()
+        .map(|(slot, resource)| GfxFrameSlot {
+            slot,
+            resource,
+            name: gfx_frame_slot_name(file, slot, resource),
+        })
+        .collect()
+}
+
+/// The next free entry id in a graphics library.
+pub fn gfx_next_free_entry(project: &Project, file: &str) -> u32 {
+    let ids = project.gfx_ids(file);
+    match gfx_lib::library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::Sheets(_)) | Some(LibraryLayout::OffsetResources { .. }) => {
+            gfx_lib::group_entries(file, &ids)
+                .last()
+                .map_or(1, |entry| entry.id.saturating_add(1).max(1))
+        }
+        _ => ids.last().map_or(101, |id| id.saturating_add(1).max(101)),
+    }
+}
+
+/// Whether `entry_id` is already present in `file`'s project store.
+pub fn gfx_entry_id_taken(project: &Project, file: &str, entry_id: u32) -> bool {
+    let ids = project.gfx_ids(file);
+    match gfx_lib::library_info(file).map(|info| info.layout) {
+        Some(LibraryLayout::CharacterBodies) => ids.contains(&entry_id),
+        Some(LibraryLayout::Resources) => ids.contains(&entry_id),
+        _ => ids
+            .iter()
+            .any(|resource| gfx_lib::entry_id_for_resource(file, *resource) == Some(entry_id)),
+    }
+}
+
+/// A decoded and colour-key-normalised user image waiting to be applied.
+#[derive(Debug, Clone)]
+pub struct GfxPreparedImage {
+    pub image: Rgba8Image,
+    pub format: BitmapFormat,
+    pub size: (u32, u32),
+    pub alpha_pixels: usize,
+    pub key_colour_pixels: usize,
+    pub keyed: bool,
+}
+
+impl GfxPreparedImage {
+    /// Warnings for the confirmation dialog (size compared to the bitmap it
+    /// replaces, alpha conversion, and key colour used as paint).
+    pub fn warnings(&self, original_size: Option<(u32, u32)>) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some((original_width, original_height)) = original_size
+            && (original_width, original_height) != self.size
+        {
+            out.push(format!(
+                "Size differs from the original: {} x {} -> {} x {}.",
+                original_width, original_height, self.size.0, self.size.1
+            ));
+        }
+        if self.alpha_pixels > 0 {
+            if self.keyed {
+                out.push(format!(
+                    "Alpha/semi-transparent pixels: {} converted to the black colour key.",
+                    self.alpha_pixels
+                ));
+            } else {
+                out.push(format!(
+                    "Alpha/semi-transparent pixels: {} found; this library has no colour key, so the alpha channel is discarded.",
+                    self.alpha_pixels
+                ));
+            }
+        }
+        if self.keyed && self.key_colour_pixels > 0 {
+            out.push(format!(
+                "Key colour used as real colour: {} pure black pixel(s) will become transparent.",
+                self.key_colour_pixels
+            ));
+        }
+        out
+    }
+}
+
+/// Reads a user image file with an untrusted-input size cap.
+pub fn read_gfx_image_file(path: &Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    let length = file
+        .metadata()
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?
+        .len();
+    if length > MAX_GFX_FILE_BYTES {
+        return Err(format!(
+            "{} is too large ({} bytes; the limit is {} bytes).",
+            path.display(),
+            length,
+            MAX_GFX_FILE_BYTES
+        ));
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(MAX_GFX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    if bytes.len() as u64 > MAX_GFX_FILE_BYTES {
+        return Err(format!(
+            "{} is too large (the limit is {} bytes).",
+            path.display(),
+            MAX_GFX_FILE_BYTES
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Decodes PNG or BMP bytes into RGBA8, returning a readable error message.
+pub fn decode_gfx_image_bytes(bytes: &[u8]) -> Result<Rgba8Image, String> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        decode_png(bytes).map_err(|error| format!("Could not decode PNG: {error}"))
+    } else if bytes.starts_with(b"BM") {
+        if bytes.len() <= 14 {
+            return Err("Could not decode BMP: the file is truncated".to_owned());
+        }
+        decode_dib(&bytes[14..])
+            .map(|(image, _format)| image)
+            .map_err(|error| format!("Could not decode BMP: {error}"))
+    } else {
+        Err("The file is neither a PNG nor a BMP image".to_owned())
+    }
+}
+
+/// Applies the library's colour-key rules and records the import warnings.
+pub fn prepare_gfx_image(
+    mut image: Rgba8Image,
+    file: &str,
+    format: BitmapFormat,
+) -> GfxPreparedImage {
+    let keyed = gfx_lib::uses_black_color_key(file);
+    let mut alpha_pixels = 0usize;
+    let mut key_colour_pixels = 0usize;
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
+        let alpha = pixel[3];
+        if alpha != 255 {
+            alpha_pixels += 1;
+            if keyed {
+                // EO sprites use pure black as the transparency key; transparent
+                // and semi-transparent source pixels become that key (M6 B).
+                pixel.copy_from_slice(&[0, 0, 0, 255]);
+            } else {
+                // Interface art is drawn unkeyed; flatten the unused alpha byte.
+                pixel[3] = 255;
+            }
+        } else if keyed && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 {
+            key_colour_pixels += 1;
+        }
+    }
+    let size = (image.width, image.height);
+    GfxPreparedImage {
+        image,
+        format,
+        size,
+        alpha_pixels,
+        key_colour_pixels,
+        keyed,
+    }
+}
+
+/// The three PNG/BMP open filters used by the graphics file dialogs.
+pub fn gfx_image_open_filters() -> Vec<FileFilter> {
+    vec![
+        FileFilter::new("PNG or BMP images (*.png, *.bmp)", ["*.png", "*.bmp"]),
+        FileFilter::new("PNG images (*.png)", ["*.png"]),
+        FileFilter::new("BMP images (*.bmp)", ["*.bmp"]),
+        FileFilter::new("All files (*.*)", ["*.*"]),
+    ]
+}
+
+pub fn show_gfx_open_image_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    title: &str,
+    initial_dir: Option<&str>,
+    initial_name: Option<&str>,
+) -> FileDialog<Msg> {
+    let mut options = FileDialogOptions::new()
+        .title(title)
+        .view(FileView::Details)
+        .filters(gfx_image_open_filters());
+    if let Some(dir) = initial_dir {
+        options = options.initial_dir(dir);
+    }
+    if let Some(name) = initial_name {
+        options = options.initial_name(name);
+    }
+    FileDialog::open(
+        ui,
+        owner,
+        options,
+        Box::new(bevel::StdFileSystem::new()),
+        |action| Msg::Gfx(GfxMsg::GfxFileDialogAction(action)),
+        |result| Msg::Gfx(GfxMsg::GfxFileDialogResult(result)),
+    )
+}
+
+pub fn show_gfx_save_bitmap_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    title: &str,
+    initial_dir: Option<&str>,
+    initial_name: &str,
+) -> FileDialog<Msg> {
+    let mut options = FileDialogOptions::new()
+        .title(title)
+        .view(FileView::Details)
+        .initial_name(initial_name)
+        .filters([
+            FileFilter::new("PNG image (*.png)", ["*.png"]),
+            FileFilter::new("BMP image (*.bmp)", ["*.bmp"]),
+        ]);
+    if let Some(dir) = initial_dir {
+        options = options.initial_dir(dir);
+    }
+    FileDialog::save(
+        ui,
+        owner,
+        options,
+        Box::new(bevel::StdFileSystem::new()),
+        |action| Msg::Gfx(GfxMsg::GfxFileDialogAction(action)),
+        |result| Msg::Gfx(GfxMsg::GfxFileDialogResult(result)),
+    )
+}
+
+pub fn show_gfx_export_folder_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    title: &str,
+    initial_dir: Option<&str>,
+) -> FolderDialog<Msg> {
+    let mut options = FolderDialogOptions::new().title(title).view(FileView::List);
+    if let Some(dir) = initial_dir {
+        options = options.initial_dir(dir);
+    }
+    FolderDialog::browse(
+        ui,
+        owner,
+        options,
+        Box::new(bevel::StdFileSystem::new()),
+        |action| Msg::Gfx(GfxMsg::GfxFolderDialogAction(action)),
+        |result| Msg::Gfx(GfxMsg::GfxFolderDialogResult(result)),
+    )
+}
+
+/// What the open graphics file dialog is choosing a file for.
+#[derive(Debug, Clone)]
+pub enum GfxFilePurpose {
+    Replace {
+        file: String,
+        entry_id: u32,
+        resources: Vec<u32>,
+        selected: usize,
+    },
+    AddSlot {
+        slot: usize,
+    },
+    ExportBitmap {
+        file: String,
+        resource: u32,
+    },
+}
+
+pub struct GfxFilePick {
+    pub dialog: FileDialog<Msg>,
+    pub purpose: GfxFilePurpose,
+}
+
+pub struct GfxFolderPick {
+    pub dialog: FolderDialog<Msg>,
+    pub file: String,
+    pub entry_id: u32,
+    pub resources: Vec<u32>,
+}
+
+/// An error message dialog for malformed/unreadable graphics input.
+#[allow(dead_code)] // caption/message/label kept for tests
+pub struct GfxMessageDialog {
+    pub form: FormId,
+    pub caption: String,
+    pub message: String,
+    pub label: Handle<Label>,
+}
+
+pub fn show_gfx_error_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    caption: &str,
+    message: &str,
+) -> GfxMessageDialog {
+    let width = 460;
+    let lines = message.lines().count().max(1) as i32;
+    let text_height = (lines * 16 + 8).clamp(36, 180);
+    let height = 12 + text_height + 12 + 23 + 16;
+    let mut form = ui
+        .form()
+        .caption(caption)
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
+    let label = form.add(
+        Label::new(message)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 12, width - 24, text_height),
+    );
+    form.add(
+        Button::new("&OK")
+            .default(true)
+            .cancel(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 75, height - 12 - 23 - 8, 75, 23),
+    );
+    GfxMessageDialog {
+        form: form.id(),
+        caption: caption.to_owned(),
+        message: message.to_owned(),
+        label,
+    }
+}
+
+/// The open replace confirmation dialog.
+#[allow(dead_code)] // handles/ids kept for tests and focus
+pub struct GfxReplaceDialog {
+    pub form: FormId,
+    pub file: String,
+    pub entry_id: u32,
+    pub resources: Vec<u32>,
+    pub selected: usize,
+    pub path: PathBuf,
+    pub prepared: GfxPreparedImage,
+    pub original_sizes: Vec<Option<(u32, u32)>>,
+    pub frame_combo: Option<Handle<ComboBox<Msg>>>,
+    pub info: Handle<Label>,
+    pub warnings_label: Handle<Label>,
+    pub ok: Handle<Button<Msg>>,
+    pub warnings: Vec<String>,
+}
+
+fn gfx_usage_icon(project: &Project, usage: &GfxUsage, thumbs: Option<&ThumbService>) -> Image {
+    if usage.table == "maps" {
+        return table_icon("maps");
+    }
+    let table = usage.table.as_str();
+    let record = project
+        .tables
+        .get(table)
+        .and_then(|records| records.get(&usage.key));
+    let key = record.and_then(|record| record_icon(project, table, record));
+    match key {
+        Some(key) => thumbs
+            .and_then(|service| service.get(&key))
+            .unwrap_or_else(|| table_icon(table)),
+        None => table_icon(table),
+    }
+}
+
+/// Shows the Replace confirmation dialog with size/colour warnings and a
+/// frame choice for multi-resource entries.
+#[allow(clippy::too_many_arguments)]
+pub fn show_gfx_replace_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    resources: Vec<u32>,
+    selected: usize,
+    path: PathBuf,
+    prepared: GfxPreparedImage,
+    original_sizes: Vec<Option<(u32, u32)>>,
+) -> GfxReplaceDialog {
+    let width = 540;
+    let height = 286;
+    let display = project.gfx_display_name(file);
+    let selected = selected.min(resources.len().saturating_sub(1));
+    let mut form = ui
+        .form()
+        .caption(format!("Replace {display} #{entry_id}"))
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
+    form.add(
+        Label::new(format!("Replace bitmap in {display} (#{entry_id})"))
+            .show_accel_char(false)
+            .bounds(12, 12, width - 24, 16),
+    );
+    let mut next_y = 34;
+    let frame_combo = if resources.len() > 1 {
+        let items: Vec<String> = resources
+            .iter()
+            .map(|resource| {
+                let slots = gfx_entry_slots(file, entry_id);
+                let name = slots
+                    .iter()
+                    .find(|slot| slot.resource == *resource)
+                    .map(|slot| slot.name.clone())
+                    .unwrap_or_else(|| "Bitmap".to_owned());
+                format!("{name} (#{resource})")
+            })
+            .collect();
+        form.add(
+            Label::new("&Frame:")
+                .show_accel_char(false)
+                .bounds(12, next_y + 4, 60, 14),
+        );
+        let combo = form.add(
+            ComboBox::new()
+                .style(ComboStyle::DropDownList)
+                .items(items)
+                .selected(selected)
+                .bounds(76, next_y, width - 88, 21)
+                .on_change(|row| Msg::Gfx(GfxMsg::ReplaceFrame(row.unwrap_or(0)))),
+        );
+        next_y += 30;
+        Some(combo)
+    } else {
+        None
+    };
+    let info = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, next_y, width - 24, 30),
+    );
+    next_y += 34;
+    form.add(
+        Label::new("&Warnings:")
+            .show_accel_char(false)
+            .bounds(12, next_y, width - 24, 14),
+    );
+    next_y += 18;
+    let warnings_label = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, next_y, width - 24, height - next_y - 48),
+    );
+    let ok = form.add(
+        Button::new("&Replace")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
+    );
+    let mut dialog = GfxReplaceDialog {
+        form: form.id(),
+        file: file.to_owned(),
+        entry_id,
+        resources,
+        selected,
+        path,
+        prepared,
+        original_sizes,
+        frame_combo,
+        info,
+        warnings_label,
+        ok,
+        warnings: Vec::new(),
+    };
+    refresh_gfx_replace_dialog(ui, &mut dialog);
+    dialog
+}
+
+/// Recomputes the Replace dialog's size/colour warnings for its selected frame.
+pub fn refresh_gfx_replace_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxReplaceDialog) {
+    let original_size = dialog
+        .original_sizes
+        .get(dialog.selected)
+        .copied()
+        .flatten();
+    dialog.warnings = dialog.prepared.warnings(original_size);
+    let compression = if dialog.prepared.format.compression == 0 {
+        "BI_RGB"
+    } else {
+        "BI_BITFIELDS"
+    };
+    ui[dialog.info].set_caption(format!(
+        "New size: {} x {} · Depth: {}-bit {} (library common format)",
+        dialog.prepared.size.0,
+        dialog.prepared.size.1,
+        dialog.prepared.format.bit_depth,
+        compression
+    ));
+    let caption = if dialog.warnings.is_empty() {
+        "No problems found.".to_owned()
+    } else {
+        dialog.warnings.join("\n")
+    };
+    ui[dialog.warnings_label].set_caption(caption);
+    ui[dialog.ok].set_enabled(true);
+}
+
+/// The open Add Entry dialog: entry id and one file per frame slot.
+#[allow(dead_code)] // handles kept for tests and focus
+pub struct GfxAddDialog {
+    pub form: FormId,
+    pub file: String,
+    pub entry_id: u32,
+    pub id_text: String,
+    pub id_valid: bool,
+    pub id_edit: Handle<Edit<Msg>>,
+    pub id_warning: Handle<Label>,
+    pub slot_labels: Vec<Handle<Label>>,
+    pub slot_file_labels: Vec<Handle<Label>>,
+    pub slot_buttons: Vec<Handle<Button<Msg>>>,
+    pub warnings_label: Handle<Label>,
+    pub ok: Handle<Button<Msg>>,
+    pub slots: Vec<GfxFrameSlot>,
+    pub files: Vec<Option<PathBuf>>,
+    pub prepared: Vec<Option<GfxPreparedImage>>,
+}
+
+/// Shows the Add Entry dialog with the next free id and named frame slots.
+pub fn show_gfx_add_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    file: &str,
+) -> GfxAddDialog {
+    let width = 600;
+    let entry_id = gfx_next_free_entry(project, file);
+    let slots = gfx_entry_slots(file, entry_id);
+    let slot_count = slots.len().max(1);
+    let scroll_height = (slot_count as i32 * 28 + 8).clamp(60, 280);
+    let height = 56 + scroll_height + 76;
+    let display = project.gfx_display_name(file);
+    let mut form = ui
+        .form()
+        .caption(format!("Add Entry to {display}"))
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
+    form.add(
+        Label::new("&Entry id:")
+            .show_accel_char(false)
+            .bounds(12, 12, 64, 14),
+    );
+    let id_edit = form.add(
+        Edit::new(entry_id.to_string())
+            .max_length(8)
+            .bounds(78, 8, 80, 21)
+            .on_change(|text| Msg::Gfx(GfxMsg::AddIdChanged(text))),
+    );
+    let id_warning = form.add(Label::new("").show_accel_char(false).bounds(
+        172,
+        12,
+        width - 184,
+        14,
+    ));
+    form.add(
+        Label::new("Frame slots (choose a PNG or BMP file for each slot to add):")
+            .show_accel_char(false)
+            .bounds(12, 38, width - 24, 14),
+    );
+    let scroll = form.add(ScrollBox::new().bounds(12, 56, width - 24, scroll_height));
+    let mut slot_labels = Vec::with_capacity(slots.len());
+    let mut slot_file_labels = Vec::with_capacity(slots.len());
+    let mut slot_buttons = Vec::with_capacity(slots.len());
+    for slot in &slots {
+        let y = 4 + slot.slot as i32 * 28;
+        slot_labels.push(
+            form.add_to(
+                scroll,
+                Label::new(format!("{} (#{})", slot.name, slot.resource))
+                    .show_accel_char(false)
+                    .bounds(4, y, 220, 18),
+            ),
+        );
+        slot_file_labels.push(
+            form.add_to(
+                scroll,
+                Label::new("(none)")
+                    .show_accel_char(false)
+                    .bounds(228, y, 240, 18),
+            ),
+        );
+        let slot_index = slot.slot;
+        slot_buttons.push(
+            form.add_to(
+                scroll,
+                Button::new("Browse\u{2026}")
+                    .bounds(480, y - 2, 80, 21)
+                    .on_click(Msg::Gfx(GfxMsg::AddBrowseSlot(slot_index))),
+            ),
+        );
+    }
+    let warnings_label = form.add(
+        Label::new("")
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 56 + scroll_height + 6, width - 24, 44),
+    );
+    let ok = form.add(
+        Button::new("&Add")
+            .default(true)
+            .modal_result(ModalResult::Ok)
+            .bounds(width - 12 - 75 - 8 - 78, height - 12 - 23 - 8, 75, 23),
+    );
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, height - 12 - 23 - 8, 78, 23),
+    );
+    form.ui().focus(id_edit);
+    let mut dialog = GfxAddDialog {
+        form: form.id(),
+        file: file.to_owned(),
+        entry_id,
+        id_text: entry_id.to_string(),
+        id_valid: true,
+        id_edit,
+        id_warning,
+        slot_labels,
+        slot_file_labels,
+        slot_buttons,
+        warnings_label,
+        ok,
+        files: vec![None; slots.len()],
+        prepared: vec![None; slots.len()],
+        slots,
+    };
+    refresh_gfx_add_dialog(ui, &mut dialog, project);
+    dialog
+}
+
+/// Revalidates the Add Entry dialog's id and updates its slots, warnings and OK.
+pub fn refresh_gfx_add_dialog(ui: &mut Ui<Msg>, dialog: &mut GfxAddDialog, project: &Project) {
+    let trimmed = dialog.id_text.trim();
+    let parsed = trimmed.parse::<u32>();
+    let (valid, warning) = match parsed {
+        Err(_) => (false, "Enter a whole number entry id.".to_owned()),
+        Ok(0) => (false, "Entry id must be at least 1.".to_owned()),
+        Ok(id) => {
+            dialog.entry_id = id;
+            if gfx_entry_id_taken(project, &dialog.file, id) {
+                (false, format!("Entry #{id} is already in use."))
+            } else {
+                (
+                    true,
+                    format!(
+                        "Entry #{id} is available ({} slot(s)).",
+                        gfx_entry_slots(&dialog.file, id).len()
+                    ),
+                )
+            }
+        }
+    };
+    dialog.id_valid = valid;
+    ui[dialog.id_warning].set_caption(&warning);
+    if let Ok(id) = parsed
+        && id > 0
+    {
+        let slots = gfx_entry_slots(&dialog.file, id);
+        if slots.len() == dialog.slots.len() {
+            for (index, slot) in slots.iter().enumerate() {
+                ui[dialog.slot_labels[index]]
+                    .set_caption(format!("{} (#{})", slot.name, slot.resource));
+            }
+            dialog.slots = slots;
+        }
+    }
+    for (index, path) in dialog.files.iter().enumerate() {
+        let caption = path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "(none)".to_owned());
+        if let Some(label) = dialog.slot_file_labels.get(index) {
+            ui[*label].set_caption(caption);
+        }
+    }
+    let any_prepared = dialog.prepared.iter().any(Option::is_some);
+    ui[dialog.ok].set_enabled(valid && any_prepared);
+    let mut lines = Vec::new();
+    for (index, prepared) in dialog.prepared.iter().enumerate() {
+        let Some(prepared) = prepared else {
+            continue;
+        };
+        for warning in prepared.warnings(None) {
+            if dialog.slots.len() > 1 {
+                let name = dialog
+                    .slots
+                    .get(index)
+                    .map(|slot| slot.name.as_str())
+                    .unwrap_or("Slot");
+                lines.push(format!("{name}: {warning}"));
+            } else {
+                lines.push(warning);
+            }
+        }
+    }
+    let caption = if !lines.is_empty() {
+        lines.join("\n")
+    } else if valid && any_prepared {
+        "No problems found.".to_owned()
+    } else if !valid {
+        "Choose an available entry id.".to_owned()
+    } else {
+        "Choose a file for at least one slot.".to_owned()
+    };
+    ui[dialog.warnings_label].set_caption(caption);
+}
+
+/// Updates one Add Entry slot's chosen file label/warnings after a pick.
+pub fn update_gfx_add_slot(
+    ui: &mut Ui<Msg>,
+    dialog: &mut GfxAddDialog,
+    slot: usize,
+    path: PathBuf,
+    prepared: GfxPreparedImage,
+    project: &Project,
+) {
+    if slot >= dialog.slots.len() {
+        return;
+    }
+    if let Some(label) = dialog.slot_file_labels.get(slot) {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        ui[*label].set_caption(name);
+    }
+    dialog.files[slot] = Some(path);
+    dialog.prepared[slot] = Some(prepared);
+    refresh_gfx_add_dialog(ui, dialog, project);
+}
+
+/// The open D17-style Remove graphics dialog.
+#[allow(dead_code)] // usages/links kept for tests
+pub struct GfxRemoveDialog {
+    pub form: FormId,
+    pub file: String,
+    pub entry_id: u32,
+    pub resources: Vec<u32>,
+    pub usages: Vec<GfxUsage>,
+    pub links: Vec<Handle<LinkLabel<Msg>>>,
+}
+
+/// Shows the D17 Remove dialog: every referencing record/map as a link; nothing
+/// cascades.
+#[allow(clippy::too_many_arguments)]
+pub fn show_gfx_remove_dialog(
+    ui: &mut Ui<Msg>,
+    owner: FormId,
+    project: &Project,
+    file: &str,
+    entry_id: u32,
+    resources: Vec<u32>,
+    usages: Vec<GfxUsage>,
+    thumbs: Option<&ThumbService>,
+) -> GfxRemoveDialog {
+    let display = project.gfx_display_name(file);
+    let title = format!("{display} #{entry_id}");
+    let width = 620;
+    let scroll_height = if usages.is_empty() {
+        24
+    } else {
+        (usages.len() as i32 * 24 + 8).clamp(84, 280)
+    };
+    let buttons_y = 88 + scroll_height + 10;
+    let height = buttons_y + 23 + 32;
+    let mut form = ui
+        .form()
+        .caption(format!("Remove {title}"))
+        .size(width, height)
+        .border(BorderStyle::Dialog)
+        .modal(owner)
+        .centered()
+        .on_result(|result| Msg::Gfx(GfxMsg::DialogResult(result)));
+    form.add(
+        Label::new(format!("Remove {title}?"))
+            .show_accel_char(false)
+            .bounds(12, 12, width - 24, 16),
+    );
+    let bitmap_count = resources.len();
+    let bitmaps = if bitmap_count == 1 {
+        "1 bitmap".to_owned()
+    } else {
+        format!("{bitmap_count} bitmaps")
+    };
+    let detail = match usages.len() {
+        0 => format!("This removes {bitmaps}. Nothing references {title}."),
+        1 => format!(
+            "This removes {bitmaps}. {title} is referenced once. Nothing else is deleted; this reference becomes dangling and shows in Problems."
+        ),
+        count => format!(
+            "This removes {bitmaps}. {title} is referenced {count} times. Nothing else is deleted; these references become dangling and show in Problems."
+        ),
+    };
+    form.add(
+        Label::new(detail)
+            .show_accel_char(false)
+            .word_wrap(true)
+            .bounds(12, 32, width - 24, 36),
+    );
+    form.add(
+        Label::new(format!("References ({})", usages.len()))
+            .show_accel_char(false)
+            .bounds(12, 68, width - 24, 14),
+    );
+    let scroll = form.add(ScrollBox::new().bounds(12, 86, width - 24, scroll_height));
+    let mut links = Vec::with_capacity(usages.len());
+    if usages.is_empty() {
+        form.add_to(
+            scroll,
+            Label::new("No references.")
+                .show_accel_char(false)
+                .bounds(4, 4, width - 40, 14),
+        );
+    } else {
+        for (row, usage) in usages.iter().enumerate() {
+            let caption = usage.label();
+            let image = gfx_usage_icon(project, usage, thumbs);
+            links.push(
+                form.add_to(
+                    scroll,
+                    LinkLabel::new(caption.clone())
+                        .image(image)
+                        .hint(caption)
+                        .bounds(4, 4 + row as i32 * 24, width - 44, 18)
+                        .on_click(Msg::Gfx(GfxMsg::RemoveOpenReference {
+                            table: usage.table.clone(),
+                            key: usage.key.clone(),
+                            position: usage.position,
+                        })),
+                ),
+            );
+        }
+    }
+    form.add(Button::new("&Remove").modal_result(ModalResult::Ok).bounds(
+        width - 12 - 75 - 8 - 78,
+        buttons_y,
+        75,
+        23,
+    ));
+    form.add(
+        Button::new("Cancel")
+            .cancel(true)
+            .modal_result(ModalResult::Cancel)
+            .bounds(width - 12 - 78, buttons_y, 78, 23),
+    );
+    GfxRemoveDialog {
+        form: form.id(),
+        file: file.to_owned(),
+        entry_id,
+        resources,
+        usages,
+        links,
+    }
+}
+
+/// The active graphics editing dialog.
+pub enum GfxDialog {
+    Add(GfxAddDialog),
+    Replace(GfxReplaceDialog),
+    Remove(GfxRemoveDialog),
+    Error(GfxMessageDialog),
+}
+
+impl GfxDialog {
+    pub fn form(&self) -> FormId {
+        match self {
+            Self::Add(dialog) => dialog.form,
+            Self::Replace(dialog) => dialog.form,
+            Self::Remove(dialog) => dialog.form,
+            Self::Error(dialog) => dialog.form,
+        }
+    }
 }

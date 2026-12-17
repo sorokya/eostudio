@@ -460,6 +460,13 @@ impl Cache {
         Some(image)
     }
 
+    fn remove(&mut self, key: BitmapRef) {
+        if let Some(old) = self.entries.remove(&key) {
+            self.order.remove(&old.seq);
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+    }
+
     fn insert(&mut self, key: BitmapRef, image: Option<Arc<Rgba8>>) {
         if let Some(old) = self.entries.remove(&key) {
             self.order.remove(&old.seq);
@@ -497,6 +504,9 @@ struct Shared {
     result_ready: Condvar,
     fs: Arc<dyn Fs>,
     root: String,
+    /// In-memory PNG bytes for unsaved graphics edits (M6 B); `Some(None)`
+    /// means the bitmap is removed until saved or undone.
+    overrides: Mutex<HashMap<BitmapRef, Option<Vec<u8>>>>,
 }
 
 struct Inner {
@@ -527,21 +537,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-fn decode_bitmap(fs: &dyn Fs, root: &str, r: BitmapRef) -> Option<Arc<Rgba8>> {
-    let file = format!("gfx{:03}", r.gfx);
-    let relative = format!("{}/{file}/{}.png", eostudio_core::project::GFX_DIR, r.id);
-    let path = if root.is_empty() {
-        relative
-    } else {
-        format!("{root}/{relative}")
-    };
-    let bytes = fs.read(&path).ok()?;
-    let image = decode_png(&bytes).ok()?;
+fn decode_bytes(bytes: &[u8]) -> Option<Arc<Rgba8>> {
+    let image = decode_png(bytes).ok()?;
     Some(Arc::new(Rgba8 {
         width: image.width,
         height: image.height,
         pixels: image.pixels,
     }))
+}
+
+fn decode_bitmap(shared: &Shared, r: BitmapRef) -> Option<Arc<Rgba8>> {
+    let overridden = lock(&shared.overrides).get(&r).cloned();
+    let bytes = match overridden {
+        Some(Some(bytes)) => bytes,
+        Some(None) => return None,
+        None => {
+            let file = format!("gfx{:03}", r.gfx);
+            let relative = format!("{}/{file}/{}.png", eostudio_core::project::GFX_DIR, r.id);
+            let path = if shared.root.is_empty() {
+                relative
+            } else {
+                format!("{}/{relative}", shared.root)
+            };
+            shared.fs.read(&path).ok()?
+        }
+    };
+    decode_bytes(&bytes)
 }
 
 fn worker_loop(shared: Arc<Shared>) {
@@ -564,7 +585,7 @@ fn worker_loop(shared: Arc<Shared>) {
                     .unwrap_or_else(|error| error.into_inner());
             }
         };
-        let image = decode_bitmap(shared.fs.as_ref(), &shared.root, r);
+        let image = decode_bitmap(&shared, r);
         let mut state = lock(&shared.state);
         if state.shutdown {
             return;
@@ -621,6 +642,7 @@ impl AppBitmapSource {
             result_ready: Condvar::new(),
             fs,
             root,
+            overrides: Mutex::new(HashMap::new()),
         });
         let mut handles = Vec::new();
         for index in 0..workers.max(1) {
@@ -681,7 +703,9 @@ impl AppBitmapSource {
         }
         if self.worker_count() == 0 {
             // Thread spawn failed (or was disabled): decode in place rather than wait forever.
-            let image = decode_bitmap(shared.fs.as_ref(), &shared.root, r);
+            drop(state);
+            let image = decode_bitmap(shared, r);
+            let mut state = lock(&shared.state);
             state.cache.insert(r, image.clone());
             return image;
         }
@@ -701,6 +725,27 @@ impl AppBitmapSource {
                 return None;
             }
         }
+    }
+
+    /// Replaces the in-memory PNG bytes of one bitmap (a graphics edit that is
+    /// not saved yet), invalidating cached and pending decodes. `None` marks
+    /// the bitmap removed until saved or undone.
+    pub fn set_png_bytes(&self, gfx_file: &str, resource_id: u32, png: Option<Vec<u8>>) {
+        let Some(number) = eostudio_core::gfx_lib::library_number(gfx_file) else {
+            return;
+        };
+        let Ok(gfx) = u16::try_from(number) else {
+            return;
+        };
+        let r = BitmapRef::new(gfx, resource_id);
+        lock(&self.inner.shared.overrides).insert(r, png);
+        let shared = &self.inner.shared;
+        let mut state = lock(&shared.state);
+        state.cache.remove(r);
+        state.pending.remove(&r);
+        state.queue.retain(|queued| *queued != r);
+        state.generation = state.generation.wrapping_add(1);
+        shared.result_ready.notify_all();
     }
 
     /// Number of decoded (including failed) cache entries.

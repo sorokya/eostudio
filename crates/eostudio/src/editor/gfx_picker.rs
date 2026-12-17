@@ -8,29 +8,33 @@
 //! chosen value goes through the normal per-document edits and undo stack.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bevel::{
-    Anchors, BorderStyle, Button, Edit, FormId, Handle, Image, ImageList, Label, LinkLabel,
-    ListItem, ListView, ListViewStyle, ModalResult, ScrollBox, Tooltip, Ui,
+    Anchors, BorderStyle, Button, Edit, FileDialogResult, FolderDialogResult, FormId, Handle,
+    Image, ImageList, Label, LinkLabel, ListItem, ListView, ListViewStyle, ModalResult, ScrollBox,
+    Tooltip, Ui,
 };
 use eostudio::thumbs::{ThumbKey, ThumbService};
-use eostudio_core::edit::{self, FieldPath};
-use eostudio_core::gfx_lib::{self, GfxEntry, LibraryLayout};
+use eostudio_core::edit::{self, FieldPath, GfxSnapshot};
+use eostudio_core::gfx_lib::{self, GfxEntry};
 use eostudio_core::gfx_usage::MapUsageCache;
+use eostudio_core::keys::Key;
 use eostudio_core::project::{NativeFs, Project};
 use eostudio_core::record::Value;
 use eostudio_core::schema::Role;
+use eostudio_egf::bitmap::encode_dib;
+use eostudio_egf::png::encode_png;
 
 use crate::app::App;
 use crate::bitmap_source::AppBitmapSource;
+use crate::dialogs::{self, GfxDialog, GfxFilePick, GfxFilePurpose, GfxFolderPick};
 use crate::documents::DocKey;
 use crate::gfx_doc::{self, GfxUsage};
 use crate::gfx_preview;
-use crate::msg::{GfxMsg, Msg};
+use crate::msg::{GfxMsg, GfxResourceAction, Msg};
 use crate::shell::status;
-use eostudio_egf::bitmap::{BitmapFormat, Rgba8Image, decode_dib};
-use eostudio_egf::png::decode_png;
 
 pub const PICKER_WIDTH: i32 = 560;
 pub const PICKER_HEIGHT: i32 = 560;
@@ -675,12 +679,30 @@ impl App {
             GfxMsg::OpenMapTile { map, tile } => {
                 self.open_map_at(ui, &map, Some(tile));
             }
-            GfxMsg::PathChanged(text) => {
-                if let Some(dialog) = self.gfx_dialog.as_mut() {
-                    dialog.path = text;
+            GfxMsg::DocResourceAction { doc, action } => {
+                self.handle_gfx_resource_action(ui, &doc, action);
+            }
+            GfxMsg::DialogResult(result) => self.finish_gfx_dialog(ui, result),
+            GfxMsg::AddIdChanged(text) => self.gfx_add_id_changed(ui, text),
+            GfxMsg::AddBrowseSlot(slot) => self.gfx_add_browse_slot(ui, slot),
+            GfxMsg::ReplaceFrame(row) => self.gfx_replace_frame(ui, row),
+            GfxMsg::GfxFileDialogAction(action) => {
+                if let Some(pick) = self.gfx_file_dialog.as_mut() {
+                    pick.dialog.handle(action, ui);
                 }
             }
-            GfxMsg::PathResult(result) => self.finish_gfx_path_dialog(ui, result),
+            GfxMsg::GfxFileDialogResult(result) => self.gfx_file_dialog_result(ui, result),
+            GfxMsg::GfxFolderDialogAction(action) => {
+                if let Some(pick) = self.gfx_folder_dialog.as_mut() {
+                    pick.dialog.handle(action, ui);
+                }
+            }
+            GfxMsg::GfxFolderDialogResult(result) => self.gfx_folder_dialog_result(ui, result),
+            GfxMsg::RemoveOpenReference {
+                table,
+                key,
+                position,
+            } => self.gfx_remove_open_reference(ui, table, key, position),
             other => {
                 let Some(source) = self.bitmaps.as_ref() else {
                     return;
@@ -693,7 +715,7 @@ impl App {
                 // source clone (cheap, Arc) and using open's project.
                 let source = source.clone();
                 let thumbs = self.ref_ui.service();
-                let handled = gfx_doc::handle_message(
+                let _ = gfx_doc::handle_message(
                     ui,
                     &mut self.documents,
                     project,
@@ -701,13 +723,6 @@ impl App {
                     thumbs,
                     &other,
                 );
-                if !handled {
-                    // Resource actions need mutable project access; handle them
-                    // separately below.
-                    if let GfxMsg::DocResourceAction { doc, action } = other {
-                        self.handle_gfx_resource_action(ui, &doc, action);
-                    }
-                }
             }
         }
     }
@@ -800,214 +815,7 @@ impl App {
         }
     }
 
-    fn handle_gfx_resource_action(
-        &mut self,
-        ui: &mut Ui<Msg>,
-        doc: &DocKey,
-        action: crate::msg::GfxResourceAction,
-    ) {
-        if self.open.is_none() {
-            return;
-        }
-        let file = match doc {
-            DocKey::Gfx(file) => file.clone(),
-            _ => return,
-        };
-        let Some(entry_index) = self
-            .documents
-            .iter()
-            .find(|document| &document.key == doc)
-            .and_then(|document| document.gfx.as_ref())
-            .and_then(|gfx| gfx.selected)
-        else {
-            status::set_message(ui, self.status, "Select a graphics entry first");
-            return;
-        };
-        let entry = self
-            .documents
-            .iter()
-            .find(|document| &document.key == doc)
-            .and_then(|document| document.gfx.as_ref())
-            .and_then(|gfx| gfx.entries.get(entry_index))
-            .cloned();
-        let Some(entry) = entry else {
-            return;
-        };
-        let Some(resource) = entry.primary_resource(&file) else {
-            status::set_message(ui, self.status, "The selected entry has no bitmap");
-            return;
-        };
-        match action {
-            crate::msg::GfxResourceAction::Remove => {
-                let Some(removed) =
-                    self.edit_project(|project, _| project.gfx_remove_bitmap(&file, resource))
-                else {
-                    return;
-                };
-                if removed {
-                    self.tree_project_loaded(ui);
-                    self.refresh_gfx_doc(ui, doc);
-                    status::set_message(
-                        ui,
-                        self.status,
-                        format!("Removed {file} resource {resource}"),
-                    );
-                } else {
-                    status::set_message(ui, self.status, "Could not remove bitmap");
-                }
-            }
-            crate::msg::GfxResourceAction::Export => {
-                self.show_gfx_path_dialog(
-                    ui,
-                    "Export PNG",
-                    format!("{file}-{resource}.png"),
-                    doc.clone(),
-                    action,
-                );
-            }
-            crate::msg::GfxResourceAction::Replace => {
-                self.show_gfx_path_dialog(ui, "Replace Bitmap", String::new(), doc.clone(), action);
-            }
-            crate::msg::GfxResourceAction::Add => {
-                self.show_gfx_path_dialog(ui, "Add Bitmap", String::new(), doc.clone(), action);
-            }
-        }
-    }
-
-    fn finish_gfx_path_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
-        let Some(dialog) = self.gfx_dialog.take() else {
-            return;
-        };
-        ui.close(dialog.form);
-        if result != ModalResult::Ok {
-            return;
-        }
-        let path = dialog.path.trim().to_owned();
-        if path.is_empty() {
-            status::set_message(ui, self.status, "No file path entered");
-            return;
-        }
-        let DocKey::Gfx(file) = dialog.doc.clone() else {
-            return;
-        };
-        match dialog.action {
-            crate::msg::GfxResourceAction::Export => {
-                let Some(resource) = self.selected_gfx_resource(&dialog.doc) else {
-                    status::set_message(ui, self.status, "Select a graphics entry first");
-                    return;
-                };
-                let Some(open) = self.open.as_ref() else {
-                    return;
-                };
-                let root = open.path.to_string_lossy().into_owned();
-                match open
-                    .project
-                    .gfx_png_bytes(&NativeFs, &root, &file, resource)
-                {
-                    Ok(bytes) => match std::fs::write(&path, bytes) {
-                        Ok(()) => status::set_message(
-                            ui,
-                            self.status,
-                            format!("Exported {file} resource {resource} to {path}"),
-                        ),
-                        Err(error) => status::set_message(
-                            ui,
-                            self.status,
-                            format!("Could not write {path}: {error}"),
-                        ),
-                    },
-                    Err(error) => status::set_message(
-                        ui,
-                        self.status,
-                        format!("Could not read bitmap: {error}"),
-                    ),
-                }
-            }
-            crate::msg::GfxResourceAction::Replace => {
-                let Some(resource) = self.selected_gfx_resource(&dialog.doc) else {
-                    status::set_message(ui, self.status, "Select a graphics entry first");
-                    return;
-                };
-                let bytes = match std::fs::read(&path) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        status::set_message(
-                            ui,
-                            self.status,
-                            format!("Could not read {path}: {error}"),
-                        );
-                        return;
-                    }
-                };
-                match decode_gfx_image(&bytes) {
-                    Ok((image, format)) => {
-                        let Some(result) = self.edit_project(|project, _| {
-                            project.gfx_insert_image(&file, resource, &image, format)
-                        }) else {
-                            return;
-                        };
-                        if let Err(error) = result {
-                            status::set_message(
-                                ui,
-                                self.status,
-                                format!("Could not replace bitmap: {error}"),
-                            );
-                            return;
-                        }
-                        self.reload_after_graphics_edit(ui, &file);
-                        status::set_message(
-                            ui,
-                            self.status,
-                            format!("Replaced {file} resource {resource}"),
-                        );
-                    }
-                    Err(error) => status::set_message(ui, self.status, error),
-                }
-            }
-            crate::msg::GfxResourceAction::Add => {
-                let bytes = match std::fs::read(&path) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        status::set_message(
-                            ui,
-                            self.status,
-                            format!("Could not read {path}: {error}"),
-                        );
-                        return;
-                    }
-                };
-                match decode_gfx_image(&bytes) {
-                    Ok((image, format)) => {
-                        let Some((resource, result)) = self.edit_project(|project, _| {
-                            let resource = next_free_resource(project, &file);
-                            let result = project.gfx_insert_image(&file, resource, &image, format);
-                            (resource, result)
-                        }) else {
-                            return;
-                        };
-                        if let Err(error) = result {
-                            status::set_message(
-                                ui,
-                                self.status,
-                                format!("Could not add bitmap: {error}"),
-                            );
-                            return;
-                        }
-                        self.reload_after_graphics_edit(ui, &file);
-                        status::set_message(
-                            ui,
-                            self.status,
-                            format!("Added {file} resource {resource}"),
-                        );
-                    }
-                    Err(error) => status::set_message(ui, self.status, error),
-                }
-            }
-            crate::msg::GfxResourceAction::Remove => {}
-        }
-    }
-
-    fn selected_gfx_resource(&self, doc: &DocKey) -> Option<u32> {
+    fn selected_gfx_entry(&self, doc: &DocKey) -> Option<(String, GfxEntry)> {
         let DocKey::Gfx(file) = doc else {
             return None;
         };
@@ -1016,71 +824,590 @@ impl App {
             .iter()
             .find(|document| &document.key == doc)?;
         let gfx = document.gfx.as_ref()?;
-        let entry = gfx.entries.get(gfx.selected?)?;
-        entry.primary_resource(file)
+        let entry = gfx.entries.get(gfx.selected?)?.clone();
+        Some((file.clone(), entry))
     }
 
-    fn reload_after_graphics_edit(&mut self, ui: &mut Ui<Msg>, file: &str) {
-        self.tree_project_loaded(ui);
-        let doc = DocKey::Gfx(file.to_owned());
-        self.refresh_gfx_doc(ui, &doc);
-    }
-
-    fn show_gfx_path_dialog(
+    fn handle_gfx_resource_action(
         &mut self,
         ui: &mut Ui<Msg>,
-        caption: &str,
-        initial: String,
-        doc: DocKey,
-        action: crate::msg::GfxResourceAction,
+        doc: &DocKey,
+        action: GfxResourceAction,
     ) {
-        let mut form = ui
-            .form()
-            .caption(caption)
-            .size(460, 140)
-            .border(BorderStyle::Dialog)
-            .modal(self.form)
-            .centered()
-            .on_result(|result| Msg::Gfx(GfxMsg::PathResult(result)));
-        let form_id = form.id();
-        self.gfx_dialog = Some(GfxDialog {
-            form: form_id,
-            doc,
-            action,
-            path: initial.clone(),
+        let DocKey::Gfx(file) = doc else {
+            return;
+        };
+        let file = file.clone();
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if action == GfxResourceAction::Add {
+            let dialog = dialogs::show_gfx_add_dialog(ui, self.form, &project, &file);
+            self.gfx_dialog = Some(GfxDialog::Add(dialog));
+            return;
+        }
+        let Some((_, entry)) = self.selected_gfx_entry(doc) else {
+            status::set_message(ui, self.status, "Select a graphics entry first");
+            return;
+        };
+        let display = project.gfx_display_name(&file).to_owned();
+        let initial_dir = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned());
+        match action {
+            GfxResourceAction::Add => {}
+            GfxResourceAction::Replace => {
+                if entry.resources.is_empty() {
+                    status::set_message(ui, self.status, "The selected entry has no bitmap");
+                    return;
+                }
+                let resources = entry.resources.clone();
+                let selected = entry
+                    .primary_resource(&file)
+                    .and_then(|resource| resources.iter().position(|value| *value == resource))
+                    .unwrap_or(0);
+                let title = format!("Replace {display} #{}", entry.id);
+                let dialog = dialogs::show_gfx_open_image_dialog(
+                    ui,
+                    self.form,
+                    &title,
+                    initial_dir.as_deref(),
+                    None,
+                );
+                self.gfx_file_dialog = Some(GfxFilePick {
+                    dialog,
+                    purpose: GfxFilePurpose::Replace {
+                        file,
+                        entry_id: entry.id,
+                        resources,
+                        selected,
+                    },
+                });
+            }
+            GfxResourceAction::Remove => {
+                if entry.resources.is_empty() {
+                    status::set_message(ui, self.status, "The selected entry has no bitmap");
+                    return;
+                }
+                let resources = entry.resources.clone();
+                let usages = gfx_doc::usage_map(&project, &file, &mut self.gfx_usage_cache)
+                    .get(&entry.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let thumbs = self.ref_ui.service();
+                let dialog = dialogs::show_gfx_remove_dialog(
+                    ui, self.form, &project, &file, entry.id, resources, usages, thumbs,
+                );
+                self.gfx_dialog = Some(GfxDialog::Remove(dialog));
+            }
+            GfxResourceAction::Export => {
+                if entry.resources.is_empty() {
+                    status::set_message(ui, self.status, "The selected entry has no bitmap");
+                    return;
+                }
+                if entry.resources.len() == 1 {
+                    let resource = entry.resources[0];
+                    let title = format!("Export {display} #{}", entry.id);
+                    let initial_name = format!("{file}-{resource}.png");
+                    let dialog = dialogs::show_gfx_save_bitmap_dialog(
+                        ui,
+                        self.form,
+                        &title,
+                        initial_dir.as_deref(),
+                        &initial_name,
+                    );
+                    self.gfx_file_dialog = Some(GfxFilePick {
+                        dialog,
+                        purpose: GfxFilePurpose::ExportBitmap { file, resource },
+                    });
+                } else {
+                    let title = format!("Export {display} #{} to Folder", entry.id);
+                    let dialog = dialogs::show_gfx_export_folder_dialog(
+                        ui,
+                        self.form,
+                        &title,
+                        initial_dir.as_deref(),
+                    );
+                    self.gfx_folder_dialog = Some(GfxFolderPick {
+                        dialog,
+                        file,
+                        entry_id: entry.id,
+                        resources: entry.resources.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn show_gfx_error(&mut self, ui: &mut Ui<Msg>, caption: &str, message: &str) {
+        if let Some(old) = self.gfx_dialog.take() {
+            ui.close(old.form());
+        }
+        let dialog = dialogs::show_gfx_error_dialog(ui, self.form, caption, message);
+        self.gfx_dialog = Some(GfxDialog::Error(dialog));
+    }
+
+    fn gfx_add_id_changed(&mut self, ui: &mut Ui<Msg>, text: String) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
+            dialog.id_text = text;
+            dialogs::refresh_gfx_add_dialog(ui, dialog, &project);
+        }
+    }
+
+    fn gfx_add_browse_slot(&mut self, ui: &mut Ui<Msg>, slot: usize) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let initial_dir = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned());
+        let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_ref() else {
+            return;
+        };
+        let Some(frame) = dialog.slots.get(slot) else {
+            return;
+        };
+        let title = format!(
+            "Choose {} for {} #{}",
+            frame.name,
+            project.gfx_display_name(&dialog.file),
+            dialog.entry_id
+        );
+        let file_dialog = dialogs::show_gfx_open_image_dialog(
+            ui,
+            self.form,
+            &title,
+            initial_dir.as_deref(),
+            None,
+        );
+        self.gfx_file_dialog = Some(GfxFilePick {
+            dialog: file_dialog,
+            purpose: GfxFilePurpose::AddSlot { slot },
         });
-        form.add(
-            Label::new("&File path (PNG or BMP):")
-                .show_accel_char(false)
-                .bounds(12, 12, 180, 14),
+    }
+
+    fn gfx_replace_frame(&mut self, ui: &mut Ui<Msg>, row: usize) {
+        if let Some(GfxDialog::Replace(dialog)) = self.gfx_dialog.as_mut() {
+            let max = dialog.resources.len().saturating_sub(1);
+            dialog.selected = row.min(max);
+            dialogs::refresh_gfx_replace_dialog(ui, dialog);
+        }
+    }
+
+    fn gfx_file_dialog_result(&mut self, ui: &mut Ui<Msg>, result: FileDialogResult) {
+        let Some(pick) = self.gfx_file_dialog.take() else {
+            return;
+        };
+        ui.close(pick.dialog.form());
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        match pick.purpose {
+            GfxFilePurpose::AddSlot { slot } => {
+                let FileDialogResult::Open { path, .. } = result else {
+                    return;
+                };
+                let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_ref() else {
+                    return;
+                };
+                let file = dialog.file.clone();
+                let prepared = match prepare_user_image(Path::new(&path), &file, &project) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        self.show_gfx_error(ui, "Graphics Error", &error);
+                        return;
+                    }
+                };
+                if let Some(GfxDialog::Add(dialog)) = self.gfx_dialog.as_mut() {
+                    dialogs::update_gfx_add_slot(
+                        ui,
+                        dialog,
+                        slot,
+                        PathBuf::from(path),
+                        prepared,
+                        &project,
+                    );
+                }
+            }
+            GfxFilePurpose::Replace {
+                file,
+                entry_id,
+                resources,
+                selected,
+            } => {
+                let FileDialogResult::Open { path, .. } = result else {
+                    return;
+                };
+                let prepared = match prepare_user_image(Path::new(&path), &file, &project) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        self.show_gfx_error(ui, "Graphics Error", &error);
+                        return;
+                    }
+                };
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|open| open.path.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let original_sizes: Vec<Option<(u32, u32)>> = resources
+                    .iter()
+                    .map(|resource| {
+                        project
+                            .gfx_load_image(&NativeFs, &root, &file, *resource)
+                            .ok()
+                            .map(|image| (image.width, image.height))
+                    })
+                    .collect();
+                let dialog = dialogs::show_gfx_replace_dialog(
+                    ui,
+                    self.form,
+                    &project,
+                    &file,
+                    entry_id,
+                    resources,
+                    selected,
+                    PathBuf::from(path),
+                    prepared,
+                    original_sizes,
+                );
+                self.gfx_dialog = Some(GfxDialog::Replace(dialog));
+            }
+            GfxFilePurpose::ExportBitmap { file, resource } => {
+                let FileDialogResult::Save { path, filter } = result else {
+                    return;
+                };
+                self.export_bitmap_to(ui, &file, resource, &path, filter);
+            }
+        }
+    }
+
+    fn gfx_folder_dialog_result(&mut self, ui: &mut Ui<Msg>, result: FolderDialogResult) {
+        let Some(pick) = self.gfx_folder_dialog.take() else {
+            return;
+        };
+        ui.close(pick.dialog.form());
+        let FolderDialogResult::Folder { path } = result else {
+            return;
+        };
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let root = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let folder = Path::new(&path);
+        let mut count = 0usize;
+        for resource in &pick.resources {
+            let bytes = match project.gfx_png_bytes(&NativeFs, &root, &pick.file, *resource) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.show_gfx_error(
+                        ui,
+                        "Export failed",
+                        &format!("Could not read bitmap: {error}"),
+                    );
+                    return;
+                }
+            };
+            let target = folder.join(format!("{}-{resource}.png", pick.file));
+            if let Err(error) = std::fs::write(&target, bytes) {
+                self.show_gfx_error(
+                    ui,
+                    "Export failed",
+                    &format!("Could not write {}: {error}", target.display()),
+                );
+                return;
+            }
+            count += 1;
+        }
+        status::set_message(
+            ui,
+            self.status,
+            format!(
+                "Exported {count} bitmap(s) from {} #{} to {path}",
+                pick.file, pick.entry_id
+            ),
         );
-        let edit = form.add(
-            Edit::new(initial)
-                .bounds(12, 30, 436, 21)
-                .on_change(|text| Msg::Gfx(GfxMsg::PathChanged(text))),
-        );
-        form.ui().focus(edit);
-        form.add(
-            Button::new("&OK")
-                .default(true)
-                .modal_result(ModalResult::Ok)
-                .bounds(288, 92, 75, 23),
-        );
-        form.add(
-            Button::new("Cancel")
-                .cancel(true)
-                .modal_result(ModalResult::Cancel)
-                .bounds(372, 92, 75, 23),
-        );
+    }
+
+    fn export_bitmap_to(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        file: &str,
+        resource: u32,
+        path: &str,
+        filter: usize,
+    ) {
+        let Some(project) = self.open.as_ref().map(|open| open.project.clone()) else {
+            return;
+        };
+        let root = self
+            .open
+            .as_ref()
+            .map(|open| open.path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let result: Result<(), String> = (|| {
+            if filter == 1 {
+                let image = project
+                    .gfx_load_image(&NativeFs, &root, file, resource)
+                    .map_err(|error| format!("Could not read bitmap: {error}"))?;
+                let format = project
+                    .gfx_format(file, resource)
+                    .cloned()
+                    .unwrap_or_default();
+                let dib = encode_dib(&image, &format)
+                    .map_err(|error| format!("Could not encode BMP: {error}"))?;
+                let total = 14usize
+                    .checked_add(dib.len())
+                    .ok_or_else(|| "BMP file size overflows".to_owned())?;
+                let total_u32 =
+                    u32::try_from(total).map_err(|_| "BMP file is too large".to_owned())?;
+                let offset_u32 = u32::try_from(14 + dib.len())
+                    .map_err(|_| "BMP file is too large".to_owned())?;
+                let mut bmp = Vec::with_capacity(total);
+                bmp.extend_from_slice(b"BM");
+                bmp.extend_from_slice(&total_u32.to_le_bytes());
+                bmp.extend_from_slice(&0u16.to_le_bytes());
+                bmp.extend_from_slice(&0u16.to_le_bytes());
+                bmp.extend_from_slice(&offset_u32.to_le_bytes());
+                bmp.extend_from_slice(&dib);
+                std::fs::write(path, bmp)
+                    .map_err(|error| format!("Could not write {path}: {error}"))
+            } else {
+                let bytes = project
+                    .gfx_png_bytes(&NativeFs, &root, file, resource)
+                    .map_err(|error| format!("Could not read bitmap: {error}"))?;
+                std::fs::write(path, bytes)
+                    .map_err(|error| format!("Could not write {path}: {error}"))
+            }
+        })();
+        match result {
+            Ok(()) => status::set_message(
+                ui,
+                self.status,
+                format!("Exported {file} resource {resource} to {path}"),
+            ),
+            Err(error) => self.show_gfx_error(ui, "Export failed", &error),
+        }
+    }
+
+    fn finish_gfx_dialog(&mut self, ui: &mut Ui<Msg>, result: ModalResult) {
+        let Some(dialog) = self.gfx_dialog.take() else {
+            return;
+        };
+        ui.close(dialog.form());
+        if matches!(dialog, GfxDialog::Error(_)) || result != ModalResult::Ok {
+            return;
+        }
+        match dialog {
+            GfxDialog::Add(dialog) => self.apply_add_dialog(ui, dialog),
+            GfxDialog::Replace(dialog) => self.apply_replace_dialog(ui, dialog),
+            GfxDialog::Remove(dialog) => self.apply_remove_dialog(ui, dialog),
+            GfxDialog::Error(_) => {}
+        }
+    }
+
+    fn apply_add_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxAddDialog) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let root = open.path.to_string_lossy().into_owned();
+        let project = open.project.clone();
+        let file = dialog.file.clone();
+        let entry_id = dialog.entry_id;
+        let added = dialog
+            .prepared
+            .iter()
+            .filter(|value| value.is_some())
+            .count();
+        let mut commands = Vec::new();
+        for (index, prepared) in dialog.prepared.iter().enumerate() {
+            let Some(prepared) = prepared.as_ref() else {
+                continue;
+            };
+            let Some(slot) = dialog.slots.get(index) else {
+                continue;
+            };
+            let before = match bitmap_snapshot(&project, &root, &file, slot.resource) {
+                Ok(before) => before,
+                Err(error) => {
+                    self.show_gfx_error(ui, "Graphics Error", &error);
+                    return;
+                }
+            };
+            let after = match snapshot_from_prepared(prepared) {
+                Ok(after) => after,
+                Err(error) => {
+                    self.show_gfx_error(ui, "Graphics Error", &error);
+                    return;
+                }
+            };
+            commands.push(edit::Command::SetGfxBitmap {
+                file: file.clone(),
+                id: slot.resource,
+                before,
+                after: Some(after),
+            });
+        }
+        let Some(command) = single_or_composite(commands) else {
+            return;
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(_) => status::set_message(
+                ui,
+                self.status,
+                format!("Added {added} bitmap(s) to {file} #{entry_id}"),
+            ),
+            Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
+        }
+    }
+
+    fn apply_replace_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxReplaceDialog) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let root = open.path.to_string_lossy().into_owned();
+        let project = open.project.clone();
+        let file = dialog.file.clone();
+        let Some(&resource) = dialog.resources.get(dialog.selected) else {
+            return;
+        };
+        let before = match bitmap_snapshot(&project, &root, &file, resource) {
+            Ok(before) => before,
+            Err(error) => {
+                self.show_gfx_error(ui, "Graphics Error", &error);
+                return;
+            }
+        };
+        let after = match snapshot_from_prepared(&dialog.prepared) {
+            Ok(after) => after,
+            Err(error) => {
+                self.show_gfx_error(ui, "Graphics Error", &error);
+                return;
+            }
+        };
+        let command = edit::Command::SetGfxBitmap {
+            file: file.clone(),
+            id: resource,
+            before,
+            after: Some(after),
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(_) => status::set_message(
+                ui,
+                self.status,
+                format!("Replaced {file} resource {resource}"),
+            ),
+            Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
+        }
+    }
+
+    fn apply_remove_dialog(&mut self, ui: &mut Ui<Msg>, dialog: dialogs::GfxRemoveDialog) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let root = open.path.to_string_lossy().into_owned();
+        let project = open.project.clone();
+        let file = dialog.file.clone();
+        let entry_id = dialog.entry_id;
+        let removed = dialog.resources.len();
+        let mut commands = Vec::new();
+        for resource in dialog.resources {
+            let before = match bitmap_snapshot(&project, &root, &file, resource) {
+                Ok(Some(before)) => before,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.show_gfx_error(ui, "Graphics Error", &error);
+                    return;
+                }
+            };
+            commands.push(edit::Command::SetGfxBitmap {
+                file: file.clone(),
+                id: resource,
+                before: Some(before),
+                after: None,
+            });
+        }
+        let Some(command) = single_or_composite(commands) else {
+            return;
+        };
+        match self.execute_project_command(ui, command) {
+            Ok(_) => status::set_message(
+                ui,
+                self.status,
+                format!("Removed {file} #{entry_id} ({removed} bitmap(s))"),
+            ),
+            Err(error) => self.show_gfx_error(ui, "Graphics Error", &error),
+        }
+    }
+
+    fn gfx_remove_open_reference(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        table: String,
+        key: Key,
+        position: Option<(i32, i32)>,
+    ) {
+        if let Some(dialog) = self.gfx_dialog.take() {
+            ui.close(dialog.form());
+        }
+        if table == "maps" {
+            self.open_map_at(ui, &key, position);
+        } else {
+            self.open_record_ref(ui, &table, &key);
+        }
     }
 }
 
-/// Dialog state for add/replace/export.
-pub struct GfxDialog {
-    pub form: FormId,
-    pub doc: DocKey,
-    pub action: crate::msg::GfxResourceAction,
-    pub path: String,
+fn bitmap_snapshot(
+    project: &Project,
+    root: &str,
+    file: &str,
+    id: u32,
+) -> Result<Option<GfxSnapshot>, String> {
+    let Some(format) = project.gfx_format(file, id).cloned() else {
+        return Ok(None);
+    };
+    let png = project
+        .gfx_png_bytes(&NativeFs, root, file, id)
+        .map_err(|error| format!("Could not read bitmap: {error}"))?;
+    Ok(Some(GfxSnapshot { png, format }))
+}
+
+fn snapshot_from_prepared(prepared: &dialogs::GfxPreparedImage) -> Result<GfxSnapshot, String> {
+    let png =
+        encode_png(&prepared.image).map_err(|error| format!("Could not encode PNG: {error}"))?;
+    Ok(GfxSnapshot {
+        png,
+        format: prepared.format.clone(),
+    })
+}
+
+fn prepare_user_image(
+    path: &Path,
+    file: &str,
+    project: &Project,
+) -> Result<dialogs::GfxPreparedImage, String> {
+    let bytes = dialogs::read_gfx_image_file(path)?;
+    let image = dialogs::decode_gfx_image_bytes(&bytes)?;
+    let format = project.gfx_common_format(file);
+    Ok(dialogs::prepare_gfx_image(image, file, format))
+}
+
+fn single_or_composite(mut commands: Vec<edit::Command>) -> Option<edit::Command> {
+    match commands.len() {
+        0 => None,
+        1 => commands.pop(),
+        _ => Some(edit::Command::Composite(commands)),
+    }
 }
 
 /// Applies a finished record-icon thumbnail to matching picker used-by links.
@@ -1125,33 +1452,6 @@ fn paste_fit(dst: &mut [u8], dst_w: u32, dst_h: u32, src: &Image, box_x: u32, bo
                 d.copy_from_slice(s);
             }
         }
-    }
-}
-
-fn decode_gfx_image(bytes: &[u8]) -> Result<(Rgba8Image, BitmapFormat), String> {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        decode_png(bytes)
-            .map(|image| (image, BitmapFormat::default_new()))
-            .map_err(|error| format!("Could not decode PNG: {error}"))
-    } else if bytes.starts_with(b"BM") && bytes.len() > 54 {
-        decode_dib(&bytes[14..]).map_err(|error| format!("Could not decode BMP: {error}"))
-    } else {
-        Err("The file is neither a PNG nor a BMP image".to_owned())
-    }
-}
-
-fn next_free_resource(project: &Project, file: &str) -> u32 {
-    let ids = project.gfx_ids(file);
-    match gfx_lib::library_info(file).map(|info| info.layout) {
-        Some(LibraryLayout::Sheets(_)) | Some(LibraryLayout::OffsetResources { .. }) => {
-            let entries = gfx_lib::group_entries(file, &ids);
-            let next_id = entries.last().map_or(1, |entry| entry.id.saturating_add(1));
-            gfx_lib::entry_resources(file, next_id)
-                .into_iter()
-                .next()
-                .unwrap_or(101)
-        }
-        _ => ids.last().map_or(101, |id| id.saturating_add(1)).max(101),
     }
 }
 

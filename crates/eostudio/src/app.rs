@@ -23,10 +23,10 @@ use eostudio_core::validate::{self, Problem};
 
 use crate::art;
 use crate::bitmap_source::AppBitmapSource;
-use crate::dialogs;
+use crate::dialogs::{self, GfxDialog, GfxFilePick, GfxFolderPick};
 use crate::documents::{DocKey, Document, document_title, placeholder_text};
 use crate::editor::coord_picker::CoordPicker;
-use crate::editor::gfx_picker::{GfxDialog, GfxPicker};
+use crate::editor::gfx_picker::GfxPicker;
 use crate::editor::preview;
 use crate::editor::record::{self as record_editor, FieldBinding, GridColumnSpec};
 use crate::editor::ref_field::{self, RefUi};
@@ -136,6 +136,8 @@ pub struct App {
     pub(crate) new_map_dialog: Option<dialogs::NewMapDialog>,
     pub(crate) gfx_picker: Option<GfxPicker>,
     pub(crate) gfx_dialog: Option<GfxDialog>,
+    pub(crate) gfx_file_dialog: Option<GfxFilePick>,
+    pub(crate) gfx_folder_dialog: Option<GfxFolderPick>,
     /// Open modal map coordinate picker (D19).
     pub(crate) coord_picker: Option<CoordPicker>,
     pub(crate) rename_gfx_number: Option<u32>,
@@ -231,6 +233,8 @@ impl Application for App {
             new_map_dialog: None,
             gfx_picker: None,
             gfx_dialog: None,
+            gfx_file_dialog: None,
+            gfx_folder_dialog: None,
             coord_picker: None,
             rename_gfx_number: None,
             rename_gfx_text: String::new(),
@@ -1765,8 +1769,23 @@ impl App {
         let tree_had_focus = self.tree_or_filter_focused(ui);
         let mut active_key = self.active_document_key(ui);
         let mut notice: Option<String> = None;
+        let mut changed_gfx_files: Vec<String> = Vec::new();
         for effect in effects {
             match effect {
+                ProjectEffect::GfxChanged { file, changes } => {
+                    for (id, png) in changes {
+                        if let Some(source) = self.bitmaps.as_ref() {
+                            source.set_png_bytes(file, *id, png.clone());
+                        }
+                        if let Some(thumbs) = self.ref_ui.service() {
+                            thumbs.set_bitmap(file, *id, png.clone());
+                        }
+                        self.tree.set_gfx_bitmap(file, *id, png.clone());
+                    }
+                    if !changed_gfx_files.contains(file) {
+                        changed_gfx_files.push(file.clone());
+                    }
+                }
                 ProjectEffect::RecordRenamed { table, old, new } => {
                     for document in &mut self.documents {
                         document.undo.remap_record(table, old, new);
@@ -1955,6 +1974,9 @@ impl App {
             }
         }
 
+        for file in changed_gfx_files {
+            self.refresh_gfx_doc(ui, &DocKey::Gfx(file));
+        }
         self.rebuild_open_documents(ui);
         if let Some(key) = active_key.as_ref()
             && let Some(index) = self.documents.iter().position(|doc| &doc.key == key)
@@ -3602,6 +3624,10 @@ pub(crate) enum ProjectEffect {
         table: String,
         fields: Vec<SchemaFieldPath>,
     },
+    GfxChanged {
+        file: String,
+        changes: Vec<(u32, Option<Vec<u8>>)>,
+    },
 }
 
 pub(crate) fn schema_affected_tables(project: &Project, table: &str) -> Vec<String> {
@@ -3680,6 +3706,18 @@ fn command_effects(command: &Command, applying: bool) -> Vec<ProjectEffect> {
             table: command.table().to_owned(),
             fields: command.touched_fields(),
         }],
+        Command::SetGfxBitmap {
+            file,
+            id,
+            before,
+            after,
+        } => {
+            let snapshot = if applying { after } else { before };
+            vec![ProjectEffect::GfxChanged {
+                file: file.clone(),
+                changes: vec![(*id, snapshot.as_ref().map(|snapshot| snapshot.png.clone()))],
+            }]
+        }
         Command::Composite(commands) => {
             let mut effects = Vec::new();
             if applying {

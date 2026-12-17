@@ -231,7 +231,7 @@ pub fn build_gfx_document(
         Panel::new()
             .bevel_outer(Bevel::Lowered)
             .align(Align::Top)
-            .bounds(0, 0, 0, 32),
+            .bounds(0, 0, 0, 66),
     );
     let search = ui.add(
         toolbar,
@@ -263,7 +263,7 @@ pub fn build_gfx_document(
         ("Add\u{2026}", crate::msg::GfxResourceAction::Add),
         ("Replace\u{2026}", crate::msg::GfxResourceAction::Replace),
         ("Remove", crate::msg::GfxResourceAction::Remove),
-        ("Export PNG\u{2026}", crate::msg::GfxResourceAction::Export),
+        ("Export\u{2026}", crate::msg::GfxResourceAction::Export),
     ]
     .into_iter()
     .enumerate()

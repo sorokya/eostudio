@@ -474,7 +474,7 @@ impl LruCache {
         let keys: Vec<ThumbKey> = self
             .entries
             .keys()
-            .filter(|key| key.gfx_file == gfx_file && key.resource_id == resource_id)
+            .filter(|key| key_affected_by(gfx_file, resource_id, key))
             .cloned()
             .collect();
         for key in keys {
@@ -494,11 +494,33 @@ struct State {
     shutdown: bool,
 }
 
+type GfxOverrideMap = HashMap<(String, u32), Option<Vec<u8>>>;
+
 struct Shared {
     state: Mutex<State>,
     ready: Condvar,
     source: Arc<dyn ThumbSource>,
     deliver: Mutex<Box<dyn Fn(ThumbReady) + Send>>,
+    /// In-memory bitmap bytes for unsaved graphics edits (M6 B). `Some(None)`
+    /// marks a bitmap removed until the project is saved or the edit undone.
+    overrides: Mutex<GfxOverrideMap>,
+}
+
+/// Whether a thumbnail key can be affected by changing one graphics resource.
+/// NPC icon thumbnails are cached under the standing-frame key but may resolve
+/// to any frame of the same NPC sheet (the fallback chain), so invalidate the
+/// whole sheet entry for `gfx021`.
+fn key_affected_by(gfx_file: &str, changed_resource: u32, key: &ThumbKey) -> bool {
+    if key.gfx_file != gfx_file {
+        return false;
+    }
+    if key.resource_id == changed_resource {
+        return true;
+    }
+    gfx_file == gfx_ids::GFX_NPCS
+        && gfx_lib::entry_id_for_resource(gfx_file, changed_resource).is_some()
+        && gfx_lib::entry_id_for_resource(gfx_file, changed_resource)
+            == gfx_lib::entry_id_for_resource(gfx_file, key.resource_id)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -514,7 +536,21 @@ fn decode_key(shared: &Shared, key: &ThumbKey) -> Result<(Image, usize), ThumbEr
     });
     let key_black = gfx_lib::uses_black_color_key(&key.gfx_file);
     let decode_frame = |resource_id: u32| -> Result<Rgba8Image, ThumbError> {
-        let bytes = shared.source.png_bytes(&key.gfx_file, resource_id)?;
+        let override_bytes = {
+            let overrides = lock(&shared.overrides);
+            overrides.get(&(key.gfx_file.clone(), resource_id)).cloned()
+        };
+        let bytes = match override_bytes {
+            Some(Some(bytes)) => bytes,
+            Some(None) => {
+                return Err(ThumbError::Read {
+                    gfx_file: key.gfx_file.clone(),
+                    resource_id,
+                    message: "bitmap was removed".to_owned(),
+                });
+            }
+            None => shared.source.png_bytes(&key.gfx_file, resource_id)?,
+        };
         decode_keyed_native(&bytes, rect, key_black).map_err(|message| ThumbError::Decode {
             gfx_file: key.gfx_file.clone(),
             resource_id,
@@ -662,6 +698,7 @@ impl ThumbService {
             ready: Condvar::new(),
             source,
             deliver: Mutex::new(Box::new(delivery)),
+            overrides: Mutex::new(HashMap::new()),
         });
         let worker_count = config.worker_threads.max(1);
         let mut workers = Vec::with_capacity(worker_count);
@@ -728,10 +765,18 @@ impl ThumbService {
         state.cache.remove_matching(gfx_file, resource_id);
         state
             .pending
-            .retain(|key, _| !(key.gfx_file == gfx_file && key.resource_id == resource_id));
+            .retain(|key, _| !key_affected_by(gfx_file, resource_id, key));
         state
             .queue
-            .retain(|(key, _)| !(key.gfx_file == gfx_file && key.resource_id == resource_id));
+            .retain(|(key, _)| !key_affected_by(gfx_file, resource_id, key));
+    }
+
+    /// Updates the in-memory PNG bytes for one bitmap (a graphics edit that is
+    /// not on disk yet) and invalidates every thumbnail it affects. `None`
+    /// marks the bitmap removed; a later edit or undo replaces the entry.
+    pub fn set_bitmap(&self, gfx_file: &str, resource_id: u32, png: Option<Vec<u8>>) {
+        lock(&self.shared.overrides).insert((gfx_file.to_owned(), resource_id), png);
+        self.invalidate(gfx_file, resource_id);
     }
 
     /// Total pixels currently held in the cache.
@@ -1664,5 +1709,57 @@ mod tests {
         assert_eq!(resource, base);
         assert!(npc_representative_frame(0, Some, |_| true).is_none());
         assert!(npc_representative_frame(241, Some, |_| true).is_none());
+    }
+
+    #[test]
+    fn invalidating_a_fallback_npc_frame_refreshes_the_standing_icon() {
+        fn solid_png(color: [u8; 4]) -> Vec<u8> {
+            let image = Rgba8Image::new(4, 4, color.repeat(16)).expect("4x4 solid image");
+            encode_png(&image).expect("encode solid PNG")
+        }
+        // Graphic 171: standing frame 6901 is blank; the first visible walk
+        // frame 6905 supplies the icon through `npc_representative_frame`.
+        let base = 40 * 171 + 61;
+        let walk = base + 4;
+        let black = solid_png([0, 0, 0, 255]);
+        let red = solid_png([255, 0, 0, 255]);
+        let green = solid_png([0, 255, 0, 255]);
+        let source: Arc<dyn ThumbSource> = Arc::new(move |_file: &str, id: u32| {
+            if id == base {
+                Ok(black.clone())
+            } else {
+                Ok(red.clone())
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        let service = ThumbService::with_delivery(
+            source,
+            move |ready| {
+                let _ = tx.send(ready);
+            },
+            ThumbConfig::default(),
+        )
+        .expect("service");
+        let key = ThumbKey::new("gfx021", base, ThumbSize::Small16);
+        assert!(service.request(key.clone()).is_none());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30)).expect("ready"),
+            ThumbReady(key.clone())
+        );
+        let image = service.get(&key).expect("fallback thumbnail");
+        let centre = (8 * 16 + 8) * 4;
+        assert_eq!(&image.rgba()[centre..centre + 4], &[255, 0, 0, 255]);
+
+        // Invalidate by changing the fallback walk frame, not the key's
+        // standing resource id; the icon must re-resolve to the new pixels.
+        service.set_bitmap("gfx021", walk, Some(green));
+        assert!(service.request(key.clone()).is_none());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30))
+                .expect("ready after invalidate"),
+            ThumbReady(key.clone())
+        );
+        let image = service.get(&key).expect("refreshed thumbnail");
+        assert_eq!(&image.rgba()[centre..centre + 4], &[0, 255, 0, 255]);
     }
 }

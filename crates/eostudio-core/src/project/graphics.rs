@@ -297,6 +297,17 @@ impl Project {
             .map(|bitmap| &bitmap.format)
     }
 
+    /// The DIB format shared by most bitmaps in one gfx library, used as the
+    /// depth for bitmaps added or replaced from PNG/BMP (defaults to the
+    /// canonical new 24-bit format when the library is empty or unknown).
+    pub fn gfx_common_format(&self, file: &str) -> BitmapFormat {
+        self.graphics
+            .files
+            .get(file)
+            .map(|gfx| most_common_format(&gfx.bitmaps))
+            .unwrap_or_else(BitmapFormat::default_new)
+    }
+
     /// Reads the PNG bytes of one bitmap, from pending memory if it was just
     /// added/replaced, otherwise lazily through `fs`.
     pub fn gfx_png_bytes(
@@ -338,6 +349,7 @@ impl Project {
     /// Inserts or replaces a bitmap from pre-encoded PNG bytes and marks it
     /// dirty for saving. The format is stored without side bytes.
     pub fn gfx_insert_png(&mut self, file: &str, id: u32, png: Vec<u8>, format: BitmapFormat) {
+        self.touch();
         let gfx = self.graphics.files.entry(file.to_owned()).or_default();
         gfx.bitmaps.insert(
             id,
@@ -414,6 +426,7 @@ impl Project {
             self.dirty.gfx_pngs.insert(key.clone());
             self.dirty.deleted_gfx_pngs.remove(&key);
         }
+        self.touch();
         self.graphics
             .files
             .insert(file.to_owned(), GfxFile { bitmaps });
@@ -425,34 +438,44 @@ impl Project {
     /// Changes the DIB format of an existing bitmap without rewriting its PNG,
     /// marking only the gfx file's `_meta.toml` dirty.
     pub fn gfx_set_format(&mut self, file: &str, id: u32, format: BitmapFormat) -> bool {
-        let Some(bitmap) = self
-            .graphics
-            .files
-            .get_mut(file)
-            .and_then(|gfx| gfx.bitmaps.get_mut(&id))
-        else {
-            return false;
+        let changed = {
+            let Some(bitmap) = self
+                .graphics
+                .files
+                .get_mut(file)
+                .and_then(|gfx| gfx.bitmaps.get_mut(&id))
+            else {
+                return false;
+            };
+            if bitmap.format == format {
+                return true;
+            }
+            bitmap.format = format;
+            true
         };
-        if bitmap.format == format {
-            return true;
+        if changed {
+            self.touch();
+            self.dirty.gfx_meta.insert(file.to_owned());
         }
-        bitmap.format = format;
-        self.dirty.gfx_meta.insert(file.to_owned());
-        true
+        changed
     }
 
     /// Removes one bitmap and marks its PNG file for deletion.
     pub fn gfx_remove_bitmap(&mut self, file: &str, id: u32) -> bool {
-        let Some(gfx) = self.graphics.files.get_mut(file) else {
-            return false;
+        let removed = {
+            let Some(gfx) = self.graphics.files.get_mut(file) else {
+                return false;
+            };
+            if gfx.bitmaps.remove(&id).is_none() {
+                return false;
+            }
+            gfx.bitmaps.is_empty()
         };
-        if gfx.bitmaps.remove(&id).is_none() {
-            return false;
-        }
+        self.touch();
         let key = (file.to_owned(), id);
         self.dirty.gfx_pngs.remove(&key);
         self.dirty.deleted_gfx_pngs.insert(key);
-        if gfx.bitmaps.is_empty() {
+        if removed {
             self.graphics.files.shift_remove(file);
             self.dirty.gfx_meta.remove(file);
             self.dirty.deleted_gfx_meta.insert(file.to_owned());
@@ -467,6 +490,7 @@ impl Project {
         let Some(gfx) = self.graphics.files.shift_remove(file) else {
             return false;
         };
+        self.touch();
         for id in gfx.bitmaps.keys() {
             let key = (file.to_owned(), *id);
             self.dirty.gfx_pngs.remove(&key);
