@@ -866,13 +866,14 @@ fn m6_b_npc_fallback_icon_refreshes_after_edit() {
     h.send(Msg::Gfx(GfxMsg::DialogResult(ModalResult::Ok)));
     let _ = h.render();
 
-    // The cached thumbnail was invalidated via the fallback frame and re-resolves.
+    // The cached thumbnail was invalidated via the fallback frame and
+    // re-resolves to the new green frame. The graphics document keeps its
+    // selection in place, so its Used-by link may already have requested the
+    // refreshed icon; wait for it either way.
     let service = h.app().ref_ui.service().unwrap();
-    assert!(
-        service.get(&key).is_none(),
-        "editing the fallback attack frame invalidates the standing-key thumbnail"
-    );
-    service.request(key.clone());
+    if service.get(&key).is_none() {
+        service.request(key.clone());
+    }
     let deadline = Instant::now() + Duration::from_secs(30);
     while h.app().ref_ui.service().unwrap().get(&key).is_none() {
         assert!(

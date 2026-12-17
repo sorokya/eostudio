@@ -31,4 +31,5 @@ mod tooltips;
 mod tour;
 mod ux_maps;
 mod ux_records;
+mod ux_tree;
 mod watch;
