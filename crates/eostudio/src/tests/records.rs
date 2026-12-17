@@ -697,7 +697,7 @@ fn broken_reference_form_and_grid_use_error_text_and_snapshot() {
         h.ui()[field.broken].is_visible(),
         "the broken reference label is shown in the form"
     );
-    assert_eq!(h.ui()[field.broken].caption(), "dangling id 251");
+    assert_eq!(h.ui()[field.broken].caption(), "missing (id 251)");
     let grid = h
         .app()
         .documents
@@ -707,7 +707,7 @@ fn broken_reference_form_and_grid_use_error_text_and_snapshot() {
         .and_then(|editor| editor.grids.get(&FieldPath::new("trades")))
         .map(|binding| binding.grid)
         .expect("trades grid");
-    assert_eq!(h.ui()[grid].cell(0, 0), "missing: missing_trade_item");
+    assert_eq!(h.ui()[grid].cell(0, 0), "missing reference");
     assert_eq!(
         h.ui()[grid].cell_color(0, 0),
         Some(TextColor::Role(ColorRole::ErrorText)),

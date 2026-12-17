@@ -576,8 +576,8 @@ fn m11_b_export_dialog_loss_tab_links_json_and_eoserv_import() {
                     "drop loss record is not a raw numeric id: {label:?}"
                 );
                 assert!(
-                    label.contains('(') && label.ends_with(')'),
-                    "drop loss record shows the display name with key: {label:?}"
+                    !label.contains('(') && !label.contains('_'),
+                    "drop loss record shows a plain display name: {label:?}"
                 );
             }
         }

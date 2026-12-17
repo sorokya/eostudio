@@ -61,7 +61,7 @@ fn opens_imported_project_lists_problems_and_opens_document() {
         .iter()
         .map(|column| column.caption().to_owned())
         .collect();
-    assert_eq!(columns, ["Severity", "Code", "Location", "Message"]);
+    assert_eq!(columns, ["Severity", "Category", "Location", "Message"]);
     let grouped_total: usize = h.app().problem_state.view.iter().map(|row| row.count).sum();
     assert_eq!(
         grouped_total, expected_len,
@@ -569,7 +569,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
         .iter()
         .map(|column| column.caption().to_owned())
         .collect();
-    assert_eq!(columns, ["Severity", "Code", "Location", "Message"]);
+    assert_eq!(columns, ["Severity", "Category", "Location", "Message"]);
     let counts_with =
         |severity: Severity| expected.iter().filter(|p| p.severity == severity).count();
     assert_eq!(counts_with(Severity::Error), 42);

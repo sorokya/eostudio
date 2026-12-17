@@ -32,4 +32,5 @@ mod tour;
 mod ux_maps;
 mod ux_records;
 mod ux_tree;
+mod ux_words;
 mod watch;

@@ -265,7 +265,7 @@ fn git_panel_groups_changes_stages_and_commits() {
     let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
     assert!(names.contains(&"Iron Sword".to_owned()), "{names:?}");
     assert!(names.contains(&"Test Map".to_owned()), "{names:?}");
-    assert!(names.contains(&"faq.txt".to_owned()), "{names:?}");
+    assert!(names.contains(&"Faq".to_owned()), "{names:?}");
     assert!(
         rows.iter().all(|row| !row.name.contains('/')),
         "no raw paths in readable names: {names:?}"

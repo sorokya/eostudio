@@ -745,7 +745,7 @@ fn m8_d_quest_lifecycle_metadata_rename_delete_and_screenshots() {
             )
         };
         assert_eq!(h.ui()[label].caption(), "Original quest format (.oqf)");
-        assert_eq!(h.ui()[heading].caption(), "Alpha Title (m8_d_alpha)");
+        assert_eq!(h.ui()[heading].caption(), "Alpha Title");
         assert_eq!(h.ui()[title].text(), "Alpha Title");
         assert_eq!(h.ui()[notes].text(), "Original notes");
         assert_eq!(h.ui()[translate].caption(), "Translate to EO+\u{2026}");
@@ -1521,7 +1521,7 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         "Original quest format (.oqf)"
     );
     let title_label = quest_doc_state(&h, &doc).title_label;
-    assert_eq!(h.ui()[title_label].caption(), "Final Tour (m11_display)");
+    assert_eq!(h.ui()[title_label].caption(), "Final Tour");
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0).map(str::to_owned),
@@ -1566,7 +1566,7 @@ fn m11_final_quest_documents_show_display_name_in_tab_header_status_and_tooltip(
         "Original quest format (.oqf)"
     );
     let title_label = quest_doc_state(&h, &doc_meta).title_label;
-    assert_eq!(h.ui()[title_label].caption(), "Meta Title (m11_meta)");
+    assert_eq!(h.ui()[title_label].caption(), "Meta Title");
     let status = h.app().status;
     assert_eq!(
         h.ui()[status].text(0).map(str::to_owned),
@@ -1719,7 +1719,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         "Final Tour",
         "the Title box shows the source questname when no override is set"
     );
-    assert_eq!(h.ui()[title_label].caption(), "Final Tour (ux_final_tour)");
+    assert_eq!(h.ui()[title_label].caption(), "Final Tour");
     assert_eq!(
         h.ui()[dialect_label].caption(),
         "Original quest format (.oqf)"
@@ -1743,7 +1743,7 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
         text: "Harbor Tour".to_owned(),
     }));
     let _ = h.render();
-    assert_eq!(h.ui()[title_label].caption(), "Harbor Tour (ux_final_tour)");
+    assert_eq!(h.ui()[title_label].caption(), "Harbor Tour");
     assert_eq!(
         h.app()
             .open
