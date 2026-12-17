@@ -929,3 +929,430 @@ fn m10_b_screenshots_git_panel_record_and_map_diff() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m10-b-map-diff.png");
 }
+
+fn polish1_insert_record(
+    project: &mut Project,
+    table: &str,
+    key: &str,
+    fields: &[(&str, Value)],
+) -> Key {
+    let schema = project.schema(table).expect("table schema").clone();
+    let key = Key::new(key).expect("valid key");
+    let mut record = blank_record(&schema);
+    for (name, value) in fields {
+        record.insert((*name).to_owned(), value.clone());
+    }
+    project.insert_record(table, key.clone(), record);
+    key
+}
+
+#[test]
+fn polish1_record_diff_uses_editor_display_and_map_diff_has_one_summary() {
+    let temp = TempDir::new("polish1-diff-display");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    let mut project = base_project("Polish Diff Display");
+    add_item(&mut project, "wooden_sword", "Wooden Sword", 100);
+    project
+        .tables
+        .get_mut("items")
+        .and_then(|items| items.get_mut(&Key::new("wooden_sword").expect("key")))
+        .expect("wooden sword")
+        .insert("type".into(), Value::Enum("Weapon".to_owned()));
+    add_item(&mut project, "iron_sword", "Iron Sword", 101);
+    polish1_insert_record(
+        &mut project,
+        "items",
+        "steel_sword",
+        &[
+            ("name", Value::Str("Steel Sword".to_owned())),
+            ("graphic_id", Value::Int(102)),
+            ("type", Value::Enum("Weapon".to_owned())),
+        ],
+    );
+    polish1_insert_record(
+        &mut project,
+        "shops",
+        "first_shop",
+        &[("name", Value::Str("First Shop".to_owned()))],
+    );
+    polish1_insert_record(
+        &mut project,
+        "shops",
+        "second_shop",
+        &[("name", Value::Str("Second Shop".to_owned()))],
+    );
+    polish1_insert_record(
+        &mut project,
+        "npcs",
+        "keeper",
+        &[
+            ("name", Value::Str("Keeper".to_owned())),
+            ("graphic_id", Value::Int(1)),
+            ("type", Value::Enum("Shop".to_owned())),
+            (
+                "behavior_id",
+                Value::Ref(RefValue::Key(Key::new("first_shop").expect("shop key"))),
+            ),
+            ("boss", Value::Int(0)),
+            ("child", Value::Int(0)),
+        ],
+    );
+    add_test_map(&mut project, "test_map", "Test Map");
+    save_project(&mut project, &repo);
+    git_commit_all(&repo, "base project");
+
+    // Working-tree edits cover graphic, enum, choice, checkbox and references.
+    let wooden = Key::new("wooden_sword").expect("item key");
+    let mut record = project.tables["items"][&wooden].clone();
+    record.insert("graphic_id".into(), Value::Int(101));
+    record.insert("type".into(), Value::Enum("Armor".to_owned()));
+    project.insert_record("items", wooden, record);
+    let keeper = Key::new("keeper").expect("npc key");
+    let mut record = project.tables["npcs"][&keeper].clone();
+    record.insert(
+        "behavior_id".into(),
+        Value::Ref(RefValue::Key(Key::new("second_shop").expect("shop key"))),
+    );
+    record.insert("boss".into(), Value::Int(1));
+    record.insert("child".into(), Value::Int(1));
+    project.insert_record("npcs", keeper, record);
+    let map_key = Key::new("test_map").expect("map key");
+    let map = project.map_document_mut(&map_key).expect("map exists");
+    map.graphic_layers
+        .get_mut("ground")
+        .expect("ground layer")
+        .rows[0]
+        .tiles[0]
+        .graphic = 202;
+    let spawn = &mut map.entity_layers.get_mut("spawns").expect("spawns")[0];
+    spawn.insert("spawn_type".into(), Value::Int(2));
+    save_project(&mut project, &repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let open_diff = |h: &mut Harness<App>, path: &str| {
+        let key = DocKey::GitDiff {
+            path: path.to_owned(),
+            from: Some("HEAD".to_owned()),
+            to: None,
+        };
+        h.send(Msg::Document(DocumentMsg::Open(key.clone())));
+        let _ = h.render();
+        key
+    };
+
+    let item_key = open_diff(&mut h, "items/wooden_sword.toml");
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_key)
+            .expect("item diff doc");
+        let Some(GitDoc::Record(record)) = document.git.as_ref() else {
+            panic!("expected record diff");
+        };
+        let row = |field: &str| {
+            record
+                .display_rows
+                .iter()
+                .find(|row| row.field == field)
+                .unwrap_or_else(|| panic!("missing diff row {field}"))
+        };
+        let graphic = row("graphic_id");
+        assert_eq!(graphic.label, "Graphic");
+        assert_eq!(
+            graphic.before.as_ref().map(|cell| cell.text.as_str()),
+            Some("Graphic 100")
+        );
+        assert_eq!(
+            graphic.after.as_ref().map(|cell| cell.text.as_str()),
+            Some("Graphic 101")
+        );
+        let kind = row("type");
+        assert_eq!(
+            kind.before.as_ref().map(|cell| cell.text.as_str()),
+            Some("Weapon")
+        );
+        assert_eq!(
+            kind.after.as_ref().map(|cell| cell.text.as_str()),
+            Some("Armor")
+        );
+    }
+
+    let npc_key = open_diff(&mut h, "npcs/keeper.toml");
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == npc_key)
+            .expect("npc diff doc");
+        let Some(GitDoc::Record(record)) = document.git.as_ref() else {
+            panic!("expected record diff");
+        };
+        let row = |field: &str| {
+            record
+                .display_rows
+                .iter()
+                .find(|row| row.field == field)
+                .unwrap_or_else(|| panic!("missing diff row {field}"))
+        };
+        let reference = row("behavior_id");
+        assert_eq!(
+            reference.before.as_ref().map(|cell| cell.text.as_str()),
+            Some("First Shop (first_shop)")
+        );
+        assert_eq!(
+            reference.after.as_ref().map(|cell| cell.text.as_str()),
+            Some("Second Shop (second_shop)")
+        );
+        let boss = row("boss");
+        assert_eq!(
+            boss.before.as_ref().map(|cell| cell.text.as_str()),
+            Some("None")
+        );
+        assert_eq!(
+            boss.after.as_ref().map(|cell| cell.text.as_str()),
+            Some("Boss")
+        );
+        let child = row("child");
+        assert_eq!(
+            child.before.as_ref().map(|cell| cell.text.as_str()),
+            Some("false")
+        );
+        assert_eq!(
+            child.after.as_ref().map(|cell| cell.text.as_str()),
+            Some("true")
+        );
+    }
+
+    let map_diff_key = open_diff(&mut h, "maps/test_map.toml");
+    let (before_button, after_button, summary_label, tiles, entities) = {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == map_diff_key)
+            .expect("map diff doc");
+        let Some(GitDoc::Map(map)) = document.git.as_ref() else {
+            panic!("expected map diff");
+        };
+        (
+            map.before_button,
+            map.after_button,
+            map.summary_label,
+            map.diff.tiles.len(),
+            map.diff.entities.len(),
+        )
+    };
+    assert_eq!(h.ui()[before_button].caption(), "Before");
+    assert_eq!(h.ui()[after_button].caption(), "After");
+    let summary = h.ui()[summary_label].caption().to_owned();
+    assert_ne!(summary.trim(), "After", "side is toggles only");
+    assert!(
+        summary.contains("tile") && summary.contains("changed"),
+        "{summary}"
+    );
+    assert!(tiles > 0);
+    assert!(entities > 0);
+}
+
+#[test]
+fn polish1_screenshots_record_diff_and_map_diff() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!(
+            "skipping polish1_screenshots_record_diff_and_map_diff: server test data is missing"
+        );
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!(
+            "skipping polish1_screenshots_record_diff_and_map_diff: client test data is missing"
+        );
+        return;
+    };
+    let temp = TempDir::new("polish1-shots");
+    let config = temp.path.join("config");
+    let repo = temp.path.join("repo");
+    init_repo(&repo);
+    import_tree_test_project(&server, &client_dir, &repo);
+    git_commit_all(&repo, "base project");
+
+    let repo_text = repo.to_string_lossy().into_owned();
+    let mut project = Project::load(&NativeFs, &repo_text).expect("load imported project");
+
+    // Change an item to another existing item graphic so both sides have thumbnails.
+    let item_keys: Vec<Key> = project
+        .tables
+        .get("items")
+        .map(|items| items.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut graphic_item: Option<(Key, i64, i64)> = None;
+    let mut seen_graphics: Vec<i64> = Vec::new();
+    for key in &item_keys {
+        let graphic = match project.tables["items"][key].get("graphic_id") {
+            Some(Value::Int(value)) => *value,
+            _ => continue,
+        };
+        if graphic <= 0 {
+            continue;
+        }
+        if let Some(&other) = seen_graphics.iter().find(|other| **other != graphic) {
+            graphic_item = Some((key.clone(), graphic, other));
+            break;
+        }
+        seen_graphics.push(graphic);
+    }
+    let (item_key, old_graphic, new_graphic) =
+        graphic_item.expect("at least two items with different graphics");
+    let mut record = project.tables["items"][&item_key].clone();
+    record.insert("graphic_id".into(), Value::Int(new_graphic));
+    if let Some(Value::Str(name)) = record.get("name").cloned() {
+        record.insert("name".into(), Value::Str(format!("{name} (polish)")));
+    }
+    if let Some(Value::Enum(kind)) = record.get("type").cloned() {
+        let other = if kind == "Weapon" { "Armor" } else { "Weapon" };
+        record.insert("type".into(), Value::Enum(other.to_owned()));
+    }
+    project.insert_record("items", item_key.clone(), record);
+
+    // Change a ground tile and a spawn near the map centre for the map diff.
+    if let Some(map_key) = project.map_documents.keys().next().cloned() {
+        let schema = project.map_schema().cloned().expect("map schema");
+        let map = project.map_document_mut(&map_key).expect("map document");
+        let center = (
+            map_model::map_width(map, &schema) / 2,
+            map_model::map_height(map, &schema) / 2,
+        );
+        let mut best_tile: Option<(i32, (i32, i32), i32)> = None;
+        if let Some(ground) = map.graphic_layers.get_mut("ground") {
+            for row in &mut ground.rows {
+                for tile in &mut row.tiles {
+                    if tile.graphic == 0 {
+                        continue;
+                    }
+                    let distance = (tile.x - center.0).abs() + (row.y - center.1).abs();
+                    if best_tile.is_none_or(|(best, _, _)| distance < best) {
+                        best_tile = Some((distance, (tile.x, row.y), tile.graphic));
+                    }
+                }
+            }
+        }
+        if let Some((_, (tx, ty), graphic)) = best_tile
+            && let Some(ground) = map.graphic_layers.get_mut("ground")
+            && let Some(tile) = ground
+                .rows
+                .iter_mut()
+                .find(|row| row.y == ty)
+                .and_then(|row| row.tiles.iter_mut().find(|tile| tile.x == tx))
+        {
+            tile.graphic = if graphic == 101 { 102 } else { 101 };
+        }
+        let spawn_fields = schema
+            .map
+            .as_ref()
+            .and_then(|map_schema| {
+                map_schema
+                    .entity_layers
+                    .iter()
+                    .find(|layer| layer.key == "spawns")
+            })
+            .map(|layer| layer.fields.clone());
+        if let Some(fields) = spawn_fields
+            && let Some(spawns) = map.entity_layers.get_mut("spawns")
+        {
+            let mut best_spawn: Option<(i32, usize)> = None;
+            for (index, spawn) in spawns.iter().enumerate() {
+                let Some((x, y)) = map_model::entity_coord(&fields, spawn) else {
+                    continue;
+                };
+                let distance = (x - center.0).abs() + (y - center.1).abs();
+                if best_spawn.is_none_or(|(best, _)| distance < best) {
+                    best_spawn = Some((distance, index));
+                }
+            }
+            if let Some((_, index)) = best_spawn
+                && let Some(spawn) = spawns.get_mut(index)
+            {
+                let amount = match spawn.get("amount") {
+                    Some(Value::Int(amount)) => *amount + 1,
+                    _ => 2,
+                };
+                spawn.insert("amount".into(), Value::Int(amount));
+            }
+        }
+    }
+    save_project(&mut project, &repo);
+
+    let (_hooks, mut h) = start_app(&repo, &config);
+    let item_path = format!("items/{}.toml", item_key.as_str());
+    let item_diff = DocKey::GitDiff {
+        path: item_path,
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(item_diff.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    {
+        let document = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == item_diff)
+            .expect("item diff doc");
+        let Some(GitDoc::Record(record)) = document.git.as_ref() else {
+            panic!("expected record diff");
+        };
+        let graphic = record
+            .display_rows
+            .iter()
+            .find(|row| row.field == "graphic_id")
+            .expect("graphic row");
+        assert_eq!(
+            graphic.before.as_ref().map(|cell| cell.text.clone()),
+            Some(old_graphic.to_string())
+        );
+        assert_eq!(
+            graphic.after.as_ref().map(|cell| cell.text.clone()),
+            Some(new_graphic.to_string())
+        );
+        assert!(
+            graphic
+                .before
+                .as_ref()
+                .and_then(|cell| cell.image.as_ref())
+                .is_some(),
+            "old graphic has a thumbnail"
+        );
+        assert!(
+            graphic
+                .after
+                .as_ref()
+                .and_then(|cell| cell.image.as_ref())
+                .is_some(),
+            "new graphic has a thumbnail"
+        );
+    }
+    save_app_screenshot(&mut h, "polish1-record-diff.png");
+
+    let map_diff = DocKey::GitDiff {
+        path: format!(
+            "maps/{}.toml",
+            project
+                .map_documents
+                .keys()
+                .next()
+                .expect("map key")
+                .as_str()
+        ),
+        from: Some("HEAD".to_owned()),
+        to: None,
+    };
+    h.send(Msg::Document(DocumentMsg::Open(map_diff.clone())));
+    let _ = h.render();
+    let _ = h.render();
+    save_app_screenshot(&mut h, "polish1-map-diff.png");
+}

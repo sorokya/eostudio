@@ -7728,7 +7728,7 @@ fn ref_list_count_at(record: &Record, field: &str) -> usize {
         .count()
 }
 
-fn format_grid_value(
+pub(crate) fn format_grid_value(
     project: &Project,
     ty: &FieldType,
     reference: bool,
@@ -7779,7 +7779,11 @@ fn format_grid_value(
     }
 }
 
-fn format_ref_value(project: &Project, table: Option<&str>, value: &Value) -> (String, bool, bool) {
+pub(crate) fn format_ref_value(
+    project: &Project,
+    table: Option<&str>,
+    value: &Value,
+) -> (String, bool, bool) {
     match value {
         Value::Ref(RefValue::None) => ("(none)".to_owned(), false, false),
         Value::Ref(RefValue::Dangling(id)) => (format!("dangling id {id}"), true, false),

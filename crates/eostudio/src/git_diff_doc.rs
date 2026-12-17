@@ -8,14 +8,16 @@
 use std::path::Path;
 
 use bevel::{
-    Align, Bevel, Button, Canvas, Color, Column, DockPanel, Drawing, Handle, Key as BevelKey,
-    KeyEvent, Label, ListItem, ListView, ListViewStyle, Memo, MouseButton, MouseEvent, MouseKind,
-    Panel, ScrollBars, Size, Ui, Viewport,
+    Align, Bevel, Button, Canvas, Color, Column, DockPanel, Drawing, Handle, Image,
+    Key as BevelKey, KeyEvent, Label, ListItem, ListView, ListViewStyle, Memo, MouseButton,
+    MouseEvent, MouseKind, Panel, ScrollBars, Size, Ui, Viewport,
 };
 use eostudio_core::keys::Key;
 use eostudio_core::map_model::MapDocument as CoreMapDocument;
 use eostudio_core::project::Project;
-use eostudio_core::schema::Schema;
+use eostudio_core::record::toml::record_from_toml_with_owner;
+use eostudio_core::record::{Record, RefValue, Value};
+use eostudio_core::schema::{Field, FieldRef, Role, Schema};
 use eostudio_git::{
     CommitInfo, DiffSide, EditStatus, FileChange, GitRepo, MapDiff, PathKind, ProjectPath,
     RecordDiff, SemanticFileDiff, TextDiff,
@@ -172,9 +174,28 @@ pub enum GitDoc {
     History(HistoryDoc),
 }
 
+/// One side of a record diff row, already formatted the way the record
+/// form displays the field (schema labels, reference names, graphic thumbs).
+#[derive(Debug, Clone)]
+pub(crate) struct DiffCell {
+    pub text: String,
+    pub image: Option<Image>,
+}
+
+/// One displayed row of a record field diff.
+#[derive(Debug, Clone)]
+pub(crate) struct RecordDiffRow {
+    #[allow(dead_code)] // inspected by tests
+    pub field: String,
+    pub label: String,
+    pub before: Option<DiffCell>,
+    pub after: Option<DiffCell>,
+}
+
 #[derive(Debug)]
 pub struct RecordDiffDoc {
     pub diff: RecordDiff,
+    pub(crate) display_rows: Vec<RecordDiffRow>,
     pub canvas: Handle<Canvas<Msg>>,
     pub scroll: i32,
     pub size: (i32, i32),
@@ -214,7 +235,6 @@ pub struct MapDiffDoc {
     pub viewport: Handle<Viewport<Msg, SceneViewport>>,
     pub before_button: Handle<Button<Msg>>,
     pub after_button: Handle<Button<Msg>>,
-    pub side_label: Handle<Label>,
     pub summary_label: Handle<Label>,
     pub camera: (f64, f64),
     pub zoom: u16,
@@ -462,6 +482,10 @@ fn open_diff_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
             ui,
             root,
             &project,
+            &source,
+            &repo,
+            &repo_root,
+            path,
             &doc_key,
             record,
             from.as_deref(),
@@ -495,10 +519,15 @@ fn open_diff_document(app: &mut App, ui: &mut Ui<Msg>, key: &DocKey) {
     status::set_message(ui, app.status, message);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_record_diff(
     ui: &mut Ui<Msg>,
     root: Handle<Panel>,
     project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    repo: &GitRepo,
+    repo_root: &Path,
+    path: &str,
     doc_key: &DocKey,
     diff: &RecordDiff,
     from: Option<&str>,
@@ -528,7 +557,6 @@ fn build_record_diff(
             .align(Align::Top)
             .bounds(8, 5, 900, 16),
     );
-    let first_field = diff.fields.first().map(|field| field.field.clone());
     let doc_for_mouse = doc_key.clone();
     let canvas = ui.add(
         root,
@@ -559,9 +587,11 @@ fn build_record_diff(
                 }
             }),
     );
-    let _ = (project, first_field);
+    let display_rows =
+        build_record_diff_rows(project, source, repo, repo_root, path, diff, from, to);
     let state = RecordDiffDoc {
         diff: diff.clone(),
+        display_rows,
         canvas,
         scroll: 0,
         size: (840, 260),
@@ -573,7 +603,7 @@ fn build_record_diff(
 fn redraw_record_diff(ui: &mut Ui<Msg>, state: &RecordDiffDoc) {
     let scheme = ui.scheme().clone();
     let draw = RecordDraw {
-        diff: state.diff.clone(),
+        rows: state.display_rows.clone(),
         scroll: state.scroll,
         size: state.size,
         window: scheme.window,
@@ -588,7 +618,7 @@ fn redraw_record_diff(ui: &mut Ui<Msg>, state: &RecordDiffDoc) {
 }
 
 struct RecordDraw {
-    diff: RecordDiff,
+    rows: Vec<RecordDiffRow>,
     scroll: i32,
     size: (i32, i32),
     window: Color,
@@ -646,14 +676,14 @@ impl RecordDraw {
             (height - RECORD_HEADER_HEIGHT).max(0),
         );
         d.push_clip(rows_rect);
-        if self.diff.fields.is_empty() {
+        if self.rows.is_empty() {
             d.text(
                 bevel::Point::new(10, RECORD_HEADER_HEIGHT + 10),
                 "No field changes.",
                 self.gray,
             );
         }
-        for (index, field) in self.diff.fields.iter().enumerate() {
+        for (index, row) in self.rows.iter().enumerate() {
             let y = RECORD_HEADER_HEIGHT + index as i32 * RECORD_ROW_HEIGHT - self.scroll;
             if y + RECORD_ROW_HEIGHT < RECORD_HEADER_HEIGHT || y > height {
                 continue;
@@ -665,28 +695,258 @@ impl RecordDraw {
                 bevel::Point::new(width, y + RECORD_ROW_HEIGHT - 1),
                 Color::rgb(0xe8d9a0),
             );
-            let before = field.before.as_deref().unwrap_or("(not present)");
-            let after = field.after.as_deref().unwrap_or("(removed)");
             d.push_clip(bevel::Rect::new(0, y, label_w, RECORD_ROW_HEIGHT));
-            d.bold_text(bevel::Point::new(8, y + 5), field.label.clone(), self.text);
+            d.bold_text(bevel::Point::new(8, y + 5), row.label.clone(), self.text);
             d.pop_clip();
-            d.push_clip(bevel::Rect::new(before_x, y, value_w, RECORD_ROW_HEIGHT));
-            d.text(
-                bevel::Point::new(before_x + 8, y + 5),
-                before.to_owned(),
+            self.paint_cell(
+                d,
+                before_x,
+                y,
+                value_w,
+                row.before.as_ref(),
+                "(not present)",
                 self.before_color,
             );
-            d.pop_clip();
-            d.push_clip(bevel::Rect::new(after_x, y, after_w, RECORD_ROW_HEIGHT));
-            d.text(
-                bevel::Point::new(after_x + 8, y + 5),
-                after.to_owned(),
+            self.paint_cell(
+                d,
+                after_x,
+                y,
+                after_w,
+                row.after.as_ref(),
+                "(removed)",
                 self.after_color,
             );
-            d.pop_clip();
         }
         d.pop_clip();
         let _ = self.window;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_cell(
+        &self,
+        d: &mut Drawing,
+        x: i32,
+        y: i32,
+        width: i32,
+        cell: Option<&DiffCell>,
+        missing: &str,
+        color: Color,
+    ) {
+        if width <= 0 {
+            return;
+        }
+        d.push_clip(bevel::Rect::new(x, y, width, RECORD_ROW_HEIGHT));
+        let Some(cell) = cell else {
+            d.text(bevel::Point::new(x + 8, y + 5), missing.to_owned(), color);
+            d.pop_clip();
+            return;
+        };
+        let mut text_x = x + 8;
+        if let Some(image) = cell.image.as_ref() {
+            let max_h = RECORD_ROW_HEIGHT - 4;
+            let max_w = max_h + 4;
+            let (w, h) = (image.width() as i32, image.height() as i32);
+            if w > 0 && h > 0 {
+                let scale = (f64::from(max_w) / f64::from(w)).min(f64::from(max_h) / f64::from(h));
+                let dw = ((f64::from(w) * scale).round() as i32).max(1);
+                let dh = ((f64::from(h) * scale).round() as i32).max(1);
+                let dest = bevel::Rect::new(x + 8, y + (RECORD_ROW_HEIGHT - dh) / 2, dw, dh);
+                d.image_stretched(dest, image);
+                text_x += dw + 4;
+            }
+        }
+        d.text(bevel::Point::new(text_x, y + 5), cell.text.clone(), color);
+        d.pop_clip();
+    }
+}
+
+fn read_record_side(
+    repo: &GitRepo,
+    repo_root: &Path,
+    path: &str,
+    schema: &Schema,
+    owner_key: &Key,
+    attached: &[&Schema],
+    revision: Option<&str>,
+) -> Option<Record> {
+    let bytes = match revision {
+        Some(revision) => repo.bytes_at(revision, path).ok().flatten()?,
+        None => std::fs::read(repo_root.join(path)).ok()?,
+    };
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let (record, _attached) =
+        record_from_toml_with_owner(schema, owner_key, text, attached).ok()?;
+    Some(record)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_record_diff_rows(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    repo: &GitRepo,
+    repo_root: &Path,
+    path: &str,
+    diff: &RecordDiff,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Vec<RecordDiffRow> {
+    let schema = project.schema(&diff.table);
+    let attached = project.attached_schemas(&diff.table);
+    let owner_key = Key::new(diff.key.clone()).ok();
+    let before_record = schema.zip(owner_key.as_ref()).and_then(|(schema, key)| {
+        read_record_side(repo, repo_root, path, schema, key, &attached, from)
+    });
+    let after_record = schema.zip(owner_key.as_ref()).and_then(|(schema, key)| {
+        read_record_side(repo, repo_root, path, schema, key, &attached, to)
+    });
+    diff.fields
+        .iter()
+        .map(|change| {
+            let field = schema.and_then(|schema| {
+                schema
+                    .fields
+                    .iter()
+                    .find(|field| field.name == change.field)
+            });
+            RecordDiffRow {
+                field: change.field.clone(),
+                label: change.label.clone(),
+                before: diff_side(
+                    project,
+                    source,
+                    schema,
+                    field,
+                    before_record.as_ref(),
+                    change.before.as_deref(),
+                    &change.label,
+                ),
+                after: diff_side(
+                    project,
+                    source,
+                    schema,
+                    field,
+                    after_record.as_ref(),
+                    change.after.as_deref(),
+                    &change.label,
+                ),
+            }
+        })
+        .collect()
+}
+
+fn diff_side(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    schema: Option<&Schema>,
+    field: Option<&Field>,
+    record: Option<&Record>,
+    raw: Option<&str>,
+    fallback_label: &str,
+) -> Option<DiffCell> {
+    let value = record.and_then(|record| record.get(&field?.name));
+    match (schema, field, record, value) {
+        (Some(schema), Some(field), Some(record), Some(value)) => Some(format_diff_value(
+            project,
+            source,
+            schema,
+            field,
+            record,
+            value,
+            raw,
+            fallback_label,
+        )),
+        _ => raw.map(|text| DiffCell {
+            text: text.to_owned(),
+            image: None,
+        }),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_diff_value(
+    project: &Project,
+    source: &crate::bitmap_source::AppBitmapSource,
+    schema: &Schema,
+    field: &Field,
+    record: &Record,
+    value: &Value,
+    raw: Option<&str>,
+    fallback_label: &str,
+) -> DiffCell {
+    let presentation = field.presentation_for(record);
+    if matches!(value, Value::Ref(_))
+        || field.reference.is_some()
+        || presentation.reference.is_some()
+    {
+        let target =
+            eostudio_core::edit::field_reference_table(field, &schema.fields, schema, record)
+                .or_else(|| match presentation.reference.as_ref() {
+                    Some(FieldRef::Table(table)) => Some(table.clone()),
+                    _ => None,
+                });
+        let (text, _error, resolved) =
+            crate::editor::record::format_ref_value(project, target.as_deref(), value);
+        let text = match value {
+            Value::Ref(RefValue::Key(key)) if resolved && text != key.as_str() => {
+                format!("{text} ({key})")
+            }
+            _ => text,
+        };
+        return DiffCell { text, image: None };
+    }
+    if let Some(file) = presentation.roles.iter().find_map(|role| match role {
+        Role::Graphic(Some(file)) => Some(file.as_str()),
+        _ => None,
+    }) && let Value::Int(number) = value
+    {
+        let image = crate::editor::record::graphic_field_thumbnail(source, file, *number);
+        let text = if image.is_some() {
+            number.to_string()
+        } else {
+            format!("{fallback_label} {number}")
+        };
+        return DiffCell { text, image };
+    }
+    if presentation.widget.as_deref() == Some("choice")
+        && !presentation.labels.is_empty()
+        && let Value::Int(number) = value
+        && let Ok(index) = usize::try_from(*number)
+        && let Some(label) = presentation.labels.get(index)
+    {
+        return DiffCell {
+            text: label.clone(),
+            image: None,
+        };
+    }
+    if presentation.widget.as_deref() == Some("checkbox") {
+        let checked = match value {
+            Value::Int(number) => *number != 0,
+            Value::Bool(flag) => *flag,
+            _ => false,
+        };
+        return DiffCell {
+            text: checked.to_string(),
+            image: None,
+        };
+    }
+    if matches!(value, Value::List(_) | Value::Struct(_))
+        && let Some(raw) = raw
+    {
+        return DiffCell {
+            text: raw.to_owned(),
+            image: None,
+        };
+    }
+    DiffCell {
+        text: crate::editor::record::format_grid_value(
+            project,
+            &field.ty,
+            false,
+            None,
+            Some(value),
+            Some(schema),
+        ),
+        image: None,
     }
 }
 
@@ -821,12 +1081,6 @@ fn build_map_diff(
                 }
             }),
     );
-    let side_label = ui.add(
-        toolbar,
-        Label::new("After")
-            .show_accel_char(false)
-            .bounds(154, 9, 70, 14),
-    );
     let summary = format!(
         "{} \u{b7} {} \u{b7} {} tile{} \u{b7} {} entit{} changed",
         diff.name,
@@ -840,7 +1094,7 @@ fn build_map_diff(
         toolbar,
         Label::new(summary)
             .show_accel_char(false)
-            .bounds(228, 9, 560, 14),
+            .bounds(154, 9, 640, 14),
     );
 
     let viewport = ui.add(
@@ -901,7 +1155,6 @@ fn build_map_diff(
         viewport,
         before_button,
         after_button,
-        side_label,
         summary_label,
         camera,
         zoom,
@@ -1007,7 +1260,6 @@ fn rebuild_map_diff(
     ui[state.viewport].invalidate();
     ui[state.before_button].set_checked(state.show_before);
     ui[state.after_button].set_checked(!state.show_before);
-    ui[state.side_label].set_caption(if state.show_before { "Before" } else { "After" });
     let _ = doc_key;
 }
 
