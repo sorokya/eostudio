@@ -5,6 +5,7 @@ mod text;
 
 pub mod client;
 pub mod codec;
+pub mod deep;
 pub mod edf;
 pub mod ehf;
 pub mod emf;

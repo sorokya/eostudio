@@ -14,6 +14,7 @@ use eostudio_core::validate::{self, Problem, Severity};
 use eostudio_egf::bitmap::decode_dib;
 use eostudio_egf::{EgfInfo, ResourceKey, read_egf};
 use eostudio_formats::client::{self, ClientFile, ClientImportReport};
+use eostudio_formats::deep::{self, DeepFile};
 use eostudio_formats::edf::EdfEncoding;
 use eostudio_formats::emf::normalize_name_padding;
 use eostudio_formats::eoserv::{self, EoservFile};
@@ -38,15 +39,21 @@ commands:
                                     import a 0.0.28 client folder
   import eoserv <src_dir> <project_dir> [--preset P] [--loss-json FILE]
                                     import an EOSERV/etheos data folder
+  import deep <src_dir> <project_dir> [--preset P|--detect] [--loss-json FILE]
+                                    import a Deep (REOSERV) data folder
   export vanilla <project_dir> <out_dir>
                                     export a project as a Vanilla server folder
   export client <project_dir> <out_dir>
                                     export a project as a client folder
   export eoserv <project_dir> <out_dir> [--loss-json FILE]
                                     export a project as an EOSERV/etheos data folder
+  export deep <project_dir> <out_dir> [--loss-json FILE]
+                                    export a project as a Deep (REOSERV) data folder
   roundtrip vanilla <src_dir>       import, save, load, export and compare byte for byte
   roundtrip client <src_dir>        import, save, load, export and compare
   roundtrip eoserv <src_dir> [--loss-json FILE]
+                                    import, save, load, export and compare byte for byte
+  roundtrip deep <src_dir> [--loss-json FILE]
                                     import, save, load, export and compare byte for byte
   validate <project_dir> [--json]   validate a project and report problems
   survey <server_dir> <client_dir>  print the M0.4/M0.5 markdown survey tables
@@ -97,7 +104,7 @@ fn run() -> Result<()> {
         }
         Some("import") => {
             let format = args.next().context("import needs a format")?;
-            if format != "vanilla" && format != "client" && format != "eoserv" {
+            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
                 bail!("unknown import format `{format}`");
             }
             let src = args
@@ -114,8 +121,8 @@ fn run() -> Result<()> {
                     "--preset" => {
                         preset = Some(args.next().context("--preset needs a value")?);
                     }
-                    "--detect" if format == "vanilla" => detect = true,
-                    "--loss-json" if format == "eoserv" => {
+                    "--detect" if format == "vanilla" || format == "deep" => detect = true,
+                    "--loss-json" if format == "eoserv" || format == "deep" => {
                         loss_json = Some(PathBuf::from(
                             args.next().context("--loss-json needs a file")?,
                         ));
@@ -145,12 +152,19 @@ fn run() -> Result<()> {
                     preset.as_deref(),
                     loss_json.as_deref(),
                 ),
+                "deep" => import_deep(
+                    Path::new(&src),
+                    Path::new(&project),
+                    preset.as_deref(),
+                    detect,
+                    loss_json.as_deref(),
+                ),
                 _ => unreachable!(),
             }
         }
         Some("export") => {
             let format = args.next().context("export needs a format")?;
-            if format != "vanilla" && format != "client" && format != "eoserv" {
+            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
                 bail!("unknown export format `{format}`");
             }
             let project = args
@@ -162,7 +176,7 @@ fn run() -> Result<()> {
             let mut loss_json = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
-                    "--loss-json" if format == "eoserv" => {
+                    "--loss-json" if format == "eoserv" || format == "deep" => {
                         loss_json = Some(PathBuf::from(
                             args.next().context("--loss-json needs a file")?,
                         ));
@@ -176,12 +190,13 @@ fn run() -> Result<()> {
                 "eoserv" => {
                     export_eoserv(Path::new(&project), Path::new(&out), loss_json.as_deref())
                 }
+                "deep" => export_deep(Path::new(&project), Path::new(&out), loss_json.as_deref()),
                 _ => unreachable!(),
             }
         }
         Some("roundtrip") => {
             let format = args.next().context("roundtrip needs a format")?;
-            if format != "vanilla" && format != "client" && format != "eoserv" {
+            if format != "vanilla" && format != "client" && format != "eoserv" && format != "deep" {
                 bail!("unknown roundtrip format `{format}`");
             }
             let src = args
@@ -190,7 +205,7 @@ fn run() -> Result<()> {
             let mut loss_json = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
-                    "--loss-json" if format == "eoserv" => {
+                    "--loss-json" if format == "eoserv" || format == "deep" => {
                         loss_json = Some(PathBuf::from(
                             args.next().context("--loss-json needs a file")?,
                         ));
@@ -202,6 +217,7 @@ fn run() -> Result<()> {
                 "vanilla" => roundtrip_vanilla(Path::new(&src)),
                 "client" => roundtrip_client(Path::new(&src)),
                 "eoserv" => roundtrip_eoserv(Path::new(&src), loss_json.as_deref()),
+                "deep" => roundtrip_deep(Path::new(&src), loss_json.as_deref()),
                 _ => unreachable!(),
             }
         }
@@ -1156,6 +1172,223 @@ fn roundtrip_eoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     combined.mode = "roundtrip".to_owned();
     combined.source = src_dir.display().to_string();
     combined.target = "eoserv".to_owned();
+    combined.extend(export.losses);
+
+    let exported_files = read_directory(&out_dir)?;
+    let source_map: BTreeMap<String, Vec<u8>> = source_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    let exported_map: BTreeMap<String, Vec<u8>> = exported_files
+        .into_iter()
+        .map(|file| (file.path, file.bytes))
+        .collect();
+    let mut paths: BTreeSet<String> = source_map.keys().cloned().collect();
+    paths.extend(exported_map.keys().cloned());
+
+    println!("| File | Status |");
+    println!("|---|---|");
+    let mut identical = 0usize;
+    let mut bad = 0usize;
+    for path in &paths {
+        let status = match (source_map.get(path), exported_map.get(path)) {
+            (Some(source), Some(exported)) => match first_diff_offset(source, exported) {
+                None => {
+                    identical += 1;
+                    "identical".to_owned()
+                }
+                Some(offset) => {
+                    bad += 1;
+                    format!("differs at 0x{offset:x}")
+                }
+            },
+            (Some(_), None) => {
+                bad += 1;
+                "missing".to_owned()
+            }
+            (None, Some(_)) => {
+                bad += 1;
+                "extra".to_owned()
+            }
+            (None, None) => continue,
+        };
+        println!("| {path} | {status} |");
+    }
+    println!();
+    println!(
+        "files: {} total, {identical} identical, {bad} differing/missing/extra; imported counts: {}",
+        paths.len(),
+        report
+            .counts
+            .iter()
+            .map(|(table, count)| format!("{table}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms, load {:.1} ms, export {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0,
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    print_loss_report(&combined);
+    if let Some(path) = loss_json {
+        write_loss_json(path, &combined)?;
+    }
+    if bad > 0 {
+        bail!("roundtrip failed: {bad} file(s) differ, are missing or are extra");
+    }
+    Ok(())
+}
+
+fn write_deep_tree(root: &Path, files: &[DeepFile]) -> Result<()> {
+    std::fs::create_dir_all(root)
+        .with_context(|| format!("creating directory {}", root.display()))?;
+    for file in files {
+        let path = root.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating directory {}", parent.display()))?;
+        }
+        std::fs::write(&path, &file.bytes)
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn import_deep(
+    src_dir: &Path,
+    project_dir: &Path,
+    preset_option: Option<&str>,
+    detect: bool,
+    loss_json: Option<&Path>,
+) -> Result<()> {
+    let files = read_directory(src_dir)
+        .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    let deep_files: Vec<DeepFile> = files
+        .iter()
+        .map(|file| DeepFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+    let preset = if detect {
+        let detection = deep::detect(&deep_files)
+            .with_context(|| format!("detecting a schema preset for {}", src_dir.display()))?;
+        for note in &detection.notes {
+            eprintln!("note: {note}");
+        }
+        detection.preset
+    } else {
+        preset_option.unwrap_or(presets::DEFAULT_PRESET).to_owned()
+    };
+    let mut project = ensure_project(project_dir, &preset)?;
+    let start = Instant::now();
+    let report = deep::import(&deep_files, &mut project)
+        .with_context(|| format!("importing Deep data {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+    let root = project_dir.to_string_lossy().into_owned();
+    let save_start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .with_context(|| format!("saving project {}", project_dir.display()))?;
+    let save_time = save_start.elapsed();
+    println!(
+        "imported {} files from {} into {} (preset {preset})",
+        files.len(),
+        src_dir.display(),
+        project_dir.display()
+    );
+    print_import_counts(&report.counts);
+    println!("passthrough files: {}", report.passthrough.len());
+    println!("warnings: {}", report.warnings.len());
+    for warning in &report.warnings {
+        println!("  warning: {warning}");
+    }
+    print_loss_report(&report.losses);
+    if let Some(path) = loss_json {
+        write_loss_json(path, &report.losses)?;
+    }
+    println!(
+        "timings: import {:.1} ms, save {:.1} ms",
+        import_time.as_secs_f64() * 1000.0,
+        save_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn export_deep(project_dir: &Path, out_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+    let root = project_dir.to_string_lossy().into_owned();
+    let load_start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root)
+        .with_context(|| format!("loading project {}", project_dir.display()))?;
+    let load_time = load_start.elapsed();
+    let export_start = Instant::now();
+    let export = deep::export(&mut project)
+        .with_context(|| format!("exporting Deep data from {}", project_dir.display()))?;
+    write_deep_tree(out_dir, &export.files)?;
+    let export_time = export_start.elapsed();
+    println!(
+        "exported {} files from {} into {}",
+        export.files.len(),
+        project_dir.display(),
+        out_dir.display()
+    );
+    print_loss_report(&export.losses);
+    if let Some(path) = loss_json {
+        write_loss_json(path, &export.losses)?;
+    }
+    println!(
+        "timings: load {:.1} ms, export {:.1} ms",
+        load_time.as_secs_f64() * 1000.0,
+        export_time.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
+    let source_files = read_directory(src_dir)
+        .with_context(|| format!("reading source directory {}", src_dir.display()))?;
+    let temp = TempRoot::new("roundtrip-deep")?;
+    let project_dir = temp.path.join("project");
+    let out_dir = temp.path.join("out");
+    let root = project_dir.to_string_lossy().into_owned();
+    let preset = presets::DEFAULT_PRESET;
+    let mut project =
+        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let deep_files: Vec<DeepFile> = source_files
+        .iter()
+        .map(|file| DeepFile {
+            path: file.path.clone(),
+            bytes: file.bytes.clone(),
+        })
+        .collect();
+
+    let start = Instant::now();
+    let report = deep::import(&deep_files, &mut project)
+        .with_context(|| format!("importing Deep data {}", src_dir.display()))?;
+    let import_time = start.elapsed();
+
+    let start = Instant::now();
+    project
+        .save(&NativeFs, &root)
+        .context("saving temp project")?;
+    let save_time = start.elapsed();
+
+    let start = Instant::now();
+    let mut project = Project::load(&NativeFs, &root).context("loading temp project")?;
+    let load_time = start.elapsed();
+
+    let start = Instant::now();
+    let export = deep::export(&mut project).context("exporting temp Deep project")?;
+    write_deep_tree(&out_dir, &export.files)?;
+    let export_time = start.elapsed();
+
+    let mut combined = report.losses.clone();
+    combined.mode = "roundtrip".to_owned();
+    combined.source = src_dir.display().to_string();
+    combined.target = "deep".to_owned();
     combined.extend(export.losses);
 
     let exported_files = read_directory(&out_dir)?;
