@@ -17,5 +17,6 @@ pub mod map;
 pub mod project;
 pub mod record;
 pub mod schema;
+pub mod search;
 pub mod text;
 pub mod validate;

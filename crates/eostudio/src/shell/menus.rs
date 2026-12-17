@@ -29,7 +29,10 @@ pub mod file {
 pub mod edit {
     pub const UNDO: usize = 0;
     pub const REDO: usize = 1;
-    pub const GOTO: usize = 9;
+    pub const FIND: usize = 7;
+    pub const FIND_NEXT: usize = 8;
+    pub const FIND_PREVIOUS: usize = 9;
+    pub const GOTO: usize = 11;
 }
 
 /// View submenu item indices.
@@ -163,7 +166,24 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
                 .item(disabled_item("&Copy", MenuMsg::Copy).shortcut(Shortcut::command('c')))
                 .item(disabled_item("&Paste", MenuMsg::Paste).shortcut(Shortcut::command('v')))
                 .separator()
-                .item(disabled_item("&Find...", MenuMsg::Find).shortcut(Shortcut::command('f')))
+                .item(
+                    MenuItem::new("&Find...")
+                        .shortcut(Shortcut::command('f'))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::Find)),
+                )
+                .item(
+                    MenuItem::new("Find &Next")
+                        .shortcut(Shortcut::new(bevel::Key::F(3), Modifiers::NONE))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::FindNext)),
+                )
+                .item(
+                    MenuItem::new("Find &Previous")
+                        .shortcut(Shortcut::new(bevel::Key::F(3), Modifiers::SHIFT))
+                        .enabled(false)
+                        .on_click(Msg::Menu(MenuMsg::FindPrevious)),
+                )
                 .separator()
                 .item(
                     MenuItem::new("&Go to\u{2026}")
@@ -341,9 +361,12 @@ pub fn set_project_commands(ui: &mut Ui<Msg>, form: FormId, enabled: bool) {
         .menu_mut(form)
         .and_then(|menu| menu.items_mut().get_mut(bar::EDIT))
         .and_then(MenuItem::submenu_mut)
-        && let Some(item) = items.items_mut().get_mut(edit::GOTO)
     {
-        item.set_enabled(enabled);
+        for index in [edit::FIND, edit::FIND_NEXT, edit::FIND_PREVIOUS, edit::GOTO] {
+            if let Some(item) = items.items_mut().get_mut(index) {
+                item.set_enabled(enabled);
+            }
+        }
     }
     if let Some(items) = ui
         .menu_mut(form)

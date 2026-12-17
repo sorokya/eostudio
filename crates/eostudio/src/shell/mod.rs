@@ -1,6 +1,7 @@
 //! The main window's chrome: menus, toolbar, status bar and dock host.
 
 pub mod dock;
+pub mod find;
 pub mod goto;
 pub mod menus;
 pub mod problems;

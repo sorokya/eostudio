@@ -1,7 +1,6 @@
 //! Document registry types (A1 placeholders; A4 fills in the record editor).
 
-use bevel::DockPanel;
-use bevel::Handle;
+use bevel::{DockPanel, Handle, Memo};
 use eostudio_core::edit::{SavePoint, UndoStack};
 use eostudio_core::keys::Key;
 use eostudio_core::project::Project;
@@ -12,16 +11,22 @@ use crate::editor::record::RecordEditor;
 use crate::formula_doc::FormulaDoc;
 use crate::gfx_doc::GfxDocument;
 use crate::map_doc::MapDocument;
+use crate::msg::Msg;
 use crate::sim_doc::SimDoc;
 
 /// What a document tab is for.
 #[allow(dead_code)] // placeholders for later milestones and tests
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DocKey {
-    Record { table: String, key: Key },
+    Record {
+        table: String,
+        key: Key,
+    },
     Map(Key),
     Quest(Key),
     Gfx(String),
+    /// A read-only client text document (EDF lines or EHF source lines).
+    Text(String),
     Formulas,
     Simulator,
 }
@@ -34,6 +39,7 @@ impl DocKey {
             Self::Map(key) => format!("map:{key}"),
             Self::Quest(key) => format!("quest:{key}"),
             Self::Gfx(file) => format!("gfx:{file}"),
+            Self::Text(file) => format!("text:{file}"),
             Self::Formulas => "formulas".to_owned(),
             Self::Simulator => "simulator".to_owned(),
         }
@@ -64,6 +70,8 @@ pub struct Document {
     pub sim_doc: Option<SimDoc>,
     /// The state of a graphics library document.
     pub gfx: Option<GfxDocument>,
+    /// The memo of a read-only client text document.
+    pub text: Option<Handle<Memo<Msg>>>,
 }
 
 impl Document {
@@ -89,6 +97,7 @@ impl Document {
             formula,
             sim_doc: None,
             gfx: None,
+            text: None,
         }
     }
 }
@@ -108,6 +117,7 @@ pub fn document_title(project: Option<&Project>, key: &DocKey) -> String {
         DocKey::Gfx(file) => project
             .map(|project| project.gfx_display_name(file))
             .unwrap_or_else(|| file.clone()),
+        DocKey::Text(file) => file.clone(),
         DocKey::Formulas => "Formulas".to_owned(),
         DocKey::Simulator => "Combat Simulator".to_owned(),
     }
@@ -145,6 +155,7 @@ pub fn placeholder_text(project: Option<&Project>, key: &DocKey, title: &str) ->
                 .unwrap_or_else(|| file.clone());
             format!("gfx/{file}\n{name}\n\nGraphics browsing arrives in a later milestone.")
         }
+        DocKey::Text(file) => format!("{file}\n\nClient text."),
         DocKey::Formulas => "Formulas\n\nProject formulas.".to_owned(),
         DocKey::Simulator => {
             "Combat Simulator\n\nPick an attacker and defender to simulate combat.".to_owned()

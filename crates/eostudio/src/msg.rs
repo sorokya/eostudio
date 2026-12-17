@@ -31,6 +31,7 @@ pub enum Msg {
     Tree(TreeMsg),
     Problems(ProblemsMsg),
     Goto(GotoMsg),
+    Find(FindMsg),
     #[allow(dead_code)] // exercised by Harness tests and available for scripted edits
     Command(CommandMsg),
     Ref(RefMsg),
@@ -422,6 +423,8 @@ pub enum MenuMsg {
     Copy,
     Paste,
     Find,
+    FindNext,
+    FindPrevious,
     GoTo,
     Validate,
     CombatSimulator,
@@ -682,6 +685,35 @@ pub enum GotoMsg {
     Pick(usize),
     /// The picker was dismissed with Esc, an outside click or focus loss.
     Cancel,
+}
+
+/// Events from the Find results panel and its query controls.
+#[derive(Debug, Clone)]
+pub enum FindMsg {
+    /// The query edit changed its text.
+    QueryChanged(String),
+    /// Match case option toggled.
+    SetMatchCase(bool),
+    /// Whole word option toggled.
+    SetWholeWord(bool),
+    /// Search record tables toggle.
+    SetTables(bool),
+    /// Search maps toggle.
+    SetMaps(bool),
+    /// Search client strings (EDF) toggle.
+    SetClientText(bool),
+    /// Search help pages (EHF) toggle.
+    SetHelp(bool),
+    /// One timer-driven slice of the current search.
+    Slice,
+    /// Retry focusing the query box after the dock's next layout reveals the panel.
+    FocusQuery,
+    /// The results list was laid out at a new width.
+    PanelResized(i32),
+    /// A result row was activated (double click / Enter).
+    Activate(usize),
+    /// A background record thumbnail finished decoding.
+    ThumbReady(ThumbReady),
 }
 
 /// Commands in a record row's context menu.
