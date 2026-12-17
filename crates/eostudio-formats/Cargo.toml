@@ -13,6 +13,7 @@ workspace = true
 eolib.workspace = true
 eostudio-core = { path = "../eostudio-core" }
 eostudio-egf = { path = "../eostudio-egf" }
+eostudio-quest = { path = "../eostudio-quest" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

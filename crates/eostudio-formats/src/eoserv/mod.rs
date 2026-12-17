@@ -32,7 +32,9 @@ pub mod drops;
 pub mod formulas;
 pub mod home;
 pub mod ini;
+pub mod maps;
 pub mod pubs;
+pub mod quests;
 pub mod roles;
 pub mod shops;
 pub mod skills;
@@ -78,6 +80,12 @@ pub enum EoservError {
         path: String,
         #[source]
         source: eostudio_core::record::RefError,
+    },
+    #[error("{path}: {source}")]
+    Emf {
+        path: String,
+        #[source]
+        source: crate::emf::EmfError,
     },
     #[error("{file}:{line}: {message}")]
     Line {
@@ -204,6 +212,8 @@ pub fn import(
     for schema in project.schemas.values() {
         report.counts.insert(schema.table.clone(), 0);
     }
+    report.counts.entry("maps".to_owned()).or_insert(0);
+    report.counts.entry("quests".to_owned()).or_insert(0);
 
     let mut normalized: Vec<EoservFile> = files
         .iter()
@@ -215,12 +225,18 @@ pub fn import(
     normalized.sort_by(|left, right| left.path.cmp(&right.path));
 
     let mut pub_files: Vec<EoservFile> = Vec::new();
+    let mut map_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
+    let mut quest_files: Vec<(String, u32, Vec<u8>)> = Vec::new();
     let mut ini_files: BTreeMap<&'static str, EoservFile> = BTreeMap::new();
     let mut passthrough: Vec<EoservFile> = Vec::new();
 
     for file in normalized {
         if pubs::table_for_path(&file.path).is_some() {
             pub_files.push(file);
+        } else if let Some(id) = maps::classify_etheos_path(&file.path) {
+            map_files.push((file.path, id, file.bytes));
+        } else if let Some(id) = quests::classify_eoserv_path(&file.path) {
+            quest_files.push((file.path, id, file.bytes));
         } else if let Some(name) = EOSERV_INI_FILES
             .iter()
             .copied()
@@ -233,6 +249,10 @@ pub fn import(
     }
 
     pubs::import(&pub_files, project, &mut report)?;
+    // Maps are imported before the INIs because home.ini references map ids,
+    // and before quests so quest map references resolve through the lock.
+    let map_count = maps::import(&map_files, project, &mut report.warnings)?;
+    report.counts.insert("maps".to_owned(), map_count);
 
     for name in EOSERV_INI_FILES {
         let Some(file) = ini_files.remove(name) else {
@@ -250,6 +270,9 @@ pub fn import(
             _ => {}
         }
     }
+
+    let quest_count = quests::import(&quest_files, project)?;
+    report.counts.insert("quests".to_owned(), quest_count);
 
     for file in passthrough {
         report.passthrough.push(file.path.clone());
@@ -325,6 +348,7 @@ pub(crate) fn assign_export_ids(project: &mut Project) {
         )
     });
     project.lock.assign("maps", &map_keys);
+    quests::assign_ids(project);
     project.mark_lock_dirty();
 }
 
@@ -408,13 +432,23 @@ pub fn export(project: &mut Project) -> Result<EoservExport, EoservError> {
         });
     }
 
+    for (path, bytes) in maps::export(project, &mut losses)? {
+        out.push(EoservFile { path, bytes });
+    }
+    for (path, bytes) in quests::export(project, &mut losses)? {
+        out.push(EoservFile { path, bytes });
+    }
+
     // Unknown files kept verbatim under passthrough/eoserv/. Recognised INI
-    // templates are regenerated above, not copied.
+    // templates, maps and quests are regenerated above, not copied.
     for (relative, bytes) in &project.passthrough {
         let Some(rest) = relative.strip_prefix("eoserv/") else {
             continue;
         };
-        if EOSERV_INI_FILES.contains(&rest) {
+        if EOSERV_INI_FILES.contains(&rest)
+            || maps::classify_etheos_path(rest).is_some()
+            || quests::classify_eoserv_path(rest).is_some()
+        {
             continue;
         }
         out.push(EoservFile {

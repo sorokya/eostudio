@@ -1235,16 +1235,20 @@ fn roundtrip_eoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let mut bad = 0usize;
     for path in &paths {
         let status = match (source_map.get(path), exported_map.get(path)) {
-            (Some(source), Some(exported)) => match first_diff_offset(source, exported) {
-                None => {
-                    identical += 1;
-                    "identical".to_owned()
+            (Some(source), Some(exported)) => {
+                let left = normalized_for_compare(path, source);
+                let right = normalized_for_compare(path, exported);
+                match first_diff_offset(&left, &right) {
+                    None => {
+                        identical += 1;
+                        "identical".to_owned()
+                    }
+                    Some(offset) => {
+                        bad += 1;
+                        format!("differs at 0x{offset:x}")
+                    }
                 }
-                Some(offset) => {
-                    bad += 1;
-                    format!("differs at 0x{offset:x}")
-                }
-            },
+            }
             (Some(_), None) => {
                 bad += 1;
                 "missing".to_owned()
@@ -1452,16 +1456,20 @@ fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let mut bad = 0usize;
     for path in &paths {
         let status = match (source_map.get(path), exported_map.get(path)) {
-            (Some(source), Some(exported)) => match first_diff_offset(source, exported) {
-                None => {
-                    identical += 1;
-                    "identical".to_owned()
+            (Some(source), Some(exported)) => {
+                let left = normalized_for_compare(path, source);
+                let right = normalized_for_compare(path, exported);
+                match first_diff_offset(&left, &right) {
+                    None => {
+                        identical += 1;
+                        "identical".to_owned()
+                    }
+                    Some(offset) => {
+                        bad += 1;
+                        format!("differs at 0x{offset:x}")
+                    }
                 }
-                Some(offset) => {
-                    bad += 1;
-                    format!("differs at 0x{offset:x}")
-                }
-            },
+            }
             (Some(_), None) => {
                 bad += 1;
                 "missing".to_owned()

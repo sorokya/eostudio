@@ -75,6 +75,9 @@ pub struct LossEntry {
     pub severity: LossSeverity,
     /// Source file the entry came from, when known.
     pub file: String,
+    /// One-based source line, when the issue points at a line of a text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
     /// Schema table the entry belongs to, when known.
     pub table: String,
     /// Record key or source record identifier, when known.
@@ -109,6 +112,7 @@ impl LossEntry {
                 LossAction::Defaulted => LossSeverity::Info,
             },
             file: file.into(),
+            line: None,
             table: table.into(),
             record: record.into(),
             field: field.into(),
@@ -121,6 +125,11 @@ impl LossEntry {
 
     pub fn severity(mut self, severity: LossSeverity) -> Self {
         self.severity = severity;
+        self
+    }
+
+    pub fn line(mut self, line: u32) -> Self {
+        self.line = Some(line);
         self
     }
 
@@ -243,6 +252,9 @@ impl LossReport {
             out.push_str(&format!("  [{}] {}", issue.action, issue.code));
             if !issue.file.is_empty() {
                 out.push_str(&format!(" file={}", issue.file));
+            }
+            if let Some(line) = issue.line {
+                out.push_str(&format!(" line={line}"));
             }
             if !issue.table.is_empty() {
                 out.push_str(&format!(" table={}", issue.table));

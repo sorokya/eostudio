@@ -168,3 +168,182 @@ fn import_and_export_eoserv_round_trip_a_synthetic_folder() {
         serde_json::from_str(&fs::read_to_string(&loss).expect("export loss")).expect("json");
     assert_eq!(export_json["mode"], "export");
 }
+
+fn sample_numeric_map() -> Option<Vec<u8>> {
+    let server = eostudio_testdata::server()?;
+    let bytes = fs::read(server.join("maps/00001.emf")).ok()?;
+    Some(bytes)
+}
+
+const FIXTURE_EQF: &[u8] = b"// fixture quest\nmain\n{\n\tquestname \"Fixture\"\n\tversion 1\n}\n\nstate begin\n{\n\taction ShowHint(\"hello\")\n\trule Always() goto begin\n}\n";
+
+#[test]
+fn eoserv_maps_and_quests_round_trip_byte_identically() {
+    let Some(map_bytes) = sample_numeric_map() else {
+        eprintln!("skipping: server test data is missing");
+        return;
+    };
+    let temp = TempDir::new("maps-quests");
+    let source = temp.path.join("source");
+    fs::create_dir_all(source.join("maps")).expect("mkdir maps");
+    fs::create_dir_all(source.join("quests")).expect("mkdir quests");
+    fs::write(source.join("maps/00001.emf"), &map_bytes).expect("write map");
+    fs::write(source.join("quests/00000.eqf"), FIXTURE_EQF).expect("write quest 0");
+    fs::write(source.join("quests/00002.eqf"), FIXTURE_EQF).expect("write quest 2");
+
+    let project = temp.path.join("project");
+    let out = temp.path.join("out");
+    let loss = temp.path.join("loss.json");
+    let output = Command::new(binary())
+        .arg("import")
+        .arg("eoserv")
+        .arg(&source)
+        .arg(&project)
+        .arg("--loss-json")
+        .arg(&loss)
+        .output()
+        .expect("run import eoserv");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "import failed:\n{stdout}\n{stderr}"
+    );
+    assert!(stdout.contains("maps=1"), "{stdout}");
+    assert!(stdout.contains("quests=2"), "{stdout}");
+    assert!(stdout.contains("passthrough files: 0"), "{stdout}");
+    assert!(project.join("maps").is_dir());
+    assert!(project.join("quests").is_dir());
+
+    let output = Command::new(binary())
+        .arg("export")
+        .arg("eoserv")
+        .arg(&project)
+        .arg(&out)
+        .arg("--loss-json")
+        .arg(&loss)
+        .output()
+        .expect("run export eoserv");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "export failed:\n{stdout}\n{stderr}"
+    );
+    let mut exported_map = fs::read(out.join("maps/00001.emf")).expect("exported map");
+    let mut original_map = map_bytes.clone();
+    eostudio_formats::emf::normalize_name_padding(&mut exported_map);
+    eostudio_formats::emf::normalize_name_padding(&mut original_map);
+    assert_eq!(exported_map, original_map);
+    assert_eq!(
+        fs::read(out.join("quests/00000.eqf")).expect("exported quest 0"),
+        FIXTURE_EQF
+    );
+    assert_eq!(
+        fs::read(out.join("quests/00002.eqf")).expect("exported quest 2"),
+        FIXTURE_EQF
+    );
+    let export_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&loss).expect("loss")).expect("json");
+    assert!(
+        export_json["issues"].as_array().is_some_and(|issues| {
+            issues
+                .iter()
+                .all(|issue| issue["table"] != "maps" && issue["table"] != "quests")
+        }),
+        "{export_json}"
+    );
+
+    let copy = temp.path.join("copy");
+    copy_tree(&out, &copy);
+    let rt_json = temp.path.join("rt-loss.json");
+    let output = Command::new(binary())
+        .arg("roundtrip")
+        .arg("eoserv")
+        .arg(&copy)
+        .arg("--loss-json")
+        .arg(&rt_json)
+        .output()
+        .expect("run roundtrip eoserv");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "roundtrip failed:\n{stdout}\n{stderr}"
+    );
+    assert!(stdout.contains("0 differing/missing/extra"), "{stdout}");
+    let rt: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&rt_json).expect("rt loss")).expect("json");
+    assert!(
+        rt["issues"].as_array().is_some_and(|issues| {
+            issues
+                .iter()
+                .all(|issue| issue["table"] != "maps" && issue["table"] != "quests")
+        }),
+        "{rt}"
+    );
+}
+
+#[test]
+fn export_eoserv_translates_original_quests_with_deterministic_losses() {
+    let temp = TempDir::new("translate");
+    let source = temp.path.join("source");
+    fs::create_dir_all(source.join("quests")).expect("mkdir");
+    let original = b"state Start\n{\n\taction\tEnd()\n}\n";
+    fs::write(source.join("quests/00001.txt"), original).expect("write quest");
+    let project = temp.path.join("project");
+    let output = Command::new(binary())
+        .arg("import")
+        .arg("vanilla")
+        .arg(&source)
+        .arg(&project)
+        .output()
+        .expect("run import vanilla");
+    assert!(
+        output.status.success(),
+        "import failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let out_a = temp.path.join("out-a");
+    let out_b = temp.path.join("out-b");
+    let loss_a = temp.path.join("loss-a.json");
+    let loss_b = temp.path.join("loss-b.json");
+    for (out, loss) in [(&out_a, &loss_a), (&out_b, &loss_b)] {
+        let output = Command::new(binary())
+            .arg("export")
+            .arg("eoserv")
+            .arg(&project)
+            .arg(out)
+            .arg("--loss-json")
+            .arg(loss)
+            .output()
+            .expect("run export eoserv");
+        assert!(
+            output.status.success(),
+            "export failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let quest_a = fs::read(out_a.join("quests/00001.eqf")).expect("translated quest");
+    let quest_b = fs::read(out_b.join("quests/00001.eqf")).expect("translated quest");
+    assert_eq!(quest_a, quest_b, "translation is deterministic");
+    let text = String::from_utf8_lossy(&quest_a);
+    assert!(text.contains("state begin"), "{text}");
+    assert!(text.contains("state Start"), "{text}");
+    let json_a = fs::read_to_string(&loss_a).expect("loss a");
+    let json_b = fs::read_to_string(&loss_b).expect("loss b");
+    assert_eq!(json_a, json_b, "loss report is deterministic");
+    let value: serde_json::Value = serde_json::from_str(&json_a).expect("json");
+    assert_eq!(value["result"], "loss", "{value}");
+    let issues = value["issues"].as_array().expect("issues");
+    let begin = issues
+        .iter()
+        .find(|issue| issue["code"] == "begin-state-added")
+        .unwrap_or_else(|| panic!("no begin-state-added issue: {json_a}"));
+    assert_eq!(begin["file"], "quests/00001.eqf", "{json_a}");
+    assert_eq!(begin["line"], 1, "{json_a}");
+    assert_eq!(begin["table"], "quests", "{json_a}");
+}

@@ -309,3 +309,157 @@ fn missing_role_loss_is_emitted_by_deep_export() {
         "{json}"
     );
 }
+
+fn deep_sample_map() -> Option<Vec<u8>> {
+    let server = eostudio_testdata::server()?;
+    let bytes = fs::read(server.join("maps/00001.emf")).ok()?;
+    Some(bytes)
+}
+
+const DEEP_FIXTURE_EQF: &[u8] = b"// deep fixture\nmain\n{\n\tquestname \"Deep Fixture\"\n\tversion 1\n}\n\nstate begin\n{\n\taction ShowHint(\"hello\")\n\trule Always() goto begin\n}\n";
+
+#[test]
+fn deep_maps_and_quests_round_trip_byte_identically() {
+    let Some(map_bytes) = deep_sample_map() else {
+        eprintln!("skipping: server test data is missing");
+        return;
+    };
+    let temp = TempDir::new("maps-quests");
+    let source = temp.path.join("source");
+    fs::create_dir_all(source.join("maps")).expect("mkdir maps");
+    fs::create_dir_all(source.join("quests")).expect("mkdir quests");
+    fs::write(source.join("maps/00001.emf"), &map_bytes).expect("write map");
+    fs::write(source.join("quests/00000.eqf"), DEEP_FIXTURE_EQF).expect("write quest 0");
+    fs::write(source.join("quests/00002.eqf"), DEEP_FIXTURE_EQF).expect("write quest 2");
+
+    let project = temp.path.join("project");
+    let out = temp.path.join("out");
+    let loss = temp.path.join("loss.json");
+    let output = Command::new(binary())
+        .arg("import")
+        .arg("deep")
+        .arg(&source)
+        .arg(&project)
+        .arg("--loss-json")
+        .arg(&loss)
+        .output()
+        .expect("run import deep");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "import failed:\n{stdout}\n{stderr}"
+    );
+    assert!(stdout.contains("maps=1"), "{stdout}");
+    assert!(stdout.contains("quests=2"), "{stdout}");
+    assert!(stdout.contains("passthrough files: 0"), "{stdout}");
+
+    let output = Command::new(binary())
+        .arg("export")
+        .arg("deep")
+        .arg(&project)
+        .arg(&out)
+        .arg("--loss-json")
+        .arg(&loss)
+        .output()
+        .expect("run export deep");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "export failed:\n{stdout}\n{stderr}"
+    );
+    let mut exported_map = fs::read(out.join("maps/00001.emf")).expect("exported map");
+    let mut original_map = map_bytes.clone();
+    eostudio_formats::emf::normalize_name_padding(&mut exported_map);
+    eostudio_formats::emf::normalize_name_padding(&mut original_map);
+    assert_eq!(exported_map, original_map);
+    assert_eq!(
+        fs::read(out.join("quests/00000.eqf")).expect("exported quest 0"),
+        DEEP_FIXTURE_EQF
+    );
+    assert_eq!(
+        fs::read(out.join("quests/00002.eqf")).expect("exported quest 2"),
+        DEEP_FIXTURE_EQF
+    );
+
+    let copy = temp.path.join("copy");
+    copy_tree(&out, &copy);
+    let rt_json = temp.path.join("rt-loss.json");
+    let output = Command::new(binary())
+        .arg("roundtrip")
+        .arg("deep")
+        .arg(&copy)
+        .arg("--loss-json")
+        .arg(&rt_json)
+        .output()
+        .expect("run roundtrip deep");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "roundtrip failed:\n{stdout}\n{stderr}"
+    );
+    assert!(stdout.contains("0 differing/missing/extra"), "{stdout}");
+    let rt: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&rt_json).expect("rt loss")).expect("json");
+    assert_eq!(rt["result"], "ok", "{rt}");
+}
+
+#[test]
+fn export_deep_translates_original_quests_with_losses() {
+    let temp = TempDir::new("translate");
+    let source = temp.path.join("source");
+    fs::create_dir_all(source.join("quests")).expect("mkdir");
+    fs::write(
+        source.join("quests/00001.txt"),
+        b"state Start\n{\n\taction\tEnd()\n}\n",
+    )
+    .expect("write quest");
+    let project = temp.path.join("project");
+    let output = Command::new(binary())
+        .arg("import")
+        .arg("vanilla")
+        .arg(&source)
+        .arg(&project)
+        .output()
+        .expect("run import vanilla");
+    assert!(
+        output.status.success(),
+        "import failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out = temp.path.join("out");
+    let loss = temp.path.join("loss.json");
+    let output = Command::new(binary())
+        .arg("export")
+        .arg("deep")
+        .arg(&project)
+        .arg(&out)
+        .arg("--loss-json")
+        .arg(&loss)
+        .output()
+        .expect("run export deep");
+    assert!(
+        output.status.success(),
+        "export failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let quest = fs::read(out.join("quests/00001.eqf")).expect("translated quest");
+    let text = String::from_utf8_lossy(&quest);
+    assert!(text.contains("state begin"), "{text}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&loss).expect("loss")).expect("json");
+    assert!(
+        value["issues"]
+            .as_array()
+            .is_some_and(|issues| issues.iter().any(|issue| {
+                issue["code"] == "begin-state-added"
+                    && issue["file"] == "quests/00001.eqf"
+                    && issue["line"] == 1
+            })),
+        "{value}"
+    );
+}
