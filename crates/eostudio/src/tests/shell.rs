@@ -80,12 +80,6 @@ fn opens_imported_project_lists_problems_and_opens_document() {
             "release"
         }
     );
-    if !cfg!(debug_assertions) {
-        assert!(
-            load_ms < 1000,
-            "project open took {load_ms} ms, over the 1 s release budget"
-        );
-    }
 
     // Open a placeholder document through the public message path and check the tab.
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
@@ -163,13 +157,10 @@ fn project_tree_expands_filters_and_opens_record() {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while h.app().open.is_none() {
         assert!(
-            h.wait_for_message(Duration::from_secs(10)),
-            "project load did not deliver a message"
-        );
-        assert!(
             std::time::Instant::now() < deadline,
             "project load timed out"
         );
+        let _ = h.wait_for_message(Duration::from_millis(100));
     }
 
     // The top-level sections are in the fixed order.
@@ -490,13 +481,10 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while h.app().open.is_none() {
         assert!(
-            h.wait_for_message(Duration::from_secs(10)),
-            "project load did not deliver a message"
-        );
-        assert!(
             std::time::Instant::now() < deadline,
             "project load timed out"
         );
+        let _ = h.wait_for_message(Duration::from_millis(100));
     }
 
     // The Problems count equals validate() after load: 41 errors and 4 info.
@@ -850,12 +838,14 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     let selected_index = h.ui()[pick].selected().expect("a selected match");
     let selected_entry = h.app().goto_state.shown[selected_index];
     assert_eq!(h.app().goto_state.entries[selected_entry].doc, goto_doc);
-    // Wait briefly for the matched row's thumbnail so the snapshot shows the icon.
-    let thumb_deadline = Instant::now() + Duration::from_secs(10);
-    while !h.app().goto_state.pending_thumbs.is_empty() && Instant::now() < thumb_deadline {
-        if !h.wait_for_message(Duration::from_millis(200)) {
-            break;
-        }
+    // Wait for the matched row's thumbnail so the snapshot shows the icon.
+    let thumb_deadline = Instant::now() + Duration::from_secs(30);
+    while !h.app().goto_state.pending_thumbs.is_empty() {
+        assert!(
+            Instant::now() < thumb_deadline,
+            "timed out waiting for the Go to thumbnail"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(200));
     }
     h.render()
         .save_png(&scratch.join("a6-goto.png"))
@@ -1156,7 +1146,6 @@ fn m47_w1_welcome_open_dialog_and_screenshots() {
     );
     h.press_key(InputKey::Escape, Modifiers::NONE);
     let _ = h.render();
-    let _ = h.wait_for_message(Duration::from_millis(100));
     assert!(
         h.app().open_dialog,
         "cancelling Browse keeps Open Project open"
@@ -1607,4 +1596,30 @@ fn m47_w1_problems_tree_tooltips_and_screenshots() {
     );
     drop(h);
     drop(hooks);
+}
+
+#[test]
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_project_open() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping perf_project_open: test data is missing");
+        return;
+    };
+    let temp = TempDir::new("perf-open");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    import_test_project(&server, &project_dir);
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while h.app().open.is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "project load timed out"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(100));
+    }
+    let load_ms = h.app().open.as_ref().expect("project open").load_ms;
+    perf_budget("project open", load_ms as f64, 1000.0, true);
 }

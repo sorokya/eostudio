@@ -379,11 +379,7 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
             doc: doc.clone(),
             row,
         }));
-        for _ in 0..8 {
-            if !h.wait_for_message(Duration::from_millis(30)) {
-                break;
-            }
-        }
+        w2_settle_thumbs(&mut h);
         let _ = h.render();
         let (scene_preview, image_preview) = {
             let gfx = h

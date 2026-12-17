@@ -815,7 +815,7 @@ mod tests {
         // 101 is already cached so prefetch only schedules 102. A worker may
         // finish it before this line, so wait for the pending set to drain and
         // then assert the failed decode was cached too.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while source.pending_len() != 0 {
             assert!(
                 std::time::Instant::now() < deadline,

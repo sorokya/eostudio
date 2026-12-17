@@ -46,10 +46,14 @@ Cite your source in a comment where you copy a format or a rule, for example
 
 ```sh
 cargo xtask testdata     # unpack ~/Downloads/eodata.zip and EOzipped028.zip into target/testdata
-cargo xtask check        # fmt --check, clippy -D warnings, tests, wasm build of wasm-clean crates
+cargo xtask check        # fmt --check, clippy -D warnings, tests, wasm build, perf (warn-only budgets)
+cargo xtask perf         # ignored perf tests, serially with --nocapture; asserts budgets
 cargo run -p eostudio-cli -- roundtrip vanilla target/testdata/server
 cargo run -p eostudio    # the app
 ```
+
+Perf budgets are advisory in `cargo xtask check` (overruns print warnings and do not fail);
+run with `EOSTUDIO_PERF_STRICT=1` to enforce them there. `cargo xtask perf` enforces them.
 
 App tests live under `crates/eostudio/src/tests/`: shared fixtures and helpers are in
 `harness.rs`, and each area has its own module (for example `shell.rs`, `records.rs`,

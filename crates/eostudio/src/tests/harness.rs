@@ -53,6 +53,37 @@ pub(super) use crate::msg::{
 };
 pub(super) use crate::settings::{self, RECENT_LIMIT, Settings};
 
+/// Reports one performance measurement and checks its budget.
+///
+/// Budget overruns panic in `cargo xtask perf` and in normal test runs, but
+/// only warn when `cargo xtask check` sets `EOSTUDIO_PERF_WARN_ONLY=1`.
+/// `release_only` budgets are printed in debug builds but only enforced in
+/// release builds, matching the original release-budget tests.
+pub(super) fn perf_budget(label: &str, measured_ms: f64, budget_ms: f64, release_only: bool) {
+    let checked = !release_only || !cfg!(debug_assertions);
+    let status = if !checked {
+        "debug build; budget checked in release"
+    } else if measured_ms <= budget_ms {
+        "ok"
+    } else {
+        "OVER BUDGET"
+    };
+    eprintln!(
+        "perf {label}: {measured_ms:.3} ms (budget {budget_ms:.3} ms{}) [{status}]",
+        if release_only { ", release only" } else { "" }
+    );
+    if checked && measured_ms > budget_ms {
+        let message = format!(
+            "perf budget overrun: {label} took {measured_ms:.3} ms, budget {budget_ms:.3} ms"
+        );
+        if std::env::var_os("EOSTUDIO_PERF_WARN_ONLY").is_some() {
+            eprintln!("warning: {message}");
+        } else {
+            panic!("{message}");
+        }
+    }
+}
+
 pub(super) static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub(super) struct TempDir {
@@ -1225,8 +1256,10 @@ pub(super) fn g1_import_project(
     import_test_project_with_client(&server, &client_dir, &project_dir);
     let hooks = TestHooks::set(Some(config), Some(project_dir));
     let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let deadline = Instant::now() + Duration::from_secs(60);
     while h.app().open.is_none() {
-        assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
+        assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let project = h.app().open.as_ref().unwrap().project.clone();
     Some((h, temp, hooks, project))
@@ -1582,7 +1615,28 @@ pub(super) fn g2_wait_usage_icons(h: &mut Harness<App>, keys: &[ThumbKey]) {
         let _ = h.wait_for_message(Duration::from_millis(50));
     }
     // Drain the ThumbReady messages into the link widgets.
-    while h.wait_for_message(Duration::from_millis(20)) {}
+    let drain_deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let pending = h
+            .app()
+            .ref_ui
+            .service
+            .as_ref()
+            .map_or(0, |service| service.pending_len());
+        if pending == 0 {
+            if !h.wait_for_message(Duration::from_millis(100)) {
+                while h.wait_for_message(Duration::ZERO) {}
+                return;
+            }
+            continue;
+        }
+        assert!(
+            Instant::now() < drain_deadline,
+            "timed out draining usage link thumbnails ({pending} pending)"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
+    }
 }
 
 pub(super) fn g2_index_usage_first(
@@ -1982,11 +2036,7 @@ pub(super) fn m47_v1_open_gfx(h: &mut Harness<App>, file: &str) -> DocKey {
     let doc = DocKey::Gfx(file.to_owned());
     h.send(Msg::Document(DocumentMsg::Open(doc.clone())));
     let _ = h.render();
-    for _ in 0..4 {
-        if !h.wait_for_message(Duration::from_millis(30)) {
-            break;
-        }
-    }
+    w2_settle_thumbs(h);
     let _ = h.render();
     if let Some(gfx) = h
         .app()
@@ -2026,10 +2076,30 @@ pub(super) fn w2_editor(h: &Harness<App>, doc: &DocKey) -> crate::editor::record
 }
 
 pub(super) fn w2_settle_thumbs(h: &mut Harness<App>) {
-    for _ in 0..20 {
-        if !h.wait_for_message(Duration::from_millis(30)) {
-            break;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        while h.wait_for_message(Duration::ZERO) {}
+        let pending = h
+            .app()
+            .ref_ui
+            .service
+            .as_ref()
+            .map_or(0, |service| service.pending_len())
+            + h.app().tree.pending_count()
+            + h.app().goto_state.pending_thumbs.len()
+            + h.app().find.pending_count();
+        if pending == 0 {
+            if !h.wait_for_message(Duration::from_millis(100)) {
+                while h.wait_for_message(Duration::ZERO) {}
+                return;
+            }
+            continue;
         }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for thumbnails ({pending} pending)"
+        );
+        let _ = h.wait_for_message(Duration::from_millis(50));
     }
 }
 

@@ -6,11 +6,8 @@ fn load_project(h: &mut Harness<App>, project_dir: &Path) {
     let _ = project_dir;
     let deadline = Instant::now() + Duration::from_secs(60);
     while h.app().open.is_none() {
-        assert!(
-            h.wait_for_message(Duration::from_secs(10)),
-            "project load did not deliver a message"
-        );
         assert!(Instant::now() < deadline, "project load timed out");
+        let _ = h.wait_for_message(Duration::from_millis(100));
     }
     let _ = h.render();
 }

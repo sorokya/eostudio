@@ -526,11 +526,8 @@ fn map_document_town_snapshot_with_overlays() {
 }
 
 #[test]
-fn busiest_map_release_timing() {
-    if cfg!(debug_assertions) {
-        eprintln!("skipping busiest_map_release_timing in debug; run with --release");
-        return;
-    }
+#[ignore = "perf: run with cargo xtask perf"]
+fn perf_busiest_map_release_timing() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping busiest map timing: test data is missing");
         return;
@@ -615,16 +612,19 @@ fn busiest_map_release_timing() {
     let build_ms = avg(&build_times);
     let frame_ms = avg(&frame_times);
     eprintln!(
-        "busiest map {} ({}): {} sprites in 1024x768; scene build {:.3} ms; CPU frame {:.3} ms ({:.1} fps)",
+        "perf busiest map {} ({}): {} sprites in 1024x768; {} build; CPU frame {:.1} fps",
         key,
         map.header.name,
         expected_count,
-        build_ms,
-        frame_ms,
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
         1000.0 / frame_ms.max(0.001)
     );
-    assert!(build_ms < 100.0, "scene build took {build_ms:.3} ms");
-    assert!(frame_ms < 16.7, "CPU frame took {frame_ms:.3} ms");
+    perf_budget("busiest map scene build", build_ms, 100.0, true);
+    perf_budget("busiest map CPU frame", frame_ms, 16.7, true);
 }
 
 #[test]
