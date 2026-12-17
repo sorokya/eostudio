@@ -41,6 +41,17 @@ pub fn ids_to_refs(
     convert_record_to_refs(record, &schema.fields, schema, lookup, "")
 }
 
+/// Converts reference fields of a record whose fields are not the schema's
+/// top-level fields (for example a map entity layer record).
+pub fn ids_to_refs_fields(
+    record: &Record,
+    fields: &[Field],
+    schema: &Schema,
+    lookup: &dyn Fn(&str, u32) -> Option<Key>,
+) -> Record {
+    convert_record_to_refs(record, fields, schema, lookup, "")
+}
+
 /// Converts reference fields in a project record from keys back to numeric ids.
 ///
 /// Unknown keys are an error naming the field path. `Dangling` ids are written
@@ -52,6 +63,17 @@ pub fn refs_to_ids(
     lookup: &dyn Fn(&str, &Key) -> Option<u32>,
 ) -> Result<Record, RefError> {
     convert_record_to_ids(record, &schema.fields, schema, lookup, "")
+}
+
+/// Converts reference keys of a record whose fields are not the schema's
+/// top-level fields back to numeric ids.
+pub fn refs_to_ids_fields(
+    record: &Record,
+    fields: &[Field],
+    schema: &Schema,
+    lookup: &dyn Fn(&str, &Key) -> Option<u32>,
+) -> Result<Record, RefError> {
+    convert_record_to_ids(record, fields, schema, lookup, "")
 }
 
 fn join_path(prefix: &str, name: &str) -> String {

@@ -4140,6 +4140,11 @@ fn encode_encoding_sample(
             field: path.to_owned(),
             message: "length item cannot be encoded as a field value".to_owned(),
         }),
+        Encoding::Text { .. } | Encoding::Named { .. } => Err(SchemaEditError::Encode {
+            offset: start,
+            field: path.to_owned(),
+            message: "named/map text encoding is not editable here".to_owned(),
+        }),
         Encoding::String { length } => {
             let FieldType::String { max_length } = ty else {
                 return Err(SchemaEditError::Encode {

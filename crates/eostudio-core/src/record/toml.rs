@@ -620,7 +620,7 @@ fn error_at(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn parse_record(
+pub(crate) fn parse_record(
     fields: &[Field],
     schema: &Schema,
     table: &::toml::Table,

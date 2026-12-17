@@ -8,7 +8,7 @@ pub mod refs;
 pub mod toml;
 pub mod value;
 
-pub use refs::{RefError, ids_to_refs, refs_to_ids};
+pub use refs::{RefError, ids_to_refs, ids_to_refs_fields, refs_to_ids, refs_to_ids_fields};
 pub use toml::{
     RecordTomlError, RecordTomlErrorKind, RecordTomlWarning, default_record, owner_field_name,
     record_from_toml, record_from_toml_table, record_from_toml_with_owner,

@@ -37,6 +37,7 @@ use crate::gfx_lib::SheetKind;
 use crate::idlock::{self, IdLock};
 use crate::keys::Key;
 use crate::map::ProjectMap;
+use crate::map_model::MapDocument;
 use crate::record::toml::{
     record_from_toml_with_owner_and_warnings, record_from_toml_with_warnings, record_to_toml,
 };
@@ -179,7 +180,11 @@ pub struct Project {
     /// Attached tables stored with their owner records:
     /// `attached[attached_table][owner_key]` is that owner's list of records.
     pub attached: IndexMap<String, IndexMap<Key, Vec<Record>>>,
+    /// Temporary compatibility view of [`Self::map_documents`] for consumers
+    /// that A2 migrates; see [`crate::map::ProjectMap`].
     pub maps: IndexMap<Key, ProjectMap>,
+    /// Canonical schema-driven map documents keyed by map key.
+    pub map_documents: IndexMap<Key, MapDocument>,
     pub quests: IndexMap<Key, QuestSource>,
     /// Files kept verbatim, keyed by `server/<path>` or `client/<path>`.
     pub passthrough: IndexMap<String, Vec<u8>>,
@@ -237,6 +242,9 @@ impl Project {
         let mut tables = IndexMap::new();
         let mut attached = IndexMap::new();
         for schema in schemas.values() {
+            if schema.table == "maps" {
+                continue;
+            }
             if schema.attach_to.is_some() {
                 attached.insert(schema.table.clone(), IndexMap::<Key, Vec<Record>>::new());
             } else {
@@ -257,6 +265,7 @@ impl Project {
             tables,
             attached,
             maps: IndexMap::new(),
+            map_documents: IndexMap::new(),
             quests: IndexMap::new(),
             passthrough: IndexMap::new(),
             client_files: IndexMap::new(),
@@ -691,6 +700,10 @@ impl Project {
     }
 
     pub fn insert_map(&mut self, key: Key, map: ProjectMap) {
+        let document = self.compat_map_to_document(&map);
+        if let Some(doc) = document {
+            self.map_documents.insert(key.clone(), doc);
+        }
         self.maps.insert(key.clone(), map);
         self.mark_map_dirty(&key);
     }
@@ -698,6 +711,10 @@ impl Project {
     /// Inserts or replaces a map at `index` in the map table (clamped to the
     /// end), keeping its former position on renames.
     pub fn insert_map_at(&mut self, key: Key, index: usize, map: ProjectMap) {
+        let document = self.compat_map_to_document(&map);
+        if let Some(doc) = document {
+            self.map_documents.insert(key.clone(), doc);
+        }
         if self.maps.contains_key(&key) {
             self.maps.insert(key.clone(), map);
         } else {
@@ -705,6 +722,48 @@ impl Project {
                 .shift_insert(index.min(self.maps.len()), key.clone(), map);
         }
         self.mark_map_dirty(&key);
+    }
+
+    /// Inserts a canonical generic map document and builds its temporary
+    /// compatibility view.
+    pub fn insert_map_document(&mut self, key: Key, document: MapDocument) {
+        if let Some(schema) = self.schemas.get("maps").cloned() {
+            let view = ProjectMap::from_document(&document, &schema);
+            self.maps.insert(key.clone(), view);
+        }
+        self.map_documents.insert(key.clone(), document);
+        self.mark_map_dirty(&key);
+    }
+
+    /// Returns the canonical generic map document for `key`.
+    pub fn map_document(&self, key: &Key) -> Option<&MapDocument> {
+        self.map_documents.get(key)
+    }
+
+    /// Returns the generic map document for `key`, reconciling it with the
+    /// temporary compatibility view when a legacy consumer edited the view.
+    pub fn resolved_map_document(&self, key: &Key) -> Option<MapDocument> {
+        let schema = self.schemas.get("maps")?;
+        let existing = self.map_documents.get(key).cloned();
+        let view = self.maps.get(key);
+        match (existing, view) {
+            (Some(existing), Some(view)) => {
+                let from_doc = ProjectMap::from_document(&existing, schema);
+                if from_doc == *view {
+                    Some(existing)
+                } else {
+                    Some(view.to_document(schema))
+                }
+            }
+            (None, Some(view)) => Some(view.to_document(schema)),
+            (Some(existing), None) => Some(existing),
+            (None, None) => None,
+        }
+    }
+
+    fn compat_map_to_document(&self, map: &ProjectMap) -> Option<MapDocument> {
+        let schema = self.schemas.get("maps")?;
+        Some(map.to_document(schema))
     }
 
     pub fn map_mut(&mut self, key: &Key) -> Option<&mut ProjectMap> {
@@ -717,6 +776,7 @@ impl Project {
 
     pub fn remove_map(&mut self, key: &Key) -> Option<ProjectMap> {
         let removed = self.maps.shift_remove(key);
+        self.map_documents.shift_remove(key);
         if removed.is_some() {
             self.dirty.maps.remove(key);
             self.dirty.deleted_maps.insert(key.clone());
@@ -791,6 +851,14 @@ impl Project {
                 schema_entries.push((table, join(&schema_dir, &entry.name)));
             }
         }
+        let mut added_maps_schema = false;
+        if !schema_entries.iter().any(|(table, _)| table == "maps")
+            && let Some(source) = presets::preset_map_source(&manifest.preset)
+        {
+            schema_entries.push(("maps".to_owned(), join(&schema_dir, "maps.toml")));
+            added_maps_schema = true;
+            let _ = source;
+        }
         schema_entries.sort_by(|left, right| {
             let rank = |name: &str| {
                 presets::TABLE_NAMES
@@ -822,8 +890,14 @@ impl Project {
         let mut sources = IndexMap::new();
         let mut original_sources = IndexMap::new();
         for (table, path) in schema_entries {
-            let bytes = fs.read(&path)?;
-            let source = utf8(&path, &bytes)?;
+            let source = if added_maps_schema && table == "maps" && !fs.exists(&path)? {
+                presets::preset_map_source(&manifest.preset)
+                    .map(|(_, source)| source.to_owned())
+                    .unwrap_or_default()
+            } else {
+                let bytes = fs.read(&path)?;
+                utf8(&path, &bytes)?
+            };
             original_sources.insert(table.clone(), source.clone());
             let source = match presets::upgrade_unmodified_schema(&manifest.preset, &table, &source)
             {
@@ -959,6 +1033,9 @@ impl Project {
         let mut tables = IndexMap::new();
         let mut attached = IndexMap::new();
         for schema in schemas.values() {
+            if schema.table == "maps" {
+                continue;
+            }
             if schema.attach_to.is_some() {
                 attached.insert(schema.table.clone(), IndexMap::<Key, Vec<Record>>::new());
             } else {
@@ -969,7 +1046,7 @@ impl Project {
         let mut jobs = Vec::new();
         // Records of normal tables.
         for schema in schemas.values() {
-            if schema.attach_to.is_some() {
+            if schema.attach_to.is_some() || schema.table == "maps" {
                 continue;
             }
             let dir = join(root, &schema.table);
@@ -1089,6 +1166,7 @@ impl Project {
 
         let results = run_jobs(fs, &schemas, &jobs);
         let mut maps = IndexMap::new();
+        let mut map_documents = IndexMap::new();
         let mut quests = IndexMap::new();
         let mut passthrough = IndexMap::new();
         let mut client_files = IndexMap::new();
@@ -1121,7 +1199,11 @@ impl Project {
                     tables.entry(table).or_default().insert(key, record);
                 }
                 ParsedJob::Map { key, map } => {
-                    maps.insert(key, *map);
+                    if let Some(schema) = schemas.get("maps") {
+                        let view = ProjectMap::from_document(&map, schema);
+                        maps.insert(key.clone(), view);
+                    }
+                    map_documents.insert(key, *map);
                 }
                 ParsedJob::Quest { key, source } => {
                     quests.insert(key, source);
@@ -1143,6 +1225,9 @@ impl Project {
         let mut dirty = Dirty::default();
         for table in upgraded_schemas.iter().chain(fallback_schemas.iter()) {
             dirty.schemas.insert(table.clone());
+        }
+        if added_maps_schema {
+            dirty.schemas.insert("maps".to_owned());
         }
         let formulas_path = join(root, FORMULAS_FILE);
         let formulas = if fs.exists(&formulas_path)? {
@@ -1268,6 +1353,12 @@ impl Project {
                 migrated_tables.join(", ")
             ));
         }
+        if added_maps_schema {
+            load_notes.push(format!(
+                "Added schema/maps.toml from the current {} preset (save to apply)",
+                manifest.preset
+            ));
+        }
         if !upgraded_schemas.is_empty() {
             let mut tables = upgraded_schemas.clone();
             tables.sort();
@@ -1288,6 +1379,7 @@ impl Project {
             tables,
             attached,
             maps,
+            map_documents,
             quests,
             passthrough,
             client_files,
@@ -1375,11 +1467,21 @@ impl Project {
         }
 
         for key in &dirty.maps {
-            if let Some(map) = self.maps.get(key) {
-                let text = map.to_toml();
-                let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
-                write_if_changed(fs, &path, text.as_bytes())?;
-            }
+            let Some(schema) = self.schemas.get("maps").cloned() else {
+                if let Some(map) = self.maps.get(key) {
+                    let text = map.to_toml();
+                    let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
+                    write_if_changed(fs, &path, text.as_bytes())?;
+                }
+                continue;
+            };
+            let Some(document) = self.resolved_map_document(key) else {
+                continue;
+            };
+            self.map_documents.insert(key.clone(), document.clone());
+            let text = document.to_toml(&schema);
+            let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
+            write_if_changed(fs, &path, text.as_bytes())?;
         }
         for key in &dirty.deleted_maps {
             let path = join(root, &format!("{MAPS_DIR}/{key}.toml"));
@@ -1596,7 +1698,7 @@ enum ParsedJob {
     },
     Map {
         key: Key,
-        map: Box<ProjectMap>,
+        map: Box<MapDocument>,
     },
     Quest {
         key: Key,
@@ -1660,7 +1762,10 @@ fn parse_job(
         JobKind::Map { key } => {
             let bytes = fs.read(&job.path).map_err(|error| error.to_string())?;
             let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
-            let map = ProjectMap::from_toml(&text).map_err(|error| error.to_string())?;
+            let schema = schemas
+                .get("maps")
+                .ok_or_else(|| "missing schema table `maps`".to_owned())?;
+            let map = MapDocument::from_toml(schema, &text).map_err(|error| error.to_string())?;
             Ok(ParsedJob::Map {
                 key: key.clone(),
                 map: Box::new(map),

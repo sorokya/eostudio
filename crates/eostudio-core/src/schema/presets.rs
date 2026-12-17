@@ -22,6 +22,7 @@ pub const TABLE_NAMES: &[&str] = &[
     "drops",
     "inns",
     "talk",
+    "maps",
 ];
 
 /// Tables that references may name even though they have fixed layouts in code
@@ -53,6 +54,7 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
             ("drops", include_str!("../../presets/0.3.x/drops.toml")),
             ("inns", include_str!("../../presets/0.3.x/inns.toml")),
             ("talk", include_str!("../../presets/0.3.x/talk.toml")),
+            ("maps", include_str!("../../presets/0.3.x/maps.toml")),
         ],
         "0.0.28" => vec![
             ("items", include_str!("../../presets/0.0.28/items.toml")),
@@ -67,9 +69,15 @@ pub fn preset_sources(preset: &str) -> Vec<(&'static str, &'static str)> {
             ("drops", include_str!("../../presets/0.0.28/drops.toml")),
             ("inns", include_str!("../../presets/0.0.28/inns.toml")),
             ("talk", include_str!("../../presets/0.0.28/talk.toml")),
+            ("maps", include_str!("../../presets/0.0.28/maps.toml")),
         ],
         other => panic!("unknown schema preset `{other}`"),
     }
+}
+
+/// The built-in map schema source for a preset as `(table, source)`.
+pub fn preset_map_source(preset: &str) -> Option<(&'static str, &'static str)> {
+    current_source(preset, "maps").map(|source| ("maps", source))
 }
 
 /// Upgrades a per-project schema file that is still byte-for-byte a built-in
@@ -158,6 +166,11 @@ fn current_source(preset: &str, table: &str) -> Option<&'static str> {
                     "../../presets/",
                     $version,
                     "/talk.toml"
+                ))),
+                "maps" => Some(include_str!(concat!(
+                    "../../presets/",
+                    $version,
+                    "/maps.toml"
                 ))),
                 _ => None,
             }

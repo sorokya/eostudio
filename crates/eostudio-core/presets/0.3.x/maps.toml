@@ -1,0 +1,988 @@
+# Map schema, preset 0.3.x: header fields, graphic layers, tile-spec grid,
+# entity layers and the EMF layout.
+#
+# EMF layout sources: eo-verity server/src/game/Mapcontrol.cpp:874-1045 and
+# client/game-0.3.29k/Mapprotection.cpp:160-450 (map name and sign text
+# encoding Packetcontrols.cpp:638-685); eolib 3.4.0 eo-protocol/xml/map/protocol.xml.
+# Layer render rules: docs/rendering/map.md §1.1 and client/game-0.3.29k/TMainForm.cpp.
+table = "maps"
+description = "Map documents: header, nine ordered graphic layers, tile-spec grid, NPC/item spawns, legacy doors, warps and signs."
+
+# Map header enums. eo-protocol/xml/map/protocol.xml:2-37.
+[enums.MapType]
+normal = 0
+pk = 3
+
+[enums.TimedEffect]
+none = 0
+hp_drain = 1
+tp_drain = 2
+quake1 = 3
+quake2 = 4
+quake3 = 5
+quake4 = 6
+
+[enums.MusicControl]
+interrupt_if_different_play_once = 0
+interrupt_play_once = 1
+finish_play_once = 2
+interrupt_if_different_play_repeat = 3
+interrupt_play_repeat = 4
+finish_play_repeat = 5
+interrupt_play_nothing = 6
+
+# Tile-spec enum. Stored values are eo-protocol/xml/map/protocol.xml:39-84;
+# the client's internal TileSpec is one lower for values 1-36
+# (client/game-0.3.29k/Mapobject.h:40-69, docs/rendering/map.md §7.3).
+[enums.TileSpec]
+wall = 0
+chair_down = 1
+chair_left = 2
+chair_right = 3
+chair_up = 4
+chair_down_right = 5
+chair_up_left = 6
+chair_all = 7
+reserved8 = 8
+chest = 9
+reserved10 = 10
+reserved11 = 11
+reserved12 = 12
+reserved13 = 13
+reserved14 = 14
+reserved15 = 15
+bank_vault = 16
+npc_boundary = 17
+edge = 18
+fake_wall = 19
+board1 = 20
+board2 = 21
+board3 = 22
+board4 = 23
+board5 = 24
+board6 = 25
+board7 = 26
+board8 = 27
+jukebox = 28
+jump = 29
+water = 30
+reserved31 = 31
+arena = 32
+ambient_source = 33
+timed_spikes = 34
+spikes = 35
+hidden_spikes = 36
+
+# Spec icons use the editor's synthetic marker library gfx000 at resource
+# 200 + stored spec value (crates/eostudio-render/src/map/mod.rs SPEC_MARKER_BASE).
+[enum_attrs.TileSpec.wall]
+icon = "gfx000:200"
+[enum_attrs.TileSpec.chair_down]
+icon = "gfx000:201"
+[enum_attrs.TileSpec.chair_left]
+icon = "gfx000:202"
+[enum_attrs.TileSpec.chair_right]
+icon = "gfx000:203"
+[enum_attrs.TileSpec.chair_up]
+icon = "gfx000:204"
+[enum_attrs.TileSpec.chair_down_right]
+icon = "gfx000:205"
+[enum_attrs.TileSpec.chair_up_left]
+icon = "gfx000:206"
+[enum_attrs.TileSpec.chair_all]
+icon = "gfx000:207"
+[enum_attrs.TileSpec.reserved8]
+icon = "gfx000:208"
+[enum_attrs.TileSpec.chest]
+icon = "gfx000:209"
+[enum_attrs.TileSpec.reserved10]
+icon = "gfx000:210"
+[enum_attrs.TileSpec.reserved11]
+icon = "gfx000:211"
+[enum_attrs.TileSpec.reserved12]
+icon = "gfx000:212"
+[enum_attrs.TileSpec.reserved13]
+icon = "gfx000:213"
+[enum_attrs.TileSpec.reserved14]
+icon = "gfx000:214"
+[enum_attrs.TileSpec.reserved15]
+icon = "gfx000:215"
+[enum_attrs.TileSpec.bank_vault]
+icon = "gfx000:216"
+[enum_attrs.TileSpec.npc_boundary]
+icon = "gfx000:217"
+[enum_attrs.TileSpec.edge]
+icon = "gfx000:218"
+[enum_attrs.TileSpec.fake_wall]
+icon = "gfx000:219"
+[enum_attrs.TileSpec.board1]
+icon = "gfx000:220"
+[enum_attrs.TileSpec.board2]
+icon = "gfx000:221"
+[enum_attrs.TileSpec.board3]
+icon = "gfx000:222"
+[enum_attrs.TileSpec.board4]
+icon = "gfx000:223"
+[enum_attrs.TileSpec.board5]
+icon = "gfx000:224"
+[enum_attrs.TileSpec.board6]
+icon = "gfx000:225"
+[enum_attrs.TileSpec.board7]
+icon = "gfx000:226"
+[enum_attrs.TileSpec.board8]
+icon = "gfx000:227"
+[enum_attrs.TileSpec.jukebox]
+icon = "gfx000:228"
+[enum_attrs.TileSpec.jump]
+icon = "gfx000:229"
+[enum_attrs.TileSpec.water]
+icon = "gfx000:230"
+[enum_attrs.TileSpec.reserved31]
+icon = "gfx000:231"
+[enum_attrs.TileSpec.arena]
+icon = "gfx000:232"
+[enum_attrs.TileSpec.ambient_source]
+icon = "gfx000:233"
+[enum_attrs.TileSpec.timed_spikes]
+icon = "gfx000:234"
+[enum_attrs.TileSpec.spikes]
+icon = "gfx000:235"
+[enum_attrs.TileSpec.hidden_spikes]
+icon = "gfx000:236"
+
+[[fields]]
+name = "rid"
+type = "list"
+min_items = 2
+max_items = 2
+of = { type = "int", min = 0, max = 64008 }
+default = [0, 0]
+label = "Signature"
+help = "Two map signature shorts carried for byte identity and sent with the map size."
+
+[[fields]]
+name = "name"
+type = "string"
+max_length = 24
+default = ""
+roles = ["name"]
+label = "Name"
+help = "Map name shown in-game and used as the map key suggestion."
+
+[[fields]]
+name = "type"
+type = "enum"
+enum = "MapType"
+default = "normal"
+label = "Map type"
+help = "Normal maps allow safe play; PK maps enable player-versus-player attacks."
+
+[[fields]]
+name = "timed_effect"
+type = "enum"
+enum = "TimedEffect"
+default = "none"
+label = "Timed effect"
+help = "Hazard effect applied while a player stands on the map: HP or TP drain, or one of four quake levels."
+
+[[fields]]
+name = "music"
+type = "struct"
+fields = [
+  { name = "id", type = "int", min = 0, max = 252, default = 0, label = "Music id" },
+  { name = "control", type = "enum", enum = "MusicControl", default = "interrupt_if_different_play_once", label = "Music control" },
+]
+default = { id = 0, control = "interrupt_if_different_play_once" }
+label = "Music"
+help = "Background music track and how a new track replaces the current one."
+
+[[fields]]
+name = "ambient_sound_id"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Ambient sound"
+help = "Ambient sound loop played on the map; 0 means none."
+
+[[fields]]
+name = "width"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Width"
+help = "Stored map width; the tile grid runs from 0 through width inclusive."
+
+[[fields]]
+name = "height"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Height"
+help = "Stored map height; the tile grid runs from 0 through height inclusive."
+
+[[fields]]
+name = "fill_tile"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Fill tile"
+help = "Ground graphic prefilled on every tile before explicit ground tiles overwrite it."
+
+[[fields]]
+name = "map_available"
+type = "bool"
+default = true
+label = "Map available"
+help = "Whether the minimap is available for this map."
+
+[[fields]]
+name = "can_scroll"
+type = "bool"
+default = true
+label = "Scrolls allowed"
+help = "Whether teleport scrolls can be used on this map."
+
+[[fields]]
+name = "relog_x"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Relog X"
+help = "X tile used when a character relogs indoors." 
+
+[[fields]]
+name = "relog_y"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Relog Y"
+help = "Y tile used when a character relogs indoors."
+
+[[fields]]
+name = "reserved_header_byte"
+type = "int"
+min = 0
+max = 252
+default = 0
+reserved = true
+label = "Reserved header byte"
+help = "Unused header byte kept for byte-identical exports."
+
+# Ordered graphic layers, in EMF file order. The renderer uses these rules
+# (docs/rendering/map.md §1.1; client/game-0.3.29k/TMainForm.cpp:1556-2336).
+[[map.graphic_layers]]
+key = "ground"
+label = "Ground"
+gfx = "gfx003"
+resource_offset = 100
+pass = "ground"
+order = 0
+anchor = "top_left"
+offset_x = 0
+offset_y = 0
+animation = "tile"
+animation_threshold = 250
+animation_frames = 4
+fill_field = "fill_tile"
+icon = "gfx003:101"
+
+[[map.graphic_layers]]
+key = "objects"
+label = "Objects"
+gfx = "gfx004"
+resource_offset = 100
+pass = "row"
+order = 20
+anchor = "bottom_center"
+offset_x = 30
+offset_y = 30
+icon = "gfx004:101"
+
+[[map.graphic_layers]]
+key = "overlay"
+label = "Overlay"
+gfx = "gfx005"
+resource_offset = 100
+pass = "row"
+order = 30
+anchor = "bottom_center"
+offset_x = 30
+offset_y = 30
+icon = "gfx005:101"
+
+[[map.graphic_layers]]
+key = "down_wall"
+label = "Down Wall"
+gfx = "gfx006"
+resource_offset = 100
+pass = "row"
+order = 40
+anchor = "bottom_left"
+offset_x = 0
+offset_y = 31
+animation = "wall"
+animation_threshold = 120
+animation_frames = 4
+icon = "gfx006:101"
+
+[[map.graphic_layers]]
+key = "right_wall"
+label = "Right Wall"
+gfx = "gfx006"
+resource_offset = 100
+pass = "row"
+order = 50
+anchor = "bottom_left"
+offset_x = 0
+offset_y = 47
+cell_offset_y = 1
+animation = "wall"
+animation_threshold = 120
+animation_frames = 4
+icon = "gfx006:102"
+
+[[map.graphic_layers]]
+key = "roof"
+label = "Roof"
+gfx = "gfx007"
+resource_offset = 100
+pass = "row"
+order = 60
+anchor = "top_left"
+offset_x = 0
+offset_y = -64
+icon = "gfx007:101"
+
+[[map.graphic_layers]]
+key = "top"
+label = "Top"
+gfx = "gfx003"
+resource_offset = 100
+pass = "row"
+order = 10
+anchor = "top_left"
+offset_x = 0
+offset_y = -32
+icon = "gfx003:102"
+
+[[map.graphic_layers]]
+key = "shadow"
+label = "Shadow"
+gfx = "gfx022"
+resource_offset = 100
+pass = "shadow"
+order = 0
+anchor = "top_left"
+offset_x = -24
+offset_y = -12
+blend_alpha = 48
+icon = "gfx022:101"
+
+[[map.graphic_layers]]
+key = "overlay2"
+label = "Overlay 2"
+gfx = "gfx005"
+resource_offset = 100
+pass = "overlay2"
+order = 0
+anchor = "bottom_center"
+offset_x = 30
+offset_y = 30
+icon = "gfx005:102"
+
+# Grid layers: the tile-spec grid.
+[[map.grid_layers]]
+key = "specs"
+label = "Specs"
+enum = "TileSpec"
+field = "tile_spec"
+role = "spec"
+
+# Entity layers. Fields are stored in canonical TOML order; the EMF layout
+# below binds them in binary order.
+[[map.entity_layers]]
+key = "spawns"
+label = "NPC Spawns"
+role = "npc_spawn"
+stack = true
+row_grouped = false
+
+[[map.entity_layers.fields]]
+name = "npc"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "npcs"
+label = "NPC"
+help = "NPC spawned on the map."
+
+[[map.entity_layers.fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_x"]
+label = "X"
+
+[[map.entity_layers.fields]]
+name = "y"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_y"]
+label = "Y"
+
+[[map.entity_layers.fields]]
+name = "spawn_type"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Spawn type"
+help = "NPC movement speed class: higher values make the NPC stand still longer."
+
+[[map.entity_layers.fields]]
+name = "time"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Respawn time"
+unit = "seconds"
+help = "Seconds before the NPC respawns after dying."
+
+[[map.entity_layers.fields]]
+name = "amount"
+type = "int"
+min = 0
+max = 252
+default = 1
+label = "Amount"
+help = "Number of copies spawned at this tile."
+
+[[map.entity_layers]]
+key = "doors"
+label = "Legacy Door Keys"
+role = "door_key"
+stack = false
+row_grouped = false
+
+[[map.entity_layers.fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_x"]
+label = "X"
+
+[[map.entity_layers.fields]]
+name = "y"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_y"]
+label = "Y"
+
+[[map.entity_layers.fields]]
+name = "key"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Key number"
+help = "Key number required to open the door; 0 means no key."
+
+[[map.entity_layers]]
+key = "chests"
+label = "Item Spawns"
+role = "item_spawn"
+stack = true
+row_grouped = false
+
+[[map.entity_layers.fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_x"]
+label = "X"
+
+[[map.entity_layers.fields]]
+name = "y"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_y"]
+label = "Y"
+
+[[map.entity_layers.fields]]
+name = "key"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Key number"
+help = "Key number required to open the chest; 0 opens for anyone."
+
+[[map.entity_layers.fields]]
+name = "chest_slot"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Chest slot"
+help = "Chest slot index; rows in the same slot are alternative refills."
+
+[[map.entity_layers.fields]]
+name = "item"
+type = "int"
+min = 0
+max = 64008
+default = 0
+roles = ["ref"]
+ref = "items"
+label = "Item"
+
+[[map.entity_layers.fields]]
+name = "time"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Refill time"
+help = "Chest refill delay in chest ticks."
+
+[[map.entity_layers.fields]]
+name = "amount"
+type = "int"
+min = 0
+max = 16194276
+default = 1
+label = "Amount"
+
+[[map.entity_layers]]
+key = "warps"
+label = "Warps"
+role = "warp"
+stack = false
+row_grouped = true
+
+[[map.entity_layers.fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_x"]
+label = "X"
+
+[[map.entity_layers.fields]]
+name = "y"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_y"]
+label = "Y"
+
+[[map.entity_layers.fields]]
+name = "to"
+type = "struct"
+label = "Destination"
+fields = [
+  { name = "map", type = "int", min = 0, max = 64008, default = 0, roles = ["ref", "coord_map"], ref = "maps", label = "Map" },
+  { name = "x", type = "int", min = 0, max = 252, default = 0, roles = ["coord_x"], label = "X" },
+  { name = "y", type = "int", min = 0, max = 252, default = 0, roles = ["coord_y"], label = "Y" },
+]
+
+[[map.entity_layers.fields]]
+name = "level_required"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Level required"
+
+[[map.entity_layers.fields]]
+name = "door"
+type = "int"
+min = 0
+max = 64008
+default = 0
+label = "Door"
+help = "0 is an open warp tile; 1 is a door without a key; higher values are the key number."
+
+[[map.entity_layers]]
+key = "signs"
+label = "Signs"
+role = "sign"
+stack = false
+row_grouped = false
+
+[[map.entity_layers.fields]]
+name = "x"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_x"]
+label = "X"
+
+[[map.entity_layers.fields]]
+name = "y"
+type = "int"
+min = 0
+max = 252
+default = 0
+roles = ["coord_y"]
+label = "Y"
+
+[[map.entity_layers.fields]]
+name = "string_data"
+type = "string"
+max_length = 64007
+default = ""
+label = "Text"
+help = "Sign title followed by its message."
+
+[[map.entity_layers.fields]]
+name = "title_length"
+type = "int"
+min = 0
+max = 252
+default = 0
+label = "Title length"
+help = "Number of characters at the start of the text that form the title."
+
+# Single-document EMF layout (M7 A1). The map document is one record whose
+# fields are the header fields and the layer keys above.
+[layouts.emf]
+kind = "single"
+
+[layouts.emf.header]
+magic = "EMF"
+
+[layouts.emf.encodings.map_name]
+encoding = "fixed_string"
+length = 24
+pad = 255
+transform = "emf"
+
+[layouts.emf.encodings.sign_string]
+encoding = "string"
+prefix = "short"
+length_offset = 1
+transform = "emf"
+
+[[layouts.emf.header.items]]
+field = "rid"
+encoding = "array"
+count = 2
+items = [
+  { encoding = "short" },
+]
+
+[[layouts.emf.header.items]]
+field = "name"
+encoding = "map_name"
+
+[[layouts.emf.header.items]]
+field = "type"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "timed_effect"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "music"
+encoding = "struct"
+items = [
+  { field = "id", encoding = "char" },
+  { field = "control", encoding = "char" },
+]
+
+[[layouts.emf.header.items]]
+field = "ambient_sound_id"
+encoding = "short"
+
+[[layouts.emf.header.items]]
+field = "width"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "height"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "fill_tile"
+encoding = "short"
+
+[[layouts.emf.header.items]]
+field = "map_available"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "can_scroll"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "relog_x"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "relog_y"
+encoding = "char"
+
+[[layouts.emf.header.items]]
+field = "reserved_header_byte"
+encoding = "char"
+
+[[layouts.emf.items]]
+length = "spawns_count"
+encoding = "char"
+
+[[layouts.emf.items]]
+field = "spawns"
+encoding = "array"
+count = "spawns_count"
+items = [
+  { field = "x", encoding = "char" },
+  { field = "y", encoding = "char" },
+  { field = "npc", encoding = "short" },
+  { field = "spawn_type", encoding = "char" },
+  { field = "time", encoding = "short" },
+  { field = "amount", encoding = "char" },
+]
+
+[[layouts.emf.items]]
+length = "doors_count"
+encoding = "char"
+
+[[layouts.emf.items]]
+field = "doors"
+encoding = "array"
+count = "doors_count"
+items = [
+  { field = "x", encoding = "char" },
+  { field = "y", encoding = "char" },
+  { field = "key", encoding = "short" },
+]
+
+[[layouts.emf.items]]
+length = "items_count"
+encoding = "char"
+
+[[layouts.emf.items]]
+field = "chests"
+encoding = "array"
+count = "items_count"
+items = [
+  { field = "x", encoding = "char" },
+  { field = "y", encoding = "char" },
+  { field = "key", encoding = "short" },
+  { field = "chest_slot", encoding = "char" },
+  { field = "item", encoding = "short" },
+  { field = "time", encoding = "short" },
+  { field = "amount", encoding = "three" },
+]
+
+[[layouts.emf.items]]
+field = "specs"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "tile_spec", encoding = "char" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "warps"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "to", encoding = "struct", items = [
+        { field = "map", encoding = "short" },
+        { field = "x", encoding = "char" },
+        { field = "y", encoding = "char" },
+      ] },
+      { field = "level_required", encoding = "char" },
+      { field = "door", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "ground"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "objects"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "overlay"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "down_wall"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "right_wall"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "roof"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "top"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "shadow"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+field = "overlay2"
+encoding = "struct"
+items = [
+  { length = "rows_count", encoding = "char" },
+  { field = "rows", encoding = "array", count = "rows_count", items = [
+    { field = "y", encoding = "char" },
+    { length = "tiles_count", encoding = "char" },
+    { field = "tiles", encoding = "array", count = "tiles_count", items = [
+      { field = "x", encoding = "char" },
+      { field = "graphic", encoding = "short" },
+    ] },
+  ] },
+]
+
+[[layouts.emf.items]]
+length = "signs_count"
+encoding = "char"
+
+[[layouts.emf.items]]
+field = "signs"
+encoding = "array"
+count = "signs_count"
+items = [
+  { field = "x", encoding = "char" },
+  { field = "y", encoding = "char" },
+  { field = "string_data", encoding = "sign_string" },
+  { field = "title_length", encoding = "char" },
+]

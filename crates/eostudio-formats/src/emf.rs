@@ -11,81 +11,64 @@
 //! Only `eolib::data::{EoReader, EoWriter}` is used for EO numbers; the map
 //! model and layout are our own (DESIGN.md D4).
 
-use eolib::data::{EoReader, EoWriter};
+use std::fmt;
+
 use eostudio_core::keys::Key;
 use eostudio_core::map::ProjectMap;
+use eostudio_core::map_model::MapDocument;
 use eostudio_core::record::{RefError, RefValue};
+use eostudio_core::schema::{Encoding, ScalarEncoding, Schema, TextLength, presets};
 use serde::{Deserialize, Serialize};
 
-use crate::text::{decode_cp1252, encode_cp1252};
+use crate::codec;
 
-const MAGIC: &[u8; 3] = b"EMF";
-const NAME_FIELD_OFFSET: usize = 7;
-const NAME_FIELD_LEN: usize = 24;
-const NAME_FIELD_END: usize = NAME_FIELD_OFFSET + NAME_FIELD_LEN;
 const GRAPHIC_LAYER_COUNT: usize = 9;
-/// Maximum value of an EO `char` (eolib `eolib::data::CHAR_MAX`).
-const CHAR_MAX: i32 = 253;
-/// Maximum value of an EO `short` (eolib `eolib::data::SHORT_MAX`).
-const SHORT_MAX: i32 = CHAR_MAX * CHAR_MAX;
+/// The EMF layout name in the maps schema.
+pub const EMF_LAYOUT: &str = "emf";
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum EmfError {
-    #[error(
-        "offset {offset:#x} ({context}): unexpected end of input: need {needed} byte(s), only {remaining} remain"
-    )]
-    Truncated {
-        offset: usize,
-        context: &'static str,
-        needed: usize,
-        remaining: usize,
-    },
-    #[error("offset {offset:#x} ({context}): expected \"EMF\" magic, found {found:?}")]
-    BadMagic {
-        offset: usize,
-        context: &'static str,
-        found: Vec<u8>,
-    },
-    #[error("offset {offset:#x} ({context}): invalid length {length}")]
-    InvalidLength {
-        offset: usize,
-        context: &'static str,
-        length: i64,
-    },
-    #[error("offset {offset:#x} ({context}): value {value} out of range {min}..={max}")]
-    OutOfRange {
-        offset: usize,
-        context: &'static str,
-        value: i64,
-        min: i64,
-        max: i64,
-    },
-    #[error("offset {offset:#x} ({context}): string length {length} exceeds maximum {max}")]
-    StringTooLong {
-        offset: usize,
-        context: &'static str,
-        length: usize,
-        max: usize,
-    },
-    #[error("offset {offset:#x} ({context}): invalid Windows-1252 text: {message}")]
-    Encoding {
-        offset: usize,
-        context: &'static str,
-        message: String,
-    },
-    #[error("offset {offset:#x} ({context}): {trailing} trailing byte(s) after the map")]
-    TrailingBytes {
-        offset: usize,
-        context: &'static str,
-        trailing: usize,
-    },
-    #[error("offset {offset:#x} ({context}): {message}")]
-    Serialize {
-        offset: usize,
-        context: &'static str,
-        message: String,
-    },
+/// A map decode/encode error with the source file (when known), byte offset
+/// and field/layout context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmfError {
+    pub file: Option<String>,
+    pub offset: usize,
+    pub context: String,
+    pub message: String,
 }
+
+impl EmfError {
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub fn file(&self) -> Option<&str> {
+        self.file.as_deref()
+    }
+
+    fn from_codec(file: &str, error: codec::CodecError) -> Self {
+        Self {
+            file: (!file.is_empty()).then(|| file.to_owned()),
+            offset: error.offset,
+            context: error.field,
+            message: error.kind.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for EmfError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(f, "{file}: ")?;
+        }
+        write!(f, "offset {:#x}", self.offset)?;
+        if !self.context.is_empty() {
+            write!(f, " ({})", self.context)?;
+        }
+        write!(f, ": {}", self.message)
+    }
+}
+
+impl std::error::Error for EmfError {}
 
 /// A decoded Endless Map File.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,326 +214,65 @@ pub struct MapSign {
     pub title_length: i32,
 }
 
+/// Decodes map bytes through the schema's single-document EMF layout.
+pub fn decode_map(
+    schema: &Schema,
+    layout_name: &str,
+    file: &str,
+    bytes: &[u8],
+) -> Result<MapDocument, EmfError> {
+    let (_header, record) = codec::decode_single(schema, layout_name, bytes)
+        .map_err(|error| EmfError::from_codec(file, error))?;
+    Ok(MapDocument::from_record(schema, &record))
+}
+
+/// Encodes a generic map document through the schema's EMF layout.
+pub fn encode_map(
+    schema: &Schema,
+    layout_name: &str,
+    file: &str,
+    map: &MapDocument,
+) -> Result<Vec<u8>, EmfError> {
+    let record = map.to_record(schema);
+    codec::encode_single(schema, layout_name, &codec::Header::default(), &record)
+        .map_err(|error| EmfError::from_codec(file, error))
+}
+
+fn legacy_schema() -> Schema {
+    presets::load_table(presets::DEFAULT_PRESET, "maps")
+        .expect("built-in presets contain a maps schema")
+}
+
 impl Emf {
-    /// Decodes an EMF map from its raw file bytes.
+    /// Decodes an EMF map from its raw file bytes using the built-in preset's
+    /// map schema (the compatibility view for survey and legacy tests).
     pub fn decode(bytes: &[u8]) -> Result<Self, EmfError> {
-        let decoder = Decoder::new(bytes);
-        let magic = decoder.bytes(MAGIC.len(), "magic")?;
-        if magic != MAGIC {
-            return Err(EmfError::BadMagic {
-                offset: 0,
-                context: "magic",
-                found: magic,
-            });
-        }
-
-        let rid = [
-            decoder.short("header.rid[0]")?,
-            decoder.short("header.rid[1]")?,
-        ];
-        let name = {
-            let raw = decoder.bytes(NAME_FIELD_LEN, "header.name")?;
-            decode_encoded_text(&raw)
-        };
-        let header = EmfHeader {
-            rid,
-            name,
-            map_type: decoder.char("header.map_type")?,
-            timed_effect: decoder.char("header.timed_effect")?,
-            music_id: decoder.char("header.music_id")?,
-            music_control: decoder.char("header.music_control")?,
-            ambient_sound_id: decoder.short("header.ambient_sound_id")?,
-            width: decoder.char("header.width")?,
-            height: decoder.char("header.height")?,
-            fill_tile: decoder.short("header.fill_tile")?,
-            map_available: decoder.boolean("header.map_available")?,
-            can_scroll: decoder.boolean("header.can_scroll")?,
-            relog_x: decoder.char("header.relog_x")?,
-            relog_y: decoder.char("header.relog_y")?,
-            reserved_header_byte: decoder.char("header.reserved")?,
-        };
-
-        let npc_count = decoder.count("npcs_count")?;
-        decoder.ensure(npc_count * 8, "npcs")?;
-        let mut npcs = Vec::with_capacity(npc_count);
-        for _ in 0..npc_count {
-            npcs.push(MapNpc {
-                x: decoder.char("npc.x")?,
-                y: decoder.char("npc.y")?,
-                id: decoder.short("npc.id")?,
-                spawn_type: decoder.char("npc.spawn_type")?,
-                spawn_time: decoder.short("npc.spawn_time")?,
-                amount: decoder.char("npc.amount")?,
-            });
-        }
-
-        let key_count = decoder.count("legacy_door_keys_count")?;
-        decoder.ensure(key_count * 4, "legacy_door_keys")?;
-        let mut legacy_door_keys = Vec::with_capacity(key_count);
-        for _ in 0..key_count {
-            legacy_door_keys.push(MapLegacyDoorKey {
-                x: decoder.char("legacy_door_key.x")?,
-                y: decoder.char("legacy_door_key.y")?,
-                key: decoder.short("legacy_door_key.key")?,
-            });
-        }
-
-        let item_count = decoder.count("items_count")?;
-        decoder.ensure(item_count * 12, "items")?;
-        let mut items = Vec::with_capacity(item_count);
-        for _ in 0..item_count {
-            items.push(MapItem {
-                x: decoder.char("item.x")?,
-                y: decoder.char("item.y")?,
-                key: decoder.short("item.key")?,
-                chest_slot: decoder.char("item.chest_slot")?,
-                item_id: decoder.short("item.item_id")?,
-                spawn_time: decoder.short("item.spawn_time")?,
-                amount: decoder.three("item.amount")?,
-            });
-        }
-
-        let tile_spec_row_count = decoder.count("tile_spec_rows_count")?;
-        decoder.ensure(tile_spec_row_count * 2, "tile_spec_rows")?;
-        let mut tile_spec_rows = Vec::with_capacity(tile_spec_row_count);
-        for _ in 0..tile_spec_row_count {
-            let (y, tiles) =
-                read_row(&decoder, "tile_spec_row.y", 2, "tile_spec_row.tiles", |d| {
-                    Ok(MapTileSpecRowTile {
-                        x: d.char("tile_spec.x")?,
-                        tile_spec: d.char("tile_spec.tile_spec")?,
-                    })
-                })?;
-            tile_spec_rows.push(MapTileSpecRow { y, tiles });
-        }
-
-        let warp_row_count = decoder.count("warp_rows_count")?;
-        decoder.ensure(warp_row_count * 2, "warp_rows")?;
-        let mut warp_rows = Vec::with_capacity(warp_row_count);
-        for _ in 0..warp_row_count {
-            let (y, tiles) = read_row(&decoder, "warp_row.y", 8, "warp_row.tiles", |d| {
-                Ok(MapWarpRowTile {
-                    x: d.char("warp.x")?,
-                    warp: MapWarp {
-                        destination_map: d.short("warp.destination_map")?,
-                        destination_x: d.char("warp.destination_x")?,
-                        destination_y: d.char("warp.destination_y")?,
-                        level_required: d.char("warp.level_required")?,
-                        door: d.short("warp.door")?,
-                    },
-                })
-            })?;
-            warp_rows.push(MapWarpRow { y, tiles });
-        }
-
-        let mut graphic_layers: [MapGraphicLayer; GRAPHIC_LAYER_COUNT] =
-            std::array::from_fn(|_| MapGraphicLayer { rows: Vec::new() });
-        for layer in &mut graphic_layers {
-            let row_count = decoder.count("graphic_layer.rows_count")?;
-            decoder.ensure(row_count * 2, "graphic_layer.rows")?;
-            let mut rows = Vec::with_capacity(row_count);
-            for _ in 0..row_count {
-                let (y, tiles) =
-                    read_row(&decoder, "graphic_row.y", 3, "graphic_row.tiles", |d| {
-                        Ok(MapGraphicRowTile {
-                            x: d.char("graphic_row.x")?,
-                            graphic: d.short("graphic_row.graphic")?,
-                        })
-                    })?;
-                rows.push(MapGraphicRow { y, tiles });
-            }
-            layer.rows = rows;
-        }
-
-        let sign_count = decoder.count("signs_count")?;
-        decoder.ensure(sign_count * 5, "signs")?;
-        let mut signs = Vec::with_capacity(sign_count);
-        for _ in 0..sign_count {
-            let x = decoder.char("sign.x")?;
-            let y = decoder.char("sign.y")?;
-            let length_offset = decoder.offset();
-            let stored_length = decoder.short("sign.string_data_length")?;
-            let data_length = stored_length
-                .checked_sub(1)
-                .and_then(|value| usize::try_from(value).ok())
-                .ok_or(EmfError::InvalidLength {
-                    offset: length_offset,
-                    context: "sign.string_data_length",
-                    length: i64::from(stored_length),
-                })?;
-            let raw = decoder.bytes(data_length, "sign.string_data")?;
-            let string_data = decode_encoded_text(&raw);
-            let title_length = decoder.char("sign.title_length")?;
-            signs.push(MapSign {
-                x,
-                y,
-                string_data,
-                title_length,
-            });
-        }
-
-        let trailing = decoder.remaining();
-        if trailing > 0 {
-            return Err(EmfError::TrailingBytes {
-                offset: decoder.offset(),
-                context: "end of map",
-                trailing,
-            });
-        }
-
-        Ok(Self {
-            header,
-            npcs,
-            legacy_door_keys,
-            items,
-            tile_spec_rows,
-            warp_rows,
-            graphic_layers,
-            signs,
+        let schema = legacy_schema();
+        let document = decode_map(&schema, EMF_LAYOUT, "", bytes)?;
+        let view = ProjectMap::from_document(&document, &schema);
+        project_map_to_emf(&view, &|_, _| None).map_err(|error| EmfError {
+            file: None,
+            offset: 0,
+            context: String::new(),
+            message: error.to_string(),
         })
     }
 
-    /// Encodes the map to canonical EMF bytes.
-    ///
-    /// Map names are padded with `0xFF` to the 24-byte field before encoding;
-    /// any legacy bytes after the name terminator are discarded (DESIGN.md
-    /// §4.6).
+    /// Encodes the compatibility view to canonical EMF bytes using the
+    /// built-in preset's map schema.
     pub fn encode(&self) -> Result<Vec<u8>, EmfError> {
-        let mut encoder = Encoder::new();
-        encoder.raw(MAGIC);
-
-        let header = &self.header;
-        encoder.short(header.rid[0], "header.rid[0]")?;
-        encoder.short(header.rid[1], "header.rid[1]")?;
-
-        let name_offset = encoder.offset;
-        let cp1252_name = encode_cp1252(&header.name).map_err(|error| EmfError::Encoding {
-            offset: name_offset,
-            context: "header.name",
-            message: error.to_string(),
-        })?;
-        if cp1252_name.len() > NAME_FIELD_LEN {
-            return Err(EmfError::StringTooLong {
-                offset: name_offset,
-                context: "header.name",
-                length: cp1252_name.len(),
-                max: NAME_FIELD_LEN,
-            });
-        }
-        let mut name_field = [0xFFu8; NAME_FIELD_LEN];
-        name_field[..cp1252_name.len()].copy_from_slice(&cp1252_name);
-        encode_map_string_in_place(&mut name_field);
-        encoder.raw(&name_field);
-
-        encoder.char(header.map_type, "header.map_type")?;
-        encoder.char(header.timed_effect, "header.timed_effect")?;
-        encoder.char(header.music_id, "header.music_id")?;
-        encoder.char(header.music_control, "header.music_control")?;
-        encoder.short(header.ambient_sound_id, "header.ambient_sound_id")?;
-        encoder.char(header.width, "header.width")?;
-        encoder.char(header.height, "header.height")?;
-        encoder.short(header.fill_tile, "header.fill_tile")?;
-        encoder.boolean(header.map_available, "header.map_available")?;
-        encoder.boolean(header.can_scroll, "header.can_scroll")?;
-        encoder.char(header.relog_x, "header.relog_x")?;
-        encoder.char(header.relog_y, "header.relog_y")?;
-        encoder.char(header.reserved_header_byte, "header.reserved")?;
-
-        encoder.count(self.npcs.len(), "npcs_count")?;
-        for npc in &self.npcs {
-            encoder.char(npc.x, "npc.x")?;
-            encoder.char(npc.y, "npc.y")?;
-            encoder.short(npc.id, "npc.id")?;
-            encoder.char(npc.spawn_type, "npc.spawn_type")?;
-            encoder.short(npc.spawn_time, "npc.spawn_time")?;
-            encoder.char(npc.amount, "npc.amount")?;
-        }
-
-        encoder.count(self.legacy_door_keys.len(), "legacy_door_keys_count")?;
-        for key in &self.legacy_door_keys {
-            encoder.char(key.x, "legacy_door_key.x")?;
-            encoder.char(key.y, "legacy_door_key.y")?;
-            encoder.short(key.key, "legacy_door_key.key")?;
-        }
-
-        encoder.count(self.items.len(), "items_count")?;
-        for item in &self.items {
-            encoder.char(item.x, "item.x")?;
-            encoder.char(item.y, "item.y")?;
-            encoder.short(item.key, "item.key")?;
-            encoder.char(item.chest_slot, "item.chest_slot")?;
-            encoder.short(item.item_id, "item.item_id")?;
-            encoder.short(item.spawn_time, "item.spawn_time")?;
-            encoder.three(item.amount, "item.amount")?;
-        }
-
-        encoder.count(self.tile_spec_rows.len(), "tile_spec_rows_count")?;
-        for row in &self.tile_spec_rows {
-            encoder.char(row.y, "tile_spec_row.y")?;
-            encoder.count(row.tiles.len(), "tile_spec_row.tiles_count")?;
-            for tile in &row.tiles {
-                encoder.char(tile.x, "tile_spec.x")?;
-                encoder.char(tile.tile_spec, "tile_spec.tile_spec")?;
-            }
-        }
-
-        encoder.count(self.warp_rows.len(), "warp_rows_count")?;
-        for row in &self.warp_rows {
-            encoder.char(row.y, "warp_row.y")?;
-            encoder.count(row.tiles.len(), "warp_row.tiles_count")?;
-            for tile in &row.tiles {
-                encoder.char(tile.x, "warp.x")?;
-                encoder.short(tile.warp.destination_map, "warp.destination_map")?;
-                encoder.char(tile.warp.destination_x, "warp.destination_x")?;
-                encoder.char(tile.warp.destination_y, "warp.destination_y")?;
-                encoder.char(tile.warp.level_required, "warp.level_required")?;
-                encoder.short(tile.warp.door, "warp.door")?;
-            }
-        }
-
-        for layer in &self.graphic_layers {
-            encoder.count(layer.rows.len(), "graphic_layer.rows_count")?;
-            for row in &layer.rows {
-                encoder.char(row.y, "graphic_row.y")?;
-                encoder.count(row.tiles.len(), "graphic_row.tiles_count")?;
-                for tile in &row.tiles {
-                    encoder.char(tile.x, "graphic_row.x")?;
-                    encoder.short(tile.graphic, "graphic_row.graphic")?;
-                }
-            }
-        }
-
-        encoder.count(self.signs.len(), "signs_count")?;
-        for sign in &self.signs {
-            encoder.char(sign.x, "sign.x")?;
-            encoder.char(sign.y, "sign.y")?;
-            let text_offset = encoder.offset;
-            let mut cp1252 =
-                encode_cp1252(&sign.string_data).map_err(|error| EmfError::Encoding {
-                    offset: text_offset,
-                    context: "sign.string_data",
-                    message: error.to_string(),
-                })?;
-            let stored_length = cp1252.len().checked_add(1).ok_or(EmfError::InvalidLength {
-                offset: text_offset,
-                context: "sign.string_data_length",
-                length: i64::MAX,
+        let schema = legacy_schema();
+        let view = emf_to_project_map(self, &|_, _| None);
+        let document = view
+            .to_document(&schema)
+            .refs_to_ids(&schema, &|_, _| None)
+            .map_err(|error| EmfError {
+                file: None,
+                offset: 0,
+                context: String::new(),
+                message: error.to_string(),
             })?;
-            if stored_length > SHORT_MAX as usize {
-                return Err(EmfError::StringTooLong {
-                    offset: text_offset,
-                    context: "sign.string_data",
-                    length: cp1252.len(),
-                    max: SHORT_MAX as usize - 1,
-                });
-            }
-            encode_map_string_in_place(&mut cp1252);
-            encoder.short(stored_length as i32, "sign.string_data_length")?;
-            encoder.raw(&cp1252);
-            encoder.char(sign.title_length, "sign.title_length")?;
-        }
-
-        Ok(encoder.finish())
+        encode_map(&schema, EMF_LAYOUT, "", &document)
     }
 }
 
@@ -902,203 +624,99 @@ pub fn project_map_to_emf(
 ///
 /// Used by round-trip checks (DESIGN.md §4.6).
 pub fn normalize_name_padding(bytes: &mut [u8]) {
-    if bytes.len() < NAME_FIELD_END || &bytes[..MAGIC.len()] != MAGIC {
+    let Some(schema) = presets::load_table(presets::DEFAULT_PRESET, "maps") else {
+        return;
+    };
+    let Some(layout) = schema.layout(EMF_LAYOUT) else {
+        return;
+    };
+    let magic = layout.header.magic.as_deref().unwrap_or("");
+    if bytes.len() < magic.len() || &bytes[..magic.len()] != magic.as_bytes() {
         return;
     }
-    let mut field = [0u8; NAME_FIELD_LEN];
-    field.copy_from_slice(&bytes[NAME_FIELD_OFFSET..NAME_FIELD_END]);
-    decode_map_string_in_place(&mut field);
-    if let Some(terminator) = field.iter().position(|&byte| byte == 0xFF) {
-        field[terminator..].fill(0xFF);
-    }
-    encode_map_string_in_place(&mut field);
-    bytes[NAME_FIELD_OFFSET..NAME_FIELD_END].copy_from_slice(&field);
-}
-
-struct Decoder {
-    reader: EoReader,
-    len: usize,
-}
-
-impl Decoder {
-    fn new(bytes: &[u8]) -> Self {
-        Self {
-            reader: EoReader::new(bytes.to_vec().into()),
-            len: bytes.len(),
+    let mut offset = magic.len();
+    for item in &layout.header.fields {
+        let mut encoding = &item.encoding;
+        while let Encoding::Named {
+            encoding: inner, ..
+        } = encoding
+        {
+            encoding = inner;
+        }
+        if let Encoding::Text {
+            length: TextLength::Fixed { length, .. },
+            ..
+        } = encoding
+        {
+            let end = offset.saturating_add(*length as usize);
+            if end > bytes.len() {
+                return;
+            }
+            let field = &mut bytes[offset..end];
+            decode_map_text_in_place(field);
+            if let Some(terminator) = field.iter().position(|&byte| byte == 0xFF) {
+                field[terminator..].fill(0xFF);
+            }
+            encode_map_text_in_place(field);
+            return;
+        }
+        match fixed_width(&item.encoding) {
+            Some(width) => offset += width,
+            None => return,
         }
     }
+}
 
-    fn offset(&self) -> usize {
-        self.len - self.reader.remaining()
-    }
-
-    fn remaining(&self) -> usize {
-        self.reader.remaining()
-    }
-
-    fn ensure(&self, needed: usize, context: &'static str) -> Result<(), EmfError> {
-        let remaining = self.reader.remaining();
-        if remaining < needed {
-            return Err(EmfError::Truncated {
-                offset: self.offset(),
-                context,
-                needed,
-                remaining,
-            });
+fn fixed_width(encoding: &Encoding) -> Option<usize> {
+    match encoding {
+        Encoding::Char | Encoding::Byte => Some(1),
+        Encoding::Short => Some(2),
+        Encoding::Three => Some(3),
+        Encoding::Int => Some(4),
+        Encoding::Scaled { encoding, .. } => fixed_width(&match encoding {
+            ScalarEncoding::Char => Encoding::Char,
+            ScalarEncoding::Short => Encoding::Short,
+            ScalarEncoding::Three => Encoding::Three,
+            ScalarEncoding::Int => Encoding::Int,
+            ScalarEncoding::Byte => Encoding::Byte,
+        }),
+        Encoding::FixedString { length, .. }
+        | Encoding::Text {
+            length: TextLength::Fixed { length, .. },
+            ..
+        } => Some(*length as usize),
+        Encoding::Named { encoding, .. } => fixed_width(encoding),
+        Encoding::Array { count, items } => {
+            let count = match count {
+                eostudio_core::schema::ArrayCount::Fixed(count)
+                | eostudio_core::schema::ArrayCount::FixedPadded(count) => *count,
+                eostudio_core::schema::ArrayCount::Length(_) => return None,
+            };
+            let element_width = if items.len() == 1 {
+                fixed_width(&items[0].encoding)?
+            } else {
+                let mut width = 0usize;
+                for item in items {
+                    width += fixed_width(&item.encoding)?;
+                }
+                width
+            };
+            (count as usize).checked_mul(element_width)
         }
-        Ok(())
-    }
-
-    fn bytes(&self, len: usize, context: &'static str) -> Result<Vec<u8>, EmfError> {
-        self.ensure(len, context)?;
-        Ok(self.reader.get_bytes(len))
-    }
-
-    fn char(&self, context: &'static str) -> Result<i32, EmfError> {
-        self.ensure(1, context)?;
-        Ok(self.reader.get_char())
-    }
-
-    fn short(&self, context: &'static str) -> Result<i32, EmfError> {
-        self.ensure(2, context)?;
-        Ok(self.reader.get_short())
-    }
-
-    fn three(&self, context: &'static str) -> Result<i32, EmfError> {
-        self.ensure(3, context)?;
-        Ok(self.reader.get_three())
-    }
-
-    fn boolean(&self, context: &'static str) -> Result<bool, EmfError> {
-        Ok(self.char(context)? != 0)
-    }
-
-    fn count(&self, context: &'static str) -> Result<usize, EmfError> {
-        let offset = self.offset();
-        let value = self.char(context)?;
-        if !(0..=CHAR_MAX).contains(&value) {
-            return Err(EmfError::OutOfRange {
-                offset,
-                context,
-                value: i64::from(value),
-                min: 0,
-                max: i64::from(CHAR_MAX),
-            });
+        Encoding::Struct { items } => {
+            let mut width = 0usize;
+            for item in items {
+                width += fixed_width(&item.encoding)?;
+            }
+            Some(width)
         }
-        Ok(value as usize)
+        _ => None,
     }
 }
 
-fn read_row<T>(
-    decoder: &Decoder,
-    y_context: &'static str,
-    tile_size: usize,
-    tile_context: &'static str,
-    mut read_tile: impl FnMut(&Decoder) -> Result<T, EmfError>,
-) -> Result<(i32, Vec<T>), EmfError> {
-    let y = decoder.char(y_context)?;
-    let count = decoder.count(tile_context)?;
-    decoder.ensure(count * tile_size, tile_context)?;
-    let mut tiles = Vec::with_capacity(count);
-    for _ in 0..count {
-        tiles.push(read_tile(decoder)?);
-    }
-    Ok((y, tiles))
-}
-
-struct Encoder {
-    writer: EoWriter,
-    offset: usize,
-}
-
-impl Encoder {
-    fn new() -> Self {
-        Self {
-            writer: EoWriter::new(),
-            offset: 0,
-        }
-    }
-
-    fn raw(&mut self, bytes: &[u8]) {
-        self.writer.add_bytes(bytes);
-        self.offset += bytes.len();
-    }
-
-    fn char(&mut self, value: i32, context: &'static str) -> Result<(), EmfError> {
-        let offset = self.offset;
-        self.writer
-            .add_char(value)
-            .map_err(|error| EmfError::Serialize {
-                offset,
-                context,
-                message: error.to_string(),
-            })?;
-        self.offset += 1;
-        Ok(())
-    }
-
-    fn short(&mut self, value: i32, context: &'static str) -> Result<(), EmfError> {
-        let offset = self.offset;
-        self.writer
-            .add_short(value)
-            .map_err(|error| EmfError::Serialize {
-                offset,
-                context,
-                message: error.to_string(),
-            })?;
-        self.offset += 2;
-        Ok(())
-    }
-
-    fn three(&mut self, value: i32, context: &'static str) -> Result<(), EmfError> {
-        let offset = self.offset;
-        self.writer
-            .add_three(value)
-            .map_err(|error| EmfError::Serialize {
-                offset,
-                context,
-                message: error.to_string(),
-            })?;
-        self.offset += 3;
-        Ok(())
-    }
-
-    fn boolean(&mut self, value: bool, context: &'static str) -> Result<(), EmfError> {
-        self.char(i32::from(value), context)
-    }
-
-    fn count(&mut self, len: usize, context: &'static str) -> Result<(), EmfError> {
-        if len > CHAR_MAX as usize {
-            return Err(EmfError::OutOfRange {
-                offset: self.offset,
-                context,
-                value: i64::try_from(len).unwrap_or(i64::MAX),
-                min: 0,
-                max: i64::from(CHAR_MAX),
-            });
-        }
-        self.char(len as i32, context)
-    }
-
-    fn finish(self) -> Vec<u8> {
-        self.writer.to_byte_array().to_vec()
-    }
-}
-
-fn decode_encoded_text(raw: &[u8]) -> String {
-    let mut buf = raw.to_vec();
-    decode_map_string_in_place(&mut buf);
-    let end = buf
-        .iter()
-        .position(|&byte| byte == 0xFF)
-        .unwrap_or(buf.len());
-    decode_cp1252(&buf[..end])
-}
-
-/// Reverses and mirrors text the way the EO client's `DeobfuscateString`
-/// does (eo-verity client/game-0.3.29k/Packetcontrols.cpp:638-685; eolib
-/// 3.4.0 src/data/mod.rs `decode_string`).
-fn decode_map_string_in_place(buf: &mut [u8]) {
+fn decode_map_text_in_place(buf: &mut [u8]) {
+    // eo-verity client/game-0.3.29k/Packetcontrols.cpp:638-685;
+    // eolib 3.4.0 src/data/mod.rs `decode_string`.
     buf.reverse();
     let parity = (buf.len() + 1) % 2;
     for (index, byte) in buf.iter_mut().enumerate() {
@@ -1111,9 +729,7 @@ fn decode_map_string_in_place(buf: &mut [u8]) {
     }
 }
 
-/// The inverse of [`decode_map_string_in_place`] (eolib 3.4.0
-/// src/data/mod.rs `encode_string`).
-fn encode_map_string_in_place(buf: &mut [u8]) {
+fn encode_map_text_in_place(buf: &mut [u8]) {
     let parity = (buf.len() + 1) % 2;
     for (index, byte) in buf.iter_mut().enumerate() {
         *byte = match (index % 2 != parity, *byte) {
@@ -1130,6 +746,10 @@ fn encode_map_string_in_place(buf: &mut [u8]) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    const NAME_FIELD_OFFSET: usize = 7;
+    const NAME_FIELD_LEN: usize = 24;
+    const NAME_FIELD_END: usize = NAME_FIELD_OFFSET + NAME_FIELD_LEN;
 
     fn sample_map() -> Emf {
         Emf {
@@ -1256,13 +876,13 @@ mod tests {
         let mut dirty = canonical.clone();
         let mut field = [0u8; NAME_FIELD_LEN];
         field.copy_from_slice(&dirty[NAME_FIELD_OFFSET..NAME_FIELD_END]);
-        decode_map_string_in_place(&mut field);
+        decode_map_text_in_place(&mut field);
         let terminator = field
             .iter()
             .position(|&byte| byte == 0xFF)
             .expect("padded name has a terminator");
         field[terminator + 1..].fill(b'A');
-        encode_map_string_in_place(&mut field);
+        encode_map_text_in_place(&mut field);
         dirty[NAME_FIELD_OFFSET..NAME_FIELD_END].copy_from_slice(&field);
         assert_ne!(dirty, canonical);
 

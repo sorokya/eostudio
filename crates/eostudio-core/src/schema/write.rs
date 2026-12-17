@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 
 use super::model::{
     ArrayCount, Condition, ConditionValue, DefaultValue, Encoding, EnumDef, Field, FieldCase,
-    FieldRef, FieldType, GroupHints, Layout, LayoutItem, Schema,
+    FieldRef, FieldType, GraphicLayerDef, GroupHints, Layout, LayoutItem, LayoutKind,
+    NamedEncoding, Schema, TextLength,
 };
 
 /// Serialises a schema to canonical TOML.
@@ -75,12 +76,96 @@ pub(super) fn schema_to_toml(schema: &Schema) -> String {
         }
     }
 
+    if let Some(map) = &schema.map {
+        for layer in &map.graphic_layers {
+            out.push('\n');
+            out.push_str("[[map.graphic_layers]]\n");
+            write_graphic_layer(&mut out, layer);
+        }
+        for layer in &map.grid_layers {
+            out.push('\n');
+            out.push_str("[[map.grid_layers]]\n");
+            key_value(&mut out, "key", &string(&layer.key));
+            key_value(&mut out, "label", &string(&layer.label));
+            key_value(&mut out, "enum", &string(&layer.enum_name));
+            key_value(&mut out, "field", &string(&layer.field));
+            if let Some(role) = &layer.role {
+                key_value(&mut out, "role", &string(role));
+            }
+        }
+        for layer in &map.entity_layers {
+            out.push('\n');
+            out.push_str("[[map.entity_layers]]\n");
+            key_value(&mut out, "key", &string(&layer.key));
+            key_value(&mut out, "label", &string(&layer.label));
+            if let Some(role) = &layer.role {
+                key_value(&mut out, "role", &string(role));
+            }
+            key_value(&mut out, "stack", &layer.stack.to_string());
+            key_value(&mut out, "row_grouped", &layer.row_grouped.to_string());
+            for field in &layer.fields {
+                out.push('\n');
+                out.push_str("[[map.entity_layers.fields]]\n");
+                for (field_key, value) in field_pairs(field) {
+                    if field_key == "cases" {
+                        continue;
+                    }
+                    key_value(&mut out, &field_key, &value);
+                }
+                for case in &field.hints.cases {
+                    out.push_str("[[map.entity_layers.fields.cases]]\n");
+                    for (case_key, value) in case_pairs(case) {
+                        key_value(&mut out, &case_key, &value);
+                    }
+                }
+            }
+        }
+    }
+
     for (format, layout) in &schema.layouts {
         out.push('\n');
-        let _ = writeln!(out, "[layouts.{}]", key_name(format));
+        if layout.kind == LayoutKind::Records {
+            let _ = writeln!(out, "[layouts.{}]", key_name(format));
+        } else {
+            let _ = writeln!(out, "[layouts.{}]", key_name(format));
+            key_value(&mut out, "kind", &string("single"));
+        }
         write_layout(&mut out, format, layout);
     }
     out
+}
+
+fn write_graphic_layer(out: &mut String, layer: &GraphicLayerDef) {
+    key_value(out, "key", &string(&layer.key));
+    key_value(out, "label", &string(&layer.label));
+    key_value(out, "gfx", &string(&layer.gfx));
+    key_value(out, "resource_offset", &layer.resource_offset.to_string());
+    key_value(out, "pass", &string(layer.pass.name()));
+    key_value(out, "order", &layer.order.to_string());
+    key_value(out, "anchor", &string(layer.anchor.name()));
+    key_value(out, "offset_x", &layer.offset_x.to_string());
+    key_value(out, "offset_y", &layer.offset_y.to_string());
+    if layer.cell_offset_y != 0 {
+        key_value(out, "cell_offset_y", &layer.cell_offset_y.to_string());
+    }
+    if layer.animation != super::model::AnimationRule::None {
+        key_value(out, "animation", &string(layer.animation.name()));
+        key_value(
+            out,
+            "animation_threshold",
+            &layer.animation_threshold.to_string(),
+        );
+        key_value(out, "animation_frames", &layer.animation_frames.to_string());
+    }
+    if layer.blend_alpha != 0 {
+        key_value(out, "blend_alpha", &layer.blend_alpha.to_string());
+    }
+    if let Some(fill) = &layer.fill_field {
+        key_value(out, "fill_field", &string(fill));
+    }
+    if let Some(icon) = &layer.icon {
+        key_value(out, "icon", &string(icon));
+    }
 }
 
 fn write_enum_values(out: &mut String, definition: &EnumDef) {
@@ -116,7 +201,10 @@ fn write_group_hints(out: &mut String, hints: &GroupHints) {
 }
 
 fn write_layout(out: &mut String, format: &str, layout: &Layout) {
-    if layout.header.magic.is_some() || !layout.header.items.is_empty() {
+    if layout.header.magic.is_some()
+        || !layout.header.items.is_empty()
+        || !layout.header.fields.is_empty()
+    {
         let _ = writeln!(out, "\n[layouts.{}.header]", key_name(format));
         if let Some(magic) = &layout.header.magic {
             key_value(out, "magic", &string(magic));
@@ -137,6 +225,21 @@ fn write_layout(out: &mut String, format: &str, layout: &Layout) {
             );
             key_value(out, "encoding", &string(item.encoding.name()));
         }
+        for item in &layout.header.fields {
+            let _ = writeln!(out, "\n[[layouts.{}.header.items]]", key_name(format));
+            for (item_key, value) in layout_item_pairs(item) {
+                key_value(out, &item_key, &value);
+            }
+        }
+    }
+    for (name, named) in &layout.encodings {
+        let _ = writeln!(
+            out,
+            "\n[layouts.{}.encodings.{}]",
+            key_name(format),
+            key_name(name)
+        );
+        write_named_encoding(out, named);
     }
     for item in &layout.items {
         let _ = writeln!(out, "\n[[layouts.{}.items]]", key_name(format));
@@ -144,6 +247,27 @@ fn write_layout(out: &mut String, format: &str, layout: &Layout) {
             key_value(out, &item_key, &value);
         }
     }
+}
+
+fn write_named_encoding(out: &mut String, named: &NamedEncoding) {
+    let Encoding::Text { length, transform } = &named.encoding else {
+        return;
+    };
+    match length {
+        TextLength::Fixed { length, pad } => {
+            key_value(out, "encoding", &string("fixed_string"));
+            key_value(out, "length", &length.to_string());
+            key_value(out, "pad", &pad.to_string());
+        }
+        TextLength::Prefix { prefix, offset } => {
+            key_value(out, "encoding", &string("string"));
+            key_value(out, "prefix", &string(prefix.name()));
+            if *offset != 0 {
+                key_value(out, "length_offset", &offset.to_string());
+            }
+        }
+    }
+    key_value(out, "transform", &string(transform.name()));
 }
 
 fn layout_item_pairs(item: &LayoutItem) -> Vec<(String, String)> {
@@ -203,6 +327,25 @@ fn layout_item_pairs(item: &LayoutItem) -> Vec<(String, String)> {
         Encoding::Struct { items } => {
             pairs.push(("encoding".to_owned(), string("struct")));
             pairs.push(("items".to_owned(), layout_items_array(items)));
+        }
+        Encoding::Text { length, transform } => {
+            pairs.push(("encoding".to_owned(), string("text")));
+            match length {
+                TextLength::Fixed { length, pad } => {
+                    pairs.push(("length".to_owned(), length.to_string()));
+                    pairs.push(("pad".to_owned(), pad.to_string()));
+                }
+                TextLength::Prefix { prefix, offset } => {
+                    pairs.push(("prefix".to_owned(), string(prefix.name())));
+                    if *offset != 0 {
+                        pairs.push(("length_offset".to_owned(), offset.to_string()));
+                    }
+                }
+            }
+            pairs.push(("transform".to_owned(), string(transform.name())));
+        }
+        Encoding::Named { name, .. } => {
+            pairs.push(("encoding".to_owned(), string(name)));
         }
     }
     pairs

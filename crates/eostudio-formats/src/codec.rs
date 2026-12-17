@@ -17,7 +17,7 @@ use eolib::data::{EoReader, EoWriter};
 use eostudio_core::record::{Record, Value};
 use eostudio_core::schema::{
     ArrayCount, DefaultValue, Encoding, Field, FieldType, Header as SchemaHeader, HeaderRole,
-    Layout, LayoutItem, LengthPrefix, ScalarEncoding, Schema, StringLength,
+    Layout, LayoutItem, LayoutKind, LengthPrefix, ScalarEncoding, Schema, StringLength, TextLength,
 };
 use eostudio_core::text::{decode_cp1252, encode_cp1252};
 
@@ -432,6 +432,119 @@ pub fn decode(
     Ok((header, records))
 }
 
+/// Decodes one document (for example an EMF map) using a single-document
+/// layout. Header fields are bound from `layout.header.fields` and the body
+/// from `layout.items`, both against the schema's document fields (header
+/// fields plus synthetic layer fields for map schemas).
+pub fn decode_single(
+    schema: &Schema,
+    layout_name: &str,
+    bytes: &[u8],
+) -> Result<(Header, Record), CodecError> {
+    let layout = schema.layout(layout_name).ok_or_else(|| {
+        CodecError::new(
+            0,
+            None,
+            "layout",
+            CodecErrorKind::UnknownLayout {
+                layout: layout_name.to_owned(),
+            },
+        )
+    })?;
+    if layout.kind != LayoutKind::Single {
+        return Err(CodecError::new(
+            0,
+            None,
+            "layout.kind",
+            CodecErrorKind::InvalidValue {
+                message: format!("layout `{layout_name}` is not a single-document layout"),
+            },
+        ));
+    }
+    let mut cursor = Cursor::new(bytes);
+    let header = decode_header(layout, &mut cursor)?;
+    let fields = schema.document_fields();
+    let mut record = Record::new();
+    decode_record_items(
+        schema,
+        &fields,
+        &layout.header.fields,
+        &mut cursor,
+        None,
+        "header",
+        &mut record,
+    )?;
+    decode_record_items(
+        schema,
+        &fields,
+        &layout.items,
+        &mut cursor,
+        None,
+        "",
+        &mut record,
+    )?;
+    if cursor.remaining() != 0 {
+        return Err(CodecError::new(
+            cursor.offset(),
+            None,
+            "",
+            CodecErrorKind::TrailingBytes,
+        ));
+    }
+    Ok((header, record))
+}
+
+/// Encodes one document using a single-document layout.
+pub fn encode_single(
+    schema: &Schema,
+    layout_name: &str,
+    header: &Header,
+    record: &Record,
+) -> Result<Vec<u8>, CodecError> {
+    let layout = schema.layout(layout_name).ok_or_else(|| {
+        CodecError::new(
+            0,
+            None,
+            "layout",
+            CodecErrorKind::UnknownLayout {
+                layout: layout_name.to_owned(),
+            },
+        )
+    })?;
+    if layout.kind != LayoutKind::Single {
+        return Err(CodecError::new(
+            0,
+            None,
+            "layout.kind",
+            CodecErrorKind::InvalidValue {
+                message: format!("layout `{layout_name}` is not a single-document layout"),
+            },
+        ));
+    }
+    let mut encoder = Encoder::new();
+    encode_header(layout, header, 0, &mut encoder)?;
+    let fields = schema.document_fields();
+    encode_record_items(
+        schema,
+        &fields,
+        &layout.header.fields,
+        record,
+        &mut encoder,
+        None,
+        "header",
+    )?;
+    encode_record_items(
+        schema,
+        &fields,
+        &layout.items,
+        record,
+        &mut encoder,
+        None,
+        "",
+    )?;
+    Ok(encoder.writer.to_byte_array().to_vec())
+}
+
 fn decode_header(layout: &Layout, cursor: &mut Cursor) -> Result<Header, CodecError> {
     let mut header = Header {
         magic: layout.header.magic.clone(),
@@ -839,6 +952,76 @@ fn decode_encoding(
             )?;
             Ok(Value::Struct(record))
         }
+        Encoding::Named { encoding, .. } => {
+            decode_encoding(schema, encoding, ty, cursor, record_index, path, lengths)
+        }
+        Encoding::Text { length, .. } => {
+            let FieldType::String { max_length } = ty else {
+                return Err(CodecError::new(
+                    start,
+                    record_index,
+                    path,
+                    CodecErrorKind::InvalidValue {
+                        message: format!(
+                            "text encoding requires a string field, got {}",
+                            ty.kind_name()
+                        ),
+                    },
+                ));
+            };
+            let bytes = match length {
+                TextLength::Fixed { length, .. } => {
+                    let mut bytes = cursor.read_bytes(*length as usize, record_index, path)?;
+                    decode_map_text_in_place(&mut bytes);
+                    let end = bytes
+                        .iter()
+                        .position(|&byte| byte == 0xFF)
+                        .unwrap_or(bytes.len());
+                    bytes.truncate(end);
+                    bytes
+                }
+                TextLength::Prefix { prefix, offset } => {
+                    let stored = cursor.read_scalar(
+                        scalar_encoding_for_prefix(*prefix),
+                        record_index,
+                        path,
+                    )?;
+                    let actual = stored - i64::from(*offset);
+                    let actual = usize::try_from(actual).map_err(|_| {
+                        CodecError::new(
+                            start,
+                            record_index,
+                            path,
+                            CodecErrorKind::InvalidValue {
+                                message: format!("invalid encoded text length {stored}"),
+                            },
+                        )
+                    })?;
+                    let mut bytes = cursor.read_bytes(actual, record_index, path)?;
+                    decode_map_text_in_place(&mut bytes);
+                    let end = bytes
+                        .iter()
+                        .position(|&byte| byte == 0xFF)
+                        .unwrap_or(bytes.len());
+                    bytes.truncate(end);
+                    bytes
+                }
+            };
+            if u32::try_from(bytes.len()).map_or(true, |len| len > *max_length) {
+                return Err(CodecError::new(
+                    start,
+                    record_index,
+                    path,
+                    CodecErrorKind::OutOfRange {
+                        message: format!(
+                            "string length {} exceeds max_length {max_length}",
+                            bytes.len()
+                        ),
+                    },
+                ));
+            }
+            Ok(Value::Str(decode_cp1252(&bytes)))
+        }
     }
 }
 
@@ -862,18 +1045,7 @@ fn decode_scalar_encoding(
     let raw = cursor.read_scalar(scalar, record_index, path)?;
     match ty {
         FieldType::Int { .. } => Ok(Value::Int(raw)),
-        FieldType::Bool => match raw {
-            0 => Ok(Value::Bool(false)),
-            1 => Ok(Value::Bool(true)),
-            other => Err(CodecError::new(
-                start,
-                record_index,
-                path,
-                CodecErrorKind::InvalidValue {
-                    message: format!("bool must be 0 or 1, found {other}"),
-                },
-            )),
-        },
+        FieldType::Bool => Ok(Value::Bool(raw != 0)),
         FieldType::Enum { name } => {
             let definition = schema.enum_def(name).ok_or_else(|| {
                 CodecError::new(
@@ -885,18 +1057,10 @@ fn decode_scalar_encoding(
                     },
                 )
             })?;
-            let variant = definition.variant(raw).ok_or_else(|| {
-                CodecError::new(
-                    start,
-                    record_index,
-                    path,
-                    CodecErrorKind::UnknownEnum {
-                        value: raw,
-                        enum_name: name.clone(),
-                    },
-                )
-            })?;
-            Ok(Value::Enum(variant.to_owned()))
+            match definition.variant(raw) {
+                Some(variant) => Ok(Value::Enum(variant.to_owned())),
+                None => Ok(Value::Int(raw)),
+            }
         }
         other => Err(CodecError::new(
             start,
@@ -1255,6 +1419,35 @@ fn compute_length(
     ))
 }
 
+fn decode_map_text_in_place(buf: &mut [u8]) {
+    // eo-verity client/game-0.3.29k/Packetcontrols.cpp:638-685;
+    // eolib 3.4.0 src/data/mod.rs `decode_string`.
+    buf.reverse();
+    let parity = (buf.len() + 1) % 2;
+    for (index, byte) in buf.iter_mut().enumerate() {
+        *byte = match (index % 2 != parity, *byte) {
+            (true, ch @ 34..=125) => 125 - ch + 34,
+            (false, ch @ 34..=79) => 79 - ch + 34,
+            (false, ch @ 80..=125) => 125 - ch + 80,
+            _ => *byte,
+        };
+    }
+}
+
+fn encode_map_text_in_place(buf: &mut [u8]) {
+    // Inverse of `decode_map_text_in_place` (eolib 3.4.0 `encode_string`).
+    let parity = (buf.len() + 1) % 2;
+    for (index, byte) in buf.iter_mut().enumerate() {
+        *byte = match (index % 2 != parity, *byte) {
+            (true, ch @ 34..=125) => 125 - ch + 34,
+            (false, ch @ 34..=79) => 79 - ch + 34,
+            (false, ch @ 80..=125) => 125 - ch + 80,
+            _ => *byte,
+        };
+    }
+    buf.reverse();
+}
+
 fn encode_text(
     text: &str,
     offset: usize,
@@ -1347,31 +1540,32 @@ fn encode_encoding(
                     Value::Bool(false) => 0,
                     other => return Err(type_error(other, "bool", start, record_index, path)),
                 },
-                FieldType::Enum { name } => {
-                    let Value::Enum(variant) = value else {
-                        return Err(type_error(value, "enum", start, record_index, path));
-                    };
-                    let definition = schema.enum_def(name).ok_or_else(|| {
-                        CodecError::new(
-                            start,
-                            record_index,
-                            path,
-                            CodecErrorKind::InvalidValue {
-                                message: format!("unknown enum `{name}`"),
-                            },
-                        )
-                    })?;
-                    definition.value(variant).ok_or_else(|| {
-                        CodecError::new(
-                            start,
-                            record_index,
-                            path,
-                            CodecErrorKind::InvalidValue {
-                                message: format!("`{variant}` is not a value of enum `{name}`"),
-                            },
-                        )
-                    })?
-                }
+                FieldType::Enum { name } => match value {
+                    Value::Int(number) => *number,
+                    Value::Enum(variant) => {
+                        let definition = schema.enum_def(name).ok_or_else(|| {
+                            CodecError::new(
+                                start,
+                                record_index,
+                                path,
+                                CodecErrorKind::InvalidValue {
+                                    message: format!("unknown enum `{name}`"),
+                                },
+                            )
+                        })?;
+                        definition.value(variant).ok_or_else(|| {
+                            CodecError::new(
+                                start,
+                                record_index,
+                                path,
+                                CodecErrorKind::InvalidValue {
+                                    message: format!("`{variant}` is not a value of enum `{name}`"),
+                                },
+                            )
+                        })?
+                    }
+                    other => return Err(type_error(other, "enum", start, record_index, path)),
+                },
                 other => {
                     return Err(CodecError::new(
                         start,
@@ -1660,6 +1854,95 @@ fn encode_encoding(
                 record_index,
                 path,
             )
+        }
+        Encoding::Named { encoding, .. } => {
+            encode_encoding(schema, encoding, ty, value, encoder, record_index, path)
+        }
+        Encoding::Text { length, .. } => {
+            let FieldType::String { max_length } = ty else {
+                return Err(CodecError::new(
+                    start,
+                    record_index,
+                    path,
+                    CodecErrorKind::InvalidValue {
+                        message: format!(
+                            "text encoding requires a string field, got {}",
+                            ty.kind_name()
+                        ),
+                    },
+                ));
+            };
+            let Value::Str(text) = value else {
+                return Err(type_error(value, "string", start, record_index, path));
+            };
+            let mut bytes = encode_text(text, start, record_index, path)?;
+            if u32::try_from(bytes.len()).map_or(true, |len| len > *max_length) {
+                return Err(CodecError::new(
+                    start,
+                    record_index,
+                    path,
+                    CodecErrorKind::OutOfRange {
+                        message: format!(
+                            "string length {} exceeds max_length {max_length}",
+                            bytes.len()
+                        ),
+                    },
+                ));
+            }
+            match length {
+                TextLength::Fixed { length, pad } => {
+                    if bytes.len() > *length as usize {
+                        return Err(CodecError::new(
+                            start,
+                            record_index,
+                            path,
+                            CodecErrorKind::OutOfRange {
+                                message: format!(
+                                    "string length {} exceeds fixed field length {length}",
+                                    bytes.len()
+                                ),
+                            },
+                        ));
+                    }
+                    let mut field = vec![*pad; *length as usize];
+                    field[..bytes.len()].copy_from_slice(&bytes);
+                    encode_map_text_in_place(&mut field);
+                    encoder.add_bytes(&field, record_index, path)
+                }
+                TextLength::Prefix { prefix, offset } => {
+                    let stored = i64::try_from(bytes.len())
+                        .ok()
+                        .and_then(|len| len.checked_add(i64::from(*offset)))
+                        .ok_or_else(|| {
+                            CodecError::new(
+                                start,
+                                record_index,
+                                path,
+                                CodecErrorKind::OutOfRange {
+                                    message: "encoded text length overflows".to_owned(),
+                                },
+                            )
+                        })?;
+                    if stored < 0 {
+                        return Err(CodecError::new(
+                            start,
+                            record_index,
+                            path,
+                            CodecErrorKind::OutOfRange {
+                                message: format!("encoded text length {stored} is negative"),
+                            },
+                        ));
+                    }
+                    encode_map_text_in_place(&mut bytes);
+                    encoder.add_scalar(
+                        scalar_encoding_for_prefix(*prefix),
+                        stored,
+                        record_index,
+                        path,
+                    )?;
+                    encoder.add_bytes(&bytes, record_index, path)
+                }
+            }
         }
     }
 }

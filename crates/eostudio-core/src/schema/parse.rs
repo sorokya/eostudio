@@ -12,11 +12,13 @@ use super::error::{
     SchemaError, SchemaErrorKind, SchemaErrors, SchemaWarning, SchemaWarningKind, location,
 };
 use super::model::{
-    ArrayCount, Attachment, Condition, ConditionValue, DefaultValue, ENUM_ATTR_NAMES,
-    EQUIP_SLOT_ATTR_VALUES, EditorHints, Encoding, EnumAttrValue, EnumDef, Field, FieldCase,
-    FieldRef, FieldType, GroupHints, Header, HeaderItem, HeaderRole, Layout, LayoutItem,
-    LengthPrefix, PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role, ScalarEncoding, Schema,
-    StringLength,
+    Anchor, AnimationRule, ArrayCount, Attachment, Condition, ConditionValue, DefaultValue,
+    DrawPass, ENTITY_LAYER_ROLES, ENUM_ATTR_NAMES, EQUIP_SLOT_ATTR_VALUES, EditorHints, Encoding,
+    EntityLayerDef, EnumAttrValue, EnumDef, Field, FieldCase, FieldRef, FieldType,
+    GRID_LAYER_ROLE_SPEC, GraphicLayerDef, GridLayerDef, GroupHints, Header, HeaderItem,
+    HeaderRole, Layout, LayoutItem, LayoutKind, LengthPrefix, MapSchema, NamedEncoding,
+    PAPERDOLL_ATTR_VALUES, PREVIEW_ATTR_VALUES, Role, ScalarEncoding, Schema, StringLength,
+    TextLength, TextTransform,
 };
 
 type RawEnumFlags = IndexMap<String, Spanned<IndexMap<String, Spanned<Vec<Spanned<String>>>>>>;
@@ -45,6 +47,79 @@ struct RawSchema {
     groups: IndexMap<String, Spanned<RawGroup>>,
     #[serde(default)]
     layouts: IndexMap<String, Spanned<RawLayout>>,
+    #[serde(default)]
+    map: Option<Spanned<RawMapSchema>>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawMapSchema {
+    #[serde(default)]
+    graphic_layers: Vec<Spanned<RawGraphicLayer>>,
+    #[serde(default)]
+    grid_layers: Vec<Spanned<RawGridLayer>>,
+    #[serde(default)]
+    entity_layers: Vec<Spanned<RawEntityLayer>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGraphicLayer {
+    key: Spanned<String>,
+    label: Spanned<String>,
+    gfx: Spanned<String>,
+    #[serde(default)]
+    resource_offset: Option<Spanned<i32>>,
+    pass: Spanned<String>,
+    #[serde(default)]
+    order: Option<Spanned<i64>>,
+    anchor: Spanned<String>,
+    #[serde(default)]
+    offset_x: Option<Spanned<i32>>,
+    #[serde(default)]
+    offset_y: Option<Spanned<i32>>,
+    #[serde(default)]
+    cell_offset_y: Option<Spanned<i32>>,
+    #[serde(default)]
+    animation: Option<Spanned<String>>,
+    #[serde(default)]
+    animation_threshold: Option<Spanned<u32>>,
+    #[serde(default)]
+    animation_frames: Option<Spanned<u8>>,
+    #[serde(default)]
+    blend_alpha: Option<Spanned<u8>>,
+    #[serde(default)]
+    fill_field: Option<Spanned<String>>,
+    #[serde(default)]
+    icon: Option<Spanned<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGridLayer {
+    key: Spanned<String>,
+    label: Spanned<String>,
+    #[serde(rename = "enum")]
+    enum_name: Spanned<String>,
+    #[serde(default)]
+    field: Option<Spanned<String>>,
+    #[serde(default)]
+    role: Option<Spanned<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEntityLayer {
+    key: Spanned<String>,
+    label: Spanned<String>,
+    #[serde(default)]
+    role: Option<Spanned<String>>,
+    #[serde(default)]
+    stack: Option<Spanned<bool>>,
+    #[serde(default)]
+    row_grouped: Option<Spanned<bool>>,
+    #[serde(default)]
+    fields: Vec<Spanned<RawField>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -258,9 +333,29 @@ struct RawType {
 #[serde(deny_unknown_fields)]
 struct RawLayout {
     #[serde(default)]
+    kind: Option<Spanned<String>>,
+    #[serde(default)]
     header: Option<Spanned<RawHeader>>,
     #[serde(default)]
     items: Vec<Spanned<RawLayoutItem>>,
+    #[serde(default)]
+    encodings: IndexMap<String, Spanned<RawNamedEncoding>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNamedEncoding {
+    encoding: Spanned<String>,
+    #[serde(default)]
+    prefix: Option<Spanned<String>>,
+    #[serde(default)]
+    length: Option<Spanned<RawLength>>,
+    #[serde(default)]
+    length_offset: Option<Spanned<i32>>,
+    #[serde(default)]
+    pad: Option<Spanned<u8>>,
+    #[serde(default)]
+    transform: Option<Spanned<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -277,11 +372,28 @@ struct RawHeader {
 struct RawHeaderItem {
     #[serde(default)]
     name: Option<Spanned<String>>,
-    role: Spanned<String>,
+    #[serde(default)]
+    role: Option<Spanned<String>>,
+    #[serde(default)]
+    field: Option<Spanned<String>>,
     encoding: Spanned<String>,
+    #[serde(default)]
+    prefix: Option<Spanned<String>>,
+    #[serde(default)]
+    length: Option<Spanned<RawLength>>,
+    #[serde(default)]
+    pad: Option<Spanned<u8>>,
+    #[serde(default)]
+    pad_missing: Option<Spanned<bool>>,
+    #[serde(default)]
+    count: Option<Spanned<RawCount>>,
+    #[serde(default)]
+    scale: Option<Spanned<RawScale>>,
+    #[serde(default)]
+    items: Vec<Spanned<RawLayoutItem>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawLayoutItem {
     #[serde(default)]
@@ -303,7 +415,7 @@ struct RawLayoutItem {
     items: Vec<Spanned<RawLayoutItem>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawScale {
     numerator: Spanned<i64>,
@@ -844,9 +956,14 @@ impl<'a> Validator<'a> {
             );
         }
 
+        let map = raw
+            .map
+            .as_ref()
+            .map(|spanned| self.build_map_schema(spanned, &fields, &enums));
+        let document_fields = super::model::map_document_fields(&fields, map.as_ref());
         let mut layouts = IndexMap::new();
         for (format, raw_layout) in &raw.layouts {
-            let layout = self.build_layout(format, raw_layout, &fields, &enums);
+            let layout = self.build_layout(format, raw_layout, &fields, &document_fields, &enums);
             layouts.insert(format.clone(), layout);
         }
 
@@ -858,10 +975,324 @@ impl<'a> Validator<'a> {
             fields,
             groups,
             layouts,
+            map,
             warnings: std::mem::take(&mut self.warnings),
         };
         self.validate_case_bounds(&schema);
         schema
+    }
+
+    fn build_map_schema(
+        &mut self,
+        spanned: &Spanned<RawMapSchema>,
+        header_fields: &[Field],
+        enums: &IndexMap<String, EnumDef>,
+    ) -> MapSchema {
+        let raw = spanned.get_ref();
+        let base = "map";
+        let mut keys: HashSet<String> = header_fields
+            .iter()
+            .map(|field| field.name.clone())
+            .collect();
+        let mut map = MapSchema::default();
+
+        for layer in &raw.graphic_layers {
+            let raw = layer.get_ref();
+            let key = raw.key.get_ref().clone();
+            let path = format!("{base}.graphic_layers.{key}");
+            if !keys.insert(key.clone()) {
+                self.error(
+                    raw.key.span(),
+                    format!("{path}.key"),
+                    SchemaErrorKind::DuplicateMapLayer { key: key.clone() },
+                );
+            }
+            let pass = match DrawPass::parse(raw.pass.get_ref()) {
+                Some(pass) => pass,
+                None => {
+                    self.error(
+                        raw.pass.span(),
+                        format!("{path}.pass"),
+                        SchemaErrorKind::InvalidMapLayer {
+                            message: format!(
+                                "unknown draw pass `{}` (expected ground, shadow, row or overlay2)",
+                                raw.pass.get_ref()
+                            ),
+                        },
+                    );
+                    DrawPass::Row
+                }
+            };
+            let anchor = match Anchor::parse(raw.anchor.get_ref()) {
+                Some(anchor) => anchor,
+                None => {
+                    self.error(
+                        raw.anchor.span(),
+                        format!("{path}.anchor"),
+                        SchemaErrorKind::InvalidMapLayer {
+                            message: format!(
+                                "unknown anchor `{}` (expected top_left, bottom_center or bottom_left)",
+                                raw.anchor.get_ref()
+                            ),
+                        },
+                    );
+                    Anchor::TopLeft
+                }
+            };
+            let animation = match raw.animation.as_ref() {
+                None => AnimationRule::None,
+                Some(animation) => match AnimationRule::parse(animation.get_ref()) {
+                    Some(rule) => rule,
+                    None => {
+                        self.error(
+                            animation.span(),
+                            format!("{path}.animation"),
+                            SchemaErrorKind::InvalidMapLayer {
+                                message: format!(
+                                    "unknown animation rule `{}` (expected none, tile or wall)",
+                                    animation.get_ref()
+                                ),
+                            },
+                        );
+                        AnimationRule::None
+                    }
+                },
+            };
+            if crate::gfx_lib::library_number(raw.gfx.get_ref()).is_none() {
+                self.error(
+                    raw.gfx.span(),
+                    format!("{path}.gfx"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!(
+                            "`{}` is not a graphics library name (expected gfxNNN)",
+                            raw.gfx.get_ref()
+                        ),
+                    },
+                );
+            }
+            let animation_threshold = raw
+                .animation_threshold
+                .as_ref()
+                .map(|value| *value.get_ref())
+                .unwrap_or(0);
+            let animation_frames = raw
+                .animation_frames
+                .as_ref()
+                .map(|value| *value.get_ref())
+                .unwrap_or(if animation == AnimationRule::None {
+                    0
+                } else {
+                    4
+                });
+            if animation != AnimationRule::None && animation_threshold == 0 {
+                self.error(
+                    raw.animation
+                        .as_ref()
+                        .map(Spanned::span)
+                        .unwrap_or_else(|| raw.key.span()),
+                    format!("{path}.animation_threshold"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: "animated layers need a positive animation_threshold".to_owned(),
+                    },
+                );
+            }
+            if animation != AnimationRule::None && animation_frames == 0 {
+                self.error(
+                    raw.animation
+                        .as_ref()
+                        .map(Spanned::span)
+                        .unwrap_or_else(|| raw.key.span()),
+                    format!("{path}.animation_frames"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: "animated layers need at least one animation frame".to_owned(),
+                    },
+                );
+            }
+            let fill_field = raw.fill_field.as_ref().map(|value| value.get_ref().clone());
+            if let Some(fill) = &fill_field
+                && !header_fields
+                    .iter()
+                    .any(|field| field.name == *fill && matches!(field.ty, FieldType::Int { .. }))
+            {
+                self.error(
+                    raw.fill_field
+                        .as_ref()
+                        .map(Spanned::span)
+                        .unwrap_or_else(|| raw.key.span()),
+                    format!("{path}.fill_field"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!("fill_field `{fill}` must name an int header field"),
+                    },
+                );
+            }
+            if let Some(icon) = &raw.icon
+                && !valid_resource_name(icon.get_ref())
+            {
+                self.error(
+                    icon.span(),
+                    format!("{path}.icon"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!(
+                            "icon `{}` must be a resource reference like `gfx003:101`",
+                            icon.get_ref()
+                        ),
+                    },
+                );
+            }
+            map.graphic_layers.push(GraphicLayerDef {
+                key,
+                label: raw.label.get_ref().clone(),
+                gfx: raw.gfx.get_ref().clone(),
+                resource_offset: raw
+                    .resource_offset
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(100),
+                pass,
+                order: raw
+                    .order
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(0),
+                anchor,
+                offset_x: raw
+                    .offset_x
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(0),
+                offset_y: raw
+                    .offset_y
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(0),
+                cell_offset_y: raw
+                    .cell_offset_y
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(0),
+                animation,
+                animation_threshold,
+                animation_frames,
+                blend_alpha: raw
+                    .blend_alpha
+                    .as_ref()
+                    .map(|value| *value.get_ref())
+                    .unwrap_or(0),
+                fill_field,
+                icon: raw.icon.as_ref().map(|value| value.get_ref().clone()),
+                span: Some(raw.key.span()),
+            });
+        }
+
+        for layer in &raw.grid_layers {
+            let raw = layer.get_ref();
+            let key = raw.key.get_ref().clone();
+            let path = format!("{base}.grid_layers.{key}");
+            if !keys.insert(key.clone()) {
+                self.error(
+                    raw.key.span(),
+                    format!("{path}.key"),
+                    SchemaErrorKind::DuplicateMapLayer { key: key.clone() },
+                );
+            }
+            let enum_name = raw.enum_name.get_ref().clone();
+            if !enums.contains_key(&enum_name) {
+                self.error(
+                    raw.enum_name.span(),
+                    format!("{path}.enum"),
+                    SchemaErrorKind::UnknownEnum {
+                        name: enum_name.clone(),
+                    },
+                );
+            }
+            let role = raw.role.as_ref().map(|role| role.get_ref().clone());
+            if let Some(role) = &role
+                && role != GRID_LAYER_ROLE_SPEC
+            {
+                self.error(
+                    raw.role
+                        .as_ref()
+                        .map(Spanned::span)
+                        .unwrap_or_else(|| raw.key.span()),
+                    format!("{path}.role"),
+                    SchemaErrorKind::UnknownMapLayerRole { role: role.clone() },
+                );
+            }
+            map.grid_layers.push(GridLayerDef {
+                key,
+                label: raw.label.get_ref().clone(),
+                enum_name,
+                field: raw
+                    .field
+                    .as_ref()
+                    .map(|value| value.get_ref().clone())
+                    .unwrap_or_else(|| "value".to_owned()),
+                role,
+                span: Some(raw.key.span()),
+            });
+        }
+
+        for layer in &raw.entity_layers {
+            let raw = layer.get_ref();
+            let key = raw.key.get_ref().clone();
+            let path = format!("{base}.entity_layers.{key}");
+            if !keys.insert(key.clone()) {
+                self.error(
+                    raw.key.span(),
+                    format!("{path}.key"),
+                    SchemaErrorKind::DuplicateMapLayer { key: key.clone() },
+                );
+            }
+            let role = raw.role.as_ref().map(|role| role.get_ref().clone());
+            if let Some(role) = &role
+                && !ENTITY_LAYER_ROLES.contains(&role.as_str())
+            {
+                self.error(
+                    raw.role
+                        .as_ref()
+                        .map(Spanned::span)
+                        .unwrap_or_else(|| raw.key.span()),
+                    format!("{path}.role"),
+                    SchemaErrorKind::UnknownMapLayerRole { role: role.clone() },
+                );
+            }
+            let fields = self.build_fields(
+                &raw.fields,
+                &format!("map.entity_layers.{key}.fields"),
+                enums,
+            );
+            let row_grouped = raw
+                .row_grouped
+                .as_ref()
+                .is_some_and(|value| *value.get_ref());
+            if row_grouped
+                && !fields.iter().any(|field| {
+                    field
+                        .roles
+                        .iter()
+                        .any(|role| matches!(role, Role::CoordY(_)))
+                })
+            {
+                self.error(
+                    raw.key.span(),
+                    format!("{path}.row_grouped"),
+                    SchemaErrorKind::InvalidMapLayer {
+                        message: format!("row_grouped entity layer `{key}` needs a coord_y field"),
+                    },
+                );
+            }
+            map.entity_layers.push(EntityLayerDef {
+                key,
+                label: raw.label.get_ref().clone(),
+                role,
+                stack: raw.stack.as_ref().is_some_and(|value| *value.get_ref()),
+                row_grouped,
+                fields,
+                span: Some(raw.key.span()),
+            });
+        }
+
+        map
     }
 
     /// Checks `[[fields.cases]]` numeric bounds against the field's encoding
@@ -1026,6 +1457,20 @@ impl<'a> Validator<'a> {
                 }
                 _ => {
                     invalid(self, "expected a list of preview pane names".to_owned());
+                    return None;
+                }
+            },
+            "icon" => match &converted {
+                EnumAttrValue::String(text) if valid_resource_name(text) => {}
+                EnumAttrValue::String(text) => {
+                    invalid(
+                        self,
+                        format!("icon `{text}` must be a resource reference like `gfx003:101`"),
+                    );
+                    return None;
+                }
+                _ => {
+                    invalid(self, "expected a resource reference string".to_owned());
                     return None;
                 }
             },
@@ -1929,11 +2374,40 @@ impl<'a> Validator<'a> {
         &mut self,
         format: &str,
         spanned: &Spanned<RawLayout>,
-        fields: &[Field],
+        header_fields: &[Field],
+        scope_fields: &[Field],
         enums: &IndexMap<String, EnumDef>,
     ) -> Layout {
         let raw = spanned.get_ref();
         let base = format!("layouts.{format}");
+
+        let kind = match raw.kind.as_ref() {
+            None => LayoutKind::Records,
+            Some(kind) => match kind.get_ref().as_str() {
+                "records" => LayoutKind::Records,
+                "single" => LayoutKind::Single,
+                other => {
+                    self.error(
+                        kind.span(),
+                        format!("{base}.kind"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: format!(
+                                "unknown layout kind `{other}` (expected records or single)"
+                            ),
+                        },
+                    );
+                    LayoutKind::Records
+                }
+            },
+        };
+
+        let mut encodings = IndexMap::new();
+        for (name, raw_encoding) in &raw.encodings {
+            let path = format!("{base}.encodings.{name}");
+            if let Some(encoding) = self.build_named_encoding(raw_encoding, &path) {
+                encodings.insert(name.clone(), NamedEncoding { encoding });
+            }
+        }
 
         let mut header = Header::default();
         if let Some(raw_header) = &raw.header {
@@ -1942,47 +2416,252 @@ impl<'a> Validator<'a> {
                 .magic
                 .as_ref()
                 .map(|magic| magic.get_ref().clone());
+            let mut header_field_entries = Vec::new();
             for (index, item) in raw_header.get_ref().items.iter().enumerate() {
                 let path = format!("{base}.header.items[{index}]");
                 let raw_item = item.get_ref();
-                let role = match raw_item.role.get_ref().as_str() {
-                    "checksum" => Some(HeaderRole::Checksum),
-                    "record_count" => Some(HeaderRole::RecordCount),
-                    "version" => Some(HeaderRole::Version),
-                    other => {
+                if let Some(role_span) = &raw_item.role {
+                    if raw_item.field.is_some() {
                         self.error(
-                            raw_item.role.span(),
-                            format!("{path}.role"),
-                            SchemaErrorKind::UnknownHeaderRole {
-                                role: other.to_owned(),
+                            raw_item
+                                .field
+                                .as_ref()
+                                .map(Spanned::span)
+                                .unwrap_or_else(|| role_span.span()),
+                            format!("{path}.field"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "header item takes either `role` or `field`, not both"
+                                    .to_owned(),
                             },
                         );
-                        None
+                        continue;
                     }
-                };
-                let encoding = ScalarEncoding::parse(raw_item.encoding.get_ref());
-                if encoding.is_none() {
+                    let role = match role_span.get_ref().as_str() {
+                        "checksum" => Some(HeaderRole::Checksum),
+                        "record_count" => Some(HeaderRole::RecordCount),
+                        "version" => Some(HeaderRole::Version),
+                        other => {
+                            self.error(
+                                role_span.span(),
+                                format!("{path}.role"),
+                                SchemaErrorKind::UnknownHeaderRole {
+                                    role: other.to_owned(),
+                                },
+                            );
+                            None
+                        }
+                    };
+                    let encoding = ScalarEncoding::parse(raw_item.encoding.get_ref());
+                    if encoding.is_none() {
+                        self.error(
+                            raw_item.encoding.span(),
+                            format!("{path}.encoding"),
+                            SchemaErrorKind::UnknownEncoding {
+                                encoding: raw_item.encoding.get_ref().clone(),
+                            },
+                        );
+                    }
+                    if let (Some(role), Some(encoding)) = (role, encoding) {
+                        header.items.push(HeaderItem {
+                            name: raw_item.name.as_ref().map(|name| name.get_ref().clone()),
+                            role,
+                            encoding,
+                        });
+                    }
+                } else if raw_item.field.is_some() {
+                    let span = raw_header_item_span(raw_item);
+                    header_field_entries.push((
+                        RawLayoutItem {
+                            field: raw_item.field.clone(),
+                            encoding: raw_item.encoding.clone(),
+                            prefix: raw_item.prefix.clone(),
+                            length: raw_item.length.clone(),
+                            pad: raw_item.pad.clone(),
+                            pad_missing: raw_item.pad_missing.clone(),
+                            count: raw_item.count.clone(),
+                            scale: raw_item.scale.clone(),
+                            items: raw_item.items.clone(),
+                        },
+                        span,
+                    ));
+                } else {
                     self.error(
                         raw_item.encoding.span(),
-                        format!("{path}.encoding"),
-                        SchemaErrorKind::UnknownEncoding {
-                            encoding: raw_item.encoding.get_ref().clone(),
+                        path,
+                        SchemaErrorKind::InvalidLayout {
+                            message: "header item needs `role` or `field`".to_owned(),
                         },
                     );
                 }
-                if let (Some(role), Some(encoding)) = (role, encoding) {
-                    header.items.push(HeaderItem {
-                        name: raw_item.name.as_ref().map(|name| name.get_ref().clone()),
-                        role,
-                        encoding,
-                    });
-                }
             }
+            header.fields = self.validate_layout_entries(
+                &header_field_entries,
+                header_fields,
+                &format!("{base}.header.fields"),
+                enums,
+                &encodings,
+            );
         }
 
-        let items = self.validate_layout_items(&raw.items, fields, &format!("{base}.items"), enums);
+        let items = self.validate_layout_items(
+            &raw.items,
+            scope_fields,
+            &format!("{base}.items"),
+            enums,
+            &encodings,
+        );
 
-        Layout { header, items }
+        Layout {
+            kind,
+            header,
+            items,
+            encodings,
+        }
+    }
+
+    fn build_named_encoding(
+        &mut self,
+        spanned: &Spanned<RawNamedEncoding>,
+        path: &str,
+    ) -> Option<Encoding> {
+        let raw = spanned.get_ref();
+        let transform = match raw.transform.as_ref() {
+            Some(transform) => match TextTransform::parse(transform.get_ref()) {
+                Some(transform) => transform,
+                None => {
+                    self.error(
+                        transform.span(),
+                        format!("{path}.transform"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: format!(
+                                "unknown text transform `{}` (expected emf)",
+                                transform.get_ref()
+                            ),
+                        },
+                    );
+                    return None;
+                }
+            },
+            None => {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{path}.transform"),
+                    SchemaErrorKind::InvalidLayout {
+                        message: "a named text encoding needs `transform = \"emf\"`".to_owned(),
+                    },
+                );
+                return None;
+            }
+        };
+        match raw.encoding.get_ref().as_str() {
+            "fixed_string" => {
+                if raw.prefix.is_some() || raw.length_offset.is_some() {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message:
+                                "fixed_string named encoding does not take prefix or length_offset"
+                                    .to_owned(),
+                        },
+                    );
+                    return None;
+                }
+                let length = match raw.length.as_ref().map(Spanned::get_ref) {
+                    Some(RawLength::Fixed(length)) => *length,
+                    Some(RawLength::Name(_)) => {
+                        self.error(
+                            raw.length
+                                .as_ref()
+                                .map(Spanned::span)
+                                .unwrap_or_else(|| raw.encoding.span()),
+                            format!("{path}.length"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "fixed_string named encoding needs an integer length"
+                                    .to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                    None => {
+                        self.error(
+                            raw.encoding.span(),
+                            format!("{path}.length"),
+                            SchemaErrorKind::InvalidLayout {
+                                message: "fixed_string named encoding needs `length = <n>`"
+                                    .to_owned(),
+                            },
+                        );
+                        return None;
+                    }
+                };
+                Some(Encoding::Text {
+                    length: TextLength::Fixed {
+                        length,
+                        pad: raw.pad.as_ref().map(|pad| *pad.get_ref()).unwrap_or(0),
+                    },
+                    transform,
+                })
+            }
+            "string" => {
+                if raw.length.is_some() || raw.pad.is_some() {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{path}.encoding"),
+                        SchemaErrorKind::InvalidLayout {
+                            message:
+                                "string named encoding takes `prefix` and optional `length_offset`"
+                                    .to_owned(),
+                        },
+                    );
+                    return None;
+                }
+                let Some(prefix_span) = &raw.prefix else {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{path}.prefix"),
+                        SchemaErrorKind::InvalidLayout {
+                            message: "string named encoding needs prefix `\"char\"` or `\"short\"`"
+                                .to_owned(),
+                        },
+                    );
+                    return None;
+                };
+                let Some(prefix) = LengthPrefix::parse(prefix_span.get_ref()) else {
+                    self.error(
+                        prefix_span.span(),
+                        format!("{path}.prefix"),
+                        SchemaErrorKind::UnknownPrefix {
+                            prefix: prefix_span.get_ref().clone(),
+                        },
+                    );
+                    return None;
+                };
+                Some(Encoding::Text {
+                    length: TextLength::Prefix {
+                        prefix,
+                        offset: raw
+                            .length_offset
+                            .as_ref()
+                            .map(|value| *value.get_ref())
+                            .unwrap_or(0),
+                    },
+                    transform,
+                })
+            }
+            other => {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{path}.encoding"),
+                    SchemaErrorKind::InvalidLayout {
+                        message: format!(
+                            "unknown named encoding kind `{other}` (expected string or fixed_string)"
+                        ),
+                    },
+                );
+                None
+            }
+        }
     }
 
     fn validate_layout_items(
@@ -1991,11 +2670,31 @@ impl<'a> Validator<'a> {
         scope_fields: &[Field],
         base_path: &str,
         enums: &IndexMap<String, EnumDef>,
+        named_encodings: &IndexMap<String, NamedEncoding>,
+    ) -> Vec<LayoutItem> {
+        let entries: Vec<(RawLayoutItem, Range<usize>)> = raw_items
+            .iter()
+            .map(|spanned| {
+                (
+                    spanned.get_ref().clone(),
+                    layout_item_source_span(spanned.get_ref()),
+                )
+            })
+            .collect();
+        self.validate_layout_entries(&entries, scope_fields, base_path, enums, named_encodings)
+    }
+
+    fn validate_layout_entries(
+        &mut self,
+        raw_items: &[(RawLayoutItem, Range<usize>)],
+        scope_fields: &[Field],
+        base_path: &str,
+        enums: &IndexMap<String, EnumDef>,
+        named_encodings: &IndexMap<String, NamedEncoding>,
     ) -> Vec<LayoutItem> {
         let mut items = Vec::new();
         let mut positions: HashMap<String, Vec<usize>> = HashMap::new();
-        for (index, spanned) in raw_items.iter().enumerate() {
-            let raw = spanned.get_ref();
+        for (index, (raw, _span)) in raw_items.iter().enumerate() {
             if raw.field.is_none()
                 && let Some(length) = &raw.length
                 && let RawLength::Name(name) = length.get_ref()
@@ -2009,10 +2708,9 @@ impl<'a> Validator<'a> {
             claimed_future: HashSet::new(),
         };
 
-        for (index, spanned) in raw_items.iter().enumerate() {
-            let raw = spanned.get_ref();
+        for (index, (raw, item_span)) in raw_items.iter().enumerate() {
             let path = format!("{base_path}[{index}]");
-            let item_span = layout_item_source_span(raw);
+            let item_span = item_span.clone();
 
             if raw.field.is_none()
                 && let Some(length) = &raw.length
@@ -2120,6 +2818,7 @@ impl<'a> Validator<'a> {
                 enums,
                 lengths: &mut lengths,
                 item_index: index,
+                named_encodings,
             };
             if let Some(encoding) =
                 self.validate_encoding(raw, &field.name, &field.ty, &path, &mut context)
@@ -2312,6 +3011,65 @@ impl<'a> Validator<'a> {
         context: &mut EncodingContext<'_>,
     ) -> Option<Encoding> {
         let encoding_name = raw.encoding.get_ref().as_str();
+        if let Some(named) = context.named_encodings.get(encoding_name) {
+            if raw.prefix.is_some()
+                || raw.length.is_some()
+                || raw.count.is_some()
+                || raw.pad.is_some()
+                || raw.pad_missing.is_some()
+                || raw.scale.is_some()
+                || !raw.items.is_empty()
+            {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{item_path}.encoding"),
+                    SchemaErrorKind::InvalidLayout {
+                        message: format!(
+                            "named encoding `{encoding_name}` does not take inline encoding options"
+                        ),
+                    },
+                );
+                return None;
+            }
+            let inner = &named.encoding;
+            let FieldType::String { max_length } = field_ty else {
+                self.error(
+                    raw.encoding.span(),
+                    format!("{item_path}.encoding"),
+                    SchemaErrorKind::IncompatibleEncoding {
+                        field: field_name.to_owned(),
+                        field_type: field_ty.kind_name().to_owned(),
+                        encoding: inner.name(),
+                    },
+                );
+                return None;
+            };
+            if let Encoding::Text { length, .. } = inner {
+                let capacity = match length {
+                    TextLength::Fixed { length, .. } => i64::from(*length),
+                    TextLength::Prefix { prefix, offset } => {
+                        (prefix.max_length() - i64::from(*offset)).max(0)
+                    }
+                };
+                if i64::from(*max_length) > capacity {
+                    self.error(
+                        raw.encoding.span(),
+                        format!("{item_path}.encoding"),
+                        SchemaErrorKind::StringTooLongForEncoding {
+                            field: field_name.to_owned(),
+                            max_length: *max_length,
+                            encoding: format!("named encoding `{encoding_name}`"),
+                            max_bytes: capacity,
+                        },
+                    );
+                    return None;
+                }
+            }
+            return Some(Encoding::Named {
+                name: encoding_name.to_owned(),
+                encoding: Box::new(inner.clone()),
+            });
+        }
         if raw.pad_missing.is_some() && encoding_name != "array" {
             self.error(
                 raw.encoding.span(),
@@ -2726,6 +3484,7 @@ impl<'a> Validator<'a> {
                                 subfields,
                                 &format!("{item_path}.items"),
                                 context.enums,
+                                context.named_encodings,
                             )
                         }
                     }
@@ -2780,6 +3539,7 @@ impl<'a> Validator<'a> {
                     subfields,
                     &format!("{item_path}.items"),
                     context.enums,
+                    context.named_encodings,
                 );
                 Some(Encoding::Struct { items })
             }
@@ -2866,6 +3626,29 @@ impl<'a> Validator<'a> {
     }
 }
 
+fn valid_resource_name(name: &str) -> bool {
+    let Some((file, resource)) = name.split_once(':') else {
+        return false;
+    };
+    crate::gfx_lib::library_number(file).is_some()
+        && !resource.is_empty()
+        && resource.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn raw_header_item_span(raw: &RawHeaderItem) -> Range<usize> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    if let Some(field) = &raw.field {
+        spans.push(field.span());
+    }
+    spans.push(raw.encoding.span());
+    if let Some(prefix) = &raw.prefix {
+        spans.push(prefix.span());
+    }
+    let start = spans.iter().map(|span| span.start).min().unwrap_or(0);
+    let end = spans.iter().map(|span| span.end).max().unwrap_or(0);
+    start..end
+}
+
 fn layout_item_source_span(raw: &RawLayoutItem) -> Range<usize> {
     raw.field
         .as_ref()
@@ -2891,4 +3674,5 @@ struct EncodingContext<'a> {
     enums: &'a IndexMap<String, EnumDef>,
     lengths: &'a mut LengthScope,
     item_index: usize,
+    named_encodings: &'a IndexMap<String, NamedEncoding>,
 }
