@@ -61,8 +61,9 @@ App tests live under `crates/eostudio/src/tests/`: shared fixtures and helpers a
 `harness.rs`, and each area has its own module (for example `shell.rs`, `records.rs`,
 `maps.rs`, `npcs.rs`, `schema_driven.rs`, `schema_driven_m49.rs`, `tour.rs`). Add new app
 tests to the matching area module, never to a single big file; use
-`save_app_screenshot` from `harness.rs` for review screenshots (it writes into the
-scratchpad, so keep names unique because tests run in parallel).
+`save_app_screenshot` from `harness.rs` for review screenshots (it writes into
+`$EOSTUDIO_REVIEW_DIR` or `target/review/`, so keep names unique because tests run in
+parallel).
 
 A task is finished only when `cargo xtask check` passes.
 

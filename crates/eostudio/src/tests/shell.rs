@@ -325,12 +325,9 @@ fn project_tree_expands_filters_and_opens_record() {
         .and_then(|node| h.ui()[tree].detail(node).map(str::to_owned));
     assert_eq!(first_row_detail.as_deref(), Some(""));
 
-    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a8-tree.png");
-    if let Some(parent) = snapshot.parent() {
-        fs::create_dir_all(parent).expect("create snapshot directory");
-    }
+    let snapshot = review_dir().join("a8-tree.png");
     h.render()
-        .save_png(snapshot)
+        .save_png(&snapshot)
         .expect("save the expanded project tree snapshot");
 
     // Typing in the filter box filters rows across all tables, case-insensitively
@@ -597,8 +594,7 @@ fn problems_incremental_edits_focus_and_goto_picker() {
     assert!(h.ui()[warning_button].is_checked());
     assert!(h.ui()[info_button].is_checked());
     // Snapshot the Problems panel with severity icons and pressed filter toggles.
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a8-problems.png"))
         .expect("save Problems snapshot");
@@ -1036,8 +1032,7 @@ fn closing_dirty_document_prompts_cancel_no_and_yes() {
         "closing a dirty document asks whether to save"
     );
     assert!(h.find::<Button<Msg>>("Don't Save").is_some());
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a8-close.png"))
         .expect("save the close prompt snapshot");

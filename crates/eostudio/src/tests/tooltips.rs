@@ -21,8 +21,7 @@ fn f7a_tree_tooltips_picker_hover_thumbnails_and_screenshots() {
     while h.app().open.is_none() {
         assert!(h.wait_for_message(Duration::from_secs(30)), "project load");
     }
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratchpad");
+    let scratch = review_dir();
 
     let project = (*h.app().open.as_ref().unwrap().project).clone();
     let source = h.app().bitmaps.clone().expect("bitmap source");

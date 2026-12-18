@@ -4,7 +4,7 @@ Area: Welcome page, main window frame, docked workspace and document tabs, menus
 status bar, Problems, Find results, Output, About/Help, window title, shortcuts and layout
 persistence. Reviewed headlessly on the real test project at 1024×768, 1366×768 and
 1920×1080, using `crates/eostudio/src/tests/harness.rs`; screenshots live in
-`/tmp/claude-1000/s/063824200243/scratchpad/ux-shell-*.png`.
+`target/review/ux-shell-*.png`.
 
 ## Defects and outcomes
 
@@ -40,7 +40,7 @@ persistence. Reviewed headlessly on the real test project at 1024×768, 1366×76
 
 ## Verification
 
-- `cargo xtask check` (log: `/tmp/claude-1000/s/063824200243/scratchpad/ux-shell-check.log`)
+- `cargo xtask check` (log: `target/review/ux-shell-check.log`)
   — passed.
 - `cargo run -q -p eostudio-cli -- roundtrip vanilla /home/sorokya/Projects/EO/eostudio/target/testdata/server`
   — 337/337 passed.
@@ -56,7 +56,7 @@ persistence. Reviewed headlessly on the real test project at 1024×768, 1366×76
   `ux-shell-editor-1024/1920.png`, `ux-shell-problems-1024/1920.png`,
   `ux-shell-about-1024.png`, `ux-shell-help-1024.png`, `ux-shell-find-1024.png`,
   `ux-shell-strings-1024.png`, `ux-shell-help-page-1024.png`, `ux-shell-quest-1024.png`.
-  Refreshed `m11_final_tour` screenshots (in `scratchpad/final/`) also confirm the shared
+  Refreshed `m11_final_tour` screenshots (in `target/review/final/`) also confirm the shared
   headers on record/map diffs and the plain Problems messages.
 
 ## Follow-ups

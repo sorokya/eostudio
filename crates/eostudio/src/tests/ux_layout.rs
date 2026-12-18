@@ -1128,7 +1128,7 @@ fn fb4_int_shop_list_page_fills_page_and_pins_help_to_the_bottom() {
 }
 
 #[test]
-#[ignore = "fb4 integration layout screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "fb4 integration layout screenshots (writes PNGs to target/review; run with --ignored)"]
 fn fb4_int_record_layout_screenshots() {
     for (label, width, height) in [("1024", 1024, 768), ("1920", 1920, 1080)] {
         let Some((mut h, _temp, _hooks)) =

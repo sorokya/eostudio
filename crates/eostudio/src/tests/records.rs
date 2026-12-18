@@ -123,12 +123,9 @@ fn ref_field_keyboard_pick_follow_undo_redo_save_and_snapshot() {
         Some(class_row),
         "the reopened picker pre-selects the picked record"
     );
-    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a5-field.png");
-    if let Some(parent) = snapshot.parent() {
-        fs::create_dir_all(parent).expect("create snapshot directory");
-    }
+    let snapshot = review_dir().join("a5-field.png");
     h.render()
-        .save_png(snapshot)
+        .save_png(&snapshot)
         .expect("save the ref field snapshot");
     h.press_key(InputKey::Escape, Modifiers::NONE);
     assert!(!h.ui()[pick].is_open());
@@ -267,12 +264,9 @@ fn ref_field_broken_reference_quick_fixes_clear_and_undo_and_snapshot() {
     );
     assert_eq!(ref_field.current_table().as_deref(), Some("classes"));
 
-    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/a5-broken.png");
-    if let Some(parent) = snapshot.parent() {
-        fs::create_dir_all(parent).expect("create snapshot directory");
-    }
+    let snapshot = review_dir().join("a5-broken.png");
     h.render()
-        .save_png(snapshot)
+        .save_png(&snapshot)
         .expect("save the broken reference snapshot");
 
     // "pick a record" opens the target table's picker.
@@ -715,8 +709,7 @@ fn broken_reference_form_and_grid_use_error_text_and_snapshot() {
     );
     assert_eq!(h.ui()[grid].cell_color(0, 1), None);
 
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a8-broken.png"))
         .expect("save broken reference snapshot");

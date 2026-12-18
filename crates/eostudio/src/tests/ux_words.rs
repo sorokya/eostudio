@@ -876,7 +876,7 @@ fn capture_size(width: u32, height: u32, size: &str) {
 }
 
 #[test]
-#[ignore = "UX words screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "UX words screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn ux_words_screenshots() {
     let Some(_) = eostudio_testdata::server() else {
         eprintln!("skipping ux_words_screenshots: server test data missing");

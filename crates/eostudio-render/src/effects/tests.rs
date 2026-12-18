@@ -808,17 +808,13 @@ fn build_fixture(label: &str, gfx_names: &[&str]) -> Option<Fixture> {
     })
 }
 
-fn write_contact_sheet(path: &str, image: &Rgba8) {
+fn write_contact_sheet(path: &Path, image: &Rgba8) {
     let image = Rgba8Image {
         width: image.width,
         height: image.height,
         pixels: image.pixels.clone(),
     };
     let png = encode_png(&image).expect("encode contact sheet PNG");
-    let path = Path::new(path);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).expect("create contact sheet directory");
-    }
     std::fs::write(path, png).expect("write contact sheet");
     eprintln!(
         "wrote contact sheet {} ({}x{})",
@@ -1063,10 +1059,7 @@ fn real_data_items_contact_sheet() {
     );
     assert_eq!(stats.sprites_skipped, 0, "all item-sheet bitmaps must load");
     assert!(stats.sprites_drawn > 0);
-    write_contact_sheet(
-        "/tmp/claude-1000/s/063824200243/scratchpad/items.png",
-        &image,
-    );
+    write_contact_sheet(&crate::tests::review_dir().join("items.png"), &image);
     assert_local_golden("items_contact_sheet", &image);
 }
 
@@ -1142,9 +1135,6 @@ fn real_data_effects_contact_sheet() {
         stats.sprites_skipped, 0,
         "all contact-sheet bitmaps must load"
     );
-    write_contact_sheet(
-        "/tmp/claude-1000/s/063824200243/scratchpad/effects.png",
-        &image,
-    );
+    write_contact_sheet(&crate::tests::review_dir().join("effects.png"), &image);
     assert_local_golden("effects_contact_sheet", &image);
 }

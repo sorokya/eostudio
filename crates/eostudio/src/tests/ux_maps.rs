@@ -610,7 +610,7 @@ fn ux_map_diff_shot(width: u32, height: u32, suffix: &str) {
 }
 
 #[test]
-#[ignore = "UX map/quest review screenshots (writes ux-maps-*.png to the scratchpad)"]
+#[ignore = "UX map/quest review screenshots (writes ux-maps-*.png to target/review)"]
 fn ux_maps_review_screenshots() {
     for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
         if let Some(mut app) = ux_open_width(width, height, suffix) {
@@ -797,7 +797,7 @@ fn ux_fix2_shots(app: &mut UxApp, _width: u32, _height: u32) {
 }
 
 #[test]
-#[ignore = "UX fix 2 review screenshots (writes ux-fix2-*.png to the scratchpad)"]
+#[ignore = "UX fix 2 review screenshots (writes ux-fix2-*.png to target/review)"]
 fn ux_fix2_review_screenshots() {
     for (width, height, suffix) in [(1024u32, 768u32, "1024"), (1920, 1080, "1080")] {
         if let Some(mut app) = ux_open_width(width, height, suffix) {

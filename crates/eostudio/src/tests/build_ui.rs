@@ -1225,7 +1225,7 @@ fn fb_import_open_project_conflict_skip_and_overwrite() {
 }
 
 #[test]
-#[ignore = "UX dialogs screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "UX dialogs screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn ux_dialogs_screenshot_tour() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping ux_dialogs_screenshot_tour: server test data is missing");

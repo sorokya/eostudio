@@ -142,12 +142,9 @@ fn nested_craft_ingredients_edit_add_pick_undo_save_and_snapshot() {
         h.ui()[scroll].scroll_to(Point::new(0, target));
         let _ = h.render();
     }
-    let snapshot = Path::new("/tmp/claude-1000/s/063824200243/scratchpad/f1-shop.png");
-    if let Some(parent) = snapshot.parent() {
-        fs::create_dir_all(parent).expect("create snapshot directory");
-    }
+    let snapshot = review_dir().join("f1-shop.png");
     h.render()
-        .save_png(snapshot)
+        .save_png(&snapshot)
         .expect("save shop editor snapshot");
 
     // Add a new craft row (outer grid Add) and check the nested grid follows

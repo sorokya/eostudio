@@ -1114,8 +1114,7 @@ fn import_map_project(server: &Path, client_dir: &Path, root: &Path) -> Project 
 }
 
 fn save_scratch_png(name: &str, image: &Rgba8) {
-    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    std::fs::create_dir_all(dir).expect("create scratchpad directory");
+    let dir = crate::tests::review_dir();
     let png_image = eostudio_egf::bitmap::Rgba8Image {
         width: image.width,
         height: image.height,

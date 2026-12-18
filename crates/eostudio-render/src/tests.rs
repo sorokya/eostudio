@@ -15,6 +15,19 @@ use crate::{
     rasterise, rasterise_with_stats,
 };
 
+/// Review output directory: `$EOSTUDIO_REVIEW_DIR` if set, else
+/// `<workspace root>/target/review/`. Created on demand.
+pub(crate) fn review_dir() -> PathBuf {
+    let dir = match std::env::var_os("EOSTUDIO_REVIEW_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("target/review"),
+    };
+    std::fs::create_dir_all(&dir).expect("create review directory");
+    dir
+}
+
 fn bitmap(w: u32, h: u32, pixels: &[[u8; 4]]) -> Rgba8 {
     let mut bytes = Vec::with_capacity(pixels.len() * 4);
     for pixel in pixels {

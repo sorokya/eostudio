@@ -291,7 +291,7 @@ fn capture_editors(h: &mut Harness<App>, size: &str) {
 }
 
 #[test]
-#[ignore = "UX records screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "UX records screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn ux_records_screenshots() {
     for (size, width, height) in [("1024", 1024, 768), ("1920", 1920, 1080)] {
         let Some((mut h, _temp, _hooks)) =
@@ -1630,7 +1630,7 @@ fn ux_fix1_graphics_and_map_markers_render_visible_art() {
 }
 
 #[test]
-#[ignore = "UX fix1 preview screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "UX fix1 preview screenshots (writes PNGs to target/review; run with --ignored)"]
 fn ux_fix1_previews_screenshots() {
     for (size, width, height) in [("1024", 1024, 768), ("1920", 1920, 1080)] {
         let Some((mut h, _temp, _hooks)) =
@@ -1941,7 +1941,7 @@ fn ux_polish_preview_labels_and_record_captions_are_consistent() {
 }
 
 #[test]
-#[ignore = "fb5 records feedback screenshots (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "fb5 records feedback screenshots (writes PNGs to target/review; run with --ignored)"]
 fn fb5_records_feedback_screenshots() {
     for (width, height) in [(1024, 768), (1920, 1080)] {
         let Some((mut h, _temp, _hooks)) =

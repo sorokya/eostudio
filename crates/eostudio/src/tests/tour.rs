@@ -10,7 +10,9 @@ use eostudio_core::index::{RefSite, Source};
 // M4.7 V1: complete UI/UX screenshot tour
 // ---------------------------------------------------------------------------
 
-const M47_V1_TOUR_DIR: &str = "/tmp/claude-1000/s/063824200243/scratchpad/m47-tour";
+fn m47_v1_tour_dir() -> PathBuf {
+    review_dir().join("m47-tour")
+}
 
 struct M47Tour {
     dir: PathBuf,
@@ -22,7 +24,7 @@ struct M47Tour {
 
 impl M47Tour {
     fn new() -> Self {
-        let dir = PathBuf::from(M47_V1_TOUR_DIR);
+        let dir = m47_v1_tour_dir();
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         Self {
@@ -380,7 +382,7 @@ fn m47_v1_map_hover_shot(
 }
 
 #[test]
-#[ignore = "M4.7 V1 screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "M4.7 V1 screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn m47_v1_screenshot_tour() {
     let mut tour = M47Tour::new();
     let Some(server) = eostudio_testdata::server() else {
@@ -2037,7 +2039,7 @@ fn m47_v1_screenshot_tour() {
         "M4.7 V1 screenshot tour: {} screenshots, {} skipped -> {}",
         tour.entries.len(),
         tour.skipped.len(),
-        M47_V1_TOUR_DIR
+        m47_v1_tour_dir().display()
     );
 }
 
@@ -2045,7 +2047,9 @@ fn m47_v1_screenshot_tour() {
 // M11 D: final screenshot tour 1280x800
 // ---------------------------------------------------------------------------
 
-const M11_FINAL_DIR: &str = "/tmp/claude-1000/s/063824200243/scratchpad/final";
+fn m11_final_dir() -> PathBuf {
+    review_dir().join("final")
+}
 
 struct M11FinalTour {
     dir: PathBuf,
@@ -2057,7 +2061,7 @@ struct M11FinalTour {
 
 impl M11FinalTour {
     fn new() -> Self {
-        let dir = PathBuf::from(M11_FINAL_DIR);
+        let dir = m11_final_dir();
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         Self {
@@ -2343,7 +2347,7 @@ fn m11_send_map_edit(h: &mut Harness<App>, doc: &DocKey, edit: MapEditMsg) {
 }
 
 #[test]
-#[ignore = "M11 final screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "M11 final screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn m11_final_tour() {
     let mut tour = M11FinalTour::new();
     let Some(server) = eostudio_testdata::server() else {
@@ -3490,7 +3494,7 @@ fn m11_final_tour() {
         "M11 final screenshot tour: {} screenshots, {} skipped -> {}",
         tour.entries.len(),
         tour.skipped.len(),
-        M11_FINAL_DIR
+        m11_final_dir().display()
     );
     for (item, reason) in &tour.skipped {
         eprintln!("  skipped {item}: {reason}");
@@ -3500,8 +3504,6 @@ fn m11_final_tour() {
 // ---------------------------------------------------------------------------
 // UX audit: fresh-eyes screenshot tour at 1024x768 and 1920x1080
 // ---------------------------------------------------------------------------
-
-const UX_AUDIT_DIR: &str = "/tmp/claude-1000/s/063824200243/scratchpad";
 
 struct UxAudit {
     size: String,
@@ -3515,7 +3517,7 @@ struct UxAudit {
 impl UxAudit {
     fn new(size: &str) -> Self {
         let prefix = format!("ux-audit-{size}-");
-        if let Ok(entries) = fs::read_dir(UX_AUDIT_DIR) {
+        if let Ok(entries) = fs::read_dir(review_dir()) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if name.starts_with(&prefix) && name.ends_with(".png") {
@@ -3564,11 +3566,8 @@ impl UxAudit {
         }
         text.push_str("\n## Keyboard focus trace\n");
         text.push_str(&self.focus_log);
-        let _ = fs::create_dir_all(UX_AUDIT_DIR);
-        let _ = fs::write(
-            Path::new(UX_AUDIT_DIR).join(format!("ux-audit-focus-{}.log", self.size)),
-            text,
-        );
+        let dir = review_dir();
+        let _ = fs::write(dir.join(format!("ux-audit-focus-{}.log", self.size)), text);
         self.log_written = true;
     }
 }
@@ -3752,7 +3751,7 @@ fn ux_close_all(h: &mut Harness<App>) {
 }
 
 #[test]
-#[ignore = "UX audit fresh-eyes screenshot tour (writes PNGs to the scratchpad; run with --ignored)"]
+#[ignore = "UX audit fresh-eyes screenshot tour (writes PNGs to target/review; run with --ignored)"]
 fn ux_audit_tour() {
     let Some(server) = eostudio_testdata::server() else {
         eprintln!("skipping ux_audit_tour: server test data is missing");

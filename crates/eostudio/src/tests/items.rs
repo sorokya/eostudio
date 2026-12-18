@@ -496,8 +496,7 @@ fn item_equipment_preview_and_spell_preview_snapshots() {
     h.send(Msg::Menu(MenuMsg::Undo));
     assert_eq!(item_icon_src(&mut h), old_icon_src);
 
-    let scratch = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
-    fs::create_dir_all(scratch).expect("create scratch directory");
+    let scratch = review_dir();
     h.render()
         .save_png(&scratch.join("a9-item.png"))
         .expect("save a9-item.png");

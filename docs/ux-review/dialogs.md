@@ -5,7 +5,7 @@ tab (body), Options, delete-with-references, rename/new-record dialogs, schema
 update, lock repair/external-change prompts, unsaved-changes prompts and message
 boxes. Reviewed at 1024×768 and 1920×1080 through the headless harness.
 
-Screenshots: `/tmp/claude-1000/s/063824200243/scratchpad/ux-dialogs-1024-*.png`
+Screenshots: `target/review/ux-dialogs-1024-*.png`
 and `ux-dialogs-1920-*.png` (captured by `ux_dialogs_screenshot_tour` and
 `ux_dialogs_git_state_screens`).
 
