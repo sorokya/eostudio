@@ -17,7 +17,7 @@ schema = 1
 name = "AddNpcText"
 dialects = ["original", "eqf"]
 doc = "Add a page of text to an NPC's quest dialog."
-source = "eo-verity server/src/game/Questengine.cpp:19; etheos src/quest.cpp:86,419-427"
+source = "eo-verity server/src/game/Questengine.cpp:19,496-535; etheos src/quest.cpp:86,419-427 (vendor/behaviour id)"
 params = [
   { name = "npc", type = "npc_behavior" },
   { name = "text", type = "string" },
@@ -27,7 +27,7 @@ params = [
 name = "AddNpcInput"
 dialects = ["original", "eqf"]
 doc = "Add a numbered dialog link under an NPC's text pages."
-source = "eo-verity server/src/game/Questengine.cpp:20; etheos src/quest.cpp:87,419-433"
+source = "eo-verity server/src/game/Questengine.cpp:20,514-535; etheos src/quest.cpp:87,419-433 (vendor/behaviour id)"
 params = [
   { name = "npc", type = "npc_behavior" },
   { name = "input", type = "int" },
@@ -38,7 +38,7 @@ params = [
 name = "AddNpcChat"
 dialects = ["original", "eqf"]
 doc = "Make an NPC say a line in local chat (EO+ accepts the action but does not run it)."
-source = "eo-verity server/src/game/Questengine.cpp:21; etheos src/quest.cpp:89"
+source = "eo-verity server/src/game/Questengine.cpp:21,496-511; etheos src/quest.cpp:89 (vendor/behaviour id)"
 params = [
   { name = "npc", type = "npc_behavior" },
   { name = "text", type = "string" },
@@ -343,7 +343,7 @@ params = [
 name = "TalkedToNpc"
 dialects = ["original", "eqf"]
 doc = "True when the player talks to the given quest NPC."
-source = "eo-verity server/src/game/Questengine.cpp:39; etheos src/quest.cpp:118"
+source = "eo-verity server/src/game/Questengine.cpp:39,548-557; etheos src/quest.cpp:118,1057-1062 (behaviour/vendor id)"
 params = [
   { name = "npc", type = "npc_behavior" },
 ]
@@ -403,10 +403,10 @@ params = [
 [[rules]]
 name = "KilledNpcs"
 dialects = ["original", "eqf"]
-doc = "True when the player has killed enough of an NPC."
-source = "eo-verity server/src/game/Questengine.cpp:46; etheos src/quest.cpp:131"
+doc = "True when the player has killed enough of an NPC record."
+source = "eo-verity server/src/game/Questengine.cpp:46; server/src/game/Packets.cpp:6893-6904,9407,9864; etheos src/quest.cpp:131,1095-1107; src/npc.cpp:946 (NPC record id)"
 params = [
-  { name = "npc", type = "npc_behavior" },
+  { name = "npc", type = "npc" },
   { name = "amount", type = "int", optional = true, default = "1" },
 ]
 

@@ -181,7 +181,15 @@ not shift from one export to the next.
 
 Quest sources keep their dialect's grammar but may not contain raw ids that have keys. Typed
 arguments are written as symbolic references: `@item:wooden_sword`, `@npc:aeven_guard`,
-`@map:aeven`, `@class:priest`, `@spell:heal`.
+`@npc_behavior:ayla`, `@map:aeven`, `@class:priest`, `@spell:heal`.
+
+`@npc:key` is the **NPC record id** (the id the server compares in a rule such as `KilledNpcs`:
+etheos `src/npc.cpp:946`). `@npc_behavior:key` is the **quest NPC behaviour/vendor id**, the
+value inside the NPC's `behavior_id` field that the server uses for dialog and talk rules
+(`AddNpcText`, `AddNpcInput`, `AddNpcChat`, `TalkedToNpc`: etheos `src/quest.cpp:421,1057`).
+The two resolve in their own namespaces and are separate `RefKind`s (`Npc`, `NpcBehavior`) and
+catalogue parameter types (`npc`, `npc_behavior`) so an id can never be written as the wrong
+one; renaming an NPC key rewrites both.
 
 - The editor shows each reference as an inline chip with its icon and name (§6.9). A raw number
   in a typed argument is still accepted, and a quick fix converts it.
@@ -449,9 +457,9 @@ A bevel `Memo` with:
 - **Highlighting** for both dialects: keywords, states, actions and rules (separate colours),
   strings, numbers, comments, and symbolic references drawn as chips.
 - **Completion** (Ctrl+Space and automatic in argument position): keywords, action and rule
-  names valid for the dialect, state names, and typed arguments. `InputNpc(` opens a searchable
-  list of quest NPCs (D20); an item argument opens the item list with icons; coordinate
-  arguments offer "Pick on map…".
+  names valid for the dialect, state names, and typed arguments. A quest behaviour argument
+  opens a searchable list of quest NPCs (D20), while an NPC-record argument offers every NPC;
+  an item argument opens the item list with icons; coordinate arguments offer "Pick on map…".
 - **Signature hints** from the catalogue (parameter names and types, dialect notes).
 - **Diagnostics**: squiggles and Problems entries for unknown states, wrong argument counts or
   types, features the file's dialect does not support (for example `if` in `.oqf`, or more than
@@ -460,7 +468,7 @@ A bevel `Memo` with:
 - A read-only state-flow graph.
 
 The signature catalogue (`eostudio-quest/catalog.toml`) lists every action and rule: dialects,
-parameters, types (`npc_behavior`, `item`, `map`, `class`, `spell`, `coord_x`, `coord_y`,
+parameters, types (`npc`, `npc_behavior`, `item`, `map`, `class`, `spell`, `coord_x`, `coord_y`,
 `int`, `string`, `state`) and a short doc. It is built from eo-verity `Questengine.cpp` (original)
 and etheos `src/quest.cpp` / `src/eoplus` (EO+).
 
@@ -656,8 +664,9 @@ Scope:
   `schema/quests.toml` (D37), and completion, checks and translation use the merged catalogue.
 - `eostudio-quest`: lexer and error-tolerant parser for both dialects (`.oqf` original, `.eqf`
   EO+), signature catalogue (`catalog.toml`) from eo-verity and etheos with dialect, parameter
-  names/types and short docs, symbolic-reference resolution (`@item:`, `@npc:`, `@map:`,
-  `@class:`, `@spell:`), diagnostics, completion and dialect translation.
+  names/types and short docs, symbolic-reference resolution (`@item:`, `@npc:`,
+  `@npc_behavior:`, `@map:`, `@class:`, `@spell:`), diagnostics, completion and dialect
+  translation.
 - Quest source references in `RefIndex`: used-by, delete warnings and key renames cover quests;
   import converts typed numeric arguments to symbolic refs and export substitutes locked ids;
   raw numbers in typed arguments are accepted with a quick fix.

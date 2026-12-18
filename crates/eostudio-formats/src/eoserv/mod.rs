@@ -585,3 +585,87 @@ pub(crate) fn to_numeric_record(
         source,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_tree(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+        fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+            for entry in std::fs::read_dir(dir).expect("read test data dir") {
+                let entry = entry.expect("test data entry");
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let relative = path.strip_prefix(root).expect("relative path");
+                    let key = relative
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    out.push((key, std::fs::read(&path).expect("read test data file")));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out.sort_by(|left, right| left.0.cmp(&right.0));
+        out
+    }
+
+    #[test]
+    fn real_vanilla_quests_round_trip_through_eoserv_quests() {
+        let Some(server) = eostudio_testdata::server() else {
+            eprintln!("skipping: server test data is missing");
+            return;
+        };
+        let files: Vec<crate::vanilla::VanillaFile> = read_tree(&server)
+            .into_iter()
+            .map(|(path, bytes)| crate::vanilla::VanillaFile { path, bytes })
+            .collect();
+        let mut project =
+            Project::from_preset("0.0.28", "EOSERV Quests", "0.0.28").expect("preset");
+        crate::vanilla::import(&files, &mut project).expect("import vanilla test data");
+        let ayla = project
+            .quests
+            .iter()
+            .find(|(_, source)| source.text.contains("Ayla's Quest (rep)"))
+            .map(|(key, _)| key.clone())
+            .expect("Ayla's Quest (rep) imported");
+        let ayla_text = project.quests[&ayla].text.clone();
+        assert!(
+            ayla_text.contains("KilledNpcs( @npc:"),
+            "KilledNpcs imports the NPC record id: {ayla_text}"
+        );
+        assert!(
+            ayla_text.contains("AddNpcText( @npc_behavior:"),
+            "AddNpcText imports the behaviour id: {ayla_text}"
+        );
+
+        let first = export(&mut project).expect("export eoserv");
+        let quests = |files: &[EoservFile]| -> BTreeMap<String, Vec<u8>> {
+            files
+                .iter()
+                .filter(|file| file.path.starts_with("quests/"))
+                .map(|file| (file.path.clone(), file.bytes.clone()))
+                .collect()
+        };
+        let first_quests = quests(&first.files);
+        assert!(
+            first_quests.contains_key("quests/00002.eqf"),
+            "the real quest exported as EO+: {:?}",
+            first_quests.keys().collect::<Vec<_>>()
+        );
+
+        let mut reloaded =
+            Project::from_preset("0.0.28", "EOSERV Quests Roundtrip", "0.0.28").expect("preset");
+        import(&first.files, &mut reloaded).expect("import eoserv export");
+        let second = export(&mut reloaded).expect("export eoserv again");
+        assert_eq!(
+            quests(&second.files),
+            first_quests,
+            "EOSERV quest files round-trip byte-identically"
+        );
+    }
+}

@@ -24,7 +24,8 @@ impl QuestEnv for MockEnv {
         match (reference.kind, reference.key.as_str()) {
             (RefKind::Item, "gold") => Some(1),
             (RefKind::Item, "sword") => Some(42),
-            (RefKind::Npc, "guard") => Some(7),
+            (RefKind::Npc, "guard") => Some(20),
+            (RefKind::NpcBehavior, "guard") => Some(7),
             (RefKind::Map, "aeven") => Some(5),
             (RefKind::Class, "priest") => Some(2),
             (RefKind::Spell, "heal") => Some(3),
@@ -35,7 +36,8 @@ impl QuestEnv for MockEnv {
     fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
         match (kind, id) {
             (RefKind::Item, 42) => Some(SymbolicRef::new(RefKind::Item, "sword")),
-            (RefKind::Npc, 7) => Some(SymbolicRef::new(RefKind::Npc, "guard")),
+            (RefKind::Npc, 20) => Some(SymbolicRef::new(RefKind::Npc, "guard")),
+            (RefKind::NpcBehavior, 7) => Some(SymbolicRef::new(RefKind::NpcBehavior, "guard")),
             _ => None,
         }
     }
@@ -46,7 +48,9 @@ impl QuestEnv for MockEnv {
                 RefCandidate::new("sword", Some("Wooden Sword".to_owned())),
                 RefCandidate::new("gold", Some("Gold".to_owned())),
             ],
-            RefKind::Npc => vec![RefCandidate::new("guard", Some("Aeven Guard".to_owned()))],
+            RefKind::Npc | RefKind::NpcBehavior => {
+                vec![RefCandidate::new("guard", Some("Aeven Guard".to_owned()))]
+            }
             RefKind::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
             RefKind::Class => vec![RefCandidate::new("priest", None)],
             RefKind::Spell => vec![RefCandidate::new("heal", None)],
@@ -147,6 +151,55 @@ fn catalogue_loads_with_citations_and_both_dialects() {
     assert_eq!(give_item.params[1].ty, ParamType::Int);
     assert!(give_item.params[1].optional);
     assert_eq!(give_item.params[1].default.as_deref(), Some("1"));
+}
+
+#[test]
+fn catalogue_separates_npc_record_ids_from_quest_behaviour_ids() {
+    let catalog = catalog();
+    let param = |kind, name: &str, param: usize| {
+        catalog
+            .entry(kind, name)
+            .unwrap_or_else(|| panic!("{name} in catalogue"))
+            .params[param]
+            .ty
+    };
+    // KilledNpcs compares args[0] with the NPC record id
+    // (eo-verity server/src/game/Packets.cpp:6893-6904,9407,9864; etheos
+    // src/npc.cpp:946, src/quest.cpp:1095-1107).
+    assert_eq!(
+        param(eostudio_quest::CallKind::Rule, "KilledNpcs", 0),
+        ParamType::Npc
+    );
+    // Dialogue actions and TalkedToNpc use the quest NPC behaviour/vendor id
+    // (etheos src/quest.cpp:421,1057; src/quest.cpp:86-89,118).
+    for action in ["AddNpcText", "AddNpcInput", "AddNpcChat"] {
+        assert_eq!(
+            param(eostudio_quest::CallKind::Action, action, 0),
+            ParamType::NpcBehavior,
+            "{action}"
+        );
+    }
+    assert_eq!(
+        param(eostudio_quest::CallKind::Rule, "TalkedToNpc", 0),
+        ParamType::NpcBehavior
+    );
+    // Items, maps, classes and spells are record ids.
+    assert_eq!(
+        param(eostudio_quest::CallKind::Action, "GiveItem", 0),
+        ParamType::Item
+    );
+    assert_eq!(
+        param(eostudio_quest::CallKind::Action, "SetMap", 0),
+        ParamType::Map
+    );
+    assert_eq!(
+        param(eostudio_quest::CallKind::Action, "SetClass", 0),
+        ParamType::Class
+    );
+    assert_eq!(
+        param(eostudio_quest::CallKind::Rule, "GotSpell", 0),
+        ParamType::Spell
+    );
 }
 
 #[test]
@@ -317,7 +370,7 @@ fn diagnostic_dialect_unsupported_features() {
 #[test]
 fn diagnostic_raw_number_has_quick_fix_data() {
     let env = MockEnv::new();
-    let source = "state begin { action GiveItem(42) rule KilledNpcs(7, 2) goto begin }";
+    let source = "state begin { action GiveItem(42) rule KilledNpcs(20, 2) goto begin rule TalkedToNpc(7) goto begin }";
     let catalog = catalog();
     let analysis = analyze(source, Dialect::EoPlus, &catalog, Some(&env));
     let warnings: Vec<_> = analysis
@@ -325,7 +378,7 @@ fn diagnostic_raw_number_has_quick_fix_data() {
         .iter()
         .filter(|d| d.code == DiagnosticCode::RawNumber)
         .collect();
-    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings.len(), 3);
     assert!(warnings.iter().all(|d| d.severity == Severity::Warning));
     let item_fix = warnings[0]
         .quick_fix
@@ -336,8 +389,18 @@ fn diagnostic_raw_number_has_quick_fix_data() {
     assert_eq!(convert.id, 42);
     assert_eq!(item_fix.edits.len(), 1);
     assert_eq!(item_fix.edits[0].new_text, "@item:sword");
-    let npc_fix = warnings[1].quick_fix.as_ref().expect("npc fix");
+    let npc_fix = warnings[1].quick_fix.as_ref().expect("npc record fix");
+    assert_eq!(
+        npc_fix.convert_number.as_ref().expect("kind").kind,
+        RefKind::Npc
+    );
     assert_eq!(npc_fix.edits[0].new_text, "@npc:guard");
+    let behavior_fix = warnings[2].quick_fix.as_ref().expect("npc behaviour fix");
+    assert_eq!(
+        behavior_fix.convert_number.as_ref().expect("kind").kind,
+        RefKind::NpcBehavior
+    );
+    assert_eq!(behavior_fix.edits[0].new_text, "@npc_behavior:guard");
 
     // Without an environment the warning still carries the conversion data.
     let without_env = analyze(source, Dialect::EoPlus, &catalog, None);
@@ -554,8 +617,20 @@ fn completion_typed_arguments_via_env() {
         Some(&env),
     );
     assert_eq!(npc.items.len(), 1);
-    assert_eq!(npc.items[0].label, "@npc:guard");
+    assert_eq!(npc.items[0].label, "@npc_behavior:guard");
     assert_eq!(npc.replace.text(npc_src), "@np");
+
+    let record_src = "state begin { rule KilledNpcs(@np";
+    let record = complete(
+        record_src,
+        record_src.len(),
+        Dialect::EoPlus,
+        &catalog,
+        Some(&env),
+    );
+    assert_eq!(record.items.len(), 1);
+    assert_eq!(record.items[0].label, "@npc:guard");
+    assert_eq!(record.replace.text(record_src), "@np");
 
     let state_src = "state begin { action SetState(\"ne\") } state next { }";
     let offset = state_src.find("\"ne\"").expect("string cursor") + 3;

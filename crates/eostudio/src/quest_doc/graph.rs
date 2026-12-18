@@ -767,7 +767,9 @@ fn display_ref(reference: &SymbolicRef, env: Option<&dyn QuestEnv>) -> String {
 
 /// Resolves a typed argument at `index` to a record display name. Symbolic
 /// references are looked up in the project; raw numeric ids are converted via
-/// the project's id lock when possible.
+/// the project's id lock when possible. An NPC record id (KilledNpcs) uses the
+/// `npcs` lock, while a quest behaviour id (TalkedToNpc/AddNpc*) resolves
+/// through the NPC's behaviour field.
 fn resolve_npc_record_id(
     id: i64,
     project: Option<&Project>,
@@ -868,10 +870,11 @@ fn stat_display_name(raw: &str) -> String {
 }
 
 /// Maps every quest-language rule kind to a short plain-language phrase,
-/// resolving `@item:`/`@npc:`/`@map:`/`@class:`/`@spell:` references (and raw
-/// numeric ids) through the project. The rule semantics are taken from
-/// etheos `src/quest.cpp:779-904` (EO+) and eo-verity
-/// `server/src/game/Questengine.cpp` (original).
+/// resolving `@item:`/`@npc:` (NPC record id)/`@npc_behavior:` (quest NPC
+/// behaviour id)/`@map:`/`@class:`/`@spell:` references (and raw numeric ids)
+/// through the project. The rule semantics are taken from etheos
+/// `src/quest.cpp:779-904` (EO+) and eo-verity `server/src/game/Questengine.cpp`
+/// (original).
 #[allow(dead_code)] // public helper for callers without a project snapshot
 pub fn rule_label(call: &Call, env: Option<&dyn QuestEnv>) -> String {
     rule_label_with_project(call, None, env)
@@ -884,7 +887,7 @@ fn rule_label_with_project(
 ) -> String {
     let amount = int_arg(call, 1, 1);
     match call.name.as_str() {
-        "talkedtonpc" => typed_arg(call, 0, RefKind::Npc, project, env)
+        "talkedtonpc" => typed_arg(call, 0, RefKind::NpcBehavior, project, env)
             .map(|npc| format!("Talk to {npc}"))
             .unwrap_or_else(|| raw_call(call, env)),
         "inputnpc" => format!("Choose answer {}", int_arg(call, 0, 0)),
@@ -1977,8 +1980,9 @@ mod tests {
                 (RefKind::Item, "terror") => Some(296),
                 (RefKind::Item, "love") => Some(292),
                 (RefKind::Item, "sword") => Some(42),
+                // NPC record id 2 belongs to rat; quest behaviour id 2 belongs to Ayla.
                 (RefKind::Npc, "rat") => Some(2),
-                (RefKind::Npc, "ayla") => Some(3),
+                (RefKind::NpcBehavior, "ayla") => Some(2),
                 (RefKind::Map, "aeven") => Some(5),
                 (RefKind::Class, "priest") => Some(2),
                 (RefKind::Spell, "heal") => Some(3),
@@ -1991,7 +1995,7 @@ mod tests {
                 (RefKind::Item, 296) => Some(SymbolicRef::new(RefKind::Item, "terror")),
                 (RefKind::Item, 292) => Some(SymbolicRef::new(RefKind::Item, "love")),
                 (RefKind::Npc, 2) => Some(SymbolicRef::new(RefKind::Npc, "rat")),
-                (RefKind::Npc, 3) => Some(SymbolicRef::new(RefKind::Npc, "ayla")),
+                (RefKind::NpcBehavior, 2) => Some(SymbolicRef::new(RefKind::NpcBehavior, "ayla")),
                 (RefKind::Map, 5) => Some(SymbolicRef::new(RefKind::Map, "aeven")),
                 (RefKind::Class, 2) => Some(SymbolicRef::new(RefKind::Class, "priest")),
                 (RefKind::Spell, 3) => Some(SymbolicRef::new(RefKind::Spell, "heal")),
@@ -2006,6 +2010,9 @@ mod tests {
                     RefCandidate::new("love", Some("Potion of Love".to_owned())),
                 ],
                 RefKind::Npc => vec![RefCandidate::new("rat", Some("Ayla's Rat".to_owned()))],
+                RefKind::NpcBehavior => {
+                    vec![RefCandidate::new("ayla", Some("Ayla".to_owned()))]
+                }
                 RefKind::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
                 RefKind::Class => vec![RefCandidate::new("priest", Some("Priest".to_owned()))],
                 RefKind::Spell => vec![RefCandidate::new("heal", Some("Heal".to_owned()))],
@@ -2019,7 +2026,7 @@ mod tests {
                 (RefKind::Item, "love") => Some("Potion of Love".to_owned()),
                 (RefKind::Item, "sword") => Some("Wooden Sword".to_owned()),
                 (RefKind::Npc, "rat") => Some("Ayla's Rat".to_owned()),
-                (RefKind::Npc, "ayla") => Some("Ayla".to_owned()),
+                (RefKind::NpcBehavior, "ayla") => Some("Ayla".to_owned()),
                 (RefKind::Map, "aeven") => Some("Aeven".to_owned()),
                 (RefKind::Class, "priest") => Some("Priest".to_owned()),
                 (RefKind::Spell, "heal") => Some("Heal".to_owned()),
@@ -2045,7 +2052,7 @@ mod tests {
 
     #[test]
     fn rule_labels_are_plain_language_with_resolved_names() {
-        assert_eq!(phrase("TalkedToNpc(@npc:ayla)"), "Talk to Ayla");
+        assert_eq!(phrase("TalkedToNpc(@npc_behavior:ayla)"), "Talk to Ayla");
         assert_eq!(phrase("InputNpc(1)"), "Choose answer 1");
         assert_eq!(phrase("GotItems(@item:terror, 1)"), "Have Potion of Terror");
         assert_eq!(
@@ -2107,6 +2114,7 @@ mod tests {
     #[test]
     fn rule_labels_resolve_raw_numeric_ids() {
         assert_eq!(phrase("KilledNpcs(2, 20)"), "Kill 20 \u{00d7} Ayla's Rat");
+        assert_eq!(phrase("TalkedToNpc(2)"), "Talk to Ayla");
         assert_eq!(phrase("GotItems(296, 1)"), "Have Potion of Terror");
         assert_eq!(phrase("EnterMap(5)"), "Enter Aeven");
         assert_eq!(phrase("IsClass(2)"), "Be Priest");
@@ -2139,7 +2147,7 @@ mod tests {
 
     #[test]
     fn ayla_graph_labels_use_names_and_lay_out_with_room() {
-        let source = "Main\n{\n\tquestname \"Ayla's Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Kill 20 rats\"\n\trule InputNpc(1) goto Reset\n\trule KilledNpcs(@npc:rat, 20) goto Talk1\n}\n\nstate Reset\n{\n\tdesc \"Give up\"\n\taction End()\n}\n\nstate Talk1\n{\n\tdesc \"Talk to Ayla\"\n\trule TalkedToNpc(@npc:ayla) goto Give\n}\n\nstate Give\n{\n\tdesc \"Give the potion\"\n\trule GotItems(@item:terror, 1) goto Done\n}\n\nstate Done\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
+        let source = "Main\n{\n\tquestname \"Ayla's Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Kill 20 rats\"\n\trule InputNpc(1) goto Reset\n\trule KilledNpcs(@npc:rat, 20) goto Talk1\n}\n\nstate Reset\n{\n\tdesc \"Give up\"\n\taction End()\n}\n\nstate Talk1\n{\n\tdesc \"Talk to Ayla\"\n\trule TalkedToNpc(@npc_behavior:ayla) goto Give\n}\n\nstate Give\n{\n\tdesc \"Give the potion\"\n\trule GotItems(@item:terror, 1) goto Done\n}\n\nstate Done\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
         let env = MockEnv::new();
         let analysis = analyze(source, Dialect::Original, env.catalog(), Some(&env));
         let measure = |text: &str| measure_chars(text);

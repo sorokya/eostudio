@@ -15,7 +15,7 @@
 //!   as eo-verity `tools/world/Eqf.cpp`): `main { ... }`, `state Name { desc, action, rule,
 //!   goal, if/elseif/else }`, `goto` sugar, identifiers and state names lower-cased.
 //!
-//! Symbolic references (`@item:key`, `@npc:key`, `@map:key`, `@class:key`, `@spell:key`) are
+//! Symbolic references (`@item:key`, `@npc:key` (NPC record), `@npc_behavior:key` (quest NPC behaviour), `@map:key`, `@class:key`, `@spell:key`) are
 //! accepted in both dialects and stay symbolic through parsing and translation (DESIGN.md
 //! §4.4).
 //!
