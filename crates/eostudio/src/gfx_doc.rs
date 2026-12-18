@@ -695,19 +695,19 @@ pub fn build_gfx_document(
 }
 
 fn list_items(document: &GfxDocument) -> Vec<ListItem> {
-    let bodies = gfx_lib::library_info(&document.file)
+    let bodies_raw = gfx_lib::library_info(&document.file)
         .is_some_and(|info| info.layout == LibraryLayout::CharacterBodies)
-        && !document.resources_mode;
+        && document.resources_mode;
     document
         .visible
         .iter()
         .map(|&entry_index| {
             let entry = &document.entries[entry_index];
             let id = entry.id;
-            let caption = if bodies {
-                format!("Skin {id}")
-            } else {
+            let caption = if bodies_raw {
                 gfx_lib::entry_label(id)
+            } else {
+                crate::display::gfx_entry_caption(&document.file, id)
             };
             match document.image_indices.get(&id) {
                 Some(index) => ListItem::new(caption).image(*index),

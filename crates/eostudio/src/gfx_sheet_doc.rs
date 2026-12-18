@@ -29,6 +29,7 @@ use crate::bitmap_source::AppBitmapSource;
 use crate::dialogs::{
     self, GfxDialog, GfxFilePick, GfxFilePurpose, GfxFolderPick, GfxSheetFolderPurpose,
 };
+use crate::display;
 use crate::documents::DocKey;
 use crate::gfx_doc::GfxDocKind;
 use crate::gfx_preview;
@@ -47,6 +48,8 @@ pub type SheetCellRect = (i32, i32, i32, i32);
 pub struct GfxSheetDocument {
     pub file: String,
     pub entry_id: u32,
+    /// Plain tab/header title (`Goat — NPC graphic`, `NPC graphic 1`).
+    pub title: String,
     pub frames: Vec<SheetFrame>,
     /// Keyed, display-ready frame images (transparent client colour key).
     pub images: Vec<Option<Image>>,
@@ -368,51 +371,59 @@ fn draw_canvas(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
 }
 
 fn update_labels(ui: &mut Ui<Msg>, doc: &GfxSheetDocument, project: &Project) {
-    let display = project.gfx_display_name(&doc.file);
+    let title = if doc.title.is_empty() {
+        display::gfx_sheet_title(Some(project), &doc.file, doc.entry_id)
+    } else {
+        doc.title.clone()
+    };
+    let frame_word = if doc.frames.len() == 1 {
+        "frame"
+    } else {
+        "frames"
+    };
     ui[doc.info].set_caption(format!(
-        "{display} #{}\u{00b7} {} frame(s) \u{00b7} {}% zoom \u{00b7} resource {}",
-        doc.entry_id,
+        "{title} \u{00b7} {} {frame_word} \u{00b7} {}%",
         doc.frames.len(),
-        doc.zoom,
-        doc.frames
-            .get(doc.current.unwrap_or(0))
-            .map(|frame| format!("#{}", frame.resource))
-            .unwrap_or_else(|| "\u{2014}".to_owned())
+        doc.zoom
     ));
+    let current_resource = doc
+        .frames
+        .get(doc.current.unwrap_or(0))
+        .map(|frame| frame.resource);
+    let detail = match current_resource {
+        Some(resource) => format!(
+            "{title}\nFile {} \u{00b7} graphic {} \u{00b7} resource #{resource}",
+            doc.file, doc.entry_id
+        ),
+        None => format!(
+            "{title}\nFile {} \u{00b7} graphic {}",
+            doc.file, doc.entry_id
+        ),
+    };
+    ui[doc.info].set_hint(detail.clone());
     if let Some(index) = doc.current
         && let Some(frame) = doc.frames.get(index)
     {
         ui[doc.frame_label].set_caption(format!(
-            "Frame {} of {}: {}",
+            "Frame {} of {}: {} \u{00b7} {} \u{00d7} {} pixels",
             index + 1,
             doc.frames.len(),
-            frame.caption
+            frame.caption,
+            frame.rect.width,
+            frame.rect.height
         ));
     } else {
         ui[doc.frame_label].set_caption("No frame selected");
     }
+    ui[doc.frame_label].set_hint(detail.clone());
     let selected = selected_indices(doc);
     let selected_caption = match selected.as_slice() {
         [] => "Select a frame to edit.".to_owned(),
-        [single] => {
-            let frame = &doc.frames[*single];
-            format!(
-                "1 selected \u{00b7} resource #{} \u{00b7} {} \u{00d7} {}",
-                frame.resource, frame.rect.width, frame.rect.height
-            )
-        }
-        many => {
-            let first = &doc.frames[many[0]];
-            format!(
-                "{} selected \u{00b7} resource #{} \u{00b7} {} \u{00d7} {}",
-                many.len(),
-                first.resource,
-                first.rect.width,
-                first.rect.height
-            )
-        }
+        [_single] => String::new(),
+        many => format!("{} frames selected", many.len()),
     };
     ui[doc.selected_label].set_caption(selected_caption);
+    ui[doc.selected_label].set_hint(detail);
 }
 
 fn update_buttons(ui: &mut Ui<Msg>, doc: &GfxSheetDocument) {
@@ -759,6 +770,7 @@ pub fn reload_sheet_document(
     doc.iso_ground = iso_needed
         .then(|| crate::iso_stage::ground_tile(project, source))
         .flatten();
+    doc.title = display::gfx_sheet_title(Some(project), &doc.file, doc.entry_id);
     update_buttons(ui, doc);
     update_labels(ui, doc, project);
     update_geometry(ui, doc);
@@ -827,7 +839,7 @@ pub fn build_gfx_sheet_document(
     project: &Project,
     source: &AppBitmapSource,
 ) -> (Handle<DockPanel>, GfxSheetDocument) {
-    let title = format!("{} #{entry_id}", project.gfx_display_name(file));
+    let title = display::gfx_sheet_title(Some(project), file, entry_id);
     let doc_key = DocKey::GfxSheet {
         file: file.to_owned(),
         id: entry_id,
@@ -835,7 +847,9 @@ pub fn build_gfx_sheet_document(
     let content = Panel::new().bevel_outer(Bevel::None);
     let (panel, content) = ui.dock_document(
         dock,
-        DockPanel::new(title.as_str()).id(doc_key.panel_id()),
+        DockPanel::new(title.as_str())
+            .id(doc_key.panel_id())
+            .hint(format!("File {file} \u{00b7} graphic {entry_id}")),
         content,
     );
     let toolbar = ui.add(
@@ -1105,6 +1119,7 @@ pub fn build_gfx_sheet_document(
     let mut document = GfxSheetDocument {
         file: file.to_owned(),
         entry_id,
+        title,
         frames: Vec::new(),
         images: Vec::new(),
         selected: BTreeSet::new(),
@@ -1342,8 +1357,8 @@ fn apply_frame_edits(
     };
     match app.execute_project_command(ui, command) {
         Ok(_) => {
-            let display = project.gfx_display_name(&file);
-            status::set_message(ui, app.status, format!("{verb} in {display} #{}", entry_id));
+            let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
+            status::set_message(ui, app.status, format!("{verb} in {title}"));
             true
         }
         Err(error) => {
@@ -1652,7 +1667,7 @@ impl App {
                     .map(|open| open.path.to_string_lossy().into_owned());
                 let title = format!(
                     "Replace Frame in {}",
-                    project.gfx_display_name(&sheet_doc.file)
+                    display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
                 );
                 let dialog = dialogs::show_gfx_open_image_dialog(
                     ui,
@@ -1680,9 +1695,8 @@ impl App {
                     .as_ref()
                     .map(|open| open.path.to_string_lossy().into_owned());
                 let title = format!(
-                    "Export Frames from {} #{}",
-                    project.gfx_display_name(&sheet_doc.file),
-                    sheet_doc.entry_id
+                    "Export Frames from {}",
+                    display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
                 );
                 let dialog = dialogs::show_gfx_export_folder_dialog(
                     ui,
@@ -1715,9 +1729,8 @@ impl App {
                     .as_ref()
                     .map(|open| open.path.to_string_lossy().into_owned());
                 let title = format!(
-                    "Export Whole Sheet {} #{}",
-                    project.gfx_display_name(&sheet_doc.file),
-                    sheet_doc.entry_id
+                    "Export Whole Sheet from {}",
+                    display::gfx_sheet_title(Some(&project), &sheet_doc.file, sheet_doc.entry_id)
                 );
                 let dialog = dialogs::show_gfx_export_folder_dialog(
                     ui,
@@ -2212,14 +2225,12 @@ impl App {
                     }
                     written += 1;
                 }
-                let display = project.gfx_display_name(&file);
+                let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
                 let frames_word = if written == 1 { "frame" } else { "frames" };
                 status::set_message(
                     ui,
                     self.status,
-                    format!(
-                        "Exported {written} {frames_word} from {display} #{entry_id} to {path}"
-                    ),
+                    format!("Exported {written} {frames_word} from {title} to {path}"),
                 );
             }
             GfxSheetFolderPurpose::Resources { doc } => {
@@ -2256,14 +2267,12 @@ impl App {
                     }
                     written += 1;
                 }
-                let display = project.gfx_display_name(&file);
+                let title = display::gfx_sheet_title(Some(&project), &file, entry_id);
                 let bitmaps_word = if written == 1 { "bitmap" } else { "bitmaps" };
                 status::set_message(
                     ui,
                     self.status,
-                    format!(
-                        "Exported {written} sheet {bitmaps_word} from {display} #{entry_id} to {path}"
-                    ),
+                    format!("Exported {written} sheet {bitmaps_word} from {title} to {path}"),
                 );
             }
         }
