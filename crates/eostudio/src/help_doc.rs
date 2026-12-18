@@ -626,7 +626,9 @@ pub fn build_help_document(
         display_title,
         crate::display::help_detail(source_text.lines().count()),
     );
-    ui[header.title].set_hint(format!("client/{file}"));
+    let hint = format!("client/{file}");
+    ui[header.title].set_hint(hint.clone());
+    ui[header.detail].set_hint(hint);
     let info = header.detail;
     let title_label = header.title;
     let body = ui.add(
@@ -728,7 +730,10 @@ pub fn build_help_document(
 /// Redraws the rendered preview from the source memo text.
 pub fn refresh_help_preview(ui: &mut Ui<Msg>, doc: &mut HelpDoc) {
     let source = ui[doc.memo].text().to_owned();
-    let title = doc.title_text.clone().unwrap_or_else(|| doc.stem.clone());
+    let title = doc
+        .title_text
+        .clone()
+        .unwrap_or_else(|| crate::display::help_page_title(&doc.stem));
     let canvas_width = (doc.preview_width - 24).max(200);
     let wrap_width = (canvas_width - 32).max(120);
     let lines = {

@@ -18,11 +18,13 @@
 //!
 //! Every edit is a [`Command::SetClientFile`] on the document's undo stack,
 //! so the EDF encoding name and trailing-newline flag are preserved by the
-//! canonical serializer.
+//! canonical serializer. EDF entries are CRLF-delimited lines and the shipped
+//! tables contain no embedded line breaks, so each cell uses the grid's
+//! single-line editor.
 
 use bevel::{
-    Align, Alignment, Bevel, Button, Canvas, DockPanel, Edit, Grid, GridColumn, Handle, Label,
-    Panel, Ui,
+    Align, Alignment, Anchors, Bevel, Button, Canvas, DockPanel, Edit, Grid, GridColumn, Handle,
+    Label, LinkLabel, Panel, Ui,
 };
 use eostudio_core::edit::Command;
 use eostudio_core::project::Project;
@@ -32,7 +34,7 @@ use eostudio_formats::edf::{self, EdfEncoding, EdfFile};
 
 use crate::app::App;
 use crate::documents::{DocKey, Document};
-use crate::msg::{Msg, StringsMsg};
+use crate::msg::{DocumentMsg, Msg, StringsMsg};
 use crate::shell::status;
 
 /// Width of the fixed Line/No./ID column.
@@ -61,6 +63,7 @@ pub enum StringsMode {
     /// One row per string id with one column per language from the schema.
     Group {
         id: String,
+        title: String,
         columns: Vec<(String, String)>,
     },
 }
@@ -116,12 +119,19 @@ pub struct StringsDoc {
     pub search: Handle<Edit<Msg>>,
     pub grid: Handle<Grid<Msg>>,
     pub info: Handle<Label>,
+    /// Header title label, used to keep the file/encoding tooltip current.
+    pub title_label: Handle<Label>,
     pub add_button: Handle<Button<Msg>>,
     pub insert_button: Handle<Button<Msg>>,
     pub remove_button: Handle<Button<Msg>>,
     pub up_button: Handle<Button<Msg>>,
     pub down_button: Handle<Button<Msg>>,
     pub sort_button: Handle<Button<Msg>>,
+    /// Derived pages replace the grid with a read-only explanation page.
+    pub derived_page: Option<Handle<Panel>>,
+    pub derived_explanation: Option<Handle<Label>>,
+    pub derived_value: Option<Handle<Edit<Msg>>>,
+    pub derived_link: Option<Handle<LinkLabel<Msg>>>,
     pub width: i32,
     pub height: i32,
 }
@@ -134,18 +144,6 @@ pub fn edf_title_from_schema(project: Option<&Project>, stem: &str) -> String {
         .map(|table| table.title.clone())
         .unwrap_or_else(|| crate::display::humanize_slug(stem))
         .to_owned()
-}
-
-/// Plain-language description of an EDF encoding (the project TOML keys are
-/// `"plain"`, `"line_scramble_7"` and `"whole_file_scramble_26"`).
-pub fn edf_encoding_name(encoding: EdfEncoding) -> String {
-    match encoding {
-        EdfEncoding::Plain => "Plain text".to_owned(),
-        EdfEncoding::LineScramble(divisor) => format!("Line-scrambled text (variant {divisor})"),
-        EdfEncoding::WholeFileScramble(divisor) => {
-            format!("File-scrambled text (variant {divisor})")
-        }
-    }
 }
 
 /// The canonical project file key for a string document request. Any table
@@ -193,6 +191,7 @@ fn resolve_mode(project: &Project, file: &str) -> StringsMode {
     if let Some((group, _)) = project.string_schema.group_for_file(stem) {
         return StringsMode::Group {
             id: group.id.clone(),
+            title: group.title.clone(),
             columns: group
                 .columns
                 .iter()
@@ -267,6 +266,29 @@ fn credits_check_value(project: &Project, source: &str, kind: StringDerivedKind)
     })
 }
 
+/// Header tooltip: the game file name(s) and encoding jargon live here only.
+fn strings_header_hint(project: &Project, file: &str, mode: &StringsMode) -> String {
+    match mode {
+        StringsMode::Group { columns, .. } => {
+            let entries: Vec<(String, String, EdfEncoding)> = columns
+                .iter()
+                .map(|(language, stem)| {
+                    let encoding = list_encoding_default(project, &format!("strings/{stem}.toml"));
+                    (language.clone(), stem.clone(), encoding)
+                })
+                .collect();
+            crate::display::strings_group_hint(&entries)
+        }
+        _ => {
+            let stem = file
+                .strip_prefix("strings/")
+                .and_then(|rest| rest.strip_suffix(".toml"))
+                .unwrap_or(file);
+            crate::display::strings_file_hint(stem, list_encoding_default(project, file))
+        }
+    }
+}
+
 /// Builds the EDF document widgets and state inside `root`.
 pub fn build_strings_document(
     ui: &mut Ui<Msg>,
@@ -294,28 +316,17 @@ pub fn build_strings_document(
         _ => String::new(),
     };
     let header = crate::shell::doc_header::build_default(ui, root, &display, &detail);
-    let hint = match &mode {
-        StringsMode::Derived { source, .. } => {
-            let title = edf_title_from_schema(Some(project), source);
-            format!("Generated from the {title} table; read-only")
-        }
-        StringsMode::Group { columns, .. } => format!(
-            "One row per string id; columns: {}",
-            columns
-                .iter()
-                .map(|(language, _)| language.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        _ => format!("client/{file}"),
-    };
-    ui[header.title].set_hint(hint);
+    let hint = strings_header_hint(project, &file, &mode);
+    ui[header.title].set_hint(hint.clone());
+    ui[header.detail].set_hint(hint);
+    let is_derived = matches!(mode, StringsMode::Derived { .. });
     let toolbar = ui.add(
         root,
         Panel::new()
             .bevel_outer(Bevel::None)
             .align(Align::Top)
-            .bounds(0, 0, 0, 36),
+            .bounds(0, 0, 0, 36)
+            .visible(!is_derived),
     );
     let is_list = matches!(mode, StringsMode::List { .. });
     let is_lines = matches!(mode, StringsMode::Lines);
@@ -471,10 +482,67 @@ pub fn build_strings_document(
             }
         }),
     );
+    let mut derived_page = None;
+    let mut derived_explanation = None;
+    let mut derived_value = None;
+    let mut derived_link = None;
+    if let StringsMode::Derived { kind, source } = &mode {
+        let source_title = edf_title_from_schema(Some(project), source);
+        let page = ui.add(
+            body,
+            Panel::new()
+                .bevel_outer(Bevel::None)
+                .align(Align::Client)
+                .bounds(0, 0, 0, 0),
+        );
+        let explanation_text = crate::display::strings_derived_explanation(&source_title);
+        let explanation = ui.add(
+            page,
+            Label::new(explanation_text)
+                .show_accel_char(false)
+                .word_wrap(true)
+                .auto_size(false)
+                .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
+                .bounds(20, 18, 620, 62),
+        );
+        ui.add(
+            page,
+            Label::new(crate::display::strings_derived_value_label())
+                .show_accel_char(false)
+                .bold(true)
+                .anchors(Anchors::LEFT | Anchors::TOP)
+                .bounds(20, 88, 220, 16),
+        );
+        let initial_value = credits_check_value(project, source, *kind).unwrap_or_default();
+        let value = ui.add(
+            page,
+            Edit::new(initial_value)
+                .read_only(true)
+                .accessible_name("Credits check value")
+                .hint("Current value written to the game file when you export")
+                .anchors(Anchors::LEFT | Anchors::TOP)
+                .bounds(20, 106, 360, 23),
+        );
+        let source_file = format!("strings/{source}.toml");
+        let link_label = crate::display::strings_derived_link(&source_title);
+        let link = ui.add(
+            page,
+            LinkLabel::new(link_label)
+                .hint(format!("Open {source_title}"))
+                .anchors(Anchors::LEFT | Anchors::TOP)
+                .bounds(20, 140, 180, 18)
+                .on_click(Msg::Document(DocumentMsg::Open(DocKey::Text(source_file)))),
+        );
+        derived_page = Some(page);
+        derived_explanation = Some(explanation);
+        derived_value = Some(value);
+        derived_link = Some(link);
+    }
     let mut grid_builder = Grid::new()
         .accessible_name("Client strings")
         .align(Align::Client)
         .row_select(true)
+        .visible(!is_derived)
         .bounds(0, 0, 0, 0);
     match &mode {
         StringsMode::Group { columns, .. } => {
@@ -556,12 +624,17 @@ pub fn build_strings_document(
         search,
         grid,
         info,
+        title_label: header.title,
         add_button,
         insert_button,
         remove_button,
         up_button,
         down_button,
         sort_button,
+        derived_page,
+        derived_explanation,
+        derived_value,
+        derived_link,
         width: 0,
         height: 0,
     };
@@ -652,7 +725,7 @@ fn resize_columns(ui: &mut Ui<Msg>, doc: &StringsDoc) {
             let base = rest / count;
             let extra = rest - base * count;
             for index in 0..columns.len() {
-                let width = base + if index == columns.len() - 1 { extra } else { 0 };
+                let width = base + i32::from((index as i32) < extra);
                 ui[doc.grid].set_column_width(index + 1, width.max(MIN_LANGUAGE_COL_WIDTH));
             }
         }
@@ -663,12 +736,48 @@ fn resize_columns(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     }
 }
 
+/// Updates the grid tooltip to the full text of the selected text cell.
+fn update_strings_hint(ui: &mut Ui<Msg>, doc: &StringsDoc) {
+    let Some(actual) = doc.selected else {
+        ui[doc.grid].set_hint("");
+        return;
+    };
+    let col = ui[doc.grid].caret().map(|(_, col)| col).unwrap_or(1);
+    let text = if col == 0 {
+        String::new()
+    } else {
+        match &doc.mode {
+            StringsMode::Lines | StringsMode::List { .. } => {
+                doc.edf.lines.get(actual).cloned().unwrap_or_default()
+            }
+            StringsMode::Group { .. } => doc
+                .group
+                .as_ref()
+                .and_then(|group| group.columns.get(col - 1))
+                .and_then(|column| column.lines.get(actual))
+                .cloned()
+                .unwrap_or_default(),
+            StringsMode::Derived { .. } => String::new(),
+        }
+    };
+    ui[doc.grid].set_hint(text);
+}
+
 /// Re-reads the EDF table from the project and updates the grid and labels.
 pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Project) {
     let old_selected = doc.selected;
+    let old_col = ui[doc.grid].caret().map(|(_, col)| col).unwrap_or(1);
     let mode = resolve_mode(project, &doc.file);
     doc.mode = mode.clone();
     doc.read_only = matches!(mode, StringsMode::Derived { .. });
+    let is_derived = matches!(mode, StringsMode::Derived { .. });
+    let hint = strings_header_hint(project, &doc.file, &mode);
+    ui[doc.title_label].set_hint(hint.clone());
+    ui[doc.info].set_hint(hint);
+    ui[doc.grid].set_visible(!is_derived);
+    if let Some(page) = doc.derived_page {
+        ui[page].set_visible(is_derived);
+    }
     let mut error: Option<String> = None;
     doc.group = None;
     match &mode {
@@ -709,14 +818,30 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         }
         StringsMode::Derived { kind, source } => {
             let encoding = list_encoding_default(project, &doc.file);
-            let value = credits_check_value(project, source, *kind);
+            let value = credits_check_value(project, source, *kind).unwrap_or_default();
+            let source_title = edf_title_from_schema(Some(project), source);
+            if let Some(handle) = doc.derived_value
+                && ui[handle].text() != value
+            {
+                ui[handle].set_text(value.clone());
+            }
+            if let Some(label) = doc.derived_explanation {
+                ui[label].set_caption(crate::display::strings_derived_explanation(&source_title));
+            }
+            if let Some(link) = doc.derived_link {
+                ui[link].set_caption(crate::display::strings_derived_link(&source_title));
+            }
             doc.edf = EdfFile {
                 encoding,
-                lines: value.into_iter().collect(),
+                lines: if value.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![value]
+                },
                 trailing_newline: false,
             };
         }
-        StringsMode::Group { id, columns } => {
+        StringsMode::Group { id, columns, .. } => {
             let mut loaded = GroupedStrings::default();
             for (language, file_stem) in columns {
                 let project_file = format!("strings/{file_stem}.toml");
@@ -758,6 +883,15 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         sync_strings_buttons(ui, doc);
         return;
     }
+    if let StringsMode::Derived { source, .. } = &mode {
+        let source_title = edf_title_from_schema(Some(project), source);
+        ui[doc.info].set_caption(crate::display::strings_derived_detail(&source_title));
+        ui[doc.grid].set_cells(Vec::new());
+        doc.visible.clear();
+        doc.selected = None;
+        sync_strings_buttons(ui, doc);
+        return;
+    }
     doc.recompute_visible();
     let cells: Vec<Vec<String>> = match &mode {
         StringsMode::Group { .. } => {
@@ -792,36 +926,32 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
     ui[doc.grid].set_cells(cells);
     resize_columns(ui, doc);
     let total = doc.row_count();
-    let filtered = if doc.visible.len() == total {
-        format!("{total} lines")
-    } else {
-        format!("{} of {total} lines", doc.visible.len())
-    };
     match &mode {
         StringsMode::Lines => {
-            let encoding = edf_encoding_name(doc.edf.encoding);
-            ui[doc.info].set_caption(crate::display::strings_detail(&encoding, &filtered));
+            let filtered = if doc.visible.len() == total {
+                format!("{total} lines")
+            } else {
+                format!("{} of {total} lines", doc.visible.len())
+            };
+            ui[doc.info].set_caption(crate::display::strings_detail(&filtered));
         }
         StringsMode::List { .. } => {
-            let encoding = edf_encoding_name(doc.edf.encoding);
             let filtered = if doc.visible.len() == total {
                 format!("{total} words")
             } else {
                 format!("{} of {total} words", doc.visible.len())
             };
-            ui[doc.info].set_caption(crate::display::strings_list_detail(&encoding, &filtered));
+            ui[doc.info].set_caption(crate::display::strings_list_detail(&filtered));
         }
-        StringsMode::Derived { source, .. } => {
-            let source_title = edf_title_from_schema(Some(project), source);
-            ui[doc.info].set_caption(crate::display::strings_derived_detail(&source_title));
-        }
-        StringsMode::Group { columns, .. } => {
+        StringsMode::Derived { .. } => {}
+        StringsMode::Group { title, columns, .. } => {
             let filtered = if doc.visible.len() == total {
-                format!("{total} strings")
+                format!("{total} texts")
             } else {
-                format!("{} of {total} strings", doc.visible.len())
+                format!("{} of {total} texts", doc.visible.len())
             };
             ui[doc.info].set_caption(crate::display::strings_group_detail(
+                title,
                 columns.len(),
                 &filtered,
             ));
@@ -832,19 +962,27 @@ pub fn refresh_strings_doc(ui: &mut Ui<Msg>, doc: &mut StringsDoc, project: &Pro
         selected = doc.visible.first().copied();
     }
     doc.selected = selected;
+    let column_count = ui[doc.grid].columns().len();
+    let col = if column_count > 1 {
+        old_col.min(column_count - 1).max(1)
+    } else {
+        0
+    };
     if let Some(selected) = doc.selected
         && let Some(row) = doc.visible.iter().position(|index| *index == selected)
     {
-        ui[doc.grid].select(Some((row, 1)));
+        ui[doc.grid].select(Some((row, col)));
     } else {
         ui[doc.grid].select(None);
     }
+    update_strings_hint(ui, doc);
     sync_strings_buttons(ui, doc);
 }
 
 fn sync_strings_buttons(ui: &mut Ui<Msg>, doc: &StringsDoc) {
     let is_list = matches!(doc.mode, StringsMode::List { .. });
     let editable = matches!(doc.mode, StringsMode::Lines | StringsMode::List { .. });
+    ui[doc.search].set_visible(!matches!(doc.mode, StringsMode::Derived { .. }));
     for handle in [
         doc.add_button,
         doc.insert_button,
@@ -996,6 +1134,7 @@ impl App {
                     return;
                 };
                 strings.selected = strings.visible.get(row).copied();
+                update_strings_hint(ui, strings);
                 sync_strings_buttons(ui, strings);
             }
             StringsMsg::Resize { doc, width, height } => {
