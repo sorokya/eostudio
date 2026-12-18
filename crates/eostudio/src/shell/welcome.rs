@@ -301,6 +301,7 @@ pub fn show_empty_workspace(ui: &mut Ui<Msg>, host: Handle<DockHost<Msg>>) -> Ha
     );
     let rows = [
         ("Ctrl+F", "Find in the project"),
+        ("Ctrl+P", "Search and run any command"),
         ("Ctrl+,", "Go to a record or map"),
         ("Ctrl+S", "Save the project"),
         ("Ctrl+W", "Close the active document"),

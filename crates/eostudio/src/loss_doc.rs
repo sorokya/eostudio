@@ -813,24 +813,24 @@ impl App {
             LossLink::Record { table, key } => {
                 if let Ok(key) = Key::new(key) {
                     if table == "maps" {
-                        self.open_map_at(ui, &key, None);
+                        self.open_map_at_preview(ui, &key, None);
                     } else {
-                        self.open_document(DocKey::Record { table, key }, ui);
+                        self.open_document_preview(DocKey::Record { table, key }, ui);
                     }
                 }
             }
             LossLink::Map { key } => {
                 if let Ok(key) = Key::new(key) {
-                    self.open_map_at(ui, &key, None);
+                    self.open_map_at_preview(ui, &key, None);
                 }
             }
             LossLink::Quest { key, line } => {
                 if let Ok(key) = Key::new(key) {
-                    self.open_quest_at(ui, &key, line, None);
+                    self.open_quest_at_preview(ui, &key, line, None);
                 }
             }
             LossLink::Text { file, line } => {
-                self.open_text_at(ui, &file, line);
+                self.open_text_at_preview(ui, &file, line);
             }
             LossLink::None => {
                 status::set_message(

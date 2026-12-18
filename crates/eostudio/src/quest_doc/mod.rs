@@ -2021,6 +2021,28 @@ impl App {
         line: Option<u32>,
         state: Option<&str>,
     ) {
+        self.open_quest_at_mode(ui, key, line, state, false);
+    }
+
+    /// Opens a quest in the preview tab (single-click navigation).
+    pub(crate) fn open_quest_at_preview(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        line: Option<u32>,
+        state: Option<&str>,
+    ) {
+        self.open_quest_at_mode(ui, key, line, state, true);
+    }
+
+    fn open_quest_at_mode(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        key: &Key,
+        line: Option<u32>,
+        state: Option<&str>,
+        preview: bool,
+    ) {
         let exists = self
             .open
             .as_ref()
@@ -2030,7 +2052,11 @@ impl App {
             return;
         }
         let doc = DocKey::Quest(key.clone());
-        self.open_document(doc.clone(), ui);
+        if preview {
+            self.open_document_preview(doc.clone(), ui);
+        } else {
+            self.open_document(doc.clone(), ui);
+        }
         let Some(index) = doc_index(self, &doc) else {
             return;
         };

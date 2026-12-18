@@ -1002,7 +1002,7 @@ impl App {
                 }
                 self.pending_help_title = Some(clicked_text);
                 let key = DocKey::Text(target_file);
-                self.open_document(key, ui);
+                self.open_document_preview(key, ui);
             }
         }
     }

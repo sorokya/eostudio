@@ -1,12 +1,14 @@
 //! Main menu construction, dynamic submenus and command enabling.
+//!
+//! Every fixed command's caption, shortcut, icon and message comes from
+//! `shell::commands`, the same registry the command palette uses, so the two
+//! cannot drift.
 
-use std::path::PathBuf;
+use bevel::{FormId, Menu, MenuItem, Ui};
 
-use bevel::{FormId, Menu, MenuItem, Modifiers, Shortcut, Ui};
-
-use crate::art::icon;
 use crate::documents::DocKey;
-use crate::msg::{DocumentMsg, HelpMsg, MenuMsg, Msg, PanelKind, ViewMsg};
+use crate::msg::{Msg, PanelKind};
+use crate::shell::commands::{self, CommandId};
 
 /// Top-level menu bar indices.
 pub mod bar {
@@ -74,6 +76,8 @@ pub mod view {
     pub const ACTUAL_SIZE: usize = 8;
     pub const ISO_GRID: usize = 10;
     pub const SPECS_LAYER: usize = 11;
+    #[allow(dead_code)]
+    pub const COMMAND_PALETTE: usize = 13;
 }
 
 /// Project submenu item indices.
@@ -88,14 +92,14 @@ pub mod tools {
     pub const COMBAT_SIMULATOR: usize = 0;
 }
 
-fn disabled_item(caption: &str, message: MenuMsg) -> MenuItem<Msg> {
-    MenuItem::new(caption)
-        .enabled(false)
-        .on_click(Msg::Menu(message))
+fn command(id: CommandId) -> MenuItem<Msg> {
+    commands::item(id)
 }
 
-fn item(caption: &str, message: Msg) -> MenuItem<Msg> {
-    MenuItem::new(caption).on_click(message)
+fn command_with(id: CommandId, enabled: bool) -> MenuItem<Msg> {
+    let mut spec = commands::spec_for(id);
+    spec.enabled = enabled;
+    spec.menu_item()
 }
 
 /// Escapes `&` so a path or record name is not taken as a menu mnemonic.
@@ -110,10 +114,7 @@ pub fn recent_menu(entries: &[String]) -> Menu<Msg> {
         menu = menu.item(MenuItem::new("(No recent projects)").enabled(false));
     } else {
         for entry in entries {
-            menu = menu.item(
-                MenuItem::new(escape_mnemonic(entry))
-                    .on_click(Msg::Menu(MenuMsg::OpenRecent(PathBuf::from(entry)))),
-            );
+            menu = menu.item(commands::recent_spec(entry).menu_item());
         }
     }
     menu
@@ -122,39 +123,22 @@ pub fn recent_menu(entries: &[String]) -> Menu<Msg> {
 /// The Window submenu with the open document list.
 pub fn window_menu(documents: &[(DocKey, String)]) -> Menu<Msg> {
     let mut menu = Menu::new()
-        .item(
-            MenuItem::new("&Close All Documents")
-                .enabled(!documents.is_empty())
-                .on_click(Msg::Document(DocumentMsg::CloseAll)),
-        )
+        .item(command_with(
+            CommandId::CloseAllDocuments,
+            !documents.is_empty(),
+        ))
         .separator()
-        .item(
-            MenuItem::new("&Next Document")
-                .shortcut(Shortcut::new(bevel::Key::Tab, Modifiers::CTRL))
-                .enabled(documents.len() > 1)
-                .on_click(Msg::Menu(MenuMsg::NextDocument)),
-        )
-        .item(
-            MenuItem::new("&Previous Document")
-                .shortcut(Shortcut::new(
-                    bevel::Key::Tab,
-                    Modifiers {
-                        shift: true,
-                        ..Modifiers::CTRL
-                    },
-                ))
-                .enabled(documents.len() > 1)
-                .on_click(Msg::Menu(MenuMsg::PreviousDocument)),
-        )
+        .item(command_with(CommandId::NextDocument, documents.len() > 1))
+        .item(command_with(
+            CommandId::PreviousDocument,
+            documents.len() > 1,
+        ))
         .separator();
     if documents.is_empty() {
         return menu.item(MenuItem::new("(No open documents)").enabled(false));
     }
     for (key, title) in documents {
-        menu = menu.item(
-            MenuItem::new(escape_mnemonic(title))
-                .on_click(Msg::Document(DocumentMsg::Activate(key.clone()))),
-        );
+        menu = menu.item(commands::document_spec(key, title).menu_item());
     }
     menu
 }
@@ -165,336 +149,119 @@ pub fn main_menu(recent_projects: &[String], documents: &[(DocKey, String)]) -> 
         .submenu(
             "&File",
             Menu::new()
-                .item(
-                    MenuItem::new("&New Project\u{2026}")
-                        .image(icon::NEW)
-                        .shortcut(Shortcut::command('n'))
-                        .on_click(Msg::Menu(MenuMsg::NewProject)),
-                )
-                .item(
-                    MenuItem::new("&Open Project\u{2026}")
-                        .image(icon::OPEN)
-                        .shortcut(Shortcut::command('o'))
-                        .on_click(Msg::Menu(MenuMsg::OpenProject)),
-                )
+                .item(command(CommandId::NewProject))
+                .item(command(CommandId::OpenProject))
                 .submenu("Recent &Projects", recent_menu(recent_projects))
                 .separator()
-                .item(
-                    MenuItem::new("&Save")
-                        .image(icon::SAVE)
-                        .shortcut(Shortcut::command('s'))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::Save)),
-                )
-                .item(
-                    MenuItem::new("Save &All")
-                        .image(icon::SAVE_ALL)
-                        .shortcut(Shortcut::new(
-                            bevel::Key::Char('s'),
-                            Modifiers {
-                                shift: true,
-                                ..Modifiers::CTRL
-                            },
-                        ))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::SaveAll)),
-                )
-                .item(
-                    MenuItem::new("&Close Document")
-                        .shortcut(Shortcut::command('w'))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::CloseDocument)),
-                )
-                .item(
-                    MenuItem::new("&Close Project")
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::CloseProject)),
-                )
+                .item(command(CommandId::Save))
+                .item(command(CommandId::SaveAll))
+                .item(command(CommandId::CloseDocument))
+                .item(command(CommandId::CloseProject))
                 .separator()
-                .item(item("E&xit", Msg::Menu(MenuMsg::Exit))),
+                .item(command(CommandId::Exit)),
         )
         .submenu(
             "&Edit",
             Menu::new()
-                .item(
-                    MenuItem::new("&Undo")
-                        .image(icon::UNDO)
-                        .shortcut(Shortcut::command('z'))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::Undo)),
-                )
-                .item(
-                    MenuItem::new("&Redo")
-                        .image(icon::REDO)
-                        .shortcut(Shortcut::new(bevel::Key::Char('y'), Modifiers::CTRL))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::Redo)),
-                )
+                .item(command(CommandId::Undo))
+                .item(command(CommandId::Redo))
                 .separator()
-                .item(
-                    disabled_item("Cu&t", MenuMsg::Cut)
-                        .image(icon::CUT)
-                        .shortcut(Shortcut::command('x')),
-                )
-                .item(
-                    disabled_item("&Copy", MenuMsg::Copy)
-                        .image(icon::COPY)
-                        .shortcut(Shortcut::command('c')),
-                )
-                .item(
-                    disabled_item("&Paste", MenuMsg::Paste)
-                        .image(icon::PASTE)
-                        .shortcut(Shortcut::command('v')),
-                )
-                .item(
-                    disabled_item("&Delete", MenuMsg::Delete)
-                        .image(icon::DELETE)
-                        .shortcut(Shortcut::new(bevel::Key::Delete, Modifiers::NONE)),
-                )
-                .item(disabled_item("Select &None", MenuMsg::SelectNone).image(icon::SELECT))
+                .item(command(CommandId::Cut))
+                .item(command(CommandId::Copy))
+                .item(command(CommandId::Paste))
+                .item(command(CommandId::Delete))
+                .item(command(CommandId::SelectNone))
                 .separator()
-                .item(
-                    MenuItem::new("&Find\u{2026}")
-                        .image(icon::FIND)
-                        .shortcut(Shortcut::command('f'))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::Find)),
-                )
-                .item(
-                    MenuItem::new("Find &Next")
-                        .image(icon::FIND)
-                        .shortcut(Shortcut::new(bevel::Key::F(3), Modifiers::NONE))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::FindNext)),
-                )
-                .item(
-                    MenuItem::new("Find &Previous")
-                        .image(icon::FIND)
-                        .shortcut(Shortcut::new(bevel::Key::F(3), Modifiers::SHIFT))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::FindPrevious)),
-                )
+                .item(command(CommandId::Find))
+                .item(command(CommandId::FindNext))
+                .item(command(CommandId::FindPrevious))
                 .separator()
-                .item(
-                    MenuItem::new("&Go to\u{2026}")
-                        .shortcut(Shortcut::ctrl(','))
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GoTo)),
-                ),
+                .item(command(CommandId::GoTo)),
         )
         .submenu(
             "&View",
             Menu::new()
-                .item(
-                    MenuItem::new("&Project")
-                        .checked(true)
-                        .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Project))),
-                )
-                .item(
-                    MenuItem::new("Pro&blems")
-                        .checked(true)
-                        .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Problems))),
-                )
-                .item(
-                    MenuItem::new("&Output")
-                        .checked(true)
-                        .on_click(Msg::View(ViewMsg::TogglePanel(PanelKind::Output))),
-                )
+                .item(command(CommandId::ViewProject))
+                .item(command(CommandId::ViewProblems))
+                .item(command(CommandId::ViewOutput))
                 .separator()
-                .item(item("Reset &Layout", Msg::View(ViewMsg::ResetLayout)))
+                .item(command(CommandId::ResetLayout))
                 .separator()
-                .item(
-                    MenuItem::new("Zoom &In")
-                        .image(icon::ZOOM_IN)
-                        .shortcut(Shortcut::ctrl('='))
-                        .enabled(false)
-                        .on_click(Msg::View(ViewMsg::MapZoomIn)),
-                )
-                .item(
-                    MenuItem::new("Zoom &Out")
-                        .image(icon::ZOOM_OUT)
-                        .shortcut(Shortcut::ctrl('-'))
-                        .enabled(false)
-                        .on_click(Msg::View(ViewMsg::MapZoomOut)),
-                )
-                .item(
-                    MenuItem::new("&Actual Size")
-                        .image(icon::ZOOM_ACTUAL)
-                        .shortcut(Shortcut::ctrl('0'))
-                        .enabled(false)
-                        .on_click(Msg::View(ViewMsg::MapZoomActual)),
-                )
+                .item(command(CommandId::ZoomIn))
+                .item(command(CommandId::ZoomOut))
+                .item(command(CommandId::ZoomActual))
                 .separator()
-                .item(
-                    MenuItem::new("Iso &Grid")
-                        .image(icon::GRID)
-                        .checked(false)
-                        .enabled(false)
-                        .on_click(Msg::View(ViewMsg::ToggleMapGrid)),
-                )
-                .item(
-                    MenuItem::new("Specs &Layer")
-                        .image(icon::SPECS)
-                        .checked(false)
-                        .enabled(false)
-                        .on_click(Msg::View(ViewMsg::ToggleMapSpecs)),
-                ),
+                .item(command(CommandId::IsoGrid))
+                .item(command(CommandId::SpecsLayer))
+                .separator()
+                .item(command(CommandId::CommandPalette)),
         )
         .submenu(
             "&Project",
             Menu::new()
-                .item(
-                    MenuItem::new("&Validate")
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::Validate)),
-                )
+                .item(command(CommandId::Validate))
                 .separator()
                 .item(import_submenu())
                 .item(export_submenu(false))
                 .separator()
-                .item(
-                    MenuItem::new("Update &Schemas from Preset\u{2026}")
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::UpdateSchemas)),
-                ),
+                .item(command(CommandId::UpdateSchemas)),
         )
         .submenu("&Build", build_menu(false, &[]))
         .submenu(
             "&Git",
             Menu::new()
-                .item(
-                    MenuItem::new("&Commit")
-                        .image(icon::GIT_COMMIT)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitCommit)),
-                )
-                .item(
-                    MenuItem::new("&Pull")
-                        .image(icon::GIT_PULL)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitPull)),
-                )
-                .item(
-                    MenuItem::new("Pus&h")
-                        .image(icon::GIT_PUSH)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitPush)),
-                )
-                .item(
-                    MenuItem::new("&Fetch")
-                        .image(icon::GIT_FETCH)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitFetch)),
-                )
-                .item(
-                    MenuItem::new("&Switch Branch\u{2026}")
-                        .image(icon::GIT_SWITCH)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitSwitchBranch)),
-                )
-                .item(
-                    MenuItem::new("&New Branch\u{2026}")
-                        .image(icon::GIT_BRANCH)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitNewBranch)),
-                )
-                .item(
-                    MenuItem::new("&History")
-                        .image(icon::GIT_HISTORY)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitHistory)),
-                )
+                .item(command(CommandId::GitCommit))
+                .item(command(CommandId::GitPull))
+                .item(command(CommandId::GitPush))
+                .item(command(CommandId::GitFetch))
+                .item(command(CommandId::GitSwitchBranch))
+                .item(command(CommandId::GitNewBranch))
+                .item(command(CommandId::GitHistory))
                 .separator()
-                .item(
-                    MenuItem::new("&Initialize Repository")
-                        .image(icon::GIT_INIT)
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::GitInitialize)),
-                ),
+                .item(command(CommandId::GitInitialize)),
         )
         .submenu(
             "&Tools",
             Menu::new()
-                .item(
-                    MenuItem::new("&Combat Simulator\u{2026}")
-                        .enabled(false)
-                        .on_click(Msg::Menu(MenuMsg::CombatSimulator)),
-                )
+                .item(command(CommandId::CombatSimulator))
                 .separator()
-                .item(
-                    MenuItem::new("&Options\u{2026}")
-                        .image(icon::OPTIONS)
-                        .on_click(Msg::Menu(MenuMsg::Options)),
-                ),
+                .item(command(CommandId::Options)),
         )
         .submenu("&Window", window_menu(documents))
         .submenu(
             "&Help",
             Menu::new()
-                .item(
-                    MenuItem::new("&EO Studio Help")
-                        .image(icon::HELP)
-                        .shortcut(Shortcut::key(bevel::Key::F(1)))
-                        .on_click(Msg::Help(HelpMsg::Help)),
-                )
+                .item(command(CommandId::Help))
                 .separator()
-                .item(
-                    MenuItem::new("&About EO Studio")
-                        .image(icon::ABOUT)
-                        .on_click(Msg::Help(HelpMsg::About)),
-                ),
+                .item(command(CommandId::About)),
         )
 }
 
 /// The Project > Import submenu item with its icon.
 fn import_submenu() -> MenuItem<Msg> {
-    let mut item = MenuItem::new("&Import").image(icon::IMPORT);
+    let mut item = MenuItem::new("&Import").image(crate::art::icon::IMPORT);
     item.set_submenu(import_menu());
     item
 }
 
 /// The Project > Import submenu.
 fn import_menu() -> Menu<Msg> {
-    Menu::new()
-        .item(item(
-            "&Vanilla Server\u{2026}",
-            Msg::Menu(MenuMsg::ImportProject(0)),
-        ))
-        .item(item(
-            "&Vanilla Client\u{2026}",
-            Msg::Menu(MenuMsg::ImportProject(1)),
-        ))
-        .item(item(
-            "&EOSERV / etheos\u{2026}",
-            Msg::Menu(MenuMsg::ImportProject(2)),
-        ))
-        .item(item(
-            "&Deep (EoPub serv_*.epf)\u{2026}",
-            Msg::Menu(MenuMsg::ImportProject(3)),
-        ))
+    let mut menu = Menu::new();
+    for spec in commands::import_specs() {
+        menu = menu.item(spec.menu_item());
+    }
+    menu
 }
 
 /// The Project > Export submenu; enabled only while a project is open.
 fn export_submenu(enabled: bool) -> MenuItem<Msg> {
-    let menu = Menu::new()
-        .item(item(
-            "&Vanilla Server\u{2026}",
-            Msg::Menu(MenuMsg::ExportProject(0)),
-        ))
-        .item(item(
-            "&Vanilla Client\u{2026}",
-            Msg::Menu(MenuMsg::ExportProject(1)),
-        ))
-        .item(item(
-            "&EOSERV / etheos\u{2026}",
-            Msg::Menu(MenuMsg::ExportProject(2)),
-        ))
-        .item(item(
-            "&Deep (EoPub serv_*.epf)\u{2026}",
-            Msg::Menu(MenuMsg::ExportProject(3)),
-        ));
+    let mut menu = Menu::new();
+    for mut spec in commands::export_specs() {
+        spec.enabled = enabled;
+        menu = menu.item(spec.menu_item());
+    }
     let mut item = MenuItem::new("&Export")
-        .image(icon::EXPORT)
+        .image(crate::art::icon::EXPORT)
         .enabled(enabled);
     item.set_submenu(menu);
     item
@@ -504,37 +271,26 @@ fn export_submenu(enabled: bool) -> MenuItem<Msg> {
 pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
     let has_targets = !targets.is_empty();
     let mut menu = Menu::new()
-        .item(
-            MenuItem::new("&Build Project\u{2026}")
-                .image(icon::BUILD)
-                .enabled(has_project && has_targets)
-                .on_click(Msg::Menu(MenuMsg::BuildProject)),
-        )
+        .item(command_with(
+            CommandId::BuildProject,
+            has_project && has_targets,
+        ))
         .separator();
     for name in targets {
-        menu = menu.item(
-            MenuItem::new(format!("Build {}", escape_mnemonic(name)))
-                .image(icon::BUILD)
-                .enabled(has_project)
-                .on_click(Msg::Menu(MenuMsg::BuildTarget(name.clone()))),
-        );
+        let mut spec = commands::build_target_spec(name);
+        spec.enabled = has_project;
+        menu = menu.item(spec.menu_item());
     }
     if !has_targets {
         menu = menu.item(MenuItem::new("(No build targets)").enabled(false));
     }
     menu.separator()
-        .item(
-            MenuItem::new("Build &All")
-                .image(icon::BUILD)
-                .enabled(has_project && has_targets)
-                .on_click(Msg::Menu(MenuMsg::BuildAll)),
-        )
+        .item(command_with(
+            CommandId::BuildAll,
+            has_project && has_targets,
+        ))
         .separator()
-        .item(
-            MenuItem::new("Manage &Targets\u{2026}")
-                .enabled(has_project)
-                .on_click(Msg::Menu(MenuMsg::ManageTargets)),
-        )
+        .item(command_with(CommandId::ManageTargets, has_project))
 }
 
 /// Replaces the Build submenu after a project opens/closes or targets change.
@@ -580,13 +336,7 @@ pub fn set_new_project_shortcut(ui: &mut Ui<Msg>, form: FormId, show_shortcut: b
     else {
         return;
     };
-    let mut replacement = MenuItem::new("&New Project\u{2026}")
-        .image(icon::NEW)
-        .on_click(Msg::Menu(MenuMsg::NewProject));
-    if show_shortcut {
-        replacement = replacement.shortcut(Shortcut::command('n'));
-    }
-    *file = replacement;
+    *file = new_project_item(show_shortcut);
 }
 
 /// Enables File > Close Document and Window > Close All / Next / Previous from
@@ -788,4 +538,21 @@ pub fn set_map_selection_commands(
             }
         }
     }
+}
+
+/// Builds the dynamic Undo/Redo menu items from the registry with command labels.
+pub fn edit_command_item(id: CommandId, caption: String, enabled: bool) -> MenuItem<Msg> {
+    let mut spec = commands::spec_for(id);
+    spec.caption = caption;
+    spec.enabled = enabled;
+    spec.menu_item()
+}
+
+/// Builds a New Project menu item with or without its shortcut.
+pub fn new_project_item(show_shortcut: bool) -> MenuItem<Msg> {
+    let mut spec = commands::spec_for(CommandId::NewProject);
+    if !show_shortcut {
+        spec.shortcut = None;
+    }
+    spec.menu_item()
 }

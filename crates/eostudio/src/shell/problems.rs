@@ -292,6 +292,7 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> ProblemsWidgets {
             .column(Column::new("Location").width(170))
             .column(Column::new("Message").width(360))
             .virtual_rows(0, |_| ListItem::new(""))
+            .on_click(|row| Msg::Problems(ProblemsMsg::Preview(row)))
             .on_activate(|row| Msg::Problems(ProblemsMsg::Activate(row)))
             .on_column_click(|column| Msg::Problems(ProblemsMsg::SortBy(column)))
             .on_context_menu(|row, point| Msg::Problems(ProblemsMsg::ContextMenu { row, point })),
@@ -559,6 +560,11 @@ impl App {
                 self.refresh_problems_view(ui);
             }
             ProblemsMsg::Activate(row) => self.activate_problem_row(ui, row),
+            ProblemsMsg::Preview(row) => {
+                self.activate_problem_row_mode(ui, row, true);
+                // Previewing from a single click keeps keyboard focus in the Problems list.
+                ui.focus(self.problem_state.list);
+            }
             ProblemsMsg::ContextMenu { row, point } => {
                 self.problems_context_menu(ui, row, point);
             }
@@ -835,13 +841,21 @@ impl App {
     }
 
     fn activate_problem_row(&mut self, ui: &mut Ui<Msg>, row: usize) {
+        self.activate_problem_row_mode(ui, row, false);
+    }
+
+    fn activate_problem_row_mode(&mut self, ui: &mut Ui<Msg>, row: usize, preview: bool) {
         let Some(entry) = self.problem_state.view.get(row).cloned() else {
             return;
         };
-        self.activate_problem(ui, &entry.problem);
+        self.activate_problem_mode(ui, &entry.problem, preview);
     }
 
     fn activate_problem(&mut self, ui: &mut Ui<Msg>, problem: &Problem) {
+        self.activate_problem_mode(ui, problem, false);
+    }
+
+    fn activate_problem_mode(&mut self, ui: &mut Ui<Msg>, problem: &Problem, preview: bool) {
         match &problem.location {
             Location::Map { key, x, y, .. } => {
                 let tile = match (x, y) {
@@ -849,7 +863,11 @@ impl App {
                     _ => None,
                 };
                 let key = key.clone();
-                self.open_map_at(ui, &key, tile);
+                if preview {
+                    self.open_map_at_preview(ui, &key, tile);
+                } else {
+                    self.open_map_at(ui, &key, tile);
+                }
             }
             Location::File { path } => {
                 let (file_part, line) = match path.rsplit_once(':') {
@@ -865,12 +883,16 @@ impl App {
                         .is_some_and(|open| open.project.client_files.contains_key(relative))
                 {
                     let relative = relative.to_owned();
-                    self.open_text_at(ui, &relative, line);
+                    self.open_text_at_mode(ui, &relative, line, preview);
                 } else if let Some(relative) = file_part.strip_prefix("quests/")
                     && let Some((stem, _extension)) = relative.rsplit_once('.')
                     && let Ok(key) = Key::new(stem)
                 {
-                    self.open_quest_at(ui, &key, Some(line), None);
+                    if preview {
+                        self.open_quest_at_preview(ui, &key, Some(line), None);
+                    } else {
+                        self.open_quest_at(ui, &key, Some(line), None);
+                    }
                 } else {
                     status::set_message(ui, self.status, path.clone());
                 }
@@ -878,14 +900,22 @@ impl App {
             Location::Record { table, key, path } => {
                 if table == "maps" {
                     let key = key.clone();
-                    self.open_map_at(ui, &key, None);
+                    if preview {
+                        self.open_map_at_preview(ui, &key, None);
+                    } else {
+                        self.open_map_at(ui, &key, None);
+                    }
                     return;
                 }
                 let doc = DocKey::Record {
                     table: table.clone(),
                     key: key.clone(),
                 };
-                self.open_document(doc.clone(), ui);
+                if preview {
+                    self.open_document_preview(doc.clone(), ui);
+                } else {
+                    self.open_document(doc.clone(), ui);
+                }
                 self.focus_problem_field(ui, &doc, path);
             }
             Location::Attached {
@@ -899,7 +929,11 @@ impl App {
                     table: owner_table.clone(),
                     key: owner_key.clone(),
                 };
-                self.open_document(doc.clone(), ui);
+                if preview {
+                    self.open_document_preview(doc.clone(), ui);
+                } else {
+                    self.open_document(doc.clone(), ui);
+                }
                 let full = if path.as_str().is_empty() {
                     format!("{table}[{index}]")
                 } else {

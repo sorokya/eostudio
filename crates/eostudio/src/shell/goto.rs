@@ -282,7 +282,7 @@ impl App {
                     return;
                 };
                 let doc = entry.doc.clone();
-                self.open_document(doc, ui);
+                self.open_document_preview(doc, ui);
             }
             GotoMsg::Cancel => {
                 self.goto_state.open = false;
