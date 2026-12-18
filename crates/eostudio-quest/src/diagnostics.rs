@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::env::RefKind;
+use crate::catalog::ParamType;
 use crate::span::{LineIndex, Span};
 
 /// Diagnostic severity.
@@ -46,6 +46,7 @@ pub enum DiagnosticCode {
     UnreachableState,
     DialectUnsupported,
     RawNumber,
+    MissingNpcBehavior,
 }
 
 impl DiagnosticCode {
@@ -69,6 +70,7 @@ impl DiagnosticCode {
             Self::UnreachableState => "unreachable-state",
             Self::DialectUnsupported => "dialect-unsupported",
             Self::RawNumber => "raw-number",
+            Self::MissingNpcBehavior => "missing-npc-behavior",
         }
     }
 }
@@ -116,7 +118,7 @@ impl TextEdit {
 /// Structured data for converting a raw numeric id to a symbolic reference.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NumberToRef {
-    pub kind: RefKind,
+    pub param: ParamType,
     pub id: i64,
     pub span: Span,
 }

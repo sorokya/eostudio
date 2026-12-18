@@ -13,7 +13,7 @@ use eostudio::table_icons::table_icon;
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize, record_icon};
 use eostudio_core::project::{Project, QuestDialect as CoreQuestDialect, QuestSource};
 use eostudio_core::quest::ProjectQuestEnv;
-use eostudio_quest::{Catalog, Dialect, QuestEnv, RefCandidate, RefKind, SymbolicRef};
+use eostudio_quest::{Catalog, Dialect, ParamType, QuestEnv, RefCandidate, RefKind, SymbolicRef};
 
 /// Maps a project quest source dialect to the language core's dialect.
 pub fn dialect_of(source: &QuestSource) -> Dialect {
@@ -27,7 +27,7 @@ pub fn dialect_of(source: &QuestSource) -> Dialect {
 pub fn table_for_kind(kind: RefKind) -> &'static str {
     match kind {
         RefKind::Item => "items",
-        RefKind::Npc | RefKind::NpcBehavior => "npcs",
+        RefKind::Npc => "npcs",
         RefKind::Map => "maps",
         RefKind::Class => "classes",
         RefKind::Spell => "spells",
@@ -136,9 +136,10 @@ impl QuestEnvView<'_> {
         self.data.icon(kind, key)
     }
 
-    /// The display name when the reference resolves to an existing project record.
-    pub fn resolved_display(&self, kind: RefKind, key: &str) -> Option<String> {
-        self.display_name(&SymbolicRef::new(kind, key))
+    /// The display name when the reference resolves for a parameter type.
+    pub fn resolved_display(&self, param: ParamType, key: &str) -> Option<String> {
+        let kind = param.ref_kind()?;
+        self.display_name(&SymbolicRef::new(kind, key), param)
     }
 
     /// The merged catalogue used by this project.
@@ -148,20 +149,20 @@ impl QuestEnvView<'_> {
 }
 
 impl QuestEnv for QuestEnvView<'_> {
-    fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
-        self.env.resolve_ref(reference)
+    fn resolve_ref(&self, reference: &SymbolicRef, param: ParamType) -> Option<i64> {
+        self.env.resolve_ref(reference, param)
     }
 
-    fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
-        self.env.format_ref(kind, id)
+    fn format_ref(&self, param: ParamType, id: i64) -> Option<SymbolicRef> {
+        self.env.format_ref(param, id)
     }
 
-    fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
-        self.env.list_keys(kind)
+    fn list_keys(&self, param: ParamType) -> Vec<RefCandidate> {
+        self.env.list_keys(param)
     }
 
-    fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
-        self.env.display_name(reference)
+    fn display_name(&self, reference: &SymbolicRef, param: ParamType) -> Option<String> {
+        self.env.display_name(reference, param)
     }
 
     fn catalog(&self) -> &Catalog {

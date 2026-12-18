@@ -3191,4 +3191,32 @@ mod tests {
                 )
         }));
     }
+
+    #[test]
+    fn quest_npc_behavior_reference_without_a_behavior_id_is_a_plain_problem() {
+        let mut project = project();
+        let npcs_schema = project.schema("npcs").expect("npcs schema").clone();
+        let mut npc = crate::project::blank_record(&npcs_schema);
+        npc.insert("name".to_owned(), Value::Str("Villager".into()));
+        project.insert_record("npcs", key("villager"), npc);
+        let quest = key("tutorial");
+        project.insert_quest(
+            quest,
+            crate::project::QuestSource {
+                dialect: crate::project::QuestDialect::Original,
+                text: "state Begin\n{\n\taction AddNpcChat( @npc:villager, \"hi\" )\n}\n"
+                    .to_owned(),
+            },
+        );
+        let problems = problems(&project);
+        let problem = problems
+            .iter()
+            .find(|problem| problem.code == "missing-npc-behavior")
+            .unwrap_or_else(|| panic!("expected behaviour problem: {problems:?}"));
+        assert_eq!(problem.severity, Severity::Error);
+        assert_eq!(
+            problem.message,
+            "Villager has no quest behaviour id, so it can't be used in AddNpcChat"
+        );
+    }
 }

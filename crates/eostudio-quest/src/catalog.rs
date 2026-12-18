@@ -41,7 +41,8 @@ pub enum ParamType {
     State,
     /// An NPC record id; symbolic form `@npc:key`.
     Npc,
-    /// A quest NPC behaviour / vendor id; symbolic form `@npc_behavior:key`.
+    /// A quest NPC behaviour/vendor id; also symbolic form `@npc:key`, resolved through
+    /// the NPC schema's `behavior_id` role.
     NpcBehavior,
     /// An item id; symbolic form `@item:key`.
     Item,
@@ -90,11 +91,22 @@ impl ParamType {
         }
     }
 
+    /// The default parameter type for a reference kind (used when no catalogue call
+    /// parameter is available). NPC references default to the record id.
+    pub fn from_ref_kind(kind: RefKind) -> Self {
+        match kind {
+            RefKind::Item => Self::Item,
+            RefKind::Npc => Self::Npc,
+            RefKind::Map => Self::Map,
+            RefKind::Class => Self::Class,
+            RefKind::Spell => Self::Spell,
+        }
+    }
+
     /// The symbolic-reference kind accepted by this type, if it is a typed reference.
     pub fn ref_kind(self) -> Option<RefKind> {
         match self {
-            Self::Npc => Some(RefKind::Npc),
-            Self::NpcBehavior => Some(RefKind::NpcBehavior),
+            Self::Npc | Self::NpcBehavior => Some(RefKind::Npc),
             Self::Item => Some(RefKind::Item),
             Self::Map => Some(RefKind::Map),
             Self::Class => Some(RefKind::Class),

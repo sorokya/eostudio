@@ -2,9 +2,8 @@
 
 use eostudio_quest::{
     Catalog, CompletionContext, CompletionItemKind, DiagnosticCode, Dialect, LossKind, ParamType,
-    QuestEnv, RefCandidate, RefKind, Severity, SymbolicRef, TextEdit, analyze, complete,
-    find_references, goto_state, parse, rename_state, rename_state_in_source, signature_help,
-    state_at, translate,
+    QuestEnv, RefCandidate, Severity, SymbolicRef, TextEdit, analyze, complete, find_references,
+    goto_state, parse, rename_state, rename_state_in_source, signature_help, state_at, translate,
 };
 
 struct MockEnv {
@@ -20,45 +19,50 @@ impl MockEnv {
 }
 
 impl QuestEnv for MockEnv {
-    fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
-        match (reference.kind, reference.key.as_str()) {
-            (RefKind::Item, "gold") => Some(1),
-            (RefKind::Item, "sword") => Some(42),
-            (RefKind::Npc, "guard") => Some(20),
-            (RefKind::NpcBehavior, "guard") => Some(7),
-            (RefKind::Map, "aeven") => Some(5),
-            (RefKind::Class, "priest") => Some(2),
-            (RefKind::Spell, "heal") => Some(3),
+    fn resolve_ref(&self, reference: &SymbolicRef, param: ParamType) -> Option<i64> {
+        if reference.kind != param.ref_kind()? {
+            return None;
+        }
+        match (param, reference.key.as_str()) {
+            (ParamType::Item, "gold") => Some(1),
+            (ParamType::Item, "sword") => Some(42),
+            (ParamType::Npc, "guard") => Some(20),
+            (ParamType::NpcBehavior, "guard") => Some(7),
+            (ParamType::Map, "aeven") => Some(5),
+            (ParamType::Class, "priest") => Some(2),
+            (ParamType::Spell, "heal") => Some(3),
             _ => None,
         }
     }
 
-    fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
-        match (kind, id) {
-            (RefKind::Item, 42) => Some(SymbolicRef::new(RefKind::Item, "sword")),
-            (RefKind::Npc, 20) => Some(SymbolicRef::new(RefKind::Npc, "guard")),
-            (RefKind::NpcBehavior, 7) => Some(SymbolicRef::new(RefKind::NpcBehavior, "guard")),
+    fn format_ref(&self, param: ParamType, id: i64) -> Option<SymbolicRef> {
+        let kind = param.ref_kind()?;
+        match (param, id) {
+            (ParamType::Item, 42) => Some(SymbolicRef::new(kind, "sword")),
+            (ParamType::Npc, 20) => Some(SymbolicRef::new(kind, "guard")),
+            (ParamType::NpcBehavior, 7) => Some(SymbolicRef::new(kind, "guard")),
             _ => None,
         }
     }
 
-    fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
-        match kind {
-            RefKind::Item => vec![
+    fn list_keys(&self, param: ParamType) -> Vec<RefCandidate> {
+        match param {
+            ParamType::Item => vec![
                 RefCandidate::new("sword", Some("Wooden Sword".to_owned())),
                 RefCandidate::new("gold", Some("Gold".to_owned())),
             ],
-            RefKind::Npc | RefKind::NpcBehavior => {
+            ParamType::Npc | ParamType::NpcBehavior => {
                 vec![RefCandidate::new("guard", Some("Aeven Guard".to_owned()))]
             }
-            RefKind::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
-            RefKind::Class => vec![RefCandidate::new("priest", None)],
-            RefKind::Spell => vec![RefCandidate::new("heal", None)],
+            ParamType::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
+            ParamType::Class => vec![RefCandidate::new("priest", None)],
+            ParamType::Spell => vec![RefCandidate::new("heal", None)],
+            _ => Vec::new(),
         }
     }
 
-    fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
-        self.resolve_ref(reference)?;
+    fn display_name(&self, reference: &SymbolicRef, param: ParamType) -> Option<String> {
+        self.resolve_ref(reference, param)?;
         Some(reference.key.clone())
     }
 
@@ -385,22 +389,22 @@ fn diagnostic_raw_number_has_quick_fix_data() {
         .as_ref()
         .expect("raw number carries quick-fix data");
     let convert = item_fix.convert_number.as_ref().expect("number data");
-    assert_eq!(convert.kind, RefKind::Item);
+    assert_eq!(convert.param, ParamType::Item);
     assert_eq!(convert.id, 42);
     assert_eq!(item_fix.edits.len(), 1);
     assert_eq!(item_fix.edits[0].new_text, "@item:sword");
     let npc_fix = warnings[1].quick_fix.as_ref().expect("npc record fix");
     assert_eq!(
-        npc_fix.convert_number.as_ref().expect("kind").kind,
-        RefKind::Npc
+        npc_fix.convert_number.as_ref().expect("param").param,
+        ParamType::Npc
     );
     assert_eq!(npc_fix.edits[0].new_text, "@npc:guard");
     let behavior_fix = warnings[2].quick_fix.as_ref().expect("npc behaviour fix");
     assert_eq!(
-        behavior_fix.convert_number.as_ref().expect("kind").kind,
-        RefKind::NpcBehavior
+        behavior_fix.convert_number.as_ref().expect("param").param,
+        ParamType::NpcBehavior
     );
-    assert_eq!(behavior_fix.edits[0].new_text, "@npc_behavior:guard");
+    assert_eq!(behavior_fix.edits[0].new_text, "@npc:guard");
 
     // Without an environment the warning still carries the conversion data.
     let without_env = analyze(source, Dialect::EoPlus, &catalog, None);
@@ -617,7 +621,7 @@ fn completion_typed_arguments_via_env() {
         Some(&env),
     );
     assert_eq!(npc.items.len(), 1);
-    assert_eq!(npc.items[0].label, "@npc_behavior:guard");
+    assert_eq!(npc.items[0].label, "@npc:guard");
     assert_eq!(npc.replace.text(npc_src), "@np");
 
     let record_src = "state begin { rule KilledNpcs(@np";

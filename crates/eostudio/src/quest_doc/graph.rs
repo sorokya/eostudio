@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use bevel::{Color, Drawing, Point, Rect};
 use eostudio_core::project::Project;
 use eostudio_quest::{
-    Analysis, ArgValue, Call, Dialect, Quest, QuestEnv, RefKind, RuleAction, Span, State,
-    SymbolicRef,
+    Analysis, ArgValue, Call, Dialect, ParamType, Quest, QuestEnv, RefKind, RuleAction, Span,
+    State, SymbolicRef,
 };
 
 pub const NODE_WIDTH: f32 = 184.0;
@@ -1016,16 +1016,17 @@ fn string_arg(call: &Call, index: usize) -> String {
     }
 }
 
-fn display_ref(reference: &SymbolicRef, env: Option<&dyn QuestEnv>) -> String {
-    env.and_then(|env| env.display_name(reference))
+fn display_ref(reference: &SymbolicRef, param: ParamType, env: Option<&dyn QuestEnv>) -> String {
+    env.and_then(|env| env.display_name(reference, param))
         .unwrap_or_else(|| reference.key.clone())
 }
 
 /// Resolves a typed argument at `index` to a record display name. Symbolic
 /// references are looked up in the project; raw numeric ids are converted via
-/// the project's id lock when possible. An NPC record id (KilledNpcs) uses the
-/// `npcs` lock, while a quest behaviour id (TalkedToNpc/AddNpc*) resolves
-/// through the NPC's behaviour field.
+/// the project's id lock when possible. An NPC record id (`npc` parameters,
+/// such as KilledNpcs) uses the `npcs` lock, while a quest behaviour id
+/// (`npc_behavior` parameters such as TalkedToNpc/AddNpc*) resolves through
+/// the NPC's behaviour field.
 fn resolve_npc_record_id(
     id: i64,
     project: Option<&Project>,
@@ -1037,7 +1038,7 @@ fn resolve_npc_record_id(
     let key = lock.key_of(id)?;
     if let Some(env) = env {
         let reference = SymbolicRef::new(RefKind::Npc, key.as_str());
-        if let Some(name) = env.display_name(&reference) {
+        if let Some(name) = env.display_name(&reference, ParamType::Npc) {
             return Some(name);
         }
     }
@@ -1056,19 +1057,19 @@ fn resolve_npc_record_id(
 fn typed_arg(
     call: &Call,
     index: usize,
-    kind: RefKind,
+    param: ParamType,
     project: Option<&Project>,
     env: Option<&dyn QuestEnv>,
 ) -> Option<String> {
     let value = &arg(call, index)?.value;
     match value {
-        ArgValue::Ref(reference) => Some(display_ref(reference, env)),
+        ArgValue::Ref(reference) => Some(display_ref(reference, param, env)),
         ArgValue::Int(id) => {
             let resolved = env.and_then(|env| {
-                let reference = env.format_ref(kind, *id)?;
-                env.display_name(&reference)
+                let reference = env.format_ref(param, *id)?;
+                env.display_name(&reference, param)
             });
-            if resolved.is_none() && kind == RefKind::Npc {
+            if resolved.is_none() && param == ParamType::Npc {
                 return Some(
                     resolve_npc_record_id(*id, project, env).unwrap_or_else(|| format!("#{id}")),
                 );
@@ -1126,9 +1127,9 @@ fn stat_display_name(raw: &str) -> String {
 }
 
 /// Maps every quest-language rule kind to a short plain-language phrase,
-/// resolving `@item:`/`@npc:` (NPC record id)/`@npc_behavior:` (quest NPC
-/// behaviour id)/`@map:`/`@class:`/`@spell:` references (and raw numeric ids)
-/// through the project. The rule semantics are taken from etheos
+/// resolving `@item:`/`@npc:`/`@map:`/`@class:`/`@spell:` references (and raw
+/// numeric ids) through the project; an `@npc:` key resolves as the NPC record
+/// id or the quest NPC behaviour id according to the parameter type. The rule semantics are taken from etheos
 /// `src/quest.cpp:779-904` (EO+) and eo-verity `server/src/game/Questengine.cpp`
 /// (original).
 #[allow(dead_code)] // public helper for callers without a project snapshot
@@ -1143,14 +1144,14 @@ fn rule_label_with_project(
 ) -> String {
     let amount = int_arg(call, 1, 1);
     match call.name.as_str() {
-        "talkedtonpc" => typed_arg(call, 0, RefKind::NpcBehavior, project, env)
+        "talkedtonpc" => typed_arg(call, 0, ParamType::NpcBehavior, project, env)
             .map(|npc| format!("Talk to {npc}"))
             .unwrap_or_else(|| raw_call(call, env)),
         "inputnpc" => format!("Choose answer {}", int_arg(call, 0, 0)),
-        "gotitems" => typed_arg(call, 0, RefKind::Item, project, env)
+        "gotitems" => typed_arg(call, 0, ParamType::Item, project, env)
             .map(|item| amount_phrase("Have", &item, amount))
             .unwrap_or_else(|| raw_call(call, env)),
-        "lostitems" => typed_arg(call, 0, RefKind::Item, project, env)
+        "lostitems" => typed_arg(call, 0, ParamType::Item, project, env)
             .map(|item| amount_phrase("Lose", &item, amount))
             .unwrap_or_else(|| raw_call(call, env)),
         "die" => "Die".to_owned(),
@@ -1159,7 +1160,7 @@ fn rule_label_with_project(
             let seconds = int_arg(call, 0, 0);
             format!("After {}", count_phrase(seconds, "second", "seconds"))
         }
-        "killednpcs" => typed_arg(call, 0, RefKind::Npc, project, env)
+        "killednpcs" => typed_arg(call, 0, ParamType::Npc, project, env)
             .map(|npc| amount_phrase("Kill", &npc, amount))
             .unwrap_or_else(|| raw_call(call, env)),
         "killedplayers" => {
@@ -1167,7 +1168,7 @@ fn rule_label_with_project(
             format!("Kill {}", count_phrase(players, "player", "players"))
         }
         "entercoord" => {
-            let map = typed_arg(call, 0, RefKind::Map, project, env)
+            let map = typed_arg(call, 0, ParamType::Map, project, env)
                 .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
             format!(
                 "Enter {map} at ({}, {})",
@@ -1176,12 +1177,12 @@ fn rule_label_with_project(
             )
         }
         "entermap" => {
-            let map = typed_arg(call, 0, RefKind::Map, project, env)
+            let map = typed_arg(call, 0, ParamType::Map, project, env)
                 .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
             format!("Enter {map}")
         }
         "leavemap" => {
-            let map = typed_arg(call, 0, RefKind::Map, project, env)
+            let map = typed_arg(call, 0, ParamType::Map, project, env)
                 .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
             format!("Leave {map}")
         }
@@ -1195,7 +1196,7 @@ fn rule_label_with_project(
             }
         }
         "leavecoord" => {
-            let map = typed_arg(call, 0, RefKind::Map, project, env)
+            let map = typed_arg(call, 0, ParamType::Map, project, env)
                 .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
             format!(
                 "Leave {map} at ({}, {})",
@@ -1203,7 +1204,7 @@ fn rule_label_with_project(
                 int_arg(call, 2, 0)
             )
         }
-        "useditem" => typed_arg(call, 0, RefKind::Item, project, env)
+        "useditem" => typed_arg(call, 0, ParamType::Item, project, env)
             .map(|item| amount_phrase("Use", &item, amount))
             .unwrap_or_else(|| raw_call(call, env)),
         "isgender" => match int_arg(call, 0, 0) {
@@ -1211,25 +1212,25 @@ fn rule_label_with_project(
             1 => "Be male".to_owned(),
             value => format!("Be gender {value}"),
         },
-        "isclass" => typed_arg(call, 0, RefKind::Class, project, env)
+        "isclass" => typed_arg(call, 0, ParamType::Class, project, env)
             .map(|class| format!("Be {class}"))
             .unwrap_or_else(|| raw_call(call, env)),
         "israce" => format!("Be race {}", int_arg(call, 0, 0)),
-        "iswearing" => typed_arg(call, 0, RefKind::Item, project, env)
+        "iswearing" => typed_arg(call, 0, ParamType::Item, project, env)
             .map(|item| format!("Wear {item}"))
             .unwrap_or_else(|| raw_call(call, env)),
         "gotspell" => {
-            let spell = typed_arg(call, 0, RefKind::Spell, project, env)
+            let spell = typed_arg(call, 0, ParamType::Spell, project, env)
                 .unwrap_or_else(|| format!("#{}", int_arg(call, 0, 0)));
             match optional_int_arg(call, 1) {
                 Some(level) => format!("Know {spell} at level {level}+"),
                 None => format!("Know {spell}"),
             }
         }
-        "lostspell" => typed_arg(call, 0, RefKind::Spell, project, env)
+        "lostspell" => typed_arg(call, 0, ParamType::Spell, project, env)
             .map(|spell| format!("Don't know {spell}"))
             .unwrap_or_else(|| raw_call(call, env)),
-        "usedspell" => typed_arg(call, 0, RefKind::Spell, project, env)
+        "usedspell" => typed_arg(call, 0, ParamType::Spell, project, env)
             .map(|spell| amount_phrase("Cast", &spell, amount))
             .unwrap_or_else(|| raw_call(call, env)),
         "citizenof" => format!("Be citizen of {}", string_arg(call, 0)),
@@ -1264,10 +1265,10 @@ fn rule_label_with_project(
             int_arg(call, 2, 0)
         ),
         "statrpn" => format!("Formula: {}", string_arg(call, 0)),
-        "equippeditem" => typed_arg(call, 0, RefKind::Item, project, env)
+        "equippeditem" => typed_arg(call, 0, ParamType::Item, project, env)
             .map(|item| format!("Equip {item}"))
             .unwrap_or_else(|| raw_call(call, env)),
-        "unequippeditem" => typed_arg(call, 0, RefKind::Item, project, env)
+        "unequippeditem" => typed_arg(call, 0, ParamType::Item, project, env)
             .map(|item| format!("Unequip {item}"))
             .unwrap_or_else(|| raw_call(call, env)),
         _ => raw_call(call, env),
@@ -2140,61 +2141,66 @@ mod tests {
     }
 
     impl QuestEnv for MockEnv {
-        fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
-            match (reference.kind, reference.key.as_str()) {
-                (RefKind::Item, "terror") => Some(296),
-                (RefKind::Item, "love") => Some(292),
-                (RefKind::Item, "sword") => Some(42),
+        fn resolve_ref(&self, reference: &SymbolicRef, param: ParamType) -> Option<i64> {
+            if reference.kind != param.ref_kind()? {
+                return None;
+            }
+            match (param, reference.key.as_str()) {
+                (ParamType::Item, "terror") => Some(296),
+                (ParamType::Item, "love") => Some(292),
+                (ParamType::Item, "sword") => Some(42),
                 // NPC record id 2 belongs to rat; quest behaviour id 2 belongs to Ayla.
-                (RefKind::Npc, "rat") => Some(2),
-                (RefKind::NpcBehavior, "ayla") => Some(2),
-                (RefKind::Map, "aeven") => Some(5),
-                (RefKind::Class, "priest") => Some(2),
-                (RefKind::Spell, "heal") => Some(3),
+                (ParamType::Npc, "rat") => Some(2),
+                (ParamType::NpcBehavior, "ayla") => Some(2),
+                (ParamType::Map, "aeven") => Some(5),
+                (ParamType::Class, "priest") => Some(2),
+                (ParamType::Spell, "heal") => Some(3),
                 _ => None,
             }
         }
 
-        fn format_ref(&self, kind: RefKind, id: i64) -> Option<SymbolicRef> {
-            match (kind, id) {
-                (RefKind::Item, 296) => Some(SymbolicRef::new(RefKind::Item, "terror")),
-                (RefKind::Item, 292) => Some(SymbolicRef::new(RefKind::Item, "love")),
-                (RefKind::Npc, 2) => Some(SymbolicRef::new(RefKind::Npc, "rat")),
-                (RefKind::NpcBehavior, 2) => Some(SymbolicRef::new(RefKind::NpcBehavior, "ayla")),
-                (RefKind::Map, 5) => Some(SymbolicRef::new(RefKind::Map, "aeven")),
-                (RefKind::Class, 2) => Some(SymbolicRef::new(RefKind::Class, "priest")),
-                (RefKind::Spell, 3) => Some(SymbolicRef::new(RefKind::Spell, "heal")),
+        fn format_ref(&self, param: ParamType, id: i64) -> Option<SymbolicRef> {
+            let kind = param.ref_kind()?;
+            match (param, id) {
+                (ParamType::Item, 296) => Some(SymbolicRef::new(kind, "terror")),
+                (ParamType::Item, 292) => Some(SymbolicRef::new(kind, "love")),
+                (ParamType::Npc, 2) => Some(SymbolicRef::new(kind, "rat")),
+                (ParamType::NpcBehavior, 2) => Some(SymbolicRef::new(kind, "ayla")),
+                (ParamType::Map, 5) => Some(SymbolicRef::new(kind, "aeven")),
+                (ParamType::Class, 2) => Some(SymbolicRef::new(kind, "priest")),
+                (ParamType::Spell, 3) => Some(SymbolicRef::new(kind, "heal")),
                 _ => None,
             }
         }
 
-        fn list_keys(&self, kind: RefKind) -> Vec<RefCandidate> {
-            match kind {
-                RefKind::Item => vec![
+        fn list_keys(&self, param: ParamType) -> Vec<RefCandidate> {
+            match param {
+                ParamType::Item => vec![
                     RefCandidate::new("terror", Some("Potion of Terror".to_owned())),
                     RefCandidate::new("love", Some("Potion of Love".to_owned())),
                 ],
-                RefKind::Npc => vec![RefCandidate::new("rat", Some("Ayla's Rat".to_owned()))],
-                RefKind::NpcBehavior => {
+                ParamType::Npc => vec![RefCandidate::new("rat", Some("Ayla's Rat".to_owned()))],
+                ParamType::NpcBehavior => {
                     vec![RefCandidate::new("ayla", Some("Ayla".to_owned()))]
                 }
-                RefKind::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
-                RefKind::Class => vec![RefCandidate::new("priest", Some("Priest".to_owned()))],
-                RefKind::Spell => vec![RefCandidate::new("heal", Some("Heal".to_owned()))],
+                ParamType::Map => vec![RefCandidate::new("aeven", Some("Aeven".to_owned()))],
+                ParamType::Class => vec![RefCandidate::new("priest", Some("Priest".to_owned()))],
+                ParamType::Spell => vec![RefCandidate::new("heal", Some("Heal".to_owned()))],
+                _ => Vec::new(),
             }
         }
 
-        fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
-            self.resolve_ref(reference)?;
-            match (reference.kind, reference.key.as_str()) {
-                (RefKind::Item, "terror") => Some("Potion of Terror".to_owned()),
-                (RefKind::Item, "love") => Some("Potion of Love".to_owned()),
-                (RefKind::Item, "sword") => Some("Wooden Sword".to_owned()),
-                (RefKind::Npc, "rat") => Some("Ayla's Rat".to_owned()),
-                (RefKind::NpcBehavior, "ayla") => Some("Ayla".to_owned()),
-                (RefKind::Map, "aeven") => Some("Aeven".to_owned()),
-                (RefKind::Class, "priest") => Some("Priest".to_owned()),
-                (RefKind::Spell, "heal") => Some("Heal".to_owned()),
+        fn display_name(&self, reference: &SymbolicRef, param: ParamType) -> Option<String> {
+            self.resolve_ref(reference, param)?;
+            match (param, reference.key.as_str()) {
+                (ParamType::Item, "terror") => Some("Potion of Terror".to_owned()),
+                (ParamType::Item, "love") => Some("Potion of Love".to_owned()),
+                (ParamType::Item, "sword") => Some("Wooden Sword".to_owned()),
+                (ParamType::Npc, "rat") => Some("Ayla's Rat".to_owned()),
+                (ParamType::NpcBehavior, "ayla") => Some("Ayla".to_owned()),
+                (ParamType::Map, "aeven") => Some("Aeven".to_owned()),
+                (ParamType::Class, "priest") => Some("Priest".to_owned()),
+                (ParamType::Spell, "heal") => Some("Heal".to_owned()),
                 _ => Some(reference.key.clone()),
             }
         }
@@ -2217,7 +2223,7 @@ mod tests {
 
     #[test]
     fn rule_labels_are_plain_language_with_resolved_names() {
-        assert_eq!(phrase("TalkedToNpc(@npc_behavior:ayla)"), "Talk to Ayla");
+        assert_eq!(phrase("TalkedToNpc(@npc:ayla)"), "Talk to Ayla");
         assert_eq!(phrase("InputNpc(1)"), "Choose answer 1");
         assert_eq!(phrase("GotItems(@item:terror, 1)"), "Have Potion of Terror");
         assert_eq!(
@@ -2312,7 +2318,7 @@ mod tests {
 
     #[test]
     fn ayla_graph_labels_use_names_and_lay_out_with_room() {
-        let source = "Main\n{\n\tquestname \"Ayla's Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Kill 20 rats\"\n\trule InputNpc(1) goto Reset\n\trule KilledNpcs(@npc:rat, 20) goto Talk1\n}\n\nstate Reset\n{\n\tdesc \"Give up\"\n\taction End()\n}\n\nstate Talk1\n{\n\tdesc \"Talk to Ayla\"\n\trule TalkedToNpc(@npc_behavior:ayla) goto Give\n}\n\nstate Give\n{\n\tdesc \"Give the potion\"\n\trule GotItems(@item:terror, 1) goto Done\n}\n\nstate Done\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
+        let source = "Main\n{\n\tquestname \"Ayla's Quest\"\n\tversion 2\n}\n\nstate Begin\n{\n\tdesc \"Kill 20 rats\"\n\trule InputNpc(1) goto Reset\n\trule KilledNpcs(@npc:rat, 20) goto Talk1\n}\n\nstate Reset\n{\n\tdesc \"Give up\"\n\taction End()\n}\n\nstate Talk1\n{\n\tdesc \"Talk to Ayla\"\n\trule TalkedToNpc(@npc:ayla) goto Give\n}\n\nstate Give\n{\n\tdesc \"Give the potion\"\n\trule GotItems(@item:terror, 1) goto Done\n}\n\nstate Done\n{\n\tdesc \"Done\"\n\taction End()\n}\n";
         let env = MockEnv::new();
         let analysis = analyze(source, Dialect::Original, env.catalog(), Some(&env));
         let measure = |text: &str| measure_chars(text);

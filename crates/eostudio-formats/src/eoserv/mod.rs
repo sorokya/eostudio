@@ -639,9 +639,16 @@ mod tests {
             "KilledNpcs imports the NPC record id: {ayla_text}"
         );
         assert!(
-            ayla_text.contains("AddNpcText( @npc_behavior:"),
-            "AddNpcText imports the behaviour id: {ayla_text}"
+            ayla_text.contains("AddNpcText( @npc:"),
+            "AddNpcText imports the behaviour id as @npc: {ayla_text}"
         );
+        for source in project.quests.values() {
+            assert!(
+                !source.text.contains("@npc_behavior"),
+                "project quest sources use one @npc sigil: {}",
+                source.text
+            );
+        }
 
         let first = export(&mut project).expect("export eoserv");
         let quests = |files: &[EoservFile]| -> BTreeMap<String, Vec<u8>> {
@@ -652,6 +659,12 @@ mod tests {
                 .collect()
         };
         let first_quests = quests(&first.files);
+        assert!(
+            first_quests
+                .values()
+                .all(|bytes| !String::from_utf8_lossy(bytes).contains("@npc_behavior")),
+            "exported quest files use one @npc sigil"
+        );
         assert!(
             first_quests.contains_key("quests/00002.eqf"),
             "the real quest exported as EO+: {:?}",
