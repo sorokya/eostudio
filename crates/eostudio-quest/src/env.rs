@@ -8,19 +8,25 @@ use crate::catalog::Catalog;
 
 /// The table kinds a symbolic reference can point at (DESIGN.md §4.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum RefKind {
     Item,
+    /// An NPC record id (`npcs` table, `@npc:key`). Used by rules such as KilledNpcs
+    /// that compare against the NPC record's own id (etheos src/npc.cpp:946).
     Npc,
+    /// A quest NPC's behaviour/vendor id (`npcs` table key, `@npc_behavior:key`).
+    /// Used by dialogue actions and TalkedToNpc (etheos src/quest.cpp:421,1057).
+    NpcBehavior,
     Map,
     Class,
     Spell,
 }
 
 impl RefKind {
-    pub const ALL: [RefKind; 5] = [
+    pub const ALL: [RefKind; 6] = [
         RefKind::Item,
         RefKind::Npc,
+        RefKind::NpcBehavior,
         RefKind::Map,
         RefKind::Class,
         RefKind::Spell,
@@ -31,6 +37,7 @@ impl RefKind {
         match self {
             Self::Item => "item",
             Self::Npc => "npc",
+            Self::NpcBehavior => "npc_behavior",
             Self::Map => "map",
             Self::Class => "class",
             Self::Spell => "spell",
@@ -41,6 +48,7 @@ impl RefKind {
         match name.to_ascii_lowercase().as_str() {
             "item" => Some(Self::Item),
             "npc" => Some(Self::Npc),
+            "npc_behavior" => Some(Self::NpcBehavior),
             "map" => Some(Self::Map),
             "class" => Some(Self::Class),
             "spell" => Some(Self::Spell),

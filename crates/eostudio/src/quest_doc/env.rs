@@ -27,7 +27,7 @@ pub fn dialect_of(source: &QuestSource) -> Dialect {
 pub fn table_for_kind(kind: RefKind) -> &'static str {
     match kind {
         RefKind::Item => "items",
-        RefKind::Npc => "npcs",
+        RefKind::Npc | RefKind::NpcBehavior => "npcs",
         RefKind::Map => "maps",
         RefKind::Class => "classes",
         RefKind::Spell => "spells",

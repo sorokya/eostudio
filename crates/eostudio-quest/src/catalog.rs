@@ -39,7 +39,9 @@ pub enum ParamType {
     Int,
     String,
     State,
-    /// An NPC behaviour / vendor id; symbolic form `@npc:key`.
+    /// An NPC record id; symbolic form `@npc:key`.
+    Npc,
+    /// A quest NPC behaviour / vendor id; symbolic form `@npc_behavior:key`.
     NpcBehavior,
     /// An item id; symbolic form `@item:key`.
     Item,
@@ -59,7 +61,8 @@ impl ParamType {
             "int" | "integer" | "number" => Some(Self::Int),
             "string" | "text" => Some(Self::String),
             "state" => Some(Self::State),
-            "npc_behavior" | "npc" | "npc_behavior_id" => Some(Self::NpcBehavior),
+            "npc" | "npc_record" | "npc_record_id" => Some(Self::Npc),
+            "npc_behavior" | "npc_behavior_id" | "behavior" => Some(Self::NpcBehavior),
             "item" => Some(Self::Item),
             "map" => Some(Self::Map),
             "class" => Some(Self::Class),
@@ -76,6 +79,7 @@ impl ParamType {
             Self::Int => "int",
             Self::String => "string",
             Self::State => "state",
+            Self::Npc => "npc",
             Self::NpcBehavior => "npc_behavior",
             Self::Item => "item",
             Self::Map => "map",
@@ -89,7 +93,8 @@ impl ParamType {
     /// The symbolic-reference kind accepted by this type, if it is a typed reference.
     pub fn ref_kind(self) -> Option<RefKind> {
         match self {
-            Self::NpcBehavior => Some(RefKind::Npc),
+            Self::Npc => Some(RefKind::Npc),
+            Self::NpcBehavior => Some(RefKind::NpcBehavior),
             Self::Item => Some(RefKind::Item),
             Self::Map => Some(RefKind::Map),
             Self::Class => Some(RefKind::Class),
@@ -119,7 +124,7 @@ pub struct Param {
 }
 
 impl Param {
-    /// Signature-hint text, for example `npc: npc_behavior` or `amount?: int = 1`.
+    /// Signature-hint text, for example `npc: npc` or `npc: npc_behavior`.
     pub fn label(&self) -> String {
         let mut label = self.name.clone();
         if self.optional {

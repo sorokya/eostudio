@@ -30,7 +30,8 @@ pub fn language_dialect(dialect: QuestDialect) -> Dialect {
 pub fn table_for_ref_kind(kind: RefKind) -> &'static str {
     match kind {
         RefKind::Item => "items",
-        RefKind::Npc => "npcs",
+        // NPC record ids and quest NPC behaviour ids are both keys in `npcs`.
+        RefKind::Npc | RefKind::NpcBehavior => "npcs",
         RefKind::Map => "maps",
         RefKind::Class => "classes",
         RefKind::Spell => "spells",
@@ -160,7 +161,7 @@ impl QuestEnv for ProjectQuestEnv<'_> {
     fn resolve_ref(&self, reference: &SymbolicRef) -> Option<i64> {
         let key = key_from_reference(reference)?;
         match reference.kind {
-            RefKind::Npc => npc_behavior_number(self.project, &key),
+            RefKind::NpcBehavior => npc_behavior_number(self.project, &key),
             kind => self
                 .project
                 .lock
@@ -174,7 +175,7 @@ impl QuestEnv for ProjectQuestEnv<'_> {
         if id <= 0 {
             return None;
         }
-        if kind == RefKind::Npc {
+        if kind == RefKind::NpcBehavior {
             let key = npc_key_for_behavior_number(self.project, id)?;
             return Some(SymbolicRef::new(kind, key.as_str()));
         }
@@ -191,6 +192,19 @@ impl QuestEnv for ProjectQuestEnv<'_> {
         let table = table_for_ref_kind(kind);
         let mut keys: Vec<Key> = if kind == RefKind::Map {
             self.project.map_documents.keys().cloned().collect()
+        } else if kind == RefKind::NpcBehavior {
+            // Only quest NPCs have a quest behaviour id (D20).
+            self.project
+                .tables
+                .get(table)
+                .map(|records| {
+                    records
+                        .keys()
+                        .filter(|key| npc_behavior_number(self.project, key).is_some())
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
         } else {
             self.project
                 .tables
@@ -210,13 +224,14 @@ impl QuestEnv for ProjectQuestEnv<'_> {
     fn display_name(&self, reference: &SymbolicRef) -> Option<String> {
         let key = key_from_reference(reference)?;
         let table = table_for_ref_kind(reference.kind);
-        let exists = if reference.kind == RefKind::Map {
-            self.project.map_documents.contains_key(&key)
-        } else {
-            self.project
+        let exists = match reference.kind {
+            RefKind::Map => self.project.map_documents.contains_key(&key),
+            RefKind::NpcBehavior => npc_behavior_number(self.project, &key).is_some(),
+            _ => self
+                .project
                 .tables
                 .get(table)
-                .is_some_and(|records| records.contains_key(&key))
+                .is_some_and(|records| records.contains_key(&key)),
         };
         exists.then(|| record_display_name(self.project, table, &key))?
     }
@@ -412,9 +427,6 @@ pub fn rename_ref_in_source(
     old: &Key,
     new: &Key,
 ) -> String {
-    let Some(kind) = ref_kind_for_table(table) else {
-        return source.to_owned();
-    };
     let parsed = parse(source, dialect);
     let mut edits: Vec<TextEdit> = Vec::new();
     for state in &parsed.ast.states {
@@ -422,12 +434,12 @@ pub fn rename_ref_in_source(
             for call in entry.calls() {
                 for arg in &call.args {
                     if let ArgValue::Ref(reference) = &arg.value
-                        && reference.kind == kind
+                        && table_for_ref_kind(reference.kind) == table
                         && reference.key == old.as_str()
                     {
                         edits.push(TextEdit::new(
                             arg.span,
-                            format!("@{}:{}", kind.name(), new.as_str()),
+                            format!("@{}:{}", reference.kind.name(), new.as_str()),
                         ));
                     }
                 }
@@ -538,21 +550,42 @@ mod tests {
         );
         assert_eq!(env.display_name(&item).as_deref(), Some("Wooden Sword"));
 
-        // D20: the numeric value of an NPC behaviour argument is the NPC's
-        // behaviour id (the linked quest id for a quest NPC).
+        // `@npc:` is the NPC record id from the npcs lock.
         let npc = SymbolicRef::new(RefKind::Npc, "guard");
-        assert_eq!(env.resolve_ref(&npc), Some(7));
+        assert_eq!(env.resolve_ref(&npc), Some(20));
         assert_eq!(
-            env.format_ref(RefKind::Npc, 7),
+            env.format_ref(RefKind::Npc, 20),
             Some(SymbolicRef::new(RefKind::Npc, "guard"))
         );
         assert_eq!(
-            env.format_ref(RefKind::Npc, 3),
-            Some(SymbolicRef::new(RefKind::Npc, "merchant"))
+            env.display_name(&npc).as_deref(),
+            Some("Aeven Guard"),
+            "KilledNpcs names the NPC record"
+        );
+
+        // D20: `@npc_behavior:` is the NPC's behaviour id (the linked quest id
+        // for a quest NPC); the two namespaces never mix.
+        let behavior = SymbolicRef::new(RefKind::NpcBehavior, "guard");
+        assert_eq!(env.resolve_ref(&behavior), Some(7));
+        assert_eq!(
+            env.format_ref(RefKind::NpcBehavior, 7),
+            Some(SymbolicRef::new(RefKind::NpcBehavior, "guard"))
         );
         assert_eq!(
-            env.resolve_ref(&SymbolicRef::new(RefKind::Npc, "merchant")),
+            env.format_ref(RefKind::NpcBehavior, 3),
+            Some(SymbolicRef::new(RefKind::NpcBehavior, "merchant"))
+        );
+        assert_eq!(
+            env.resolve_ref(&SymbolicRef::new(RefKind::NpcBehavior, "merchant")),
             Some(3)
+        );
+        assert_eq!(env.display_name(&behavior).as_deref(), Some("Aeven Guard"));
+        assert_eq!(
+            env.list_keys(RefKind::NpcBehavior)
+                .into_iter()
+                .map(|candidate| candidate.key)
+                .collect::<Vec<_>>(),
+            vec!["guard".to_owned(), "merchant".to_owned()]
         );
 
         let items = env.list_keys(RefKind::Item);
@@ -572,11 +605,15 @@ mod tests {
         let project = quest_project();
         let env = project.quest_env();
         let catalog = &project.quest_catalog;
-        let raw = "state Begin\n{\n\taction GiveItem( 42 )\n\taction AddNpcText( 7 , \"hi\" )\n\trule GotItems( 999 ) goto Begin\n}\n";
+        let raw = "state Begin\n{\n\taction GiveItem( 42 )\n\taction AddNpcText( 7, \"hi\" )\n\trule KilledNpcs( 20, 2 ) goto Begin\n\trule GotItems( 999 ) goto Begin\n}\n";
         let converted = convert_numbers_to_refs(raw, Dialect::Original, catalog, &env);
         assert!(converted.contains("GiveItem( @item:sword )"), "{converted}");
         assert!(
-            converted.contains("AddNpcText( @npc:guard , \"hi\" )"),
+            converted.contains("AddNpcText( @npc_behavior:guard, \"hi\" )"),
+            "{converted}"
+        );
+        assert!(
+            converted.contains("KilledNpcs( @npc:guard, 2 )"),
             "{converted}"
         );
         // An unknown raw number stays literal (and analysis warns on it).
@@ -584,15 +621,96 @@ mod tests {
         let substituted = substitute_refs(&converted, Dialect::Original, &env).unwrap();
         assert!(substituted.contains("GiveItem( 42 )"), "{substituted}");
         assert!(
-            substituted.contains("AddNpcText( 7 , \"hi\" )"),
+            substituted.contains("AddNpcText( 7, \"hi\" )"),
             "{substituted}"
         );
+        assert!(substituted.contains("KilledNpcs( 20, 2 )"), "{substituted}");
 
         let source = QuestSource {
             dialect: QuestDialect::Original,
             text: converted,
         };
         assert_eq!(export_quest_text(&source, &project).unwrap(), substituted);
+    }
+
+    #[test]
+    fn renumbering_npc_records_and_behaviour_ids_rewrite_their_own_references() {
+        let mut project = quest_project();
+        let guard = key("guard");
+        let behavior_source = QuestSource {
+            dialect: QuestDialect::Original,
+            text: "state Begin\n{\n\taction AddNpcChat( @npc_behavior:guard, \"hi\" )\n\taction AddNpcText( @npc_behavior:guard, \"hi\" )\n\trule TalkedToNpc( @npc_behavior:guard ) goto Begin\n\trule KilledNpcs( @npc:guard, 2 ) goto Begin\n}\n".to_owned(),
+        };
+        let export = |project: &Project| export_quest_text(&behavior_source, project).unwrap();
+
+        let initial = export(&project);
+        assert!(initial.contains("AddNpcChat( 7, \"hi\" )"), "{initial}");
+        assert!(initial.contains("AddNpcText( 7, \"hi\" )"), "{initial}");
+        assert!(initial.contains("TalkedToNpc( 7 )"), "{initial}");
+        assert!(initial.contains("KilledNpcs( 20, 2 )"), "{initial}");
+
+        // Renumbering the NPC record moves only KilledNpcs.
+        project.lock.remove("npcs", &guard);
+        project
+            .lock
+            .insert_if_missing("npcs", guard.clone(), 55)
+            .unwrap();
+        let renumbered = export(&project);
+        assert!(renumbered.contains("KilledNpcs( 55, 2 )"), "{renumbered}");
+        assert!(
+            renumbered.contains("AddNpcChat( 7, \"hi\" )"),
+            "{renumbered}"
+        );
+        assert!(
+            renumbered.contains("AddNpcText( 7, \"hi\" )"),
+            "{renumbered}"
+        );
+        assert!(renumbered.contains("TalkedToNpc( 7 )"), "{renumbered}");
+
+        // Changing the NPC's behaviour id moves only the behaviour references.
+        let npcs_schema = project.schema("npcs").unwrap().clone();
+        let mut guard_record = blank_record(&npcs_schema);
+        guard_record.insert("name".into(), Value::Str("Aeven Guard".into()));
+        guard_record.insert("type".into(), Value::Enum("Quest".into()));
+        guard_record.insert("behavior_id".into(), Value::Int(9));
+        project.insert_record("npcs", guard, guard_record);
+        let behavior_changed = export(&project);
+        assert!(
+            behavior_changed.contains("KilledNpcs( 55, 2 )"),
+            "{behavior_changed}"
+        );
+        assert!(
+            behavior_changed.contains("AddNpcChat( 9, \"hi\" )"),
+            "{behavior_changed}"
+        );
+        assert!(
+            behavior_changed.contains("AddNpcText( 9, \"hi\" )"),
+            "{behavior_changed}"
+        );
+        assert!(
+            behavior_changed.contains("TalkedToNpc( 9 )"),
+            "{behavior_changed}"
+        );
+    }
+
+    #[test]
+    fn renaming_an_npc_key_rewrites_record_and_behaviour_references() {
+        let old = key("guard");
+        let new = key("captain");
+        let source = "state Begin\n{\n\taction AddNpcChat( @npc_behavior:guard, \"hi\" )\n\trule TalkedToNpc( @npc_behavior:guard ) goto Begin\n\trule KilledNpcs( @npc:guard, 2 ) goto Begin\n}\n";
+        let renamed = rename_ref_in_source(source, Dialect::Original, "npcs", &old, &new);
+        assert!(
+            renamed.contains("AddNpcChat( @npc_behavior:captain, \"hi\" )"),
+            "{renamed}"
+        );
+        assert!(
+            renamed.contains("TalkedToNpc( @npc_behavior:captain )"),
+            "{renamed}"
+        );
+        assert!(
+            renamed.contains("KilledNpcs( @npc:captain, 2 )"),
+            "{renamed}"
+        );
     }
 
     #[test]

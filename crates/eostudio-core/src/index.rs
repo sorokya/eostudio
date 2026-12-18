@@ -1058,7 +1058,7 @@ mod tests {
         let mut project = Project::from_preset("0.3.x", "Quest Index", "0.3.x").unwrap();
         let source = QuestSource {
             dialect: crate::project::QuestDialect::Original,
-            text: "state Begin\n{\n\taction GiveItem( @item:gold )\n\taction AddNpcText( @npc:guard, \"hi\" )\n\trule EnterMap( @map:aeven ) goto End\n\taction SetClass( @class:priest )\n\taction LearnSpell( @spell:heal )\n}\n".to_owned(),
+            text: "state Begin\n{\n\taction GiveItem( @item:gold )\n\taction AddNpcText( @npc_behavior:guard, \"hi\" )\n\trule EnterMap( @map:aeven ) goto End\n\taction SetClass( @class:priest )\n\taction LearnSpell( @spell:heal )\n}\n".to_owned(),
         };
         project.insert_quest(key("tutorial"), source.clone());
         let index = RefIndex::build(&project);

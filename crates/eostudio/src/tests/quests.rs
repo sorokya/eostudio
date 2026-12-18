@@ -92,7 +92,16 @@ fn first_key(project: &Project, table: &str) -> Key {
 
 fn sample_quest_source(project: &Project) -> (String, Key, Key, Key) {
     let item = first_key(project, "items");
-    let npc = first_key(project, "npcs");
+    let npc = project
+        .tables
+        .get("npcs")
+        .and_then(|records| {
+            records
+                .keys()
+                .find(|key| eostudio_core::quest::npc_behavior_number(project, key).is_some())
+        })
+        .cloned()
+        .unwrap_or_else(|| first_key(project, "npcs"));
     let map = project
         .map_documents
         .keys()
@@ -110,7 +119,7 @@ Main\n\
 state Begin\n\
 {{\n\
 \tdesc \"Talk to the keeper\"\n\
-\taction AddNpcText(@npc:{}, \"Hello there\")\n\
+\taction AddNpcText(@npc_behavior:{}, \"Hello there\")\n\
 \taction GiveItem(@item:{}, 2)\n\
 \taction SetMap(@map:{}, 5, 6)\n\
 \trule InputNpc(1) goto Next\n\
@@ -1833,5 +1842,84 @@ fn ux_maps_quest_title_falls_back_to_source_and_graph_is_layered_left_to_right()
     assert!(
         graph.edges.iter().all(|edge| !edge.label.is_empty()),
         "edges keep their rule labels"
+    );
+}
+
+#[test]
+fn m12_quest_npc_record_ids_and_behaviour_ids_use_their_own_namespaces() {
+    let Some((mut h, _temp, _hooks, project, key)) = load_fixture("m12-quest-npc-ids", |project| {
+        project
+            .quests
+            .iter()
+            .find(|(_, source)| source.text.contains("Ayla's Quest (rep)"))
+            .map(|(key, _)| key.clone())
+            .expect("Ayla's Quest (rep) is in the test data")
+    }) else {
+        eprintln!(
+            "skipping m12_quest_npc_record_ids_and_behaviour_ids_use_their_own_namespaces: test data is missing"
+        );
+        return;
+    };
+    // Real import converts KilledNpcs(2, 20) to the NPC record #2 key and
+    // AddNpcText(2, ..)/AddNpcChat(2, ..) to the quest NPC behaviour keys.
+    let npc_lock = project.lock.table("npcs").expect("npcs lock");
+    let npc_key = npc_lock.key_of(2).expect("NPC record id 2").clone();
+    let npc_schema = project.schema("npcs").expect("npcs schema");
+    let name_field = npc_schema
+        .fields
+        .iter()
+        .find(|field| field.role(&eostudio_core::schema::Role::Name))
+        .expect("npc name field")
+        .name
+        .clone();
+    let npc_name = match project.tables["npcs"][&npc_key].get(&name_field) {
+        Some(eostudio_core::record::Value::Str(name)) => name.clone(),
+        other => panic!("NPC record #2 has a name, got {other:?}"),
+    };
+    let source = &project.quests[&key].text;
+    assert!(
+        source.contains(&format!("KilledNpcs( @npc:{}, 20)", npc_key.as_str())),
+        "KilledNpcs stores the NPC record reference: {source}"
+    );
+    assert!(
+        source.contains("AddNpcText( @npc_behavior:"),
+        "AddNpcText stores the behaviour reference: {source}"
+    );
+    assert!(
+        !source.contains("KilledNpcs( @npc_behavior:"),
+        "KilledNpcs never uses a behaviour reference: {source}"
+    );
+
+    let doc = open_quest(&mut h, &key);
+    h.send(Msg::Quest(QuestMsg::TabSelected {
+        doc: doc.clone(),
+        index: 1,
+    }));
+    wait_graph_ready(&mut h, &doc);
+    let graph = &quest_doc_state(&h, &doc).graph;
+    let begin = graph
+        .nodes
+        .iter()
+        .position(|node| node.state == "Begin")
+        .expect("Begin state");
+    let talk1 = graph
+        .nodes
+        .iter()
+        .position(|node| node.state == "Talk1")
+        .expect("Talk1 state");
+    let edge = graph
+        .edges
+        .iter()
+        .find(|edge| edge.from == begin && edge.to == talk1)
+        .expect("Begin -> Talk1 transition");
+    assert_eq!(
+        edge.label,
+        format!("Kill 20 \u{00d7} {npc_name}"),
+        "the graph labels KilledNpcs with the NPC record's name"
+    );
+    assert!(
+        edge.raw.contains(&format!("@npc:{}", npc_key.as_str())),
+        "the tooltip keeps the raw NPC record reference: {}",
+        edge.raw
     );
 }

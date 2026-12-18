@@ -12,7 +12,7 @@
 //!   `;`, `(`, `)`, `{`, `}` or a `//` comment; a quoted string ends at the next `"` or at the
 //!   line end, and a string that reaches the line end is kept with the quote dropped (the real
 //!   0.0.28 quest files contain four such names).
-//! - Symbolic references (`@item:key`, `@npc:key`, ...) are project syntax accepted in both
+//! - Symbolic references (`@item:key`, `@npc:key`, `@npc_behavior:key`, ...) are project syntax accepted in both
 //!   dialects (DESIGN.md §4.4).
 
 use crate::ast::Dialect;
@@ -359,7 +359,7 @@ impl<'a> Lexer<'a> {
                     DiagnosticCode::InvalidReference,
                     crate::diagnostics::Severity::Error,
                     format!(
-                        "invalid symbolic reference '{raw}'; expected @item:, @npc:, @map:, @class: or @spell:"
+                        "invalid symbolic reference '{raw}'; expected @item:, @npc:, @npc_behavior:, @map:, @class: or @spell:"
                     ),
                     span,
                 );
