@@ -12,6 +12,15 @@ use crate::msg::QuestMsg;
 type Fixture<T> = (Harness<App>, TempDir, TestHooks, Arc<Project>, T);
 
 fn load_fixture<T>(label: &str, prepare: impl FnOnce(&mut Project) -> T) -> Option<Fixture<T>> {
+    load_fixture_sized(label, 1100, 720, prepare)
+}
+
+fn load_fixture_sized<T>(
+    label: &str,
+    width: u32,
+    height: u32,
+    prepare: impl FnOnce(&mut Project) -> T,
+) -> Option<Fixture<T>> {
     let server = eostudio_testdata::server()?;
     let client_dir = eostudio_testdata::client()?;
     let temp = TempDir::new(label);
@@ -30,12 +39,14 @@ fn load_fixture<T>(label: &str, prepare: impl FnOnce(&mut Project) -> T) -> Opti
         .save(&NativeFs, &root)
         .expect("save fixture project");
     let hooks = TestHooks::set(Some(config), Some(project_dir));
-    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    let mut h = Harness::<App>::new(width, height).expect("a GPU adapter");
     let deadline = Instant::now() + Duration::from_secs(60);
     while h.app().open.is_none() {
         assert!(Instant::now() < deadline, "project load timed out");
         let _ = h.wait_for_message(Duration::from_millis(100));
     }
+    let form = h.app().form;
+    h.ui().set_form_size(form, width as i32, height as i32);
     let _ = h.render();
     let project = h.app().open.as_ref().unwrap().project.clone();
     Some((h, temp, hooks, project, prepared))
@@ -1922,4 +1933,381 @@ fn m12_quest_npc_record_ids_and_behaviour_ids_use_their_own_namespaces() {
         "the tooltip keeps the raw NPC record reference: {}",
         edge.raw
     );
+}
+
+fn rects_intersect(a: bevel::Rect, b: bevel::Rect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+fn segment_hits_node(
+    a: (f32, f32),
+    b: (f32, f32),
+    node: &crate::quest_doc::graph::GraphNode,
+) -> bool {
+    let x0 = node.x;
+    let x1 = node.x + node.width;
+    let y0 = node.y;
+    let y1 = node.y + node.height;
+    let min_x = a.0.min(b.0);
+    let max_x = a.0.max(b.0);
+    let min_y = a.1.min(b.1);
+    let max_y = a.1.max(b.1);
+    if (max_y - min_y).abs() <= 0.02 {
+        // Horizontal segment.
+        min_x < x1 && max_x > x0 && min_y >= y0 && min_y <= y1
+    } else if (max_x - min_x).abs() <= 0.02 {
+        // Vertical segment.
+        min_y < y1 && max_y > y0 && min_x >= x0 && min_x <= x1
+    } else {
+        // Should not happen (all routes are orthogonal), use bounding boxes.
+        min_x <= x1 && max_x >= x0 && min_y <= y1 && max_y >= y0
+    }
+}
+
+fn point_segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let vx = b.0 - a.0;
+    let vy = b.1 - a.1;
+    let len2 = vx * vx + vy * vy;
+    if len2 <= 0.0001 {
+        return ((p.0 - a.0).powi(2) + (p.1 - a.1).powi(2)).sqrt();
+    }
+    let t = (((p.0 - a.0) * vx + (p.1 - a.1) * vy) / len2).clamp(0.0, 1.0);
+    let cx = a.0 + t * vx;
+    let cy = a.1 + t * vy;
+    ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt()
+}
+
+fn point_rect_distance(p: (f32, f32), r: bevel::Rect) -> f32 {
+    let cx = (p.0 - r.x as f32).clamp(0.0, r.width as f32);
+    let cy = (p.1 - r.y as f32).clamp(0.0, r.height as f32);
+    let dx = p.0 - (r.x as f32 + cx);
+    let dy = p.1 - (r.y as f32 + cy);
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn rect_polyline_distance(rect: bevel::Rect, points: &[(f32, f32)]) -> f32 {
+    let corners = [
+        (rect.x as f32, rect.y as f32),
+        ((rect.x + rect.width) as f32, rect.y as f32),
+        (rect.x as f32, (rect.y + rect.height) as f32),
+        ((rect.x + rect.width) as f32, (rect.y + rect.height) as f32),
+    ];
+    let mut best = f32::INFINITY;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        // If the segment crosses or touches the rectangle, the distance is zero.
+        let hits = segment_hits_rect(a, b, rect);
+        if hits {
+            return 0.0;
+        }
+        best = best.min(point_rect_distance(a, rect));
+        best = best.min(point_rect_distance(b, rect));
+        for corner in corners {
+            best = best.min(point_segment_distance(corner, a, b));
+        }
+    }
+    best
+}
+
+fn segment_hits_rect(a: (f32, f32), b: (f32, f32), r: bevel::Rect) -> bool {
+    let x0 = r.x as f32;
+    let x1 = (r.x + r.width) as f32;
+    let y0 = r.y as f32;
+    let y1 = (r.y + r.height) as f32;
+    let min_x = a.0.min(b.0);
+    let max_x = a.0.max(b.0);
+    let min_y = a.1.min(b.1);
+    let max_y = a.1.max(b.1);
+    if (max_y - min_y).abs() <= 0.02 {
+        min_x <= x1 && max_x >= x0 && min_y >= y0 && min_y <= y1
+    } else if (max_x - min_x).abs() <= 0.02 {
+        min_y <= y1 && max_y >= y0 && min_x >= x0 && min_x <= x1
+    } else {
+        min_x <= x1 && max_x >= x0 && min_y <= y1 && max_y >= y0
+    }
+}
+
+#[test]
+fn quest_graph_geometry_invariants_sweep_real_quests() {
+    use eostudio_quest::QuestEnv as _;
+    let Some((mut h, _temp, _hooks, project, _)) =
+        load_fixture_sized("quest-edges-geometry", 1024, 768, |_| ())
+    else {
+        eprintln!(
+            "skipping quest_graph_geometry_invariants_sweep_real_quests: test data is missing"
+        );
+        return;
+    };
+    let env = project.quest_env();
+    let mut canvas_w = 760;
+    let mut canvas_h = 360;
+    if let Some(key) = project
+        .quests
+        .iter()
+        .find(|(_, source)| source.text.contains("Ayla's Quest"))
+        .map(|(key, _)| key.clone())
+    {
+        let doc = open_quest(&mut h, &key);
+        h.send(Msg::Quest(QuestMsg::TabSelected {
+            doc: doc.clone(),
+            index: 1,
+        }));
+        wait_graph_ready(&mut h, &doc);
+        (canvas_w, canvas_h) = quest_doc_state(&h, &doc).graph_size;
+    }
+    assert!(project.quests.len() >= 30, "all real quests imported");
+    for (key, source) in &project.quests {
+        let dialect = match source.dialect {
+            QuestDialect::Original => Dialect::Original,
+            QuestDialect::EoPlus => Dialect::EoPlus,
+        };
+        let analysis = eostudio_quest::analyze(&source.text, dialect, env.catalog(), Some(&env));
+        let graph = {
+            let ui = h.ui();
+            let measure = |text: &str| ui.text_size(text, false).width;
+            let mut graph = crate::quest_doc::graph::QuestGraph::build(
+                &source.text,
+                dialect,
+                &analysis,
+                Some(&project),
+                Some(&env),
+                &measure,
+            );
+            graph.layout_for_canvas(canvas_w, canvas_h);
+            graph
+        };
+        assert!(!graph.nodes.is_empty(), "{} has states", key.as_str());
+        for (node_index, node) in graph.nodes.iter().enumerate() {
+            assert!(
+                node.height < 92.0 || !node.desc.trim().is_empty(),
+                "{} title-only node {} is compact: {}",
+                key.as_str(),
+                node_index,
+                node.height
+            );
+            if node.desc.trim().is_empty() && !node.unreachable {
+                assert!(
+                    node.height <= 30.0,
+                    "{} title-only node {} is compact: {}",
+                    key.as_str(),
+                    node.state,
+                    node.height
+                );
+            }
+        }
+        // Top-row titles visible at 1024x768 initial view with a margin.
+        let (init_pan, init_zoom) =
+            crate::quest_doc::graph::initial_view(&graph, canvas_w, canvas_h);
+        let top_y = graph
+            .nodes
+            .iter()
+            .map(|node| node.y)
+            .fold(f32::INFINITY, f32::min);
+        let fits_width =
+            init_pan.0 >= 0.0 && init_pan.0 + graph.width * init_zoom <= canvas_w as f32 + 0.5;
+        for node in &graph.nodes {
+            if (node.y - top_y).abs() < 0.5 {
+                let screen_top = init_pan.1 + node.y * init_zoom;
+                let screen_left = init_pan.0 + node.x * init_zoom;
+                assert!(
+                    screen_top >= 4.0 && screen_top + 14.0 <= canvas_h as f32 - 4.0,
+                    "{} top-row node {} title is visible with margin: top {screen_top} in {canvas_w}x{canvas_h}",
+                    key.as_str(),
+                    node.state
+                );
+                assert!(
+                    screen_left >= 4.0,
+                    "{} top-left starts with a margin: left {screen_left}",
+                    key.as_str()
+                );
+                if fits_width {
+                    assert!(
+                        screen_left + node.width * init_zoom <= canvas_w as f32 - 4.0,
+                        "{} top-row node {} is fully visible left-to-right: right {} in {canvas_w}",
+                        key.as_str(),
+                        node.state,
+                        screen_left + node.width * init_zoom
+                    );
+                }
+            }
+        }
+        if let Some(root) = graph
+            .nodes
+            .iter()
+            .find(|node| node.state.eq_ignore_ascii_case("begin"))
+            .or_else(|| graph.nodes.first())
+        {
+            let left = init_pan.0 + root.x * init_zoom;
+            let top = init_pan.1 + root.y * init_zoom;
+            let right = left + root.width * init_zoom;
+            let bottom = top + root.height * init_zoom;
+            assert!(
+                left >= 0.0 && top >= 0.0 && right <= canvas_w as f32 && bottom <= canvas_h as f32,
+                "{} start state is fully visible at 1024x768: ({left}, {top})..({right}, {bottom}) in {canvas_w}x{canvas_h}",
+                key.as_str()
+            );
+        }
+
+        let (pan, zoom) = crate::quest_doc::graph::fit_view(&graph, canvas_w, canvas_h);
+        assert!(
+            zoom >= 0.18,
+            "{} fits readably: zoom {zoom}, size {:?}",
+            key.as_str(),
+            (graph.width, graph.height)
+        );
+        let paint = {
+            let ui = h.ui();
+            let measure = |text: &str, bold: bool| ui.text_size(text, bold).width;
+            crate::quest_doc::graph::prepare(
+                &graph,
+                pan,
+                zoom,
+                None,
+                None,
+                None,
+                (canvas_w, canvas_h),
+                &measure,
+            )
+        };
+        let node_rects: Vec<bevel::Rect> = graph
+            .nodes
+            .iter()
+            .map(|node| {
+                bevel::Rect::new(
+                    (pan.0 + node.x * zoom).round() as i32,
+                    (pan.1 + node.y * zoom).round() as i32,
+                    (node.width * zoom).round() as i32,
+                    (node.height * zoom).round() as i32,
+                )
+            })
+            .collect();
+        for (edge_index, edge) in graph.edges.iter().enumerate() {
+            let points = graph.edge_world_points(edge_index);
+            assert!(
+                points.len() >= 2,
+                "{} edge {edge_index} has a route",
+                key.as_str()
+            );
+            for pair in points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                assert!(
+                    (a.0 - b.0).abs() <= 0.02 || (a.1 - b.1).abs() <= 0.02,
+                    "{} edge {edge_index} ({}) is orthogonal: {a:?} -> {b:?}",
+                    key.as_str(),
+                    edge.label
+                );
+                for (node_index, node) in graph.nodes.iter().enumerate() {
+                    if node_index == edge.from || node_index == edge.to {
+                        continue;
+                    }
+                    assert!(
+                        !segment_hits_node(a, b, node),
+                        "{} edge {edge_index} ({} -> {}) {:?}->{:?} crosses non-endpoint node {}",
+                        key.as_str(),
+                        graph.nodes[edge.from].state,
+                        graph.nodes[edge.to].state,
+                        a,
+                        b,
+                        node.state
+                    );
+                }
+            }
+            // The arrow enters the target box side horizontally at its left side.
+            let last = points[points.len() - 1];
+            let prev = points[points.len() - 2];
+            let target = &graph.nodes[edge.to];
+            assert!(
+                (last.0 - target.x).abs() <= 0.02
+                    && last.1 >= target.y
+                    && last.1 <= target.y + target.height
+                    && last.1 <= prev.1.max(last.1)
+                    && last.1 >= prev.1.min(last.1)
+                    && (last.1 - prev.1).abs() <= 0.02
+                    && prev.0 < last.0,
+                "{} edge {edge_index} arrow enters {} left side: {prev:?} -> {last:?} target {:?}",
+                key.as_str(),
+                target.state,
+                (target.x, target.y, target.width, target.height)
+            );
+        }
+        for (label_index, label) in paint.labels.iter().enumerate() {
+            assert!(
+                label.edge < graph.edges.len(),
+                "{} label has an edge index",
+                key.as_str()
+            );
+            for (node_index, node_rect) in node_rects.iter().enumerate() {
+                assert!(
+                    !rects_intersect(label.rect, *node_rect),
+                    "{} label {label_index} {:?} overlaps node {} {:?}",
+                    key.as_str(),
+                    label.lines,
+                    graph.nodes[node_index].state,
+                    node_rect
+                );
+            }
+            for other in &paint.labels[label_index + 1..] {
+                assert!(
+                    !rects_intersect(label.rect, other.rect),
+                    "{} labels {:?} and {:?} overlap: {:?} / {:?}",
+                    key.as_str(),
+                    label.lines,
+                    other.lines,
+                    label.rect,
+                    other.rect
+                );
+            }
+            let edge_points: Vec<(f32, f32)> = graph
+                .edge_world_points(label.edge)
+                .into_iter()
+                .map(|(x, y)| ((pan.0 + x * zoom).round(), (pan.1 + y * zoom).round()))
+                .collect();
+            let distance = rect_polyline_distance(label.rect, &edge_points);
+            assert!(
+                distance <= 3.0,
+                "{} label {:?} is on its own edge {}: distance {distance}",
+                key.as_str(),
+                label.lines,
+                label.edge
+            );
+        }
+    }
+}
+
+#[test]
+fn quest_edges_screenshots_four_real_quests_at_both_sizes() {
+    let needles = [
+        ("ayla", "Ayla's Quest"),
+        ("pirate", "Pirate Quest"),
+        ("guard-job", "Guard Job"),
+        ("maze", "The maze"),
+    ];
+    for (width, height) in [(1920u32, 1080u32), (1024u32, 768u32)] {
+        let label = format!("quest-edges-shots-{width}");
+        let Some((mut h, _temp, _hooks, project, _)) =
+            load_fixture_sized(&label, width, height, |_| ())
+        else {
+            eprintln!(
+                "skipping quest_edges_screenshots_four_real_quests_at_both_sizes: test data is missing"
+            );
+            return;
+        };
+        for (slug, needle) in needles {
+            let Some(key) = project
+                .quests
+                .iter()
+                .find(|(_, source)| source.text.contains(needle))
+                .map(|(key, _)| key.clone())
+            else {
+                continue;
+            };
+            let doc = open_quest(&mut h, &key);
+            h.send(Msg::Quest(QuestMsg::TabSelected {
+                doc: doc.clone(),
+                index: 1,
+            }));
+            wait_graph_ready(&mut h, &doc);
+            save_app_screenshot(&mut h, &format!("quest-edges-{slug}-{width}x{height}.png"));
+        }
+    }
 }
