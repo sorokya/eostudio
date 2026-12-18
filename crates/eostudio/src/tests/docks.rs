@@ -638,16 +638,16 @@ fn fb4_closing_documents_activates_mru_and_keeps_non_active_tab() {
 }
 
 #[test]
-fn fb4_pinned_dock_panels_have_classic_borders_on_all_four_sides() {
+fn fb5_pinned_dock_panels_have_classic_raised_borders_on_all_four_sides() {
     let Some(server) = eostudio_testdata::server() else {
-        eprintln!("skipping fb4 dock border test: server data missing");
+        eprintln!("skipping fb5 dock border test: server data missing");
         return;
     };
     let Some(client_dir) = eostudio_testdata::client() else {
-        eprintln!("skipping fb4 dock border test: client data missing");
+        eprintln!("skipping fb5 dock border test: client data missing");
         return;
     };
-    let temp = TempDir::new("fb4-dock-borders");
+    let temp = TempDir::new("fb5-dock-borders");
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create test config directory");
@@ -685,32 +685,85 @@ fn fb4_pinned_dock_panels_have_classic_borders_on_all_four_sides() {
             ("bottom", problems_panel),
         ];
         for (name, panel) in sides {
+            // The panel widget is the inner client rect; its 2 px classic raised frame is
+            // drawn around it: white btnHighlight top-left outer, 3DDkShadow + btnShadow
+            // bottom-right, with a plain button-face gap beyond the frame.
             let rect = h
                 .widget_rect(panel)
                 .unwrap_or_else(|| panic!("{name} dock panel is visible at {width}x{height}"));
             assert!(rect.width > 20 && rect.height > 20, "{name} rect {rect:?}");
-            let top_left = image.pixel(rect.x as u32, rect.y as u32);
-            let inner = image.pixel((rect.x + 1) as u32, (rect.y + 1) as u32);
-            let bottom_right = image.pixel(
-                (rect.right() - 1).max(0) as u32,
-                (rect.bottom() - 1).max(0) as u32,
-            );
+            let pixel = |x: i32, y: i32| image.pixel(x.max(0) as u32, y.max(0) as u32);
             assert_eq!(
-                top_left,
-                [0x80, 0x80, 0x80, 0xff],
-                "{name} docked panel {rect:?} has the outer sunken border at {width}x{height}"
-            );
-            assert_eq!(
-                inner,
-                [0x40, 0x40, 0x40, 0xff],
-                "{name} docked panel {rect:?} has the inner dark border at {width}x{height}"
-            );
-            assert_eq!(
-                bottom_right,
+                pixel(rect.x - 2, rect.y - 2),
                 [0xff, 0xff, 0xff, 0xff],
-                "{name} docked panel {rect:?} has the highlight border at {width}x{height}"
+                "{name} docked panel {rect:?} has the white outer frame at {width}x{height}"
+            );
+            assert_eq!(
+                pixel(rect.x - 1, rect.y - 1),
+                [0xd4, 0xd0, 0xc8, 0xff],
+                "{name} docked panel {rect:?} has the btnLight inner frame at {width}x{height}"
+            );
+            assert_eq!(
+                pixel(rect.right(), rect.bottom()),
+                [0x80, 0x80, 0x80, 0xff],
+                "{name} docked panel {rect:?} has the btnShadow inner frame at {width}x{height}"
+            );
+            assert_eq!(
+                pixel(rect.right() + 1, rect.bottom() + 1),
+                [0x40, 0x40, 0x40, 0xff],
+                "{name} docked panel {rect:?} has the 3DDkShadow outer frame at {width}x{height}"
             );
         }
-        save_app_screenshot(&mut h, &format!("fb4-maps-docks-all-sides-{suffix}.png"));
+        // The gap beside the left panel's frame is plain button face, not a divider line.
+        let left = h.widget_rect(project_panel).expect("left panel");
+        assert_eq!(
+            image.pixel((left.right() + 2) as u32, (left.y + 40) as u32),
+            [0xd4, 0xd0, 0xc8, 0xff],
+            "the splitter gap is button face at {width}x{height}"
+        );
+        save_app_screenshot(&mut h, &format!("fb5-borders-all-sides-{suffix}.png"));
+
+        // An auto-hidden panel shown as a flyout keeps the same 2 px raised frame.
+        let host = h.app().dock;
+        let host_rect = h.widget_rect(host).expect("dock host laid out");
+        let pin = h.ui()[host]
+            .pin_rect(dock::FIND_ID)
+            .expect("Find results has a pin");
+        h.click(Point::new(
+            host_rect.x + pin.x + pin.width / 2,
+            host_rect.y + pin.y + pin.height / 2,
+        ));
+        let _ = h.render();
+        assert_eq!(
+            h.ui()[host].panel_state(dock::FIND_ID),
+            Some(DockPanelState::AutoHidden)
+        );
+        let tab = h.ui()[host]
+            .auto_hide_rect(dock::FIND_ID)
+            .expect("Find results has an auto-hide tab");
+        h.pointer_move(Point::new(
+            host_rect.x + tab.x + tab.width / 2,
+            host_rect.y + tab.y + tab.height / 2,
+        ));
+        h.run_timers_after(Duration::from_millis(400));
+        let _ = h.render();
+        assert!(h.ui()[host].is_flyout_open(dock::FIND_ID));
+        let flyout = h.ui()[host].flyout_rect().expect("flyout rect");
+        let image = h.render();
+        let left = host_rect.x + flyout.x;
+        let top = host_rect.y + flyout.y;
+        let right = left + flyout.width - 1;
+        let bottom = top + flyout.height - 1;
+        assert_eq!(
+            image.pixel(left as u32, top as u32),
+            [0xff, 0xff, 0xff, 0xff],
+            "the flyout has a white outer raised frame at {width}x{height}"
+        );
+        assert_eq!(
+            image.pixel(right as u32, bottom as u32),
+            [0x40, 0x40, 0x40, 0xff],
+            "the flyout has the 3DDkShadow raised frame at {width}x{height}"
+        );
+        save_app_screenshot(&mut h, &format!("fb5-borders-flyout-{suffix}.png"));
     }
 }
