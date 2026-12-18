@@ -8,7 +8,7 @@
 //! then installs it and records. Canonical TOML has no comments: schema edits
 //! rewrite `schema/<table>.toml` canonically and drop source `#` comments
 //! (documented in `docs/schema.md`); preset citation comments stay only in the
-//! built-in preset sources and their legacy snapshots.
+//! built-in preset sources.
 //!
 //! [`encode_sample`] encodes one record with a candidate schema and returns the
 //! bytes plus byte ranges for every field and layout item for the schema

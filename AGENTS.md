@@ -26,6 +26,8 @@ Cite your source in a comment where you copy a format or a rule, for example
 
 ## Rules
 
+- **No compatibility code for old EO Studio project files until the first release; change project
+  formats freely.**
 - **Stay inside your task's scope.** If you find something out of scope that needs doing,
   write it under "Follow-ups" in your final report. Do not do it.
 - **bevel changes** are allowed only when your task says so. Record each one in

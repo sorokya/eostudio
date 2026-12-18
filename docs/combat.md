@@ -443,7 +443,7 @@ Progression mechanics:
   `T/eoserv_config.cpp:145`). (**Verified** absence of clamp in the cited original path.)
 
 **Level cap (EO Studio decision, M4.7 Q1).** `formulas.toml` carries `max_level = 253`
-(see `Formulas::max_level`; older files without the key load the same default). The
+(see `Formulas::max_level`). The
 experience table generated from `exp_to_level` covers levels `0..=max_level` and stops at
 253; there are no rows above the cap. This matches the original overflow ceiling
 (level 253 is the last level before the `int` requirement overflows) and EOSERV's

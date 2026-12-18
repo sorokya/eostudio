@@ -390,16 +390,15 @@ impl Formulas {
                 expected: FORMULAS_FORMAT_VERSION,
             });
         }
-        let max_level = match table.get("max_level") {
-            Some(value) => value
-                .as_integer()
-                .and_then(|number| i32::try_from(number).ok())
-                .filter(|number| *number >= 1)
-                .ok_or_else(|| {
-                    FormulasError::Invalid("max_level must be a positive integer".to_owned())
-                })?,
-            None => DEFAULT_MAX_LEVEL,
-        };
+        let max_level = table
+            .get("max_level")
+            .ok_or_else(|| FormulasError::Invalid("missing max_level".to_owned()))?
+            .as_integer()
+            .and_then(|number| i32::try_from(number).ok())
+            .filter(|number| *number >= 1)
+            .ok_or_else(|| {
+                FormulasError::Invalid("max_level must be a positive integer".to_owned())
+            })?;
         let formulas_table = table
             .get("formulas")
             .and_then(toml::Value::as_table)
@@ -780,11 +779,9 @@ mod tests {
         let parsed = Formulas::from_toml(&text).expect("parse formulas.toml");
         assert_eq!(parsed, formulas);
         assert_eq!(parsed.to_toml(), text, "canonical bytes are stable");
-        // Older files without max_level load the 253 cap and canonicalise it.
-        let legacy = text.replace("max_level = 253\n", "");
-        let legacy_parsed = Formulas::from_toml(&legacy).expect("legacy formulas.toml");
-        assert_eq!(legacy_parsed.max_level, 253);
-        assert_eq!(legacy_parsed.to_toml(), text);
+        // A file missing max_level is rejected.
+        let missing = text.replace("max_level = 253\n", "");
+        assert!(Formulas::from_toml(&missing).is_err());
         // Reordering whole formula sections in the input still serialises canonically.
         let hp_start = text.find("[formulas.hp]").unwrap();
         let tp_start = text.find("[formulas.tp]").unwrap();
