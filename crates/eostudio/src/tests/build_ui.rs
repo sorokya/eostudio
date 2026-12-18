@@ -1017,7 +1017,7 @@ fn project_setup_real_import_builds_all_four_default_targets() {
         assert!(!manifest.contains("target_game_version"), "{manifest}");
     }
     open_import_dialog(&mut h);
-    add_import_paths(&mut h, &[client_dir.clone()]);
+    add_import_paths(&mut h, std::slice::from_ref(&client_dir));
     let ok = h.app().import_dialog.as_ref().unwrap().ok;
     h.click_widget(ok);
     wait_for_import(&mut h, Some(&target));
