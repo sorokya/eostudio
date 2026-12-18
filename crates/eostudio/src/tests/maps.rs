@@ -1824,7 +1824,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         hint.contains("Chair Down") || !hint.is_empty(),
         "hovering a spec tile shows its name: {hint:?}"
     );
-    save_app_screenshot(&mut h, "fb2-render-specs-palette.png");
+    save_app_screenshot(&mut h, "fb5-maps-specs-palette.png");
     h.pointer_move(Point::new(20, 20));
     h.render();
 
@@ -1852,7 +1852,7 @@ fn fb2_render_screenshots_and_spec_palette_hover() {
         h.send(Msg::View(ViewMsg::ToggleMapSpecs));
     }
     h.render();
-    save_app_screenshot(&mut h, "fb2-render-map-specs.png");
+    save_app_screenshot(&mut h, "fb5-maps-map-specs.png");
 
     // 3. NPC and item spawn markers (fitted real sprites, count badges).
     let stack_pair = find_stacked_spawn_tile(&project).map(|(key, tile, _)| (key, tile));

@@ -768,12 +768,14 @@ pub fn build_paste_preview(
         }
         match layer {
             ClipboardLayer::Graphic { key, cells } => {
-                let Some(index) = schema.map.as_ref().and_then(|map_schema| {
-                    map_schema
-                        .graphic_layers
-                        .iter()
-                        .position(|def| &def.key == key)
-                }) else {
+                let Some(map_schema) = schema.map.as_ref() else {
+                    continue;
+                };
+                let Some(index) = map_schema
+                    .graphic_layers
+                    .iter()
+                    .position(|def| &def.key == key)
+                else {
                     continue;
                 };
                 for sy in 0..h {
@@ -782,14 +784,16 @@ pub fn build_paste_preview(
                         if !in_bounds(tile.0, tile.1) {
                             continue;
                         }
-                        let Some(graphic) = cells
-                            .get((sy * w + sx) as usize)
-                            .copied()
-                            .flatten()
-                            .filter(|graphic| *graphic >= 1)
+                        let Some(graphic) = cells.get((sy * w + sx) as usize).copied().flatten()
                         else {
                             continue;
                         };
+                        if graphic < 1
+                            && !(graphic == 0
+                                && map_schema.graphic_layers[index].fill_field.is_some())
+                        {
+                            continue;
+                        }
                         preview.graphics.push(PreviewGraphic {
                             layer: index,
                             tile,

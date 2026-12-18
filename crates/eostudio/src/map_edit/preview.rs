@@ -90,9 +90,15 @@ pub fn build_preview_with_alpha(
                 .graphic_layers
                 .iter()
                 .position(|layer| &layer.key == key)?;
-            // Graphic 0 is the Blank palette tile; the renderer treats it as
-            // clearing the cell so the layer's fill tile shows through.
+            // Graphic 0 is the Ground layer's Blank palette cell: it writes
+            // an explicit 0 that overrides the fill tile and draws no ground.
+            // Preview it as a background-coloured tile over every brush cell
+            // (the viewport also draws its normal cursor at the hovered tile).
+            let def = &schema.map.as_ref()?.graphic_layers[layer];
             let graphic = edit.graphic_selected(key);
+            if graphic == 0 && def.fill_field.is_none() {
+                return None;
+            }
             let graphics = cells
                 .into_iter()
                 .map(|tile| PreviewGraphic {

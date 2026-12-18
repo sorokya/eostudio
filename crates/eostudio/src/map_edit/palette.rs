@@ -34,7 +34,7 @@ use crate::map_edit::layers::LayerId;
 use crate::map_edit::properties::{
     door_state, lookup_choices, presentation_help, presentation_label,
 };
-use crate::map_edit::{EditState, MapEditMsg, record_value_path};
+use crate::map_edit::{EditState, MapEditMsg, layer_accepts_blank, record_value_path};
 use crate::msg::{MapMsg, Msg};
 use eostudio::thumbs::{ThumbKey, ThumbService, ThumbSize};
 
@@ -427,8 +427,8 @@ fn grid_canvas_height(rows: usize) -> i32 {
     bands as i32 * TILE_CELL + 2 * GRID_PAD
 }
 
-/// Draws the "Blank (no tile)" palette cell: an empty isometric diamond with
-/// a subtle diagonal hatch so it reads as a tile slot with nothing in it.
+/// Draws the Ground layer's Blank palette cell: an empty isometric diamond
+/// with a subtle diagonal hatch so it reads as a cell with no ground tile.
 fn draw_blank_tile(d: &mut Drawing, cell: Rect) {
     let outline = bevel::Color::rgb(0xa0a0a0);
     let hatch = bevel::Color::rgb(0xd8d8d8);
@@ -507,15 +507,19 @@ fn build_graphic_palette(
     thumbs: Option<&ThumbService>,
 ) {
     let graphics = graphic_palette_graphics(project, def);
-    // The blank cell is always first: painting it clears the cell so the map's
-    // fill tile shows through, as the client renders an absent tile.
-    palette.graphic_entries = std::iter::once((0, 0))
-        .chain(graphics.iter().map(|graphic| {
-            let resource = i64::from(*graphic) + i64::from(def.resource_offset);
-            let resource = u32::try_from(resource).unwrap_or(0);
-            (*graphic, resource)
-        }))
-        .collect();
+    // Only the fill-tile Ground layer gets the blank cell: painting it stores
+    // an explicit 0 that overrides the map's fill tile and draws no ground.
+    // Other layers keep their own remembered graphic selection.
+    let real_entries = graphics.iter().map(|graphic| {
+        let resource = i64::from(*graphic) + i64::from(def.resource_offset);
+        let resource = u32::try_from(resource).unwrap_or(0);
+        (*graphic, resource)
+    });
+    palette.graphic_entries = if layer_accepts_blank(def) {
+        std::iter::once((0, 0)).chain(real_entries).collect()
+    } else {
+        real_entries.collect()
+    };
     let selected = edit.graphic_selected(&def.key);
     palette.grid_selected = selected;
     palette.grid_layer = Some(def.key.clone());
@@ -562,7 +566,7 @@ fn build_graphic_palette(
                                 .and_then(|index| state.rows.get(index))
                                 .map(|(graphic, _)| *graphic);
                             let hint = if graphic == Some(0) {
-                                "Blank (no tile)".to_owned()
+                                "Blank — no ground; overrides the fill tile".to_owned()
                             } else {
                                 String::new()
                             };

@@ -506,6 +506,104 @@ fn fill_tile_prefill_and_explicit_ground_zero_hole() {
     assert!(ground.iter().all(|s| s.dst != (278, 134)));
     assert!(ground.iter().any(|s| s.dst == tile_to_view((0, 0), (1, 0))));
     assert!(ground.iter().any(|s| s.dst == tile_to_view((0, 0), (2, 0))));
+    let image = rasterise(&scene, &source, 620, 300, crate::types::Camera::identity());
+    assert_eq!(
+        image.pixel(300, 140).expect("hole pixel")[..3],
+        crate::CLIENT_CLEAR,
+        "explicit ground 0 draws the map background, not the fill tile"
+    );
+}
+
+#[test]
+fn real_map_explicit_ground_zero_renders_background() {
+    let Some(root) = eostudio_testdata::path() else {
+        eprintln!("skipping real map ground-zero test: testdata is missing");
+        return;
+    };
+    let server = root.join("server");
+    let client = root.join("client");
+    if !server.is_dir() || !client.join("gfx/gfx003.egf").is_file() {
+        eprintln!("skipping real map ground-zero test: test data is incomplete");
+        return;
+    }
+    let temp = TempDir::new("real-ground-zero");
+    let project_dir = temp.path.join("project");
+    std::fs::create_dir_all(&project_dir).expect("create temp project directory");
+    let project = import_map_project(&server, &client, &project_dir);
+    let root_text = project_dir.to_string_lossy().into_owned();
+    let source = ProjectBitmapSource::new(project, Arc::new(NativeFs), root_text);
+    let schema = schema();
+    let ground = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "ground")
+        .expect("ground layer");
+    let mut chosen: Option<(eostudio_core::keys::Key, (i32, i32))> = None;
+    for (map_key, map) in &source.project().map_documents {
+        let fill = eostudio_core::map_model::layer_fill_tile(map, ground);
+        if fill < 1
+            || source
+                .size(key(3, (fill + ground.resource_offset) as u32))
+                .is_none()
+        {
+            continue;
+        }
+        let Some(layer) = map.graphic_layers.get("ground") else {
+            continue;
+        };
+        'rows: for row in &layer.rows {
+            for tile in &row.tiles {
+                if tile.graphic == 0 {
+                    chosen = Some((map_key.clone(), (tile.x, row.y)));
+                    break 'rows;
+                }
+            }
+        }
+        if chosen.is_some() {
+            break;
+        }
+    }
+    let Some((map_key, tile)) = chosen else {
+        eprintln!("skipping real map ground-zero test: no map has an explicit 0 ground tile");
+        return;
+    };
+    let map = source
+        .project()
+        .map_documents
+        .get(&map_key)
+        .expect("chosen map");
+    let mut options = MapRenderOptions::default()
+        .with_center(tile.0, tile.1)
+        .with_editor_overlays(false)
+        .with_specs(false)
+        .with_animation(false);
+    let layer_count = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .graphic_layers
+        .len();
+    for index in 1..layer_count {
+        options = options.with_layer(index, false);
+    }
+    let mut hooks = RecordingHook::default();
+    let scene = render_scene(
+        map,
+        IRect::new(0, 0, 620, 300),
+        &Clock::from_ticks(0),
+        &source,
+        &options,
+        &mut hooks,
+    );
+    let image = rasterise(&scene, &source, 620, 300, Camera::identity());
+    assert_eq!(
+        image.pixel(310, 150).expect("centre pixel")[..3],
+        crate::CLIENT_CLEAR,
+        "real map {map_key} explicit ground 0 at {tile:?} renders background"
+    );
 }
 
 #[test]

@@ -4446,6 +4446,58 @@ impl App {
         self.open_map_at_with_view(ui, key, tile, None, None);
     }
 
+    /// Opens or reactivates a map for navigation from Problems or a reference:
+    /// an already open map keeps its view unless the target tile is off-screen,
+    /// in which case the map pans to centre it without changing zoom.
+    pub(crate) fn reveal_map_at(&mut self, ui: &mut Ui<Msg>, key: &Key, tile: Option<(i32, i32)>) {
+        let exists = self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.project.map_documents.contains_key(key));
+        if !exists {
+            status::set_message(ui, self.status, "Map not found");
+            return;
+        }
+        let doc_key = DocKey::Map(key.clone());
+        if let Some(index) = self.documents.iter().position(|doc| doc.key == doc_key) {
+            self.last_map_key = Some(key.clone());
+            let panel = self.documents[index].panel;
+            ui.activate_panel(panel);
+            {
+                let Some(open) = self.open.as_ref() else {
+                    return;
+                };
+                let Some(source) = self.bitmaps.as_ref() else {
+                    return;
+                };
+                let Some(map) = open.project.map_documents.get(key) else {
+                    return;
+                };
+                let Some(document) = self.documents.get_mut(index) else {
+                    return;
+                };
+                let Some(map_doc) = document.map.as_mut() else {
+                    return;
+                };
+                match tile {
+                    Some(tile) => {
+                        map_doc::reveal_tile(ui, map_doc, map, &open.project, source, tile);
+                    }
+                    None => map_doc::refresh_hover(ui, map_doc, map, &open.project, source),
+                }
+            }
+            self.focus_document(ui, &doc_key);
+            self.refresh_commands(ui);
+            let title = document_title(
+                self.open.as_ref().map(|open| open.project.as_ref()),
+                &doc_key,
+            );
+            status::set_message(ui, self.status, format!("Opened {title}"));
+            return;
+        }
+        self.open_map_at(ui, key, tile);
+    }
+
     /// Opens or reactivates a map, optionally restoring a history entry's view
     /// toggles and active layer.
     pub(crate) fn open_map_at_with_view(
@@ -5224,7 +5276,7 @@ impl App {
         let Some(state) = self.documents[index].map.as_mut() else {
             return;
         };
-        map_doc::center_on(ui, state, map, &open.project, source, Some(tile));
+        map_doc::reveal_tile(ui, state, map, &open.project, source, tile);
     }
 
     fn map_entity_expand(

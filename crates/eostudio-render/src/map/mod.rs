@@ -63,6 +63,9 @@ pub const CURSOR_FRAME_HEIGHT: i32 = 32;
 pub const SPEC_MARKER_BASE: u32 = 200;
 /// Resource id base for synthetic stack count badges (`1000 + count`).
 pub const STACK_BADGE_BASE: u32 = 1000;
+/// Synthetic marker id for the background-coloured tile previewing the
+/// Ground layer's blank (explicit 0, no ground) palette tile.
+pub const BLANK_PREVIEW_MARKER: u32 = 3;
 /// Above this many entries on a tile, some members are hidden and the stack
 /// gets a count badge.
 pub const STACK_BADGE_THRESHOLD: usize = GROUP_VISIBLE_LIMIT;
@@ -77,6 +80,12 @@ const ENTITY_HOOK_ORDER: i64 = 25;
 pub fn spec_marker_ref(value: i32) -> BitmapRef {
     let id = SPEC_MARKER_BASE + u32::try_from(value.max(0)).unwrap_or(0);
     BitmapRef::new(EDITOR_MARKER_GFX, id)
+}
+
+/// Synthetic bitmap reference for the background-coloured blank Ground tile
+/// preview (a 64x32 diamond filled with the map background colour).
+pub fn blank_preview_ref() -> BitmapRef {
+    BitmapRef::new(EDITOR_MARKER_GFX, BLANK_PREVIEW_MARKER)
 }
 
 /// Synthetic bitmap reference for a stack count badge (shown above
@@ -168,7 +177,8 @@ pub struct PreviewGraphic {
     pub layer: usize,
     /// Stored tile coordinate.
     pub tile: (i32, i32),
-    /// Stored graphic value to place.
+    /// Stored graphic value to place. `0` previews Ground's blank override
+    /// as a background-coloured tile over the cell.
     pub graphic: i32,
 }
 
@@ -952,6 +962,38 @@ fn push_preview_graphic(
     );
 }
 
+/// Pushes one preview cell: a stored graphic sprite, or for Ground's blank
+/// override (explicit 0) an opaque-in-the-end background-coloured tile.
+#[allow(clippy::too_many_arguments)]
+fn push_preview_cell(
+    scene: &mut Scene,
+    view: IRect,
+    sizes: &mut SizeCache,
+    layer: &GraphicLayerDef,
+    graphic: i32,
+    origin: (i32, i32),
+    alpha: u8,
+    animate: bool,
+    clock: &Clock,
+) {
+    if graphic == 0 {
+        if layer.fill_field.is_none() {
+            return;
+        }
+        let dst = layer_dst(layer, origin, TILE_WIDTH, TILE_HEIGHT);
+        if !intersects_view(dst, TILE_WIDTH, TILE_HEIGHT, view) {
+            return;
+        }
+        let mut sprite = Sprite::new(blank_preview_ref(), dst);
+        sprite.blend = preview_blend(Blend::Keyed, alpha);
+        scene.sprites.push(sprite);
+    } else if graphic >= 1 {
+        push_preview_graphic(
+            scene, view, sizes, layer, graphic, origin, alpha, animate, clock,
+        );
+    }
+}
+
 fn push_preview_overlays(
     scene: &mut Scene,
     preview: &MapPreview,
@@ -1154,24 +1196,17 @@ pub fn map_scene_with_index(
                     }
                 }
                 if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
-                    let graphic = if graphic == 0 {
-                        layer_fill_tile(map, layer)
-                    } else {
-                        graphic
-                    };
-                    if graphic >= 1 {
-                        push_preview_graphic(
-                            &mut scene,
-                            view,
-                            &mut sizes,
-                            layer,
-                            graphic,
-                            origin,
-                            alpha,
-                            options.animate,
-                            clock,
-                        );
-                    }
+                    push_preview_cell(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
                 }
             }
         }
@@ -1210,24 +1245,17 @@ pub fn map_scene_with_index(
                     }
                 }
                 if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
-                    let graphic = if graphic == 0 {
-                        layer_fill_tile(map, layer)
-                    } else {
-                        graphic
-                    };
-                    if graphic >= 1 {
-                        push_preview_graphic(
-                            &mut scene,
-                            view,
-                            &mut sizes,
-                            layer,
-                            graphic,
-                            origin,
-                            alpha,
-                            options.animate,
-                            clock,
-                        );
-                    }
+                    push_preview_cell(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
                 }
             }
         }
@@ -1286,24 +1314,17 @@ pub fn map_scene_with_index(
                     }
                 }
                 if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
-                    let graphic = if graphic == 0 {
-                        layer_fill_tile(map, layer)
-                    } else {
-                        graphic
-                    };
-                    if graphic >= 1 {
-                        push_preview_graphic(
-                            &mut scene,
-                            view,
-                            &mut sizes,
-                            layer,
-                            graphic,
-                            origin,
-                            alpha,
-                            options.animate,
-                            clock,
-                        );
-                    }
+                    push_preview_cell(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
                 }
             }
             if n >= 0 && !entities_called && hooks_in_candidate {
@@ -1356,24 +1377,17 @@ pub fn map_scene_with_index(
                     }
                 }
                 if let (Some(alpha), Some(graphic)) = (preview_alpha, preview_cell) {
-                    let graphic = if graphic == 0 {
-                        layer_fill_tile(map, layer)
-                    } else {
-                        graphic
-                    };
-                    if graphic >= 1 {
-                        push_preview_graphic(
-                            &mut scene,
-                            view,
-                            &mut sizes,
-                            layer,
-                            graphic,
-                            origin,
-                            alpha,
-                            options.animate,
-                            clock,
-                        );
-                    }
+                    push_preview_cell(
+                        &mut scene,
+                        view,
+                        &mut sizes,
+                        layer,
+                        graphic,
+                        origin,
+                        alpha,
+                        options.animate,
+                        clock,
+                    );
                 }
             }
         }

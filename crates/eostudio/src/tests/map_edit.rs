@@ -3354,11 +3354,11 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let _ = h.render();
     assert_eq!(
         h.ui()[canvas].hint_text(),
-        "Blank (no tile)",
-        "the first palette cell hovers as Blank (no tile)"
+        "Blank — no ground; overrides the fill tile",
+        "the first palette cell hovers as Blank (no ground)"
     );
     // Paint an explicit tile, then pick Blank from the palette and paint over
-    // it: the explicit cell clears so the fill tile shows through.
+    // it: an explicit 0 overrides the fill tile (no ground drawn).
     send_edit(
         &mut h,
         &doc,
@@ -3374,7 +3374,7 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     );
     h.click(blank);
     let _ = h.render();
-    save_app_screenshot(&mut h, "fb4-maps-blank-palette.png");
+    save_app_screenshot(&mut h, "fb5-maps-ground-blank-palette.png");
     assert_eq!(
         map_doc_at(&h, &doc).edit.graphic_selected("ground"),
         0,
@@ -3384,31 +3384,244 @@ fn fb4_blank_palette_tile_is_first_hovers_and_paints_fill_behaviour() {
     let map = project_map(&h, &map_key);
     assert_eq!(
         map_model::graphic_cell(&map, "ground", 2, 2),
-        None,
-        "painting Blank clears the explicit tile (no stored zero)"
+        Some(0),
+        "painting Blank stores an explicit 0 that overrides the fill tile"
     );
     assert_eq!(
         map_model::layer_fill_tile(&map, &ground_def),
         fill,
-        "the cleared cell falls back to the map's fill tile"
+        "the map's fill tile stays configured"
     );
-    // Every graphic layer's palette has the same first blank cell.
+    // Only the Eraser removes the explicit 0 entry so the fill tile shows.
+    send_tool(&mut h, &doc, Tool::Eraser);
+    click_tile(&mut h, &doc, (2, 2));
+    assert_eq!(
+        map_model::graphic_cell(&project_map(&h, &map_key), "ground", 2, 2),
+        None,
+        "the Eraser removes the explicit entry"
+    );
+    // Only the Ground layer (the one with the map fill field) has the blank
+    // tile; other layers start directly at their first real graphic.
+    let objects_def = schema
+        .graphic_layer("objects")
+        .expect("objects layer")
+        .clone();
+    let objects_graphics = palette::graphic_palette_graphics(&project, &objects_def);
+    assert!(objects_def.fill_field.is_none());
     send_layer(&mut h, &doc, LayerId::Graphic("objects".to_owned()));
     let _ = h.render();
-    let canvas = h
-        .app()
-        .palette_dock
-        .as_ref()
-        .expect("palette")
-        .canvas
-        .expect("objects palette canvas");
+    let palette = h.app().palette_dock.as_ref().expect("palette");
+    assert_eq!(
+        palette.tile_count(),
+        objects_graphics.len(),
+        "no blank cell on the Objects palette"
+    );
+    let canvas = palette.canvas.expect("objects palette canvas");
     let rect = h.widget_rect(canvas).expect("objects palette visible");
     h.pointer_move(Point::new(rect.x + 18, rect.y + 18));
     let _ = h.render();
-    assert_eq!(h.ui()[canvas].hint_text(), "Blank (no tile)");
+    assert_ne!(
+        h.ui()[canvas].hint_text(),
+        "Blank — no ground; overrides the fill tile",
+        "the Objects palette has no Blank cell"
+    );
     h.click(Point::new(rect.x + 18, rect.y + 18));
     let _ = h.render();
-    assert_eq!(map_doc_at(&h, &doc).edit.graphic_selected("objects"), 0);
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("objects"),
+        objects_graphics[0],
+        "clicking the first Objects cell selects its first real graphic"
+    );
+    // Every non-Ground graphic layer omits the blank cell.
+    let graphic_layers: Vec<String> = schema
+        .map
+        .as_ref()
+        .expect("map schema")
+        .graphic_layers
+        .iter()
+        .filter(|layer| layer.key != "ground")
+        .map(|layer| layer.key.clone())
+        .collect();
+    for layer in graphic_layers {
+        send_layer(&mut h, &doc, LayerId::Graphic(layer.clone()));
+        let _ = h.render();
+        let def = schema.graphic_layer(&layer).expect("layer def");
+        let expected = palette::graphic_palette_graphics(&project, def).len();
+        assert_eq!(
+            h.app().palette_dock.as_ref().expect("palette").tile_count(),
+            expected,
+            "{layer} palette has no blank cell"
+        );
+    }
+}
+
+#[test]
+fn fb5_maps_shared_graphic_selection_and_ground_only_blank() {
+    let Some((_temp, _hooks, mut h, map_key)) = open_fixture("fb5-maps-shared-selection") else {
+        eprintln!("skipping map shared selection test: test data missing");
+        return;
+    };
+    let doc = DocKey::Map(map_key);
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    let map_schema = schema.map.as_ref().expect("map schema");
+    // Wall layers share gfx006: selecting on Down Wall carries to Right Wall.
+    let wall = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "down_wall")
+        .expect("down wall");
+    let wall_graphics = palette::graphic_palette_graphics(&project, wall);
+    let first = wall_graphics[0];
+    let second = *wall_graphics.get(1).unwrap_or(&first);
+    send_layer(&mut h, &doc, LayerId::Graphic("down_wall".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "down_wall".to_owned(),
+            graphic: first,
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("right_wall"),
+        first,
+        "Right Wall keeps the graphic selected on Down Wall"
+    );
+    send_layer(&mut h, &doc, LayerId::Graphic("right_wall".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "right_wall".to_owned(),
+            graphic: second,
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("down_wall"),
+        second,
+        "a choice on Right Wall carries back to Down Wall"
+    );
+    // A different graphics file keeps its own remembered selection.
+    let objects = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "objects")
+        .expect("objects layer");
+    let object_graphics = palette::graphic_palette_graphics(&project, objects);
+    let object_choice = *object_graphics.last().expect("object graphics");
+    send_layer(&mut h, &doc, LayerId::Graphic("objects".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "objects".to_owned(),
+            graphic: object_choice,
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("objects"),
+        object_choice
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("down_wall"),
+        second,
+        "switching to Objects keeps the wall layers' selection"
+    );
+    send_layer(&mut h, &doc, LayerId::Graphic("down_wall".to_owned()));
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("down_wall"),
+        second
+    );
+    // Overlay and Overlay 2 share gfx005 too.
+    let overlay = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "overlay")
+        .expect("overlay");
+    let overlay_graphics = palette::graphic_palette_graphics(&project, overlay);
+    let overlay_choice = overlay_graphics[0];
+    send_layer(&mut h, &doc, LayerId::Graphic("overlay".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "overlay".to_owned(),
+            graphic: overlay_choice,
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("overlay2"),
+        overlay_choice,
+        "layers sharing gfx005 share one palette selection"
+    );
+    // Ground and Top share gfx003, but picking Ground's blank cell only
+    // affects Ground and leaves Top's remembered real graphic intact.
+    let ground = map_schema
+        .graphic_layers
+        .iter()
+        .find(|layer| layer.key == "ground")
+        .expect("ground");
+    let ground_graphics = palette::graphic_palette_graphics(&project, ground);
+    let ground_choice = ground_graphics[0];
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: ground_choice,
+        },
+    );
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("top"),
+        ground_choice,
+        "Top shares the real tile selected on Ground"
+    );
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 0,
+        },
+    );
+    assert_eq!(map_doc_at(&h, &doc).edit.graphic_selected("ground"), 0);
+    assert_eq!(
+        map_doc_at(&h, &doc).edit.graphic_selected("top"),
+        ground_choice,
+        "Ground's blank cell does not leak to Top"
+    );
+}
+
+#[test]
+fn fb5_maps_blank_ground_fill_bucket_writes_explicit_zero() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("fb5-maps-blank-fill") else {
+        eprintln!("skipping blank fill bucket test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let map_key = create_small_map(&mut h, &base_doc, 4, 4);
+    let doc = DocKey::Map(map_key.clone());
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 0,
+        },
+    );
+    send_tool(&mut h, &doc, Tool::Fill);
+    click_tile(&mut h, &doc, (0, 0));
+    let map = project_map(&h, &map_key);
+    for tile in [(0, 0), (2, 2), (4, 4)] {
+        assert_eq!(
+            map_model::graphic_cell(&map, "ground", tile.0, tile.1),
+            Some(0),
+            "Fill Bucket with Blank stores explicit 0 at {tile:?}"
+        );
+    }
 }
 
 #[test]

@@ -288,13 +288,12 @@ fn build_cell_command(
     match &spec.target {
         PaintTarget::Graphic { layer, value } => {
             let old = graphic_cell(map, layer, x, y);
-            // Value 0 is the palette's Blank tile: it clears the explicit cell
-            // so the layer's fill tile shows through as the client renders it.
-            let new = if spec.erasing || *value == 0 {
-                None
-            } else {
-                Some(*value)
-            };
+            // The Ground layer's blank tile is an EXPLICIT 0: it overrides
+            // the map's fill tile and renders empty/background (eo-verity
+            // client/game-0.3.29k/Mapprotection.cpp:184-188,303-321;
+            // TMainForm.cpp:1566-1570). Only the Eraser removes the entry so
+            // the fill tile shows again.
+            let new = if spec.erasing { None } else { Some(*value) };
             (old != new).then(|| Command::SetMapGraphicTile {
                 key: map_key.clone(),
                 layer: layer.clone(),
@@ -440,11 +439,9 @@ fn fill_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
     cells.sort_by_key(|&(x, y)| (y, x));
     let command = match &spec.target {
         PaintTarget::Graphic { layer, value } => {
-            let new = if spec.erasing || *value == 0 {
-                None
-            } else {
-                Some(*value)
-            };
+            // Fill Bucket writes the same explicit 0 for Blank; only the
+            // Eraser removes explicit cells.
+            let new = if spec.erasing { None } else { Some(*value) };
             let changes: Vec<(i32, i32, Option<i32>, Option<i32>)> = cells
                 .iter()
                 .filter_map(|&(x, y)| {
@@ -642,10 +639,10 @@ fn pick_at(app: &mut App, ui: &mut Ui<Msg>, index: usize, tile: (i32, i32)) {
                         .map(|def| layer_fill_tile(map, def))
                         .filter(|value| *value >= 1)
                 });
-                if let Some(value) = value
-                    && value >= 1
-                {
-                    doc.edit.graphic_selection.insert(key.clone(), value);
+                if let Some(value) = value {
+                    // An explicit 0 on Ground is the Blank tile and stays
+                    // selectable; select_graphic ignores 0 on other layers.
+                    doc.edit.select_graphic(schema, key, value);
                 }
             }
             LayerId::Grid(key) => {

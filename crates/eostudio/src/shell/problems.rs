@@ -849,7 +849,7 @@ impl App {
                     _ => None,
                 };
                 let key = key.clone();
-                self.open_map_at(ui, &key, tile);
+                self.reveal_map_at(ui, &key, tile);
             }
             Location::File { path } => {
                 let (file_part, line) = match path.rsplit_once(':') {

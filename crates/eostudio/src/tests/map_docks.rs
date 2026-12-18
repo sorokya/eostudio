@@ -1216,3 +1216,204 @@ fn fb4_map_docks_keep_pin_order_size_and_active_tab_across_doc_switch_and_restar
     assert_eq!(h.ui()[host].layout().sizes.right, 330);
     assert_eq!(h.ui()[host].is_panel_active(entity_id), Some(true));
 }
+
+#[test]
+fn fb5_maps_entity_list_and_problem_rows_reveal_offscreen_tiles_without_zoom_change() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping fb5 map reveal test: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping fb5 map reveal test: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("fb5-map-reveal");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create test config directory");
+    let imported = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let map_key = find_town_map(&imported).expect("a town map");
+    let schema = imported.map_schema().expect("maps schema").clone();
+    let rows = entity_list::collect_entities(&imported, &imported.map_documents[&map_key], &schema);
+    let first_row = rows
+        .iter()
+        .find(|row| row.coord.is_some())
+        .cloned()
+        .expect("a positioned Entity List row");
+    let second_row = rows
+        .iter()
+        .find(|row| row.coord.is_some() && row.key != first_row.key)
+        .cloned()
+        .expect("a second positioned Entity List row");
+    let problem_row = validate::validate(&imported, &RefIndex::build(&imported))
+        .into_iter()
+        .find_map(|problem| match &problem.location {
+            Location::Map {
+                x: Some(x),
+                y: Some(y),
+                ..
+            } => Some((problem.clone(), (*x, *y))),
+            _ => None,
+        })
+        .expect("a map-located validation problem");
+    let problem_key = match &problem_row.0.location {
+        Location::Map { key, .. } => key.clone(),
+        _ => unreachable!(),
+    };
+    let problem_tile = problem_row.1;
+
+    let _hooks = TestHooks::set(Some(config), Some(project_dir));
+    let mut h = Harness::<App>::new(1100, 720).expect("a GPU adapter");
+    wait_project_open(&mut h);
+    let doc = m47_v1_open_map(&mut h, &map_key);
+    let _ = h.render();
+    let map_model = imported.map_documents.get(&map_key).expect("map");
+    let width = map_model::map_width(map_model, &schema);
+    let height = map_model::map_height(map_model, &schema);
+    let first_tile = first_row.coord.expect("row coordinate");
+    let far = if first_tile.0 <= width / 2 {
+        (width, height)
+    } else {
+        (0, 0)
+    };
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: doc.clone(),
+        zoom: 150,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(far),
+    }));
+    h.render();
+    assert!(
+        !map_doc::tile_in_view(m47_v1_map_doc(&h, &doc).expect("map open"), first_tile),
+        "the row target {first_tile:?} is off-screen at {far:?}"
+    );
+    let (entity_panel, entity_tree) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.panel, dock.tree)
+    };
+    h.ui().activate_panel(entity_panel);
+    let _ = h.render();
+    let node = h.ui()[entity_tree]
+        .find(&first_row.key)
+        .expect("first entity row node");
+    let point = tree_node_point(&mut h, entity_tree, node).expect("visible first row");
+    h.click(point);
+    let _ = h.render();
+    {
+        let state = m47_v1_map_doc(&h, &doc).expect("map open");
+        assert_eq!(state.center, first_tile, "clicking a row centres the map");
+        assert_eq!(state.zoom, 150, "centring keeps the current zoom");
+        assert_eq!(state.highlight, Some(first_tile));
+        assert_eq!(
+            h.app()
+                .entity_list_dock
+                .as_ref()
+                .and_then(|dock| dock.selected_key.as_deref()),
+            Some(first_row.key.as_str()),
+            "clicking a row keeps it selected in the Entity List"
+        );
+    }
+
+    // An on-screen entity row is selected and highlighted without moving the
+    // camera.
+    let second_tile = second_row.coord.expect("second row coordinate");
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: doc.clone(),
+        tile: Some(second_tile),
+    }));
+    h.render();
+    let camera_before = m47_v1_map_doc(&h, &doc).expect("map open").camera;
+    let second_node = h.ui()[entity_tree]
+        .find(&second_row.key)
+        .expect("second entity row node");
+    h.send(Msg::Map(MapMsg::EntityActivate {
+        doc: doc.clone(),
+        node: Some(second_node),
+    }));
+    h.render();
+    {
+        let state = m47_v1_map_doc(&h, &doc).expect("map open");
+        assert_eq!(state.camera, camera_before, "an on-screen row does not pan");
+        assert_eq!(state.highlight, Some(second_tile));
+        assert_eq!(state.zoom, 150);
+    }
+
+    // Problems rows that point to a map tile reveal it the same way.
+    let problem_doc = if problem_key == map_key {
+        doc.clone()
+    } else {
+        m47_v1_open_map(&mut h, &problem_key)
+    };
+    let _ = h.render();
+    let (problem_map_width, problem_map_height) = {
+        let map = imported
+            .map_documents
+            .get(&problem_key)
+            .expect("problem map");
+        (
+            map_model::map_width(map, &schema),
+            map_model::map_height(map, &schema),
+        )
+    };
+    let problem_far = if problem_tile.0 <= problem_map_width / 2 {
+        (problem_map_width, problem_map_height)
+    } else {
+        (0, 0)
+    };
+    h.send(Msg::Map(MapMsg::SetZoom {
+        doc: problem_doc.clone(),
+        zoom: 125,
+    }));
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: problem_doc.clone(),
+        tile: Some(problem_far),
+    }));
+    h.render();
+    assert!(
+        !map_doc::tile_in_view(
+            m47_v1_map_doc(&h, &problem_doc).expect("problem map open"),
+            problem_tile
+        ),
+        "the problem target {problem_tile:?} is off-screen at {problem_far:?}"
+    );
+    let row_index = h
+        .app()
+        .problem_state
+        .view
+        .iter()
+        .position(|entry| entry.problem == problem_row.0)
+        .expect("loaded problem row");
+    h.send(Msg::Problems(ProblemsMsg::Activate(row_index)));
+    h.render();
+    {
+        let state = m47_v1_map_doc(&h, &problem_doc).expect("problem map open");
+        assert_eq!(
+            state.center, problem_tile,
+            "activating a map problem centres its tile"
+        );
+        assert_eq!(state.zoom, 125, "problem navigation keeps the current zoom");
+        assert_eq!(state.highlight, Some(problem_tile));
+    }
+    // Already on-screen: selecting the problem again does not move the view.
+    h.send(Msg::Map(MapMsg::CenterOn {
+        doc: problem_doc.clone(),
+        tile: Some(problem_tile),
+    }));
+    h.render();
+    let problem_camera = m47_v1_map_doc(&h, &problem_doc)
+        .expect("problem map open")
+        .camera;
+    h.send(Msg::Problems(ProblemsMsg::Activate(row_index)));
+    h.render();
+    {
+        let state = m47_v1_map_doc(&h, &problem_doc).expect("problem map open");
+        assert_eq!(
+            state.camera, problem_camera,
+            "an already visible map problem keeps the camera"
+        );
+        assert_eq!(state.highlight, Some(problem_tile));
+        assert_eq!(state.zoom, 125);
+    }
+}

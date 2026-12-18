@@ -19,15 +19,16 @@ use crate::map_edit::tools::Tool;
 use crate::map_edit::{MapEditMsg, StampState};
 use crate::msg::{MapMsg, Msg};
 
-/// Stored graphic that renders at `tile` on a graphic layer (explicit tile or
-/// the layer's fill tile), if any.
+/// Stored graphic that renders at `tile` on a graphic layer (explicit tile,
+/// including Ground's explicit 0 blank override, or the layer's fill tile),
+/// if any.
 fn graphic_content_at(
     map: &CoreMapDocument,
     layer: &GraphicLayerDef,
     tile: (i32, i32),
 ) -> Option<i32> {
     if let Some(value) = graphic_cell(map, &layer.key, tile.0, tile.1) {
-        return (value >= 1).then_some(value);
+        return (value >= 0).then_some(value);
     }
     let fill = layer_fill_tile(map, layer);
     (fill >= 1).then_some(fill)
@@ -67,7 +68,7 @@ pub fn copy_layer(app: &mut App, doc_key: &DocKey, tile: (i32, i32), layer: &Lay
             let Some(value) = graphic_content_at(map, def, tile) else {
                 return false;
             };
-            doc.edit.graphic_selection.insert(key.clone(), value);
+            doc.edit.select_graphic(schema, key, value);
             doc.edit.active_layer = LayerId::Graphic(key.clone());
             true
         }

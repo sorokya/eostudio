@@ -66,6 +66,96 @@ impl Application for SheetApp {
     fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
 }
 
+const SPEC_COLS: usize = 5;
+const SPEC_CELL_W: i32 = 200;
+const SPEC_CELL_H: i32 = 92;
+
+struct SpecSheetApp {
+    #[allow(dead_code)]
+    form: FormId,
+}
+
+fn spec_bevel_image(mut image: eostudio_render::Rgba8, key_black: bool) -> bevel::Image {
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
+        if key_black && pixel[..3] == [0, 0, 0] {
+            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        }
+    }
+    bevel::Image::from_rgba(image.width, image.height, image.pixels).expect("spec icon RGBA image")
+}
+
+impl Application for SpecSheetApp {
+    type Message = ();
+
+    fn init(ui: &mut Ui<()>) -> Self {
+        ui.set_font(Font::from_bytes(FONT).expect("the bundled font is valid"));
+        ui.set_theme(bevel::Theme::classic());
+        let schema = eostudio_core::schema::presets::load_table(
+            eostudio_core::schema::presets::DEFAULT_PRESET,
+            "maps",
+        )
+        .expect("maps schema");
+        let specs: Vec<(i32, String, bevel::Image, bevel::Image)> = (0..=36)
+            .map(|value| {
+                let raw = eostudio_render::map::spec_bitmap(&schema, value);
+                let name = eostudio_render::map::spec_name(&schema, value);
+                let live = spec_bevel_image(raw.clone(), false);
+                let palette = spec_bevel_image(raw, true);
+                (value, name, live, palette)
+            })
+            .collect();
+        let rows = specs.len().div_ceil(SPEC_COLS);
+        let width = SPEC_COLS as i32 * SPEC_CELL_W;
+        let height = rows as i32 * SPEC_CELL_H;
+        let mut form = ui
+            .form()
+            .caption("EO Studio spec icons")
+            .size(width, height + 28);
+        let canvas = form.add(
+            Canvas::new()
+                .color(Color::rgb(0xd4d0c8))
+                .bounds(0, 0, width, height),
+        );
+        let form = form.id();
+        ui[canvas].draw(move |drawing| {
+            for (index, (value, name, live, palette)) in specs.iter().enumerate() {
+                let x = (index % SPEC_COLS) as i32 * SPEC_CELL_W + 6;
+                let y = (index / SPEC_COLS) as i32 * SPEC_CELL_H + 4;
+                drawing.text(
+                    Point::new(x, y),
+                    format!("{value} {name}"),
+                    Color::rgb(0x202020),
+                );
+                // Live spec marker at 2x on the classic grey panel: the
+                // semi-opaque tile backing stays visible around the icon.
+                drawing.image_stretched(Rect::new(x, y + 18, 128, 64), live);
+                // Palette-grid thumbnail size (32x16) with the keyed black
+                // corners turned transparent, as the palette draws it.
+                drawing.image_stretched(Rect::new(x + 136, y + 34, 32, 16), palette);
+            }
+        });
+        Self { form }
+    }
+
+    fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
+}
+
+#[test]
+fn fb5_maps_spec_icons_contact_sheet() {
+    let rows = 37usize.div_ceil(SPEC_COLS) as u32;
+    let mut h = Harness::<SpecSheetApp>::new(
+        SPEC_COLS as u32 * SPEC_CELL_W as u32,
+        rows * SPEC_CELL_H as u32 + 28,
+    )
+    .expect("a GPU adapter");
+    let image = h.render();
+    let dir = Path::new("/tmp/claude-1000/s/063824200243/scratchpad");
+    fs::create_dir_all(dir).expect("create scratchpad directory");
+    image
+        .save_png(&dir.join("fb5-maps-spec-icons.png"))
+        .expect("write the spec icon contact sheet");
+}
+
 #[test]
 fn fb2_icons_contact_sheet() {
     let rows = eostudio::icons::Icon::ALL.len().div_ceil(SHEET_COLS) as u32;

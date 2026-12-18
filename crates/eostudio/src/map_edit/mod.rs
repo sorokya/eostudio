@@ -114,6 +114,13 @@ pub struct EditState {
     pub paste_clipboard: Option<clipboard::MapClipboard>,
 }
 
+/// Whether a graphic layer's palette carries the blank (graphic 0) cell.
+/// Only a layer with a map fill field (`Ground`) gets the blank tile that
+/// overrides the fill with an explicit 0 (no ground drawn).
+pub fn layer_accepts_blank(layer: &eostudio_core::schema::GraphicLayerDef) -> bool {
+    layer.fill_field.is_some()
+}
+
 impl EditState {
     pub fn new(schema: Option<&Schema>) -> Self {
         let mut state = Self {
@@ -185,10 +192,38 @@ impl EditState {
         for layer in &map.graphic_layers {
             let entries = palette::graphic_palette_graphics(project, layer);
             let current = self.graphic_selection.get(&layer.key).copied();
-            // 0 is the palette's Blank (no tile) selection and stays valid.
-            if !current.is_some_and(|value| value == 0 || entries.contains(&value)) {
-                let fallback = entries.first().copied().unwrap_or(0);
+            let accepts_blank = layer_accepts_blank(layer);
+            // Graphic 0 is only a valid palette entry on the fill-tile layer.
+            if !current
+                .is_some_and(|value| (value == 0 && accepts_blank) || entries.contains(&value))
+            {
+                let shared = map
+                    .graphic_layers
+                    .iter()
+                    .filter(|other| other.gfx == layer.gfx)
+                    .filter_map(|other| self.graphic_selection.get(&other.key).copied())
+                    .find(|value| *value > 0 && entries.contains(value));
+                let fallback = shared.or_else(|| entries.first().copied()).unwrap_or(0);
                 self.graphic_selection.insert(layer.key.clone(), fallback);
+            }
+        }
+        // Layers that share one graphics file keep the same real graphic
+        // selected; the Ground layer's blank (0) only lives in its own slot.
+        let mut shared_values: HashMap<String, i32> = HashMap::new();
+        for layer in &map.graphic_layers {
+            if let Some(value) = self.graphic_selection.get(&layer.key).copied()
+                && value > 0
+            {
+                shared_values.entry(layer.gfx.clone()).or_insert(value);
+            }
+        }
+        for layer in &map.graphic_layers {
+            let Some(shared) = shared_values.get(&layer.gfx).copied() else {
+                continue;
+            };
+            let current = self.graphic_selection.get(&layer.key).copied().unwrap_or(0);
+            if current > 0 && current != shared {
+                self.graphic_selection.insert(layer.key.clone(), shared);
             }
         }
         for layer in &map.grid_layers {
@@ -240,6 +275,31 @@ impl EditState {
 
     pub fn graphic_selected(&self, layer: &str) -> i32 {
         self.graphic_selection.get(layer).copied().unwrap_or(0)
+    }
+
+    /// Selects a palette graphic for `layer`. Layers sharing the same graphics
+    /// file remember one shared selection; the blank cell (0) belongs only to
+    /// the fill-tile layer and is never propagated to its siblings.
+    pub fn select_graphic(&mut self, schema: &Schema, layer: &str, graphic: i32) {
+        let Some(map) = schema.map.as_ref() else {
+            self.graphic_selection.insert(layer.to_owned(), graphic);
+            return;
+        };
+        let Some(def) = map.graphic_layers.iter().find(|def| def.key == layer) else {
+            self.graphic_selection.insert(layer.to_owned(), graphic);
+            return;
+        };
+        if graphic <= 0 {
+            if layer_accepts_blank(def) {
+                self.graphic_selection.insert(layer.to_owned(), 0);
+            }
+            return;
+        }
+        for sibling in &map.graphic_layers {
+            if sibling.gfx == def.gfx {
+                self.graphic_selection.insert(sibling.key.clone(), graphic);
+            }
+        }
     }
 
     pub fn grid_selected(&self, layer: &str) -> i32 {
@@ -627,8 +687,17 @@ pub fn handle_edit(
             }
         }
         MapEditMsg::SelectGraphicTile { layer, graphic } => {
+            let schema = app
+                .open
+                .as_ref()
+                .and_then(|open| open.project.map_schema().cloned());
             if let Some(doc) = app.documents[index].map.as_mut() {
-                doc.edit.graphic_selection.insert(layer, graphic);
+                match schema.as_ref() {
+                    Some(schema) => doc.edit.select_graphic(schema, &layer, graphic),
+                    None => {
+                        doc.edit.graphic_selection.insert(layer, graphic);
+                    }
+                }
             }
         }
         MapEditMsg::SelectGridValue { layer, value } => {

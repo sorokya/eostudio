@@ -1013,3 +1013,126 @@ fn m7_b2_preview_and_context_menu_screenshots() {
     h.render();
     save_app_screenshot(&mut h, "m7-b2-eraser-preview.png");
 }
+
+#[test]
+fn fb5_maps_blank_ground_hover_preview_draws_background_tile_and_cursor() {
+    let Some((_temp, _hooks, mut h, base_map)) = open_fixture("fb5-maps-blank-preview") else {
+        eprintln!("skipping blank ground preview test: test data missing");
+        return;
+    };
+    let base_doc = DocKey::Map(base_map);
+    let small_key = create_small_map(&mut h, &base_doc, 6, 6);
+    let doc = DocKey::Map(small_key.clone());
+    let project = h.app().open.as_ref().expect("open").project.clone();
+    let schema = project.map_schema().expect("maps schema").clone();
+    // Set a distinctive fill tile so an accidental fill-tile preview would show.
+    let fill = 11i32;
+    let old_fill = project_map(&h, &small_key)
+        .header
+        .get("fill_tile")
+        .cloned()
+        .unwrap_or(Value::Int(0));
+    h.send(Msg::Command(CommandMsg::Apply {
+        doc: base_doc.clone(),
+        command: Command::SetMapHeader {
+            map: small_key.clone(),
+            path: FieldPath::new("fill_tile"),
+            old: old_fill,
+            new: Value::Int(i64::from(fill)),
+        },
+        coalesce: false,
+    }));
+    h.render();
+    send_layer(&mut h, &doc, LayerId::Graphic("ground".to_owned()));
+    send_edit(
+        &mut h,
+        &doc,
+        MapEditMsg::SelectGraphicTile {
+            layer: "ground".to_owned(),
+            graphic: 0,
+        },
+    );
+    // 3x3 brush shape: every brush cell gets a background-coloured tile.
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            if (dx, dy) != (0, 0) {
+                send_edit(&mut h, &doc, MapEditMsg::ToggleShapeCell { dx, dy });
+            }
+        }
+    }
+    let tile = (3, 3);
+    let (point, _) = center_tile(&mut h, &doc, tile);
+    h.pointer_move(point);
+    let _ = h.render();
+    save_app_screenshot(&mut h, "fb5-maps-blank-ground-hover.png");
+    let map = project_map(&h, &small_key);
+    let state = map_doc_at(&h, &doc);
+    let preview = preview::build_preview_with_alpha(
+        &project,
+        &map,
+        &schema,
+        &state.edit,
+        Some(tile),
+        state.show_npcs,
+        state.show_items,
+        160,
+    )
+    .expect("blank ground preview");
+    assert_eq!(
+        preview.graphics.len(),
+        9,
+        "one preview graphic per brush cell"
+    );
+    assert!(
+        preview
+            .graphics
+            .iter()
+            .all(|cell| cell.graphic == 0 && cell.layer == 0),
+        "blank ground previews graphic 0 on every brush cell"
+    );
+    let source = h.app().bitmaps.as_ref().expect("source").clone();
+    let options = eostudio_render::MapRenderOptions::default()
+        .with_center(tile.0, tile.1)
+        .with_animation(false)
+        .with_cursor(Some(tile))
+        .with_preview(Some(preview));
+    let clock = Clock::from_ticks(0);
+    let (scene, camera) = map_doc::build_scene_for_map(
+        &map,
+        &project,
+        &source,
+        &options,
+        &clock,
+        false,
+        true,
+        true,
+        None,
+        (420, 320),
+        100,
+    );
+    let blank_tiles = scene
+        .sprites
+        .iter()
+        .filter(|sprite| sprite.src == eostudio_render::map::blank_preview_ref())
+        .count();
+    assert_eq!(
+        blank_tiles, 9,
+        "a background-coloured tile is drawn over every brush cell"
+    );
+    let cursors = scene
+        .sprites
+        .iter()
+        .filter(|sprite| {
+            sprite.src == BitmapRef::new(2, 124)
+                && sprite.src_rect == Some(eostudio_render::IRect::new(0, 0, 64, 32))
+        })
+        .count();
+    assert_eq!(cursors, 1, "the usual EO tile cursor is still drawn");
+    let image = eostudio_render::rasterise(&scene, &source, 420, 320, camera);
+    let pixel = image.pixel(210, 160).expect("centre pixel");
+    assert_eq!(
+        pixel[..3],
+        eostudio_render::CLIENT_CLEAR,
+        "the hovered blank ground cell shows the background colour"
+    );
+}

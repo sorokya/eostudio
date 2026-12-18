@@ -363,7 +363,6 @@ pub fn zoom_camera_around(
 
 impl MapDocument {
     /// Screen-logical point of the centre of `tile`'s footprint.
-    #[cfg(test)]
     pub fn tile_screen_point(&self, tile: (i32, i32)) -> (i32, i32) {
         let (origin_x, origin_y) = tile_to_view((0, 0), tile);
         let zoom = f64::from(self.zoom.max(1)) / 100.0;
@@ -3048,6 +3047,39 @@ pub fn handle_key(
         _ => {}
     }
     None
+}
+
+/// Whether `tile`'s isometric diamond intersects the visible viewport at the
+/// document's current pan and zoom.
+pub fn tile_in_view(doc: &MapDocument, tile: (i32, i32)) -> bool {
+    let (sx, sy) = doc.tile_screen_point(tile);
+    let zoom = f64::from(doc.zoom.max(1)) / 100.0;
+    let half_w = (32.0 * zoom).ceil().max(1.0) as i32;
+    let half_h = (16.0 * zoom).ceil().max(1.0) as i32;
+    let width = doc.viewport_size.0.max(1);
+    let height = doc.viewport_size.1.max(1);
+    sx + half_w > 0 && sx - half_w < width && sy + half_h > 0 && sy - half_h < height
+}
+
+/// Selects `tile` and pans the view to centre it only when it is off-screen,
+/// keeping the current zoom. Selecting an already-visible tile leaves the
+/// camera untouched and highlights the tile in place.
+pub fn reveal_tile(
+    ui: &mut Ui<Msg>,
+    doc: &mut MapDocument,
+    map: &CoreMapDocument,
+    project: &Project,
+    source: &AppBitmapSource,
+    tile: (i32, i32),
+) {
+    if tile_in_view(doc, tile) {
+        doc.selected_tile = Some(tile);
+        set_highlight(ui, doc, Some(tile));
+        rebuild_scene(ui, doc, map, project, source);
+        update_hover(ui, doc, map, project, source);
+    } else {
+        center_on(ui, doc, map, project, source, Some(tile));
+    }
 }
 
 /// Centers the view on `tile` and optionally highlights it briefly.
