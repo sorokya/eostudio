@@ -11,7 +11,7 @@ help = "Requirements stored on the trainer itself. The standard game stores them
 
 [groups.Skills]
 help = "Spells this trainer teaches; each row sets its own price and requirements."
-detail_label = "Skill requirements"
+detail_label = "Skill Requirements"
 detail_help = "What a character needs before this master will teach the selected skill."
 
 [[fields]]
@@ -45,7 +45,7 @@ type = "int"
 min = 0
 max = 252
 default = 0
-label = "Min level"
+label = "Minimum level"
 group = "Requirements"
 tab = "Header"
 help = "Minimum character level the trainer is meant for. The standard game stores it but does not enforce it; leave 0 unless a custom ruleset enforces it."
@@ -59,7 +59,7 @@ type = "int"
 min = 0
 max = 252
 default = 252
-label = "Max level"
+label = "Maximum level"
 group = "Requirements"
 tab = "Header"
 help = "Maximum character level the trainer is meant for. The standard game stores it but does not enforce it; leave 252 unless a custom ruleset enforces it."
@@ -100,7 +100,7 @@ group = "Skills"
 tab = "General"
 of = { type = "struct", fields = [
   { name = "skill_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "spells", label = "Spell", help = "Spell taught by this row; it must be an existing spell.", order = 1 },
-  { name = "level_requirement", roles = ["level_requirement"], type = "int", min = 0, max = 252, default = 0, label = "Level requirement", short_label = "Lvl", unit = "level", help = "Minimum character level needed to learn this spell; 0 means no requirement. Typical 1-100.", order = 2 },
+  { name = "level_requirement", roles = ["level_requirement"], type = "int", min = 0, max = 252, default = 0, label = "Level requirement", short_label = "Level", unit = "level", help = "Minimum character level needed to learn this spell; 0 means no requirement. Typical 1-100.", order = 2 },
   { name = "class_requirement", type = "int", min = 0, max = 252, default = 0, roles = ["ref"], ref = "classes", label = "Class requirement", short_label = "Class", help = "Class needed to learn this spell; 0 means any class, and descendant classes also qualify.", order = 3 },
   { name = "price", roles = ["price"], type = "int", min = 0, max = 16194276, default = 0, label = "Price", unit = "gold", help = "Gold paid to the trainer to learn the spell; 0 is free. Typical 100-10000.", order = 4 },
   { name = "skill_requirements", roles = ["skill_requirements"], type = "list", min_items = 4, max_items = 4, default = [0, 0, 0, 0], label = "Required spells", help = "Four spell numbers that must already be known before learning this spell; each 0 slot is ignored. List prerequisite spells or all 0.", order = 5, of = { type = "int", min = 0, max = 64008, ref = "spells" } },

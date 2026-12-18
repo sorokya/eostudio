@@ -107,7 +107,7 @@ of = { type = "struct", fields = [
   { name = "item_id", type = "int", min = 0, max = 64008, default = 0, roles = ["ref"], ref = "items", label = "Item", help = "Item sold or bought by this trade row.", order = 1 },
   { name = "buy_price", roles = ["buy_price"], type = "int", min = 0, max = 16194276, default = 0, label = "Buy price", unit = "gold", help = "Gold the player pays for one item when buying; 0 hides the item from the buy list. The player pays this times the amount bought; typical 1-100000.", order = 2 },
   { name = "sell_price", roles = ["sell_price"], type = "int", min = 0, max = 16194276, default = 0, label = "Sell price", unit = "gold", help = "Gold the player receives for one item when selling; 0 hides the item from the sell list. Paid times the amount sold; usually lower than the buy price.", order = 3 },
-  { name = "max_amount", roles = ["max_amount"], type = "int", min = 0, max = 100, default = 0, label = "Max amount", help = "Maximum quantity the shop window offers in the buy amount box; 0 blocks buying through the window. The standard game does not enforce it and rejects requests over 100, so keep 100 or less.", order = 4 },
+  { name = "max_amount", roles = ["max_amount"], type = "int", min = 0, max = 100, default = 0, label = "Maximum amount", help = "Maximum quantity the shop window offers in the buy amount box; 0 blocks buying through the window. The standard game does not enforce it and rejects requests over 100, so keep 100 or less.", order = 4 },
 ] }
 
 # eo-verity server/src/game/Shopvalues.cpp:291-306; Packets.cpp:3408-3478;

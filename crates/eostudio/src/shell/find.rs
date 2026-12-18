@@ -412,7 +412,7 @@ impl FindState {
     fn update_status(&self, ui: &mut Ui<Msg>) {
         let label = self.widgets.status;
         let text = if self.query.is_empty() {
-            "Type to search records, maps, client text and help".to_owned()
+            "Type to search records, maps, text and help".to_owned()
         } else if !self.finished {
             let total = self.results.len();
             format!(
@@ -445,66 +445,60 @@ pub fn build_panel(ui: &mut Ui<Msg>, body: Handle<Panel>) -> FindWidgets {
             .align(Align::Top)
             .bounds(0, 0, 0, 54),
     );
-    ui.add(
-        row,
-        Label::new("Find:")
-            .bounds(6, 8, 30, 16)
-            .show_accel_char(false),
-    );
     let query = ui.add(
         row,
         Edit::new("")
             .placeholder("Search the project")
             .accessible_name("Find")
-            .bounds(36, 4, 180, 22)
+            .bounds(6, 4, 190, 22)
             .on_change(|text| Msg::Find(FindMsg::QueryChanged(text))),
     );
     let match_case = ui.add(
         row,
         CheckBox::new("Match &case")
-            .bounds(222, 8, 86, 17)
+            .bounds(204, 8, 86, 17)
             .on_change(|on| Msg::Find(FindMsg::SetMatchCase(on))),
     );
     let whole_word = ui.add(
         row,
         CheckBox::new("&Whole word")
-            .bounds(310, 8, 92, 17)
+            .bounds(296, 8, 92, 17)
             .on_change(|on| Msg::Find(FindMsg::SetWholeWord(on))),
     );
     let tables = ui.add(
         row,
         CheckBox::new("&Tables")
-            .bounds(36, 34, 62, 17)
+            .bounds(6, 34, 62, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetTables(on))),
     );
     let maps = ui.add(
         row,
         CheckBox::new("&Maps")
-            .bounds(100, 34, 54, 17)
+            .bounds(70, 34, 54, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetMaps(on))),
     );
     let client_text = ui.add(
         row,
         CheckBox::new("&Strings")
-            .bounds(156, 34, 64, 17)
+            .bounds(126, 34, 64, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetClientText(on))),
     );
     let help = ui.add(
         row,
         CheckBox::new("&Help")
-            .bounds(222, 34, 48, 17)
+            .bounds(192, 34, 48, 17)
             .checked(true)
             .on_change(|on| Msg::Find(FindMsg::SetHelp(on))),
     );
     let status = ui.add(
         row,
-        Label::new("Type to search records, maps, text")
+        Label::new("Type to search records, maps, text and help")
             .auto_size(false)
             .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
-            .bounds(410, 8, 300, 16)
+            .bounds(396, 8, 300, 16)
             .show_accel_char(false),
     );
     ui.add(

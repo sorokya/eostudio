@@ -680,12 +680,22 @@ fn m5_c2_tree_schemas_node_opens_schema_document() {
     let _ = h.render();
     let _ = h.render();
     let schema_doc = DocKey::Schema("items".to_owned());
-    assert!(
-        h.app()
-            .documents
-            .iter()
-            .any(|document| document.key == schema_doc && document.schema_doc.is_some()),
-        "tree node opens the schema document"
+    let document = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == schema_doc && document.schema_doc.is_some())
+        .expect("tree node opens the schema document");
+    let panel = document.panel;
+    assert_eq!(
+        h.ui()[panel].title(),
+        "Schema: Items",
+        "the schema tab uses the display table name"
+    );
+    assert_eq!(
+        h.ui()[panel].hint_text(),
+        "schema/items.toml",
+        "the raw schema file stays in the tab tooltip"
     );
 }
 

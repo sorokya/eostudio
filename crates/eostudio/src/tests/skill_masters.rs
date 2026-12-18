@@ -60,7 +60,14 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
             .collect();
         assert_eq!(
             captions,
-            vec!["Spell", "Lvl", "Class", "Price", "Requires", "Req."],
+            vec![
+                "Spell",
+                "Level",
+                "Class",
+                "Price",
+                "Stat requirements",
+                "Required spells"
+            ],
             "{width}px: shortened skill grid headers"
         );
         let widths: Vec<i32> = sh.ui()[grid]
@@ -93,20 +100,24 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
         let border = sh.ui().theme_metrics().field_border.max(0) * 2;
         let usable = (grid_rect.width - border).max(160);
         if width >= 1600 {
-            let fixed: i32 = widths[1..].iter().sum();
             assert_eq!(
-                widths[0] + fixed,
+                widths.iter().sum::<i32>(),
                 usable,
-                "1600px: Spell column takes all spare width"
+                "1600px: all spare width is distributed across the columns"
             );
-            assert!(widths[0] > fixed / 2);
-        } else {
-            let through_requires: i32 = widths[..5].iter().sum();
-            // The raised dock frame takes 2 px on each side of the document client area.
             assert!(
-                through_requires <= usable + 5,
-                "900px: Spell through Requires stay visible without scrolling: {widths:?} in {usable}"
+                widths[0] < widths[1..].iter().sum::<i32>(),
+                "1600px: the Spell column does not take all spare width: {widths:?}"
             );
+            assert!(
+                widths[4] > sh.ui().text_size("Stat requirements", false).width + 14,
+                "1600px: Stat requirements column is wider than its header: {widths:?}"
+            );
+            assert!(
+                widths[5] > sh.ui().text_size("Required spells", false).width + 14,
+                "1600px: Required spells column is wider than its header: {widths:?}"
+            );
+        } else {
             let spell_needed = sh.ui().text_size("Medium Heal", false).width + 8 + 20 + 17;
             assert!(
                 widths[0] >= spell_needed,
@@ -116,8 +127,14 @@ fn m47_w3_skill_master_modal_formulas_sim_heal_and_gfx_previews() {
             let requires_needed = sh.ui().text_size("INT 8, WIS 10", false).width + 8;
             assert!(
                 widths[4] >= requires_needed,
-                "900px: Requires column shows its longest summary: {} < {requires_needed}",
+                "900px: Stat requirements column shows its longest summary: {} < {requires_needed}",
                 widths[4]
+            );
+            let required_spells_needed = sh.ui().text_size("Required spells", false).width + 14;
+            assert!(
+                widths[5] >= required_spells_needed,
+                "900px: Required spells header fits: {} < {required_spells_needed}",
+                widths[5]
             );
         }
         let _ = sh.render();
@@ -528,12 +545,12 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
     };
     assert_eq!(
         h.ui()[detail_group].caption(),
-        "Skill requirements",
+        "Skill Requirements",
         "detail panel is renamed"
     );
     assert!(
         !detail_has_spell,
-        "Skill requirements panel has no Spell row"
+        "Skill Requirements panel has no Spell row"
     );
     assert!(h.ui()[detail_help].is_visible());
     assert_eq!(
@@ -828,11 +845,11 @@ fn m48_c_skill_master_and_map_spawn_stacks() {
         let requires_needed = small.ui().text_size("INT 8, WIS 10", false).width + 8;
         assert!(
             widths[4] >= requires_needed,
-            "900px Requires column shows INT 8, WIS 10: {widths:?}"
+            "900px Stat requirements column shows INT 8, WIS 10: {widths:?}"
         );
         assert!(
-            widths[..5].iter().sum::<i32>() <= 331,
-            "900px Spell..Requires visible without scrolling: {widths:?}"
+            widths[5] >= small.ui().text_size("Required spells", false).width + 14,
+            "900px Required spells header fits: {widths:?}"
         );
     }
     save_app_screenshot(&mut small, "m48-c-skill-master-900.png");
@@ -1391,4 +1408,213 @@ fn fb4_required_spells_modal_shows_existing_slots_with_names_and_icons() {
         "existing required spell shows its name at 1920x1080"
     );
     save_app_screenshot(&mut wide, "fb4-shell-required-spells-1920.png");
+}
+
+// ---------------------------------------------------------------------------
+// UX polish: clear skill-master grid headers, distributed widths and dashes
+// for empty computed cells (U35).
+// ---------------------------------------------------------------------------
+
+fn ux_polish_grid_usable(
+    ui: &bevel::Ui<Msg>,
+    grid: bevel::Handle<bevel::Grid<Msg>>,
+    grid_width: i32,
+    grid_height: i32,
+) -> i32 {
+    let metrics = ui.theme_metrics();
+    let border = metrics.field_border.max(0) * 2;
+    let inner_h = (grid_height - border).max(0);
+    let rows = ui[grid].rows() as i32;
+    let vbar = rows * 24 > (inner_h - 24).max(0);
+    grid_width
+        - border
+        - if vbar {
+            metrics.scrollbar_size.max(0)
+        } else {
+            0
+        }
+}
+
+#[test]
+fn ux_polish_skill_master_grid_labels_distribution_and_dashes() {
+    let Some(server) = eostudio_testdata::server() else {
+        eprintln!("skipping ux_polish_skill_master_grid: server test data is missing");
+        return;
+    };
+    let Some(client_dir) = eostudio_testdata::client() else {
+        eprintln!("skipping ux_polish_skill_master_grid: client test data is missing");
+        return;
+    };
+    let temp = TempDir::new("ux-polish-skill-grid");
+    let config = temp.path.join("config");
+    let project_dir = temp.path.join("project");
+    fs::create_dir_all(&config).expect("create config dir");
+    let mut project = import_test_project_with_client(&server, &client_dir, &project_dir);
+    let template = u1_find_skill_master(&project)
+        .and_then(|(key, _)| project.tables.get("skill_masters")?.get(&key).cloned())
+        .or_else(|| project.tables["skill_masters"].values().next().cloned())
+        .expect("a skill master record");
+    let mut empty = template;
+    empty.insert("name".into(), Value::Str("Empty Trainer".into()));
+    let mut rows: Vec<Value> = match empty.get("skills") {
+        Some(Value::List(rows)) => rows.clone(),
+        _ => Vec::new(),
+    };
+    rows.truncate(1);
+    if let Some(Value::Struct(fields)) = rows.first_mut() {
+        let keys: Vec<String> = fields.keys().cloned().collect();
+        for key in keys {
+            if key == "skill_requirements" {
+                fields.insert(key, Value::List(vec![Value::Int(0); 4]));
+            } else if key.ends_with("_requirement")
+                || matches!(key.as_str(), "str" | "int" | "wis" | "agi" | "con" | "cha")
+            {
+                fields.insert(key, Value::Int(0));
+            }
+        }
+    }
+    empty.insert("skills".into(), Value::List(rows));
+    let empty_key = Key::new("empty_trainer").expect("valid key");
+    project.insert_record("skill_masters", empty_key.clone(), empty);
+    project
+        .save(&NativeFs, &project_dir.to_string_lossy())
+        .expect("save test project");
+    let _hooks = TestHooks::set(Some(config), Some(project_dir.clone()));
+
+    for (width, height) in [(1024i32, 768i32), (1920, 1080)] {
+        set_startup_path_for_test(Some(project_dir.clone()));
+        let mut h = Harness::<App>::new(width as u32, height as u32).expect("a GPU adapter");
+        while h.app().open.is_none() {
+            assert!(
+                h.wait_for_message(Duration::from_secs(30)),
+                "{width}x{height}: project load did not deliver a message"
+            );
+        }
+        let form = h.app().form;
+        h.ui().set_form_size(form, width, height);
+        let _ = h.render();
+        let doc = m47_v1_open_record(&mut h, "skill_masters", &empty_key);
+        if let Some(grid) = h
+            .app()
+            .documents
+            .iter()
+            .find(|document| document.key == doc)
+            .and_then(|document| document.editor.as_ref())
+            .and_then(|editor| editor.grids.get(&FieldPath::new("skills")))
+            .map(|grid| grid.grid)
+        {
+            h.ui()[grid].select(Some((0, 0)));
+        }
+        h.send(Msg::Editor(EditorMsg::GridSelected {
+            doc: doc.clone(),
+            path: FieldPath::new("skills"),
+            row: 0,
+        }));
+        w2_settle_thumbs(&mut h);
+        let _ = h.render();
+        let _ = h.render();
+        let editor = w2_editor(&h, &doc);
+        let grid = editor
+            .grids
+            .get(&FieldPath::new("skills"))
+            .map(|grid| grid.grid)
+            .expect("skills grid");
+        let captions: Vec<String> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.caption().to_owned())
+            .collect();
+        assert_eq!(
+            captions,
+            vec![
+                "Spell",
+                "Level",
+                "Class",
+                "Price",
+                "Stat requirements",
+                "Required spells"
+            ],
+            "{width}x{height}: clear skill grid column titles"
+        );
+        let widths: Vec<i32> = h.ui()[grid]
+            .columns()
+            .iter()
+            .map(|column| column.get_width())
+            .collect();
+        for (index, caption) in captions.iter().enumerate() {
+            let needed = h.ui().text_size(caption, false).width + 14;
+            assert!(
+                widths[index] >= needed,
+                "{width}x{height}: header {caption:?} needs {needed}, has {}",
+                widths[index]
+            );
+        }
+        let rect = h.widget_rect(grid).expect("skills grid visible");
+        let usable = ux_polish_grid_usable(h.ui(), grid, rect.width, rect.height);
+        if width >= 1920 {
+            assert_eq!(
+                widths.iter().sum::<i32>(),
+                usable,
+                "1920: spare width is distributed across the grid: {widths:?} in {usable}"
+            );
+            assert!(
+                widths[0] < widths[1..].iter().sum::<i32>(),
+                "1920: Spell column does not take all spare width: {widths:?}"
+            );
+            for col in [4usize, 5] {
+                let header = h.ui().text_size(&captions[col], false).width + 14;
+                assert!(
+                    widths[col] > header + 8,
+                    "1920: {col} column shares the spare width: {} <= {header}",
+                    widths[col]
+                );
+            }
+        }
+        let rows = h.ui()[grid].rows();
+        assert!(rows >= 1, "the constructed skill master has a row");
+        assert_eq!(
+            h.ui()[grid].cell(0, 4),
+            "\u{2014}",
+            "{width}x{height}: empty stat requirements show a dash"
+        );
+        assert_eq!(
+            h.ui()[grid].cell(0, 5),
+            "\u{2014}",
+            "{width}x{height}: empty required spells show a dash"
+        );
+        for row in 0..rows {
+            assert!(
+                !h.ui()[grid].cell(row, 4).is_empty() && h.ui()[grid].cell(row, 4) != "(none)",
+                "{width}x{height}: stat requirements cell is never blank"
+            );
+            assert!(
+                !h.ui()[grid].cell(row, 5).is_empty() && h.ui()[grid].cell(row, 5) != "0",
+                "{width}x{height}: required spells cell uses a dash for none"
+            );
+        }
+        let mut visible_labels: Vec<String> = Vec::new();
+        for label in h.widgets::<Label>() {
+            if h.ui()[label].is_visible() {
+                visible_labels.push(h.ui()[label].caption().to_owned());
+            }
+        }
+        assert!(
+            visible_labels
+                .iter()
+                .any(|caption| caption.starts_with("Minimum level")),
+            "{width}x{height}: full field label Minimum level is used"
+        );
+        assert!(
+            visible_labels
+                .iter()
+                .any(|caption| caption.starts_with("Maximum level")),
+            "{width}x{height}: full field label Maximum level is used"
+        );
+        assert!(
+            !visible_labels
+                .iter()
+                .any(|caption| caption.starts_with("Min level") || caption.starts_with("Max level")),
+            "{width}x{height}: abbreviated Min/Max level labels are gone"
+        );
+    }
 }

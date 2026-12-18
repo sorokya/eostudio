@@ -611,18 +611,12 @@ fn build_picker_dialog(
     };
     let mut form = form.on_result(|result| Msg::Gfx(GfxMsg::PickerResult(result)));
     let form_id = form.id();
-    form.add(
-        Label::new("Filter:")
-            .show_accel_char(false)
-            .bounds(12, 12, 54, 14)
-            .anchors(Anchors::LEFT | Anchors::TOP),
-    );
-    let filter_width = (client_width - 68 - PICKER_MARGIN).clamp(120, 360);
+    let filter_width = (client_width - 12 - PICKER_MARGIN).clamp(120, 360);
     let filter_edit = form.add(
         Edit::new("")
             .placeholder("Filter\u{2026}")
             .hint("Filter by id or by a record using it")
-            .bounds(68, 8, filter_width, 21)
+            .bounds(12, 8, filter_width, 21)
             .anchors(Anchors::LEFT | Anchors::TOP | Anchors::RIGHT)
             .on_change(|text| Msg::Gfx(GfxMsg::PickerFilter(text))),
     );

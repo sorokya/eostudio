@@ -573,12 +573,12 @@ fn m5_d_class_curve_values_and_recompute() {
         let editor = w2_editor(&h, &class_doc);
         assert_eq!(
             editor.tab_captions(),
-            vec!["General".to_owned(), "Stat curve".to_owned()],
+            vec!["General".to_owned(), "Stat Curve".to_owned()],
             "class editor tabs"
         );
         assert!(editor.preview.is_none(), "class preview box is removed");
     }
-    select_doc_tab(&mut h, &class_doc, "Stat curve");
+    select_doc_tab(&mut h, &class_doc, "Stat Curve");
     let _ = h.render();
 
     let canvas = {
@@ -586,7 +586,7 @@ fn m5_d_class_curve_values_and_recompute() {
         let curve = editor
             .stat_curve
             .as_ref()
-            .expect("class Stat curve tab has a curve");
+            .expect("class Stat Curve tab has a curve");
         assert_eq!(curve.allocation.get(), CurveAllocation::Even);
         let series = curve.series.borrow().clone();
         assert_eq!(series.max_level, 253);
@@ -670,8 +670,8 @@ fn m5_d_class_curve_values_and_recompute() {
         let container = editor
             .tab_layouts
             .iter()
-            .find(|tab| tab.caption == "Stat curve")
-            .expect("Stat curve tab")
+            .find(|tab| tab.caption == "Stat Curve")
+            .expect("Stat Curve tab")
             .container;
         (curve.canvas, container)
     };
@@ -915,7 +915,7 @@ fn m5_d_class_curve_900_screenshot() {
     let _ = h.render();
     let _ = h.render();
     let class_doc = m47_v1_open_record(&mut h, "classes", &class_key);
-    select_doc_tab(&mut h, &class_doc, "Stat curve");
+    select_doc_tab(&mut h, &class_doc, "Stat Curve");
     let _ = h.render();
     let _ = h.render();
     let editor = w2_editor(&h, &class_doc);
@@ -934,8 +934,8 @@ fn m5_d_class_curve_900_screenshot() {
     let container = editor
         .tab_layouts
         .iter()
-        .find(|tab| tab.caption == "Stat curve")
-        .expect("Stat curve tab")
+        .find(|tab| tab.caption == "Stat Curve")
+        .expect("Stat Curve tab")
         .container;
     let container_rect = h.widget_rect(container).expect("curve page visible");
     let canvas_rect = h.widget_rect(canvas).expect("curve canvas visible");

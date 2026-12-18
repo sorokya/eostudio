@@ -95,7 +95,7 @@ impl CurveSeries {
     }
 }
 
-/// The state and widgets of the Stat curve tab.
+/// The state and widgets of the Stat Curve tab.
 #[derive(Debug, Clone)]
 pub struct StatCurve {
     pub allocation_combo: Handle<ComboBox<Msg>>,
@@ -302,7 +302,7 @@ pub fn compute_curve(
     series
 }
 
-/// Builds the Stat curve tab content inside the page container.
+/// Builds the Stat Curve tab content inside the page container.
 pub fn build_curve_tab(
     ui: &mut Ui<Msg>,
     parent: Handle<bevel::Panel>,

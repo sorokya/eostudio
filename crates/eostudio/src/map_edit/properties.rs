@@ -647,11 +647,15 @@ pub fn build_dock(
             FieldType::String { .. } => {
                 add_label(ui, body, label_text.clone(), MARGIN, y + 3, LABEL_WIDTH);
                 let text = header_string(map, &field.name).unwrap_or_default();
+                let mut builder = Edit::new(text)
+                    .accessible_name(label_text.clone())
+                    .hint(field_help(field));
+                if field.role(&Role::Name) {
+                    builder = builder.placeholder("Unnamed map \u{2014} type a name");
+                }
                 let edit = ui.add(
                     body,
-                    Edit::new(text)
-                        .accessible_name(label_text.clone())
-                        .hint(field_help(field))
+                    builder
                         .bounds(CONTROL_X, y, CONTROL_WIDTH, 21)
                         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP)
                         .on_change({

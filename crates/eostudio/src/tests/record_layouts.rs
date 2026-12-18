@@ -388,7 +388,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         ),
         ("spells", spell_key.clone(), vec!["General", "Combat"]),
         ("shops", shop_key.clone(), vec![]),
-        ("classes", class_key.clone(), vec!["General", "Stat curve"]),
+        ("classes", class_key.clone(), vec!["General", "Stat Curve"]),
         ("inns", inn_key.clone(), vec![]),
         ("skill_masters", master_key.clone(), vec![]),
     ];
@@ -452,7 +452,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
                 .collect();
             assert_eq!(
                 sections,
-                vec!["Spawn", "Sleep", "Alternate spawn", "Questions"]
+                vec!["Spawn", "Sleep", "Alternate Spawn", "Questions"]
             );
         }
         if *table == "classes" {
@@ -745,7 +745,7 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
     let _ = h.render();
     save_app_screenshot(&mut h, "m47-u1-shop.png");
 
-    // 6. Inn: one page with Spawn, Sleep, Alternate spawn, Questions and a map link.
+    // 6. Inn: one page with Spawn, Sleep, Alternate Spawn, Questions and a map link.
     let inn_doc = DocKey::Record {
         table: "inns".to_owned(),
         key: inn_key.clone(),
@@ -859,12 +859,12 @@ fn m47_u1_record_editor_layouts_and_screenshots() {
         let cell_count = h.ui()[grid].cell(master_row, 5).to_owned();
         assert!(!cell_spell.is_empty(), "skills row has a spell cell");
         assert!(
-            cell_requires == "(none)" || cell_requires.contains(' '),
-            "requires summary is readable: {cell_requires:?}"
+            cell_requires == "\u{2014}" || cell_requires.contains(' '),
+            "stat requirements summary is readable: {cell_requires:?}"
         );
         assert!(
-            cell_count.chars().all(|c| c.is_ascii_digit()),
-            "required-spell count column: {cell_count:?}"
+            cell_count == "\u{2014}" || cell_count.chars().all(|c| c.is_ascii_digit()),
+            "required-spell count column uses a dash for none: {cell_count:?}"
         );
         grid
     };

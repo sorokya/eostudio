@@ -6,7 +6,7 @@ use crate::art;
 use crate::msg::{HelpMsg, Msg};
 
 const ABOUT_WIDTH: i32 = 444;
-const ABOUT_HEIGHT: i32 = 292;
+const ABOUT_HEIGHT: i32 = 268;
 
 /// Shows the modal About dialog with the app icon, version, description and credits.
 pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
@@ -47,20 +47,17 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .show_accel_char(false)
         .word_wrap(true)
         .auto_size(false)
-        .bounds(16, 64, width - 32, 48),
+        .bounds(16, 64, width - 32, 34),
     );
     form.add(
         Label::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
             .show_accel_char(false)
-            .bounds(16, 124, width - 32, 16),
+            .bounds(16, 106, width - 32, 16),
     );
     form.add(
-        Label::new(format!(
-            "Licence: {} (see the LICENSE file).",
-            env!("CARGO_PKG_LICENSE")
-        ))
-        .show_accel_char(false)
-        .bounds(16, 142, width - 32, 16),
+        Label::new(format!("Licence: {}", env!("CARGO_PKG_LICENSE")))
+            .show_accel_char(false)
+            .bounds(16, 124, width - 32, 16),
     );
     form.add(
         Label::new(format!(
@@ -68,7 +65,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
             bevel::VERSION
         ))
         .show_accel_char(false)
-        .bounds(16, 160, width - 32, 16),
+        .bounds(16, 142, width - 32, 16),
     );
     form.add(
         Label::new(
@@ -79,7 +76,7 @@ pub fn show_about_dialog(ui: &mut Ui<Msg>, owner: FormId) {
         .word_wrap(true)
         .auto_size(false)
         .text_color(ColorRole::GrayText)
-        .bounds(16, 188, width - 32, 34),
+        .bounds(16, 166, width - 32, 32),
     );
     form.add(
         Button::new("&OK")

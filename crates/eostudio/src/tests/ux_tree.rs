@@ -349,6 +349,27 @@ fn ux_tree_unnamed_maps_and_records_use_plain_names() {
         .map(|document| document.panel)
         .expect("map document open");
     assert_eq!(h.ui()[panel].title(), "Unnamed map");
+    let name_edit = h
+        .app()
+        .properties_dock
+        .as_ref()
+        .and_then(|dock| {
+            dock.widgets.iter().find_map(|widget| match widget {
+                crate::map_edit::properties::HeaderWidget::Text { field, edit }
+                    if field == "name" =>
+                {
+                    Some(*edit)
+                }
+                _ => None,
+            })
+        })
+        .expect("Map Properties name edit");
+    assert_eq!(h.ui()[name_edit].text(), "");
+    assert_eq!(
+        h.ui()[name_edit].placeholder_text(),
+        "Unnamed map \u{2014} type a name",
+        "an empty map name shows a placeholder explaining the fallback title"
+    );
 
     // Duplicate the unnamed map: the copy is plain text, not "new_map copy".
     let before_duplicate: BTreeSet<String> = h
@@ -1610,4 +1631,135 @@ fn ux_placeholder_screenshots() {
         assert!(h.ui()[find_query].text().is_empty());
         save_app_screenshot(&mut h, &format!("ux-placeholder-find-{suffix}.png"));
     }
+}
+
+// ---------------------------------------------------------------------------
+// UX polish: consistent filter boxes and the hidden Project filter before a
+// project is open (U10 leftovers).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project() {
+    let temp = TempDir::new("ux-polish-filters-start");
+    let config = temp.path.join("config");
+    fs::create_dir_all(&config).expect("create config");
+    let hooks = TestHooks::set(Some(config), None);
+    let mut h = Harness::<App>::new(1024, 768).expect("a GPU adapter");
+    settle(&mut h);
+    let filter = h.app().tree.filter_edit();
+    assert!(
+        h.app().open.is_none(),
+        "start page is shown without a project"
+    );
+    assert!(
+        !h.ui()[filter].is_visible(),
+        "the Project tree filter is hidden while no project is open"
+    );
+    drop(h);
+    drop(hooks);
+
+    let Some((mut h, _temp, _hooks)) = open_app("ux-polish-filters", 1024, 768) else {
+        eprintln!(
+            "skipping ux_polish_filter_boxes_consistent_and_project_filter_hidden_without_project: test data is missing"
+        );
+        return;
+    };
+    let filter = h.app().tree.filter_edit();
+    assert!(h.ui()[filter].is_visible(), "filter returns with a project");
+    assert_eq!(h.ui()[filter].placeholder_text(), "Filter\u{2026}");
+    let filter_rect = h.widget_rect(filter).expect("project filter visible");
+    let tree = h.app().project_tree;
+    let tree_rect = h.widget_rect(tree).expect("project tree visible");
+    assert!(
+        tree_rect.y <= filter_rect.bottom() + 1,
+        "project tree starts under the filter without a blank strip: filter bottom {}, tree top {}",
+        filter_rect.bottom(),
+        tree_rect.y
+    );
+
+    // Entity List: placeholder filter at the top, rows directly under it.
+    let project = h.app().open.as_ref().expect("project").project.clone();
+    let map_key = find_town_map(&project)
+        .or_else(|| find_map_with_ground(&project))
+        .or_else(|| project.map_documents.keys().next().cloned())
+        .expect("a map");
+    m47_v1_open_map(&mut h, &map_key);
+    w2_settle_thumbs(&mut h);
+    settle(&mut h);
+    if let Some(panel) = h.app().entity_list_dock.as_ref().map(|dock| dock.panel) {
+        h.ui().activate_panel(panel);
+        settle(&mut h);
+    }
+    let (entity_filter, entity_tree) = {
+        let dock = h.app().entity_list_dock.as_ref().expect("Entity List dock");
+        (dock.filter, dock.tree)
+    };
+    assert_eq!(h.ui()[entity_filter].placeholder_text(), "Filter\u{2026}");
+    assert_eq!(h.ui()[entity_filter].hint_text(), "Filter entities");
+    let entity_filter_rect = h.widget_rect(entity_filter).expect("entity filter visible");
+    let entity_tree_rect = h.widget_rect(entity_tree).expect("entity tree visible");
+    assert!(
+        entity_tree_rect.y <= entity_filter_rect.bottom() + 1,
+        "Entity List rows start under the filter with no extra blank strip: filter bottom {}, tree top {}",
+        entity_filter_rect.bottom(),
+        entity_tree_rect.y
+    );
+
+    // Graphics library filter: placeholder only, no separate Filter: label.
+    m47_v1_close_all_docs(&mut h);
+    let gfx_doc = m47_v1_open_gfx(&mut h, "gfx024");
+    let gfx_search = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == gfx_doc)
+        .and_then(|document| document.gfx.as_ref())
+        .map(|gfx| gfx.search)
+        .expect("graphics library open");
+    assert_eq!(h.ui()[gfx_search].placeholder_text(), "Filter\u{2026}");
+    assert!(
+        h.find::<Label>("Filter:").is_none(),
+        "Graphics library uses its placeholder, not a separate Filter: label"
+    );
+
+    // Client strings filter: same placeholder-only treatment.
+    m47_v1_close_all_docs(&mut h);
+    let strings_file = h
+        .app()
+        .open
+        .as_ref()
+        .expect("project open")
+        .project
+        .client_files
+        .keys()
+        .find(|path| path.starts_with("strings/") && path.ends_with(".toml"))
+        .cloned()
+        .expect("a string table");
+    let strings_doc = DocKey::Text(strings_file);
+    open_doc(&mut h, strings_doc.clone());
+    let strings_search = h
+        .app()
+        .documents
+        .iter()
+        .find(|document| document.key == strings_doc)
+        .and_then(|document| document.strings.as_ref())
+        .map(|strings| strings.search)
+        .expect("strings editor open");
+    assert_eq!(h.ui()[strings_search].placeholder_text(), "Filter\u{2026}");
+    assert!(
+        h.find::<Label>("Filter:").is_none(),
+        "Client Strings uses its placeholder, not a separate Filter: label"
+    );
+
+    // Find: placeholder-only query box, no separate Find: label.
+    let find_panel = h.app().find_panel;
+    h.ui().show_panel(find_panel);
+    h.ui().activate_panel(find_panel);
+    settle(&mut h);
+    let find_query = h.app().find.widgets.query;
+    assert_eq!(h.ui()[find_query].placeholder_text(), "Search the project");
+    assert!(
+        h.find::<Label>("Find:").is_none(),
+        "Find uses its placeholder, not a separate Find: label"
+    );
 }
