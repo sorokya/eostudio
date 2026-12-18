@@ -1,4 +1,7 @@
-//! Manage Targets dialog (M11 C): edit `[targets.<name>]` with validation.
+//! Manage Targets dialog (M11 C): edit the four fixed build targets'
+//! output folders, id policies and player-data migration options. Formats are
+//! fixed by the target and the game version comes from the project schema
+//! preset, so neither is a choice here.
 
 use std::collections::BTreeMap;
 
@@ -8,19 +11,14 @@ use bevel::{
 };
 use eostudio_core::idlock::IdPolicy;
 use eostudio_core::keys::Key;
-use eostudio_core::project::{ServerSchema, SqlEngine, TARGET_GAME_VERSIONS, Target, TargetFormat};
+use eostudio_core::project::{
+    ServerSchema, SqlEngine, Target, default_targets, ordered_target_names,
+};
 
 use crate::app::App;
 use crate::dialogs::messages::{FolderTarget, WorkMsg};
 use crate::msg::Msg;
 use crate::shell::status;
-
-const FORMATS: [TargetFormat; 4] = [
-    TargetFormat::Vanilla,
-    TargetFormat::Eoserv,
-    TargetFormat::Deep,
-    TargetFormat::Client,
-];
 
 const SERVER_SCHEMAS: [Option<ServerSchema>; 4] = [
     None,
@@ -32,41 +30,27 @@ const SERVER_SCHEMAS: [Option<ServerSchema>; 4] = [
 pub struct TargetsDialog {
     pub form: FormId,
     pub list: Handle<ListView<Msg>>,
-    pub name_edit: Handle<Edit<Msg>>,
-    pub format_combo: Handle<ComboBox<Msg>>,
-    pub version_combo: Handle<ComboBox<Msg>>,
+    #[allow(dead_code)] // read by tests and focus handling
+    pub target_label: Handle<Label>,
     pub output_edit: Handle<Edit<Msg>>,
     pub id_policy_combo: Handle<ComboBox<Msg>>,
     pub server_schema_combo: Handle<ComboBox<Msg>>,
     pub sqlite_check: Handle<CheckBox<Msg>>,
     pub mysql_check: Handle<CheckBox<Msg>>,
     pub validation: Handle<Label>,
-    pub add_button: Handle<Button<Msg>>,
     pub remove_button: Handle<Button<Msg>>,
+    pub restore_button: Handle<Button<Msg>>,
     #[allow(dead_code)] // kept for tests and dialog focus
     pub ok: Handle<Button<Msg>>,
     pub pending: BTreeMap<String, Target>,
     pub names: Vec<String>,
     pub selected: Option<String>,
-    pub name: String,
-    pub format_index: usize,
-    pub version_index: usize,
     pub output: String,
     pub id_policy_index: usize,
     pub server_schema_index: usize,
     pub sqlite: bool,
     pub mysql: bool,
-}
-
-fn format_index_of(format: TargetFormat) -> usize {
-    FORMATS.iter().position(|f| *f == format).unwrap_or(0)
-}
-
-fn version_index_of(version: &str) -> usize {
-    TARGET_GAME_VERSIONS
-        .iter()
-        .position(|v| *v == version)
-        .unwrap_or(0)
+    pub game_version: String,
 }
 
 fn schema_index_of(schema: Option<ServerSchema>) -> usize {
@@ -80,14 +64,14 @@ pub fn show_targets_dialog(
     ui: &mut Ui<Msg>,
     owner: FormId,
     targets: &BTreeMap<String, Target>,
-    default_version: &str,
+    game_version: &str,
 ) -> TargetsDialog {
-    let width = 740;
+    let width = 840;
     let list_width = width - 24 - 24;
     let list_height = (26 + targets.len() as i32 * 22).clamp(44, 140);
     let targets_group_height = 60 + list_height;
     let settings_y = 44 + targets_group_height + 10;
-    let settings_height = 204;
+    let settings_height = 196;
     let buttons_y = settings_y + settings_height + 12;
     let height = buttons_y + 23 + 32;
     let mut form = ui
@@ -100,46 +84,46 @@ pub fn show_targets_dialog(
         .on_result(|result| Msg::Work(WorkMsg::TargetsResult(result)));
     form.add(
         Label::new(
-            "Export targets are saved in eostudio.toml. Select a target to edit it, or choose New to add another.",
+            "Each project builds Client, Vanilla Server, EOSERV Server and Deep Server. Choose a target to edit its output folder, file IDs or SQL migrations; the game version comes from the project schema.",
         )
         .show_accel_char(false)
         .word_wrap(true)
-        .bounds(14, 12, width - 28, 28)
+        .bounds(14, 12, width - 28, 30)
         .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP),
     );
     let targets_group = form.add(
         GroupBox::new("Targets")
-            .bounds(12, 44, width - 24, targets_group_height)
+            .bounds(12, 46, width - 24, targets_group_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM),
     );
+    let output_width = (list_width - 4 - 136 - 84 - 230).max(120);
     let list = form.add_to(
         targets_group,
         ListView::new()
             .accessible_name("Targets")
             .row_select(true)
             .show_header(true)
-            .column(Column::new("Target").width(132))
-            .column(Column::new("Format").width(152))
-            .column(Column::new("Output").width(170))
-            .column(Column::new("File IDs").width(75))
-            .column(Column::new("Migrations").width(usable_width(list_width)))
+            .column(Column::new("Target").width(136))
+            .column(Column::new("Output").width(output_width))
+            .column(Column::new("File IDs").width(84))
+            .column(Column::new("Migrations").width(230))
             .bounds(12, 22, list_width, list_height)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::TOP | Anchors::BOTTOM)
             .on_change(|row| Msg::Work(WorkMsg::TargetsSelect(row.unwrap_or(usize::MAX)))),
     );
-    form.add_to(
-        targets_group,
-        Button::new("&New")
-            .bounds(12, list_height + 28, 82, 23)
-            .anchors(Anchors::LEFT | Anchors::BOTTOM)
-            .on_click(Msg::Work(WorkMsg::TargetsNew)),
-    );
     let remove_button = form.add_to(
         targets_group,
         Button::new("&Remove")
-            .bounds(102, list_height + 28, 82, 23)
+            .bounds(12, list_height + 28, 82, 23)
             .anchors(Anchors::LEFT | Anchors::BOTTOM)
             .on_click(Msg::Work(WorkMsg::TargetsRemove)),
+    );
+    let restore_button = form.add_to(
+        targets_group,
+        Button::new("Restore &Defaults")
+            .bounds(102, list_height + 28, 128, 23)
+            .anchors(Anchors::LEFT | Anchors::BOTTOM)
+            .on_click(Msg::Work(WorkMsg::TargetsRestoreDefaults)),
     );
 
     let settings = form.add(
@@ -148,57 +132,29 @@ pub fn show_targets_dialog(
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
     );
     let inner_right = width - 24 - 12;
-    form.add_to(settings, Label::new("&Name:").bounds(12, 26, 48, 14));
-    let name_edit = form.add_to(
+    form.add_to(settings, Label::new("&Target:").bounds(12, 28, 60, 14));
+    let target_label = form.add_to(
         settings,
-        Edit::new("")
-            .accessible_name("Name")
-            .max_length(64)
-            .bounds(66, 22, 176, 21)
-            .on_change(|text| Msg::Work(WorkMsg::TargetsName(text))),
+        Label::new("")
+            .show_accel_char(false)
+            .bounds(80, 28, width - 24 - 24 - 80, 14),
     );
-    form.add_to(settings, Label::new("&Format:").bounds(258, 26, 56, 14));
-    let format_combo = form.add_to(
-        settings,
-        ComboBox::new()
-            .accessible_name("Format")
-            .style(ComboStyle::DropDownList)
-            .items(
-                FORMATS
-                    .iter()
-                    .map(|f| super::build::target_format_label(*f)),
-            )
-            .selected(0)
-            .bounds(318, 22, 150, 21)
-            .on_change(|row| Msg::Work(WorkMsg::TargetsFormat(row.unwrap_or(0)))),
-    );
-    form.add_to(settings, Label::new("&Version:").bounds(484, 26, 60, 14));
-    let version_combo = form.add_to(
-        settings,
-        ComboBox::new()
-            .accessible_name("Version")
-            .style(ComboStyle::DropDownList)
-            .items(TARGET_GAME_VERSIONS.iter().copied())
-            .selected(0)
-            .bounds(548, 22, 150, 21)
-            .on_change(|row| Msg::Work(WorkMsg::TargetsVersion(row.unwrap_or(0)))),
-    );
-    form.add_to(settings, Label::new("&Output:").bounds(12, 58, 70, 14));
+    form.add_to(settings, Label::new("&Output:").bounds(12, 60, 70, 14));
     let browse_x = inner_right - 100;
     let output_edit = form.add_to(
         settings,
         Edit::new("")
             .accessible_name("Output folder")
-            .bounds(84, 54, browse_x - 8 - 84, 21)
+            .bounds(84, 56, browse_x - 8 - 84, 21)
             .on_change(|text| Msg::Work(WorkMsg::TargetsOutput(text))),
     );
     form.add_to(
         settings,
         Button::new("B&rowse\u{2026}")
-            .bounds(browse_x, 53, 100, 23)
+            .bounds(browse_x, 55, 100, 23)
             .on_click(Msg::Work(WorkMsg::BrowseFolder(FolderTarget::TargetOutput))),
     );
-    form.add_to(settings, Label::new("File &IDs:").bounds(12, 90, 100, 14));
+    form.add_to(settings, Label::new("File &IDs:").bounds(12, 92, 70, 14));
     let id_policy_combo = form.add_to(
         settings,
         ComboBox::new()
@@ -209,12 +165,12 @@ pub fn show_targets_dialog(
                 "Renumber in key order (compact)",
             ])
             .selected(0)
-            .bounds(116, 86, 200, 21)
+            .bounds(84, 88, 220, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsIdPolicy(row.unwrap_or(0)))),
     );
     form.add_to(
         settings,
-        Label::new("SQL &migrations:").bounds(330, 90, 92, 14),
+        Label::new("SQL &migrations:").bounds(330, 92, 92, 14),
     );
     let server_schema_combo = form.add_to(
         settings,
@@ -228,27 +184,27 @@ pub fn show_targets_dialog(
                 crate::display::server_schema_label(ServerSchema::Reoserv),
             ])
             .selected(0)
-            .bounds(426, 86, 200, 21)
+            .bounds(426, 88, 220, 21)
             .on_change(|row| Msg::Work(WorkMsg::TargetsServerSchema(row.unwrap_or(0)))),
     );
     form.add_to(
         settings,
         Label::new("Migration engines:")
             .show_accel_char(false)
-            .bounds(12, 122, 130, 14),
+            .bounds(12, 124, 130, 14),
     );
     let sqlite_check = form.add_to(
         settings,
         CheckBox::new("SQLite")
             .checked(true)
-            .bounds(150, 118, 110, 17)
+            .bounds(150, 120, 110, 17)
             .on_change(|checked| Msg::Work(WorkMsg::TargetsEngineSqlite(checked))),
     );
     let mysql_check = form.add_to(
         settings,
         CheckBox::new("MySQL / MariaDB")
             .checked(true)
-            .bounds(270, 118, 160, 17)
+            .bounds(270, 120, 160, 17)
             .on_change(|checked| Msg::Work(WorkMsg::TargetsEngineMysql(checked))),
     );
     let validation = form.add_to(
@@ -256,14 +212,8 @@ pub fn show_targets_dialog(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(12, 146, width - 24 - 24, 48)
+            .bounds(12, 148, width - 24 - 24, 40)
             .anchors(Anchors::LEFT | Anchors::RIGHT | Anchors::BOTTOM),
-    );
-    let add_button = form.add(
-        Button::new("&Add Target")
-            .bounds(14, height - 53, 110, 23)
-            .anchors(Anchors::LEFT | Anchors::BOTTOM)
-            .on_click(Msg::Work(WorkMsg::TargetsAddOrUpdate)),
     );
     let ok = form.add(
         Button::new("&OK")
@@ -282,31 +232,27 @@ pub fn show_targets_dialog(
     let mut dialog = TargetsDialog {
         form: form.id(),
         list,
-        name_edit,
-        format_combo,
-        version_combo,
+        target_label,
         output_edit,
         id_policy_combo,
         server_schema_combo,
         sqlite_check,
         mysql_check,
         validation,
-        add_button,
         remove_button,
+        restore_button,
         ok,
         pending: targets.clone(),
         names: Vec::new(),
         selected: None,
-        name: String::new(),
-        format_index: 0,
-        version_index: version_index_of(default_version),
-        output: "build/local".to_owned(),
+        output: String::new(),
         id_policy_index: 0,
         server_schema_index: 0,
         sqlite: true,
         mysql: true,
+        game_version: game_version.to_owned(),
     };
-    form.ui().focus(name_edit);
+    form.ui().focus(list);
     rebuild_list(ui, &mut dialog);
     if let Some(first) = dialog.names.first().cloned() {
         load_target(ui, &mut dialog, &first);
@@ -316,50 +262,44 @@ pub fn show_targets_dialog(
     dialog
 }
 
-fn usable_width(list_width: i32) -> i32 {
-    (list_width - 4 - 132 - 152 - 170 - 75).max(80)
-}
-
 pub(crate) fn update_dialog(ui: &mut Ui<Msg>, dialog: &TargetsDialog) {
-    ui[dialog.remove_button].set_enabled(dialog.selected.is_some() && !dialog.pending.is_empty());
+    let has_selected = dialog
+        .selected
+        .as_ref()
+        .is_some_and(|name| dialog.pending.contains_key(name));
+    ui[dialog.remove_button].set_enabled(has_selected);
+    let missing_defaults = default_targets()
+        .keys()
+        .any(|name| !dialog.pending.contains_key(name));
+    ui[dialog.restore_button].set_enabled(missing_defaults);
+    if !has_selected {
+        // An empty list can still be committed; the empty-state text explains
+        // how to bring the default targets back.
+        ui[dialog.ok].set_enabled(true);
+        return;
+    }
     match validate_fields(dialog) {
-        Ok((name, _target)) => {
-            let action = if dialog.selected.is_some() {
-                "update"
-            } else {
-                "add"
-            };
-            ui[dialog.validation].set_caption(format!("Target `{name}` is ready to {action}."));
-            ui[dialog.add_button].set_enabled(true);
-        }
+        Ok(_) => ui[dialog.ok].set_enabled(true),
         Err(error) => {
             ui[dialog.validation].set_caption(error);
-            ui[dialog.add_button].set_enabled(false);
+            ui[dialog.ok].set_enabled(false);
         }
     }
 }
 
-fn validate_fields(dialog: &TargetsDialog) -> Result<(String, Target), String> {
-    let name = dialog.name.trim().to_owned();
-    let key = Key::new(name.clone()).map_err(|error| format!("Target name: {error}"))?;
-    if key.as_str() != dialog.name {
-        return Err("Target name must not have leading or trailing spaces.".to_owned());
-    }
-    if dialog.selected.as_deref() != Some(name.as_str()) && dialog.pending.contains_key(&name) {
-        return Err(format!("Target `{name}` already exists."));
-    }
+fn validate_fields(dialog: &TargetsDialog) -> Result<Target, String> {
+    let name = dialog
+        .selected
+        .as_deref()
+        .ok_or_else(|| "Choose a target to edit.".to_owned())?;
+    let format = dialog
+        .pending
+        .get(name)
+        .map(|target| target.format)
+        .ok_or_else(|| "Choose a target to edit.".to_owned())?;
     if dialog.output.trim().is_empty() {
         return Err("Enter an output folder (relative to the project or absolute).".to_owned());
     }
-    let format = FORMATS
-        .get(dialog.format_index)
-        .copied()
-        .ok_or_else(|| "Choose a format.".to_owned())?;
-    let target_game_version = TARGET_GAME_VERSIONS
-        .get(dialog.version_index)
-        .copied()
-        .ok_or_else(|| "Choose a target game version.".to_owned())?
-        .to_owned();
     let id_policy = if dialog.id_policy_index == 0 {
         IdPolicy::Stable
     } else {
@@ -383,17 +323,13 @@ fn validate_fields(dialog: &TargetsDialog) -> Result<(String, Target), String> {
             );
         }
     }
-    Ok((
-        name,
-        Target {
-            format,
-            target_game_version,
-            output: dialog.output.trim().to_owned(),
-            id_policy,
-            server_schema,
-            engines,
-        },
-    ))
+    Ok(Target {
+        format,
+        output: dialog.output.trim().to_owned(),
+        id_policy,
+        server_schema,
+        engines,
+    })
 }
 
 fn target_migrations_label(target: &Target) -> String {
@@ -425,17 +361,17 @@ fn id_policy_short(policy: IdPolicy) -> &'static str {
 }
 
 fn rebuild_list(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
-    dialog.names = dialog.pending.keys().cloned().collect();
+    dialog.names = ordered_target_names(&dialog.pending);
     let items: Vec<ListItem> = dialog
-        .pending
+        .names
         .iter()
-        .map(|(name, target)| {
-            ListItem::new(name.clone())
-                .subitem(super::build::target_format_label(target.format))
+        .filter_map(|name| dialog.pending.get(name).map(|target| (name, target)))
+        .map(|(_name, target)| {
+            ListItem::new(crate::display::target_name(target.format))
                 .subitem(target.output.clone())
                 .subitem(id_policy_short(target.id_policy))
                 .subitem(target_migrations_label(target))
-                .hint(super::build::target_summary(name, target))
+                .hint(super::build::target_summary(target, &dialog.game_version))
         })
         .collect();
     ui[dialog.list].set_items(items);
@@ -453,9 +389,6 @@ fn load_target(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog, name: &str) {
         return;
     };
     dialog.selected = Some(name.to_owned());
-    dialog.name = name.to_owned();
-    dialog.format_index = format_index_of(target.format);
-    dialog.version_index = version_index_of(&target.target_game_version);
     dialog.output = target.output.clone();
     dialog.id_policy_index = if target.id_policy == IdPolicy::Compact {
         1
@@ -469,40 +402,55 @@ fn load_target(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog, name: &str) {
     dialog.mysql = target.engines.contains(&SqlEngine::Mysql)
         || target.server_schema.is_none()
         || target.engines.is_empty();
-    ui[dialog.name_edit].set_text(dialog.name.clone());
-    ui[dialog.format_combo].select(Some(dialog.format_index));
-    ui[dialog.version_combo].select(Some(dialog.version_index));
+    ui[dialog.target_label].set_caption(crate::display::target_name(target.format));
     ui[dialog.output_edit].set_text(dialog.output.clone());
-    ui[dialog.name_edit].select(0, 0);
     ui[dialog.output_edit].set_hint(dialog.output.clone());
+    ui[dialog.output_edit].select(0, 0);
     ui[dialog.id_policy_combo].select(Some(dialog.id_policy_index));
     ui[dialog.server_schema_combo].select(Some(dialog.server_schema_index));
     ui[dialog.sqlite_check].set_checked(dialog.sqlite);
     ui[dialog.mysql_check].set_checked(dialog.mysql);
-    ui[dialog.add_button].set_caption("&Update Target");
+    ui[dialog.validation]
+        .set_caption("Output folder, file IDs and SQL migrations are saved when you choose OK.");
     update_dialog(ui, dialog);
 }
 
 fn clear_fields(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
     dialog.selected = None;
-    dialog.name.clear();
-    dialog.format_index = 0;
-    dialog.output = "build/local".to_owned();
+    dialog.output.clear();
     dialog.id_policy_index = 0;
     dialog.server_schema_index = 0;
     dialog.sqlite = true;
     dialog.mysql = true;
-    ui[dialog.name_edit].set_text("");
-    ui[dialog.format_combo].select(Some(0));
-    ui[dialog.version_combo].select(Some(dialog.version_index));
-    ui[dialog.output_edit].set_text(dialog.output.clone());
-    ui[dialog.output_edit].set_hint(dialog.output.clone());
+    ui[dialog.target_label].set_caption("No target selected");
+    ui[dialog.output_edit].set_text("");
+    ui[dialog.output_edit].set_hint("");
     ui[dialog.id_policy_combo].select(Some(0));
     ui[dialog.server_schema_combo].select(Some(0));
     ui[dialog.sqlite_check].set_checked(true);
     ui[dialog.mysql_check].set_checked(true);
-    ui[dialog.add_button].set_caption("&Add Target");
+    ui[dialog.validation]
+        .set_caption("All targets were removed. Choose Restore Defaults to bring them back.");
     update_dialog(ui, dialog);
+}
+
+fn apply_fields(ui: &mut Ui<Msg>, dialog: &mut TargetsDialog) {
+    let Some(name) = dialog.selected.clone() else {
+        update_dialog(ui, dialog);
+        return;
+    };
+    match validate_fields(dialog) {
+        Ok(target) => {
+            dialog.pending.insert(name, target);
+            rebuild_list(ui, dialog);
+            update_dialog(ui, dialog);
+            ui[dialog.validation].set_caption("Changes saved.");
+        }
+        Err(error) => {
+            ui[dialog.validation].set_caption(error);
+            update_dialog(ui, dialog);
+        }
+    }
 }
 
 impl App {
@@ -516,99 +464,84 @@ impl App {
                     load_target(ui, dialog, &name);
                 }
             }
-            WorkMsg::TargetsNew => {
-                let name_edit = if let Some(dialog) = self.targets_dialog.as_mut() {
-                    clear_fields(ui, dialog);
-                    Some(dialog.name_edit)
-                } else {
-                    None
-                };
-                if let Some(name_edit) = name_edit {
-                    ui.focus(name_edit);
-                }
-            }
             WorkMsg::TargetsRemove => {
                 let Some(dialog) = self.targets_dialog.as_mut() else {
                     return;
                 };
                 if let Some(selected) = dialog.selected.take() {
-                    dialog.pending.remove(&selected);
+                    let removed = dialog
+                        .pending
+                        .remove(&selected)
+                        .map(|target| crate::display::target_name(target.format));
                     rebuild_list(ui, dialog);
-                    clear_fields(ui, dialog);
-                    ui[dialog.validation].set_caption(format!("Removed target `{selected}`."));
-                }
-            }
-            WorkMsg::TargetsName(text) => {
-                if let Some(dialog) = self.targets_dialog.as_mut() {
-                    dialog.name = text;
-                    update_dialog(ui, dialog);
-                }
-            }
-            WorkMsg::TargetsFormat(row) => {
-                if let Some(dialog) = self.targets_dialog.as_mut() {
-                    dialog.format_index = row.min(FORMATS.len() - 1);
-                    update_dialog(ui, dialog);
-                }
-            }
-            WorkMsg::TargetsVersion(row) => {
-                if let Some(dialog) = self.targets_dialog.as_mut() {
-                    dialog.version_index = row.min(TARGET_GAME_VERSIONS.len() - 1);
-                    update_dialog(ui, dialog);
+                    if let Some(first) = dialog.names.first().cloned() {
+                        load_target(ui, dialog, &first);
+                        if let Some(label) = removed {
+                            ui[dialog.validation].set_caption(format!("Removed {label}."));
+                        }
+                    } else {
+                        clear_fields(ui, dialog);
+                    }
                 }
             }
             WorkMsg::TargetsOutput(text) => {
                 if let Some(dialog) = self.targets_dialog.as_mut() {
                     dialog.output = text;
-                    update_dialog(ui, dialog);
+                    apply_fields(ui, dialog);
                 }
             }
             WorkMsg::TargetsIdPolicy(row) => {
                 if let Some(dialog) = self.targets_dialog.as_mut() {
                     dialog.id_policy_index = row.min(1);
-                    update_dialog(ui, dialog);
+                    apply_fields(ui, dialog);
                 }
             }
             WorkMsg::TargetsServerSchema(row) => {
                 if let Some(dialog) = self.targets_dialog.as_mut() {
                     dialog.server_schema_index = row.min(SERVER_SCHEMAS.len() - 1);
-                    update_dialog(ui, dialog);
+                    apply_fields(ui, dialog);
                 }
             }
             WorkMsg::TargetsEngineSqlite(checked) => {
                 if let Some(dialog) = self.targets_dialog.as_mut() {
                     dialog.sqlite = checked;
-                    update_dialog(ui, dialog);
+                    apply_fields(ui, dialog);
                 }
             }
             WorkMsg::TargetsEngineMysql(checked) => {
                 if let Some(dialog) = self.targets_dialog.as_mut() {
                     dialog.mysql = checked;
-                    update_dialog(ui, dialog);
+                    apply_fields(ui, dialog);
                 }
             }
-            WorkMsg::TargetsAddOrUpdate => {
+            WorkMsg::TargetsRestoreDefaults => {
                 let Some(dialog) = self.targets_dialog.as_mut() else {
                     return;
                 };
-                match validate_fields(dialog) {
-                    Ok((name, target)) => {
-                        if let Some(old) = dialog.selected.take()
-                            && old != name
-                        {
-                            dialog.pending.remove(&old);
-                        }
+                let mut added = Vec::new();
+                for (name, target) in default_targets() {
+                    if !dialog.pending.contains_key(&name) {
                         dialog.pending.insert(name.clone(), target);
-                        dialog.selected = Some(name);
-                        rebuild_list(ui, dialog);
-                        ui[dialog.validation]
-                            .set_caption(format!("Saved target `{}`.", dialog.name.trim()));
-                        ui[dialog.add_button].set_caption("&Update Target");
-                        ui[dialog.remove_button].set_enabled(true);
+                        added.push(name);
                     }
-                    Err(error) => {
-                        ui[dialog.validation].set_caption(error);
-                        ui[dialog.add_button].set_enabled(false);
+                }
+                rebuild_list(ui, dialog);
+                if !added.is_empty() {
+                    if let Some(first) = added.first().cloned() {
+                        load_target(ui, dialog, &first);
                     }
+                    ui[dialog.validation].set_caption(format!(
+                        "Restored {} missing default target(s).",
+                        added.len()
+                    ));
+                    update_dialog(ui, dialog);
+                } else if dialog.selected.is_none()
+                    && let Some(first) = dialog.names.first().cloned()
+                {
+                    load_target(ui, dialog, &first);
+                } else {
+                    ui[dialog.validation].set_caption("All default targets are already listed.");
+                    update_dialog(ui, dialog);
                 }
             }
             WorkMsg::TargetsCommit => self.commit_targets(ui),
@@ -627,13 +560,25 @@ impl App {
         let Some(dialog) = self.targets_dialog.as_ref() else {
             return;
         };
+        if dialog
+            .selected
+            .as_ref()
+            .is_some_and(|name| dialog.pending.contains_key(name))
+            && let Err(error) = validate_fields(dialog)
+        {
+            ui[dialog.validation].set_caption(error);
+            return;
+        }
         for (name, target) in &dialog.pending {
             if let Err(error) = Key::new(name.clone()) {
                 ui[dialog.validation].set_caption(format!("Invalid target name `{name}`: {error}"));
                 return;
             }
             if target.output.trim().is_empty() {
-                ui[dialog.validation].set_caption(format!("Target `{name}` has no output folder."));
+                ui[dialog.validation].set_caption(format!(
+                    "{} has no output folder.",
+                    crate::display::target_name(target.format)
+                ));
                 return;
             }
         }
@@ -666,12 +611,15 @@ impl App {
         let Some(open) = self.open.as_ref() else {
             return "no project".to_owned();
         };
-        let names: Vec<&str> = open
-            .project
-            .manifest
-            .targets
-            .keys()
-            .map(String::as_str)
+        let names: Vec<String> = ordered_target_names(&open.project.manifest.targets)
+            .into_iter()
+            .filter_map(|name| {
+                open.project
+                    .manifest
+                    .targets
+                    .get(&name)
+                    .map(|target| crate::display::target_name(target.format).to_owned())
+            })
             .collect();
         if names.is_empty() {
             "none".to_owned()
@@ -688,7 +636,7 @@ impl App {
             return;
         };
         let targets = open.project.manifest.targets.clone();
-        let version = open.project.manifest.target_game_version.clone();
+        let version = open.project.manifest.target_game_version().to_owned();
         let owner = self
             .build_dialog
             .as_ref()

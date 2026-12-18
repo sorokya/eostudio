@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn bracer_quirk_and_record_bindings() {
         let formulas = Formulas::defaults();
-        let mut project = Project::from_preset("0.3.x", "Combat Bindings", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Combat Bindings").unwrap();
 
         let class_schema = project.schema("classes").unwrap().clone();
         let mut class_record = blank_record(&class_schema);

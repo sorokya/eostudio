@@ -61,8 +61,7 @@ fn load_fixture_at(
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
     let server_files = read_tree(&server);
-    let mut project =
-        Project::from_preset("0.0.28", "M6 A Test Project", "0.0.28").expect("preset");
+    let mut project = Project::from_preset("0.0.28", "M6 A Test Project").expect("preset");
     vanilla::import(&server_files, &mut project).expect("import vanilla");
     let client_files = read_client_tree(&client_dir);
     client::import(&client_files, &mut project).expect("import client");
@@ -451,7 +450,7 @@ fn m6_a_edf_preserves_encoding_and_trailing_newline_through_save_load_export_imp
     );
 
     // Export -> import into a fresh project is stable.
-    let mut fresh = Project::from_preset("0.0.28", "M6 A Reimport", "0.0.28").expect("preset");
+    let mut fresh = Project::from_preset("0.0.28", "M6 A Reimport").expect("preset");
     let report = client::import(std::slice::from_ref(edf_file), &mut fresh).expect("reimport EDF");
     assert_eq!(report.counts.get("edf"), Some(&1));
     let reimported = fresh.client_files.get(&file).expect("reimported EDF");
@@ -952,7 +951,7 @@ fn m6_a_edited_help_survives_save_load_export_import() {
     );
 
     // Export -> import into a fresh project keeps the edit.
-    let mut fresh = Project::from_preset("0.0.28", "M6 A Reimport", "0.0.28").expect("preset");
+    let mut fresh = Project::from_preset("0.0.28", "M6 A Reimport").expect("preset");
     client::import(std::slice::from_ref(ehf), &mut fresh).expect("reimport client files");
     let reimported_help = fresh
         .client_files

@@ -872,11 +872,10 @@ pub fn export(
         let StringLayout::Derived { kind, source } = &table.layout else {
             continue;
         };
+        // A new project has no client strings yet; there is nothing to derive
+        // until its source table has been imported or created.
         let Some(source_bytes) = edf_outputs.get(source).cloned() else {
-            return Err(invalid(
-                format!("data/{}.edf", table.file),
-                format!("derived string table source `{source}` is missing"),
-            ));
+            continue;
         };
         let text = match kind {
             StringDerived::CreditsCheck => edf::credits_check_text(&source_bytes),

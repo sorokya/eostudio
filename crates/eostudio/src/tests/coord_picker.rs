@@ -456,7 +456,7 @@ fn m5_e_coordinate_picker_inn_triples_and_screenshot() {
 
 #[test]
 fn m5_f_coordinate_picker_bounds_use_case_bounds() {
-    let project = Project::from_preset("0.3.x", "Bounds", "0.3.x").expect("preset");
+    let project = Project::from_preset("0.3.x", "Bounds").expect("preset");
     let schema = project.schema("items").expect("items schema");
     let spec2 = schema.field("spec2").expect("spec2");
     let spec3 = schema.field("spec3").expect("spec3");

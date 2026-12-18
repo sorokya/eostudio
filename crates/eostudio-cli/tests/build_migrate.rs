@@ -124,7 +124,7 @@ fn sample_mapping() -> IdMapping {
 
 fn make_project(dir: &Path) {
     let root = dir.to_string_lossy().into_owned();
-    let mut project = Project::from_preset("0.0.28", "CLI Build", "0.0.28").expect("preset");
+    let mut project = Project::from_preset("0.0.28", "CLI Build").expect("preset");
     let schema = project.schema("items").cloned().expect("items");
     for name in ["alpha", "beta", "gamma"] {
         let key: Key = name.parse().unwrap();
@@ -132,12 +132,12 @@ fn make_project(dir: &Path) {
         record.insert("name".to_owned(), Value::Str(name.to_owned()));
         project.insert_record("items", key, record);
     }
-    let mut manifest = Manifest::new("CLI Build", "0.0.28", "0.0.28");
+    let mut manifest = Manifest::new("CLI Build", "0.0.28");
+    manifest.targets.clear();
     manifest.targets.insert(
         "a-stable".to_owned(),
         Target {
             format: TargetFormat::Vanilla,
-            target_game_version: "0.0.28".to_owned(),
             output: "build/stable".to_owned(),
             id_policy: IdPolicy::Stable,
             server_schema: Some(ServerSchema::Eoserv),
@@ -148,7 +148,6 @@ fn make_project(dir: &Path) {
         "b-compact".to_owned(),
         Target {
             format: TargetFormat::Vanilla,
-            target_game_version: "0.0.28".to_owned(),
             output: "build/compact".to_owned(),
             id_policy: IdPolicy::Compact,
             server_schema: Some(ServerSchema::Eoserv),

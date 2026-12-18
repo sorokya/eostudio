@@ -33,7 +33,7 @@ client/help/_meta.toml     per-page encoding / line ending / trailing newline de
 passthrough/server/<path>  server files kept verbatim under their original path
 passthrough/client/<path>  client files kept verbatim under their original path
 .gitignore
-.gitattributes             ids.lock.toml merge=eostudio-ids
+.gitattributes             ids.lock.toml merge=eostudio-ids and Git LFS for gfx/**/*.png
 ```
 
 `formulas.toml` holds the project's named combat/progression formulas, class
@@ -43,6 +43,9 @@ and canonical TOML with a stable formula order.
 `new` also runs `git init` and sets the local `merge.eostudio-ids.name` /
 `merge.eostudio-ids.driver` config entries when `git` is on `PATH`; otherwise
 it prints a warning and skips the git steps. It refuses a non-empty directory.
+Every new project enables Git LFS for `gfx/**/*.png` in `.gitattributes`. If
+`git-lfs` is not installed, project creation still succeeds and prints a plain
+warning (in the New Project status/log in the app, and on stderr from the CLI).
 
 `passthrough/` is scoped by side: server import stores files under
 `passthrough/server/<path>` (for example `passthrough/server/pub/dbb001.ebf`
@@ -57,9 +60,34 @@ back to the original relative path.
 format_version = 2
 name = "Harbor World"
 preset = "0.0.28"
-target_game_version = "0.0.28"
 
 [targets]
+
+[targets.client]
+format = "client"
+output = "build/client"
+id_policy = "stable"
+
+[targets.deep]
+format = "deep"
+output = "build/deep"
+id_policy = "stable"
+server_schema = "reoserv"
+engines = ["sqlite", "mysql"]
+
+[targets.eoserv]
+format = "eoserv"
+output = "build/eoserv"
+id_policy = "stable"
+server_schema = "eoserv"
+engines = ["sqlite", "mysql"]
+
+[targets.vanilla]
+format = "vanilla"
+output = "build/vanilla"
+id_policy = "stable"
+server_schema = "eo-verity"
+engines = ["sqlite", "mysql"]
 
 [files."pub/dat001.eif"]
 checksums = [1234, 5678]
@@ -72,21 +100,28 @@ order = ["iron_sword", "wooden_sword"]
 - `name` is the project display name (`--name` on `new`, otherwise the
   directory name).
 - `preset` is the built-in schema preset the project's `schema/` was copied
-  from (`0.3.x` or `0.0.28`). From then on `schema/` is authoritative.
-- `target_game_version` is `"0.3.x"` or `"0.0.28"` (DESIGN D2).
-- `[targets]` holds the project's named build/export targets, one
+  from (`0.3.x` or `0.0.28`). From then on `schema/` is authoritative. The
+  preset also determines the export game version (DESIGN D2); there is no
+  separate `target_game_version` field.
+- `[targets]` holds the project's build/export targets, one
   `[targets.<name>]` table each (`name` is a lowercase key):
   ```toml
-  [targets.local]
-  format = "vanilla"              # vanilla | eoserv | deep | client
-  target_game_version = "0.0.28"  # 0.3.x | 0.0.28
-  output = "build/local"          # relative to the project or absolute
+  [targets.deep]
+  format = "deep"                 # vanilla | eoserv | deep | client
+  output = "build/deep"           # relative to the project or absolute
   id_policy = "stable"            # stable | compact
-  server_schema = "eo-verity"     # optional: eo-verity | eoserv | reoserv
+  server_schema = "reoserv"       # optional: eo-verity | eoserv | reoserv
   engines = ["sqlite", "mysql"]   # optional migration engines (default both)
   ```
+  Every newly created project (New Project, CLI `new`, and imports that create
+  a project) starts with four targets: `client` (Client, `build/client`),
+  `vanilla` (Vanilla Server, `build/vanilla`), `eoserv` (EOSERV Server,
+  `build/eoserv`) and `deep` (Deep Server, `build/deep`). Their formats are
+  fixed; Manage Targets edits their output folder, id policy and SQL migration
+  options, and Restore Defaults brings back any removed default target. The
+  game version is always the project's schema preset.
   `build <project> <target>` builds one target, `build <project> --all` builds
-  every target in name order through `eostudio-formats::build::run`.
+  every target in order through `eostudio-formats::build::run`.
   Validation errors block a build unless `--allow-errors` is given. A compact
   build (or `BuildOptions::renumber`) renumbers locked ids densely in key order
   and writes `migrations/id-mapping.json` plus guarded, transactional SQL
@@ -193,7 +228,7 @@ minimal PE files via `write_egf`.
   import skips it and reports it with that reason. Other files under `config/`
   are stored under `passthrough/client/`.
 
-`new --lfs` adds `gfx/**/*.png filter=lfs diff=lfs merge=lfs -text` to
+New projects always add `gfx/**/*.png filter=lfs diff=lfs merge=lfs -text` to
 `.gitattributes` (on top of the id-lock merge driver line).
 
 ## Own-id fields

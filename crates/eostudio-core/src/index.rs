@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn indexes_records_polymorphic_attached_and_maps() {
-        let mut project = Project::from_preset("0.3.x", "Index", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Index").unwrap();
         let items_schema = project.schema("items").unwrap().clone();
         let npcs_schema = project.schema("npcs").unwrap().clone();
         let shops_schema = project.schema("shops").unwrap().clone();
@@ -825,7 +825,7 @@ mod tests {
         // Apozen Overlord-like case: an NPC whose drops list exists. The
         // drops record's owner field points at the NPC itself, so it must not
         // appear in the NPC's "Used by" list or count as a reference.
-        let mut project = Project::from_preset("0.3.x", "Self refs", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Self refs").unwrap();
         let npcs_schema = project.schema("npcs").unwrap().clone();
         let items_schema = project.schema("items").unwrap().clone();
         let drops_schema = project.schema("drops").unwrap().clone();
@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn incremental_updates_equal_full_rebuild_after_random_edits() {
-        let mut project = Project::from_preset("0.3.x", "Random", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Random").unwrap();
         let items_schema = project.schema("items").unwrap().clone();
         let npcs_schema = project.schema("npcs").unwrap().clone();
         let shops_schema = project.schema("shops").unwrap().clone();
@@ -1055,7 +1055,7 @@ mod tests {
 
     #[test]
     fn indexes_quest_symbolic_references_and_updates_the_source() {
-        let mut project = Project::from_preset("0.3.x", "Quest Index", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Quest Index").unwrap();
         let source = QuestSource {
             dialect: crate::project::QuestDialect::Original,
             text: "state Begin\n{\n\taction GiveItem( @item:gold )\n\taction AddNpcText( @npc:guard, \"hi\" )\n\trule EnterMap( @map:aeven ) goto End\n\taction SetClass( @class:priest )\n\taction LearnSpell( @spell:heal )\n}\n".to_owned(),

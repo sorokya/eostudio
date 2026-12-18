@@ -1584,7 +1584,7 @@ mod tests {
 
     #[test]
     fn splitting_2000_items_gives_three_parts_and_reassembles() {
-        let mut project = Project::from_preset("0.0.28", "Parts", "0.0.28").unwrap();
+        let mut project = Project::from_preset("0.0.28", "Parts").unwrap();
         let schema = project.schema("items").unwrap().clone();
         for index in 1..=2000u32 {
             let key = Key::new(format!("item_{index:05}")).unwrap();
@@ -1629,7 +1629,7 @@ mod tests {
             .filter(|file| file.path.starts_with("pub/"))
             .cloned()
             .collect();
-        let mut imported = Project::from_preset("0.0.28", "Reimport", "0.0.28").unwrap();
+        let mut imported = Project::from_preset("0.0.28", "Reimport").unwrap();
         let report = import(&files, &mut imported).unwrap();
         assert_eq!(report.counts["items"], 2000);
         assert_eq!(imported.tables["items"].len(), 2000);
@@ -1656,7 +1656,7 @@ mod tests {
             };
             let source = codec_encode(&schema, VANILLA_LAYOUT, &header, &source_records).unwrap();
 
-            let mut project = Project::from_preset(preset, "Eof", preset).unwrap();
+            let mut project = Project::from_preset(preset, "Eof").unwrap();
             let report = import(
                 &[VanillaFile {
                     path: "pub/dat001.eif".into(),
@@ -1726,7 +1726,7 @@ mod tests {
         };
 
         // Leading `eof` is data; only the final exact `eof` is an artifact.
-        let mut project = Project::from_preset("0.3.x", "Leading", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Leading").unwrap();
         import(
             &[VanillaFile {
                 path: "pub/dat001.eif".into(),
@@ -1738,7 +1738,7 @@ mod tests {
         assert_eq!(project.tables["items"].len(), 2);
 
         // A final record with a different name is kept.
-        let mut project = Project::from_preset("0.3.x", "Suffix", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Suffix").unwrap();
         import(
             &[VanillaFile {
                 path: "pub/dat001.eif".into(),
@@ -1768,7 +1768,7 @@ mod tests {
         let source_bytes =
             codec_encode(&schema, VANILLA_LAYOUT, &source_header, &source_records).unwrap();
 
-        let mut project = Project::from_preset("0.0.28", "Signatures", "0.0.28").unwrap();
+        let mut project = Project::from_preset("0.0.28", "Signatures").unwrap();
         let report = import(
             &[VanillaFile {
                 path: "pub/dat001.eif".into(),
@@ -1839,7 +1839,7 @@ mod tests {
         };
         let source = codec_encode(&schema, VANILLA_LAYOUT, &header, &records).unwrap();
 
-        let mut project = Project::from_preset("0.0.28", "Order", "0.0.28").unwrap();
+        let mut project = Project::from_preset("0.0.28", "Order").unwrap();
         import(
             &[VanillaFile {
                 path: "pub/dts001.esf".into(),
@@ -1867,7 +1867,7 @@ mod tests {
     #[test]
     fn quest_import_converts_typed_numbers_and_export_substitutes_locked_ids() {
         let raw = b"state Begin\n{\n\taction\tGiveItem( 42 )\n}\n";
-        let mut project = Project::from_preset("0.0.28", "Quest Refs", "0.0.28").unwrap();
+        let mut project = Project::from_preset("0.0.28", "Quest Refs").unwrap();
         let items_schema = project.schema("items").unwrap().clone();
         let mut sword = raw_blank(&items_schema);
         sword.insert("name".into(), Value::Str("Sword".into()));
@@ -1903,7 +1903,7 @@ mod tests {
         assert_eq!(file.bytes, raw);
 
         // A different locked id is substituted on export.
-        let mut changed = Project::from_preset("0.0.28", "Quest Refs Changed", "0.0.28").unwrap();
+        let mut changed = Project::from_preset("0.0.28", "Quest Refs Changed").unwrap();
         let items_schema = changed.schema("items").unwrap().clone();
         let mut sword = raw_blank(&items_schema);
         sword.insert("name".into(), Value::Str("Sword".into()));

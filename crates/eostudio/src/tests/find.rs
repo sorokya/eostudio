@@ -13,8 +13,7 @@ fn key(name: &str) -> Key {
 }
 
 fn synthetic_find_project() -> Project {
-    let mut project =
-        Project::from_preset("0.3.x", "Find Test Project", "0.3.x").expect("create preset");
+    let mut project = Project::from_preset("0.3.x", "Find Test Project").expect("create preset");
 
     let classes_schema = project.schema("classes").expect("classes schema").clone();
     let mut warrior = blank_record(&classes_schema);

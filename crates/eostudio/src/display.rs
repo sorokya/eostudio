@@ -8,7 +8,7 @@
 //! project captions; and build-target labels.
 
 use eostudio_core::keys::Key;
-use eostudio_core::project::{Project, ServerSchema};
+use eostudio_core::project::{Project, ServerSchema, TargetFormat};
 use eostudio_core::record::Value;
 use eostudio_core::schema::{
     EntityLayerDef, EnumAttrValue, Field, FieldRef, FieldType, Role, Schema, Stat, StringEncoding,
@@ -1594,6 +1594,16 @@ fn recent_project_caption_with_limit(path: &str, max_chars: usize) -> String {
         format!("{name}  \u{2014}  {shown_path}")
     } else {
         format!("{name}  \u{2014}  {shown_path}  (missing)")
+    }
+}
+
+/// Plain display name of a build target, based on its export format.
+pub fn target_name(format: TargetFormat) -> &'static str {
+    match format {
+        TargetFormat::Client => "Client",
+        TargetFormat::Vanilla => "Vanilla Server",
+        TargetFormat::Eoserv => "EOSERV Server",
+        TargetFormat::Deep => "Deep Server",
     }
 }
 

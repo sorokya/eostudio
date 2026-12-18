@@ -667,7 +667,7 @@ mod tests {
     use eostudio_core::schema::presets;
 
     fn test_project() -> Project {
-        Project::from_preset("0.3.x", "Tips", "0.3.x").expect("project")
+        Project::from_preset("0.3.x", "Tips").expect("project")
     }
 
     fn record(project: &Project, table: &str) -> Record {

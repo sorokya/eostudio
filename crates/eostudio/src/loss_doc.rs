@@ -951,6 +951,8 @@ pub fn content_from_build(
     let format = crate::dialogs::build::target_format_label(result.format);
     let heading = if label == "export" {
         format!("Export ({format})")
+    } else if label == format {
+        format!("Build {format}")
     } else {
         format!("Build {label} ({format})")
     };
@@ -981,10 +983,12 @@ pub fn content_from_build_all(
     let mut labels = Vec::new();
     for (label, result) in results {
         combined.extend(result.losses.clone());
-        labels.push(format!(
-            "{label} ({})",
-            crate::dialogs::build::target_format_label(result.format)
-        ));
+        let format = crate::dialogs::build::target_format_label(result.format);
+        if label == format {
+            labels.push(format.to_owned());
+        } else {
+            labels.push(format!("{label} ({format})"));
+        }
         for note in &result.notes {
             if !notes.contains(note) {
                 notes.push(note.clone());

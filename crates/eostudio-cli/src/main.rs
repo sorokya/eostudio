@@ -8,9 +8,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use eostudio_core::idlock::{self, IdLock, IdMapping};
 use eostudio_core::index::RefIndex;
-use eostudio_core::project::{
-    Manifest, NativeFs, Project, ServerSchema, create_project_files_with_lfs,
-};
+use eostudio_core::project::{Manifest, NativeFs, Project, ServerSchema, create_project_files};
 use eostudio_core::schema::presets;
 use eostudio_core::validate::{self, Problem, Severity};
 use eostudio_egf::bitmap::decode_dib;
@@ -36,8 +34,8 @@ const USAGE: &str = "\
 usage: eostudio-cli <command> [options]
 
 commands:
-  new <dir> [--preset 0.3.x|0.0.28] [--name N] [--lfs]
-                                    create a new project
+  new <dir> [--preset 0.3.x|0.0.28] [--name N]
+                                    create a new project (Git LFS is set up)
   import vanilla <src_dir> <project_dir> [--preset P|--detect]
                                     import a Vanilla server folder
   import client <src_dir> <project_dir> [--preset P]
@@ -99,7 +97,6 @@ fn run() -> Result<()> {
             let dir = args.next().context("new needs <dir>")?;
             let mut preset = None;
             let mut name = None;
-            let mut lfs = false;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--preset" => {
@@ -108,12 +105,11 @@ fn run() -> Result<()> {
                     "--name" => {
                         name = Some(args.next().context("--name needs a value")?);
                     }
-                    "--lfs" => lfs = true,
                     other => bail!("unknown new option `{other}`"),
                 }
             }
             let preset = preset.unwrap_or_else(|| presets::DEFAULT_PRESET.to_owned());
-            new_project(Path::new(&dir), &preset, name.as_deref(), lfs)
+            new_project(Path::new(&dir), &preset, name.as_deref())
         }
         Some("import") => {
             let format = args.next().context("import needs a format")?;
@@ -378,6 +374,13 @@ fn git_available() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
+fn git_lfs_available() -> bool {
+    Command::new("git")
+        .args(["lfs", "version"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 fn run_git(dir: &Path, args: &[&str]) -> Result<()> {
     let status = Command::new("git")
         .args(args)
@@ -408,7 +411,7 @@ fn directory_is_empty(path: &Path) -> Result<bool> {
     Ok(entries.next().is_none())
 }
 
-fn new_project(dir: &Path, preset: &str, name: Option<&str>, lfs: bool) -> Result<()> {
+fn new_project(dir: &Path, preset: &str, name: Option<&str>) -> Result<()> {
     if !presets::preset_names().contains(&preset) {
         bail!("unknown preset `{preset}`");
     }
@@ -425,11 +428,16 @@ fn new_project(dir: &Path, preset: &str, name: Option<&str>, lfs: bool) -> Resul
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".to_owned())
     });
-    let manifest = Manifest::new(name, preset, preset);
+    let manifest = Manifest::new(name, preset);
     let root = dir.to_string_lossy().into_owned();
-    create_project_files_with_lfs(&NativeFs, &root, &manifest, lfs)
+    create_project_files(&NativeFs, &root, &manifest)
         .with_context(|| format!("writing new project in {}", dir.display()))?;
     init_git(dir)?;
+    if !git_lfs_available() {
+        eprintln!(
+            "warning: git-lfs is not installed; graphics PNGs will be committed as ordinary files"
+        );
+    }
     println!(
         "created project `{}` in {} (preset {preset})",
         manifest.name,
@@ -440,13 +448,13 @@ fn new_project(dir: &Path, preset: &str, name: Option<&str>, lfs: bool) -> Resul
 
 fn ensure_project(project_dir: &Path, preset: &str) -> Result<Project> {
     if !project_dir.exists() {
-        new_project(project_dir, preset, None, false)?;
+        new_project(project_dir, preset, None)?;
     } else {
         if !project_dir.is_dir() {
             bail!("{} is not a directory", project_dir.display());
         }
         if directory_is_empty(project_dir)? {
-            new_project(project_dir, preset, None, false)?;
+            new_project(project_dir, preset, None)?;
         } else if !project_dir.join("eostudio.toml").exists() {
             bail!(
                 "{} is not empty and is not an EO Studio project",
@@ -794,8 +802,7 @@ fn roundtrip_client(src_dir: &Path) -> Result<()> {
     let out_dir = temp.path.join("out");
     let root = project_dir.to_string_lossy().into_owned();
     let preset = vanilla::DEFAULT_PRESET;
-    let mut project =
-        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let mut project = Project::from_preset(preset, "roundtrip").context("creating temp project")?;
     let client_files: Vec<ClientFile> = source_files
         .iter()
         .map(|file| ClientFile {
@@ -1002,8 +1009,7 @@ fn roundtrip_vanilla(src_dir: &Path) -> Result<()> {
     let out_dir = temp.path.join("out");
     let root = project_dir.to_string_lossy().into_owned();
     let preset = vanilla::DEFAULT_PRESET;
-    let mut project =
-        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let mut project = Project::from_preset(preset, "roundtrip").context("creating temp project")?;
     let vanilla_files: Vec<VanillaFile> = source_files
         .iter()
         .map(|file| VanillaFile {
@@ -1226,8 +1232,7 @@ fn roundtrip_eoserv(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let out_dir = temp.path.join("out");
     let root = project_dir.to_string_lossy().into_owned();
     let preset = presets::DEFAULT_PRESET;
-    let mut project =
-        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let mut project = Project::from_preset(preset, "roundtrip").context("creating temp project")?;
     let eoserv_files: Vec<EoservFile> = source_files
         .iter()
         .map(|file| EoservFile {
@@ -1449,8 +1454,7 @@ fn roundtrip_deep(src_dir: &Path, loss_json: Option<&Path>) -> Result<()> {
     let out_dir = temp.path.join("out");
     let root = project_dir.to_string_lossy().into_owned();
     let preset = presets::DEFAULT_PRESET;
-    let mut project =
-        Project::from_preset(preset, "roundtrip", preset).context("creating temp project")?;
+    let mut project = Project::from_preset(preset, "roundtrip").context("creating temp project")?;
     let deep_files: Vec<DeepFile> = source_files
         .iter()
         .map(|file| DeepFile {

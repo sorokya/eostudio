@@ -1921,7 +1921,7 @@ mod tests {
     }
 
     fn project() -> Project {
-        Project::from_preset("0.3.x", "Validation", "0.3.x").unwrap()
+        Project::from_preset("0.3.x", "Validation").unwrap()
     }
 
     fn problems(project: &Project) -> Vec<Problem> {
@@ -2490,7 +2490,7 @@ mod tests {
     }
 
     fn setup_incremental_project() -> Project {
-        let mut project = Project::from_preset("0.3.x", "Incremental", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Incremental").unwrap();
         let item_schema = project.schema("items").unwrap().clone();
         let class_schema = project.schema("classes").unwrap().clone();
         let shop_schema = project.schema("shops").unwrap().clone();
@@ -3122,8 +3122,7 @@ mod tests {
 
     #[test]
     fn help_pages_report_unknown_tags_and_broken_links() {
-        let mut project =
-            Project::from_preset("0.3.x", "Help validation", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "Help validation").expect("preset");
         project.insert_client_file(
             "help/index.txt".to_owned(),
             b"<bold>Index\n<link missing>Missing\n<normal noicom>Odd\n".to_vec(),
@@ -3158,7 +3157,7 @@ mod tests {
 
     #[test]
     fn quest_diagnostics_and_missing_refs_are_file_line_problems() {
-        let mut project = Project::from_preset("0.3.x", "Quest Problems", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "Quest Problems").expect("preset");
         let schema = project.schema("items").expect("items schema").clone();
         let sword = key("sword");
         let mut item = crate::project::blank_record(&schema);

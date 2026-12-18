@@ -1,13 +1,13 @@
-//! New Project dialog (M11 B): folder, name, schema preset, optional Git LFS
-//! and `git init`, writing the project skeleton through core's
-//! `create_project_files_with_lfs` (DESIGN.md D12).
+//! New Project dialog (M11 B): folder, name, schema preset and `git init`,
+//! writing the project skeleton (including Git LFS and the four default build
+//! targets) through core's `create_project_files` (DESIGN.md D12).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bevel::{BorderStyle, Button, CheckBox, ComboBox, ComboStyle, Edit, FormId, Handle, Label, Ui};
 use eostudio_core::idlock;
-use eostudio_core::project::{Manifest, NativeFs, create_project_files_with_lfs};
+use eostudio_core::project::{Manifest, NativeFs, create_project_files};
 use eostudio_core::schema::presets;
 
 use crate::app::App;
@@ -23,15 +23,12 @@ pub struct NewProjectDialog {
     #[allow(dead_code)] // kept for tests and future focus handling
     pub preset_combo: Handle<ComboBox<Msg>>,
     #[allow(dead_code)] // kept for tests and future focus handling
-    pub lfs_check: Handle<CheckBox<Msg>>,
-    #[allow(dead_code)] // kept for tests and future focus handling
     pub git_check: Handle<CheckBox<Msg>>,
     pub validation: Handle<Label>,
     pub ok: Handle<Button<Msg>>,
     pub folder: String,
     pub name: String,
     pub preset_index: usize,
-    pub lfs: bool,
     pub git_init: bool,
 }
 
@@ -42,7 +39,7 @@ pub fn show_new_project_dialog(
     default_preset_index: usize,
 ) -> NewProjectDialog {
     let width = 720;
-    let height = 304;
+    let height = 286;
     let presets = presets::preset_names();
     let preset_index = default_preset_index.min(presets.len().saturating_sub(1));
     let mut form = ui
@@ -54,10 +51,12 @@ pub fn show_new_project_dialog(
         .centered()
         .on_result(|result| Msg::Work(WorkMsg::NewProjectResult(result)));
     form.add(
-        Label::new("Create a project folder with a manifest, schema files and Git setup files.")
-            .show_accel_char(false)
-            .word_wrap(true)
-            .bounds(14, 12, width - 28, 20),
+        Label::new(
+            "Create a project folder with a manifest, schema files, build targets and Git setup.",
+        )
+        .show_accel_char(false)
+        .word_wrap(true)
+        .bounds(14, 12, width - 28, 20),
     );
     form.add(Label::new("&Folder:").bounds(14, 52, 72, 14));
     let folder_edit = form.add(
@@ -91,23 +90,17 @@ pub fn show_new_project_dialog(
             .bounds(90, 112, 180, 21)
             .on_change(|row| Msg::Work(WorkMsg::NewProjectPreset(row.unwrap_or(0)))),
     );
-    let lfs_check = form.add(
-        CheckBox::new("Store graphics PNGs with Git &LFS")
-            .checked(false)
-            .bounds(90, 144, 420, 17)
-            .on_change(|checked| Msg::Work(WorkMsg::NewProjectLfs(checked))),
-    );
     let git_check = form.add(
         CheckBox::new("Initialize a Git repository and configure the ID-lock merge driver")
             .checked(true)
-            .bounds(90, 166, 520, 17)
+            .bounds(90, 144, 520, 17)
             .on_change(|checked| Msg::Work(WorkMsg::NewProjectGitInit(checked))),
     );
     let validation = form.add(
         Label::new("")
             .show_accel_char(false)
             .word_wrap(true)
-            .bounds(14, 198, width - 28, 44),
+            .bounds(14, 174, width - 28, 44),
     );
     let ok = form.add(
         Button::new("&Create")
@@ -144,14 +137,12 @@ pub fn show_new_project_dialog(
         folder_edit,
         name_edit,
         preset_combo,
-        lfs_check,
         git_check,
         validation,
         ok,
         folder: initial_folder.trim().to_owned(),
         name,
         preset_index,
-        lfs: false,
         git_init: true,
     };
     update_dialog(ui, &dialog);
@@ -231,6 +222,16 @@ pub(crate) fn git_available() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
+/// Whether the Git LFS filter is installed. New projects always write the LFS
+/// attributes; when the filter is missing the project still works and the app
+/// logs a plain warning.
+pub(crate) fn git_lfs_available() -> bool {
+    Command::new("git")
+        .args(["lfs", "version"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
     let output = Command::new("git")
         .args(args)
@@ -285,11 +286,6 @@ impl App {
                     update_dialog(ui, dialog);
                 }
             }
-            WorkMsg::NewProjectLfs(checked) => {
-                if let Some(dialog) = self.new_project_dialog.as_mut() {
-                    dialog.lfs = checked;
-                }
-            }
             WorkMsg::NewProjectGitInit(checked) => {
                 if let Some(dialog) = self.new_project_dialog.as_mut() {
                     dialog.git_init = checked;
@@ -324,7 +320,6 @@ impl App {
                 folder,
                 name,
                 preset,
-                lfs: dialog.lfs,
                 git_init: dialog.git_init,
             },
         );
@@ -337,14 +332,13 @@ impl App {
         folder: &Path,
         name: &str,
         preset: &str,
-        lfs: bool,
         git_init: bool,
     ) {
         let name = name.to_owned();
         let preset = preset.to_owned();
-        let manifest = Manifest::new(name.clone(), preset.clone(), preset.clone());
+        let manifest = Manifest::new(name.clone(), preset.clone());
         let root = folder.to_string_lossy().into_owned();
-        if let Err(error) = create_project_files_with_lfs(&NativeFs, &root, &manifest, lfs) {
+        if let Err(error) = create_project_files(&NativeFs, &root, &manifest) {
             let detail = format!("Could not create project in {}: {error}", folder.display());
             self.log_output(ui, detail);
             status::set_message(ui, self.status, "New project failed");
@@ -357,6 +351,13 @@ impl App {
                 |_| Msg::Help(crate::msg::HelpMsg::MessageBoxClosed),
             );
             return;
+        }
+        if !git_lfs_available() {
+            self.log_output(
+                ui,
+                "Warning: Git LFS is not installed; graphics PNGs will be committed as ordinary files."
+                    .to_owned(),
+            );
         }
         if git_init {
             match init_git_repository(folder) {

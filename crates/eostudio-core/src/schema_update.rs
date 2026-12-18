@@ -1256,8 +1256,7 @@ mod tests {
     use crate::record::{Value, default_record};
 
     fn project_missing_item_attrs() -> Project {
-        let mut project =
-            Project::from_preset("0.3.x", "Schema Update Test", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "Schema Update Test").expect("preset");
         let mut items = project.schema("items").expect("items schema").clone();
         if let Some(def) = items.enums.get_mut("ItemType") {
             def.attrs.clear();
@@ -1285,7 +1284,7 @@ mod tests {
         ];
         for preset in presets::preset_names() {
             let mut project =
-                Project::from_preset(preset, "Canonical Schema Plan", preset).expect("preset");
+                Project::from_preset(preset, "Canonical Schema Plan").expect("preset");
             let names: Vec<String> = project.schemas.keys().cloned().collect();
             for table in &names {
                 let canonical = project.schema(table).expect("schema").to_toml();
@@ -1323,8 +1322,7 @@ mod tests {
             ));
             let _ = std::fs::remove_dir_all(&temp);
             let root = temp.to_string_lossy().into_owned();
-            let mut project =
-                Project::from_preset(preset, "Fresh Preset Project", preset).expect("preset");
+            let mut project = Project::from_preset(preset, "Fresh Preset Project").expect("preset");
             project.save(&NativeFs, &root).expect("save");
             let loaded = Project::load(&NativeFs, &root).expect("load");
             let plan = plan(&loaded, preset).expect("plan");
@@ -1403,7 +1401,7 @@ mod tests {
 
     #[test]
     fn destructive_removal_is_unchecked_with_warning_and_validation_reports_failures() {
-        let mut project = Project::from_preset("0.3.x", "Legacy", "0.3.x").expect("preset");
+        let mut project = Project::from_preset("0.3.x", "Legacy").expect("preset");
         let mut items = project.schema("items").expect("items schema").clone();
         items
             .enums

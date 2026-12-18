@@ -444,7 +444,7 @@ fn m47_v1_screenshot_tour() {
                 &mut h,
                 "dialogs",
                 "new-project-dialog",
-                "File > New Project dialog: Folder, Name, Preset, Git LFS option, git init option and Create / Cancel.",
+                "File > New Project dialog: Folder, Name, schema Preset, git init option and Create / Cancel.",
             );
             h.send(Msg::Work(WorkMsg::NewProjectResult(ModalResult::Cancel)));
             let _ = h.render();
@@ -515,7 +515,7 @@ fn m47_v1_screenshot_tour() {
         (
             "build",
             'b',
-            "Build menu: named build targets, Build Project and Build All",
+            "Build menu: the four default build targets, Build Project and Build All",
         ),
         (
             "git",
@@ -2258,78 +2258,6 @@ fn m11_item_with_refs(project: &Project, refs: &RefIndex) -> Option<Key> {
     best.map(|(_, key)| key)
 }
 
-fn m11_add_build_target(
-    h: &mut Harness<App>,
-    name: &str,
-    format_index: usize,
-    version_index: usize,
-    output: &str,
-    id_policy_index: usize,
-    server_schema_index: usize,
-) -> bool {
-    h.send(Msg::Menu(MenuMsg::ManageTargets));
-    let _ = h.render();
-    if h.app().targets_dialog.is_none() {
-        return false;
-    }
-    let Some(new_button) = m11_dialog_button(h, "New") else {
-        return false;
-    };
-    h.click_widget(new_button);
-    let _ = h.render();
-    let (
-        name_edit,
-        format_combo,
-        version_combo,
-        output_edit,
-        id_policy_combo,
-        server_schema_combo,
-        add,
-        ok,
-    ) = {
-        let Some(dialog) = h.app().targets_dialog.as_ref() else {
-            return false;
-        };
-        (
-            dialog.name_edit,
-            dialog.format_combo,
-            dialog.version_combo,
-            dialog.output_edit,
-            dialog.id_policy_combo,
-            dialog.server_schema_combo,
-            dialog.add_button,
-            dialog.ok,
-        )
-    };
-    m11_set_edit(h, name_edit, name);
-    h.send(Msg::Work(WorkMsg::TargetsName(name.to_owned())));
-    m11_set_combo(h, format_combo, format_index);
-    h.send(Msg::Work(WorkMsg::TargetsFormat(format_index)));
-    m11_set_combo(h, version_combo, version_index);
-    h.send(Msg::Work(WorkMsg::TargetsVersion(version_index)));
-    m11_set_edit(h, output_edit, output);
-    h.send(Msg::Work(WorkMsg::TargetsOutput(output.to_owned())));
-    m11_set_combo(h, id_policy_combo, id_policy_index);
-    h.send(Msg::Work(WorkMsg::TargetsIdPolicy(id_policy_index)));
-    m11_set_combo(h, server_schema_combo, server_schema_index);
-    h.send(Msg::Work(WorkMsg::TargetsServerSchema(server_schema_index)));
-    let _ = h.render();
-    let add_handle = h
-        .app()
-        .targets_dialog
-        .as_ref()
-        .map(|dialog| dialog.add_button);
-    let add_enabled = add_handle.is_some_and(|handle| h.ui()[handle].is_enabled());
-    if !add_enabled {
-        return false;
-    }
-    h.click_widget(add);
-    let _ = h.render();
-    h.click_widget(ok);
-    let _ = h.render();
-    h.app().targets_dialog.is_none()
-}
-
 fn m11_center_on(h: &mut Harness<App>, doc: &DocKey, tile: (i32, i32)) {
     h.send(Msg::Map(MapMsg::CenterOn {
         doc: doc.clone(),
@@ -2406,7 +2334,7 @@ fn m11_final_tour() {
             tour.shot(
                 &mut h,
                 "new-project-dialog",
-                "File > New Project dialog with Folder and Name filled in, schema Preset, Git LFS and git init options, validation and Create/Cancel.",
+                "File > New Project dialog with Folder and Name filled in, schema Preset, git init option, validation and Create/Cancel.",
             );
             h.press_key(InputKey::Escape, Modifiers::NONE);
             let _ = h.render();
@@ -3312,45 +3240,20 @@ fn m11_final_tour() {
     }
 
     // ------------------------------------------------------------------
-    // Build dialog (add a target so the dialog lists one) and EOSERV export
+    // Build dialog (the four default targets) and EOSERV export
     // ------------------------------------------------------------------
-    let version_index = if h
-        .app()
-        .open
-        .as_ref()
-        .is_some_and(|open| open.project.manifest.target_game_version == "0.0.28")
-    {
-        1
-    } else {
-        0
-    };
-    if m11_add_build_target(
-        &mut h,
-        "eoserv_release",
-        1,
-        version_index,
-        "build/eoserv",
-        0,
-        2,
-    ) {
-        h.send(Msg::Menu(MenuMsg::BuildProject));
-        let _ = h.render();
-        if h.app().build_dialog.is_some() {
-            tour.shot(
-                &mut h,
-                "build-dialog",
-                "Build Project dialog listing the named eoserv_release target (format, output, id policy, summary) with Build, Build All and Cancel.",
-            );
-            h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
-            let _ = h.render();
-        } else {
-            tour.skip("Build dialog", "Build Project dialog did not open");
-        }
-    } else {
-        tour.skip(
-            "Build dialog",
-            "could not add a build target through the Manage Targets dialog",
+    h.send(Msg::Menu(MenuMsg::BuildProject));
+    let _ = h.render();
+    if h.app().build_dialog.is_some() {
+        tour.shot(
+            &mut h,
+            "build-dialog",
+            "Build Project dialog listing the four default targets (Client, Vanilla Server, EOSERV Server, Deep Server) with output folders, summary and Build, Build All and Cancel.",
         );
+        h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
+        let _ = h.render();
+    } else {
+        tour.skip("Build dialog", "Build Project dialog did not open");
     }
 
     let out_dir = temp.path.join("out_eoserv");
@@ -4460,48 +4363,28 @@ fn ux_audit_tour() {
         );
 
         // Build dialog.
-        let version_index = if project.manifest.target_game_version == "0.0.28" {
-            1
-        } else {
-            0
-        };
-        if m11_add_build_target(
-            &mut h,
-            "eoserv_release",
-            1,
-            version_index,
-            "build/eoserv",
-            0,
-            2,
-        ) {
-            h.send(Msg::Menu(MenuMsg::BuildProject));
-            ux_open_log_dialog(&mut h);
-            if h.app().build_dialog.is_some() {
-                audit.shot(
-                    &mut h,
-                    "build-dialog",
-                    "Build Project dialog listing one EOSERV / etheos target with summary and Build/Build All/Cancel.",
-                );
-                ux_audit_focus(
-                    &mut audit,
-                    &mut h,
-                    "Build dialog",
-                    12,
-                    Some((
-                        "build-dialog-focus",
-                        "Build dialog after one Tab: focused control is visibly marked.",
-                    )),
-                );
-                h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
-                let _ = h.render();
-            } else {
-                audit.skip("Build dialog", "Build Project dialog did not open");
-            }
-        } else {
-            audit.skip(
-                "Build dialog",
-                "could not add a build target through Manage Targets",
+        h.send(Msg::Menu(MenuMsg::BuildProject));
+        ux_open_log_dialog(&mut h);
+        if h.app().build_dialog.is_some() {
+            audit.shot(
+                &mut h,
+                "build-dialog",
+                "Build Project dialog listing the four default targets with output folders, summary and Build/Build All/Cancel.",
             );
+            ux_audit_focus(
+                &mut audit,
+                &mut h,
+                "Build dialog",
+                12,
+                Some((
+                    "build-dialog-focus",
+                    "Build dialog after one Tab: focused control is visibly marked.",
+                )),
+            );
+            h.send(Msg::Work(WorkMsg::BuildResult(ModalResult::Cancel)));
+            let _ = h.render();
+        } else {
+            audit.skip("Build dialog", "Build Project dialog did not open");
         }
 
         // Options dialog.

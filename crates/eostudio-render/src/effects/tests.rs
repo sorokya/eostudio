@@ -774,7 +774,7 @@ fn build_fixture(label: &str, gfx_names: &[&str]) -> Option<Fixture> {
         return None;
     }
     let mut project =
-        Project::from_preset("0.3.x", "R4 contact sheet", "0.3.x").expect("create preset project");
+        Project::from_preset("0.3.x", "R4 contact sheet").expect("create preset project");
     let vanilla_files = read_tree(&server);
     vanilla::import(&vanilla_files, &mut project).expect("import vanilla server test data");
 

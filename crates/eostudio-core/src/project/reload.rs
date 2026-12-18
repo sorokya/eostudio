@@ -1013,7 +1013,7 @@ mod tests {
     #[test]
     fn external_record_edit_add_delete_and_own_save_ignored() {
         let fs = MemoryFs::new();
-        let mut project = Project::from_preset("0.3.x", "Reload Test", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Reload Test").unwrap();
         let schema = project.schema("items").unwrap().clone();
         for (name, id) in [("sword", 1), ("shield", 2)] {
             let mut record = blank_record(&schema);
@@ -1113,7 +1113,7 @@ mod tests {
     #[test]
     fn external_quest_client_and_map_delete_reload() {
         let fs = MemoryFs::new();
-        let mut project = Project::from_preset("0.3.x", "Reload Other", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Reload Other").unwrap();
         let quest_key = key("intro");
         project.insert_quest(
             quest_key.clone(),
@@ -1200,7 +1200,7 @@ _high_water = 2
         assert!(!idlock::has_conflict_markers(&repair.lock.to_toml()));
 
         let fs = MemoryFs::new();
-        let mut project = Project::from_preset("0.3.x", "Lock Repair", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Lock Repair").unwrap();
         project.save(&fs, "proj").unwrap();
         fs.write(&path("ids.lock.toml"), conflicted_three_way.as_bytes())
             .unwrap();
@@ -1222,7 +1222,7 @@ _high_water = 2
         assert_eq!(items.high_water(), 3);
 
         // Repaired on reload, marks the lock dirty and reports the merge choices.
-        let mut project = Project::from_preset("0.3.x", "Lock Reload", "0.3.x").unwrap();
+        let mut project = Project::from_preset("0.3.x", "Lock Reload").unwrap();
         project.save(&fs, "proj").unwrap();
         let mut project = Project::load(&fs, "proj").unwrap();
         assert!(!project.is_dirty());

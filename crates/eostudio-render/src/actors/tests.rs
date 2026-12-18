@@ -1461,8 +1461,8 @@ fn real_data_npc_and_character_contact_sheets() {
     }
 
     let temp = TempDir::new("contact");
-    let mut project = Project::from_preset("0.0.28", "R3 actors contact sheet", "0.0.28")
-        .expect("create preset project");
+    let mut project =
+        Project::from_preset("0.0.28", "R3 actors contact sheet").expect("create preset project");
     vanilla::import(&read_vanilla_tree(&server), &mut project)
         .expect("import vanilla server test data");
     client::import(&read_client_tree(&client_dir), &mut project)

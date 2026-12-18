@@ -42,7 +42,7 @@ An all-in-one, source-controlled data studio for Endless Online, built on
 | D6 | **Records are identified by stable string keys.** Numeric ids exist only in exported files and are assigned at export from a committed lock file (§4.3). |
 | D7 | TOML, one file per record. |
 | D8 | A map is one TOML file; each layer is stored as sparse sorted rows of non-zero tiles. |
-| D9 | Graphics are one PNG per bitmap under `gfx/gfxNNN/`. EGFs are written as **minimal, clean** resource-only PE files, never copied (§4.7). Git LFS is optional. |
+| D9 | Graphics are one PNG per bitmap under `gfx/gfxNNN/`. EGFs are written as **minimal, clean** resource-only PE files, never copied (§4.7). New projects enable Git LFS for those PNGs. |
 | D10 | Importing and exporting the same format is byte-identical (pub checksums carried through, unknown fields kept). EGFs are the exception: bitmap-identical, not byte-identical (§4.7). |
 | D11 | Git: status, stage, commit, per-record history, semantic diffs and branches inside the app (`gix`); push, pull and auth through the system `git` binary. |
 | D12 | New projects get `git init`, `.gitattributes` (including the id-lock merge driver), `.gitignore` and `eostudio.toml`. |
@@ -116,7 +116,7 @@ inside a bevel `Viewport` and in headless tests alike.
 ### 4.1 Layout
 
 ```
-eostudio.toml              manifest: name, target game version, export targets, settings
+eostudio.toml              manifest: name, schema preset (game version), export targets, settings
 schema/<table>.toml        record schemas: binary layout, enums, roles, editor hints (§4.8)
 ids.lock.toml              key → numeric id, per table (§4.3)
 items/<key>.toml

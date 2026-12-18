@@ -3262,7 +3262,7 @@ fn project_item_helpers_read_enum_attributes() {
     use crate::gfx_lib::SheetKind;
     use crate::project::{Project, blank_record};
 
-    let mut project = Project::from_preset("0.3.x", "Item Attr Helpers", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "Item Attr Helpers").expect("preset");
     let schema = project.schema("items").expect("items schema").clone();
     let mut armor = blank_record(&schema);
     armor.insert("type".into(), crate::record::Value::Enum("Armor".into()));

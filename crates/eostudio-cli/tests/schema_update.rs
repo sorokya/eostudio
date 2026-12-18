@@ -40,7 +40,7 @@ fn binary() -> &'static str {
 
 fn legacy_project(dir: &std::path::Path) {
     let root = dir.to_string_lossy().into_owned();
-    let mut project = Project::from_preset("0.3.x", "CLI Schema Update", "0.3.x").expect("preset");
+    let mut project = Project::from_preset("0.3.x", "CLI Schema Update").expect("preset");
     let mut items = project.schema("items").expect("items schema").clone();
     items
         .enums

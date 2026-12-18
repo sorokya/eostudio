@@ -203,7 +203,7 @@ fn create_fixture(label: &str, kind: FixtureKind) -> Option<Fixture> {
         let config = temp.path.join("config");
         let project_dir = temp.path.join("project");
         fs::create_dir_all(&config).expect("create test config directory");
-        let mut project = Project::from_preset("0.3.x", "Empty Robust Project", "0.3.x")
+        let mut project = Project::from_preset("0.3.x", "Empty Robust Project")
             .expect("create empty preset project");
         let root = project_dir.to_string_lossy().into_owned();
         project.save(&NativeFs, &root).expect("save empty project");
@@ -2090,8 +2090,7 @@ fn robust_key(name: &str) -> Key {
 }
 
 fn write_robust_project(dir: &Path, project_name: &str, items: &[(&str, &str)]) {
-    let mut project =
-        Project::from_preset("0.3.x", project_name, "0.3.x").expect("create preset project");
+    let mut project = Project::from_preset("0.3.x", project_name).expect("create preset project");
     let schema = project.schema("items").expect("items schema").clone();
     for (index, (name, display)) in items.iter().enumerate() {
         let mut record = blank_record(&schema);
@@ -2622,7 +2621,7 @@ fn robustness_read_only_project_reports_save_failure_and_keeps_edits() {
 
 #[test]
 fn robustness_map_entity_defaults_use_reference_aware_values() {
-    let project = Project::from_preset("0.3.x", "Entity Defaults", "0.3.x").expect("create preset");
+    let project = Project::from_preset("0.3.x", "Entity Defaults").expect("create preset");
     let schema = project.map_schema().expect("maps schema").clone();
     let chests = schema.entity_layer("chests").expect("chests layer");
     let record = eostudio_core::map_model::entity_record(&schema, "chests", &[]);
@@ -2657,7 +2656,7 @@ fn robustness_polymorphic_reference_survives_type_change_and_reload() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    let mut project = Project::from_preset("0.3.x", "Poly Ref", "0.3.x").expect("create preset");
+    let mut project = Project::from_preset("0.3.x", "Poly Ref").expect("create preset");
     let shop_schema = project.schema("shops").expect("shops schema").clone();
     let shop_key = robust_key("test_shop");
     let mut shop = blank_record(&shop_schema);
@@ -2821,7 +2820,7 @@ fn robustness_large_fill_completes_quickly_in_one_undo_step() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    let mut project = Project::from_preset("0.3.x", "Fill Limit", "0.3.x").expect("create preset");
+    let mut project = Project::from_preset("0.3.x", "Fill Limit").expect("create preset");
     let schema = project.map_schema().expect("maps schema").clone();
     let map_key = robust_key("big_map");
     let mut map = eostudio_core::map_model::MapDocument::empty(&schema);
@@ -2947,7 +2946,7 @@ fn robustness_long_reference_caption_fits_field_width() {
     let config = temp.path.join("config");
     let project_dir = temp.path.join("project");
     fs::create_dir_all(&config).expect("create config");
-    let mut project = Project::from_preset("0.3.x", "Long Ref", "0.3.x").expect("create preset");
+    let mut project = Project::from_preset("0.3.x", "Long Ref").expect("create preset");
     let class_schema = project.schema("classes").expect("classes schema").clone();
     let class_key = robust_key("very_long_class");
     let mut class = blank_record(&class_schema);

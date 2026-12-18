@@ -255,8 +255,8 @@ fn export_submenu(enabled: bool) -> MenuItem<Msg> {
     item
 }
 
-/// The Build submenu for the project's named targets.
-pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
+/// The Build submenu for the project's targets as `(manifest key, plain label)`.
+pub fn build_menu(has_project: bool, targets: &[(String, String)]) -> Menu<Msg> {
     let has_targets = !targets.is_empty();
     let mut menu = Menu::new()
         .item(command_with(
@@ -264,8 +264,8 @@ pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
             has_project && has_targets,
         ))
         .separator();
-    for name in targets {
-        let mut spec = commands::build_target_spec(name);
+    for (name, label) in targets {
+        let mut spec = commands::build_target_spec(name, label);
         spec.enabled = has_project;
         menu = menu.item(spec.menu_item());
     }
@@ -282,7 +282,12 @@ pub fn build_menu(has_project: bool, targets: &[String]) -> Menu<Msg> {
 }
 
 /// Replaces the Build submenu after a project opens/closes or targets change.
-pub fn update_build_menu(ui: &mut Ui<Msg>, form: FormId, has_project: bool, targets: &[String]) {
+pub fn update_build_menu(
+    ui: &mut Ui<Msg>,
+    form: FormId,
+    has_project: bool,
+    targets: &[(String, String)],
+) {
     if let Some(build) = ui
         .menu_mut(form)
         .and_then(|menu| menu.items_mut().get_mut(bar::BUILD))

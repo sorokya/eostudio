@@ -661,8 +661,7 @@ fn project_bitmap_source_rasterises_real_test_data() {
     }
 
     let temp = TempDir::new("render-project");
-    let mut project =
-        Project::from_preset("0.0.28", "R1a test", "0.0.28").expect("create preset project");
+    let mut project = Project::from_preset("0.0.28", "R1a test").expect("create preset project");
     let vanilla_files = read_files(&server);
     vanilla::import(&vanilla_files, &mut project).expect("import vanilla server test data");
     let client_files = vec![ClientFile {

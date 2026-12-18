@@ -17,7 +17,6 @@ impl App {
             WorkMsg::NewProjectFolder(_)
             | WorkMsg::NewProjectName(_)
             | WorkMsg::NewProjectPreset(_)
-            | WorkMsg::NewProjectLfs(_)
             | WorkMsg::NewProjectGitInit(_)
             | WorkMsg::NewProjectResult(_) => self.handle_new_project_message(ui, message),
             WorkMsg::ImportFormat(_)
@@ -52,17 +51,13 @@ impl App {
             | WorkMsg::BuildFinished { .. }
             | WorkMsg::BuildOverrideResult(_) => self.handle_build_message(ui, message),
             WorkMsg::TargetsSelect(_)
-            | WorkMsg::TargetsNew
             | WorkMsg::TargetsRemove
-            | WorkMsg::TargetsName(_)
-            | WorkMsg::TargetsFormat(_)
-            | WorkMsg::TargetsVersion(_)
             | WorkMsg::TargetsOutput(_)
             | WorkMsg::TargetsIdPolicy(_)
             | WorkMsg::TargetsServerSchema(_)
             | WorkMsg::TargetsEngineSqlite(_)
             | WorkMsg::TargetsEngineMysql(_)
-            | WorkMsg::TargetsAddOrUpdate
+            | WorkMsg::TargetsRestoreDefaults
             | WorkMsg::TargetsCommit
             | WorkMsg::TargetsResult(_) => self.handle_targets_message(ui, message),
             WorkMsg::SettingsProjectsFolder(_)

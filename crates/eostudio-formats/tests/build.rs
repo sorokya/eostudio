@@ -8,7 +8,7 @@ use eostudio_core::record::{RefValue, Value, default_record};
 use eostudio_formats::build::{self, BuildError, BuildOptions, BuildResult};
 
 fn item_project() -> Project {
-    let mut project = Project::from_preset("0.0.28", "build-test", "0.0.28").expect("project");
+    let mut project = Project::from_preset("0.0.28", "build-test").expect("project");
     let schema = project.schema("items").cloned().expect("items schema");
     for name in ["alpha", "beta", "gamma"] {
         let key: Key = name.parse().unwrap();
@@ -22,7 +22,6 @@ fn item_project() -> Project {
 fn target(format: TargetFormat, output: &str, policy: IdPolicy) -> Target {
     Target {
         format,
-        target_game_version: "0.0.28".to_owned(),
         output: output.to_owned(),
         id_policy: policy,
         server_schema: Some(ServerSchema::Eoserv),

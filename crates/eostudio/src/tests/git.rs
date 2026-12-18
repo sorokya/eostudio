@@ -81,7 +81,7 @@ fn save_project(project: &mut Project, root: &Path) {
 }
 
 fn base_project(name: &str) -> Project {
-    Project::from_preset("0.3.x", name, "0.3.x").expect("preset project")
+    Project::from_preset("0.3.x", name).expect("preset project")
 }
 
 fn add_item(project: &mut Project, key: &str, name: &str, graphic: i64) {
